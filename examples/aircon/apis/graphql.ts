@@ -1,14 +1,15 @@
 import SchemaBuilder from "@pothos/core";
 import { CallFailureError } from "@acid-cat/core-ts";
-import type { Session } from "@acid-cat/core-ts";
+import type { FailureOf, Session } from "@acid-cat/core-ts";
 import { GraphQLError } from "graphql";
 import { useServer } from "graphql-ws/use/ws";
 import { createYoga } from "graphql-yoga";
 import type { WebSocketServer } from "ws";
-import type { z } from "zod";
 
-import { fanSet, FanSpeed, Mode, modeSet, powerSet, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
-import type { Context as AirconContext, Offline, PoweredOff, Status } from "../core-ts/aircon.ts";
+import { fanSet, modeSet, powerSet, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
+import type { Context as AirconContext } from "../core-ts/aircon.ts";
+import { $defs } from "../core-ts/catalog.generated.ts";
+import type { FailureOffline, FailurePoweredOff, Status } from "../core-ts/catalog.generated.ts";
 import { forbidden, foreignOrigin, httpSurface, openSession } from "./shared.ts";
 import type { ApiOptions } from "./shared.ts";
 
@@ -16,12 +17,15 @@ interface Context {
   readonly session: Session<AirconContext>;
 }
 
+type Offline = FailureOf<{ Offline: FailureOffline }>;
+type PoweredOff = Pick<FailureOf<{ PoweredOff: FailurePoweredOff }>, "_tag">;
+
 const builder = new SchemaBuilder<{ Context: Context; DefaultFieldNullability: false }>({ defaultFieldNullability: false });
 
-const ModeType = builder.enumType("Mode", { values: Mode.options });
-const FanSpeedType = builder.enumType("FanSpeed", { values: FanSpeed.options });
+const ModeType = builder.enumType("Mode", { values: $defs.Mode.enum });
+const FanSpeedType = builder.enumType("FanSpeed", { values: $defs.FanSpeed.enum });
 
-const StatusType = builder.objectRef<z.infer<typeof Status>>("Status").implement({
+const StatusType = builder.objectRef<Status>("Status").implement({
   description: "The power, mode, fan speed, target temperature and room temperature of the unit.",
   fields: (t) => ({
     power: t.exposeBoolean("power"),
@@ -32,7 +36,7 @@ const StatusType = builder.objectRef<z.infer<typeof Status>>("Status").implement
   }),
 });
 
-const OfflineType = builder.objectRef<z.infer<typeof Offline>>("Offline").implement({
+const OfflineType = builder.objectRef<Offline>("Offline").implement({
   description: "The unit is not on the network.",
   fields: (t) => ({
     _tag: t.exposeString("_tag"),
@@ -40,14 +44,14 @@ const OfflineType = builder.objectRef<z.infer<typeof Offline>>("Offline").implem
   }),
 });
 
-const PoweredOffType = builder.objectRef<z.infer<typeof PoweredOff>>("PoweredOff").implement({
+const PoweredOffType = builder.objectRef<PoweredOff>("PoweredOff").implement({
   description: "The unit is off, so it cannot change its mode.",
   fields: (t) => ({ _tag: t.exposeString("_tag") }),
 });
 
-const statusOrOffline = (value: z.infer<typeof Status> | z.infer<typeof Offline>) => ("_tag" in value ? OfflineType : StatusType);
+const statusOrOffline = (value: Status | Offline) => ("_tag" in value ? OfflineType : StatusType);
 
-const statusOrFailure = (value: z.infer<typeof Status> | z.infer<typeof Offline> | z.infer<typeof PoweredOff>) => {
+const statusOrFailure = (value: Status | Offline | PoweredOff) => {
   if (!("_tag" in value)) return StatusType;
   return value._tag === "Offline" ? OfflineType : PoweredOffType;
 };

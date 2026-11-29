@@ -91,7 +91,7 @@ for (const core of ["core-ts", "core-effect"]) {
         expectedTools,
       );
       assert.deepEqual(tools.find((tool) => tool.name === "aircon.mode.set")?.inputSchema.$defs, {
-        Mode: { ...(core === "core-ts" && { type: "string" }), enum: ["cool", "heat", "dry", "fan", "auto"] },
+        Mode: { enum: ["cool", "heat", "dry", "fan", "auto"] },
       });
 
       assert.deepEqual(await call(page, "aircon.power.set", { on: true }), { resolved: { ok: true, value: null } });

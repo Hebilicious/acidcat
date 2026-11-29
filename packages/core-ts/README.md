@@ -149,6 +149,32 @@ import catalog from "./aircon.acidcat.json" with { type: "json" };
 const input = withJsonSchema(z.object({ speed: FanSpeed }), { ...catalog.capabilities["aircon.fan.set"].input, $defs: catalog.$defs });
 ```
 
+### Generate the declarations from a catalog file
+
+When a catalog file is the source, for example a Pkl catalog that several programs share, let `acid-cat generate` write the declarations at build time:
+
+```sh
+acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
+```
+
+The generated module has a declaration for each capability and each event, with every member except the handler. Its schemas carry the JSON Schema of the file through `withJsonSchema`, and check each value with code in the module, so the program needs no schema library and no `toJsonSchema`. The module imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. Spread each declaration, and add the handler, the state source and the availability:
+
+```ts
+import { capabilitiesFor, defineApp, ok } from "@acid-cat/core-ts";
+import * as catalog from "./catalog.generated.ts";
+
+const capability = capabilitiesFor<Context>();
+
+export const powerSet = capability({
+  ...catalog.airconPowerSet,
+  run: ({ on }, { context }) => context.unit.setPower(on),
+});
+
+export const aircon = defineApp<Context>({ ...catalog.application, capabilities: [powerSet] });
+```
+
+`renderCatalog(aircon)` then gives the catalog file byte for byte. Commit the generated file, and run the command with `--check` in CI. See [`acid-cat generate`](../cli/README.md#generate) for the keywords that the checks support, and the [air conditioner](../../examples/aircon/core-ts/aircon.ts) for a full program.
+
 ## Serve capabilities and events
 
 | Function | Surface | Result |

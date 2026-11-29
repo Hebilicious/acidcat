@@ -129,7 +129,7 @@ test("the explorer renders the tree of the example, with the selected file and i
 test("the script of an Examples page does not carry the opened file, and a page change in the browser loads it", async () => {
   const script = (await readdir(join(dist, "assets"))).find((file) => /^core-ts\.[\w-]+\.js$/.test(file));
   if (script === undefined) throw new Error("No script for /examples/core-ts/.");
-  assert.ok(!(await readFile(join(dist, "assets", script), "utf8")).includes("cliAliasDefault"), "the page script has no highlighted code of core-ts/aircon.ts");
+  assert.ok(!(await readFile(join(dist, "assets", script), "utf8")).includes("statusListeners"), "the page script has no highlighted code of core-ts/aircon.ts");
   const page = await open("/examples/");
   await page.locator('.sidebar-content a[href="/examples/core-ts/"]').click();
   await page.locator('[role="treeitem"][data-path="core-ts/aircon.ts"][aria-selected="true"]').waitFor();
@@ -208,7 +208,7 @@ test("the tree follows the keyboard pattern of a WAI-ARIA tree", async () => {
   assert.equal(await page.locator('[role="tree"] [tabindex="0"]').count(), 1);
   await page.locator('[role="treeitem"][data-path="core-ts/aircon.ts"]').focus();
   await page.keyboard.press("ArrowDown");
-  assert.equal(await focused(), "core-ts/cli.ts");
+  assert.equal(await focused(), "core-ts/catalog.generated.ts");
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
   assert.equal(await focused(), "core-ts/aircon.ts", "focus returns to the selected item");

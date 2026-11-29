@@ -1,0 +1,578 @@
+import { withJsonSchema } from "@acid-cat/core-ts";
+import type { StandardSchemaV1 } from "@acid-cat/core-ts";
+import { canonicalJson, isJsonObject } from "@acid-cat/spec-ts";
+import type { JsonObject } from "@acid-cat/spec-ts";
+
+type Issues = StandardSchemaV1.Issue[];
+
+type Path = readonly PropertyKey[];
+
+type Check<T> = (value: unknown, path: Path, issues: Issues) => value is T;
+
+function report(issues: Issues, path: Path, message: string): void {
+  issues.push({ message, path });
+}
+
+function equalsOneOf(value: unknown, values: readonly unknown[]): boolean {
+  if (typeof value !== "object" || value === null) return values.includes(value);
+  const text = canonicalJson(value);
+  return values.some((each) => typeof each === "object" && each !== null && canonicalJson(each) === text);
+}
+
+function standard<T>(check: Check<T>, jsonSchema: JsonObject) {
+  const schema: StandardSchemaV1<T> = {
+    "~standard": {
+      version: 1,
+      vendor: "acid-cat",
+      validate: (value) => {
+        const issues: Issues = [];
+        return check(value, [], issues) ? { value } : { issues };
+      },
+    },
+  };
+  return withJsonSchema(schema, jsonSchema);
+}
+
+function withoutTag(value: unknown): unknown {
+  if (!isJsonObject(value)) return value;
+  const { _tag: _, ...data } = value;
+  return data;
+}
+
+function failure<T>(check: Check<T>, jsonSchema: JsonObject) {
+  const schema: StandardSchemaV1<T> = {
+    "~standard": {
+      version: 1,
+      vendor: "acid-cat",
+      validate: (value) => {
+        const issues: Issues = [];
+        const data = withoutTag(value);
+        return check(data, [], issues) ? { value: data } : { issues };
+      },
+    },
+  };
+  return withJsonSchema(schema, jsonSchema);
+}
+
+export const $defs = {
+  "Day": {
+    "enum": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat",
+      "sun"
+    ]
+  },
+  "FanSpeed": {
+    "enum": [
+      "auto",
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  "Mode": {
+    "enum": [
+      "cool",
+      "heat",
+      "dry",
+      "fan",
+      "auto"
+    ]
+  },
+  "Offline": {
+    "properties": {
+      "since": {
+        "format": "date-time",
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "Schedule": {
+    "properties": {
+      "days": {
+        "items": {
+          "$ref": "#/$defs/Day"
+        },
+        "type": "array"
+      },
+      "hours": {
+        "items": {
+          "maximum": 23,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "days",
+      "hours"
+    ],
+    "type": "object"
+  },
+  "Status": {
+    "properties": {
+      "fan": {
+        "$ref": "#/$defs/FanSpeed"
+      },
+      "mode": {
+        "$ref": "#/$defs/Mode"
+      },
+      "power": {
+        "type": "boolean"
+      },
+      "roomCelsius": {
+        "type": "number"
+      },
+      "targetCelsius": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "power",
+      "mode",
+      "fan",
+      "targetCelsius",
+      "roomCelsius"
+    ],
+    "type": "object"
+  }
+} as const;
+
+export type Day = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+function checkDay(value: unknown, path: Path, issues: Issues): value is Day {
+  const count = issues.length;
+  if (!equalsOneOf(value, ["mon","tue","wed","thu","fri","sat","sun"])) report(issues, path, "must be one of \"mon\", \"tue\", \"wed\", \"thu\", \"fri\", \"sat\", \"sun\"");
+  return issues.length === count;
+}
+export const Day = standard(checkDay, { "$ref":"#/$defs/Day", $defs });
+
+export type FanSpeed = "auto" | "low" | "medium" | "high";
+function checkFanSpeed(value: unknown, path: Path, issues: Issues): value is FanSpeed {
+  const count = issues.length;
+  if (!equalsOneOf(value, ["auto","low","medium","high"])) report(issues, path, "must be one of \"auto\", \"low\", \"medium\", \"high\"");
+  return issues.length === count;
+}
+export const FanSpeed = standard(checkFanSpeed, { "$ref":"#/$defs/FanSpeed", $defs });
+
+export type Mode = "cool" | "heat" | "dry" | "fan" | "auto";
+function checkMode(value: unknown, path: Path, issues: Issues): value is Mode {
+  const count = issues.length;
+  if (!equalsOneOf(value, ["cool","heat","dry","fan","auto"])) report(issues, path, "must be one of \"cool\", \"heat\", \"dry\", \"fan\", \"auto\"");
+  return issues.length === count;
+}
+export const Mode = standard(checkMode, { "$ref":"#/$defs/Mode", $defs });
+
+export type Offline = { readonly "since"?: string };
+function checkOffline(value: unknown, path: Path, issues: Issues): value is Offline {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (Object.hasOwn(value, "since")) {
+      const value1 = value["since"];
+      if (!(typeof value1 === "string")) report(issues, [...path, "since"], "must be a string");
+    }
+  }
+  return issues.length === count;
+}
+export const Offline = standard(checkOffline, { "$ref":"#/$defs/Offline", $defs });
+
+export type Schedule = { readonly "days": ReadonlyArray<Day>; readonly "hours": ReadonlyArray<number> };
+function checkSchedule(value: unknown, path: Path, issues: Issues): value is Schedule {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "days")) report(issues, path, "must have the property \"days\"");
+    if (!Object.hasOwn(value, "hours")) report(issues, path, "must have the property \"hours\"");
+    if (Object.hasOwn(value, "days")) {
+      const value1 = value["days"];
+      if (!Array.isArray(value1)) report(issues, [...path, "days"], "must be an array");
+      if (Array.isArray(value1)) {
+        for (const [index2, item3] of value1.entries()) {
+          checkDay(item3, [...path, "days", index2], issues);
+        }
+      }
+    }
+    if (Object.hasOwn(value, "hours")) {
+      const value4 = value["hours"];
+      if (!Array.isArray(value4)) report(issues, [...path, "hours"], "must be an array");
+      if (Array.isArray(value4)) {
+        for (const [index5, item6] of value4.entries()) {
+          if (!Number.isInteger(item6)) report(issues, [...path, "hours", index5], "must be an integer");
+          if (typeof item6 === "number") {
+            if (item6 < 0) report(issues, [...path, "hours", index5], "must be at least 0");
+            if (item6 > 23) report(issues, [...path, "hours", index5], "must be at most 23");
+          }
+        }
+      }
+    }
+  }
+  return issues.length === count;
+}
+export const Schedule = standard(checkSchedule, { "$ref":"#/$defs/Schedule", $defs });
+
+export type Status = { readonly "fan": FanSpeed; readonly "mode": Mode; readonly "power": boolean; readonly "roomCelsius": number; readonly "targetCelsius": number };
+function checkStatus(value: unknown, path: Path, issues: Issues): value is Status {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "power")) report(issues, path, "must have the property \"power\"");
+    if (!Object.hasOwn(value, "mode")) report(issues, path, "must have the property \"mode\"");
+    if (!Object.hasOwn(value, "fan")) report(issues, path, "must have the property \"fan\"");
+    if (!Object.hasOwn(value, "targetCelsius")) report(issues, path, "must have the property \"targetCelsius\"");
+    if (!Object.hasOwn(value, "roomCelsius")) report(issues, path, "must have the property \"roomCelsius\"");
+    if (Object.hasOwn(value, "fan")) {
+      const value1 = value["fan"];
+      checkFanSpeed(value1, [...path, "fan"], issues);
+    }
+    if (Object.hasOwn(value, "mode")) {
+      const value2 = value["mode"];
+      checkMode(value2, [...path, "mode"], issues);
+    }
+    if (Object.hasOwn(value, "power")) {
+      const value3 = value["power"];
+      if (!(typeof value3 === "boolean")) report(issues, [...path, "power"], "must be a boolean");
+    }
+    if (Object.hasOwn(value, "roomCelsius")) {
+      const value4 = value["roomCelsius"];
+      if (!Number.isFinite(value4)) report(issues, [...path, "roomCelsius"], "must be a number");
+    }
+    if (Object.hasOwn(value, "targetCelsius")) {
+      const value5 = value["targetCelsius"];
+      if (!Number.isFinite(value5)) report(issues, [...path, "targetCelsius"], "must be a number");
+    }
+  }
+  return issues.length === count;
+}
+export const Status = standard(checkStatus, { "$ref":"#/$defs/Status", $defs });
+
+export type AirconFanSetInput = { readonly "speed": FanSpeed };
+function checkAirconFanSetInput(value: unknown, path: Path, issues: Issues): value is AirconFanSetInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "speed")) report(issues, path, "must have the property \"speed\"");
+    if (Object.hasOwn(value, "speed")) {
+      const value1 = value["speed"];
+      checkFanSpeed(value1, [...path, "speed"], issues);
+    }
+  }
+  return issues.length === count;
+}
+export const AirconFanSetInput = standard(checkAirconFanSetInput, { "properties":{"speed":{"$ref":"#/$defs/FanSpeed"}},"required":["speed"],"type":"object", $defs });
+
+export type FailureOffline = Offline;
+function checkFailureOffline(value: unknown, path: Path, issues: Issues): value is FailureOffline {
+  const count = issues.length;
+  checkOffline(value, path, issues);
+  return issues.length === count;
+}
+export const FailureOffline = failure(checkFailureOffline, { "$ref":"#/$defs/Offline", $defs });
+
+export type FailureUpToDate = { readonly "version": string };
+function checkFailureUpToDate(value: unknown, path: Path, issues: Issues): value is FailureUpToDate {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "version")) report(issues, path, "must have the property \"version\"");
+    if (Object.hasOwn(value, "version")) {
+      const value1 = value["version"];
+      if (!(typeof value1 === "string")) report(issues, [...path, "version"], "must be a string");
+    }
+  }
+  return issues.length === count;
+}
+export const FailureUpToDate = failure(checkFailureUpToDate, { "properties":{"version":{"type":"string"}},"required":["version"],"type":"object", $defs });
+
+export type AirconModeSetInput = { readonly "mode": Mode };
+function checkAirconModeSetInput(value: unknown, path: Path, issues: Issues): value is AirconModeSetInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "mode")) report(issues, path, "must have the property \"mode\"");
+    if (Object.hasOwn(value, "mode")) {
+      const value1 = value["mode"];
+      checkMode(value1, [...path, "mode"], issues);
+    }
+  }
+  return issues.length === count;
+}
+export const AirconModeSetInput = standard(checkAirconModeSetInput, { "properties":{"mode":{"$ref":"#/$defs/Mode"}},"required":["mode"],"type":"object", $defs });
+
+export type FailurePoweredOff = JsonObject;
+function checkFailurePoweredOff(value: unknown, path: Path, issues: Issues): value is FailurePoweredOff {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  return issues.length === count;
+}
+export const FailurePoweredOff = failure(checkFailurePoweredOff, { "description":"The unit must be on before its mode can change.","type":"object", $defs });
+
+export type AirconPowerSetInput = { readonly "on": boolean };
+function checkAirconPowerSetInput(value: unknown, path: Path, issues: Issues): value is AirconPowerSetInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "on")) report(issues, path, "must have the property \"on\"");
+    if (Object.hasOwn(value, "on")) {
+      const value1 = value["on"];
+      if (!(typeof value1 === "boolean")) report(issues, [...path, "on"], "must be a boolean");
+    }
+  }
+  return issues.length === count;
+}
+export const AirconPowerSetInput = standard(checkAirconPowerSetInput, { "properties":{"on":{"type":"boolean","x-mcp-header":"On"}},"required":["on"],"type":"object", $defs });
+
+export type AirconScheduleSetInput = { readonly "days": ReadonlyArray<Day>; readonly "hours"?: ReadonlyArray<number> };
+function checkAirconScheduleSetInput(value: unknown, path: Path, issues: Issues): value is AirconScheduleSetInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "days")) report(issues, path, "must have the property \"days\"");
+    if (Object.hasOwn(value, "days")) {
+      const value1 = value["days"];
+      if (!Array.isArray(value1)) report(issues, [...path, "days"], "must be an array");
+      if (Array.isArray(value1)) {
+        for (const [index2, item3] of value1.entries()) {
+          checkDay(item3, [...path, "days", index2], issues);
+        }
+      }
+    }
+    if (Object.hasOwn(value, "hours")) {
+      const value4 = value["hours"];
+      if (!Array.isArray(value4)) report(issues, [...path, "hours"], "must be an array");
+      if (Array.isArray(value4)) {
+        for (const [index5, item6] of value4.entries()) {
+          if (!Number.isInteger(item6)) report(issues, [...path, "hours", index5], "must be an integer");
+          if (typeof item6 === "number") {
+            if (item6 < 0) report(issues, [...path, "hours", index5], "must be at least 0");
+            if (item6 > 23) report(issues, [...path, "hours", index5], "must be at most 23");
+          }
+        }
+      }
+    }
+  }
+  return issues.length === count;
+}
+export const AirconScheduleSetInput = standard(checkAirconScheduleSetInput, { "properties":{"days":{"items":{"$ref":"#/$defs/Day"},"type":"array"},"hours":{"items":{"maximum":23,"minimum":0,"type":"integer"},"type":"array"}},"required":["days"],"type":"object", $defs });
+
+export type AirconStatusExportInput = { readonly "path": string };
+function checkAirconStatusExportInput(value: unknown, path: Path, issues: Issues): value is AirconStatusExportInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "path")) report(issues, path, "must have the property \"path\"");
+    if (Object.hasOwn(value, "path")) {
+      const value1 = value["path"];
+      if (!(typeof value1 === "string")) report(issues, [...path, "path"], "must be a string");
+    }
+  }
+  return issues.length === count;
+}
+export const AirconStatusExportInput = standard(checkAirconStatusExportInput, { "properties":{"path":{"type":"string"}},"required":["path"],"type":"object", $defs });
+
+export type FailureWriteFailed = JsonObject;
+function checkFailureWriteFailed(value: unknown, path: Path, issues: Issues): value is FailureWriteFailed {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  return issues.length === count;
+}
+export const FailureWriteFailed = failure(checkFailureWriteFailed, { "type":"object", $defs });
+
+export type AirconTemperatureSetInput = { readonly "celsius": number };
+function checkAirconTemperatureSetInput(value: unknown, path: Path, issues: Issues): value is AirconTemperatureSetInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "celsius")) report(issues, path, "must have the property \"celsius\"");
+    if (Object.hasOwn(value, "celsius")) {
+      const value1 = value["celsius"];
+      if (!Number.isFinite(value1)) report(issues, [...path, "celsius"], "must be a number");
+      if (typeof value1 === "number") {
+        if (value1 < 16) report(issues, [...path, "celsius"], "must be at least 16");
+        if (value1 > 31) report(issues, [...path, "celsius"], "must be at most 31");
+      }
+    }
+  }
+  return issues.length === count;
+}
+export const AirconTemperatureSetInput = standard(checkAirconTemperatureSetInput, { "properties":{"celsius":{"maximum":31,"minimum":16,"type":"number"}},"required":["celsius"],"type":"object", $defs });
+
+export type AirconStatusChangedInput = JsonObject;
+function checkAirconStatusChangedInput(value: unknown, path: Path, issues: Issues): value is AirconStatusChangedInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  return issues.length === count;
+}
+export const AirconStatusChangedInput = standard(checkAirconStatusChangedInput, { "properties":{},"type":"object", $defs });
+
+export const airconFanSet = {
+  id: "aircon.fan.set",
+  "description": "Set the fan speed.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconFanSetInput,
+  failures: { "Offline": FailureOffline },
+} as const;
+
+export const airconFirmwareUpdate = {
+  id: "aircon.firmware.update",
+  "description": "Install the latest firmware. The unit restarts and is offline for about a minute.",
+  "audience": ["app"],
+  failures: { "Offline": FailureOffline, "UpToDate": FailureUpToDate },
+} as const;
+
+export const airconModeSet = {
+  id: "aircon.mode.set",
+  "description": "Choose how the unit runs.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconModeSetInput,
+  failures: { "Offline": FailureOffline, "PoweredOff": FailurePoweredOff },
+} as const;
+
+export const airconPowerSet = {
+  id: "aircon.power.set",
+  "description": "Turn the unit on or off.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["app","taskbar","cli","mcp","api"],
+  input: AirconPowerSetInput,
+  failures: { "Offline": FailureOffline },
+} as const;
+
+export const airconScheduleSet = {
+  id: "aircon.schedule.set",
+  "description": "Turn the unit on at each given hour, on each given day. The default hour is 7.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconScheduleSetInput,
+  output: Schedule,
+  failures: { "Offline": FailureOffline },
+} as const;
+
+export const airconStatusExport = {
+  id: "aircon.status.export",
+  "description": "Write the status to a JSON file. A cancelled call can still write the file.",
+  "audience": ["cli"],
+  input: AirconStatusExportInput,
+  failures: { "Offline": FailureOffline, "WriteFailed": FailureWriteFailed },
+} as const;
+
+export const airconStatusGet = {
+  id: "aircon.status.get",
+  "description": "Read the unit's power, mode, fan speed, target temperature and room temperature.",
+  "readOnly": true,
+  "audience": ["app","taskbar","cli","mcp","api"],
+  output: Status,
+  state: { schema: Status },
+  failures: { "Offline": FailureOffline },
+} as const;
+
+export const airconTemperatureSet = {
+  id: "aircon.temperature.set",
+  "description": "Set the target temperature in degrees Celsius.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconTemperatureSetInput,
+  failures: { "Offline": FailureOffline },
+} as const;
+
+export const airconStatusChanged = {
+  id: "aircon.status.changed",
+  "description": "The status of the unit changed.",
+  "audience": ["app","taskbar","cli","mcp","api"],
+  input: AirconStatusChangedInput,
+  payload: Status,
+} as const;
+
+export const application = {
+  "title": "Living-room air conditioner",
+  "description": "Control and monitor one split-unit air conditioner on the home network.",
+  "targets": {
+    "api": {
+      "surfaces": [
+        "http"
+      ],
+      "description": "Home-automation systems and scripts."
+    },
+    "app": {
+      "surfaces": [
+        "typescript",
+        "rust",
+        "webmcp",
+        "acme:swift",
+        "acme:kotlin"
+      ],
+      "description": "The phone, desktop and web apps that people use."
+    },
+    "cli": {
+      "surfaces": [
+        "cli"
+      ],
+      "options": {
+        "cli": {
+          "aliases": {
+            "--off": {
+              "capability": "aircon.power.set",
+              "input": {
+                "on": false
+              }
+            },
+            "--on": {
+              "capability": "aircon.power.set",
+              "input": {
+                "on": true
+              }
+            },
+            "aircon power": {
+              "capability": "aircon.power.set"
+            },
+            "fan": {
+              "capability": "aircon.fan.set"
+            },
+            "fan auto": {
+              "capability": "aircon.fan.set",
+              "input": {
+                "speed": "auto"
+              }
+            },
+            "fan high": {
+              "capability": "aircon.fan.set",
+              "input": {
+                "speed": "high"
+              }
+            },
+            "follow": {
+              "event": "aircon.status.changed"
+            },
+            "status": {
+              "capability": "aircon.status.get"
+            }
+          },
+          "default": "status"
+        }
+      }
+    },
+    "mcp": {
+      "surfaces": [
+        "mcp"
+      ],
+      "description": "Agents, through an MCP server."
+    },
+    "taskbar": {
+      "surfaces": [
+        "typescript"
+      ],
+      "description": "A desktop taskbar widget showing the status and a power toggle."
+    }
+  }
+} as const;

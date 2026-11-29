@@ -94,7 +94,7 @@ node catalog.ts
 acid-cat check aircon.acidcat.json
 ```
 
-For a shared catalog, generate the Effect declarations at build time with `acid-cat generate aircon.acidcat.json --core effect --out catalog.generated.ts`. The program imports the declarations and adds its handlers. The air conditioner example checks that the running program writes the same catalog byte for byte.
+For a shared catalog, generate the declarations at build time with `acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts`, or `--core effect` for core-effect. The program imports the declarations and adds its handlers. With `--core ts`, the generated file also checks each value with its own code, so the program needs no schema library. The air conditioner example checks that each TypeScript program writes the same catalog byte for byte.
 
 ### 2. Serve it
 
