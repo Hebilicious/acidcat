@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -13,7 +13,7 @@ function folderOf(t: TestContext) {
   mkdirSync(temporary, { recursive: true });
   const folder = mkdtempSync(join(temporary, "generate-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  return { file: join(folder, "catalog.json"), out: join(folder, "declarations.ts") };
+  return { folder, file: join(folder, "catalog.json"), out: join(folder, "declarations.ts") };
 }
 
 const generate = (file: string, core: string, out: string, ...flags: string[]) =>
@@ -136,4 +136,70 @@ test("generate --core ts stops at a keyword that it cannot check, and writes no 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /store\.save input: .*uniqueItems/u);
   assert.equal(existsSync(out), false);
+});
+
+test("generate --core rust gives a schema with no Rust form the type serde_json::Value, and core-rust still rejects a value that breaks it", (t) => {
+  const { folder, file } = folderOf(t);
+  const out = join(folder, "src", "catalog.rs");
+  mkdirSync(join(folder, "src"));
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["rust"] } },
+    capabilities: { "store.save": {
+      description: "Save an object with exactly one of the two keys.",
+      audience: ["app"],
+      input: { type: "object", properties: { value: { type: "object", oneOf: [{ required: ["a"] }, { required: ["b"] }] } }, required: ["value"] },
+    } },
+  }));
+  const written = generate(file, "rust", out);
+  assert.equal(written.status, 0, written.stderr);
+  assert.match(readFileSync(out, "utf-8"), /pub value: serde_json::Value,/u);
+
+  const core = fileURLToPath(new URL("../../core-rust/", import.meta.url));
+  copyFileSync(join(core, "Cargo.lock"), join(folder, "Cargo.lock"));
+  writeFileSync(join(folder, "Cargo.toml"), `[package]
+name = "generated"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+acid-cat-core = { path = ${JSON.stringify(core)} }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+tokio-util = "0.7"
+
+[workspace]
+`);
+  writeFileSync(join(folder, "src", "main.rs"), `mod catalog;
+
+use std::sync::Arc;
+
+use acid_cat_core::{Kind, Outcome, Session};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+#[tokio::main]
+async fn main() {
+    let save = catalog::store_save::<()>().run(|catalog::StoreSaveInput { value }, _| async move {
+        let _: Value = value;
+        Ok(())
+    });
+    let app = catalog::application().capability(save).build().expect("the application conforms");
+    let session = Session::open(&app, "app", Arc::new(()));
+    let cancel = CancellationToken::new();
+    assert_eq!(session.invoke("store.save", json!({ "value": { "b": 1 } }), &cancel).await, Outcome::Value(Value::Null));
+    let Outcome::CallFailure(failure) = session.invoke("store.save", json!({ "value": { "a": 1, "b": 2 } }), &cancel).await else {
+        panic!("a value that matches both schemas of oneOf is not valid");
+    };
+    assert_eq!(failure.kind, Kind::InvalidInput);
+}
+`);
+  const program = spawnSync("cargo", ["run", "--quiet"], {
+    cwd: folder,
+    env: { ...process.env, CARGO_TARGET_DIR: join(core, "target") },
+    encoding: "utf-8",
+  });
+  assert.equal(program.status, 0, program.stderr);
 });

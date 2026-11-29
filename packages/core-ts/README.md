@@ -138,16 +138,22 @@ The catalog takes the JSON Schema of each schema from one of these, in this orde
 
 A schema that none of these gives makes `catalogOf` and `renderCatalog` throw an error that tells you to give `toJsonSchema`. Each surface takes the same optional `toJsonSchema`. A surface writes the catalog the first time that it needs it, and gives the error then. For example, the HTTP surface gives it when a client asks for `GET /catalog`, not when the server starts. To find the error before you serve, call `renderCatalog` in a test.
 
-### Carry the schemas of a catalog file
+### Carry a JSON Schema that you write
 
-To make the catalog equal a catalog file, give each declaration the schema of the file. `withJsonSchema(schema, jsonSchema)` makes a schema that validates with `schema`, any Standard Schema, and gives `jsonSchema` to the catalog unchanged. Put the types that `jsonSchema` refers to in its `$defs`. The catalog moves them to its own `$defs`.
+`withJsonSchema(schema, jsonSchema)` makes a schema that validates with `schema`, any Standard Schema, and gives `jsonSchema` to the catalog unchanged. Put the types that `jsonSchema` refers to in its `$defs`. The catalog moves them to its own `$defs`.
 
 ```ts
 import { withJsonSchema } from "@acid-cat/core-ts";
-import catalog from "./aircon.acidcat.json" with { type: "json" };
 
-const input = withJsonSchema(z.object({ speed: FanSpeed }), { ...catalog.capabilities["aircon.fan.set"].input, $defs: catalog.$defs });
+const input = withJsonSchema(z.object({ speed: FanSpeed }), {
+  type: "object",
+  properties: { speed: { $ref: "#/$defs/FanSpeed" } },
+  required: ["speed"],
+  $defs: { FanSpeed: { enum: ["auto", "low", "medium", "high"] } },
+});
 ```
+
+To carry the schemas of a catalog file, generate the declarations from the file, as the next section tells. A program does not read the catalog file when it runs.
 
 ### Generate the declarations from a catalog file
 

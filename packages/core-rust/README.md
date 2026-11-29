@@ -117,6 +117,34 @@ An optional `Option` field takes the value of its type, not `null`, so add `#[se
 
 To make the catalog equal a catalog file, give each declaration the schemas of the file with the `*_schema` methods, and each type of its `$defs` with `r#type`. The catalog then has these schemas unchanged.
 
+### Declarations from a catalog file
+
+When the catalog file has another owner, such as a Pkl module, generate the declarations from the file at build time. The program does not read the file when it runs.
+
+```sh
+acid-cat generate aircon.acidcat.json --core rust --out src/catalog.generated.rs
+```
+
+The generated module has a Rust type with `serde` for each schema, a function for each capability and each event, and `application`. Each function gives the id, the description, the audience, the hints and the schemas of the file through the `*_schema` methods. `application` gives the title, the description, the targets with their options, and each type of `$defs` through `r#type`. The program adds only the handlers, the state sources and the availability:
+
+```rust,ignore
+#[rustfmt::skip]
+#[path = "catalog.generated.rs"]
+mod catalog;
+
+let status_get = catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe())
+    .run(|(), call| async move { Ok(call.context().status.borrow().clone()) });
+let app = catalog::application()
+    .capability(status_get)
+    .capability(
+        catalog::aircon_power_set::<Unit>()
+            .run(|catalog::AirconPowerSetInput { on }, call| async move { call.context().power(on) }),
+    )
+    .build()?;
+```
+
+Add the capabilities and the events in the order that the command line lists them. A capability or an event of the file that the program does not add is missing from its catalog, so compare `render_catalog()` with the file in a test. A schema with no Rust form is `serde_json::Value`, and the core still checks each value against the schema of the file. The [README of the command line](../cli/README.md#generate) gives each rule of the module, and the [air conditioner](../../examples/aircon/core-rust/src/main.rs) is a full program.
+
 `render_catalog()` returns the catalog in canonical form. Write it to a file at build time and run `acid-cat check` on it.
 
 `Session::open(&app, target, context)` opens a session in the same process. It serves the [Rust surface](../../spec/surfaces/rust.md), which maps the [programmatic surface](../../spec/surfaces/programmatic.md):

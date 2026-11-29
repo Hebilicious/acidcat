@@ -1,0 +1,541 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Day {
+    #[serde(rename = "mon")]
+    Mon,
+    #[serde(rename = "tue")]
+    Tue,
+    #[serde(rename = "wed")]
+    Wed,
+    #[serde(rename = "thu")]
+    Thu,
+    #[serde(rename = "fri")]
+    Fri,
+    #[serde(rename = "sat")]
+    Sat,
+    #[serde(rename = "sun")]
+    Sun,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FanSpeed {
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "low")]
+    Low,
+    #[serde(rename = "medium")]
+    Medium,
+    #[serde(rename = "high")]
+    High,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Mode {
+    #[serde(rename = "cool")]
+    Cool,
+    #[serde(rename = "heat")]
+    Heat,
+    #[serde(rename = "dry")]
+    Dry,
+    #[serde(rename = "fan")]
+    Fan,
+    #[serde(rename = "auto")]
+    Auto,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Offline {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Schedule {
+    pub days: Vec<Day>,
+    pub hours: Vec<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Status {
+    pub fan: FanSpeed,
+    pub mode: Mode,
+    pub power: bool,
+    #[serde(rename = "roomCelsius")]
+    pub room_celsius: f64,
+    #[serde(rename = "targetCelsius")]
+    pub target_celsius: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconFanSetInput {
+    pub speed: FanSpeed,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconModeSetInput {
+    pub mode: Mode,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconPowerSetInput {
+    pub on: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconScheduleSetInput {
+    pub days: Vec<Day>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hours: Option<Vec<i64>>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconStatusExportInput {
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconTemperatureSetInput {
+    pub celsius: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconStatusChangedInput {}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "_tag")]
+pub enum FailureOffline {
+    Offline(Offline),
+}
+
+impl From<Offline> for FailureOffline {
+    fn from(failure: Offline) -> Self {
+        FailureOffline::Offline(failure)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "_tag")]
+pub enum FailureOfflineOrUpToDate {
+    Offline(Offline),
+    UpToDate {
+        version: String,
+    },
+}
+
+impl From<Offline> for FailureOfflineOrUpToDate {
+    fn from(failure: Offline) -> Self {
+        FailureOfflineOrUpToDate::Offline(failure)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "_tag")]
+pub enum FailureOfflineOrPoweredOff {
+    Offline(Offline),
+    PoweredOff {},
+}
+
+impl From<Offline> for FailureOfflineOrPoweredOff {
+    fn from(failure: Offline) -> Self {
+        FailureOfflineOrPoweredOff::Offline(failure)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "_tag")]
+pub enum FailureOfflineOrWriteFailed {
+    Offline(Offline),
+    WriteFailed {},
+}
+
+impl From<Offline> for FailureOfflineOrWriteFailed {
+    fn from(failure: Offline) -> Self {
+        FailureOfflineOrWriteFailed::Offline(failure)
+    }
+}
+
+pub fn aircon_fan_set<C>() -> acid_cat_core::Capability<C, AirconFanSetInput, (), FailureOffline, AirconFanSetInput> {
+    acid_cat_core::Capability::new("aircon.fan.set", "Set the fan speed.")
+        .destructive(true)
+        .idempotent(true)
+        .audience(["app", "cli", "mcp", "api"])
+        .input_schema::<AirconFanSetInput>(serde_json::json!({
+            "properties": {
+                "speed": {
+                    "$ref": "#/$defs/FanSpeed"
+                }
+            },
+            "required": [
+                "speed"
+            ],
+            "type": "object"
+        }))
+        .failure_schemas::<FailureOffline, &str>([
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+        ])
+}
+
+pub fn aircon_firmware_update<C>() -> acid_cat_core::Capability<C, (), (), FailureOfflineOrUpToDate, acid_cat_core::NoInput> {
+    acid_cat_core::Capability::new("aircon.firmware.update", "Install the latest firmware. The unit restarts and is offline for about a minute.")
+        .audience(["app"])
+        .failure_schemas::<FailureOfflineOrUpToDate, &str>([
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+            ("UpToDate", serde_json::json!({
+                "properties": {
+                    "version": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "version"
+                ],
+                "type": "object"
+            })),
+        ])
+}
+
+pub fn aircon_mode_set<C>() -> acid_cat_core::Capability<C, AirconModeSetInput, (), FailureOfflineOrPoweredOff, AirconModeSetInput> {
+    acid_cat_core::Capability::new("aircon.mode.set", "Choose how the unit runs.")
+        .destructive(true)
+        .idempotent(true)
+        .audience(["app", "cli", "mcp", "api"])
+        .input_schema::<AirconModeSetInput>(serde_json::json!({
+            "properties": {
+                "mode": {
+                    "$ref": "#/$defs/Mode"
+                }
+            },
+            "required": [
+                "mode"
+            ],
+            "type": "object"
+        }))
+        .failure_schemas::<FailureOfflineOrPoweredOff, &str>([
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+            ("PoweredOff", serde_json::json!({
+                "description": "The unit must be on before its mode can change.",
+                "type": "object"
+            })),
+        ])
+}
+
+pub fn aircon_power_set<C>() -> acid_cat_core::Capability<C, AirconPowerSetInput, (), FailureOffline, AirconPowerSetInput> {
+    acid_cat_core::Capability::new("aircon.power.set", "Turn the unit on or off.")
+        .destructive(true)
+        .idempotent(true)
+        .audience(["app", "taskbar", "cli", "mcp", "api"])
+        .input_schema::<AirconPowerSetInput>(serde_json::json!({
+            "properties": {
+                "on": {
+                    "type": "boolean",
+                    "x-mcp-header": "On"
+                }
+            },
+            "required": [
+                "on"
+            ],
+            "type": "object"
+        }))
+        .failure_schemas::<FailureOffline, &str>([
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+        ])
+}
+
+pub fn aircon_schedule_set<C>() -> acid_cat_core::Capability<C, AirconScheduleSetInput, Schedule, FailureOffline, AirconScheduleSetInput> {
+    acid_cat_core::Capability::new("aircon.schedule.set", "Turn the unit on at each given hour, on each given day. The default hour is 7.")
+        .destructive(true)
+        .idempotent(true)
+        .audience(["app", "cli", "mcp", "api"])
+        .input_schema::<AirconScheduleSetInput>(serde_json::json!({
+            "properties": {
+                "days": {
+                    "items": {
+                        "$ref": "#/$defs/Day"
+                    },
+                    "type": "array"
+                },
+                "hours": {
+                    "items": {
+                        "maximum": 23,
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "type": "array"
+                }
+            },
+            "required": [
+                "days"
+            ],
+            "type": "object"
+        }))
+        .output_schema::<Schedule>(serde_json::json!({
+            "$ref": "#/$defs/Schedule"
+        }))
+        .failure_schemas::<FailureOffline, &str>([
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+        ])
+}
+
+pub fn aircon_status_export<C>() -> acid_cat_core::Capability<C, AirconStatusExportInput, (), FailureOfflineOrWriteFailed, AirconStatusExportInput> {
+    acid_cat_core::Capability::new("aircon.status.export", "Write the status to a JSON file. A cancelled call can still write the file.")
+        .audience(["cli"])
+        .input_schema::<AirconStatusExportInput>(serde_json::json!({
+            "properties": {
+                "path": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "path"
+            ],
+            "type": "object"
+        }))
+        .failure_schemas::<FailureOfflineOrWriteFailed, &str>([
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+            ("WriteFailed", serde_json::json!({
+                "type": "object"
+            })),
+        ])
+}
+
+pub fn aircon_status_get<C>(
+    state: impl Fn(&C) -> tokio::sync::watch::Receiver<Status> + Send + Sync + 'static,
+) -> acid_cat_core::Capability<C, (), Status, FailureOffline, acid_cat_core::NoInput> {
+    acid_cat_core::Capability::new("aircon.status.get", "Read the unit's power, mode, fan speed, target temperature and room temperature.")
+        .read_only()
+        .audience(["app", "taskbar", "cli", "mcp", "api"])
+        .output_schema::<Status>(serde_json::json!({
+            "$ref": "#/$defs/Status"
+        }))
+        .failure_schemas::<FailureOffline, &str>([
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+        ])
+        .state_schema(serde_json::json!({
+            "$ref": "#/$defs/Status"
+        }), state)
+}
+
+pub fn aircon_temperature_set<C>() -> acid_cat_core::Capability<C, AirconTemperatureSetInput, (), FailureOffline, AirconTemperatureSetInput> {
+    acid_cat_core::Capability::new("aircon.temperature.set", "Set the target temperature in degrees Celsius.")
+        .destructive(true)
+        .idempotent(true)
+        .audience(["app", "cli", "mcp", "api"])
+        .input_schema::<AirconTemperatureSetInput>(serde_json::json!({
+            "properties": {
+                "celsius": {
+                    "maximum": 31,
+                    "minimum": 16,
+                    "type": "number"
+                }
+            },
+            "required": [
+                "celsius"
+            ],
+            "type": "object"
+        }))
+        .failure_schemas::<FailureOffline, &str>([
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+        ])
+}
+
+pub fn aircon_status_changed<C>() -> acid_cat_core::Event<C, AirconStatusChangedInput, Status, AirconStatusChangedInput> {
+    acid_cat_core::Event::new("aircon.status.changed", "The status of the unit changed.")
+        .audience(["app", "taskbar", "cli", "mcp", "api"])
+        .input_schema::<AirconStatusChangedInput>(serde_json::json!({
+            "properties": {},
+            "type": "object"
+        }))
+        .payload_schema::<Status>(serde_json::json!({
+            "$ref": "#/$defs/Status"
+        }))
+}
+
+pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
+    acid_cat_core::App::new()
+        .title("Living-room air conditioner")
+        .description("Control and monitor one split-unit air conditioner on the home network.")
+        .target_with(
+            "api",
+            acid_cat_core::Target {
+                surfaces: vec!["http".into()],
+                description: Some("Home-automation systems and scripts.".into()),
+                options: None,
+            },
+        )
+        .target_with(
+            "app",
+            acid_cat_core::Target {
+                surfaces: vec!["typescript".into(), "rust".into(), "webmcp".into(), "acme:swift".into(), "acme:kotlin".into()],
+                description: Some("The phone, desktop and web apps that people use.".into()),
+                options: None,
+            },
+        )
+        .target_with(
+            "cli",
+            acid_cat_core::Target {
+                surfaces: vec!["cli".into()],
+                description: None,
+                options: Some(serde_json::json!({
+                    "cli": {
+                        "aliases": {
+                            "--off": {
+                                "capability": "aircon.power.set",
+                                "input": {
+                                    "on": false
+                                }
+                            },
+                            "--on": {
+                                "capability": "aircon.power.set",
+                                "input": {
+                                    "on": true
+                                }
+                            },
+                            "aircon power": {
+                                "capability": "aircon.power.set"
+                            },
+                            "fan": {
+                                "capability": "aircon.fan.set"
+                            },
+                            "fan auto": {
+                                "capability": "aircon.fan.set",
+                                "input": {
+                                    "speed": "auto"
+                                }
+                            },
+                            "fan high": {
+                                "capability": "aircon.fan.set",
+                                "input": {
+                                    "speed": "high"
+                                }
+                            },
+                            "follow": {
+                                "event": "aircon.status.changed"
+                            },
+                            "status": {
+                                "capability": "aircon.status.get"
+                            }
+                        },
+                        "default": "status"
+                    }
+                })),
+            },
+        )
+        .target_with(
+            "mcp",
+            acid_cat_core::Target {
+                surfaces: vec!["mcp".into()],
+                description: Some("Agents, through an MCP server.".into()),
+                options: None,
+            },
+        )
+        .target_with(
+            "taskbar",
+            acid_cat_core::Target {
+                surfaces: vec!["typescript".into()],
+                description: Some("A desktop taskbar widget showing the status and a power toggle.".into()),
+                options: None,
+            },
+        )
+        .r#type("Day", serde_json::json!({
+            "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+            ]
+        }))
+        .r#type("FanSpeed", serde_json::json!({
+            "enum": [
+                "auto",
+                "low",
+                "medium",
+                "high"
+            ]
+        }))
+        .r#type("Mode", serde_json::json!({
+            "enum": [
+                "cool",
+                "heat",
+                "dry",
+                "fan",
+                "auto"
+            ]
+        }))
+        .r#type("Offline", serde_json::json!({
+            "properties": {
+                "since": {
+                    "format": "date-time",
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        }))
+        .r#type("Schedule", serde_json::json!({
+            "properties": {
+                "days": {
+                    "items": {
+                        "$ref": "#/$defs/Day"
+                    },
+                    "type": "array"
+                },
+                "hours": {
+                    "items": {
+                        "maximum": 23,
+                        "minimum": 0,
+                        "type": "integer"
+                    },
+                    "type": "array"
+                }
+            },
+            "required": [
+                "days",
+                "hours"
+            ],
+            "type": "object"
+        }))
+        .r#type("Status", serde_json::json!({
+            "properties": {
+                "fan": {
+                    "$ref": "#/$defs/FanSpeed"
+                },
+                "mode": {
+                    "$ref": "#/$defs/Mode"
+                },
+                "power": {
+                    "type": "boolean"
+                },
+                "roomCelsius": {
+                    "type": "number"
+                },
+                "targetCelsius": {
+                    "type": "number"
+                }
+            },
+            "required": [
+                "power",
+                "mode",
+                "fan",
+                "targetCelsius",
+                "roomCelsius"
+            ],
+            "type": "object"
+        }))
+}

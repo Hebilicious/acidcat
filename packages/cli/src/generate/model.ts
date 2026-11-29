@@ -26,11 +26,11 @@ export interface Declarations {
 
 export class GenerateError extends Error {}
 
-const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const words = (text: string) => text.split(/[^A-Za-z0-9]+/u).map(upperFirst).join("");
+export const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+export const words = (text: string) => text.split(/[^A-Za-z0-9]+/u).map(upperFirst).join("");
 const camelCase = (id: string) => id.replace(/[.-]([a-z0-9])/gu, (_, next: string) => next.toUpperCase());
 
-function uniqueNames(reserved: readonly string[]) {
+export function uniqueNames(reserved: readonly string[]) {
   const used = new Set(reserved);
   return (base: string) => {
     let name = base;

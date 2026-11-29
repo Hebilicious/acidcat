@@ -189,13 +189,16 @@ Use `Event.make` with the event declaration and its `subscribe` function. For a 
 
 The generated file imports `@acid-cat/core-effect/JsonSchema` only when Effect cannot express a schema of the catalog, for example an object with `additionalProperties: false`. That module checks each value against the JSON Schema with `ajv`. `ajv` is an optional peer dependency of `@acid-cat/core-effect`: add it to the dependencies of a program whose generated file has this import.
 
-The catalog has the JSON Schema that Effect derives from each schema. `App.withJsonSchema(jsonSchema)` gives a schema a JSON Schema that the catalog has in place of the derived one, unchanged. The schema still decodes and encodes the values. Use it to make the catalog equal a catalog file: give each declaration the schema of the file. Put the types that the JSON Schema refers to in its `$defs`. The catalog moves them to its own `$defs`. A failure is still a `Schema.TaggedStruct`, because its tag comes from the struct.
+The catalog has the JSON Schema that Effect derives from each schema. `App.withJsonSchema(jsonSchema)` gives a schema a JSON Schema that the catalog has in place of the derived one, unchanged. The schema still decodes and encodes the values. Put the types that the JSON Schema refers to in its `$defs`. The catalog moves them to its own `$defs`. A failure is still a `Schema.TaggedStruct`, because its tag comes from the struct. The generated declarations use it to carry the schemas of a catalog file, so a program does not read the file when it runs.
 
 ```ts
-import catalog from "./aircon.acidcat.json" with { type: "json" };
-
 const input = Schema.Struct({ speed: FanSpeed }).pipe(
-  App.withJsonSchema({ ...catalog.capabilities["aircon.fan.set"].input, $defs: catalog.$defs }),
+  App.withJsonSchema({
+    type: "object",
+    properties: { speed: { $ref: "#/$defs/FanSpeed" } },
+    required: ["speed"],
+    $defs: { FanSpeed: { enum: ["auto", "low", "medium", "high"] } },
+  }),
 );
 ```
 

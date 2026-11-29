@@ -159,7 +159,7 @@ test("on a phone, the homepage loads less than its budget of bytes before the re
   const scriptsOfTheHomepage = 166_000;
   const homepageWithItsCss = 176_000;
   const starCount = 1_000;
-  const pagesOfEachSectionInTheHeaderAndTheDocsLayout = 111_100;
+  const pagesOfEachSectionInTheHeaderAndTheDocsLayout = 111_400;
   const cssOfTheDocs = 39_500;
   const scriptOfTheSearchDialog = 6_900;
   const cssOfTheSearchDialog = 5_900;

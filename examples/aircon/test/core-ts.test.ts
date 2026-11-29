@@ -17,7 +17,7 @@ import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
 import { assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
-import { writtenText } from "./shape.ts";
+import { writtenText } from "./catalog-file.ts";
 
 const OFF: Status = { power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 };
 

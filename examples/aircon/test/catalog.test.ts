@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { writtenText as expected } from "./catalog-file.ts";
+
 const directory = new URL("../catalog/", import.meta.url).pathname;
-const expected = readFileSync(new URL("../catalog/aircon.acidcat.json", import.meta.url), "utf-8");
 
 const output = (command: string, args: readonly string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) =>
   execFileSync(command, args, { cwd: options.cwd ?? directory, env: options.env ?? process.env, encoding: "utf-8" });

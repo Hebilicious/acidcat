@@ -1,13 +1,13 @@
 ---
 title: The air conditioner on the Rust core
-description: The air conditioner on acid-cat-core, as one Rust program with the subcommands cli, mcp-stdio and serve.
+description: The air conditioner on acid-cat-core, with generated declarations, as one Rust program with the subcommands cli, mcp-stdio and serve.
 sidebar:
   order: 4
   label: Rust core
 tableOfContents: false
 ---
 
-<FileLink file="core-rust/src/main.rs" /> defines the application with `acid-cat-core` and serves it as one program. Its tests open the `app` target through the Rust surface.
+<FileLink file="core-rust/src/main.rs" /> adds the handlers to the declarations of <FileLink file="core-rust/src/catalog.generated.rs" />, which `acid-cat generate --core rust` writes from the catalog, and serves the application as one program. Its tests open the `app` target through the Rust surface.
 
 Run it from `examples/aircon`. `cargo run` builds the program first:
 

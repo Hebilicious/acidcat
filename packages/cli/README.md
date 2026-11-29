@@ -5,7 +5,7 @@ The AcidCat command line, published on npm as `@acid-cat/cli`. It gives the `aci
 ```sh
 acid-cat check [--strict] [--output json] <catalog.json ...>  # check catalogs
 acid-cat format [--write] <catalog.json ...>  # write catalogs in canonical form
-acid-cat generate <catalog.json> --core effect|ts --out <file.ts> [--check]  # write the declarations of a catalog
+acid-cat generate <catalog.json> --core effect|ts|rust --out <file> [--check]  # write the declarations of a catalog
 acid-cat target <catalog.json> <target>       # write the catalog of one target
 acid-cat conform --mcp <url> [--mcp-handshake] --mcp-stdio "<command>" --http <url> --cli "<command>" --webmcp <url> [--deadline <ms>] [--max-bytes <n>] [--output json]  # test an implementation
   [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>]
@@ -50,9 +50,18 @@ The exit code is 1 with errors, and 0 otherwise. With `--strict`, warnings also 
 
 ## generate
 
-Use a catalog file as the build input of a program. The command writes one TypeScript module for the core that `--core` names: `effect` for `@acid-cat/core-effect`, `ts` for `@acid-cat/core-ts`. The module exports the types of the catalog (`$defs`), a schema and a type for each type and each other schema, a declaration for each capability and event, and the application title, description and targets. The targets include the command-line aliases. A declaration has every member of a capability or an event except its handler: spread it into the function that makes the capability or the event, and add the handler, the state source and the availability. Each schema carries its JSON Schema from the catalog, so the core writes the catalog again byte for byte.
+Use a catalog file as the build input of a program. The command writes one file for the core that `--core` names: a TypeScript module with `effect` for `@acid-cat/core-effect` and `ts` for `@acid-cat/core-ts`, and a Rust module with `rust` for `acid-cat-core`. The TypeScript module exports the types of the catalog (`$defs`), a schema and a type for each type and each other schema, a declaration for each capability and event, and the application title, description and targets. The targets include the command-line aliases. A declaration has every member of a capability or an event except its handler: spread it into the function that makes the capability or the event, and add the handler, the state source and the availability. Each schema carries its JSON Schema from the catalog, so the core writes the catalog again byte for byte.
 
 With `--core effect`, each schema is an Effect schema. If Effect cannot express a schema, the program accepts a JSON value and checks it against that schema. The generated file then imports `@acid-cat/core-effect/JsonSchema`, and the program needs the package `ajv`.
+
+With `--core rust`, the module holds:
+
+- A Rust type with `serde` for each type of `$defs` and each other schema: a struct for an object with `properties`, an enum for an `enum` of strings, `Vec` for an array, `Option` for a property that is not required, `String`, `bool`, `i64` and `f64`, and the named type for a `$ref`. A property name that is not snake case gets `#[serde(rename)]`. A schema with no Rust form, for example one with `oneOf`, is `serde_json::Value`. The back end never stops for a keyword: the core checks each value against the JSON Schema of the catalog.
+- An enum with `#[serde(tag = "_tag")]` for each different set of failures, for example `FailureOfflineOrPoweredOff`, with one variant for each tag. A failure that is a `$ref` to an object type is a variant that holds that type, and the enum implements `From` for it.
+- A function for each capability and each event, for example `aircon_status_get`, that returns a `Capability` or an `Event` with the id, the description, the audience, the hints and the schemas of the catalog. The function of a capability with state takes the state source. Add the availability, then the handler with `run` or `subscribe`.
+- `application()`, which returns the `App` with the title, the description, the targets with their options and the types of `$defs`, and no capabilities. Add each capability and each event in the order that the command line lists them. A capability or an event that the program does not add is missing from its catalog, so the byte comparison with the catalog file finds it.
+
+acid-cat-core cannot write a member of a capability, an event or a target that starts with `x-`, so for such a member the command writes no file and exits with 1. The module holds each schema as `serde_json::json!`. Include it with `#[rustfmt::skip]` and `#[path = "catalog.generated.rs"] mod catalog;`, because `cargo fmt` formats the module in a different way. The program needs `serde`, `serde_json`, and `tokio` if a capability has state.
 
 With `--core ts`, the module holds the check of each schema as code: a function that checks a JSON value and gives each issue with a message and a path. Each schema is a [Standard Schema](https://standardschema.dev) that calls this function. The module imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. A failure schema checks the failure without its `_tag`. The back end checks these keywords:
 
@@ -66,7 +75,7 @@ With `--core ts`, the module holds the check of each schema as code: a function 
 
 The annotations `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `$schema` and each member that starts with `x-` need no check. `format` is an annotation, as JSON Schema 2020-12 defines it by default: the check accepts a string in any format. The other cores also accept it. For any other keyword, the command writes no file, names the keyword and the place in the catalog, and exits with 1.
 
-Commit the generated file beside the program. Run the same command with `--check` in CI. It writes nothing and exits with 0 for the current file or 1 for a stale or missing file. See the [Effect example](../../examples/aircon/core-effect/aircon.ts) and the [TypeScript example](../../examples/aircon/core-ts/aircon.ts) for the handlers.
+Commit the generated file beside the program. Run the same command with `--check` in CI. It writes nothing and exits with 0 for the current file or 1 for a stale or missing file. See the [Effect example](../../examples/aircon/core-effect/aircon.ts), the [TypeScript example](../../examples/aircon/core-ts/aircon.ts) and the [Rust example](../../examples/aircon/core-rust/src/main.rs) for the handlers.
 
 ## target
 

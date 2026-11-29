@@ -16,7 +16,7 @@ The catalog is a JSON document, but you seldom write the JSON yourself. Write a 
 
 When no code writes the catalog, use Pkl. Pkl checks the catalog rules while you write.
 
-When several implementations share a catalog file, a declaration in each core can carry the schemas of the file: `withJsonSchema` in core-ts, `App.withJsonSchema` in core-effect, and the `*_schema` methods in core-rust. The core then writes these schemas unchanged, so the catalog of each program can equal the file byte for byte.
+When several implementations share a catalog file, one owner writes the file, and each other program generates its declarations from the file at build time with [`acid-cat generate`](/docs/reference/cli/#generate), for core-effect, core-ts or core-rust. Each generated declaration carries the schemas of the file, and the core writes these schemas unchanged, so the catalog of each program equals the file byte for byte. No program reads the file when it runs.
 
 ## The same steps in every language
 
