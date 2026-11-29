@@ -1,9 +1,9 @@
 ---- MODULE Session ----
 CONSTANTS Calls, Subscriptions
 
-VARIABLES session, phase, outcome, cancelled
+VARIABLES session, phase, outcome, cancelled, late
 
-vars == <<session, phase, outcome, cancelled>>
+vars == <<session, phase, outcome, cancelled, late>>
 
 Work == Calls \cup Subscriptions
 
@@ -25,28 +25,30 @@ Init ==
     /\ phase = [x \in Work |-> "unsent"]
     /\ outcome = [x \in Work |-> "none"]
     /\ cancelled = {}
+    /\ late = {}
 
 End(x, o) ==
     /\ phase' = [phase EXCEPT ![x] = "ended"]
     /\ outcome' = [outcome EXCEPT ![x] = o]
-    /\ UNCHANGED <<session, cancelled>>
+    /\ UNCHANGED <<session, cancelled, late>>
 
 Call(c) ==
     /\ phase[c] = "unsent"
     /\ phase' = [phase EXCEPT ![c] = "running"]
+    /\ late' = IF Open THEN late ELSE late \cup {c}
     /\ UNCHANGED <<session, outcome, cancelled>>
 
-\* spec/invocation.md, Sessions: when a session starts to close, it cancels its work, and a call after
-\* this time fails as cancelled.
+\* spec/invocation.md, Sessions: a call after the session starts to close fails as cancelled. The session
+\* also cancels the calls that run, but as with a cancel of the client, a call can end with its result first.
 CallEnds(c, o) ==
     /\ phase[c] = "running"
-    /\ o \in IF Open THEN CallOutcomes ELSE {"cancelled"}
+    /\ o \in IF c \in late THEN {"cancelled"} ELSE CallOutcomes
     /\ End(c, o)
 
 Subscribe(s) ==
     /\ phase[s] = "unsent"
     /\ phase' = [phase EXCEPT ![s] = "pending"]
-    /\ UNCHANGED <<session, outcome, cancelled>>
+    /\ UNCHANGED <<session, outcome, cancelled, late>>
 
 \* spec/events.md, Sessions and concurrency: a subscription that starts after the session starts to
 \* close fails as cancelled.
@@ -54,7 +56,7 @@ SubscriptionStarts(s) ==
     /\ phase[s] = "pending"
     /\ Open
     /\ phase' = [phase EXCEPT ![s] = "active"]
-    /\ UNCHANGED <<session, outcome, cancelled>>
+    /\ UNCHANGED <<session, outcome, cancelled, late>>
 
 SubscriptionFails(s, k) ==
     /\ phase[s] = "pending"
@@ -82,17 +84,17 @@ Cancel(x) ==
     /\ phase[x] \in {"running", "pending", "active"}
     /\ x \notin cancelled
     /\ cancelled' = cancelled \cup {x}
-    /\ UNCHANGED <<session, phase, outcome>>
+    /\ UNCHANGED <<session, phase, outcome, late>>
 
 StartClosing ==
     /\ session = "open"
     /\ session' = "closing"
-    /\ UNCHANGED <<phase, outcome, cancelled>>
+    /\ UNCHANGED <<phase, outcome, cancelled, late>>
 
 Close ==
     /\ session = "closing"
     /\ session' = "closed"
-    /\ UNCHANGED <<phase, outcome, cancelled>>
+    /\ UNCHANGED <<phase, outcome, cancelled, late>>
 
 Next ==
     \/ StartClosing
@@ -130,8 +132,8 @@ CancelEndsNoOther ==
     [][\A x \in Work : x \notin cancelled /\ x \in cancelled' =>
         \A y \in Work \ {x} : Ended(y)' => Ended(y)]_vars
 
-ClosingCancelsCalls ==
-    [][\A c \in Calls : ~Open /\ ~Ended(c) /\ Ended(c)' => outcome'[c] = "cancelled"]_vars
+LateCallsAreCancelled ==
+    [][\A c \in Calls : c \in late /\ ~Ended(c) /\ Ended(c)' => outcome'[c] = "cancelled"]_vars
 
 ClosingStopsSubscribing ==
     [][\A s \in Subscriptions : ~Open /\ phase[s] = "pending" =>

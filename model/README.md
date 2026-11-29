@@ -167,6 +167,7 @@ The variables are those that a client can see:
 | `phase` | For each call: `"unsent"`, `"running"` or `"ended"`. For each subscription: `"unsent"`, `"pending"` (asked for, not started), `"active"` or `"ended"` |
 | `outcome` | For each call or subscription that ended: the outcome of the call, the kind of call failure before the first occurrence, or `"complete"`, `"cancelled"` or `"internal"` for a subscription that started. `"none"` before the end |
 | `cancelled` | The calls and the subscriptions that the client cancelled |
+| `late` | The calls that the client sent after the session started to close |
 
 The actions are the steps that a client sends or receives: `Call`, `CallEnds`, `Subscribe`, `SubscriptionStarts`, `SubscriptionFails`, `Occurrence`, `SubscriptionEnds`, `Cancel`, `StartClosing` and `Close`. The parameters of an action are the call or the subscription, and the outcome or the end.
 
@@ -175,6 +176,7 @@ Where the specification allows more than one order, the model allows each one:
 - A cancellation is a request. A call that the client cancels can still end with a value, and a subscription that the client cancels can still end as complete, when the provider ended it first. After a cancellation, a subscription gives no more occurrences.
 - The provider can end any call as `cancelled`, and can fail any subscription that did not start as `cancelled`.
 - A subscription can stay without an end while the session is open. Only the client or the end of the session stops it.
+- The session cancels the calls that run when it starts to close. As with a cancellation of the client, such a call can still end with its result, when the provider ended it first.
 - A client can call or subscribe after the session starts to close. The call ends as `cancelled`, and the subscription fails as `cancelled`. A subscription that did not start when the session started to close also fails as `cancelled`.
 - A session is closed after it is closing. Calls and subscriptions can still end after that.
 
@@ -188,7 +190,7 @@ Each property is in [`Session.tla`](lifecycle/Session.tla) and listed in [`Sessi
 | --- | --- | --- |
 | `EndsOnce` | Safety | A call or a subscription that ended does not end again or change its outcome. |
 | `CancelEndsNoOther` | Safety | The cancellation of a call or a subscription ends no other call or subscription. |
-| `ClosingCancelsCalls` | Safety | A call that ends after the session starts to close ends as `cancelled`. |
+| `LateCallsAreCancelled` | Safety | A call that the client sent after the session started to close ends as `cancelled`. |
 | `ClosingStopsSubscribing` | Safety | After the session starts to close, no subscription starts, and a subscription that did not start fails as `cancelled`. |
 | `ClosingCompletesSubscriptions` | Safety | A subscription that started and ends after the session starts to close ends as complete, or as cancelled when the client cancelled it. |
 | `EveryCallEnds` | Liveness | Each call ends. |
