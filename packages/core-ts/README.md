@@ -136,7 +136,7 @@ The catalog takes the JSON Schema of each schema from one of these, in this orde
 2. The option `toJsonSchema`, when you give it. Pass your schema library's converter.
 3. A schema that gives its own JSON Schema through [Standard JSON Schema](https://standardschema.dev/json-schema), for example a Zod schema: its output JSON Schema, draft 2020-12.
 
-A schema that none of these gives makes `catalogOf`, `renderCatalog` and each surface throw an error that tells you to give `toJsonSchema`. Each surface takes the same optional `toJsonSchema`.
+A schema that none of these gives makes `catalogOf` and `renderCatalog` throw an error that tells you to give `toJsonSchema`. Each surface takes the same optional `toJsonSchema`. A surface writes the catalog the first time that it needs it, and gives the error then. For example, the HTTP surface gives it when a client asks for `GET /catalog`, not when the server starts. To find the error before you serve, call `renderCatalog` in a test.
 
 ### Carry the schemas of a catalog file
 

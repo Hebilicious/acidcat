@@ -1,5 +1,5 @@
 import { canonicalText } from "@acid-cat/catalog";
-import { isJsonObject, objectInput, REFERENCE } from "@acid-cat/spec-ts";
+import { isJsonObject, moveDefinitions, objectInput, REFERENCE } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument, CatalogEvent, JsonObject } from "@acid-cat/spec-ts";
 import { Predicate, Schema } from "effect";
 import { dual } from "effect/Function";
@@ -132,21 +132,11 @@ export const withJsonSchema: {
   <S extends Schema.Top>(schema: S, jsonSchema: JsonObject): S["Rebuild"];
 } = dual(2, <S extends Schema.Top>(schema: S, jsonSchema: JsonObject): S["Rebuild"] => schema.annotate({ [jsonSchemaKey]: jsonSchema }));
 
-interface JsonSchemaDocument {
-  readonly schema: JsonObject;
-  readonly definitions: { readonly [name: string]: JsonObject };
-}
-
-function jsonSchemaDocument(schema: Schema.Top, where: string): JsonSchemaDocument {
+function jsonSchemaWithDefinitions(schema: Schema.Top): JsonObject {
   const carried = Schema.resolveAnnotations(schema)?.[jsonSchemaKey];
-  if (!isJsonObject(carried)) return Schema.toJsonSchemaDocument(schema, { includeAnnotationKey: isExtensionMember });
-  const { $defs, ...json } = carried;
-  const definitions: Record<string, JsonObject> = {};
-  for (const [name, definition] of Object.entries(isJsonObject($defs) ? $defs : {})) {
-    if (!isJsonObject(definition)) throw new Error(`${where}: the type ${name} is not an object. Give each type as an object.`);
-    definitions[name] = definition;
-  }
-  return { schema: json, definitions };
+  if (isJsonObject(carried)) return carried;
+  const { schema: json, definitions } = Schema.toJsonSchemaDocument(schema, { includeAnnotationKey: isExtensionMember });
+  return Object.keys(definitions).length === 0 ? json : { ...json, $defs: definitions };
 }
 
 const documents = new WeakMap<App<unknown>, CatalogDocument>();
@@ -167,17 +157,7 @@ export function document(app: App<unknown>): CatalogDocument {
 function write(app: App<unknown>): CatalogDocument {
   const types: Record<string, JsonObject> = {};
 
-  const toJson = (schema: Schema.Top, where: string): JsonObject => {
-    const { schema: json, definitions } = jsonSchemaDocument(schema, where);
-    for (const [name, definition] of Object.entries(definitions)) {
-      const existing = types[name];
-      if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(definition)) {
-        throw new Error(`${where}: two different schemas have the identifier ${name}. Give each one its own identifier.`);
-      }
-      types[name] = definition;
-    }
-    return json;
-  };
+  const toJson = (schema: Schema.Top, where: string): JsonObject => moveDefinitions(jsonSchemaWithDefinitions(schema), types, where);
 
   const capabilities: Record<string, CatalogCapability> = {};
   for (const capability of app.capabilities) {

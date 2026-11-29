@@ -131,6 +131,7 @@
         "type": "object"
       },
       "payload": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
           "at": {
             "format": "date-time",

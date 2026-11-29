@@ -1068,6 +1068,59 @@ pub(crate) fn subscription<C>(
     }
 }
 
+struct DerivedSchema<'a> {
+    failure_tag: Option<&'a String>,
+    schema: &'a mut Value,
+}
+
+fn derived_schemas<'a, C>(
+    capabilities: &'a mut [CapabilityDefinition<C>],
+    events: &'a mut [EventDefinition<C>],
+) -> Vec<DerivedSchema<'a>> {
+    let mut schemas = Vec::new();
+    for capability in capabilities.iter_mut() {
+        let derived = capability.derived;
+        let state = capability.state.as_mut().map(|(schema, _)| schema);
+        [
+            (derived.input, capability.input.as_mut()),
+            (derived.output, capability.output.as_mut()),
+            (derived.state, state),
+        ]
+        .into_iter()
+        .filter_map(|(derived, schema)| schema.filter(|_| derived))
+        .for_each(|schema| {
+            schemas.push(DerivedSchema {
+                failure_tag: None,
+                schema,
+            })
+        });
+        if derived.failures {
+            for (tag, schema) in capability.failures.iter_mut() {
+                schemas.push(DerivedSchema {
+                    failure_tag: Some(&*tag),
+                    schema,
+                });
+            }
+        }
+    }
+    for event in events.iter_mut() {
+        let derived = event.derived;
+        [
+            (derived.input, event.input.as_mut()),
+            (derived.payload, event.payload.as_mut()),
+        ]
+        .into_iter()
+        .filter_map(|(derived, schema)| schema.filter(|_| derived))
+        .for_each(|schema| {
+            schemas.push(DerivedSchema {
+                failure_tag: None,
+                schema,
+            })
+        });
+    }
+    schemas
+}
+
 fn share_types<C>(
     capabilities: &mut [CapabilityDefinition<C>],
     events: &mut [EventDefinition<C>],
@@ -1090,33 +1143,15 @@ fn share_types<C>(
             None => candidates.push((name, schema, 1)),
         }
     };
-    for capability in capabilities.iter() {
-        let derived = capability.derived;
-        [
-            (derived.input, &capability.input),
-            (derived.output, &capability.output),
-        ]
-        .into_iter()
-        .filter_map(|(derived, schema)| schema.as_ref().filter(|_| derived))
-        .for_each(|schema| note(named(schema)));
-        if let Some((schema, _)) = capability.state.as_ref().filter(|_| derived.state) {
-            note(named(schema));
-        }
-        if derived.failures {
-            for (tag, schema) in &capability.failures {
-                note(Some((tag.clone(), schema.clone())));
-            }
-        }
-    }
-    for event in events.iter() {
-        let derived = event.derived;
-        [
-            (derived.input, &event.input),
-            (derived.payload, &event.payload),
-        ]
-        .into_iter()
-        .filter_map(|(derived, schema)| schema.as_ref().filter(|_| derived))
-        .for_each(|schema| note(named(schema)));
+    for DerivedSchema {
+        failure_tag,
+        schema,
+    } in derived_schemas(capabilities, events)
+    {
+        note(match failure_tag {
+            Some(tag) => Some((tag.clone(), schema.clone())),
+            None => named(schema),
+        });
     }
     let is_type_name = |name: &str| {
         name.chars()
@@ -1151,33 +1186,7 @@ fn share_types<C>(
         }
         types.insert(name.clone(), stored);
     }
-    for capability in capabilities.iter_mut() {
-        let derived = capability.derived;
-        [
-            (derived.input, &mut capability.input),
-            (derived.output, &mut capability.output),
-        ]
-        .into_iter()
-        .filter_map(|(derived, schema)| schema.as_mut().filter(|_| derived))
-        .for_each(reference);
-        if let Some((schema, _)) = capability.state.as_mut().filter(|_| derived.state) {
-            reference(schema);
-        }
-        if derived.failures {
-            capability
-                .failures
-                .iter_mut()
-                .for_each(|(_, schema)| reference(schema));
-        }
-    }
-    for event in events.iter_mut() {
-        let derived = event.derived;
-        [
-            (derived.input, &mut event.input),
-            (derived.payload, &mut event.payload),
-        ]
-        .into_iter()
-        .filter_map(|(derived, schema)| schema.as_mut().filter(|_| derived))
-        .for_each(reference);
+    for DerivedSchema { schema, .. } in derived_schemas(capabilities, events) {
+        reference(schema);
     }
 }

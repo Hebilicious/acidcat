@@ -39,7 +39,7 @@ test("two different schemas with the same identifier stop the catalog", () => {
   const capability = (id: string, choices: readonly [string, string]) =>
     Capability.make({ id, description: "Use a choice.", audience: ["mcp"], input: Schema.Struct({ choice: Schema.Literals(choices).annotate({ identifier: "Choice" }) }), run: () => Effect.succeed(null) });
   const app = App.make({ targets: { mcp: { surfaces: ["mcp"] } }, capabilities: [capability("probe.first", ["a", "b"]), capability("probe.second", ["c", "d"])] });
-  assert.throws(() => App.document(app), /probe\.second: two different schemas have the identifier Choice/);
+  assert.throws(() => App.document(app), /probe\.second: two different schemas have the name Choice/);
 });
 
 test("an input that is a union of objects is an object schema, and the catalog conforms", () => {

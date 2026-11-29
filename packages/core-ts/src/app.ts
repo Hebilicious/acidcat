@@ -1,5 +1,5 @@
 import { canonicalText } from "@acid-cat/catalog";
-import { isJsonObject, objectInput } from "@acid-cat/spec-ts";
+import { isJsonObject, moveDefinitions, objectInput } from "@acid-cat/spec-ts";
 import type { Availability, CatalogCapability, CatalogDocument, CatalogEvent, Emitted, JsonObject, Result } from "@acid-cat/spec-ts";
 
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "./standard-schema.ts";
@@ -377,16 +377,9 @@ function write(app: App<never>, toJsonSchema: ToJsonSchema | undefined): Catalog
   const types: Record<string, JsonObject> = {};
 
   const toJson = (schema: StandardSchemaV1, where: string): JsonObject => {
-    const { $schema: _, $defs, ...json } = jsonSchemaOf(schema, toJsonSchema, where);
-    for (const [name, definition] of Object.entries(isJsonObject($defs) ? $defs : {})) {
-      if (!isJsonObject(definition)) throw new Error(`${where}: the schema ${name} is not an object. Give each named schema as an object.`);
-      const existing = types[name];
-      if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(definition)) {
-        throw new Error(`${where}: two different schemas have the name ${name}. Give each one its own name.`);
-      }
-      types[name] = definition;
-    }
-    return json;
+    const json = jsonSchemaOf(schema, toJsonSchema, where);
+    const { $schema: _, ...derived } = json;
+    return moveDefinitions(carried.has(schema) ? json : derived, types, where);
   };
 
   const capabilities: Record<string, CatalogCapability> = {};

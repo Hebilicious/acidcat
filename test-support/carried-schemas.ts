@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 
-type JsonObject = { readonly [key: string]: unknown };
-
-const isJsonObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+import { isJsonObject } from "../packages/spec-ts/src/index.ts";
+import type { JsonObject } from "../packages/spec-ts/src/index.ts";
 
 export const carriedCatalog = readFileSync(new URL("carried-schemas.acidcat.json", import.meta.url), "utf-8");
 
