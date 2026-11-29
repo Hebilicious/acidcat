@@ -227,6 +227,24 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
     (app, output.formats(formats))
 }
 
+fn forwarded_unit(provider: Arc<dyn acid_cat_core::Provider>) -> Arc<Application<Unit>> {
+    let to = move |_: &Unit| provider.clone();
+    catalog::application()
+        .capability(catalog::aircon_fan_set().forward(to.clone()))
+        .capability(catalog::aircon_firmware_update().forward(to.clone()))
+        .capability(catalog::aircon_mode_set().forward(to.clone()))
+        .capability(catalog::aircon_power_set().forward(to.clone()))
+        .capability(catalog::aircon_schedule_set().forward(to.clone()))
+        .capability(catalog::aircon_status_export().forward(to.clone()))
+        .capability(catalog::aircon_temperature_set().forward(to.clone()))
+        .capability(
+            catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe()).forward(to.clone()),
+        )
+        .event(catalog::aircon_status_changed().forward(to))
+        .build()
+        .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"))
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -241,21 +259,20 @@ async fn main() {
                 files: true,
                 ..Unit::default()
             });
-            let mut options = CliOptions::new("aircon", "0.1.0").output(output);
-            if let Ok(url) = std::env::var("AIRCON_URL") {
-                match HttpClient::new(&url) {
-                    Ok(client) => {
-                        options = options.remote(match std::env::var_os("AIRCON_SOCKET") {
-                            Some(socket) => client.unix_socket(socket),
-                            None => client,
-                        })
-                    }
-                    Err(problem) => {
-                        eprintln!("AIRCON_URL: {problem}");
-                        std::process::exit(2);
-                    }
-                }
-            }
+            let options = CliOptions::new("aircon", "0.1.0").output(output);
+            let app = if let Ok(url) = std::env::var("AIRCON_URL") {
+                let client = HttpClient::new(&url).unwrap_or_else(|problem| {
+                    eprintln!("AIRCON_URL: {problem}");
+                    std::process::exit(2);
+                });
+                let client = match std::env::var_os("AIRCON_SOCKET") {
+                    Some(socket) => client.unix_socket(socket),
+                    None => client,
+                };
+                forwarded_unit(Arc::new(client))
+            } else {
+                app
+            };
             std::process::exit(run_cli_process(app, unit, options, args[1..].to_vec()).await);
         }
         Some("serve") => {
