@@ -2,7 +2,7 @@ import { canonicalText } from "@acid-cat/catalog";
 import { isJsonObject, objectInput } from "@acid-cat/spec-ts";
 import type { Availability, CatalogCapability, CatalogDocument, CatalogEvent, Emitted, JsonObject, Result } from "@acid-cat/spec-ts";
 
-import type { StandardSchemaV1 } from "./standard-schema.ts";
+import type { StandardJSONSchemaV1, StandardSchemaV1 } from "./standard-schema.ts";
 
 export interface Observable<T> {
   getSnapshot(): T;
@@ -301,19 +301,68 @@ export interface App<Context = unknown> {
 
 export const defineApp = <Context = unknown>(app: App<Context>): App<Context> => app;
 
-/** Converts a schema to JSON Schema 2020-12, for example `(schema) => z.toJSONSchema(schema)` with Zod. */
+/**
+ * Converts a schema to JSON Schema 2020-12, for example `(schema) => z.toJSONSchema(schema)` with Zod. The catalog
+ * uses it for each schema that `withJsonSchema` did not make. A schema that gives its own JSON Schema (Standard JSON
+ * Schema) needs no converter.
+ */
 export type ToJsonSchema = (schema: StandardSchemaV1) => JsonObject;
 
-const catalogs = new WeakMap<App<never>, WeakMap<ToJsonSchema, CatalogDocument>>();
+export interface CatalogOptions {
+  readonly toJsonSchema?: ToJsonSchema | undefined;
+}
+
+const carried = new WeakSet<StandardSchemaV1>();
+
+/**
+ * A schema that validates with `schema` and gives `jsonSchema` to the catalog unchanged, for example a schema of a
+ * catalog file. Put the types that `jsonSchema` refers to in its `$defs`: the catalog writes them in its own `$defs`.
+ */
+export function withJsonSchema<Input, Output>(
+  schema: StandardSchemaV1<Input, Output>,
+  jsonSchema: JsonObject,
+): StandardSchemaV1<Input, Output> & StandardJSONSchemaV1<Input, Output> {
+  const { vendor, types } = schema["~standard"];
+  const give = (options: StandardJSONSchemaV1.Options): JsonObject => {
+    if (options.target !== "draft-2020-12") throw new Error(`The schema has JSON Schema draft-2020-12 only, not ${options.target}.`);
+    return jsonSchema;
+  };
+  const made = {
+    "~standard": { version: 1, vendor, types, validate: (value: unknown) => schema["~standard"].validate(value), jsonSchema: { input: give, output: give } },
+  } as const;
+  carried.add(made);
+  return made;
+}
+
+function hasOwnJsonSchema(schema: StandardSchemaV1): schema is StandardSchemaV1 & StandardJSONSchemaV1 {
+  const props: object = schema["~standard"];
+  if (!("jsonSchema" in props) || typeof props.jsonSchema !== "object" || props.jsonSchema === null) return false;
+  const converter = props.jsonSchema;
+  return "input" in converter && typeof converter.input === "function" && "output" in converter && typeof converter.output === "function";
+}
+
+function jsonSchemaOf(schema: StandardSchemaV1, toJsonSchema: ToJsonSchema | undefined, where: string): JsonObject {
+  if (hasOwnJsonSchema(schema) && (toJsonSchema === undefined || carried.has(schema))) {
+    const json = schema["~standard"].jsonSchema.output({ target: "draft-2020-12" });
+    if (!isJsonObject(json)) throw new Error(`${where}: the JSON Schema of a schema is not a JSON object.`);
+    return json;
+  }
+  if (toJsonSchema === undefined) {
+    throw new Error(`${where}: a schema does not give its own JSON Schema (https://standardschema.dev/json-schema). Give the option toJsonSchema.`);
+  }
+  return toJsonSchema(schema);
+}
+
+const catalogs = new WeakMap<App<never>, Map<ToJsonSchema | undefined, CatalogDocument>>();
 
 /**
  * The catalog of an application, as a JSON document. The catalog is written one time for each application and
  * `toJsonSchema`. Later calls with the same two give the same document.
  */
-export function catalogOf(app: App<never>, options: { readonly toJsonSchema: ToJsonSchema }): CatalogDocument {
+export function catalogOf(app: App<never>, options: CatalogOptions = {}): CatalogDocument {
   let byConverter = catalogs.get(app);
   if (byConverter === undefined) {
-    byConverter = new WeakMap();
+    byConverter = new Map();
     catalogs.set(app, byConverter);
   }
   let written = byConverter.get(options.toJsonSchema);
@@ -324,11 +373,11 @@ export function catalogOf(app: App<never>, options: { readonly toJsonSchema: ToJ
   return written;
 }
 
-function write(app: App<never>, toJsonSchema: ToJsonSchema): CatalogDocument {
+function write(app: App<never>, toJsonSchema: ToJsonSchema | undefined): CatalogDocument {
   const types: Record<string, JsonObject> = {};
 
   const toJson = (schema: StandardSchemaV1, where: string): JsonObject => {
-    const { $schema: _, $defs, ...json } = toJsonSchema(schema);
+    const { $schema: _, $defs, ...json } = jsonSchemaOf(schema, toJsonSchema, where);
     for (const [name, definition] of Object.entries(isJsonObject($defs) ? $defs : {})) {
       if (!isJsonObject(definition)) throw new Error(`${where}: the schema ${name} is not an object. Give each named schema as an object.`);
       const existing = types[name];
@@ -406,5 +455,4 @@ function optionsOf(name: string, target: Target): { readonly options?: JsonObjec
 }
 
 /** The catalog of an application, as text in canonical form. */
-export const renderCatalog = (app: App<never>, options: { readonly toJsonSchema: ToJsonSchema }): string =>
-  canonicalText(catalogOf(app, options));
+export const renderCatalog = (app: App<never>, options: CatalogOptions = {}): string => canonicalText(catalogOf(app, options));

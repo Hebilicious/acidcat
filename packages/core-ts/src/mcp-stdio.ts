@@ -18,7 +18,7 @@ export interface McpStdioOptions<Context> {
   /** Guidance for a model about the whole server. The default is the description of the application. */
   readonly instructions?: string | undefined;
   readonly context: Context;
-  readonly toJsonSchema: ToJsonSchema;
+  readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
   readonly target?: string | undefined;
   /** The time with nothing sent on an `events/stream` request after which the server sends a heartbeat, in milliseconds. The default is 15 seconds. */

@@ -92,7 +92,7 @@ async fn main() {
 | `read_only()`, `destructive(bool)`, `idempotent(bool)` | The [hints](../../spec/catalog.md#capabilities) |
 | `availability(f)` | Returns a `watch::Receiver<Availability>` for each session, from the services |
 | `state(f)` | The [state](../../spec/invocation.md#state): returns a `watch::Receiver<T>` for each session. `T` gives the state schema. Read it with `Session::state(id)` |
-| `input_schema`, `output_schema`, `failure_schemas` | Set a schema that you write yourself, for example with `serde_json::json!` |
+| `input_schema`, `output_schema`, `failure_schemas`, `state_schema` | Set a schema that you write yourself, for example with `serde_json::json!` or from a catalog file. The catalog has this schema unchanged |
 | `run(f)` | The work: `f(input, call)` returns a future of `Result<value, RunError<failure>>` |
 
 The work returns `Ok(value)`, or `fail(failure)` for a failure. An error (through `?` or a `Defect`) or a panic becomes the call failure `internal`, with no internal data in its message. `App::on_defect` records the cause; by default it writes to standard error.
@@ -103,7 +103,7 @@ An optional `Option` field takes the value of its type, not `null`, so add `#[se
 
 ## Events
 
-`Event::new(id, description)` starts an event. `input::<T>()` and `payload::<T>()` give the schemas. `subscribe(f)` sets the provider: `f(input, subscription)` returns a `Stream` of `Result<Emitted<P>, Defect>`.
+`Event::new(id, description)` starts an event. `input::<T>()` and `payload::<T>()` give the schemas. `input_schema` and `payload_schema` set a schema that you write yourself. `subscribe(f)` sets the provider: `f(input, subscription)` returns a `Stream` of `Result<Emitted<P>, Defect>`.
 
 - `Emitted::new(data)` is one occurrence. `event_id`, `timestamp`, `cursor` and `truncated` set its other members.
 - The end of the stream completes the subscription. An `Err` item or a panic ends it with `internal`. The core drops the stream when the subscription is cancelled or the session closes. See [Ending](../../spec/events.md#ending).
@@ -113,7 +113,9 @@ An optional `Option` field takes the value of its type, not `null`, so add `#[se
 
 `App::new()` takes the targets, then the capabilities and events. Declare a target with `target(name, surfaces)`, or `target_with(name, Target { .. })` for a description or options.
 
-`build()` checks the application and returns an `Arc<Application<C>>`, or the rules that it breaks. A schema with a `title`, or a failure, that appears in more than one place becomes a shared type in `$defs`, named by its title or tag.
+`build()` checks the application and returns an `Arc<Application<C>>`, or the rules that it breaks. A schema that a type gives, with a `title`, or a failure that a type gives, that appears in more than one place becomes a shared type in `$defs`, named by its title or tag. A schema that you write stays where you put it. Give the types that it refers to with `r#type(name, schema)`.
+
+To make the catalog equal a catalog file, give each declaration the schemas of the file with the `*_schema` methods, and each type of its `$defs` with `r#type`. The catalog then has these schemas unchanged.
 
 `render_catalog()` returns the catalog in canonical form. Write it to a file at build time and run `acid-cat check` on it.
 

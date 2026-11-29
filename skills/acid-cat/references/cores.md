@@ -36,6 +36,7 @@ await writeFile("acidcat.catalog.json", renderCatalog(aircon, { toJsonSchema }))
 
 - `run` gets the decoded input, the `AbortSignal` of the call and the context. It returns `ok(value)` or `fail(failure)`.
 - `availability: (context) => observable` makes the capability available or not. `state: { schema, source }` gives a value that clients observe.
+- `toJsonSchema` is optional. A schema that `withJsonSchema` made gives its JSON Schema unchanged, also when you give `toJsonSchema`. With no `toJsonSchema`, a schema that implements Standard JSON Schema, for example a Zod schema, gives its own.
 
 ### An event in core-ts
 

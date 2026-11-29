@@ -1,0 +1,150 @@
+{
+  "acidcat": "0.1",
+  "title": "Thermostat",
+  "description": "One thermostat, with schemas that no schema library writes in this form.",
+  "targets": {
+    "agents": {
+      "surfaces": [
+        "mcp",
+        "http"
+      ]
+    }
+  },
+  "$defs": {
+    "Mode": {
+      "enum": [
+        "off",
+        "heat",
+        "cool"
+      ]
+    },
+    "Settings": {
+      "properties": {
+        "celsius": {
+          "maximum": 35,
+          "minimum": 5,
+          "type": "number"
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode"
+        },
+        "owner": {
+          "format": "email",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "celsius"
+      ],
+      "type": "object"
+    }
+  },
+  "capabilities": {
+    "thermostat.settings.reset": {
+      "description": "Set the mode and the target temperature to the factory values.",
+      "audience": [
+        "agents"
+      ],
+      "output": {
+        "$ref": "#/$defs/Settings"
+      },
+      "failures": {
+        "Busy": {
+          "description": "The thermostat is busy with another change.",
+          "properties": {
+            "retryAfterSeconds": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "retryAfterSeconds"
+          ],
+          "type": "object"
+        }
+      },
+      "destructive": true
+    },
+    "thermostat.settings.set": {
+      "description": "Set the mode and the target temperature.",
+      "audience": [
+        "agents"
+      ],
+      "input": {
+        "properties": {
+          "celsius": {
+            "maximum": 35,
+            "minimum": 5,
+            "type": "number"
+          },
+          "mode": {
+            "$ref": "#/$defs/Mode"
+          },
+          "owner": {
+            "format": "email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "celsius"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "$ref": "#/$defs/Settings"
+      },
+      "failures": {
+        "Busy": {
+          "description": "The thermostat is busy with another change.",
+          "properties": {
+            "retryAfterSeconds": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "retryAfterSeconds"
+          ],
+          "type": "object"
+        }
+      },
+      "idempotent": true,
+      "state": {
+        "$ref": "#/$defs/Settings"
+      }
+    }
+  },
+  "events": {
+    "thermostat.mode.changed": {
+      "description": "The mode changed, from a capability or from the panel of the thermostat.",
+      "audience": [
+        "agents"
+      ],
+      "input": {
+        "properties": {
+          "mode": {
+            "$ref": "#/$defs/Mode"
+          }
+        },
+        "type": "object"
+      },
+      "payload": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/$defs/Mode"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "type": "object"
+      }
+    }
+  }
+}

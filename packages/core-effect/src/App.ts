@@ -2,6 +2,7 @@ import { canonicalText } from "@acid-cat/catalog";
 import { isJsonObject, objectInput, REFERENCE } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument, CatalogEvent, JsonObject } from "@acid-cat/spec-ts";
 import { Predicate, Schema } from "effect";
+import { dual } from "effect/Function";
 
 import type * as Capability from "./Capability.ts";
 import type { AnySchema } from "./Capability.ts";
@@ -119,6 +120,35 @@ export const make = <const Capabilities extends readonly Capability.Any[], const
   readonly events?: EachNeedsOnly<Events, Event.Any<Services<Capabilities, Events>>>;
 }): App<Services<Capabilities, Events>> => app;
 
+const jsonSchemaKey = "acidcat/jsonSchema";
+
+/**
+ * Give a schema the JSON Schema that the catalog writes for it in place of the one that Effect derives, for example a
+ * schema of a catalog file. The schema still decodes and encodes the values. Put the types that `jsonSchema` refers to
+ * in its `$defs`: the catalog writes them in its own `$defs`.
+ */
+export const withJsonSchema: {
+  (jsonSchema: JsonObject): <S extends Schema.Top>(schema: S) => S["Rebuild"];
+  <S extends Schema.Top>(schema: S, jsonSchema: JsonObject): S["Rebuild"];
+} = dual(2, <S extends Schema.Top>(schema: S, jsonSchema: JsonObject): S["Rebuild"] => schema.annotate({ [jsonSchemaKey]: jsonSchema }));
+
+interface JsonSchemaDocument {
+  readonly schema: JsonObject;
+  readonly definitions: { readonly [name: string]: JsonObject };
+}
+
+function jsonSchemaDocument(schema: Schema.Top, where: string): JsonSchemaDocument {
+  const carried = Schema.resolveAnnotations(schema)?.[jsonSchemaKey];
+  if (!isJsonObject(carried)) return Schema.toJsonSchemaDocument(schema, { includeAnnotationKey: isExtensionMember });
+  const { $defs, ...json } = carried;
+  const definitions: Record<string, JsonObject> = {};
+  for (const [name, definition] of Object.entries(isJsonObject($defs) ? $defs : {})) {
+    if (!isJsonObject(definition)) throw new Error(`${where}: the type ${name} is not an object. Give each type as an object.`);
+    definitions[name] = definition;
+  }
+  return { schema: json, definitions };
+}
+
 const documents = new WeakMap<App<unknown>, CatalogDocument>();
 
 /**
@@ -138,7 +168,7 @@ function write(app: App<unknown>): CatalogDocument {
   const types: Record<string, JsonObject> = {};
 
   const toJson = (schema: Schema.Top, where: string): JsonObject => {
-    const { schema: json, definitions } = Schema.toJsonSchemaDocument(schema, { includeAnnotationKey: isExtensionMember });
+    const { schema: json, definitions } = jsonSchemaDocument(schema, where);
     for (const [name, definition] of Object.entries(definitions)) {
       const existing = types[name];
       if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(definition)) {
@@ -154,10 +184,9 @@ function write(app: App<unknown>): CatalogDocument {
     if (capability.id in capabilities) throw new Error(`The capability ${capability.id} is declared two times.`);
     const failures: Record<string, JsonObject> = {};
     for (const failure of capability.failures ?? []) {
-      const json = toJson(failure, capability.id);
-      const tag = tagOf(json, types);
+      const tag = failureTag(failure);
       if (tag === undefined) throw new Error(`${capability.id}: each failure must be a Schema.TaggedStruct.`);
-      failures[tag] = json;
+      failures[tag] = toJson(failure, capability.id);
     }
     capabilities[capability.id] = {
       description: capability.description,

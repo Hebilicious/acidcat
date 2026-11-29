@@ -22,6 +22,7 @@ tasks:
       - "/packages/cli/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/cli/conformance/*.acidcat.json"
+      - "/test-support/*.acidcat.json"
     toolchains: ["system"]
 
   package:
