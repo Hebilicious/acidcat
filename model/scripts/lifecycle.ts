@@ -6,14 +6,28 @@ const LIFECYCLE = join(import.meta.dirname, "..", "lifecycle");
 const BROKEN = join(LIFECYCLE, "broken");
 const EVERYSTATE = join(import.meta.dirname, "..", "node_modules", ".bin", "everystate");
 
+interface Step {
+  readonly action: string;
+  readonly state: readonly (readonly [string, string])[];
+}
+
 interface Result {
   readonly status: string;
   readonly name: string | undefined;
   readonly distinct: number;
+  readonly trace: readonly Step[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readStep(value: unknown): Step {
+  if (!isRecord(value) || !isRecord(value.state)) throw new Error(`everystate gave a step without a state: ${JSON.stringify(value)}`);
+  return {
+    action: typeof value.action === "string" ? value.action : "Init",
+    state: Object.entries(value.state).map(([name, shown]) => [name, String(shown)] as const),
+  };
 }
 
 function readResult(stdout: string): Result {
@@ -21,7 +35,22 @@ function readResult(stdout: string): Result {
   if (!isRecord(parsed) || typeof parsed.status !== "string" || typeof parsed.distinct !== "number") {
     throw new Error(`everystate gave no result:\n${stdout}`);
   }
-  return { status: parsed.status, name: typeof parsed.name === "string" ? parsed.name : undefined, distinct: parsed.distinct };
+  return {
+    status: parsed.status,
+    name: typeof parsed.name === "string" ? parsed.name : undefined,
+    distinct: parsed.distinct,
+    trace: Array.isArray(parsed.trace) ? parsed.trace.map(readStep) : [],
+  };
+}
+
+function verdict({ status, name, distinct }: Result): string {
+  return `${name === undefined ? status : `${status} ${name}`}, ${distinct} distinct states.`;
+}
+
+function report(trace: readonly Step[]): string {
+  return trace
+    .map(({ action, state }, index) => [`State ${index + 1}: ${action}`, ...state.map(([name, shown]) => `  ${name} = ${shown}`)].join("\n"))
+    .join("\n");
 }
 
 function check(spec: string, config: string): Promise<Result> {
@@ -56,10 +85,13 @@ const [session, variants] = await Promise.all([
   check("Session.tla", "Session.cfg"),
   Promise.all(broken.map(async (name) => ({ name, result: await check("SessionBroken.tla", join("broken", `${name}.cfg`)) }))),
 ]);
-console.log(`Session: ${session.status}, ${session.distinct} distinct states.`);
-if (session.status !== "ok") problems.push(`Session.tla breaks ${session.name ?? "a property"}: ${session.status}.`);
+console.log(`Session: ${verdict(session)}`);
+if (session.status !== "ok") {
+  problems.push(`Session.tla breaks ${session.name ?? "a property"}: ${session.status}.`);
+  console.error(report(session.trace));
+}
 for (const { name, result } of variants) {
-  console.log(`Broken ${name}: ${result.status} ${result.name ?? ""}, ${result.distinct} distinct states.`);
+  console.log(`Broken ${name}: ${verdict(result)}`);
   if (result.status === "ok" || result.name !== name) problems.push(`everystate must reject broken/${name}.cfg for ${name}.`);
 }
 

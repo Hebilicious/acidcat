@@ -590,6 +590,15 @@ const rustFacts = [
   "",
 ].join("\n");
 
+const tlaFacts = [
+  `\\* ${FACTS_HEADER}`,
+  "---- MODULE Facts ----",
+  "",
+  `CallFailureKinds == {${callFailureKinds.map((kind) => JSON.stringify(kind)).join(", ")}}`,
+  "====",
+  "",
+].join("\n");
+
 const outputs: readonly (readonly [string, string])[] = [
   ["packages/core-ts/src/cli-output.generated.ts", typescript],
   ["packages/core-effect/src/internal/output.generated.ts", typescript],
@@ -601,6 +610,7 @@ const outputs: readonly (readonly [string, string])[] = [
   ["packages/core-rust/tests/fixtures/cli_output_cases.json", casesJson],
   ["packages/spec-ts/test/fixtures/cli-alias-cases.json", aliasCasesJson],
   ["packages/core-rust/tests/fixtures/cli_alias_cases.json", aliasCasesJson],
+  ["model/lifecycle/Facts.tla", tlaFacts],
 ];
 
 const read = (path: string): string | undefined => {

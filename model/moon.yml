@@ -55,6 +55,7 @@ tasks:
       - "/packages/core-rust/tests/fixtures/cli_output_cases.json"
       - "/packages/spec-ts/test/fixtures/cli-alias-cases.json"
       - "/packages/core-rust/tests/fixtures/cli_alias_cases.json"
+      - "lifecycle/Facts.tla"
 
   typecheck:
     description: "Type-check the scripts."

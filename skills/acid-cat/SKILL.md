@@ -44,7 +44,7 @@ Commit the source and the JSON together. Add a check to the build that writes th
 
 A core in another language follows the specification and passes `acid-cat conform`. It does not use these packages.
 
-A TLA+ model, [`model/lifecycle/Session.tla`](https://github.com/Hebilicious/acidcat/blob/main/model/lifecycle/Session.tla), gives the steps of a session, its calls and its subscriptions, and the rules between them: each call and each subscription ends one time, a cancellation stops only its own call or subscription, and when the session starts to close, it cancels each call, a call sent after that time ends as `cancelled`, and each subscription that started ends as complete. Read it when a core cancels work or closes a session.
+A TLA+ model, [`model/lifecycle/Session.tla`](https://github.com/Hebilicious/acidcat/blob/main/model/lifecycle/Session.tla), gives the steps of a session, its calls and its subscriptions, and the rules between them: each call and each subscription ends one time, and a cancellation stops only its own call or subscription. After the session starts to close, a call sent after that time ends as `cancelled`, no subscription starts, a subscription that did not start fails as `cancelled`, and each call and each subscription ends. A subscription that started then ends as complete, or with `internal` when the provider failed it, and never as `cancelled` unless the client cancelled it. Read it when a core cancels work or closes a session.
 
 ## Add a capability
 

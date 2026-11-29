@@ -1,4 +1,6 @@
 ---- MODULE Session ----
+EXTENDS Facts
+
 CONSTANTS Calls, Subscriptions
 
 VARIABLES session, phase, outcome, cancelled, late
@@ -7,14 +9,12 @@ vars == <<session, phase, outcome, cancelled, late>>
 
 Work == Calls \cup Subscriptions
 
-\* spec/invocation.md, Call failures
-CallFailureKinds == {"cancelled", "unknown-capability", "unavailable", "invalid-input", "internal"}
-
 \* spec/invocation.md, Outcomes
 CallOutcomes == {"value", "failure"} \cup CallFailureKinds
 
-\* spec/events.md, Subscribing
-StartFailureKinds == {"cancelled", "unknown-capability", "invalid-input", "internal"}
+\* spec/events.md, Subscribing: events have no availability, so a subscription fails before it starts with
+\* each call failure kind but unavailable.
+StartFailureKinds == CallFailureKinds \ {"unavailable"}
 
 Ended(x) == phase[x] = "ended"
 
@@ -71,11 +71,12 @@ Occurrence(s) ==
     /\ UNCHANGED vars
 
 \* spec/events.md, Ending, and Sessions and concurrency: only a subscription that the client stops
-\* ends as cancelled. When the session starts to close, each subscription ends as complete.
+\* ends as cancelled. When the session starts to close, each subscription ends as complete. The client
+\* can still read an internal end after that time, because a surface gives the end of a subscription after
+\* the occurrences that the client did not read (spec/surfaces/programmatic.md, Event handles).
 SubscriptionEnds(s, e) ==
     /\ phase[s] = "active"
-    /\ e \in (IF Open THEN {"complete", "internal"} ELSE {"complete"})
-              \cup (IF s \in cancelled THEN {"cancelled"} ELSE {})
+    /\ e \in {"complete", "internal"} \cup (IF s \in cancelled THEN {"cancelled"} ELSE {})
     /\ End(s, e)
 
 \* spec/invocation.md, Cancellation and concurrency, and spec/events.md, Sessions and concurrency:
@@ -140,10 +141,9 @@ ClosingStopsSubscribing ==
         \/ phase'[s] = "pending"
         \/ Ended(s)' /\ outcome'[s] = "cancelled"]_vars
 
-ClosingCompletesSubscriptions ==
-    [][\A s \in Subscriptions : ~Open /\ phase[s] = "active" /\ Ended(s)' =>
-        \/ outcome'[s] = "complete"
-        \/ s \in cancelled /\ outcome'[s] = "cancelled"]_vars
+ClosingCancelsNoSubscription ==
+    [][\A s \in Subscriptions : ~Open /\ phase[s] = "active" /\ s \notin cancelled /\ Ended(s)' =>
+        outcome'[s] /= "cancelled"]_vars
 
 \* everystate names a violated temporal property only when the property has one branch, so these two
 \* properties quantify inside [] and not around ~>.

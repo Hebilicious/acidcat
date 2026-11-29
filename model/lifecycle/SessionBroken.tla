@@ -41,7 +41,7 @@ BrokenLateCallsAreCancelled == Init /\ [][Next \/ \E c \in Calls : LateCallGives
 
 BrokenClosingStopsSubscribing == Init /\ [][Next \/ \E s \in Subscriptions : StartsAfterClosing(s)]_vars
 
-BrokenClosingCompletesSubscriptions ==
+BrokenClosingCancelsNoSubscription ==
     Init /\ [][Next \/ \E s \in Subscriptions : ClosingCancelsSubscription(s)]_vars
 
 BrokenEveryCallEnds == Init /\ [][Next]_vars /\ SessionFairness /\ SubscriptionFairness
