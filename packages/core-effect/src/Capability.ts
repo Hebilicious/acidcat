@@ -1,9 +1,12 @@
-import type { Availability } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure } from "@acid-cat/spec-ts";
 import { Effect, Schema } from "effect";
 import type { Stream, SubscriptionRef } from "effect";
 
 import { readable } from "./internal/changes.ts";
 import { describe } from "./internal/issues.ts";
+import { Provider } from "./Provider.ts";
+import type { Shape } from "./Provider.ts";
+import { CallFailed } from "./Session.ts";
 
 export type AnySchema = Schema.Codec<unknown, unknown, never, never>;
 
@@ -19,6 +22,7 @@ export interface Readable<A> {
 export type PipelineError =
   | { readonly _tag: "InvalidInput"; readonly message: string }
   | { readonly _tag: "Failure"; readonly error: unknown }
+  | { readonly _tag: "CallFailed"; readonly failure: CallFailure }
   | { readonly _tag: "Disagrees" };
 
 /**
@@ -76,13 +80,16 @@ export interface Capability<
    * when a call comes in. With no ref, the capability is always available.
    */
   readonly availability?: Effect.Effect<SubscriptionRef.SubscriptionRef<Availability>, never, R> | undefined;
-  /** The operation, with an input that is already decoded. A capability with no input schema ignores its input. */
-  readonly run: (input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"], R>;
+  /**
+   * The operation, with an input that is already decoded. A capability with no input schema ignores its input. A
+   * `CallFailed` error ends the call with that call failure, with the same kind and message.
+   */
+  readonly run: (input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>;
   /**
    * Decode an input that is not trusted with the input schema. The result is the call of `run` with the decoded input,
    * or the message of an input that does not decode. `make` builds it.
    */
-  readonly prepare: (input: unknown) => Effect.Effect<Effect.Effect<Output["Type"], Failure["Type"], R>, string>;
+  readonly prepare: (input: unknown) => Effect.Effect<Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>, string>;
   readonly pipeline: Pipeline<R>;
 }
 
@@ -103,6 +110,8 @@ export interface Any<R = unknown> {
   readonly failures?: readonly AnySchema[] | undefined;
   readonly state?: { readonly schema: AnySchema } | undefined;
   readonly availability?: Effect.Effect<SubscriptionRef.SubscriptionRef<Availability>, never, R> | undefined;
+  /** The provider of a forwarded capability. `Session.capabilities` gives the availability that it gives. */
+  readonly forwardedTo?: Effect.Effect<Shape, never, R> | undefined;
   readonly pipeline: Pipeline<R>;
 }
 
@@ -134,13 +143,13 @@ export interface WithInput<
   RState,
 > extends Declaration<Output, Failure, State, Id, RAvailability, RState> {
   readonly input: Input;
-  readonly run: (input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"], R>;
+  readonly run: (input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>;
 }
 
 export interface WithoutInput<Output extends AnySchema, Failure extends AnySchema, R, State extends AnySchema, Id extends string, RAvailability, RState>
   extends Declaration<Output, Failure, State, Id, RAvailability, RState> {
   readonly input?: undefined;
-  readonly run: (input: NoInput) => Effect.Effect<Output["Type"], Failure["Type"], R>;
+  readonly run: (input: NoInput) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>;
 }
 
 /** TypeScript does not narrow a union on a property whose type is a type parameter, so this check narrows it. */
@@ -208,9 +217,9 @@ export function make<
     calls: {
       readonly decode: (input: unknown) => Effect.Effect<In, string>;
       readonly check: (input: unknown) => Effect.Effect<In, string>;
-      readonly run: (input: In) => Effect.Effect<Output["Type"], Failure["Type"], R>;
+      readonly run: (input: In) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>;
     },
-    run: (input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"], R>,
+    run: (input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>,
   ): Capability<Input, Output, Failure, R | RAvailability | RState, State, Id> => ({
     ...declared,
     run,
@@ -219,27 +228,56 @@ export function make<
   });
   if (hasInput(definition)) {
     const schema = definition.input;
-    return finish(
-      {
-        decode: (input) => Schema.decodeUnknownEffect(schema)(input).pipe(Effect.mapError((error) => describe(error.issue))),
-        check: (input) => (Schema.is(schema)(input) ? Effect.succeed(input) : Effect.fail(notInput)),
-        run: definition.run,
-      },
-      definition.run,
-    );
+    return finish({ ...decoderOf(schema), run: definition.run }, definition.run);
   }
   const run = definition.run;
-  return finish(
-    {
-      decode: (input) => Schema.decodeUnknownEffect(AnyObject)(input).pipe(Effect.mapError((error) => describe(error.issue))),
-      check: (input) => (Schema.is(AnyObject)(input) ? Effect.succeed(input) : Effect.fail(notInput)),
-      run,
+  return finish({ ...anyInput, run }, () => run({}));
+}
+
+const decoderOf = <Input extends AnySchema>(schema: Input) => ({
+  decode: (input: unknown) => Schema.decodeUnknownEffect(schema)(input).pipe(Effect.mapError((error) => describe(error.issue))),
+  check: (input: unknown) => (Schema.is(schema)(input) ? Effect.succeed(input) : Effect.fail(notInput)),
+});
+
+const anyInput = decoderOf(AnyObject);
+
+/** A declaration of a capability with no `run`, for example from a generated file. */
+export type Forwarded = Omit<Any, "pipeline" | "forwardedTo" | "availability">;
+
+/**
+ * A capability whose calls go to a provider: the service `Provider.Provider`, or the provider that `provider` gives,
+ * for example from the services of a session. The input schema checks the input. The provider gets the original input. The outcome of the provider is the outcome of the call: its value, its failure, or its call failure with the
+ * same kind and message. The availability is the one that the provider gives in `capabilities`. The capability keeps
+ * its state schema in the catalog, and has no state in a session, because a provider has no state.
+ */
+export function forward<const D extends Forwarded>(declaration: D): D & Any<Provider>;
+export function forward<const D extends Forwarded, R>(declaration: D, provider: Effect.Effect<Shape, never, R>): D & Any<R>;
+export function forward<const D extends Forwarded, R>(declaration: D, provider?: Effect.Effect<Shape, never, R>): D & Any<R | Provider> {
+  const source: Effect.Effect<Shape, never, R | Provider> = provider ?? Provider.useSync((given) => given);
+  const schema = declaration.input ?? AnyObject;
+  const validate = Schema.decodeUnknownEffect(schema);
+  const encode = Schema.encodeUnknownEffect(schema);
+  const send = (input: unknown) => Effect.gen(function* () {
+    const outcome = yield* (yield* source).invoke(declaration.id, input);
+    if ("kind" in outcome) return yield* Effect.fail<PipelineError>({ _tag: "CallFailed", failure: outcome });
+    if (!outcome.ok) return yield* Effect.fail<PipelineError>({ _tag: "Failure", error: outcome.error });
+    return outcome.value;
+  });
+  const invalid = (error: Schema.SchemaError): PipelineError => ({ _tag: "InvalidInput", message: describe(error.issue) });
+  return {
+    ...declaration,
+    forwardedTo: source,
+    pipeline: {
+      state: undefined,
+      invoke: (input) => validate(input).pipe(Effect.mapError(invalid), Effect.andThen(() => send(input))),
+      execute: (input) => encode(input).pipe(Effect.mapError(invalid), Effect.flatMap(send)),
     },
-    () => run({}),
-  );
+  };
 }
 
 const notInput = "input: The input does not agree with the input schema.";
+
+const callFailed = ({ kind, message }: CallFailed): PipelineError => ({ _tag: "CallFailed", failure: { kind, message } });
 
 function pipeline<In, Value, Error, R, RState>(parts: {
   readonly decode: (input: unknown) => Effect.Effect<In, string>;
@@ -262,7 +300,9 @@ function pipeline<In, Value, Error, R, RState>(parts: {
             Effect.matchEffect({
               onSuccess: (value) => Effect.mapError(encodeValue(value), () => disagrees),
               onFailure: (error) =>
-                encodeFailure(error).pipe(
+                error instanceof CallFailed
+                  ? Effect.fail(callFailed(error))
+                  : encodeFailure(error).pipe(
                   Effect.mapError(() => disagrees),
                   Effect.flatMap((encoded) => Effect.fail<PipelineError>({ _tag: "Failure", error: encoded })),
                 ),
@@ -273,7 +313,7 @@ function pipeline<In, Value, Error, R, RState>(parts: {
     execute: (decoded) =>
       parts.check(decoded).pipe(
         Effect.mapError(invalid),
-        Effect.flatMap((input) => Effect.mapError(parts.run(input), (error): PipelineError => ({ _tag: "Failure", error }))),
+        Effect.flatMap((input) => Effect.mapError(parts.run(input), (error): PipelineError => (error instanceof CallFailed ? callFailed(error) : { _tag: "Failure", error }))),
       ),
     state: parts.state,
   };

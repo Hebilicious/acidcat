@@ -1,8 +1,12 @@
 import type { Emitted, Resume } from "@acid-cat/spec-ts";
+import type { Scope } from "effect";
 import { Data, Effect, Schema, Stream } from "effect";
 
 import type { AnySchema, NoInput } from "./Capability.ts";
 import { describe } from "./internal/issues.ts";
+import { Provider } from "./Provider.ts";
+import type { Shape } from "./Provider.ts";
+import { CallFailed } from "./Session.ts";
 
 export type { AnySchema, NoInput } from "./Capability.ts";
 export type { Emitted, Resume } from "@acid-cat/spec-ts";
@@ -14,7 +18,14 @@ export class PayloadDisagrees extends Data.TaggedError("PayloadDisagrees")<{}> {
  * `resume`. Each payload is checked with the payload schema. A payload that does not agree fails the stream with
  * `PayloadDisagrees`.
  */
-export type Opener<Payload, R> = (resume: Resume) => Stream.Stream<Emitted<Payload>, PayloadDisagrees, R>;
+type Source<P, E, R> = Stream.Stream<Emitted<P>, E, R>;
+type Started<P, E, R> = Effect.Effect<Source<P, E, R>, CallFailed, R | Scope.Scope>;
+type Start<P, E, R> = Source<P, E, R> | Started<P, E, R>;
+
+const started = <P, E, R>(source: Start<P, E, R>): Started<P, E, R> =>
+  Effect.isEffect(source) ? source : Effect.succeed(source);
+
+export type Opener<Payload, R> = (resume: Resume) => Started<Payload, PayloadDisagrees | CallFailed, R>;
 
 /**
  * The subscriptions of an event for code that does not know the types of its schemas, for example a session that
@@ -41,9 +52,10 @@ export interface Event<Input extends AnySchema = AnySchema, Payload extends AnyS
   /**
    * The things that happen, for an input that is already decoded. The stream starts at `resume`, or now when `resume`
    * has no cursor. A subscription ends when the stream ends, or when it is interrupted. Put the problems of the source
-   * in the payload: a defect of the stream ends the subscription with the call failure `internal`.
+   * in the payload: a defect of the stream ends the subscription with the call failure `internal`. A `CallFailed`
+   * error ends the subscription with that call failure, with the same kind and message.
    */
-  readonly subscribe: (input: Input["Type"], resume: Resume) => Stream.Stream<Emitted<Payload["Type"]>, never, R>;
+  readonly subscribe: (input: Input["Type"], resume: Resume) => Stream.Stream<Emitted<Payload["Type"]>, CallFailed, R>;
   /**
    * Check an input that is already decoded against the input schema. The opener gives each payload as a copy, in its
    * type. The failure is the message of an input that does not agree. `make` builds it.
@@ -76,12 +88,12 @@ export interface Declaration<Payload extends AnySchema, Id extends string> {
 
 export interface WithInput<Input extends AnySchema, Payload extends AnySchema, R, Id extends string> extends Declaration<Payload, Id> {
   readonly input: Input;
-  readonly subscribe: (input: Input["Type"], resume: Resume) => Stream.Stream<Emitted<Payload["Type"]>, never, R>;
+  readonly subscribe: (input: Input["Type"], resume: Resume) => Start<Payload["Type"], CallFailed, R>;
 }
 
 export interface WithoutInput<Payload extends AnySchema, R, Id extends string> extends Declaration<Payload, Id> {
   readonly input?: undefined;
-  readonly subscribe: (input: NoInput, resume: Resume) => Stream.Stream<Emitted<Payload["Type"]>, never, R>;
+  readonly subscribe: (input: NoInput, resume: Resume) => Start<Payload["Type"], CallFailed, R>;
 }
 
 const AnyObject = Schema.Record(Schema.String, Schema.Unknown);
@@ -125,24 +137,24 @@ export function make<Input extends AnySchema, R, Payload extends AnySchema, cons
     calls: {
       readonly decode: (input: unknown) => Effect.Effect<In, string>;
       readonly check: (input: unknown) => Effect.Effect<In, string>;
-      readonly subscribe: (input: In, resume: Resume) => Stream.Stream<Emitted<Payload["Type"]>, never, R>;
+      readonly subscribe: (input: In, resume: Resume) => Start<Payload["Type"], CallFailed, R>;
     },
-    subscribe: (input: Input["Type"], resume: Resume) => Stream.Stream<Emitted<Payload["Type"]>, never, R>,
+    subscribe: (input: Input["Type"], resume: Resume) => Start<Payload["Type"], CallFailed, R>,
   ): Event<Input, Payload, R, Id> => ({
     ...declared,
-    subscribe,
+    subscribe: (input, resume) => Stream.unwrap(started(subscribe(input, resume))),
     open: (input) =>
       Effect.map(
         calls.check(input),
         (checked): Opener<Payload["Type"], R> =>
-          (resume) => calls.subscribe(checked, resume).pipe(Stream.mapEffect((emitted) => Effect.map(copied(emitted.data), (data) => ({ ...emitted, data })))),
+          (resume) => Effect.map(started(calls.subscribe(checked, resume)), (stream) => stream.pipe(Stream.mapEffect((emitted) => Effect.map(copied(emitted.data), (data) => ({ ...emitted, data }))))),
       ),
     pipeline: {
       prepare: (input) =>
         Effect.map(
           calls.decode(input),
           (decoded): Opener<unknown, R> =>
-            (resume) => calls.subscribe(decoded, resume).pipe(Stream.mapEffect((emitted) => Effect.map(encoded(emitted.data), (data) => ({ ...emitted, data })))),
+            (resume) => Effect.map(started(calls.subscribe(decoded, resume)), (stream) => stream.pipe(Stream.mapEffect((emitted) => Effect.map(encoded(emitted.data), (data) => ({ ...emitted, data }))))),
         ),
     },
   });
@@ -179,4 +191,30 @@ function typedCopy<Payload extends AnySchema>(
   if (schema === undefined) return (data) => Effect.flatMap(encoded(data), () => Effect.try({ try: () => structuredClone(data), catch: disagrees }));
   const decode = Schema.decodeUnknownEffect(schema);
   return (data) => Effect.flatMap(encoded(data), (json) => Effect.mapError(decode(json), disagrees));
+}
+
+/** A declaration of an event with no `subscribe`, for example from a generated file. */
+export type Forwarded = Omit<Any, "pipeline">;
+
+/**
+ * An event whose subscriptions go to a provider: the service `Provider.Provider`, or the provider that `provider`
+ * gives. The input schema checks the input. The provider gets the original input, cursor and `maxAgeMs`. Each occurrence of the provider is an occurrence of the event, with its cursor. A call failure of the
+ * provider ends the subscription with the same kind and message.
+ */
+export function forward<const D extends Forwarded>(declaration: D): D & Any<Provider>;
+export function forward<const D extends Forwarded, R>(declaration: D, provider: Effect.Effect<Shape, never, R>): D & Any<R>;
+export function forward<const D extends Forwarded, R>(declaration: D, provider?: Effect.Effect<Shape, never, R>): D & Any<R | Provider> {
+  const source: Effect.Effect<Shape, never, R | Provider> = provider ?? Provider.useSync((given) => given);
+  const input = declaration.input ?? AnyObject;
+  const decodeInput = Schema.decodeUnknownEffect(input);
+  return {
+    ...declaration,
+    pipeline: {
+      prepare: (untrusted) => decodeInput(untrusted).pipe(
+        Effect.mapError((error) => describe(error.issue)),
+        Effect.map((): Opener<unknown, R | Provider> => (resume) =>
+          Effect.flatMap(source, (provider) => provider.subscribe(declaration.id, untrusted, resume))),
+      ),
+    },
+  };
 }

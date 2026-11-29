@@ -2,6 +2,7 @@ import type { Availability, Outcome } from "@acid-cat/spec-ts";
 import type { Effect, SubscriptionRef } from "effect";
 
 import type { Readable } from "../Capability.ts";
+import type { CallFailed } from "../Session.ts";
 
 export interface ServedRefs {
   readonly availability: (id: string) => SubscriptionRef.SubscriptionRef<Availability> | undefined;
@@ -9,7 +10,7 @@ export interface ServedRefs {
   readonly execute: (id: string, input: unknown) => Effect.Effect<Outcome<unknown, unknown>>;
   readonly serves: (capability: { readonly id: string }) => boolean;
   readonly servesEvent: (event: { readonly id: string }) => boolean;
-  readonly perform: <A, E>(capability: { readonly id: string }, prepared: Effect.Effect<Effect.Effect<A, E>, string>) => Effect.Effect<Outcome<A, E>>;
+  readonly perform: <A, E>(capability: { readonly id: string }, prepared: Effect.Effect<Effect.Effect<A, E | CallFailed>, string>) => Effect.Effect<Outcome<A, E>>;
 }
 
 const sessions = new WeakMap<object, ServedRefs>();
