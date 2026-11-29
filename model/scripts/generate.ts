@@ -155,6 +155,7 @@ const watchExitCodes = numbered(field(facts, "cliWatchExitCodes"));
 const httpStatuses = numbered(field(facts, "httpStatus"));
 const genericCommands = list(field(facts, "cliGenericCommands")).map(text);
 const keepaliveMs = integer(field(facts, "keepaliveMs"));
+const missingCapabilityMessage = string(field(facts, "missingCapabilityMessage"));
 const interruptGraceMs = integer(field(facts, "interruptGraceMs"));
 const sseMediaType = string(field(facts, "sseMediaType"));
 const mcpProtocolVersion = string(field(facts, "mcpProtocolVersion"));
@@ -417,6 +418,7 @@ const specFacts = [
   "",
   `export const KEEPALIVE_MS = ${keepaliveMs};`,
   "",
+  `export const MISSING_CAPABILITY_MESSAGE = ${JSON.stringify(missingCapabilityMessage)};`,
   `export const INTERRUPT_GRACE_MS = ${interruptGraceMs};`,
   "",
   `export const SSE_MEDIA_TYPE = ${JSON.stringify(sseMediaType)};`,
@@ -563,6 +565,7 @@ const rustFacts = [
   rustList("GENERIC_COMMANDS", genericCommands),
   "",
   rustConst("KEEPALIVE_MS", "u64", String(keepaliveMs)),
+  rustConst("MISSING_CAPABILITY_MESSAGE", "&str", rustString(missingCapabilityMessage)),
   rustConst("INTERRUPT_GRACE_MS", "u64", String(interruptGraceMs)),
   rustConst("SSE_MEDIA_TYPE", "&str", rustString(sseMediaType)),
   "",

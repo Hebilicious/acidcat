@@ -390,7 +390,9 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                     &message.params,
                     self.meta(),
                     options.heartbeat,
-                ) {
+                )
+                .await
+                {
                     Ok(stream) => stream,
                     Err(error) => return rpc(200, &id, Err(error)),
                 };
@@ -413,11 +415,12 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                     .as_ref()
                     .and_then(|principal| principal(&parts.headers));
                 let answer = match (method, &self.inner.webhooks, &principal) {
-                    ("events/poll", _, _) => self.inner.leases.poll(
-                        principal.as_deref(),
-                        &message.params,
-                        &self.open(&context),
-                    ),
+                    ("events/poll", _, _) => {
+                        self.inner
+                            .leases
+                            .poll(principal.as_deref(), &message.params, &self.open(&context))
+                            .await
+                    }
                     (_, None, _) => Err(RpcError::unsupported_webhook()),
                     (_, Some(_), None) => Err(RpcError::new(codes::FORBIDDEN, "Forbidden")),
                     ("events/subscribe", Some(webhooks), Some(principal)) => {

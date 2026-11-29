@@ -46,6 +46,7 @@ Every document uses these terms with these meanings.
 | **Alias** | A short command-line name for a capability or an event. A **command alias** is one or two words; a **flag alias** is `--` and one word. Command aliases with the same first word form a **group**. A command alias whose name is a shared prefix of commands is the **prefix default** of that prefix. The **fixed input** of an alias is the part of the input that the alias always gives. The **default alias** runs when the command line gets no command. See [CLI surface](surfaces/cli.md#aliases) |
 | **Transport** | How a protocol surface carries messages between a client and a server, for example HTTP, or a process's standard input and output (stdio) |
 | **Provider** | The code that does the operations |
+| **Forward** | To give a call or subscription to another provider and deliver its outcome or occurrences to the client |
 | **Core** | A library that implements this specification in one language. It runs the providers and serves the surfaces of each target. A program can follow this specification without a core |
 | **Client** | A program or a person that calls capabilities through a surface |
 | **Session** | One period in which one client calls the capabilities of one target and follows its events. It holds the client's identity. It opens, and later it closes |

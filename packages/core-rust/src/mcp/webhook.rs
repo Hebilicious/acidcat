@@ -442,7 +442,10 @@ impl Webhooks {
             max_age_ms: read.max_age_ms.subscribe_option(),
             cancel: CancellationToken::new(),
         };
-        let occurrences = match session.subscribe(&read.name, read.input, options) {
+        let occurrences = match session
+            .open_subscription(&read.name, read.input, options)
+            .await
+        {
             Ok(occurrences) => occurrences,
             Err(failure) => {
                 session.close();

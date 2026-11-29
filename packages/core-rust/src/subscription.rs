@@ -222,7 +222,10 @@ async fn produce(shared: Arc<Shared>, parts: Parts) {
         let emitted = match item {
             Err(panic) => return fail(Defect::from_panic(panic)),
             Ok(None) => return shared.end(Ending::Complete),
-            Ok(Some(Err(defect))) => return fail(defect),
+            Ok(Some(Err(defect))) => match defect.call_failure() {
+                Some(failure) => return shared.end(Ending::Failed(failure.clone())),
+                None => return fail(defect),
+            },
             Ok(Some(Ok(emitted))) => emitted,
         };
         if emitted.event_id.as_deref() == Some("") {

@@ -31,6 +31,12 @@ If more than one kind applies, use the first kind in the table.
 - The message of an `internal` failure MUST NOT show internal data. The provider SHOULD record the full cause for operators.
 - Messages are for people. Clients identify call failures by `kind`.
 
+## Forwarding
+
+A provider can end a call with a call failure. The surface MUST preserve its kind and message. A provider can forward a capability to another provider. Both providers validate the input. The outcome of the second provider MUST reach the client unchanged. Cancellation of the call cancels the forwarded call.
+
+A provider can also forward an event. It gives the second provider the subscription input, cursor and maximum age. It delivers the occurrences with their cursors and ends the subscription as the second provider ends it. Cancellation of the subscription cancels the forwarded subscription.
+
 ## Availability
 
 In a session, each capability in the target is available or unavailable:

@@ -432,7 +432,7 @@ enum StreamState {
 }
 
 impl EventStream {
-    pub(crate) fn start<C: Send + Sync + 'static>(
+    pub(crate) async fn start<C: Send + Sync + 'static>(
         session: &Session<C>,
         id: Value,
         params: &Map<String, Value>,
@@ -442,7 +442,7 @@ impl EventStream {
         let read = subscription_params(params)?;
         let heartbeat = heartbeat_grant(params, default_heartbeat)?;
         let occurrences = session
-            .subscribe(
+            .open_subscription(
                 &read.name,
                 read.input,
                 SubscribeOptions {
@@ -451,6 +451,7 @@ impl EventStream {
                     cancel: CancellationToken::new(),
                 },
             )
+            .await
             .map_err(|failure| subscribe_error(&failure))?;
         Ok(EventStream {
             occurrences,
@@ -586,6 +587,7 @@ mod tests {
             json!({}),
             Duration::from_secs(15),
         )
+        .await
         .unwrap_or_else(|error| panic!("the stream starts: {}", error.message));
         let method = |messages: Option<Vec<Value>>| {
             messages

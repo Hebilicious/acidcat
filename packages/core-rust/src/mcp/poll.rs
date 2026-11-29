@@ -88,7 +88,7 @@ impl Lease {
 pub(crate) struct PollLeases {
     options: PollOptions,
     leases: Mutex<HashMap<String, Arc<Lease>>>,
-    starting: KeyGates<Mutex<()>>,
+    starting: KeyGates<tokio::sync::Mutex<()>>,
     closed: CancellationToken,
 }
 
@@ -127,7 +127,7 @@ impl PollLeases {
         }
     }
 
-    pub(crate) fn poll<C: Send + Sync + 'static>(
+    pub(crate) async fn poll<C: Send + Sync + 'static>(
         self: &Arc<Self>,
         principal: Option<&str>,
         params: &Map<String, Value>,
@@ -151,10 +151,7 @@ impl PollLeases {
         };
         let key = canonical_json(&json!([principal, read.name, read.input]));
         let gate = KeyGate::enter(&self.starting, &key);
-        let _held = gate
-            .lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _held = gate.lock.lock().await;
         let lease = self.leases().get(&key).cloned();
 
         if let Some(lease) = &lease {
@@ -173,7 +170,9 @@ impl PollLeases {
             } else {
                 read.max_age_ms.subscribe_option()
             };
-            let lease = self.start(key, &read.name, read.input, provider, max_age_ms, open)?;
+            let lease = self
+                .start(key, &read.name, read.input, provider, max_age_ms, open)
+                .await?;
             let state = lease.lock();
             return Ok(self.result(
                 Vec::new(),
@@ -225,7 +224,7 @@ impl PollLeases {
         }
     }
 
-    fn start<C: Send + Sync + 'static>(
+    async fn start<C: Send + Sync + 'static>(
         self: &Arc<Self>,
         key: String,
         name: &str,
@@ -235,7 +234,7 @@ impl PollLeases {
         open: &OpenSession<C>,
     ) -> Result<Arc<Lease>, RpcError> {
         let session: Session<C> = open();
-        let subscribed = session.subscribe(
+        let subscribed = session.open_subscription(
             name,
             input,
             SubscribeOptions {
@@ -244,7 +243,7 @@ impl PollLeases {
                 cancel: CancellationToken::new(),
             },
         );
-        let mut occurrences = match subscribed {
+        let mut occurrences = match subscribed.await {
             Ok(occurrences) => occurrences,
             Err(failure) => {
                 session.close();
@@ -433,9 +432,8 @@ mod tests {
             let polls: Vec<_> = (0..4)
                 .map(|_| {
                     scope.spawn(|| {
-                        let _runtime = runtime.enter();
-                        leases
-                            .poll(None, &params(None), &open)
+                        runtime
+                            .block_on(leases.poll(None, &params(None), &open))
                             .map(|result| cursor_of(&result))
                     })
                 })
@@ -467,7 +465,7 @@ mod tests {
         let context = Arc::new(Services::default());
         let open = opener(&context);
         let leases = PollLeases::new(PollOptions::default());
-        let first = leases.poll(None, &params(None), &open);
+        let first = leases.poll(None, &params(None), &open).await;
         let lease = first
             .as_ref()
             .ok()
@@ -475,7 +473,7 @@ mod tests {
             .map(|(id, _, _)| id)
             .unwrap_or_default();
         let forged = encode_cursor(&lease, u64::MAX, None);
-        let answer = leases.poll(None, &params(Some(&forged)), &open);
+        let answer = leases.poll(None, &params(Some(&forged)), &open).await;
         let result = answer.unwrap_or_default();
         assert_eq!(result.get("events"), Some(&json!([])));
         assert_eq!(result.get("truncated"), Some(&json!(false)));

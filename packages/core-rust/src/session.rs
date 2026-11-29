@@ -4,13 +4,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
 
-use futures::FutureExt;
+use futures::{FutureExt, TryFutureExt};
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
 use crate::app::{Application, ServedCapability, ServedEvent, StateWatch, call, subscription};
 use crate::outcome::{Availability, CallFailure, Defect, Kind, Outcome};
+use crate::provider::Provider;
 use crate::subscription::{INTERNAL_MESSAGE, Occurrences, Parts, prepare};
 
 /// The number of occurrences that each subscription keeps for a client that reads slowly, if the surface gives no
@@ -242,6 +243,56 @@ impl<C: Send + Sync + 'static> Session<C> {
         receiver
     }
 
+    /// The availability of each capability of the target, in the order of the catalog. A forwarded capability has the
+    /// availability that its provider gives: a capability that the provider does not serve is not in the list, and a
+    /// call failure of the provider makes each capability that the session forwards to it unavailable, with the message
+    /// of the call failure.
+    pub async fn capabilities(&self, cancel: &CancellationToken) -> Vec<(String, Availability)> {
+        type Answer = Result<Vec<(String, Availability)>, CallFailure>;
+        let mut asked: Vec<(Arc<dyn Provider>, Answer)> = Vec::new();
+        let mut listed = Vec::new();
+        for id in &self.inner.capability_ids {
+            let forwarded = self.inner.capabilities.get(id).and_then(|served| {
+                match &served.capability.definition.run {
+                    crate::app::Dispatch::Forward(provider) => Some(provider),
+                    crate::app::Dispatch::Local(_) => None,
+                }
+            });
+            let Some(forwarded) = forwarded else {
+                listed.push((
+                    id.clone(),
+                    self.availability(id).unwrap_or(Availability::Available),
+                ));
+                continue;
+            };
+            let provider = forwarded(&self.inner.context);
+            let index = match asked
+                .iter()
+                .position(|(each, _)| std::ptr::addr_eq(Arc::as_ptr(each), Arc::as_ptr(&provider)))
+            {
+                Some(index) => index,
+                None => {
+                    let answer = provider.capabilities(cancel).await;
+                    asked.push((provider, answer));
+                    asked.len() - 1
+                }
+            };
+            match &asked[index].1 {
+                Err(failure) => listed.push((
+                    id.clone(),
+                    Availability::unavailable(failure.message.clone()),
+                )),
+                Ok(served) => listed.extend(
+                    served
+                        .iter()
+                        .find(|(each, _)| each == id)
+                        .map(|(_, availability)| (id.clone(), availability.clone())),
+                ),
+            }
+        }
+        listed
+    }
+
     /// A call with an input that is not trusted. The outcome is in its JSON form. `cancel` cancels the call. When
     /// the future is dropped, the call is cancelled too.
     pub async fn invoke(&self, id: &str, input: Value, cancel: &CancellationToken) -> Outcome {
@@ -270,10 +321,27 @@ impl<C: Send + Sync + 'static> Session<C> {
         let _cancel_on_end = token.clone().drop_guard();
         let _cancel_with_caller = cancel_when_cancelled(cancel, token.clone());
         let started = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            (capability.definition.run)(
+            let run = match &capability.definition.run {
+                crate::app::Dispatch::Local(run) => run,
+                crate::app::Dispatch::Forward(provider) => {
+                    let provider = provider(&inner.context);
+                    let cancel = token.clone();
+                    return Ok(async move { Ok(provider.invoke(id, input, &cancel).await) }.boxed());
+                }
+            };
+            run(
                 input,
                 call(inner.context.clone(), inner.target.clone(), token.clone()),
             )
+            .map(|work| {
+                async move {
+                    work.await.map(|result| match result {
+                        Ok(value) => Outcome::Value(value),
+                        Err(failure) => Outcome::Failure(failure),
+                    })
+                }
+                .boxed()
+            })
         }));
         let work = match started {
             Ok(Ok(work)) => work,
@@ -297,8 +365,17 @@ impl<C: Send + Sync + 'static> Session<C> {
         };
         let checked = match ended {
             Err(panic) => Err(Defect::from_panic(panic)),
-            Ok(Err(defect)) => Err(defect),
-            Ok(Ok(Ok(value))) => match capability
+            Ok(Err(defect)) => match defect.call_failure() {
+                Some(failure) => Ok(Outcome::CallFailure(failure.clone())),
+                None => Err(defect),
+            },
+            Ok(Ok(outcome))
+                if matches!(capability.definition.run, crate::app::Dispatch::Forward(_)) =>
+            {
+                Ok(outcome)
+            }
+            Ok(Ok(Outcome::CallFailure(failure))) => Ok(Outcome::CallFailure(failure)),
+            Ok(Ok(Outcome::Value(value))) => match capability
                 .output
                 .as_ref()
                 .and_then(|validator| validator.issues(&value))
@@ -308,7 +385,7 @@ impl<C: Send + Sync + 'static> Session<C> {
                 ))),
                 None => Ok(Outcome::Value(value)),
             },
-            Ok(Ok(Err(failure))) => {
+            Ok(Ok(Outcome::Failure(failure))) => {
                 let tag = failure
                     .get("_tag")
                     .and_then(Value::as_str)
@@ -339,6 +416,51 @@ impl<C: Send + Sync + 'static> Session<C> {
         input: Value,
         options: SubscribeOptions,
     ) -> Result<Occurrences, CallFailure> {
+        let (source, start) = self.prepare_subscription(id, input, options)?;
+        use futures::{StreamExt, TryStreamExt};
+        let stream = match source {
+            crate::app::EventSource::Ready(stream) => stream,
+            crate::app::EventSource::Pending(open) => {
+                futures::stream::once(open.map_err(Defect::from))
+                    .try_flatten()
+                    .boxed()
+            }
+        };
+        Ok(start(stream))
+    }
+
+    pub async fn open_subscription(
+        &self,
+        id: &str,
+        input: Value,
+        options: SubscribeOptions,
+    ) -> Result<Occurrences, CallFailure> {
+        let cancel = options.cancel.clone();
+        let (source, start) = self.prepare_subscription(id, input, options)?;
+        let stream = match source {
+            crate::app::EventSource::Ready(stream) => stream,
+            crate::app::EventSource::Pending(open) => tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(CallFailure::cancelled()),
+                () = self.inner.closing.cancelled() => return Err(CallFailure::cancelled()),
+                opened = open => opened?,
+            },
+        };
+        Ok(start(stream))
+    }
+
+    fn prepare_subscription(
+        &self,
+        id: &str,
+        input: Value,
+        options: SubscribeOptions,
+    ) -> Result<
+        (
+            crate::app::EventSource,
+            impl FnOnce(crate::app::EventItems) -> Occurrences + use<'_, C>,
+        ),
+        CallFailure,
+    > {
         let inner = &self.inner;
         let cancelled = || CallFailure::new(Kind::Cancelled, "The subscription was cancelled.");
         if inner.closing.is_cancelled() || options.cancel.is_cancelled() {
@@ -382,7 +504,7 @@ impl<C: Send + Sync + 'static> Session<C> {
         }));
         let source = match started {
             Ok(Ok(source)) => source,
-            Ok(Err(message)) => return Err(CallFailure::new(Kind::InvalidInput, message)),
+            Ok(Err(failure)) => return Err(failure),
             Err(panic) => {
                 return Err(internal(
                     inner,
@@ -395,20 +517,23 @@ impl<C: Send + Sync + 'static> Session<C> {
         let checked = event.clone();
         let app = inner.app.clone();
         let name = id.to_owned();
-        Ok(start(Parts {
-            name: id.to_owned(),
-            source,
-            check: Box::new(move |data: &Value| match &checked.payload {
-                Some(validator) => validator.issues(data),
-                None if data.as_object().is_some_and(serde_json::Map::is_empty) => None,
-                None => Some(
-                    "the event has no payload schema, so the data must be an empty object"
-                        .to_owned(),
-                ),
-            }),
-            limit: inner.buffer_limit,
-            closing: inner.closing.clone(),
-            on_defect: Box::new(move |defect| app.defect(&name, defect)),
+        let event_name = name.clone();
+        Ok((source, move |source| {
+            start(Parts {
+                name: event_name,
+                source,
+                check: Box::new(move |data: &Value| match &checked.payload {
+                    Some(validator) => validator.issues(data),
+                    None if data.as_object().is_some_and(serde_json::Map::is_empty) => None,
+                    None => Some(
+                        "the event has no payload schema, so the data must be an empty object"
+                            .to_owned(),
+                    ),
+                }),
+                limit: inner.buffer_limit,
+                closing: inner.closing.clone(),
+                on_defect: Box::new(move |defect| app.defect(&name, defect)),
+            })
         }))
     }
 }

@@ -199,15 +199,18 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
                         })
                 });
                 let cursor = header_text(&parts.headers, "last-event-id").map(str::to_owned);
-                let mut occurrences = match session.subscribe(
-                    &id,
-                    input,
-                    SubscribeOptions {
-                        cursor,
-                        max_age_ms,
-                        cancel: CancellationToken::new(),
-                    },
-                ) {
+                let mut occurrences = match session
+                    .open_subscription(
+                        &id,
+                        input,
+                        SubscribeOptions {
+                            cursor,
+                            max_age_ms,
+                            cancel: CancellationToken::new(),
+                        },
+                    )
+                    .await
+                {
                     Ok(occurrences) => occurrences,
                     Err(failure) => return failure_response(&failure),
                 };
