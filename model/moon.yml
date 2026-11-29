@@ -3,7 +3,7 @@ layer: "automation"
 
 project:
   title: "@acid-cat/model"
-  description: "The formal models of the rules that each core follows, in Quint, and the generator of the data and the cases that each core uses."
+  description: "The formal models of the rules that each core follows, in Quint, the lifecycle models in TLA+, and the generator of the data and the cases that each core uses."
 
 toolchains:
   default: ["javascript", "node", "pnpm"]
@@ -20,11 +20,17 @@ tasks:
     args: ["scripts/prove.ts"]
     inputs: ["*.qnt", "scripts/prove.ts", "package.json", "/pnpm-workspace.yaml", "/.prototools"]
 
+  lifecycle:
+    description: "Check the lifecycle models of sessions, calls and subscriptions with everystate, and check that everystate rejects each broken variant for its property."
+    command: "node"
+    args: ["scripts/lifecycle.ts"]
+    inputs: ["lifecycle/**/*", "scripts/lifecycle.ts", "scripts/record.ts", "package.json", "/pnpm-workspace.yaml"]
+
   generate:
     description: "Write the shared facts, and the data and the cases of the models, into spec-ts and each core."
     command: "node"
     args: ["scripts/generate.ts"]
-    inputs: ["*.qnt", "scripts/generate.ts", "package.json", "/pnpm-workspace.yaml"]
+    inputs: ["*.qnt", "scripts/generate.ts", "scripts/record.ts", "package.json", "/pnpm-workspace.yaml"]
     options:
       runInCI: false
       cache: false
@@ -37,6 +43,7 @@ tasks:
     inputs:
       - "*.qnt"
       - "scripts/generate.ts"
+      - "scripts/record.ts"
       - "package.json"
       - "/pnpm-workspace.yaml"
       - "/packages/spec-ts/src/facts.generated.ts"
@@ -49,6 +56,7 @@ tasks:
       - "/packages/core-rust/tests/fixtures/cli_output_cases.json"
       - "/packages/spec-ts/test/fixtures/cli-alias-cases.json"
       - "/packages/core-rust/tests/fixtures/cli_alias_cases.json"
+      - "lifecycle/Facts.tla"
 
   typecheck:
     description: "Type-check the scripts."

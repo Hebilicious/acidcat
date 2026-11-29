@@ -44,6 +44,8 @@ Commit the source and the JSON together. Add a check to the build that writes th
 
 A core in another language follows the specification and passes `acid-cat conform`. It does not use these packages.
 
+A TLA+ model, [`model/lifecycle/Session.tla`](https://github.com/Hebilicious/acidcat/blob/main/model/lifecycle/Session.tla), gives the order in which a client sees the steps of a session, its calls and its subscriptions. Read it when a core cancels work or closes a session. [Lifecycle models](https://github.com/Hebilicious/acidcat/blob/main/model/README.md#lifecycle-models) lists the guarantees that it checks.
+
 ## Add a capability
 
 1. Add it to the source of the catalog: id, description, audience, input, output, failures, `readOnly`, `destructive`, `idempotent`, `state`.

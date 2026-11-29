@@ -194,6 +194,7 @@ moon run verify   # every check and test, as in CI
 | `moon run lint` | Lint all TypeScript, and check that all Rust has the format of `cargo fmt` |
 | `moon run examples` | Write every catalog in canonical form |
 | `moon run model:generate` | Write the cases of the [formal model](model/README.md) into each core |
+| `moon run model:lifecycle` | Check the [lifecycle models](model/README.md#lifecycle-models) of sessions, calls and subscriptions with everystate, a TLA+ model checker |
 | `moon run site:dev` | Serve the [site](site/README.md): the homepage, the documentation, the examples, the specification and the packages |
 | `gh workflow run benchmark.yml` | Measure vaporpress against VitePress, Astro Starlight and Nuxt Docus on GitHub's runners, on one fixture and on the docs pages of the site. See [`benchmarks/`](benchmarks/README.md) |
 

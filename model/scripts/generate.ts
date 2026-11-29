@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { isRecord } from "./record.ts";
 
 const MODEL = join(import.meta.dirname, "..");
 const ROOT = join(MODEL, "..");
@@ -12,8 +13,6 @@ const FACTS_HEADER = header("facts.qnt");
 
 type Form = "human" | "json";
 type Flag = { readonly names: readonly string[]; readonly form: Form } | { readonly names: readonly string[]; readonly values: readonly (readonly [string, Form])[] };
-
-const isRecord = (value: unknown): value is { readonly [key: string]: unknown } => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const field = (value: unknown, key: string): unknown => {
   if (!isRecord(value) || !Object.hasOwn(value, key)) throw new Error(`The ITF value has no field ${key}: ${JSON.stringify(value)}`);
@@ -590,6 +589,15 @@ const rustFacts = [
   "",
 ].join("\n");
 
+const tlaFacts = [
+  `\\* ${FACTS_HEADER}`,
+  "---- MODULE Facts ----",
+  "",
+  `CallFailureKinds == {${callFailureKinds.map((kind) => JSON.stringify(kind)).join(", ")}}`,
+  "====",
+  "",
+].join("\n");
+
 const outputs: readonly (readonly [string, string])[] = [
   ["packages/core-ts/src/cli-output.generated.ts", typescript],
   ["packages/core-effect/src/internal/output.generated.ts", typescript],
@@ -601,6 +609,7 @@ const outputs: readonly (readonly [string, string])[] = [
   ["packages/core-rust/tests/fixtures/cli_output_cases.json", casesJson],
   ["packages/spec-ts/test/fixtures/cli-alias-cases.json", aliasCasesJson],
   ["packages/core-rust/tests/fixtures/cli_alias_cases.json", aliasCasesJson],
+  ["model/lifecycle/Facts.tla", tlaFacts],
 ];
 
 const read = (path: string): string | undefined => {
