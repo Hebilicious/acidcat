@@ -15,11 +15,14 @@ export type {
   EventFactory,
   FailureOf,
   Observable,
+  Ran,
   Subscribe,
   Subscription,
   Target,
   ToJsonSchema,
 } from "./app.ts";
+export { forwardCapability, forwardEvent } from "./provider.ts";
+export type { ForwardedCapability, ForwardedEvent, Provider } from "./provider.ts";
 export { createSession } from "./session.ts";
 export type { EventHandle, EventHandleOf, Handle, HandleOf, Session, SessionOptions, SubscribeOptions } from "./session.ts";
 export { DEFAULT_BUFFER_LIMIT } from "./subscription.ts";
@@ -47,5 +50,5 @@ export type { HttpClient, HttpClientOptions, HttpSubscribeOptions } from "./http
 export { findHost, installWebMcp } from "./webmcp.ts";
 export type { Installation, ModelContext, ModelContextTool, Phase, Status } from "./webmcp.ts";
 export type { StandardJSONSchemaV1, StandardSchemaV1 } from "./standard-schema.ts";
-export { AVAILABLE, CallFailureError, fail, ok, unavailable } from "@acid-cat/spec-ts";
+export { AVAILABLE, CallFailureError, callFailure, fail, ok, unavailable } from "@acid-cat/spec-ts";
 export type { Availability, CallFailure, CallFailureKind, Emitted, McpServerCardSettings, Occurrence, Outcome, Result, WebhookSigningJwk } from "@acid-cat/spec-ts";

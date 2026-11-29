@@ -1,7 +1,8 @@
 import { canonicalText } from "@acid-cat/catalog";
 import { isJsonObject, moveDefinitions, objectInput } from "@acid-cat/spec-ts";
-import type { Availability, CatalogCapability, CatalogDocument, CatalogEvent, Emitted, JsonObject, Result } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CatalogEvent, Emitted, JsonObject, Result } from "@acid-cat/spec-ts";
 
+import type { Provider } from "./provider.ts";
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "./standard-schema.ts";
 
 export interface Observable<T> {
@@ -25,10 +26,10 @@ export interface Call<Context> {
   readonly target: string;
 }
 
-export type Run<Context, Input, Value, Failures> = (
-  input: Input,
-  call: Call<Context>,
-) => Promise<Result<NoInfer<Value>, NoInfer<FailureOf<Failures>>>> | Result<NoInfer<Value>, NoInfer<FailureOf<Failures>>>;
+/** How `run` ends: a result, or a call failure that reaches the client with its kind and its message unchanged. */
+export type Ran<Value, Failures> = Result<NoInfer<Value>, NoInfer<FailureOf<Failures>>> | CallFailure;
+
+export type Run<Context, Input, Value, Failures> = (input: Input, call: Call<Context>) => Promise<Ran<Value, Failures>> | Ran<Value, Failures>;
 
 export interface CapabilityParts<Context, Value, Failures, State, Id extends string> {
   readonly id: Id;
@@ -67,7 +68,7 @@ export type CapabilityDeclaration<Context, Input, Value, Failures, State, Id ext
 
 export type Decoded<Context> =
   | { readonly issues: readonly StandardSchemaV1.Issue[] }
-  | { readonly start: (call: Call<Context>) => Promise<Result<unknown, unknown>> | Result<unknown, unknown> };
+  | { readonly start: (call: Call<Context>) => Promise<Result<unknown, unknown> | CallFailure> | Result<unknown, unknown> | CallFailure };
 
 export type Decode<Context> = (input: unknown) => Promise<Decoded<Context>>;
 
@@ -92,8 +93,11 @@ export interface AnyCapability<Context = never> {
   readonly input?: StandardSchemaV1 | undefined;
   readonly output?: StandardSchemaV1 | undefined;
   readonly failures?: { readonly [tag: string]: StandardSchemaV1 } | undefined;
-  readonly state?: { readonly schema: StandardSchemaV1; readonly source: (context: Context) => Observable<unknown> } | undefined;
+  /** With no source, the capability has the state schema in the catalog, and no state in a session. */
+  readonly state?: { readonly schema: StandardSchemaV1; readonly source?: ((context: Context) => Observable<unknown>) | undefined } | undefined;
   readonly availability?: ((context: Context) => Observable<Availability>) | undefined;
+  /** The provider of a forwarded capability. `Session.capabilities` gives the availability that it gives. */
+  readonly forwardedTo?: ((context: Context) => Provider) | undefined;
   readonly decode: Decode<Context>;
 }
 
@@ -174,7 +178,9 @@ export interface Subscription<Context> {
  * The function of an event. It gives one value for each occurrence, in order, until the signal aborts or the source
  * has no more occurrences. Each `data` must agree with the payload schema.
  */
-export type Subscribe<Context, Input, Payload> = (input: Input, subscription: Subscription<Context>) => AsyncIterable<Emitted<NoInfer<Payload>>>;
+export type EventSource<P> = AsyncIterable<Emitted<P>> | CallFailure;
+
+export type Subscribe<Context, Input, Payload> = (input: Input, subscription: Subscription<Context>) => EventSource<NoInfer<Payload>> | Promise<EventSource<NoInfer<Payload>>>;
 
 export interface EventParts<Payload, Id extends string> {
   readonly id: Id;
@@ -200,7 +206,7 @@ export type EventDeclaration<Context, Input, Payload, Id extends string, Encoded
 
 export type DecodedEvent<Context> =
   | { readonly issues: readonly StandardSchemaV1.Issue[] }
-  | { readonly start: (subscription: Subscription<Context>) => AsyncIterable<Emitted<unknown>> };
+  | { readonly start: (subscription: Subscription<Context>) => EventSource<unknown> | Promise<EventSource<unknown>> };
 
 /** `Encoded` is the type that the input schema accepts: the JSON side of the input. */
 export type EventDefinition<Context = unknown, Input = EmptyInput, Payload = EmptyInput, Id extends string = string, Encoded = unknown> = EventDeclaration<

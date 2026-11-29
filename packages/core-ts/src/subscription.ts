@@ -117,6 +117,7 @@ export function runSubscription<Source, Payload>(parts: SubscriptionParts<Source
       }
     } catch (cause) {
       if (stopped) return;
+      if (cause instanceof CallFailureError) return end({ failure: cause });
       parts.onDefect(cause);
       end({ failure: new CallFailureError(callFailure("internal", INTERNAL_MESSAGE)) });
     }

@@ -1,0 +1,81 @@
+import type { Availability, CallFailure, Occurrence, Outcome } from "@acid-cat/spec-ts";
+
+import type { AnyCapability, AnyEventDefinition } from "./app.ts";
+import type { StandardSchemaV1 } from "./standard-schema.ts";
+
+export interface SubscribeOptions {
+  /** Abort to cancel the subscription. The occurrences then end with no error. */
+  readonly signal?: AbortSignal | undefined;
+  /** Start after this position (spec/events.md#resuming). */
+  readonly cursor?: string | undefined;
+  /** Send no occurrence that is older than this number of milliseconds. */
+  readonly maxAgeMs?: number | undefined;
+}
+
+/**
+ * The operations of a target (spec/invocation.md#forwarding): a session, the client of a server, or a provider that the
+ * program writes, for example one that wraps a client. No method rejects: a problem is a call failure.
+ */
+export interface Provider {
+  /** The capabilities of the target, by id, with their availability. A capability that is not in the map is not served. */
+  capabilities(options?: { readonly signal?: AbortSignal | undefined }): Promise<ReadonlyMap<string, Availability> | CallFailure>;
+  /** Call a capability. Abort the signal to cancel the call. */
+  invoke(id: string, input: unknown, options?: { readonly signal?: AbortSignal | undefined }): Promise<Outcome<unknown, unknown>>;
+  /**
+   * Subscribe to an event. The result is the occurrences, or the call failure before the first occurrence. The
+   * occurrences reject with a `CallFailureError` when the subscription ends with a call failure.
+   */
+  subscribe(id: string, input: unknown, options?: SubscribeOptions): Promise<AsyncIterable<Occurrence> | CallFailure>;
+}
+
+export type ForwardedCapability<Context> = Omit<AnyCapability<Context>, "decode" | "forwardedTo">;
+export type ForwardedEvent = Omit<AnyEventDefinition, "decode">;
+
+/**
+ * A capability whose calls go to a provider, for example the client of a server. `provider` gets the context of the
+ * session, so a program can give each session its own provider. The input schema checks the input, and the provider
+ * gets the input unchanged. The outcome of the provider is the outcome of the call: its value, its failure, or its
+ * call failure with the same kind and message. The availability is the one that the provider gives in
+ * `capabilities`. A state needs a source from the program, because a provider has no state.
+ */
+export function forwardCapability<Context, const Declaration extends ForwardedCapability<Context>>(
+  declaration: Declaration,
+  provider: (context: Context) => Provider,
+): Declaration & AnyCapability<Context> {
+  const { id, input } = declaration;
+  return {
+    ...declaration,
+    forwardedTo: provider,
+    decode: async (value) => {
+      const issues = await issuesOf(input, value);
+      if (issues !== undefined) return { issues };
+      return { start: (call) => provider(call.context).invoke(id, input === undefined ? {} : value, { signal: call.signal }) };
+    },
+  };
+}
+
+/**
+ * An event whose subscriptions go to a provider. Each occurrence of the provider is an occurrence of the event, with
+ * its cursor. The cursor and `maxAgeMs` of the client go to the provider. A call failure of the provider ends the
+ * subscription with the same kind and message.
+ */
+export function forwardEvent<Context, const Declaration extends ForwardedEvent>(
+  declaration: Declaration,
+  provider: (context: Context) => Provider,
+): Declaration & AnyEventDefinition<Context> {
+  const { id, input } = declaration;
+  return {
+    ...declaration,
+    decode: async (value) => {
+      const issues = await issuesOf(input, value);
+      if (issues !== undefined) return { issues };
+      return { start: (subscription) => provider(subscription.context).subscribe(id, input === undefined ? {} : value, subscription) };
+    },
+  };
+}
+
+async function issuesOf(schema: StandardSchemaV1 | undefined, value: unknown): Promise<readonly StandardSchemaV1.Issue[] | undefined> {
+  if (schema === undefined) return undefined;
+  return (await schema["~standard"].validate(value)).issues;
+}
+

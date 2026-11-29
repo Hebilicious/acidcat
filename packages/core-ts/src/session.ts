@@ -1,4 +1,4 @@
-import { AVAILABLE, CallFailureError, callFailure, isCallFailure, targetCatalog } from "@acid-cat/spec-ts";
+import { AVAILABLE, CallFailureError, callFailure, isCallFailure, targetCatalog, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogDocument, Emitted, Outcome, Result } from "@acid-cat/spec-ts";
 
 import { catalogOf } from "./app.ts";
@@ -14,20 +14,16 @@ import type {
   FailureOf,
   FailureSchemas,
   Observable,
+  EventSource,
   Subscription,
   ToJsonSchema,
 } from "./app.ts";
+import type { Provider, SubscribeOptions } from "./provider.ts";
 import type { StandardSchemaV1 } from "./standard-schema.ts";
 import { DEFAULT_BUFFER_LIMIT, runSubscription } from "./subscription.ts";
 import type { Occurrences } from "./subscription.ts";
 
-export interface SubscribeOptions {
-  readonly signal?: AbortSignal | undefined;
-  /** Start after this position (spec/events.md#resuming). */
-  readonly cursor?: string | undefined;
-  /** Send no occurrence that is older than this number of milliseconds. */
-  readonly maxAgeMs?: number | undefined;
-}
+export type { SubscribeOptions } from "./provider.ts";
 
 /**
  * The handle of an event (spec/surfaces/typescript.md#event-handles). `session.eventHandle` gives a handle with the
@@ -90,8 +86,11 @@ function outsideTarget<Input, Value, Failure, State>(capability: { readonly id: 
   };
 }
 
-/** A session. Its functions do not use `this`, so code can pass them on alone, for example `onClose(session.dispose)`. */
-export interface Session<Context = unknown> {
+/**
+ * A session. Its functions do not use `this`, so code can pass them on alone, for example `onClose(session.dispose)`. A
+ * session is a provider of its target.
+ */
+export interface Session<Context = unknown> extends Provider {
   readonly target: string;
   /**
    * The catalog of the target. Surfaces take names, descriptions and schemas from it. The session writes it when it
@@ -129,6 +128,12 @@ export interface Session<Context = unknown> {
    * failure before the first occurrence.
    */
   readonly subscribe: (id: string, input: unknown, options?: SubscribeOptions) => Promise<Occurrences<unknown> | CallFailure>;
+  /**
+   * The availability of each capability of the target. A forwarded capability has the availability that its provider
+   * gives: a capability that the provider does not serve is not in the map, and a call failure of the provider makes
+   * each capability that the session forwards to it unavailable, with the message of the call failure.
+   */
+  readonly capabilities: (options?: { readonly signal?: AbortSignal | undefined }) => Promise<ReadonlyMap<string, Availability>>;
   /** A call with an input that is not trusted. The outcome is in its JSON form. The promise never rejects. */
   readonly invoke: (id: string, input: unknown, options?: { readonly signal?: AbortSignal | undefined }) => Promise<Outcome<unknown, unknown>>;
   /**
@@ -281,7 +286,12 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     return perform(id, entry, async () => {
       const decoded = await capability.decode(input);
       if ("issues" in decoded) return decoded;
-      return { start: async (call) => checkResult(capability, await decoded.start(call)) };
+      return {
+        start: async (call) => {
+          const ran = await decoded.start(call);
+          return capability.forwardedTo !== undefined || isCallFailure(ran) ? ran : checkResult(capability, ran);
+        },
+      };
     }, signal);
   }
 
@@ -297,7 +307,10 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     const entry = served.get(capability.id);
     if (entry === undefined || entry.capability !== capability) return outsideTarget(capability);
     const state = capability.state?.source(options.context);
-    const run = (input: Input, call: Call<Context>) => (capability.input === undefined ? capability.run({}, call) : capability.run(input, call));
+    const run = async (input: Input, call: Call<Context>) => {
+      const ran = await (capability.input === undefined ? capability.run({}, call) : capability.run(input, call));
+      return isCallFailure(ran) ? ran : checkTyped(capability, ran);
+    };
     return {
       id: capability.id,
       description: capability.description,
@@ -305,7 +318,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
       availability: entry.availability,
       ...(state === undefined ? {} : { snapshot: detached(state) }),
       execute: async (input, callOptions) => {
-        const outcome = await perform(capability.id, entry, () => Promise.resolve({ start: async (call: Call<Context>) => checkTyped(capability, await run(input, call)) }), callOptions?.signal);
+        const outcome = await perform(capability.id, entry, () => Promise.resolve({ start: (call: Call<Context>) => run(input, call) }), callOptions?.signal);
         if (isCallFailure(outcome)) throw new CallFailureError(outcome);
         return outcome;
       },
@@ -322,12 +335,16 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     if (entry === undefined || entry.capability !== capability) {
       throw new CallFailureError(callFailure("unknown-capability", `There is no capability ${capability.id}.`));
     }
-    const prepare = async (): Promise<Prepared<Context, Result<Value, FailureOf<Failures>>>> => {
-      if (capability.input === undefined) return { start: async (each) => checkTyped(capability, await capability.run({}, each)) };
+    const checked = async (ran: Promise<Result<Value, FailureOf<Failures>> | CallFailure> | Result<Value, FailureOf<Failures>> | CallFailure) => {
+      const settled = await ran;
+      return isCallFailure(settled) ? settled : checkTyped(capability, settled);
+    };
+    const prepare = async (): Promise<Prepared<Context, Result<Value, FailureOf<Failures>> | CallFailure>> => {
+      if (capability.input === undefined) return { start: (each) => checked(capability.run({}, each)) };
       const validated = await capability.input["~standard"].validate(input);
       if (validated.issues !== undefined) return { issues: validated.issues };
       const { value } = validated;
-      return { start: async (each) => checkTyped(capability, await capability.run(value, each)) };
+      return { start: (each) => checked(capability.run(value, each)) };
     };
     const outcome = await perform(capability.id, entry, prepare, signal);
     if (isCallFailure(outcome)) throw new CallFailureError(outcome);
@@ -337,7 +354,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
   const handles = new Map<string, Handle>();
   for (const [id, { capability, availability }] of served) {
     const invokeExternal = (input: unknown, callOptions?: { readonly signal?: AbortSignal | undefined }) => settle(invoke(id, input, callOptions?.signal));
-    const state = capability.state?.source(options.context);
+    const state = capability.state?.source?.(options.context);
     handles.set(id, {
       id,
       description: capability.description,
@@ -359,7 +376,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
 
   async function start<Source, Payload>(
     id: string,
-    prepare: () => Promise<{ readonly issues: readonly StandardSchemaV1.Issue[] } | { readonly start: (subscription: Subscription<Context>) => AsyncIterable<Emitted<Source>> }>,
+    prepare: () => Promise<{ readonly issues: readonly StandardSchemaV1.Issue[] } | { readonly start: (subscription: Subscription<Context>) => EventSource<Source> | Promise<EventSource<Source>> }>,
     check: (data: Source) => Promise<Payload>,
     subscribeOptions: SubscribeOptions = {},
   ): Promise<Occurrences<Payload> | CallFailure> {
@@ -371,6 +388,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     try {
       prepared = await prepare();
     } catch (cause) {
+      if (cause instanceof CallFailureError) return callFailure(cause.kind, cause.message);
       onDefect(id, cause);
       return callFailure("internal", "The event failed.");
     }
@@ -380,15 +398,19 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     const controller = new AbortController();
     let source: AsyncIterable<Emitted<Source>>;
     try {
-      source = prepared.start({
-        signal: controller.signal,
+      const started = await prepared.start({
+        signal: AbortSignal.any([controller.signal, lifetime.signal, ...(signal === undefined ? [] : [signal])]),
         context: options.context,
         target: options.target,
         ...(subscribeOptions.cursor === undefined ? {} : { cursor: subscribeOptions.cursor }),
         ...(subscribeOptions.maxAgeMs === undefined ? {} : { maxAgeMs: subscribeOptions.maxAgeMs }),
       });
+      if (cancelled()) return callFailure("cancelled", "The subscription was cancelled.");
+      if ("kind" in started) return started;
+      source = started;
       if (!isAsyncIterable(source)) throw new TypeError("subscribe did not give an async iterable.");
     } catch (cause) {
+      if (cause instanceof CallFailureError) return callFailure(cause.kind, cause.message);
       onDefect(id, cause);
       return callFailure("internal", "The event failed.");
     }
@@ -454,6 +476,24 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     subscriptions = [];
   };
 
+  async function capabilities(capabilitiesOptions: { readonly signal?: AbortSignal | undefined } = {}): Promise<ReadonlyMap<string, Availability>> {
+    const asked = new Map<Provider, Promise<ReadonlyMap<string, Availability> | CallFailure>>();
+    const listed = new Map<string, Availability>();
+    for (const [id, { capability, availability }] of served) {
+      if (capability.forwardedTo === undefined) {
+        listed.set(id, availability.getSnapshot());
+        continue;
+      }
+      const provider = capability.forwardedTo(options.context);
+      const answer = asked.get(provider) ?? provider.capabilities(capabilitiesOptions);
+      asked.set(provider, answer);
+      const served = await answer;
+      const forwarded = "kind" in served ? unavailable(served.message) : served.get(id);
+      if (forwarded !== undefined) listed.set(id, forwarded);
+    }
+    return listed;
+  }
+
   let catalog: CatalogDocument | undefined;
 
   async function dispose() {
@@ -473,6 +513,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     eventHandles,
     eventHandle,
     subscribe,
+    capabilities,
     call: (capability, input, callOptions) => call(capability, input, callOptions?.signal),
     signal: lifetime.signal,
     invoke: (id, input, callOptions) => invoke(id, input, callOptions?.signal),
