@@ -27,6 +27,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./App": "./src/App.ts",
+    "./JsonSchema": "./src/JsonSchema.ts",
     "./Capability": "./src/Capability.ts",
     "./Event": "./src/Event.ts",
     "./Session": "./src/Session.ts",
@@ -46,6 +47,10 @@
       ".": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
+      },
+      "./JsonSchema": {
+        "types": "./dist/JsonSchema.d.ts",
+        "default": "./dist/JsonSchema.js"
       },
       "./App": {
         "types": "./dist/App.d.ts",
@@ -108,10 +113,14 @@
   },
   "peerDependencies": {
     "@effect/platform-node": "catalog:peers",
-    "effect": "catalog:peers"
+    "effect": "catalog:peers",
+    "ajv": "catalog:peers"
   },
   "peerDependenciesMeta": {
     "@effect/platform-node": {
+      "optional": true
+    },
+    "ajv": {
       "optional": true
     }
   },
@@ -122,6 +131,7 @@
     "effect": "catalog:",
     "esbuild": "catalog:",
     "playwright": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "ajv": "catalog:"
   }
 }

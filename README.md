@@ -94,6 +94,8 @@ node catalog.ts
 acid-cat check aircon.acidcat.json
 ```
 
+For a shared catalog, generate the Effect declarations at build time with `acid-cat generate aircon.acidcat.json --core effect --out catalog.generated.ts`. The program imports the declarations and adds its handlers. The air conditioner example checks that the running program writes the same catalog byte for byte.
+
 ### 2. Serve it
 
 ```ts
@@ -154,7 +156,7 @@ AcidCat is a specification first. The packages here are one implementation of it
 
 | Package | Use |
 | --- | --- |
-| [`@acid-cat/cli`](packages/cli) | 🛠️ `acid-cat check`, `format`, `target` and `conform` |
+| [`@acid-cat/cli`](packages/cli) | 🛠️ `acid-cat check`, `format`, `generate`, `target` and `conform` |
 | [`@acid-cat/core-ts`](packages/core-ts) | 🟦 Core in plain TypeScript, with any Standard Schema library |
 | [`@acid-cat/core-effect`](packages/core-effect) | ⚡ Core in Effect, with Effect Schema |
 | [`acid-cat-core`](packages/core-rust) | 🦀 Core in Rust, on Tokio. No WebMCP |

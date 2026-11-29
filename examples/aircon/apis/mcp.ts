@@ -5,25 +5,21 @@ import { HttpRouter } from "effect/http";
 
 import {
   aircon,
-  Celsius,
   fanSet,
-  FanSpeed,
-  Mode,
   modeSet,
-  Offline,
-  PoweredOff,
   powerSet,
-  Status,
   statusGet,
   temperatureSet,
   Unit,
   unitLayer,
 } from "../core-effect/aircon.ts";
 
+import { airconTemperatureSet, FailureOffline, FailurePoweredOff, FanSpeed, Mode, Status } from "../core-effect/catalog.generated.ts";
+
 const GetStatus = Tool.make("get_status", {
   description: "Read the power, mode, fan speed, target temperature and room temperature of the air conditioner.",
   success: Status,
-  failure: Offline,
+  failure: FailureOffline,
 }).annotate(Tool.Readonly, true);
 
 const SetControls = Tool.make("set_controls", {
@@ -33,10 +29,10 @@ const SetControls = Tool.make("set_controls", {
     power: Schema.optional(Schema.Boolean),
     mode: Schema.optional(Mode),
     fan: Schema.optional(FanSpeed),
-    targetCelsius: Schema.optional(Celsius),
+    targetCelsius: Schema.optional(airconTemperatureSet.input.schema.fields.celsius),
   }),
   success: Status,
-  failure: Schema.Union([Offline, PoweredOff]),
+  failure: Schema.Union([FailureOffline, FailurePoweredOff]),
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true);

@@ -128,7 +128,7 @@ function ruleErrors(catalog: Catalog): string[] {
   return errors;
 }
 
-function catalogSchemas(catalog: Catalog): readonly (readonly [string, string, JsonObject])[] {
+export function catalogSchemas(catalog: Catalog): readonly (readonly [string, string, JsonObject])[] {
   return [
     ...Object.entries(catalog.capabilities).flatMap(([id, capability]) => schemasOf(capability).map(([member, schema]) => [id, member, schema] as const)),
     ...Object.entries(catalog.events ?? {}).flatMap(([id, event]) => eventSchemasOf(event).map(([member, schema]) => [id, member, schema] as const)),
@@ -155,15 +155,16 @@ function unknownMembers(catalog: Catalog): string[] {
   ];
 }
 
+export function readSchemas(schemas: readonly [JsonObject, ...JsonObject[]], definitions: JsonSchema.Definitions, patterns: "apply" | "ignore") {
+  return SchemaRepresentation.fromJsonSchemaMultiDocument({ dialect: "draft-2020-12", schemas, definitions }, { patterns });
+}
+
 function schemaWarnings(catalog: Catalog): string[] {
-  const definitions: JsonSchema.Definitions = catalog.$defs ?? {};
+  const definitions = catalog.$defs ?? {};
   const warnings: string[] = [];
   for (const [id, member, schema] of catalogSchemas(catalog)) {
     try {
-      SchemaRepresentation.fromJsonSchemaMultiDocument(
-        { dialect: "draft-2020-12", schemas: [schema], definitions },
-        { patterns: "ignore" },
-      );
+      readSchemas([schema], definitions, "ignore");
     } catch (cause) {
       warnings.push(`${id} ${member}: cannot check this schema: ${cause instanceof Error ? cause.message : String(cause)}`);
     }
