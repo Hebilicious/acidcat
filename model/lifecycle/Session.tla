@@ -1,0 +1,153 @@
+---- MODULE Session ----
+CONSTANTS Calls, Subscriptions
+
+VARIABLES session, phase, outcome, cancelled
+
+vars == <<session, phase, outcome, cancelled>>
+
+Work == Calls \cup Subscriptions
+
+\* spec/invocation.md, Call failures
+CallFailureKinds == {"cancelled", "unknown-capability", "unavailable", "invalid-input", "internal"}
+
+\* spec/invocation.md, Outcomes
+CallOutcomes == {"value", "failure"} \cup CallFailureKinds
+
+\* spec/events.md, Subscribing
+StartFailureKinds == {"cancelled", "unknown-capability", "invalid-input", "internal"}
+
+Ended(x) == phase[x] = "ended"
+
+Open == session = "open"
+
+Init ==
+    /\ session = "open"
+    /\ phase = [x \in Work |-> "unsent"]
+    /\ outcome = [x \in Work |-> "none"]
+    /\ cancelled = {}
+
+End(x, o) ==
+    /\ phase' = [phase EXCEPT ![x] = "ended"]
+    /\ outcome' = [outcome EXCEPT ![x] = o]
+    /\ UNCHANGED <<session, cancelled>>
+
+Call(c) ==
+    /\ phase[c] = "unsent"
+    /\ phase' = [phase EXCEPT ![c] = "running"]
+    /\ UNCHANGED <<session, outcome, cancelled>>
+
+\* spec/invocation.md, Sessions: when a session starts to close, it cancels its work, and a call after
+\* this time fails as cancelled.
+CallEnds(c, o) ==
+    /\ phase[c] = "running"
+    /\ o \in IF Open THEN CallOutcomes ELSE {"cancelled"}
+    /\ End(c, o)
+
+Subscribe(s) ==
+    /\ phase[s] = "unsent"
+    /\ phase' = [phase EXCEPT ![s] = "pending"]
+    /\ UNCHANGED <<session, outcome, cancelled>>
+
+\* spec/events.md, Sessions and concurrency: a subscription that starts after the session starts to
+\* close fails as cancelled.
+SubscriptionStarts(s) ==
+    /\ phase[s] = "pending"
+    /\ Open
+    /\ phase' = [phase EXCEPT ![s] = "active"]
+    /\ UNCHANGED <<session, outcome, cancelled>>
+
+SubscriptionFails(s, k) ==
+    /\ phase[s] = "pending"
+    /\ k \in IF Open THEN StartFailureKinds ELSE {"cancelled"}
+    /\ End(s, k)
+
+\* spec/surfaces/programmatic.md, Event handles: after a cancellation, the client gets no more
+\* occurrences.
+Occurrence(s) ==
+    /\ phase[s] = "active"
+    /\ s \notin cancelled
+    /\ UNCHANGED vars
+
+\* spec/events.md, Ending, and Sessions and concurrency: only a subscription that the client stops
+\* ends as cancelled. When the session starts to close, each subscription ends as complete.
+SubscriptionEnds(s, e) ==
+    /\ phase[s] = "active"
+    /\ e \in (IF Open THEN {"complete", "internal"} ELSE {"complete"})
+              \cup (IF s \in cancelled THEN {"cancelled"} ELSE {})
+    /\ End(s, e)
+
+\* spec/invocation.md, Cancellation and concurrency, and spec/events.md, Sessions and concurrency:
+\* the client cancels one call or one subscription, and only that one stops.
+Cancel(x) ==
+    /\ phase[x] \in {"running", "pending", "active"}
+    /\ x \notin cancelled
+    /\ cancelled' = cancelled \cup {x}
+    /\ UNCHANGED <<session, phase, outcome>>
+
+StartClosing ==
+    /\ session = "open"
+    /\ session' = "closing"
+    /\ UNCHANGED <<phase, outcome, cancelled>>
+
+Close ==
+    /\ session = "closing"
+    /\ session' = "closed"
+    /\ UNCHANGED <<phase, outcome, cancelled>>
+
+Next ==
+    \/ StartClosing
+    \/ Close
+    \/ \E c \in Calls : Call(c) \/ \E o \in CallOutcomes : CallEnds(c, o)
+    \/ \E s \in Subscriptions :
+        \/ Subscribe(s)
+        \/ SubscriptionStarts(s)
+        \/ \E k \in StartFailureKinds : SubscriptionFails(s, k)
+        \/ Occurrence(s)
+        \/ \E e \in {"complete", "cancelled", "internal"} : SubscriptionEnds(s, e)
+    \/ \E x \in Work : Cancel(x)
+
+Stopped(s) == s \in cancelled \/ ~Open
+
+StoppedSubscriptionEnds(s) ==
+    /\ Stopped(s)
+    /\ \/ \E k \in StartFailureKinds : SubscriptionFails(s, k)
+       \/ \E e \in {"complete", "cancelled"} : SubscriptionEnds(s, e)
+
+\* spec/README.md, Vocabulary: a session opens, and later it closes.
+SessionFairness == WF_vars(StartClosing) /\ WF_vars(Close)
+
+\* spec/invocation.md: each call ends exactly one time.
+CallFairness == \A c \in Calls : WF_vars(\E o \in CallOutcomes : CallEnds(c, o))
+
+\* spec/events.md, Design notes: only the client or the end of the session stops a subscription.
+SubscriptionFairness == \A s \in Subscriptions : WF_vars(StoppedSubscriptionEnds(s))
+
+Spec == Init /\ [][Next]_vars /\ SessionFairness /\ CallFairness /\ SubscriptionFairness
+
+EndsOnce == [][\A x \in Work : Ended(x) => Ended(x)' /\ outcome'[x] = outcome[x]]_vars
+
+CancelEndsNoOther ==
+    [][\A x \in Work : x \notin cancelled /\ x \in cancelled' =>
+        \A y \in Work \ {x} : Ended(y)' => Ended(y)]_vars
+
+ClosingCancelsCalls ==
+    [][\A c \in Calls : ~Open /\ ~Ended(c) /\ Ended(c)' => outcome'[c] = "cancelled"]_vars
+
+ClosingStopsSubscribing ==
+    [][\A s \in Subscriptions : ~Open /\ phase[s] = "pending" =>
+        \/ phase'[s] = "pending"
+        \/ Ended(s)' /\ outcome'[s] = "cancelled"]_vars
+
+ClosingCompletesSubscriptions ==
+    [][\A s \in Subscriptions : ~Open /\ phase[s] = "active" /\ Ended(s)' =>
+        \/ outcome'[s] = "complete"
+        \/ s \in cancelled /\ outcome'[s] = "cancelled"]_vars
+
+\* everystate names a violated temporal property only when the property has one branch, so these two
+\* properties quantify inside [] and not around ~>.
+EveryCallEnds == [](\A c \in Calls : phase[c] = "running" => <>Ended(c))
+
+EverySubscriptionEnds == [](\A s \in Subscriptions : phase[s] \in {"pending", "active"} => <>Ended(s))
+
+ClosingEndsEverything == ~Open ~> \A x \in Work : phase[x] \in {"unsent", "ended"}
+====

@@ -3,7 +3,7 @@ layer: "automation"
 
 project:
   title: "@acid-cat/model"
-  description: "The formal models of the rules that each core follows, in Quint, and the generator of the data and the cases that each core uses."
+  description: "The formal models of the rules that each core follows, in Quint, the lifecycle models in TLA+, and the generator of the data and the cases that each core uses."
 
 toolchains:
   default: ["javascript", "node", "pnpm"]
@@ -19,6 +19,12 @@ tasks:
     command: "node"
     args: ["scripts/prove.ts"]
     inputs: ["*.qnt", "scripts/prove.ts", "package.json", "/pnpm-workspace.yaml", "/.prototools"]
+
+  lifecycle:
+    description: "Check the lifecycle models of sessions, calls and subscriptions with everystate, and check that everystate rejects each broken variant for its property."
+    command: "node"
+    args: ["scripts/lifecycle.ts"]
+    inputs: ["lifecycle/**/*", "scripts/lifecycle.ts", "package.json", "/pnpm-workspace.yaml"]
 
   generate:
     description: "Write the shared facts, and the data and the cases of the models, into spec-ts and each core."

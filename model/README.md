@@ -1,6 +1,6 @@
 # Models
 
-Formal models, written in [Quint](https://quint-lang.org), of the rules that every core must follow the same way, and the facts the cores share: names, numbers and message templates. This README is for maintainers of the cores.
+Formal models, written in [Quint](https://quint-lang.org), of the rules that every core must follow the same way, and the facts the cores share: names, numbers and message templates. [Lifecycle models](#lifecycle-models) in TLA+ give the steps of a session, its calls and its subscriptions. This README is for maintainers of the cores.
 
 ## Why the models exist
 
@@ -42,6 +42,7 @@ The case tests:
 | `moon run model:prove` | Prove each property with `quint verify`. `moon run model:prove -- lastOutputFlagWins` proves only the named properties. |
 | `moon run model:generate` | Write the facts, the data and the cases into spec-ts and each core. |
 | `moon run model:check` | Run `test`, then fail if a generated file is not the model's output. `moon run verify` runs it. |
+| `moon run model:lifecycle` | Check the [lifecycle models](#lifecycle-models) with everystate. `moon run verify` runs it. |
 
 `moon run verify` does not run `model:prove`. The workflow `prove.yml` proves each property in its own job when a pull request changes `model/`, `.prototools` or `pnpm-lock.yaml`. The proofs read only the model, so a core's code cannot change their result; the case tests check the code.
 
@@ -149,3 +150,60 @@ The data holds the variables, false values and trim characters of the automatic 
 1. Add an emitter to [`scripts/generate.ts`](scripts/generate.ts). It writes the data and, unless the core imports them from a package, the shared facts, in the language's style. Each file's first line says it is generated, and by which command. Add the data and cases paths to the outputs and to the inputs of the `check` task, and the cases path to the inputs of the core's `test` task.
 2. Use the generated facts and data instead of the core's own constants. Fill the templates, trim only `TRIM_CHARACTERS`, fold only ASCII case, and sort values by code point.
 3. Add one test that runs each case against the core's pure functions (automatic form, output flag check, reading, form choice and help) and compares each result exactly, messages and exit codes included. Put it where the package does not need the cases file, such as a Rust crate's integration tests.
+
+## Lifecycle models
+
+[`lifecycle/Session.tla`](lifecycle/Session.tla) is a TLA+ model of one session, its calls and its subscriptions. It follows [Sessions](../spec/invocation.md#sessions) and [Cancellation and concurrency](../spec/invocation.md#cancellation-and-concurrency) in Invocation, and [Subscribing](../spec/events.md#subscribing), [Ending](../spec/events.md#ending) and [Sessions and concurrency](../spec/events.md#sessions-and-concurrency) in Events. The comments in the model name the sentence of the specification that each rule follows. [everystate](https://github.com/mattzcarey/everystate), a TLA+ model checker, examines each state that the model can reach. Its version comes from the `catalog:` in [`pnpm-workspace.yaml`](../pnpm-workspace.yaml).
+
+The Quint models give the data and the cases of pure functions. The lifecycle models give the order of the steps of concurrent work, which a case cannot show.
+
+### What the model covers
+
+The variables are those that a client can see:
+
+| Variable | Value |
+| --- | --- |
+| `session` | `"open"`, `"closing"` or `"closed"` |
+| `phase` | For each call: `"unsent"`, `"running"` or `"ended"`. For each subscription: `"unsent"`, `"pending"` (asked for, not started), `"active"` or `"ended"` |
+| `outcome` | For each call or subscription that ended: the outcome of the call, the kind of call failure before the first occurrence, or `"complete"`, `"cancelled"` or `"internal"` for a subscription that started. `"none"` before the end |
+| `cancelled` | The calls and the subscriptions that the client cancelled |
+
+The actions are the steps that a client sends or receives: `Call`, `CallEnds`, `Subscribe`, `SubscriptionStarts`, `SubscriptionFails`, `Occurrence`, `SubscriptionEnds`, `Cancel`, `StartClosing` and `Close`. The parameters of an action are the call or the subscription, and the outcome or the end.
+
+Where the specification allows more than one order, the model allows each one:
+
+- A cancellation is a request. A call that the client cancels can still end with a value, and a subscription that the client cancels can still end as complete, when the provider ended it first. After a cancellation, a subscription gives no more occurrences.
+- The provider can end any call as `cancelled`, and can fail any subscription that did not start as `cancelled`.
+- A subscription can stay without an end while the session is open. Only the client or the end of the session stops it.
+- A client can call or subscribe after the session starts to close. The call ends as `cancelled`, and the subscription fails as `cancelled`. A subscription that did not start when the session started to close also fails as `cancelled`.
+- A session is closed after it is closing. Calls and subscriptions can still end after that.
+
+The model has two calls and two subscriptions (`Session.cfg`). The model does not cover the outcome values, availability, occurrence data, cursors, poll leases and webhooks.
+
+### Properties
+
+Each property is in [`Session.tla`](lifecycle/Session.tla) and listed in [`Session.cfg`](lifecycle/Session.cfg). The safety properties hold in each step. The liveness properties hold under the fairness of `Spec`: a session that opens later closes, each call ends, and a subscription that the client cancels or that the session closes ends.
+
+| Property | Kind | Guarantee |
+| --- | --- | --- |
+| `EndsOnce` | Safety | A call or a subscription that ended does not end again or change its outcome. |
+| `CancelEndsNoOther` | Safety | The cancellation of a call or a subscription ends no other call or subscription. |
+| `ClosingCancelsCalls` | Safety | A call that ends after the session starts to close ends as `cancelled`. |
+| `ClosingStopsSubscribing` | Safety | After the session starts to close, no subscription starts, and a subscription that did not start fails as `cancelled`. |
+| `ClosingCompletesSubscriptions` | Safety | A subscription that started and ends after the session starts to close ends as complete, or as cancelled when the client cancelled it. |
+| `EveryCallEnds` | Liveness | Each call ends. |
+| `EverySubscriptionEnds` | Liveness | Each subscription ends. |
+| `ClosingEndsEverything` | Liveness | After the session starts to close, a state comes in which each call and each subscription ended. |
+
+### Broken variants
+
+A check that never fails proves nothing. [`SessionBroken.tla`](lifecycle/SessionBroken.tla) extends the model with one broken specification for each property: a step that breaks the rule, or a fairness that the model does not keep. `lifecycle/broken/<property>.cfg` checks the broken specification against its property only.
+
+`moon run model:lifecycle` runs [`scripts/lifecycle.ts`](scripts/lifecycle.ts). The script checks `Session.tla` with `Session.cfg`, and must get no violation. It checks each broken variant, and everystate must reject it and name its property. It fails when a property of `Session.cfg` has no broken variant, or a broken variant has no property in `Session.cfg`. The model has about 195 000 distinct states. The task takes about 5 seconds.
+
+### Change a lifecycle rule
+
+1. Change the action in `Session.tla` that follows the rule, and the comment that names the sentence of the specification.
+2. For a new guarantee, add a property to `Session.tla` and to `Session.cfg`. Add a broken specification to `SessionBroken.tla`, and `broken/<property>.cfg` that checks it.
+3. Run `moon run model:lifecycle`. On a violation, everystate prints the shortest trace to it. Read the trace as steps of a client, and fix the model or the rule.
+4. To run one check by hand, from `model/lifecycle`: `../node_modules/.bin/everystate Session.tla`, or `../node_modules/.bin/everystate -config broken/EndsOnce.cfg SessionBroken.tla`.

@@ -257,6 +257,9 @@ catalogs:
     esbuild:
       specifier: 0.28.2
       version: 0.28.2
+    everystate:
+      specifier: 0.4.1
+      version: 0.4.1
     fast-check:
       specifier: 4.10.2
       version: 4.10.2
@@ -550,6 +553,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
+      everystate:
+        specifier: 'catalog:'
+        version: 0.4.1
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -6075,6 +6081,11 @@ packages:
   eventsource@3.0.7:
     resolution: {integrity: sha512-CRT1WTyuQoD771GW56XEZFQ/ZoSfWid1alKGDYMmkt2yl8UXrVR4pspqWNEcqKvVIzg6PAltWjxcSSPrboA4iA==}
     engines: {node: '>=18.0.0'}
+
+  everystate@0.4.1:
+    resolution: {integrity: sha512-edqnujHaz9iTzuFskCa3IiU2evgh/dMnwkQofnW9rZ3tr7VYN7LGzHOxszPKD0MSr+VK1ssKDe4csHRNy8q64w==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   exact-mirror@1.2.6:
     resolution: {integrity: sha512-EGx81nhFP1GE94coJsz94FLzdxWrnkNCJdfdX44rbd7pVcAotWzDlBJUC7yy1Ae7d7dYKpoTtZ1jCAIz2IVtfA==}
@@ -14929,6 +14940,8 @@ snapshots:
   eventsource@3.0.7:
     dependencies:
       eventsource-parser: 3.1.1
+
+  everystate@0.4.1: {}
 
   exact-mirror@1.2.6: {}
 
