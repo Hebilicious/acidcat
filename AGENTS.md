@@ -7,6 +7,7 @@ The `.local/` directory contains private notes. It is not part of the repository
 ## Principles
 
 - **One catalog, many targets.** The catalog is the contract. Each surface serves it to the clients of a target. The catalog is checked at build time. Implementations do not read it at run time.
+- **No way around the catalog.** When a feature of a program does not fit the catalog, change AcidCat until it fits. Never keep or add a way around the catalog.
 - **Language-neutral.** The specification does not depend on a language. The TypeScript packages are a reference implementation, not the product. Describe them as one implementation among possible others. A core in another language follows the specification and passes `acid-cat conform`.
 - **Simple and permissive.** Require only what clients must rely on. Recommend the rest.
 - **No drift between cores.** Each core has the same features, in its own style. A change that adds or changes a feature of one core changes every core in the same pull request or stack, with tests and with the example of each core. A request for one core is a request for every core. Never propose, plan or leave a feature in one core only, and never ask whether the other cores need it.
