@@ -168,18 +168,19 @@ The variables are those that a client can see:
 | `phase` | For each call: `"unsent"`, `"running"` or `"ended"`. For each subscription: `"unsent"`, `"pending"` (asked for, not started), `"active"` or `"ended"` |
 | `outcome` | For each call or subscription that ended: the outcome of the call, the kind of call failure before the first occurrence, or `"complete"`, `"cancelled"` or `"internal"` for a subscription that started. `"none"` before the end |
 | `cancelled` | The calls and the subscriptions that the client cancelled |
-| `late` | The calls that the client sent after the session started to close |
+| `late` | The calls and the subscriptions that the client sent after the session started to close |
 
 The actions are the steps that a client sends or receives: `Call`, `CallEnds`, `Subscribe`, `SubscriptionStarts`, `SubscriptionFails`, `Occurrence`, `SubscriptionEnds`, `Cancel`, `StartClosing` and `Close`. The parameters of an action are the call or the subscription, and the outcome or the end.
 
-Where the specification allows more than one order, the model allows each one:
+The model gives the order in which a client sees these steps. Within the steps and the variables that it covers, the model accepts each order that a client of a correct provider can see, and rejects the orders that the properties forbid. Where the specification allows more than one order, the model allows each one:
 
 - A cancellation is a request. A call that the client cancels can still end with a value, and a subscription that the client cancels can still end as complete, when the provider ended it first. After a cancellation, a subscription gives no more occurrences.
 - The provider can end any call as `cancelled`, and can fail any subscription that did not start as `cancelled`.
 - A subscription can stay without an end while the session is open. Only the client or the end of the session stops it.
 - A call that runs when the session starts to close can end with any outcome: the session cancels it, but as with a cancellation of the client, the provider can end it with its result first. The model does not have a step in which the session cancels the call. The liveness properties make each such call end.
 - A subscription that started can end with `internal` after the session starts to close. The provider can fail it before that time, and a surface gives the end after the occurrences that the client did not read ([Event handles](../spec/surfaces/programmatic.md#event-handles)).
-- A client can call or subscribe after the session starts to close. The call ends as `cancelled`, and the subscription fails as `cancelled`. A subscription that did not start when the session started to close also fails as `cancelled`.
+- A client can call or subscribe after the session starts to close. The call ends as `cancelled`. The subscription fails as `cancelled` and does not start.
+- A subscription that the client sent before the session started to close can start, or fail with any kind, after that time. The provider can start or fail it before that time, and the client reads the result after. A subscription that started after that time ends as complete, with `internal`, or as `cancelled` when the client cancelled it.
 - A session is closed after it is closing. Calls and subscriptions can still end after that.
 
 The model has two calls and two subscriptions (`Session.cfg`). The model does not cover the outcome values, availability, occurrence data, cursors, poll leases and webhooks.
@@ -191,9 +192,8 @@ Each property is in [`Session.tla`](lifecycle/Session.tla) and listed in [`Sessi
 | Property | Kind | Guarantee |
 | --- | --- | --- |
 | `EndsOnce` | Safety | A call or a subscription that ended does not end again or change its outcome. A second end with the same outcome changes no variable, so the property cannot see it, but the actions end only a call or a subscription that did not end. |
-| `CancelEndsNoOther` | Safety | The cancellation of a call or a subscription ends no other call or subscription. |
-| `LateCallsAreCancelled` | Safety | A call that the client sent after the session started to close ends as `cancelled`. |
-| `ClosingStopsSubscribing` | Safety | After the session starts to close, no subscription starts, and a subscription that did not start fails as `cancelled`. |
+| `CancelEndsNoOther` | Safety | The step in which the client cancels a call or a subscription ends no other call or subscription. The provider can still end a different call as `cancelled` in a later step, because the specification lets the provider stop work. |
+| `LateWorkIsCancelled` | Safety | A call or a subscription that the client sent after the session started to close ends as `cancelled`. Such a subscription does not start. |
 | `ClosingCancelsNoSubscription` | Safety | A subscription that started and ends after the session starts to close ends as `cancelled` only when the client cancelled it. |
 | `EveryCallEnds` | Liveness | Each call ends. |
 | `EverySubscriptionEnds` | Liveness | Each subscription ends. |
@@ -201,13 +201,13 @@ Each property is in [`Session.tla`](lifecycle/Session.tla) and listed in [`Sessi
 
 ### Broken variants
 
-A check that never fails proves nothing. [`SessionBroken.tla`](lifecycle/SessionBroken.tla) extends the model with one broken specification for each property: a step that breaks the rule, or a fairness that the model does not keep. `lifecycle/broken/<property>.cfg` checks the broken specification against its property only.
+A check that never fails proves nothing. [`SessionBroken.tla`](lifecycle/SessionBroken.tla) extends the model with one broken specification for each property, `Broken<property>`: a step that breaks the rule, or a fairness that the model does not keep.
 
-`moon run model:lifecycle` runs [`scripts/lifecycle.ts`](scripts/lifecycle.ts). The script checks `Session.tla` with `Session.cfg`, and must get no violation. When `Session.tla` breaks a property, the script prints the trace that everystate found: each state, with the action that led to it. It checks each broken variant, and everystate must reject it and name its property. It fails when a property of `Session.cfg` has no broken variant, or a broken variant has no property in `Session.cfg`. The model has about 263 000 distinct states. The task takes about 8 seconds.
+`moon run model:lifecycle` runs [`scripts/lifecycle.ts`](scripts/lifecycle.ts). The script checks `Session.tla` with `Session.cfg`, and must get no violation. When `Session.tla` breaks a property, the script prints the trace that everystate found: each state, with the action that led to it. For a liveness property, the trace ends with `Stuttering` when no step comes after the last state, or with the state that the steps go back to. For each property of `Session.cfg`, the script writes a configuration into a temporary directory: `Session.cfg` with `SPECIFICATION Broken<property>` and only that property. everystate must reject each broken variant and name its property. The script fails when a property of `Session.cfg` has no broken specification, or a broken specification has no property in `Session.cfg`. The model has about 383 000 distinct states. The task takes about 11 seconds.
 
 ### Change a lifecycle rule
 
 1. Change the action in `Session.tla` that follows the rule, and the comment that names the sentence of the specification.
-2. For a new guarantee, add a property to `Session.tla` and to `Session.cfg`. Add a broken specification to `SessionBroken.tla`, and `broken/<property>.cfg` that checks it.
-3. Run `moon run model:lifecycle`. On a violation of `Session.tla`, the task prints the shortest trace to it. Read the trace as steps of a client, and fix the model or the rule.
-4. To run one check by hand, from `model/lifecycle`: `../node_modules/.bin/everystate Session.tla`, or `../node_modules/.bin/everystate -config broken/EndsOnce.cfg SessionBroken.tla`.
+2. For a new guarantee, add a property to `Session.tla` and to `Session.cfg`. Add the broken specification `Broken<property>` to `SessionBroken.tla`.
+3. Run `moon run model:lifecycle`. On a violation of `Session.tla`, the task prints the trace that everystate found to it. Read the trace as steps of a client, and fix the model or the rule.
+4. To check the model by hand, from `model/lifecycle`: `../node_modules/.bin/everystate Session.tla`.

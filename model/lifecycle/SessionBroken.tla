@@ -16,14 +16,9 @@ CancelEndsAnother(x, c) ==
     /\ outcome' = [outcome EXCEPT ![c] = "cancelled"]
     /\ UNCHANGED <<session, late>>
 
-LateCallGivesValue(c) ==
-    /\ phase[c] = "running"
-    /\ c \in late
-    /\ End(c, "value")
-
-StartsAfterClosing(s) ==
+LateSubscriptionStarts(s) ==
     /\ phase[s] = "pending"
-    /\ ~Open
+    /\ s \in late
     /\ phase' = [phase EXCEPT ![s] = "active"]
     /\ UNCHANGED <<session, outcome, cancelled, late>>
 
@@ -37,9 +32,7 @@ BrokenEndsOnce == Init /\ [][Next \/ \E c \in Calls : EndsAgain(c)]_vars
 
 BrokenCancelEndsNoOther == Init /\ [][Next \/ \E x \in Work, c \in Calls : CancelEndsAnother(x, c)]_vars
 
-BrokenLateCallsAreCancelled == Init /\ [][Next \/ \E c \in Calls : LateCallGivesValue(c)]_vars
-
-BrokenClosingStopsSubscribing == Init /\ [][Next \/ \E s \in Subscriptions : StartsAfterClosing(s)]_vars
+BrokenLateWorkIsCancelled == Init /\ [][Next \/ \E s \in Subscriptions : LateSubscriptionStarts(s)]_vars
 
 BrokenClosingCancelsNoSubscription ==
     Init /\ [][Next \/ \E s \in Subscriptions : ClosingCancelsSubscription(s)]_vars

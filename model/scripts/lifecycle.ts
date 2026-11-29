@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isRecord } from "./record.ts";
 
 const LIFECYCLE = join(import.meta.dirname, "..", "lifecycle");
-const BROKEN = join(LIFECYCLE, "broken");
 const EVERYSTATE = join(import.meta.dirname, "..", "node_modules", ".bin", "everystate");
 
 interface Step {
@@ -11,15 +12,17 @@ interface Step {
   readonly state: readonly (readonly [string, string])[];
 }
 
+interface Loop {
+  readonly to: number;
+  readonly action: string | undefined;
+}
+
 interface Result {
   readonly status: string;
   readonly name: string | undefined;
   readonly distinct: number;
   readonly trace: readonly Step[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  readonly loop: Loop | undefined;
 }
 
 function readStep(value: unknown): Step {
@@ -28,6 +31,11 @@ function readStep(value: unknown): Step {
     action: typeof value.action === "string" ? value.action : "Init",
     state: Object.entries(value.state).map(([name, shown]) => [name, String(shown)] as const),
   };
+}
+
+function readLoop({ loopTo, loopAction }: { readonly [key: string]: unknown }): Loop | undefined {
+  if (typeof loopTo !== "number") return undefined;
+  return { to: loopTo, action: isRecord(loopAction) && typeof loopAction.name === "string" ? loopAction.name : undefined };
 }
 
 function readResult(stdout: string): Result {
@@ -40,6 +48,7 @@ function readResult(stdout: string): Result {
     name: typeof parsed.name === "string" ? parsed.name : undefined,
     distinct: parsed.distinct,
     trace: Array.isArray(parsed.trace) ? parsed.trace.map(readStep) : [],
+    loop: readLoop(parsed),
   };
 }
 
@@ -47,10 +56,17 @@ function verdict({ status, name, distinct }: Result): string {
   return `${name === undefined ? status : `${status} ${name}`}, ${distinct} distinct states.`;
 }
 
-function report(trace: readonly Step[]): string {
-  return trace
-    .map(({ action, state }, index) => [`State ${index + 1}: ${action}`, ...state.map(([name, shown]) => `  ${name} = ${shown}`)].join("\n"))
-    .join("\n");
+function ending(loop: Loop | undefined, length: number): string[] {
+  if (loop === undefined) return [];
+  if (loop.to < 0) return [`State ${length + 1}: Stuttering`];
+  return [`Back to state ${loop.to + 1}${loop.action === undefined ? "" : `: ${loop.action}`}`];
+}
+
+function report({ trace, loop }: Result): string {
+  return [
+    ...trace.map(({ action, state }, index) => [`State ${index + 1}: ${action}`, ...state.map(([name, shown]) => `  ${name} = ${shown}`)].join("\n")),
+    ...ending(loop, trace.length),
+  ].join("\n");
 }
 
 function check(spec: string, config: string): Promise<Result> {
@@ -65,34 +81,39 @@ function check(spec: string, config: string): Promise<Result> {
   });
 }
 
-function properties(config: string): string[] {
-  return [...readFileSync(join(LIFECYCLE, config), "utf8").matchAll(/^(?:INVARIANT|PROPERTY) (\w+)$/gmu)].map((match) => match[1] ?? "");
-}
-
-const checked = properties("Session.cfg");
-const broken = readdirSync(BROKEN)
-  .filter((file) => file.endsWith(".cfg"))
-  .map((file) => file.slice(0, -".cfg".length));
+const config = readFileSync(join(LIFECYCLE, "Session.cfg"), "utf8");
+const properties = [...config.matchAll(/^(?:INVARIANT|PROPERTY) (\w+)$/gmu)].map((match) => match[1] ?? "");
+const broken = [...readFileSync(join(LIFECYCLE, "SessionBroken.tla"), "utf8").matchAll(/^Broken(\w+) ==/gmu)].map((match) => match[1] ?? "");
 const problems = [
-  ...checked.filter((name) => !broken.includes(name)).map((name) => `${name} has no broken variant in lifecycle/broken/${name}.cfg.`),
-  ...broken.filter((name) => !checked.includes(name)).map((name) => `lifecycle/broken/${name}.cfg breaks no property of Session.cfg.`),
-  ...broken
-    .filter((name) => properties(join("broken", `${name}.cfg`)).join() !== name)
-    .map((name) => `lifecycle/broken/${name}.cfg must check only ${name}.`),
+  ...properties.filter((name) => !broken.includes(name)).map((name) => `${name} has no Broken${name} in SessionBroken.tla.`),
+  ...broken.filter((name) => !properties.includes(name)).map((name) => `Broken${name} in SessionBroken.tla breaks no property of Session.cfg.`),
 ];
 
-const [session, variants] = await Promise.all([
-  check("Session.tla", "Session.cfg"),
-  Promise.all(broken.map(async (name) => ({ name, result: await check("SessionBroken.tla", join("broken", `${name}.cfg`)) }))),
-]);
-console.log(`Session: ${verdict(session)}`);
-if (session.status !== "ok") {
-  problems.push(`Session.tla breaks ${session.name ?? "a property"}: ${session.status}.`);
-  console.error(report(session.trace));
+function brokenConfig(property: string): string {
+  return config
+    .replace(/^SPECIFICATION \w+$/mu, `SPECIFICATION Broken${property}`)
+    .replace(/^(?:INVARIANT|PROPERTY) (\w+)\n/gmu, (line, name) => (name === property ? line : ""));
 }
-for (const { name, result } of variants) {
-  console.log(`Broken ${name}: ${verdict(result)}`);
-  if (result.status === "ok" || result.name !== name) problems.push(`everystate must reject broken/${name}.cfg for ${name}.`);
+
+const scratch = mkdtempSync(join(tmpdir(), "acid-cat-lifecycle-"));
+try {
+  const variants = properties.filter((name) => broken.includes(name));
+  for (const name of variants) writeFileSync(join(scratch, `${name}.cfg`), brokenConfig(name));
+  const [session, results] = await Promise.all([
+    check("Session.tla", "Session.cfg"),
+    Promise.all(variants.map(async (name) => ({ name, result: await check("SessionBroken.tla", join(scratch, `${name}.cfg`)) }))),
+  ]);
+  console.log(`Session: ${verdict(session)}`);
+  if (session.status !== "ok") {
+    problems.push(`Session.tla breaks ${session.name ?? "a property"}: ${session.status}.`);
+    console.error(report(session));
+  }
+  for (const { name, result } of results) {
+    console.log(`Broken ${name}: ${verdict(result)}`);
+    if (result.status === "ok" || result.name !== name) problems.push(`everystate must reject Broken${name} for ${name}.`);
+  }
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
 }
 
 if (problems.length > 0) {

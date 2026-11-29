@@ -16,6 +16,8 @@ CallOutcomes == {"value", "failure"} \cup CallFailureKinds
 \* each call failure kind but unavailable.
 StartFailureKinds == CallFailureKinds \ {"unavailable"}
 
+SubscriptionEndKinds == {"complete", "cancelled", "internal"}
+
 Ended(x) == phase[x] = "ended"
 
 Open == session = "open"
@@ -48,19 +50,21 @@ CallEnds(c, o) ==
 Subscribe(s) ==
     /\ phase[s] = "unsent"
     /\ phase' = [phase EXCEPT ![s] = "pending"]
-    /\ UNCHANGED <<session, outcome, cancelled, late>>
+    /\ late' = IF Open THEN late ELSE late \cup {s}
+    /\ UNCHANGED <<session, outcome, cancelled>>
 
 \* spec/events.md, Sessions and concurrency: a subscription that starts after the session starts to
-\* close fails as cancelled.
+\* close fails as cancelled. The provider can start or fail a subscription before that time, and the
+\* client reads it after, so the rule applies to a subscription that the client sent after that time.
 SubscriptionStarts(s) ==
     /\ phase[s] = "pending"
-    /\ Open
+    /\ s \notin late
     /\ phase' = [phase EXCEPT ![s] = "active"]
     /\ UNCHANGED <<session, outcome, cancelled, late>>
 
 SubscriptionFails(s, k) ==
     /\ phase[s] = "pending"
-    /\ k \in IF Open THEN StartFailureKinds ELSE {"cancelled"}
+    /\ k \in IF s \in late THEN {"cancelled"} ELSE StartFailureKinds
     /\ End(s, k)
 
 \* spec/surfaces/programmatic.md, Event handles: after a cancellation, the client gets no more
@@ -76,7 +80,7 @@ Occurrence(s) ==
 \* the occurrences that the client did not read (spec/surfaces/programmatic.md, Event handles).
 SubscriptionEnds(s, e) ==
     /\ phase[s] = "active"
-    /\ e \in {"complete", "internal"} \cup (IF s \in cancelled THEN {"cancelled"} ELSE {})
+    /\ e \in IF s \in cancelled THEN SubscriptionEndKinds ELSE SubscriptionEndKinds \ {"cancelled"}
     /\ End(s, e)
 
 \* spec/invocation.md, Cancellation and concurrency, and spec/events.md, Sessions and concurrency:
@@ -106,7 +110,7 @@ Next ==
         \/ SubscriptionStarts(s)
         \/ \E k \in StartFailureKinds : SubscriptionFails(s, k)
         \/ Occurrence(s)
-        \/ \E e \in {"complete", "cancelled", "internal"} : SubscriptionEnds(s, e)
+        \/ \E e \in SubscriptionEndKinds : SubscriptionEnds(s, e)
     \/ \E x \in Work : Cancel(x)
 
 Stopped(s) == s \in cancelled \/ ~Open
@@ -114,7 +118,7 @@ Stopped(s) == s \in cancelled \/ ~Open
 StoppedSubscriptionEnds(s) ==
     /\ Stopped(s)
     /\ \/ \E k \in StartFailureKinds : SubscriptionFails(s, k)
-       \/ \E e \in {"complete", "cancelled"} : SubscriptionEnds(s, e)
+       \/ \E e \in SubscriptionEndKinds \ {"internal"} : SubscriptionEnds(s, e)
 
 \* spec/README.md, Vocabulary: a session opens, and later it closes.
 SessionFairness == WF_vars(StartClosing) /\ WF_vars(Close)
@@ -133,13 +137,8 @@ CancelEndsNoOther ==
     [][\A x \in Work : x \notin cancelled /\ x \in cancelled' =>
         \A y \in Work \ {x} : Ended(y)' => Ended(y)]_vars
 
-LateCallsAreCancelled ==
-    [][\A c \in Calls : c \in late /\ ~Ended(c) /\ Ended(c)' => outcome'[c] = "cancelled"]_vars
-
-ClosingStopsSubscribing ==
-    [][\A s \in Subscriptions : ~Open /\ phase[s] = "pending" =>
-        \/ phase'[s] = "pending"
-        \/ Ended(s)' /\ outcome'[s] = "cancelled"]_vars
+LateWorkIsCancelled ==
+    [][\A x \in late : phase'[x] /= phase[x] => Ended(x)' /\ outcome'[x] = "cancelled"]_vars
 
 ClosingCancelsNoSubscription ==
     [][\A s \in Subscriptions : ~Open /\ phase[s] = "active" /\ s \notin cancelled /\ Ended(s)' =>

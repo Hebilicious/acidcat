@@ -24,13 +24,13 @@ tasks:
     description: "Check the lifecycle models of sessions, calls and subscriptions with everystate, and check that everystate rejects each broken variant for its property."
     command: "node"
     args: ["scripts/lifecycle.ts"]
-    inputs: ["lifecycle/**/*", "scripts/lifecycle.ts", "package.json", "/pnpm-workspace.yaml"]
+    inputs: ["lifecycle/**/*", "scripts/lifecycle.ts", "scripts/record.ts", "package.json", "/pnpm-workspace.yaml"]
 
   generate:
     description: "Write the shared facts, and the data and the cases of the models, into spec-ts and each core."
     command: "node"
     args: ["scripts/generate.ts"]
-    inputs: ["*.qnt", "scripts/generate.ts", "package.json", "/pnpm-workspace.yaml"]
+    inputs: ["*.qnt", "scripts/generate.ts", "scripts/record.ts", "package.json", "/pnpm-workspace.yaml"]
     options:
       runInCI: false
       cache: false
@@ -43,6 +43,7 @@ tasks:
     inputs:
       - "*.qnt"
       - "scripts/generate.ts"
+      - "scripts/record.ts"
       - "package.json"
       - "/pnpm-workspace.yaml"
       - "/packages/spec-ts/src/facts.generated.ts"
