@@ -8,6 +8,7 @@ import { serve } from "../src/node.ts";
 import type { WebHandler } from "../src/node.ts";
 import { fixture, forwardedFixture, options } from "./fixture.ts";
 import { until } from "../../../test-support/until.ts";
+import { withId } from "../../../test-support/with-id.ts";
 
 const SECRET = "Bearer s3cr3t-t0k3n";
 
@@ -23,10 +24,7 @@ const kindOf = (stderr: string): unknown => {
   return typeof parsed === "object" && parsed !== null && "kind" in parsed ? parsed.kind : undefined;
 };
 
-const listed = (stdout: string, id: string): unknown => {
-  const entries: unknown = JSON.parse(stdout);
-  return Array.isArray(entries) ? entries.find((item: unknown) => typeof item === "object" && item !== null && "id" in item && item.id === id) : undefined;
-};
+const listed = (stdout: string, id: string): unknown => withId(JSON.parse(stdout), id);
 
 async function served(handler: WebHandler, context: { after: (fn: () => Promise<void>) => void }): Promise<string> {
   const server = await serve(handler, { port: 0 });

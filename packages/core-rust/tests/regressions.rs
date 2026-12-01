@@ -5,7 +5,8 @@ use std::time::Duration;
 use acid_cat_core::cli::{CliIo, CliOptions, exit, run_cli};
 use acid_cat_core::mcp::{McpStdioOptions, PROTOCOL_VERSION, run_stdio};
 use acid_cat_core::{
-    App, Application, Availability, Defect, Emitted, Kind, Outcome, Session, SubscribeOptions,
+    App, Application, Availability, Defect, Emitted, Kind, NoFailure, Outcome, Session,
+    SubscribeOptions,
 };
 use futures::StreamExt;
 use schemars::JsonSchema;
@@ -54,18 +55,25 @@ struct Tick {
 
 const SLOW_TICKS: i64 = 300;
 
+fn echo<C>() -> acid_cat_core::Capability<C, Text, Text, NoFailure, Text> {
+    acid_cat_core::Capability::new("test.echo", "Return the input text.")
+        .audience(["cli", "mcp"])
+        .input::<Text>()
+        .output::<Text>()
+}
+
+fn slow<C>() -> acid_cat_core::Event<C, (), Tick> {
+    acid_cat_core::Event::new("test.slow", "Give the occurrences n = 1 to 300.")
+        .audience(["cli", "mcp"])
+        .payload::<Tick>()
+}
+
 fn application() -> Arc<Application<Services>> {
     App::new()
         .title("Test")
         .target("cli", ["cli"])
         .target("mcp", ["mcp"])
-        .capability(
-            Capability::new("test.echo", "Return the input text.")
-                .audience(["cli", "mcp"])
-                .input::<Text>()
-                .output::<Text>()
-                .run(|input, _| async move { Ok(input) }),
-        )
+        .capability(echo().run(|input, _| async move { Ok(input) }))
         .capability(
             Capability::new("test.off", "Never available.")
                 .audience(["cli", "mcp"])
@@ -86,18 +94,13 @@ fn application() -> Arc<Application<Services>> {
                     Ok(())
                 }),
         )
-        .event(
-            Event::new("test.slow", "Give the occurrences n = 1 to 300.")
-                .audience(["mcp"])
-                .payload::<Tick>()
-                .subscribe(|(), subscription| {
-                    let context = subscription.context_arc();
-                    futures::stream::iter(1..=SLOW_TICKS).map(move |n| {
-                        context.slow_ticks.send_replace(n);
-                        Ok(Emitted::new(Tick { n }))
-                    })
-                }),
-        )
+        .event(slow::<Services>().subscribe(|(), subscription| {
+            let context = subscription.context_arc();
+            futures::stream::iter(1..=SLOW_TICKS).map(move |n| {
+                context.slow_ticks.send_replace(n);
+                Ok(Emitted::new(Tick { n }))
+            })
+        }))
         .build()
         .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"))
 }
@@ -321,19 +324,9 @@ fn forwarding() -> Arc<Application<Arc<dyn acid_cat_core::Provider>>> {
     let to = |context: &Arc<dyn acid_cat_core::Provider>| context.clone();
     App::new()
         .target("cli", ["cli"])
-        .capability(
-            acid_cat_core::Capability::new("test.echo", "Return the input text.")
-                .audience(["cli"])
-                .input::<Text>()
-                .output::<Text>()
-                .forward(to),
-        )
-        .event(
-            acid_cat_core::Event::new("test.slow", "Give the occurrences n = 1 to 300.")
-                .audience(["cli"])
-                .payload::<Tick>()
-                .forward(to),
-        )
+        .target("mcp", ["mcp"])
+        .capability(echo().forward(to))
+        .event(slow().forward(to))
         .build()
         .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"))
 }

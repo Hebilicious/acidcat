@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import type { TestContext } from "node:test";
 
+import { withId } from "../../../test-support/with-id.ts";
 import { runCommand } from "./run.ts";
 
 export interface Serving {
@@ -51,9 +52,8 @@ export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(contex
   const port = await aircon(process.env, "serve", "--port", "nope");
   assert.deepEqual([port.code, port.stdout], [3, ""]);
   const listed: unknown = JSON.parse((await aircon(process.env, "list")).stdout);
-  const entry = (id: string): unknown => (Array.isArray(listed) ? listed.find((each: unknown) => typeof each === "object" && each !== null && "id" in each && each.id === id) : undefined);
-  assert.partialDeepStrictEqual(entry("aircon.server.run"), { usage: "aircon aircon server run [--port <integer>]", aliases: ["aircon serve [--port <integer>]"] });
-  assert.partialDeepStrictEqual(entry("aircon.mcp.serve"), { usage: "aircon aircon mcp serve", aliases: ["aircon mcp"] });
+  assert.partialDeepStrictEqual(withId(listed, "aircon.server.run"), { usage: "aircon aircon server run [--port <integer>]", aliases: ["aircon serve [--port <integer>]"] });
+  assert.partialDeepStrictEqual(withId(listed, "aircon.mcp.serve"), { usage: "aircon aircon mcp serve", aliases: ["aircon mcp"] });
 
   const server = await startServer(context, program);
   const remote = { ...process.env, AIRCON_URL: server.url };
