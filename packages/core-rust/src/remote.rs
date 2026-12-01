@@ -320,6 +320,10 @@ pub(crate) fn close_with_server<C: Send + Sync + 'static>(
     let Some(ServerClosing(server)) = parts.extensions.get::<ServerClosing>().cloned() else {
         return;
     };
+    if server.is_cancelled() {
+        session.close();
+        return;
+    }
     let session = session.clone();
     tokio::spawn(async move {
         tokio::select! {
@@ -669,6 +673,27 @@ mod tests {
             Ok(read)
         }
 
+        async fn until(&mut self, part: &str) {
+            while !self.text.contains(part) {
+                let read = self.read().await.expect("the client reads");
+                assert_ne!(
+                    read, 0,
+                    "the server ended the connection before {part}: {}",
+                    self.text
+                );
+            }
+        }
+
+        async fn rest(mut self) -> String {
+            while self
+                .read()
+                .await
+                .expect("the server ends the connection with no error")
+                != 0
+            {}
+            self.text
+        }
+
         async fn until_answers(&mut self, count: usize) {
             while self.answers() < count {
                 let read = self.read().await.expect("the client reads");
@@ -777,5 +802,194 @@ mod tests {
                 error: None
             }
         );
+    }
+
+    struct Pending(mpsc::UnboundedSender<()>);
+
+    impl crate::Provider for Pending {
+        fn capabilities<'a>(
+            &'a self,
+            _cancel: &'a tokio_util::sync::CancellationToken,
+        ) -> BoxFuture<'a, Result<Vec<(String, crate::Availability)>, crate::CallFailure>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn invoke<'a>(
+            &'a self,
+            _id: &'a str,
+            _input: serde_json::Value,
+            _cancel: &'a tokio_util::sync::CancellationToken,
+        ) -> BoxFuture<'a, crate::Outcome> {
+            Box::pin(futures::future::pending())
+        }
+
+        fn subscribe<'a>(
+            &'a self,
+            _id: &'a str,
+            _input: serde_json::Value,
+            _options: crate::SubscribeOptions,
+        ) -> BoxFuture<'a, Result<crate::OccurrenceStream, crate::CallFailure>> {
+            let _ = self.0.send(());
+            Box::pin(futures::future::pending())
+        }
+    }
+
+    const EXPECT: &str = "Expect: 100-continue\r\n";
+
+    fn head(path: &str, headers: &str, body: &str) -> String {
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\n\r\n",
+            body.len()
+        )
+    }
+
+    fn post(path: &str, headers: &str, body: &str) -> String {
+        format!("{}{body}", head(path, headers, body))
+    }
+
+    fn mcp_headers(event: &str) -> String {
+        format!(
+            "Accept: application/json, text/event-stream\r\nMCP-Protocol-Version: {}\r\nMcp-Method: events/stream\r\nMcp-Name: {event}\r\n",
+            crate::mcp::PROTOCOL_VERSION
+        )
+    }
+
+    fn events_stream(id: u32, event: &str) -> String {
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "events/stream",
+            "params": {
+                "name": event,
+                "arguments": {},
+                "_meta": { "io.modelcontextprotocol/protocolVersion": crate::mcp::PROTOCOL_VERSION },
+            },
+        })
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn close_ends_the_subscriptions_that_started_as_complete_and_the_ones_that_did_not_start_as_cancelled()
+     {
+        use crate::http::{HttpOptions, HttpSurface};
+        use crate::mcp::{McpOptions, McpSurface};
+        use crate::{App, Event};
+
+        struct Services(Arc<dyn crate::Provider>);
+
+        let (reached, mut openers) = mpsc::unbounded_channel();
+        let app = App::new()
+            .target("api", ["http"])
+            .target("mcp", ["mcp"])
+            .event(
+                Event::new("test.quiet", "Never give an occurrence.")
+                    .audience(["api", "mcp"])
+                    .subscribe(|(), _| futures::stream::pending()),
+            )
+            .event(
+                Event::new(
+                    "test.opening",
+                    "Wait until the subscription is cancelled, and never start.",
+                )
+                .audience(["api", "mcp"])
+                .forward(|services: &Services| services.0.clone()),
+            )
+            .build()
+            .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"));
+        let services = Arc::new(Services(Arc::new(Pending(reached))));
+        let http = HttpSurface::new(
+            app.clone(),
+            services.clone(),
+            HttpOptions {
+                base: "/api".into(),
+                ..HttpOptions::default()
+            },
+        );
+        let mcp = McpSurface::new(app, services, McpOptions::new("closing", "0.0.0"));
+        let served = super::serve(
+            "127.0.0.1:0".parse().expect("the address parses"),
+            vec![
+                ("/api".into(), Arc::new(http)),
+                ("/mcp".into(), Arc::new(mcp)),
+            ],
+        )
+        .await
+        .expect("the server listens");
+
+        let quiet_mcp = events_stream(7, "test.quiet");
+        let opening_mcp = events_stream(8, "test.opening");
+        let quiet_mcp_headers = mcp_headers("test.quiet");
+        let opening_mcp_headers = mcp_headers("test.opening");
+
+        let mut late_http = Client::connect(&served).await;
+        late_http
+            .write(&head("/api/events/test.opening", EXPECT, "{}"))
+            .await;
+        late_http.until("100 Continue").await;
+        let mut late_mcp = Client::connect(&served).await;
+        late_mcp
+            .write(&head(
+                "/mcp",
+                &format!("{opening_mcp_headers}{EXPECT}"),
+                &opening_mcp,
+            ))
+            .await;
+        late_mcp.until("100 Continue").await;
+
+        let mut quiet_http = Client::connect(&served).await;
+        quiet_http
+            .write(&post("/api/events/test.quiet", "", "{}"))
+            .await;
+        quiet_http.until("HTTP/1.1 200").await;
+        let mut quiet_mcp_client = Client::connect(&served).await;
+        quiet_mcp_client
+            .write(&post("/mcp", &quiet_mcp_headers, &quiet_mcp))
+            .await;
+        quiet_mcp_client.until("notifications/events/active").await;
+
+        let mut opening_http = Client::connect(&served).await;
+        opening_http
+            .write(&post("/api/events/test.opening", "", "{}"))
+            .await;
+        let mut opening_mcp_client = Client::connect(&served).await;
+        opening_mcp_client
+            .write(&post("/mcp", &opening_mcp_headers, &opening_mcp))
+            .await;
+        openers.recv().await;
+        openers.recv().await;
+
+        let closed = start_close(served).await;
+        late_http.write("{}").await;
+        late_mcp.write(&opening_mcp).await;
+
+        let quiet_http = quiet_http.rest().await;
+        assert!(
+            quiet_http.contains("event: complete\ndata:\n\n"),
+            "{quiet_http}"
+        );
+        let quiet_mcp = quiet_mcp_client.rest().await;
+        assert!(
+            quiet_mcp.contains(r#""id":7"#) && quiet_mcp.contains(r#""resultType":"complete""#),
+            "{quiet_mcp}"
+        );
+        for (http, mcp) in [(opening_http, opening_mcp_client), (late_http, late_mcp)] {
+            let http = http.rest().await;
+            assert!(
+                http.contains("HTTP/1.1 409") && http.contains(r#""kind":"cancelled""#),
+                "{http}"
+            );
+            let mcp = mcp.rest().await;
+            assert!(
+                mcp.contains("HTTP/1.1 200")
+                    && mcp.contains(r#""id":8"#)
+                    && mcp.contains(r#""code":-32603"#),
+                "{mcp}"
+            );
+        }
+        assert!(
+            openers.try_recv().is_err(),
+            "no provider is reached after the server starts to close"
+        );
+        closed.await;
     }
 }

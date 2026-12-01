@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
 import { test } from "node:test";
 
-import { Effect, Exit, Fiber, Layer, Scope } from "effect";
+import { Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
 
+import * as App from "../src/App.ts";
+import * as Event from "../src/Event.ts";
 import { Http, Mcp } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
-import { checkSubscriptionsCompleteWhenTheServerCloses } from "../../../test-support/server-close.ts";
+import { checkSubscriptionsWhenTheServerCloses, pendingOpeners } from "../../../test-support/server-close.ts";
 import { until } from "../../../test-support/until.ts";
-import { events, feedForPromises } from "./events-fixture.ts";
 
 async function serve(handler: NodeServer.WebHandler | NodeServer.Routes, options: NodeServer.ServeOptions) {
   const scope = Effect.runSync(Scope.make());
@@ -189,14 +190,30 @@ test("when its scope closes, NodeServer.serve ends each connection, and cuts no 
   });
 });
 
-test("when its scope closes, NodeServer.serve ends the open subscriptions of the HTTP surface and of the MCP surface as complete", async () => {
-  const { layer } = feedForPromises();
+test("when its scope closes, NodeServer.serve ends the subscriptions that started as complete, and the ones that did not start as cancelled", async () => {
+  const openers = pendingOpeners();
+  const audience = ["api", "mcp"];
+  const app = App.make({
+    title: "Closing",
+    description: "Events for a server that closes.",
+    targets: { api: { surfaces: ["http"] }, mcp: { surfaces: ["mcp"] } },
+    capabilities: [],
+    events: [
+      Event.make({ id: "test.quiet", description: "Never give an occurrence.", audience, subscribe: () => Stream.never }),
+      Event.make({
+        id: "test.opening",
+        description: "Wait until the subscription is cancelled, and never start.",
+        audience,
+        subscribe: () => Effect.andThen(Effect.sync(() => openers.reach()), Effect.never),
+      }),
+    ],
+  });
   const served = await serve(
     {
-      "/api": Http.toWebHandler(events, layer, { allowedOrigins: [], base: "/api" }),
-      "/mcp": Mcp.toWebHandler(events, layer, { name: "feed", version: "0.0.0", allowedOrigins: [] }),
+      "/api": Http.toWebHandler(app, Layer.empty, { allowedOrigins: [], base: "/api" }),
+      "/mcp": Mcp.toWebHandler(app, Layer.empty, { name: "closing", version: "0.0.0", allowedOrigins: [] }),
     },
     { port: 0 },
   );
-  await checkSubscriptionsCompleteWhenTheServerCloses({ url: served.url, close: served[Symbol.asyncDispose] }, "feed.ticked");
+  await checkSubscriptionsWhenTheServerCloses({ url: served.url, close: served[Symbol.asyncDispose] }, { quietEvent: "test.quiet", pendingEvent: "test.opening", openers });
 });

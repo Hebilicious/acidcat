@@ -37,7 +37,7 @@ import type { Opener, Polls, PollOptions } from "./internal/poll.ts";
 import { refsOf } from "./internal/served.ts";
 import { makeWebhooks } from "./internal/webhooks.ts";
 import type { WebhookOptions, Webhooks } from "./internal/webhooks.ts";
-import { answerWith, closeUnlessStreaming, eventStream, keepNothing, servedLike } from "./internal/web.ts";
+import { answerWith, closeUnlessStreaming, closeWithServer, eventStream, keepNothing, servedLike } from "./internal/web.ts";
 import type { Keep, Streaming } from "./internal/web.ts";
 import type { IncomingRequest } from "./Remote.ts";
 import * as Session from "./Session.ts";
@@ -426,6 +426,7 @@ const respondToEvents = <R>(
     if (!accepted.includes("application/json") || !accepted.includes(SSE_MEDIA_TYPE)) return new Response(null, { status: 406 });
     const mismatch = mcpHeaderMismatch((name) => http.headers.get(name), request.method, request.params, McpEvents.inputSchemaOf(session.catalog, request.params.name));
     if (mismatch !== undefined) return jsonResponse(400, McpEvents.errorMessage(request.id, { code: MCP_HEADER_MISMATCH, message: mismatch }));
+    if (request.method === "events/stream") yield* closeWithServer(http, scope);
     const answer = yield* McpEvents.answer(session, request, options).pipe(Scope.provide(scope));
     if (answer._tag === "Message") return jsonResponse(200, answer.message);
     const body = answer.messages.pipe(
