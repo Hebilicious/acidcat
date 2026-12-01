@@ -43,7 +43,7 @@ The remaining exports give each [surface](../../spec/surfaces/README.md)'s names
 - A command alias has one or two words. Its name can be a shared prefix, but not a command's path.
 - `cliAliasOfArgs` takes the command paths. Arguments that start with a command's path name no alias.
 - `cliAliasOfArgs` returns `{ unknownCommand }` for a word that names no command and no alias, when the word follows a prefix default or the one-word alias of a group.
-- `cliReadArguments` returns `{ args }`, which the flag parser of a core then reads, or `{ unexpected }` for the first positional value that has no position. A core writes the second as a flag that is not valid, with exit code 3.
+- `cliReadArguments` returns `{ args }`, which the flag parser of a core then reads, `{ missingValue }` for the first flag that takes a value and has no value after it, or `{ unexpected }` for the first positional value that has no position. A core writes the last two as a flag that is not valid, with exit code 3.
 
 ## Generated facts
 

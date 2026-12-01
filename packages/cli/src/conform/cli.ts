@@ -446,6 +446,7 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
     ["a positional value that is not valid for its property has exit code 3", ["pick", "medium"]],
     ["a value of a repeated argument that is not valid for its items has exit code 3", ["steps", "1", "x"]],
     ["an argument that starts with - is a flag, not a positional value, so it has exit code 3", ["pick", "-x"]],
+    ["an argument that starts with - is not the value of the flag before it, so that flag has no value and exit code 3", ["pick", "slow", "--label", "-x"]],
   ] as const) {
     check(name, POSITIONAL_ARGUMENTS, async (signal) => {
       await expectUsageError(run(signal, ...args), 3);

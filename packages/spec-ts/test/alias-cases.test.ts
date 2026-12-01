@@ -53,7 +53,7 @@ test("cliAliases gives the errors, the aliases and the default alias of the mode
   }
 });
 
-test("cliReadArguments gives the arguments or the unexpected value of the model in each case", () => {
+test("cliReadArguments gives the arguments, the unexpected value or the flag with no value of the model in each case", () => {
   const readings = member(fixture, "readings");
   const valueFlags = items(member(readings, "valueFlags")).map(text);
   const cases = items(member(readings, "cases"));
@@ -61,7 +61,13 @@ test("cliReadArguments gives the arguments or the unexpected value of the model 
   for (const testCase of cases) {
     const positions = items(member(testCase, "positions")).map((position) => ({ name: text(member(position, "name")), repeated: member(position, "repeated") === true }));
     const args = items(member(testCase, "args")).map(text);
-    const expected = isJsonObject(testCase) && Object.hasOwn(testCase, "read") ? { args: testCase.read } : { unexpected: member(testCase, "unexpected") };
+    const expected = !isJsonObject(testCase)
+      ? undefined
+      : Object.hasOwn(testCase, "read")
+        ? { args: testCase.read }
+        : Object.hasOwn(testCase, "unexpected")
+          ? { unexpected: testCase.unexpected }
+          : { missingValue: member(testCase, "missingValue") };
     assert.deepEqual(cliReadArguments(args, positions, valueFlags), expected, JSON.stringify(testCase));
   }
 });

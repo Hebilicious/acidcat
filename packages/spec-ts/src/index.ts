@@ -469,15 +469,20 @@ export function cliAliasUsage(program: string, alias: Pick<CliAlias, "name" | "k
 }
 
 function cliPositionalUsage(input: JsonObject, names: readonly string[]): string[] {
-  const properties = objectOrEmpty(input.properties);
-  const definitions = objectOrEmpty(input.$defs);
   const required = stringsOf(input.required);
-  return names.map((name) => {
-    const property = cliResolve(objectOrEmpty(properties[name]), definitions);
-    const items = cliRepeatedItems(property, definitions);
+  return positionalProperties(input, names).map(({ name, property, items }) => {
     const values = (items ?? property).enum;
     const part = `<${isStringEnum(values) ? values.join("|") : name}>${items === undefined ? "" : "..."}`;
     return required.includes(name) ? part : `[${part}]`;
+  });
+}
+
+function positionalProperties(input: JsonObject | undefined, names: readonly string[]) {
+  const properties = objectOrEmpty(input?.properties);
+  const definitions = objectOrEmpty(input?.$defs);
+  return names.map((name) => {
+    const property = cliResolve(objectOrEmpty(properties[name]), definitions);
+    return { name, property, items: cliRepeatedItems(property, definitions) };
   });
 }
 
@@ -489,35 +494,37 @@ export interface CliPosition {
 
 /** The positional arguments of an alias. `input` is the input schema of the alias, from `cliAliasInput`. */
 export function cliPositions(alias: Pick<CliAlias, "arguments">, input: JsonObject | undefined): readonly CliPosition[] {
-  const properties = objectOrEmpty(input?.properties);
-  const definitions = objectOrEmpty(input?.$defs);
-  return (alias.arguments ?? []).map((name) => ({ name, repeated: cliRepeatedItems(cliResolve(objectOrEmpty(properties[name]), definitions), definitions) !== undefined }));
+  return positionalProperties(input, alias.arguments ?? []).map(({ name, items }) => ({ name, repeated: items !== undefined }));
 }
 
-/** The flags of an input schema from `cliInputSchema` that take a value: each property that is not a boolean, with `--`. */
-export function cliValueFlags(input: JsonObject | undefined): readonly string[] {
+/**
+ * The flags of an alias that take a value, with `--`: each property of `input` that is not a boolean, and the cursor
+ * flags of an event. `input` is the input schema of the alias, from `cliAliasInput`.
+ */
+export function cliValueFlags(alias: Pick<CliAlias, "kind">, input: JsonObject | undefined): readonly string[] {
   const properties = objectOrEmpty(input?.properties);
   const definitions = objectOrEmpty(input?.$defs);
-  return Object.keys(properties).filter((name) => cliResolve(objectOrEmpty(properties[name]), definitions).type !== "boolean").map((name) => `--${name}`);
+  const flags = Object.keys(properties).filter((name) => cliResolve(objectOrEmpty(properties[name]), definitions).type !== "boolean");
+  return [...flags, ...(alias.kind === "event" ? CLI_RESUME_FLAGS : [])].map((name) => `--${name}`);
 }
 
 /**
  * The arguments after the name of an alias, with each positional value in the flag form `--name=value`
- * (spec/surfaces/cli.md#aliases), or the first positional value that has no position. An argument that starts with `-`
- * is a flag. A flag in `valueFlags` with no `=` takes the next argument as its value. The positional values fill, in
- * order, the positions whose properties are not given as flags. A repeated last position takes each remaining value.
+ * (spec/surfaces/cli.md#positional-arguments). An argument that starts with `-` is a flag. A flag in `valueFlags` with
+ * no `=` takes the next argument as its value, and has no value when that argument is absent or starts with `-`. The
+ * positional values fill, in order, the positions whose properties are not given as flags. A repeated last position
+ * takes each remaining value. The result is the first flag with no value, or else the first positional value with no
+ * position, or else the arguments.
  */
 export function cliReadArguments(
   args: readonly string[],
   positions: readonly CliPosition[],
   valueFlags: readonly string[],
-): { readonly args: readonly string[] } | { readonly unexpected: string } {
-  const roles: ("flag" | "value of a flag" | "positional")[] = [];
-  for (const arg of args) {
-    const previous = roles.length === 0 ? undefined : args[roles.length - 1];
-    const isValue = roles.at(-1) === "flag" && previous !== undefined && !previous.includes("=") && valueFlags.includes(previous);
-    roles.push(isValue ? "value of a flag" : arg.startsWith("-") ? "flag" : "positional");
-  }
+): { readonly args: readonly string[] } | { readonly unexpected: string } | { readonly missingValue: string } {
+  const takesValue = (arg: string | undefined) => arg !== undefined && !arg.includes("=") && valueFlags.includes(arg);
+  const missingValue = args.find((arg, index) => takesValue(arg) && (args[index + 1] === undefined || args[index + 1]?.startsWith("-")));
+  if (missingValue !== undefined) return { missingValue };
+  const roles = args.map((arg, index) => (arg.startsWith("-") ? "flag" : takesValue(args[index - 1]) ? "value of a flag" : "positional"));
   const given = args.filter((arg, index) => roles[index] === "flag" && arg.startsWith("--")).map((arg) => arg.slice(2).split("=", 1)[0]);
   const open = positions.filter(({ name }) => !given.includes(name));
   const read: string[] = [];

@@ -22,6 +22,7 @@ import {
   cliRepeatedItems,
   cliResolve,
   cliUsage,
+  cliValueFlags,
   commandPath,
   isCallFailure,
   isJsonObject,
@@ -125,6 +126,7 @@ interface AliasEntry {
   readonly default: boolean;
   readonly flags: readonly string[];
   readonly positions: readonly CliPosition[];
+  readonly valueFlags: readonly string[];
 }
 
 /**
@@ -250,9 +252,9 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
         if (rest.includes("--help") || rest.includes("-h")) return yield* Console.log(cliHelp(alias.usage, alias.description));
         const subcommand = aliasSubcommandName(alias.name);
         if (alias.positions.length === 0) return yield* runWith([subcommand, ...rest]);
-        const read = cliReadArguments(rest, alias.positions, valueFlagsOf(command, subcommand, builtIns));
-        if ("unexpected" in read) {
-          yield* Console.error(`Unexpected argument ${read.unexpected}.`);
+        const read = cliReadArguments(rest, alias.positions, alias.valueFlags);
+        if (!("args" in read)) {
+          yield* Console.error("missingValue" in read ? `The flag ${read.missingValue} needs a value.` : `Unexpected argument ${read.unexpected}.`);
           process.exitCode = CLI_EXIT_CODES["invalid-input"];
           return;
         }
@@ -322,15 +324,6 @@ function globalFlagsOfEveryCommand(command: Command.Command.Any, builtIns: Built
   };
   visit([command.name]);
   return flags;
-}
-
-function valueFlagsOf(command: Command.Command.Any, subcommand: string, builtIns: BuiltIns): readonly string[] {
-  const spec = CommandSpec.resolve(command, [command.name, subcommand], { builtIns });
-  if (Option.isNone(spec)) return [];
-  return spec.value.flags
-    .filter(({ type }) => type._tag !== "Boolean")
-    .flatMap(flagNames)
-    .map((name) => (name.length === 1 ? `-${name}` : `--${name}`));
 }
 
 const flagNames = (flag: CommandSpec.Flag): readonly string[] => [flag.name, ...flag.aliases, ...(flag.negation === undefined ? [] : [flag.negation])];
@@ -625,6 +618,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
       default: alias.name === defaultAlias?.name,
       flags: cliAliasFlagNames(catalog, alias),
       positions: cliPositions(alias, schema),
+      valueFlags: cliValueFlags(alias, schema),
     };
     const finish: Finish = (made) => made.pipe(Command.withDescription(described.description), Command.unlisted);
     const name = aliasSubcommandName(alias.name);

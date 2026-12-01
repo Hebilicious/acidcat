@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { INTERRUPT_GRACE_MS } from "@acid-cat/spec-ts";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Cause, Effect, Exit, Schema } from "effect";
+import { Cause, Console, Effect, Exit, Layer, Schema, Stdio } from "effect";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 
 import { App, Capability, Cli } from "../src/index.ts";
@@ -238,6 +238,28 @@ test("App.alias writes options.cli, with one default command alias at most", () 
   });
   assert.throws(() => write({ ping: App.aliasDefault(ping), pong: App.aliasDefault(ping) }), /the aliases ping, pong are all default aliases/);
   assert.throws(() => write({ "--ping": App.aliasDefault(ping) }), /the default alias --ping is a flag alias/);
+});
+
+test("a long flag with a one-letter name takes the next argument as its value, before or after a positional value", async () => {
+  const Trial = Schema.Struct({ name: Schema.String, x: Schema.optionalKey(Schema.String) });
+  const trial = Capability.make({ id: "probe.trial", description: "Give the input.", audience: ["cli"], input: Trial, output: Trial, run: Effect.succeed });
+  const app = App.make({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { trial: App.aliasArguments(trial, ["name"]) } } } }, capabilities: [trial] });
+  const runWith = (...args: string[]) =>
+    Effect.gen(function* () {
+      const stdout: string[] = [];
+      const before = process.exitCode;
+      process.exitCode = 0;
+      yield* Cli.run(app, { name: "probe", version: "0.0.0" }).pipe(
+        Effect.provideService(Console.Console, { ...console, log: (text: string) => stdout.push(text) }),
+        Effect.provide(Layer.provideMerge(Layer.effect(Stdio.Stdio, Effect.map(Effect.service(Stdio.Stdio), (stdio) => ({ ...stdio, args: Effect.succeed(args) }))), NodeServices.layer)),
+      );
+      const code = process.exitCode;
+      process.exitCode = before;
+      return { code, stdout: stdout.join("\n") };
+    });
+  const expected = { code: 0, stdout: JSON.stringify({ name: "a", x: "b" }) };
+  assert.deepEqual(await Effect.runPromise(runWith("trial", "--x", "b", "a")), expected);
+  assert.deepEqual(await Effect.runPromise(runWith("trial", "a", "--x", "b")), expected);
 });
 
 test("the command line stops when it starts if an alias breaks a rule", () => {

@@ -362,9 +362,10 @@ const acceptedAlias = (value: unknown) => {
 const readingCases = list(field(aliasState, "readingCases"));
 const [firstReading] = readingCases;
 
-const reading = (value: unknown): { readonly read: readonly string[] } | { readonly unexpected: string } => {
-  const { tag, value: read } = variant(value, ["ReadAsFlags", "Unexpected"]);
-  return tag === "ReadAsFlags" ? { read: list(read).map(text) } : { unexpected: text(read) };
+const reading = (value: unknown): { readonly read: readonly string[] } | { readonly unexpected: string } | { readonly missingValue: string } => {
+  const { tag, value: read } = variant(value, ["ReadAsFlags", "Unexpected", "MissingValue"]);
+  if (tag === "ReadAsFlags") return { read: list(read).map(text) };
+  return tag === "Unexpected" ? { unexpected: text(read) } : { missingValue: text(read) };
 };
 
 const aliasCatalog = field(aliasState, "catalog");

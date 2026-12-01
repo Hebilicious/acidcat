@@ -230,7 +230,7 @@ module cliAliases {
 
   type Position = { name: Text, repeated: bool }
 
-  type ArgumentsRead = ReadAsFlags(List[Text]) | Unexpected(Text)
+  type ArgumentsRead = ReadAsFlags(List[Text]) | Unexpected(Text) | MissingValue(Text)
 
   type Role = FlagRole | FlagValueRole | PositionalRole
 
@@ -242,14 +242,22 @@ module cliAliases {
     withoutDashes(flag).foldl({ name: [], done: false }, (state, c) =>
       if (state.done or c == "=") { ...state, done: true } else { ...state, name: state.name.append(c) }).name
 
+  pure def takesValue(valueFlags: List[Text], arg: Text): bool = not(hasEquals(arg)) and valueFlags.includes(arg)
+
   pure def rolesOf(valueFlags: List[Text], args: List[Text]): List[Role] =
-    args.foldl({ roles: [], pending: false }, (state, arg) =>
-      if (state.pending) { roles: state.roles.append(FlagValueRole), pending: false }
-      else if (startsWithDash(arg)) { roles: state.roles.append(FlagRole), pending: not(hasEquals(arg)) and valueFlags.includes(arg) }
-      else { roles: state.roles.append(PositionalRole), pending: false }
-    ).roles
+    range(0, args.length()).foldl([], (roles, index) =>
+      roles.append(
+        if (startsWithDash(args[index])) FlagRole
+        else if (index > 0 and takesValue(valueFlags, args[index - 1])) FlagValueRole
+        else PositionalRole))
+
+  pure def flagsWithMissingValue(valueFlags: List[Text], args: List[Text]): List[Text] =
+    range(0, args.length()).select(index =>
+      takesValue(valueFlags, args[index]) and (index + 1 == args.length() or startsWithDash(args[index + 1]))
+    ).foldl([], (flags, index) => flags.append(args[index]))
 
   pure def readArguments(positions: List[Position], valueFlags: List[Text], args: List[Text]): ArgumentsRead = {
+    val missing = flagsWithMissingValue(valueFlags, args)
     val roles = rolesOf(valueFlags, args)
     val given = range(0, args.length()).foldl([], (names, index) =>
       if (roles[index] == FlagRole and startsWithDoubleDash(args[index])) names.append(flagNameOf(args[index])) else names)
@@ -265,7 +273,9 @@ module cliAliases {
         next: if (open[state.next].repeated) state.next else state.next + 1,
       }
     })
-    if (read.unexpected != []) Unexpected(read.unexpected[0]) else ReadAsFlags(read.args)
+    if (missing != []) MissingValue(missing[0])
+    else if (read.unexpected != []) Unexpected(read.unexpected[0])
+    else ReadAsFlags(read.args)
   }
 
   pure val READ: Text = ["p", "r", "o", "b", "e", ".", "r", "e", "a", "d"]
@@ -363,6 +373,9 @@ module cliAliases {
       assert(readArguments([{ name: p, repeated: false }], [], [["a"], ["b"]]) == Unexpected(["b"])),
       assert(readArguments([], [], [["-", "x"], ["a"]]) == Unexpected(["a"])),
       assert(readArguments([{ name: p, repeated: false }], [], [["-", "-", "p", "=", "x"], ["a"]]) == Unexpected(["a"])),
+      assert(readArguments(positions, [flagP], [flagP, ["-", "x"], ["a"]]) == MissingValue(flagP)),
+      assert(readArguments(positions, [flagP], [["a"], ["b"], flagP]) == MissingValue(flagP)),
+      assert(readArguments([], [flagP], [["a"], flagP]) == MissingValue(flagP)),
     }
   }
 }

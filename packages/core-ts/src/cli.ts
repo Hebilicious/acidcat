@@ -412,8 +412,8 @@ type Resume = { cursor?: string; maxAgeMs?: number };
 
 function positionalAsFlags(alias: CliAlias, schema: JsonObject, args: readonly string[]): readonly string[] {
   if (alias.arguments === undefined) return args;
-  const valueFlags = [...cliValueFlags(schema), ...(alias.kind === "event" ? CLI_RESUME_FLAGS.map((flag) => `--${flag}`) : [])];
-  const read = cliReadArguments(args, cliPositions(alias, schema), valueFlags);
+  const read = cliReadArguments(args, cliPositions(alias, schema), cliValueFlags(alias, schema));
+  if ("missingValue" in read) throw new UsageError(`The flag ${read.missingValue} needs a value.`, CLI_EXIT_CODES["invalid-input"]);
   if ("unexpected" in read) throw new UsageError(`Unexpected argument ${read.unexpected}.`, CLI_EXIT_CODES["invalid-input"]);
   return read.args;
 }

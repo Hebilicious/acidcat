@@ -974,16 +974,22 @@ async fn run_alias(
     }
     let schema = schema.unwrap_or_else(no_flags);
     let is_event = alias.kind == AliasKind::Event;
-    let mut takes_value = value_flags(&schema);
-    if is_event {
-        takes_value.extend(RESUME_FLAGS.iter().map(|flag| (*flag).to_owned()));
-    }
-    let args = match read_arguments(args, &positions(alias, &schema), &takes_value) {
+    let args = match read_arguments(
+        args,
+        &positions(alias, &schema),
+        &value_flags(alias, &schema),
+    ) {
         _ if alias.arguments.is_empty() => args.to_vec(),
         ArgumentsRead::Read(args) => args,
         ArgumentsRead::Unexpected(arg) => {
             return Err(usage_error(
                 format!("Unexpected argument {arg}."),
+                exit::INVALID_INPUT,
+            ));
+        }
+        ArgumentsRead::MissingValue(flag) => {
+            return Err(usage_error(
+                format!("The flag {flag} needs a value."),
                 exit::INVALID_INPUT,
             ));
         }
@@ -1966,14 +1972,9 @@ fn alias_usage(program: &str, alias: &Alias, input: Option<&Value>) -> String {
 }
 
 fn positional_usage(input: &Value, names: &[String]) -> Vec<String> {
-    let properties = object_at(input, "properties");
-    let definitions = object_at(input, "$defs");
     let required = input.get("required").and_then(Value::as_array);
-    names
-        .iter()
-        .map(|name| {
-            let property = resolve(properties.get(name).unwrap_or(&Value::Null), definitions);
-            let items = repeated_items(property, definitions);
+    positional_properties(input, names)
+        .map(|(name, property, items)| {
             let values = is_string_enum(items.as_ref().unwrap_or(property));
             let part = format!(
                 "<{}>{}",
@@ -1989,6 +1990,18 @@ fn positional_usage(input: &Value, names: &[String]) -> Vec<String> {
         .collect()
 }
 
+fn positional_properties<'a>(
+    input: &'a Value,
+    names: &'a [String],
+) -> impl Iterator<Item = (&'a String, &'a Value, Option<Value>)> {
+    let properties = object_at(input, "properties");
+    let definitions = object_at(input, "$defs");
+    names.iter().map(move |name| {
+        let property = resolve(properties.get(name).unwrap_or(&Value::Null), definitions);
+        (name, property, repeated_items(property, definitions))
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Position {
     name: String,
@@ -1996,31 +2009,29 @@ struct Position {
 }
 
 fn positions(alias: &Alias, input: &Value) -> Vec<Position> {
-    let properties = object_at(input, "properties");
-    let definitions = object_at(input, "$defs");
-    alias
-        .arguments
-        .iter()
-        .map(|name| Position {
+    positional_properties(input, &alias.arguments)
+        .map(|(name, _, items)| Position {
             name: name.clone(),
-            repeated: repeated_items(
-                resolve(properties.get(name).unwrap_or(&Value::Null), definitions),
-                definitions,
-            )
-            .is_some(),
+            repeated: items.is_some(),
         })
         .collect()
 }
 
-fn value_flags(input: &Value) -> Vec<String> {
+fn value_flags(alias: &Alias, input: &Value) -> Vec<String> {
     let properties = object_at(input, "properties");
     let definitions = object_at(input, "$defs");
+    let resume = if alias.kind == AliasKind::Event {
+        RESUME_FLAGS.as_slice()
+    } else {
+        &[]
+    };
     properties
         .iter()
         .filter(|(_, property)| {
             resolve(property, definitions).get("type") != Some(&json!("boolean"))
         })
         .map(|(name, _)| format!("--{name}"))
+        .chain(resume.iter().map(|flag| (*flag).to_owned()))
         .collect()
 }
 
@@ -2028,6 +2039,7 @@ fn value_flags(input: &Value) -> Vec<String> {
 enum ArgumentsRead {
     Read(Vec<String>),
     Unexpected(String),
+    MissingValue(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2042,20 +2054,26 @@ fn read_arguments(
     positions: &[Position],
     value_flags: &[String],
 ) -> ArgumentsRead {
-    let mut roles: Vec<Role> = Vec::new();
-    for (index, arg) in args.iter().enumerate() {
-        let takes_value = index > 0
-            && roles[index - 1] == Role::Flag
-            && !args[index - 1].contains('=')
-            && value_flags.contains(&args[index - 1]);
-        roles.push(if takes_value {
-            Role::FlagValue
-        } else if arg.starts_with('-') {
-            Role::Flag
-        } else {
-            Role::Positional
-        });
+    let takes_value = |arg: &String| !arg.contains('=') && value_flags.contains(arg);
+    let missing_value = args.iter().enumerate().find(|(index, arg)| {
+        takes_value(arg) && args.get(index + 1).is_none_or(|next| next.starts_with('-'))
+    });
+    if let Some((_, flag)) = missing_value {
+        return ArgumentsRead::MissingValue(flag.clone());
     }
+    let roles: Vec<Role> = args
+        .iter()
+        .enumerate()
+        .map(|(index, arg)| {
+            if arg.starts_with('-') {
+                Role::Flag
+            } else if index > 0 && takes_value(&args[index - 1]) {
+                Role::FlagValue
+            } else {
+                Role::Positional
+            }
+        })
+        .collect();
     let given: Vec<&str> = args
         .iter()
         .zip(&roles)

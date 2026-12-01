@@ -87,7 +87,8 @@ fn strings(value: &Value) -> Vec<String> {
 }
 
 #[test]
-fn reading_the_arguments_gives_the_arguments_or_the_unexpected_value_of_the_model_in_each_case() {
+fn reading_the_arguments_gives_the_arguments_the_unexpected_value_or_the_flag_with_no_value_of_the_model_in_each_case()
+ {
     let fixture: Value = serde_json::from_str(CASES).expect("the cases of the model are JSON");
     let readings = &fixture["readings"];
     let value_flags = strings(&readings["valueFlags"]);
@@ -103,10 +104,13 @@ fn reading_the_arguments_gives_the_arguments_or_the_unexpected_value_of_the_mode
                 repeated: position["repeated"] == Value::Bool(true),
             })
             .collect();
-        let expected = match case.get("read") {
-            Some(read) => ArgumentsRead::Read(strings(read)),
-            None => ArgumentsRead::Unexpected(
-                case["unexpected"].as_str().expect("an argument").to_owned(),
+        let expected = match (case.get("read"), case.get("unexpected")) {
+            (Some(read), _) => ArgumentsRead::Read(strings(read)),
+            (None, Some(unexpected)) => {
+                ArgumentsRead::Unexpected(unexpected.as_str().expect("an argument").to_owned())
+            }
+            (None, None) => ArgumentsRead::MissingValue(
+                case["missingValue"].as_str().expect("a flag").to_owned(),
             ),
         };
         assert_eq!(
