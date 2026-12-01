@@ -76,6 +76,7 @@ export const npmPackages = [
 export type NpmPackage = (typeof npmPackages)[number];
 
 export const sharedPackage = "@acid-cat/shared-ts";
+export const sharedDirectory = "packages/shared-ts";
 
 export interface Packed {
   readonly name: string;
