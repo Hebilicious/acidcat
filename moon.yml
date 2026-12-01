@@ -63,10 +63,10 @@ tasks:
     inputs: ["scripts/commit-message.ts", "scripts/commit-message.test.ts"]
 
   npm-packages:
-    description: "Check that the npm packages are in publishing order: each package after the workspace packages that it depends on."
+    description: "Check that the npm packages are in publishing order: each package after the workspace packages that it depends on. A private workspace package that a package bundles is a devDependency and is in the npm group of release-please."
     command: "node"
     args: ["scripts/check-npm-packages.ts"]
-    inputs: ["scripts/npm-packages.ts", "scripts/check-npm-packages.ts", "packages/**/package.json"]
+    inputs: ["scripts/npm-packages.ts", "scripts/check-npm-packages.ts", "packages/**/package.json", "release-please-config.json"]
 
   typecheck:
     description: "Type-check the scripts and the shared test support."

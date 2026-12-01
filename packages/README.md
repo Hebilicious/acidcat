@@ -78,6 +78,7 @@ release-please reads the commits on `main` (titles of the form `type(scope): sub
 - Before 1.0, `feat` and a breaking change (`!`) increase the minor version. The other types increase the patch version.
 - The pull request changes the versions in the package files and each package's `CHANGELOG.md`, which release-please writes.
 - The six npm packages are linked: they always have the same version and are released together.
+- The private package `@acid-cat/cores-internal` is in the same group, because the build of each TypeScript core bundles it. A change to it alone then releases the npm packages. release-please gives it a version, a tag and a GitHub release, but no workflow publishes it. `moon run npm-packages` fails when an npm package bundles a private package that the group does not list.
 - On each push to `main`, release-please writes the pull request again on top of `main` (`always-update` in `release-please-config.json`). After each run it is up to date with `main`, which the rules of `main` require before a merge. It holds one commit, so it passes the `semantic` check. Do not update its branch by hand.
 
 ### Rust crates that depend on each other
