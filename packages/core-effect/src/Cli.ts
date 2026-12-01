@@ -148,7 +148,6 @@ interface ValueFlagsOfCommand {
   readonly valueFlags: readonly string[];
 }
 
-/** The flags that take a value of the command of each capability and of `watch <id>` for each event. */
 const ValueFlagsOfCommands = Context.Reference<ReadonlyArray<ValueFlagsOfCommand>>("@acid-cat/core-effect/Cli/ValueFlagsOfCommands", { defaultValue: () => [] });
 
 /**
@@ -361,8 +360,7 @@ function dashesAsArguments(args: readonly string[]): readonly string[] {
 
 /**
  * `effect/cli` reads each argument that starts with `-`, other than a negative number, as a flag, so it never takes it
- * as the value of the flag before it (spec/surfaces/cli.md#commands). A flag in `valueFlags` and the next argument
- * become one argument `--name=value`, which it reads in one way. A `--` and the arguments after it stay as they are.
+ * as the value of the flag before it (spec/surfaces/cli.md#commands).
  */
 function withFlagValuesJoined(args: readonly string[], valueFlags: readonly string[]): readonly string[] {
   const result: string[] = [];
