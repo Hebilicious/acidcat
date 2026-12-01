@@ -13,6 +13,7 @@ export type {
   EventDeclaration,
   EventDefinition,
   EventFactory,
+  EventSource,
   FailureOf,
   Observable,
   Ran,

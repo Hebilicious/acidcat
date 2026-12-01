@@ -83,6 +83,7 @@ No type parameter is required: the types come from the schemas. The only one you
 
 - `run(input, { signal, context, target })` gets the decoded input (`{}` without an input schema), an `AbortSignal`, the context, and the session's target.
 - `run` returns `ok(value)` or `fail(failure)`. The types check the value against the output schema and the failure against `failures`. A failure schema describes the whole object, `_tag` included. If `run` throws, the call fails as `internal`.
+- `run` can also return a call failure, `callFailure(kind, message)`, for example `callFailure("unavailable", "The pump is starting.")`. Each surface gives the client that kind and that message.
 - `readOnly`, `destructive` and `idempotent` are optional [hints](../../spec/catalog.md#capabilities).
 - `availability` is an optional function that returns an observable. The session reads it with `getSnapshot` when a call arrives, and subscribes only while something listens.
 - `state` is an optional `{ schema, source }` for [state](../../spec/invocation.md#state). The handle exposes it as `snapshot`.
@@ -116,6 +117,7 @@ export const aircon = defineApp<{ unit: Unit }>({ targets, capabilities: [powerS
 - `subscribe(input, { signal, context, target, cursor, maxAgeMs })`. The signal aborts when the subscription ends, however it ends. Release resources then.
 - Each value is `{ data }`, with optional `eventId`, `timestamp`, `cursor` and `truncated`. The session fills in a missing `eventId` and `timestamp` as [Occurrences](../../spec/events.md#occurrences) says. With no payload schema, `data` is `{}`.
 - If `subscribe` or the iterable throws, or `data` does not match the payload schema, the subscription fails as `internal` and the details go to `onDefect`.
+- `subscribe` can return a call failure, `callFailure(kind, message)`, to refuse the subscription before it starts. The iterable can throw a `CallFailureError` to end the subscription: before the first occurrence, the client gets that call failure; after it, `internal` with its message ([Ending](../../spec/events.md#ending)).
 - The session asks for the first value before the `subscribe` promise resolves, so an async generator runs to its first `await` or `yield` first. Register a listener on the source before that point to see every change after `subscribe` resolves.
 - To support [resuming](../../spec/events.md#resuming), give a `cursor` with each value and honor the `cursor` and `maxAgeMs` you receive.
 - `defineEvent` and `eventsFor` keep the literal type of `id`. Capabilities and events share one set of ids.
@@ -191,7 +193,7 @@ export const aircon = defineApp<Context>({ ...catalog.application, capabilities:
 | `mcpStdioMain(app, options)`, `runMcpStdio(…)` | [MCP](../../spec/surfaces/mcp.md#stdio) over stdio | The process's MCP server, or a promise that resolves when the input ends |
 | `httpHandler(app, options)` | [HTTP](../../spec/surfaces/http.md) | `(request: Request) => Promise<Response>` |
 | `cliMain(app, options)`, `runCli(…)` | [CLI](../../spec/surfaces/cli.md) | The process's command line, or an exit code |
-| `httpClient(url, options)` | [CLI](../../spec/surfaces/cli.md#server) | A client for a server's HTTP surface |
+| `httpClient(url, options)` | [CLI](../../spec/surfaces/cli.md#server) | A client for a server's HTTP surface. It is a [provider](#forward-to-a-provider) |
 | `installWebMcp(session)` | [WebMCP](../../spec/surfaces/webmcp.md) | Tools in the page, with a status |
 | `serve(handler, options)` from `@acid-cat/core-ts/node` | MCP and HTTP | A Node.js server. See [Serve on Node.js](#serve-on-nodejs) |
 
@@ -504,11 +506,46 @@ node cli.ts aircon status get --format text   # off · cool
 node cli.ts aircon status get --json          # {"power":false,"mode":"cool",…}
 ```
 
+### Forward to a provider
+
+A `Provider` has the three operations of a target: `capabilities({ signal })` gives the availability of each capability, `invoke(id, input, { signal })` calls one, and `subscribe(id, input, { signal, cursor, maxAgeMs })` subscribes to an event. No method rejects: each returns the call failure. The client of a server (`httpClient`) is a provider, and so is a session.
+
+`forwardCapability(declaration, provider)` and `forwardEvent(declaration, provider)` [forward](../../spec/invocation.md#forwarding) a declaration to a provider. The declaration needs no `run` or `subscribe`, so a generated declaration works. `provider` gets the context of the session, so each session can have its own provider. A program can run some capabilities itself and forward the others. Here `statusExport` runs in the program:
+
+```ts
+import { cliMain, defineApp, forwardCapability, forwardEvent, httpClient } from "@acid-cat/core-ts";
+import * as catalog from "./catalog.generated.ts";
+
+const server = httpClient("http://pi.local:8080/cli");
+const app = defineApp({
+  ...catalog.application,
+  capabilities: [forwardCapability(catalog.airconPowerSet, () => server), statusExport],
+  events: [forwardEvent(catalog.airconStatusChanged, () => server)],
+});
+```
+
+- The session validates the input with the input schema. The provider gets the input without change.
+- The outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value against the output schema.
+- A forwarded event gives the occurrences of the provider, with their cursors. The cursor and `maxAgeMs` of the client go to the provider. A call failure of the provider ends the subscription as it does for `subscribe`.
+- The signal of the call or the subscription goes to the provider, so a cancellation reaches it.
+- `session.capabilities()` and `list` of the command line show the availability that the provider gives. A capability that the provider does not serve is unavailable in `list`. The handles, MCP and HTTP show a forwarded capability as available; if the provider refuses a call as `unavailable`, the call fails as `unavailable`.
+- A forwarded capability keeps its state schema in the catalog, and has no state in a session.
+
+A provider that you write is an object with the three operations. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
+
+```ts
+const quiet: Provider = {
+  capabilities: (options) => server.capabilities(options),
+  invoke: (id, input, options) => server.invoke(id, id === "aircon.fan.set" ? { speed: "low" } : input, options),
+  subscribe: (id, input, options) => server.subscribe(id, input, options),
+};
+```
+
 ### Remote command line
 
-Pass `remote: httpClient(url, { headers?, fetch? })` to `cliMain` or `runCli` to drive a target on a server through its HTTP surface, as [Server](../../spec/surfaces/cli.md#server) describes. Commands, flags and help still come from the local catalog of the target. `httpClient` throws if the URL is not `http` or `https`, or has credentials, a query or a fragment, or if a header is invalid; the error never contains a header value.
+Pass `remote: httpClient(url, { headers?, fetch? })` to `cliMain` or `runCli` to send every call and subscription of a target to a server through its HTTP surface, as [Server](../../spec/surfaces/cli.md#server) describes. To send only some of them, [forward](#forward-to-a-provider) them instead. Commands, flags and help still come from the local catalog of the target. `httpClient` throws if the URL is not `http` or `https`, or has credentials, a query or a fragment, or if a header is invalid; the error never contains a header value.
 
-Serve the HTTP surface with the command line's target, as [`examples/aircon/core-ts/serve.ts`](../../examples/aircon/core-ts/serve.ts) does. [`examples/aircon/core-ts/cli.ts`](../../examples/aircon/core-ts/cli.ts) sends to it when `AIRCON_URL` is set:
+Serve the HTTP surface with the command line's target, as [`examples/aircon/core-ts/serve.ts`](../../examples/aircon/core-ts/serve.ts) does. [`examples/aircon/core-ts/cli.ts`](../../examples/aircon/core-ts/cli.ts) forwards the declarations of the unit to it when `AIRCON_URL` is set:
 
 ```ts
 // On the server.
@@ -518,7 +555,7 @@ serve({ "/cli": httpHandler(aircon, { allowedOrigins: [], target: "cli", base: "
 cliMain(aircon, { name: "aircon", version: "0.1.0", context: { unit: new Unit() }, toJsonSchema, remote: httpClient("http://pi.local:8080/cli", { headers: { Authorization: `Bearer ${token}` } }) });
 ```
 
-The client also works alone: `capabilities()`, `invoke(id, input, { signal })` and `subscribe(id, input, { signal, cursor, maxAgeMs })`. No method rejects; each returns the call failure.
+The client also works alone, as a [provider](#forward-to-a-provider).
 
 To reach a server on a Unix socket, give the fetch of `unixSocketFetch(path)` from `@acid-cat/core-ts/node`. It sends plain HTTP/1.1 through the socket, and the URL gives the path and the `Host` header. A socket that does not exist gives `unavailable`. With `AIRCON_SOCKET` set, the command line of the example does this:
 

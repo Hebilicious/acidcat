@@ -11,11 +11,17 @@ const MAXIMUM_ANSWER = 64 * 1024 * 1024;
 
 export type { Listed } from "../Provider.ts";
 
-/** A client of the HTTP surface of a server. It is a provider of the target of the server. */
+/**
+ * A client of the HTTP surface of a server. It is a provider of the target of the server: `capabilities` is
+ * `GET {base}/capabilities`, `invoke` is `POST {base}/capabilities/{id}`, and `subscribe` is `POST {base}/events/{id}`,
+ * with the cursor in `Last-Event-ID` and `maxAgeMs` in the query. A server that does not answer is the call failure
+ * `unavailable`, and an answer that the HTTP surface does not give is `internal`. A cursor that is not a header value
+ * fails with `invalid-input`, and the client sends no request. An interrupt closes the request, and the server then
+ * cancels the call or the subscription.
+ */
 export interface Client extends Shape {
   /** The base URL, with no `/` at the end, for example `http://pi.local:8080/cli`. */
   readonly base: string;
-
 }
 
 export interface ClientOptions {

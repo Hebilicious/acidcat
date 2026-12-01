@@ -4,12 +4,15 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
 
-use futures::{FutureExt, TryFutureExt};
+use futures::{FutureExt, StreamExt, TryFutureExt, TryStreamExt};
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
-use crate::app::{Application, ServedCapability, ServedEvent, StateWatch, call, subscription};
+use crate::app::{
+    Application, Dispatch, EventItems, EventSource, ServedCapability, ServedEvent, StateWatch,
+    call, subscription,
+};
 use crate::outcome::{Availability, CallFailure, Defect, Kind, Outcome};
 use crate::provider::Provider;
 use crate::subscription::{INTERNAL_MESSAGE, Occurrences, Parts, prepare};
@@ -198,10 +201,13 @@ impl<C: Send + Sync + 'static> Session<C> {
         )
     }
 
-    /// The state of a capability, or `None` when the capability has no state or is not in the target
+    /// The state of a capability, or `None` when the capability has no state, is forwarded, or is not in the target
     /// (spec/invocation.md#state).
     pub fn state(&self, id: &str) -> Option<StateWatch> {
         let served = self.inner.capabilities.get(id)?;
+        if let Dispatch::Forward(_) = served.capability.definition.run {
+            return None;
+        }
         let (_, source) = served.capability.definition.state.as_ref()?;
         Some(StateWatch::new(source(&self.inner.context)))
     }
@@ -254,8 +260,8 @@ impl<C: Send + Sync + 'static> Session<C> {
         for id in &self.inner.capability_ids {
             let forwarded = self.inner.capabilities.get(id).and_then(|served| {
                 match &served.capability.definition.run {
-                    crate::app::Dispatch::Forward(provider) => Some(provider),
-                    crate::app::Dispatch::Local(_) => None,
+                    Dispatch::Forward(provider) => Some(provider),
+                    Dispatch::Local(_) => None,
                 }
             });
             let Some(forwarded) = forwarded else {
@@ -322,8 +328,8 @@ impl<C: Send + Sync + 'static> Session<C> {
         let _cancel_with_caller = cancel_when_cancelled(cancel, token.clone());
         let started = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let run = match &capability.definition.run {
-                crate::app::Dispatch::Local(run) => run,
-                crate::app::Dispatch::Forward(provider) => {
+                Dispatch::Local(run) => run,
+                Dispatch::Forward(provider) => {
                     let provider = provider(&inner.context);
                     let cancel = token.clone();
                     return Ok(async move { Ok(provider.invoke(id, input, &cancel).await) }.boxed());
@@ -369,9 +375,7 @@ impl<C: Send + Sync + 'static> Session<C> {
                 Some(failure) => Ok(Outcome::CallFailure(failure.clone())),
                 None => Err(defect),
             },
-            Ok(Ok(outcome))
-                if matches!(capability.definition.run, crate::app::Dispatch::Forward(_)) =>
-            {
+            Ok(Ok(outcome)) if matches!(capability.definition.run, Dispatch::Forward(_)) => {
                 Ok(outcome)
             }
             Ok(Ok(Outcome::CallFailure(failure))) => Ok(Outcome::CallFailure(failure)),
@@ -409,7 +413,8 @@ impl<C: Send + Sync + 'static> Session<C> {
     }
 
     /// A subscription with an input that is not trusted. The result is the occurrences, or the call failure before
-    /// the first occurrence (spec/events.md#subscribing).
+    /// the first occurrence (spec/events.md#subscribing). A forwarded event starts before its provider answers, so the
+    /// occurrences end with the call failure of the provider. [`Session::open_subscription`] waits for the answer.
     pub fn subscribe(
         &self,
         id: &str,
@@ -417,18 +422,17 @@ impl<C: Send + Sync + 'static> Session<C> {
         options: SubscribeOptions,
     ) -> Result<Occurrences, CallFailure> {
         let (source, start) = self.prepare_subscription(id, input, options)?;
-        use futures::{StreamExt, TryStreamExt};
         let stream = match source {
-            crate::app::EventSource::Ready(stream) => stream,
-            crate::app::EventSource::Pending(open) => {
-                futures::stream::once(open.map_err(Defect::from))
-                    .try_flatten()
-                    .boxed()
-            }
+            EventSource::Ready(stream) => stream,
+            EventSource::Pending(open) => futures::stream::once(open.map_err(Defect::from))
+                .try_flatten()
+                .boxed(),
         };
         Ok(start(stream))
     }
 
+    /// A subscription with an input that is not trusted, which starts when the provider of a forwarded event accepts it.
+    /// The result is the occurrences, or the call failure before the first occurrence, also the one of the provider.
     pub async fn open_subscription(
         &self,
         id: &str,
@@ -438,12 +442,12 @@ impl<C: Send + Sync + 'static> Session<C> {
         let cancel = options.cancel.clone();
         let (source, start) = self.prepare_subscription(id, input, options)?;
         let stream = match source {
-            crate::app::EventSource::Ready(stream) => stream,
-            crate::app::EventSource::Pending(open) => tokio::select! {
+            EventSource::Ready(stream) => stream,
+            EventSource::Pending(open) => tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(CallFailure::cancelled()),
                 () = self.inner.closing.cancelled() => return Err(CallFailure::cancelled()),
-                opened = open => opened?,
+                opened = AssertUnwindSafe(open).catch_unwind() => opened.map_err(|panic| internal(&self.inner, id, &Defect::from_panic(panic), INTERNAL_MESSAGE))??,
             },
         };
         Ok(start(stream))
@@ -456,8 +460,8 @@ impl<C: Send + Sync + 'static> Session<C> {
         options: SubscribeOptions,
     ) -> Result<
         (
-            crate::app::EventSource,
-            impl FnOnce(crate::app::EventItems) -> Occurrences + use<'_, C>,
+            EventSource,
+            impl FnOnce(EventItems) -> Occurrences + use<'_, C>,
         ),
         CallFailure,
     > {

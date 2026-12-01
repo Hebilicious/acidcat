@@ -22,14 +22,15 @@ export interface HttpClientOptions {
 export type HttpSubscribeOptions = SubscribeOptions;
 
 /**
- * A client of an HTTP surface at a base URL. It is a provider of the target of the server. No method rejects: a server
- * that does not answer is the call failure `unavailable`, an answer that the HTTP surface does not give is `internal`,
- * and an abort is `cancelled`.
+ * A client of an HTTP surface at a base URL. It is a provider of the target of the server: `capabilities` is
+ * `GET {base}/capabilities`, `invoke` is `POST {base}/capabilities/{id}`, and `subscribe` is `POST {base}/events/{id}`.
+ * No method rejects: a server that does not answer is the call failure `unavailable`, an answer that the HTTP surface
+ * does not give is `internal`, and an abort is `cancelled`. An abort closes the request, and the server then cancels
+ * the call or the subscription.
  */
 export interface HttpClient extends Provider {
   /** The base URL, without its last `/`. */
   readonly base: string;
-
 }
 
 /**

@@ -135,12 +135,11 @@ impl<C: Send + Sync + 'static> Provider for Session<C> {
         let started = self.open_subscription(id, input, options);
         async move {
             let occurrences = started.await?;
-            let ended = occurrences.ended().boxed();
+            let ended = occurrences.ended();
             Ok(
-                futures::stream::unfold(Some((occurrences, ended)), move |state| {
+                futures::stream::unfold((occurrences, ended), move |(mut occurrences, ended)| {
                     let cancel = cancel.clone();
                     async move {
-                        let (mut occurrences, ended) = state?;
                         tokio::select! {
                             biased;
                             () = cancel.cancelled() => {
@@ -151,7 +150,7 @@ impl<C: Send + Sync + 'static> Provider for Session<C> {
                             }
                             next = occurrences.next() => {
                                 let item = next?;
-                                Some((item, Some((occurrences, ended))))
+                                Some((item, (occurrences, ended)))
                             }
                         }
                     }

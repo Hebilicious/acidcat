@@ -443,8 +443,6 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   }
 }
 
-
-
 const leadingWord = (name: string): string => name.split(" ")[0] ?? name;
 
 function takenFlags(catalog: CatalogDocument, aliases: readonly CliAlias[]): ReadonlyMap<string, string> {

@@ -174,12 +174,15 @@ export interface Subscription<Context> {
   readonly maxAgeMs?: number | undefined;
 }
 
-/**
- * The function of an event. It gives one value for each occurrence, in order, until the signal aborts or the source
- * has no more occurrences. Each `data` must agree with the payload schema.
- */
+/** The occurrences of a subscription, or the call failure that refuses it before it starts. */
 export type EventSource<P> = AsyncIterable<Emitted<P>> | CallFailure;
 
+/**
+ * The function of an event. It gives one value for each occurrence, in order, until the signal aborts or the source
+ * has no more occurrences. Each `data` must agree with the payload schema. A `CallFailureError` that the source throws
+ * ends the subscription with that call failure before the first occurrence, and with `internal` and its message after
+ * it.
+ */
 export type Subscribe<Context, Input, Payload> = (input: Input, subscription: Subscription<Context>) => EventSource<NoInfer<Payload>> | Promise<EventSource<NoInfer<Payload>>>;
 
 export interface EventParts<Payload, Id extends string> {

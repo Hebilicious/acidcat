@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use acid_cat_catalog as catalog;
 pub use acid_cat_catalog::Target;
+use futures::TryStreamExt;
 use futures::future::BoxFuture;
 use futures::stream::{BoxStream, Stream, StreamExt};
 use schemars::JsonSchema;
@@ -18,6 +19,7 @@ use crate::cli::CliAliases;
 use crate::outcome::{Availability, CallFailure, Defect, Kind, NoFailure, RunError, RunResult};
 use crate::provider::{Provider, ProviderOf};
 use crate::schema::{Validator, schema_of, target_catalog};
+use crate::session::SubscribeOptions;
 
 /// What a capability gets for one call: the services of the application, the target of the session, and the signal of
 /// the call.
@@ -427,8 +429,8 @@ where
     O: Serialize + Send + 'static,
     F: Serialize + Send + 'static,
 {
-    /// The work of the capability. The future gives the value, a failure (with [`crate::fail`]) or a defect. When
-    /// the call is cancelled, the core drops the future.
+    /// The work of the capability. The future gives the value, a failure (with [`crate::fail`]), a call failure (with
+    /// [`crate::fail_call`]) or a defect. When the call is cancelled, the core drops the future.
     pub fn run<Run, Work>(self, run: Run) -> CapabilityDefinition<C, X, O, F>
     where
         Run: Fn(I, Call<C>) -> Work + Send + Sync + 'static,
@@ -453,10 +455,15 @@ where
         self.finish(Dispatch::Local(run))
     }
 
+    /// Forward each call to the provider that `provider` gives for the context of the session, for example an
+    /// [`crate::http::HttpClient`]. The session validates the input, and the provider gets it unchanged. The outcome of
+    /// the provider is the outcome of the call. The availability of the capability is the one that the provider gives.
+    /// The capability keeps its state schema in the catalog, and has no state in a session.
     pub fn forward(
-        self,
+        mut self,
         provider: impl Fn(&C) -> Arc<dyn Provider> + Send + Sync + 'static,
     ) -> CapabilityDefinition<C, X, O, F> {
+        self.availability = None;
         self.finish(Dispatch::Forward(Arc::new(provider)))
     }
 
@@ -661,8 +668,9 @@ where
     P: Serialize + Send + 'static,
 {
     /// The provider of the event: a stream of occurrences for each subscription. An `Err` item, or a panic, ends the
-    /// subscription with the call failure `internal`. The end of the stream ends the subscription as complete. When
-    /// the subscription ends in another way, the core drops the stream.
+    /// subscription with the call failure `internal`. An `Err` item whose cause is a [`CallFailure`] ends it with that
+    /// call failure before the first occurrence, and with `internal` and its message after it. The end of the stream
+    /// ends the subscription as complete. When the subscription ends in another way, the core drops the stream.
     pub fn subscribe<Provider, Occurrences>(self, provider: Provider) -> EventDefinition<C, X, P>
     where
         Provider: Fn(I, Subscription<C>) -> Occurrences + Send + Sync + 'static,
@@ -671,6 +679,7 @@ where
         self.try_subscribe(move |input, subscription| Ok(provider(input, subscription)))
     }
 
+    /// As [`Self::subscribe`], but the provider can refuse the subscription before it starts with a call failure.
     pub fn try_subscribe<S>(
         self,
         provider: impl Fn(I, Subscription<C>) -> Result<S, CallFailure> + Send + Sync + 'static,
@@ -698,16 +707,17 @@ where
         self.finish(subscribe)
     }
 
+    /// Forward each subscription to the provider that `provider` gives for the context of the session, with the input,
+    /// the cursor and `maxAgeMs`. The occurrences of the provider, with their cursors, are the occurrences of the event.
     pub fn forward(
         self,
         provider: impl Fn(&C) -> Arc<dyn Provider> + Send + Sync + 'static,
     ) -> EventDefinition<C, X, P> {
-        use futures::TryStreamExt;
         let id = Arc::<str>::from(self.id.as_str());
         self.finish(Arc::new(move |input, subscription| {
             let provider = provider(subscription.context());
             let id = id.clone();
-            let options = crate::SubscribeOptions {
+            let options = SubscribeOptions {
                 cancel: subscription.cancel,
                 cursor: subscription.cursor,
                 max_age_ms: subscription.max_age_ms.map(|ms| ms as f64),

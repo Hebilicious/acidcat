@@ -212,6 +212,7 @@ async fn produce(shared: Arc<Shared>, parts: Parts) {
             INTERNAL_MESSAGE,
         )));
     };
+    let mut delivered = false;
     loop {
         let item = tokio::select! {
             biased;
@@ -223,6 +224,12 @@ async fn produce(shared: Arc<Shared>, parts: Parts) {
             Err(panic) => return fail(Defect::from_panic(panic)),
             Ok(None) => return shared.end(Ending::Complete),
             Ok(Some(Err(defect))) => match defect.call_failure() {
+                Some(failure) if delivered => {
+                    return shared.end(Ending::Failed(CallFailure::new(
+                        Kind::Internal,
+                        failure.message.clone(),
+                    )));
+                }
                 Some(failure) => return shared.end(Ending::Failed(failure.clone())),
                 None => return fail(defect),
             },
@@ -249,5 +256,6 @@ async fn produce(shared: Arc<Shared>, parts: Parts) {
             truncated: emitted.truncated,
         };
         shared.push(occurrence, limit);
+        delivered = true;
     }
 }

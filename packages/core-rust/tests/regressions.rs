@@ -552,31 +552,55 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
             .audience(["cli"])
             .input::<Text>()
             .output::<Text>()
+            .failure_schemas::<Value, _>([("Refused", json!({"type":"object"}))])
     };
     let server_app = App::new()
         .target("cli", ["http"])
         .capability(echo().run(|input, _| async move {
-            if input.text == "OFF" {
-                return fail_call(CallFailure::new(Kind::Unavailable, "The pump is off."));
+            match input.text.as_str() {
+                "OFF" => fail_call(CallFailure::new(Kind::Unavailable, "The pump is off.")),
+                "INVALID" => fail_call(CallFailure::new(Kind::InvalidInput, "Invalid request.")),
+                "INTERNAL" => fail_call(CallFailure::new(Kind::Internal, "The pump failed.")),
+                "REFUSE" => acid_cat_core::fail(json!({"_tag":"Refused"})),
+                _ => Ok(input),
             }
-            Ok(input)
         }))
+        .capability(
+            Capability::new("test.off", "An offline pump.")
+                .audience(["cli"])
+                .availability(|ctx: &Services| ctx.switch.subscribe())
+                .run(|(), _| async { Ok(()) }),
+        )
         .event(
             Event::new("test.ticks", "A tick occurs.")
                 .audience(["cli"])
                 .payload::<Tick>()
                 .try_subscribe(|(), sub| {
-                    if sub.cursor() == Some("bad") {
-                        return Err(CallFailure::new(Kind::InvalidInput, "Bad cursor."));
+                    match sub.cursor() {
+                        Some("bad") => {
+                            return Err(CallFailure::new(Kind::InvalidInput, "Bad cursor."));
+                        }
+                        Some("late") => {
+                            return Ok(futures::stream::iter([
+                                Ok(Emitted::new(Tick { n: 1 })),
+                                Err(Defect::from(CallFailure::new(
+                                    Kind::Unavailable,
+                                    "The pump stopped.",
+                                ))),
+                            ])
+                            .boxed());
+                        }
+                        _ => {}
                     }
                     let from = sub
                         .cursor()
                         .and_then(|s| s.parse::<i64>().ok())
                         .unwrap_or(0)
                         + 1;
-                    Ok(futures::stream::iter((from..=3).map(|n| {
-                        Ok(Emitted::new(Tick { n }).cursor(n.to_string()))
-                    })))
+                    Ok(futures::stream::iter(
+                        (from..=3).map(|n| Ok(Emitted::new(Tick { n }).cursor(n.to_string()))),
+                    )
+                    .boxed())
                 }),
         )
         .build()
@@ -607,6 +631,17 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
                 .audience(["cli", "mcp"])
                 .input::<Text>()
                 .output::<Text>()
+                .failure_schemas::<Value, _>([("Refused", json!({"type":"object"}))])
+                .forward(to),
+        )
+        .capability(
+            acid_cat_core::Capability::new("test.off", "An offline pump.")
+                .audience(["cli"])
+                .forward(to),
+        )
+        .capability(
+            acid_cat_core::Capability::new("test.missing", "A missing pump.")
+                .audience(["cli"])
                 .forward(to),
         )
         .event(
@@ -629,6 +664,41 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
         (code, serde_json::from_str::<Value>(&text).unwrap()),
         (4, failure.clone())
     );
+
+    for (text, code, outcome) in [
+        (
+            "invalid",
+            3,
+            json!({"kind":"invalid-input","message":"Invalid request."}),
+        ),
+        (
+            "internal",
+            5,
+            json!({"kind":"internal","message":"The pump failed."}),
+        ),
+        ("refuse", 1, json!({"_tag":"Refused"})),
+    ] {
+        let (actual, body) =
+            cli_for(&app, context.clone(), &["test", "echo", "--text", text]).await;
+        assert_eq!(
+            (actual, serde_json::from_str::<Value>(&body).unwrap()),
+            (code, outcome)
+        );
+    }
+    let (code, body) = cli_for(&app, context.clone(), &["test", "missing"]).await;
+    assert_eq!(
+        (code, serde_json::from_str::<Value>(&body).unwrap()),
+        (
+            2,
+            json!({"kind":"unknown-capability","message":"There is no capability test.missing."})
+        )
+    );
+    let (code, body) = cli_for(&app, context.clone(), &["list"]).await;
+    assert_eq!(code, 0);
+    let list: Vec<Value> = serde_json::from_str(&body).unwrap();
+    let off = list.iter().find(|item| item["id"] == "test.off").unwrap();
+    assert_eq!(off["available"], false);
+    assert_eq!(off["reason"], "The switch is off.");
 
     let mut mcp = Client::with_app(app.clone(), context.clone(), 65536);
     for (input, expected) in [("hi", json!({"text":"HI"})), ("off", failure)] {
@@ -653,11 +723,27 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
     let occurrence: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(occurrence["cursor"], "3");
     assert_eq!(occurrence["data"], json!({"n":3}));
-    let (code, text) = cli_for(&app, context, &["watch", "test.ticks", "--cursor", "bad"]).await;
+    let (code, text) = cli_for(
+        &app,
+        context.clone(),
+        &["watch", "test.ticks", "--cursor", "bad"],
+    )
+    .await;
     assert_eq!(code, 3);
     assert_eq!(
         serde_json::from_str::<Value>(&text).unwrap(),
         json!({"kind":"invalid-input","message":"Bad cursor."})
+    );
+    let (code, text) = cli_for(&app, context, &["watch", "test.ticks", "--cursor", "late"]).await;
+    let lines: Vec<Value> = serde_json::Deserializer::from_str(&text)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(code, 5);
+    assert_eq!(lines[0]["data"], json!({"n":1}));
+    assert_eq!(
+        lines[1],
+        json!({"kind":"internal","message":"The pump stopped."})
     );
     server.close().await;
 }

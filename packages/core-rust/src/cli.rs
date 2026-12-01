@@ -543,19 +543,14 @@ pub async fn run_cli<C: Send + Sync + 'static>(
     io: &mut CliIo,
 ) -> Result<i32, String> {
     let catalog = app.target_catalog(&options.target);
-    let local = options
-        .remote
-        .is_none()
-        .then(|| Session::open(app, &options.target, context.clone()));
-    let _close = crate::remote::OnDrop(|| {
-        if let Some(session) = &local {
-            session.close();
-        }
-    });
-    let provider: &dyn Provider = match (&local, &options.remote) {
-        (Some(session), _) => session,
-        (_, Some(client)) => client,
-        _ => unreachable!(),
+    let local;
+    let _close;
+    let provider: &dyn Provider = if let Some(remote) = &options.remote {
+        remote
+    } else {
+        local = Session::open(app, &options.target, context.clone());
+        _close = crate::remote::OnDrop(|| local.close());
+        &local
     };
     let ids_of = |member: &str| -> Vec<String> {
         catalog

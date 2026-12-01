@@ -58,7 +58,7 @@ const pump = defineApp({
         if (late !== true) return callFailure("invalid-input", "Give a start level.");
         return (async function* () {
           yield { data: { level: 1 } };
-          throw new CallFailureError(callFailure("internal", "The pump stopped."));
+          throw new CallFailureError(callFailure("unavailable", "The pump stopped."));
         })();
       },
     }),
@@ -83,7 +83,7 @@ describe("a handler that ends with a call failure", () => {
     assert.deepEqual(await called.json(), { kind: "unavailable", message: "The pump is starting." });
   });
 
-  test("ends a subscription with that call failure, before the first occurrence and after it", async () => {
+  test("ends a subscription with that call failure before the first occurrence, and with internal after it", async () => {
     const before = await cli(pump, ["watch", "pump.levels"]);
     assert.deepEqual([before.code, before.stdout, before.stderr], [3, [], [JSON.stringify({ kind: "invalid-input", message: "Give a start level." })]]);
     const after = await cli(pump, ["watch", "pump.levels", "--late"]);

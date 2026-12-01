@@ -1,4 +1,3 @@
-import { MISSING_CAPABILITY_MESSAGE } from "@acid-cat/spec-ts";
 import {
   CLI_EXIT_CODES,
   CLI_GENERIC_COMMANDS,
@@ -21,9 +20,10 @@ import {
   commandPath,
   isCallFailure,
   isJsonObject,
+  MISSING_CAPABILITY_MESSAGE,
   ownMember,
+  unavailable,
 } from "@acid-cat/spec-ts";
-import { unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogDocument, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Console, Context, Effect, Exit, Logger, Option, Predicate, Schema, Scope, Stdio, Stream } from "effect";
 import { Argument, CliConfig, CliError, CliOutput, Command, CommandSpec, Flag, Primitive } from "effect/cli";
@@ -173,8 +173,6 @@ const withoutAliasMarksIn = (error: CliError.CliError): CliError.CliError =>
   error._tag === "UnrecognizedOption" && error.command !== undefined
     ? new CliError.UnrecognizedOption({ option: error.option, suggestions: error.suggestions, command: error.command.map(withoutAliasMarks) })
     : error;
-
-
 
 const availabilityOf = (provider: Provider.Shape, ids: readonly string[]): Effect.Effect<ReadonlyArray<Availability>, Session.CallFailed> =>
   Effect.map(provider.capabilities, (listed) =>

@@ -28,7 +28,9 @@ export interface Provider {
   subscribe(id: string, input: unknown, options?: SubscribeOptions): Promise<AsyncIterable<Occurrence> | CallFailure>;
 }
 
-export type ForwardedCapability<Context> = Omit<AnyCapability<Context>, "decode" | "forwardedTo">;
+export type ForwardedCapability<Context> = Omit<AnyCapability<Context>, "decode" | "forwardedTo" | "availability" | "state"> & {
+  readonly state?: { readonly schema: StandardSchemaV1 } | undefined;
+};
 export type ForwardedEvent = Omit<AnyEventDefinition, "decode">;
 
 /**
@@ -36,15 +38,16 @@ export type ForwardedEvent = Omit<AnyEventDefinition, "decode">;
  * session, so a program can give each session its own provider. The input schema checks the input, and the provider
  * gets the input unchanged. The outcome of the provider is the outcome of the call: its value, its failure, or its
  * call failure with the same kind and message. The availability is the one that the provider gives in
- * `capabilities`. A state needs a source from the program, because a provider has no state.
+ * `capabilities`. The capability keeps its state schema in the catalog, and has no state in a session.
  */
 export function forwardCapability<Context, const Declaration extends ForwardedCapability<Context>>(
   declaration: Declaration,
   provider: (context: Context) => Provider,
 ): Declaration & AnyCapability<Context> {
-  const { id, input } = declaration;
+  const { id, input, state } = declaration;
   return {
     ...declaration,
+    ...(state === undefined ? {} : { state: { schema: state.schema } }),
     forwardedTo: provider,
     decode: async (value) => {
       const issues = await issuesOf(input, value);
@@ -57,7 +60,7 @@ export function forwardCapability<Context, const Declaration extends ForwardedCa
 /**
  * An event whose subscriptions go to a provider. Each occurrence of the provider is an occurrence of the event, with
  * its cursor. The cursor and `maxAgeMs` of the client go to the provider. A call failure of the provider ends the
- * subscription with the same kind and message.
+ * subscription as a call failure of a handler does.
  */
 export function forwardEvent<Context, const Declaration extends ForwardedEvent>(
   declaration: Declaration,
@@ -78,4 +81,3 @@ async function issuesOf(schema: StandardSchemaV1 | undefined, value: unknown): P
   if (schema === undefined) return undefined;
   return (await schema["~standard"].validate(value)).issues;
 }
-

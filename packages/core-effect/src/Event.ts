@@ -53,7 +53,8 @@ export interface Event<Input extends AnySchema = AnySchema, Payload extends AnyS
    * The things that happen, for an input that is already decoded. The stream starts at `resume`, or now when `resume`
    * has no cursor. A subscription ends when the stream ends, or when it is interrupted. Put the problems of the source
    * in the payload: a defect of the stream ends the subscription with the call failure `internal`. A `CallFailed`
-   * error ends the subscription with that call failure, with the same kind and message.
+   * error ends the subscription with that call failure before the first occurrence, and with `internal` and its
+   * message after it.
    */
   readonly subscribe: (input: Input["Type"], resume: Resume) => Stream.Stream<Emitted<Payload["Type"]>, CallFailed, R>;
   /**
@@ -198,8 +199,9 @@ export type Forwarded = Omit<Any, "pipeline">;
 
 /**
  * An event whose subscriptions go to a provider: the service `Provider.Provider`, or the provider that `provider`
- * gives. The input schema checks the input. The provider gets the original input, cursor and `maxAgeMs`. Each occurrence of the provider is an occurrence of the event, with its cursor. A call failure of the
- * provider ends the subscription with the same kind and message.
+ * gives. The input schema checks the input, and the provider gets the input unchanged, with the cursor and `maxAgeMs`.
+ * Each occurrence of the provider is an occurrence of the event, with its cursor. A call failure of the provider ends
+ * the subscription as a `CallFailed` of `subscribe` does.
  */
 export function forward<const D extends Forwarded>(declaration: D): D & Any<Provider>;
 export function forward<const D extends Forwarded, R>(declaration: D, provider: Effect.Effect<Shape, never, R>): D & Any<R>;

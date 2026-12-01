@@ -46,7 +46,7 @@ const pump = App.make({
       input: Schema.Struct({ late: Schema.optionalKey(Schema.Boolean) }),
       payload: Schema.Struct({ level: Schema.Number }),
       subscribe: ({ late }) =>
-        late === true ? Stream.concat(Stream.make({ data: { level: 1 } }), Stream.fail(new Session.CallFailed({ kind: "internal", message: "The pump stopped." }))) : Effect.fail(new Session.CallFailed({kind: "invalid-input", message: "Give a start level."})),
+        late === true ? Stream.concat(Stream.make({ data: { level: 1 } }), Stream.fail(new Session.CallFailed({ kind: "unavailable", message: "The pump stopped." }))) : Effect.fail(new Session.CallFailed({kind: "invalid-input", message: "Give a start level."})),
     }),
   ],
 });
@@ -78,7 +78,7 @@ describe("a handler that ends with a call failure", () => {
     assert.deepEqual(await called.json(), { kind: "unavailable", message: "The pump is starting." });
   });
 
-  test("ends a subscription with that call failure, before the first occurrence and after it", async () => {
+  test("ends a subscription with that call failure before the first occurrence, and with internal after it", async () => {
     const failure = JSON.stringify({ kind: "internal", message: "The pump stopped." });
     const before = await cli(pump, Layer.empty, ["watch", "pump.levels"]);
     assert.deepEqual([before.code, before.stdout, before.stderr], [3, [], [JSON.stringify({kind: "invalid-input", message: "Give a start level."})]]);
