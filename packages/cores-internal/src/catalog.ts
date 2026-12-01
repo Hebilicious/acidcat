@@ -22,11 +22,6 @@ export function aliasOf(of: Aliased, input: unknown, isDefault: boolean): Alias 
   return { member: "run" in of ? "capability" : "event", id: of.id, ...(input === undefined ? {} : { input }), isDefault };
 }
 
-/**
- * Moves the `$defs` of a JSON Schema to `types`, the `$defs` of a catalog, and gives the schema without them. `where`
- * names the declaration in the error. It throws when a type is not an object, or when `types` has a different type
- * with the same name.
- */
 export function moveDefinitions(schema: JsonObject, types: Record<string, JsonObject>, where: string): JsonObject {
   const { $defs, ...rest } = schema;
   for (const [name, definition] of Object.entries(isJsonObject($defs) ? $defs : {})) {
@@ -46,7 +41,6 @@ interface Written {
   readonly events: { readonly [id: string]: CatalogEvent };
 }
 
-/** The catalog of an application, from the declarations that the catalog writer of a core wrote. */
 export function catalogDocument(
   app: { readonly title?: string | undefined; readonly description?: string | undefined; readonly targets: { readonly [name: string]: Target } },
   { types, capabilities, events }: Written,

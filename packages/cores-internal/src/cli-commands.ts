@@ -4,10 +4,6 @@ import type { CatalogDocument } from "@acid-cat/spec-ts";
 import { filled } from "./cli-output.ts";
 import { MESSAGES, RESERVED_FLAGS } from "./cli-output.generated.ts";
 
-/**
- * Throws when the first word of a command is a generic command, or when a command is the start of a longer command:
- * a shared prefix only contains other commands (spec/surfaces/cli.md).
- */
 export function checkCommandPaths(paths: readonly (readonly string[])[]): void {
   for (const path of paths) {
     const [first] = path;
@@ -19,7 +15,6 @@ export function checkCommandPaths(paths: readonly (readonly string[])[]): void {
   }
 }
 
-/** Each flag of the command line that is not an output flag, with what it is: a reserved flag, a flag alias, or a flag of an input. */
 export function takenFlags(catalog: CatalogDocument, aliases: readonly { readonly name: string }[]): ReadonlyMap<string, string> {
   const taken = new Map<string, string>();
   const take = (name: string, what: string) => {

@@ -1,4 +1,4 @@
-import { broken, MAXIMUM_ANSWER, notAnAnswer } from "@acid-cat/cores-internal/http-client";
+import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer } from "@acid-cat/cores-internal/http-client";
 import { AVAILABLE, CALL_FAILURE_KINDS, CallFailureError, callFailure, isJsonObject, isOccurrence, SSE_MEDIA_TYPE, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CallFailureKind, Occurrence } from "@acid-cat/spec-ts";
 
@@ -171,7 +171,7 @@ async function boundedText(response: Response, signal: AbortSignal | undefined):
       const chunk = await reader.read();
       if (chunk.done) return text + decoder.decode();
       size += chunk.value.byteLength;
-      if (size > MAXIMUM_ANSWER) {
+      if (size > MAXIMUM_ANSWER_BYTES) {
         await reader.cancel().catch(() => undefined);
         return notAnAnswer;
       }

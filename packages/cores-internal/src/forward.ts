@@ -7,7 +7,6 @@ interface Declarations<Capability extends Declared, Event extends Declared> {
   readonly events?: readonly Event[] | undefined;
 }
 
-/** The capabilities and the events of `declarations` that the application does not have. */
 export function undeclared<Capability extends Declared, Event extends Declared>(
   app: Declarations<Declared, Declared>,
   declarations: Declarations<Capability, Event>,

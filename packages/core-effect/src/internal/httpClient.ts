@@ -1,4 +1,4 @@
-import { broken, MAXIMUM_ANSWER, notAnAnswer } from "@acid-cat/cores-internal/http-client";
+import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer } from "@acid-cat/cores-internal/http-client";
 import { CALL_FAILURE_KINDS, callFailure, isOccurrence, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import type { CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Context, Effect, Layer, Option, Result, Schema, Stream } from "effect";
@@ -129,7 +129,7 @@ const readJson = (answer: HttpClientResponse.HttpClientResponse): Effect.Effect<
       () => ({ chunks: new Array<Uint8Array>(), size: 0 }),
       (read, chunk) => {
         const size = read.size + chunk.length;
-        if (size > MAXIMUM_ANSWER) return Effect.fail(new CallFailed(notAnAnswer));
+        if (size > MAXIMUM_ANSWER_BYTES) return Effect.fail(new CallFailed(notAnAnswer));
         read.chunks.push(chunk);
         return Effect.succeed({ chunks: read.chunks, size });
       },

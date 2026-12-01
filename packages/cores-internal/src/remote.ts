@@ -4,13 +4,11 @@ import type { Rejection } from "@acid-cat/spec-ts";
 export const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-/** The path of a request under the base path of a surface, or `undefined` when the request is not under it. */
 export function pathUnder(pathname: string, base: string): string | undefined {
   if (pathname !== base && !pathname.startsWith(`${base}/`)) return undefined;
   return pathname.slice(base.length);
 }
 
-/** The answer to a request that the code of an application refuses: the status, the headers, and the body `{ "message": message }`. */
 export function refusalResponse(refusal: { readonly status: number; readonly message: string; readonly headers: HeadersInit }): Response {
   const headers = new Headers(refusal.headers);
   headers.set("Content-Type", "application/json");
@@ -22,7 +20,6 @@ export interface Screening {
   readonly maximumBytes?: number | undefined;
 }
 
-/** The text of the body of a request to the HTTP or the MCP surface, or the response that rejects the request. */
 export async function admitted(surface: "http" | "mcp", request: Request, options: Screening): Promise<Response | { readonly text: string }> {
   const maximumBytes = options.maximumBytes ?? 1_048_576;
   const reject = surface === "http" ? httpRejection : mcpRejection;
