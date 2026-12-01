@@ -1057,7 +1057,15 @@ async fn watch(
         flags,
         cursor,
         max_age_ms,
-    } = resume_flags(args)?;
+    } = if is_help(args) {
+        Resume {
+            flags: args.to_vec(),
+            cursor: None,
+            max_age_ms: None,
+        }
+    } else {
+        resume_flags(args)?
+    };
     let Some((id, flags)) = flags.split_first() else {
         return Err(usage_error("Give the id of an event.", exit::INVALID_INPUT));
     };

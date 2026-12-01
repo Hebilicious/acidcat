@@ -207,7 +207,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
 
   const watch = async (rest: readonly string[]): Promise<number> => {
     const [id, ...args] = rest;
-    const { flagArgs, resume } = resumeFlags(args);
+    const { flagArgs, resume } = isHelp(args) ? { flagArgs: args, resume: {} } : resumeFlags(args);
     if (id === undefined) throw new UsageError("Give the id of an event.", CLI_EXIT_CODES["invalid-input"]);
     const event = catalog.events === undefined ? undefined : ownMember(catalog.events, id);
     let input: unknown = {};

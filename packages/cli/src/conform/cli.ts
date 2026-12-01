@@ -260,6 +260,7 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
     const entries = await listed(signal);
     const helps = ["fixture.raw", "fixture.switch.set"].map((id) => ({ id, args: [...id.split("."), "--help"] }));
     helps.push({ id: "fixture.echo", args: ["fixture", "echo", "--text", "hello", "--help"] });
+    helps.push({ id: "fixture.echo", args: ["fixture", "echo", "--text", "--help"] });
     await Promise.all(
       helps.map(async ({ id, args }) => {
         const { usage, description } = entry(entries, id);
@@ -291,6 +292,7 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
   check("--help after watch and the id of an event writes the help of the event", `${RULE}#events`, async (signal) => {
     const { usage, description } = entry(await listed(signal), "fixture.ticks");
     expectHelp(await run(signal, "watch", "fixture.ticks", "--help"), usage, description);
+    expectHelp(await run(signal, "watch", "fixture.ticks", "--cursor", "--help"), usage, description);
   });
   check("--help after a shared prefix writes its command list to standard output", `${RULE}#commands`, async (signal) => {
     const entries = await listed(signal);
