@@ -32,8 +32,8 @@ The case tests:
 
 - The two TypeScript cores take the output rules from `@acid-cat/shared-ts`, the private package of the shared TypeScript code. `packages/shared-ts/test/cli-output-cases.test.ts` runs the `cli-output` cases against these functions, and the result cases against `cliWritesResult` of `@acid-cat/spec-ts`, which both cores use.
 - `packages/core-rust` has its own test that reads its `cli-output` cases file.
-- `packages/spec-ts/test/alias-cases.test.ts` runs the alias cases against `cliAliases`, which `@acid-cat/core-ts`, `@acid-cat/core-effect` and `acid-cat check` use.
-- `packages/core-rust/src/cli/alias_cases.rs` runs them against `cli_aliases`. It is a unit test because `cli_aliases` is private, and Cargo compiles it only for tests, so the crate builds without the cases file.
+- `packages/spec-ts/test/alias-cases.test.ts` runs the alias cases against `cliAliases`, which `@acid-cat/core-ts`, `@acid-cat/core-effect` and `acid-cat check` use, and the reading cases against `cliReadArguments`, which both TypeScript cores use.
+- `packages/core-rust/src/cli/alias_cases.rs` runs them against `cli_aliases` and `read_arguments`. It is a unit test because these functions are private, and Cargo compiles it only for tests, so the crate builds without the cases file.
 
 ## Tasks
 
@@ -53,7 +53,7 @@ The case tests:
 | Module | Models | Spec |
 | --- | --- | --- |
 | [`cli-output.qnt`](cli-output.qnt) | Output flags and the automatic form: the startup check of the output flags, reading them from the arguments, choosing the form, and their messages and help lines. Also whether the result of a call goes to its stream. | [CLI surface](../spec/surfaces/cli.md) |
-| [`cli-aliases.qnt`](cli-aliases.qnt) | The check of a target's aliases: errors, accepted aliases and the default alias. | [Aliases](../spec/surfaces/cli.md#aliases) |
+| [`cli-aliases.qnt`](cli-aliases.qnt) | The check of a target's aliases: errors, accepted aliases and the default alias. The reading of the positional arguments of an alias. | [Aliases](../spec/surfaces/cli.md#aliases) |
 | [`facts.qnt`](facts.qnt) | [Shared facts](#shared-facts). | |
 | [`cli-output-properties.qnt`](cli-output-properties.qnt), [`cli-alias-properties.qnt`](cli-alias-properties.qnt) | [Properties](#properties). | |
 | [`cli-output-cases.qnt`](cli-output-cases.qnt), [`cli-alias-cases.qnt`](cli-alias-cases.qnt) | The bounded domains of the [cases](#cases). | |
@@ -72,7 +72,7 @@ The rules of `cli-output.qnt` that a core must match exactly:
 
 The model does not cover the human layout, the formatters, process I/O, or the names of the flags that the application adds. Each core's tests and startup checks cover those.
 
-`cli-aliases.qnt` reports only the first problem of each alias, in code point order of the names, as a key of `ALIAS_MESSAGES` and the parts that fill it. Its input is abstract: each capability and event has an id, whether it is in the target, and whether its input schema has properties.
+`cli-aliases.qnt` reports only the first problem of each alias, in code point order of the names, as a key of `ALIAS_MESSAGES` and the parts that fill it. Its input is abstract: each capability and event has an id, whether it is in the target, and whether its input schema has properties, with the kind of each property and whether it is required. `readArguments` puts each positional value after the name of an alias in the flag form `--name=value`, or gives the first value that has no position. Its input is the positions, the flags that take a value, and the arguments.
 
 ### How the models represent text
 
@@ -132,7 +132,7 @@ The bounds are `MOST_SEGMENTS`, `MOST_AFTER` and `MOST_NAMES` in each module, wi
 
 ## Cases
 
-[`cli-output-cases.qnt`](cli-output-cases.qnt) and [`cli-alias-cases.qnt`](cli-alias-cases.qnt) list every case of a bounded domain with the model's result. The output cases cover the automatic form (including U+0085 and U+FEFF, which the trim keeps), the flag check, reading, form choice, help lines, and the result of each end of a call with and without an output schema. Each core reads `CI` and the coding-agent variables with one function, so the automatic-form cases give every test value to `CI`, and one true and one false value to each coding-agent variable. The alias cases run against a fixed catalog with 4 capabilities and 3 events, with one alias, pairs of aliases (such as `fan` and `fan high`), each kind of `options.cli`, and several default aliases. Read the modules for the exact domains.
+[`cli-output-cases.qnt`](cli-output-cases.qnt) and [`cli-alias-cases.qnt`](cli-alias-cases.qnt) list every case of a bounded domain with the model's result. The output cases cover the automatic form (including U+0085 and U+FEFF, which the trim keeps), the flag check, reading, form choice, help lines, and the result of each end of a call with and without an output schema. Each core reads `CI` and the coding-agent variables with one function, so the automatic-form cases give every test value to `CI`, and one true and one false value to each coding-agent variable. The alias cases run against a fixed catalog with 5 capabilities and 3 events, with one alias, pairs of aliases (such as `fan` and `fan high`), each kind of `options.cli`, several default aliases, and aliases with positional arguments that keep or break each rule. The reading cases give each list of up to three arguments from a fixed set of values and flags to each of five lists of positions. Read the modules for the exact domains.
 
 ## Generated files
 

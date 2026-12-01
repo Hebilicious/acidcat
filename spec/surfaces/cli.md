@@ -70,6 +70,7 @@ An **alias** is a short name for a capability or an event. The catalog gives the
 | `capability` | One of the two | The id of the capability. The capability MUST be in the catalog of the target |
 | `event` | One of the two | The id of the event. The event MUST be in the catalog of the target |
 | `input` | No | A JSON object: the **fixed input**. Each key MUST be a top-level property of the input schema of the capability or the event |
+| `arguments` | No | A list of names of top-level properties of the input schema: the [positional arguments](#positional-arguments) of the alias, in order |
 
 An alias can also have members whose names start with `x-`. A program ignores them. An alias MUST NOT have other members.
 
@@ -89,7 +90,8 @@ An alias can also have members whose names start with `x-`. A program ignores th
             "aircon power": { "capability": "aircon.power.set" },
             "follow": { "event": "aircon.status.changed" },
             "fan": { "capability": "aircon.fan.set" },
-            "fan high": { "capability": "aircon.fan.set", "input": { "speed": "high" } }
+            "fan high": { "capability": "aircon.fan.set", "input": { "speed": "high" } },
+            "export": { "capability": "aircon.status.export", "arguments": ["path"] }
           },
           "default": "status"
         }
@@ -117,10 +119,30 @@ An alias can also have members whose names start with `x-`. A program ignores th
 - **Event.** An alias of an event subscribes as `watch` does, with the same ends and exit codes: `aircon follow` is `aircon watch aircon.status.changed`. It also takes `--cursor` and `--max-age-ms`, as in [Events](#events).
 - **No input.** If the capability or the event has no input schema, the alias has no flags from the input, and takes no other argument.
 - **No properties.** If the capability or the event has an input schema with no top-level `properties` member, the alias takes the input as JSON text, as `call` and `watch` do: `<name> [input]`. The default input is `{}`. Such an alias MUST NOT have a fixed input.
-- **Usage.** The usage of an alias is the name of the program, the name of the alias with each of its words, then the flags as in [Commands](#commands), with only the properties that are not in the fixed input. If the input schema has no top-level `properties` member, the flags are replaced by `'<json>'`. The usage of an alias of an event ends with `[--cursor <string>] [--max-age-ms <integer>]`. For example: `aircon status`, `aircon --on`, `aircon fan high` and `aircon follow [--cursor <string>] [--max-age-ms <integer>]`.
+- **Usage.** The usage of an alias is the name of the program, the name of the alias with each of its words, the [positional arguments](#positional-arguments) of the alias, then the flags as in [Commands](#commands), with only the properties that are not in the fixed input and are not positional arguments. If the input schema has no top-level `properties` member, the flags are replaced by `'<json>'`. The usage of an alias of an event ends with `[--cursor <string>] [--max-age-ms <integer>]`. For example: `aircon status`, `aircon --on`, `aircon fan high`, `aircon export <path>` and `aircon follow [--cursor <string>] [--max-age-ms <integer>]`.
 - **Default alias.** With no arguments, the program runs the default alias: `aircon` is `aircon status`. The default alias can have one word or two words. If the first argument starts with `--`, and it is not the name of a flag alias or a flag of the program, the program runs the default alias with all the arguments as its flags. A flag of the default alias MUST NOT have the name of a flag alias or of a different flag of the program. `--help` writes the help. With no default alias, the program writes the help when it gets no arguments.
 
 If an alias breaks a rule of this section, the program MUST stop with an error when it starts. `acid-cat check` rejects a catalog with an alias that breaks a rule of this section.
+
+### Positional arguments
+
+A **positional argument** is a property of the input that an alias takes as a value with no flag name: `aircon export status.json` is `aircon export --path status.json`. `arguments` of an alias gives the names of these properties, in the order of the values. An empty list is the same as no `arguments`.
+
+- **Properties.** Each name in `arguments` MUST be a top-level property of the input schema. It MUST NOT be in the fixed input, and it MUST NOT be in the list two times. If the property schema is a `$ref`, use the type that it refers to. The property schema MUST be an `enum` of strings, `integer`, `number`, `string`, or an `array` with simple items, as in [Commands](#commands). A `boolean` is a switch and takes no value. Other schemas take JSON text. Thus neither can be a positional argument.
+- **Order.** An `array` with simple items is a **repeated argument**. It takes one value or more. Only the last positional argument can be a repeated argument. A property in `required` is a required argument. An optional argument MUST NOT come before a required argument. These two rules give each list of values one reading.
+- **Aliases.** A flag alias, a prefix default, a one-word alias whose group has two-word aliases, and the default alias MUST NOT have positional arguments. For each of them, a word after the name is a command, or the arguments are an unknown command. The input schema of an alias with positional arguments MUST have a top-level `properties` member. An alias of an event takes positional arguments with the same rules.
+- **Reading.** The program reads the arguments after the name of the alias in order. An argument that starts with `-` is a flag, as in [Commands](#commands), and never a value. A flag that takes a value, with no `=`, takes the next argument as its value. For an alias of an event, `--cursor` and `--max-age-ms` take a value. Each other argument is a **positional value**. Each property of a positional argument stays a flag. The positional values fill, in order, the positional arguments whose properties do not occur as flags. A repeated argument takes each value that remains. Thus flags can come before, between and after the positional values: with `"arguments": ["from", "to"]` and a boolean property `force`, `copy a b`, `copy --to b a` and `copy a --force b` give `a` to `from` and `b` to `to`.
+- **Values.** A positional value gives its property the value of the flag with the same name, as in [Commands](#commands). The values of a repeated argument are the values of a repeated flag, in order. Thus one value that is JSON text of an array gives that array. Give a value that starts with `-` as a flag, in the form `--name=value`: `aircon export --path=-status.json`.
+- **Errors.** A positional value with no positional argument to fill is not valid. A required argument with no value is a required flag that does not occur. A value that is not valid for the property schema is a flag value that is not valid. In each case, the exit code is 3, as [Outcomes](#outcomes) tells. If an argument after the name is `--help`, the program writes the help of the alias.
+- **Usage.** In the usage of an alias, the positional arguments come after the name of the alias, in the order of `arguments`, before the flags. Each part has one space before it:
+
+  | Property schema | Required argument | Optional argument |
+  | --- | --- | --- |
+  | `enum` of strings | `<a\|b>`, with the strings in the order of the `enum` | `[<a\|b>]` |
+  | `integer`, `number` or `string` | `<name>`, with the name of the property | `[<name>]` |
+  | `array` with simple items | `<value>...`, with `<value>` as above for the `items` schema, for example `<name>...` or `<a\|b>...` | `[<value>...]` |
+
+  For example, with `"arguments": ["catalog"]` for a required `array` of strings, and an optional boolean `strict`: `acid-cat check <catalog>... [--strict]`.
 
 ## Events
 
@@ -190,6 +212,8 @@ A prefix default gives a shared prefix one main operation: with the capabilities
 A group gives a short path to a few related operations, such as `inbox adopt` and `inbox reject`, with no namespace word before them. Its one-word alias, such as `inbox`, is the main operation of the group. A command alias has two words at most, so the first two arguments always tell which alias runs. A second argument that is one word, and that is not the second word of an alias of the group, is an unknown command and not the input of the one-word alias. Thus a mistyped name, such as `inbox adpot`, stops with exit code 2. It does not run the one-word alias.
 
 An alias is in the catalog, and not only in the code of the program. Thus `acid-cat check` tests it, `list` gives it to agents, and each core serves the same aliases. A flag alias, such as `--on`, gives a command line the form of a switch, which the commands of the capabilities cannot have, because each id has two or more segments.
+
+Positional arguments let a command take its main values with no flag names, as `check <catalog>...` or `show ABC-12` do. The catalog declares them, and not the code of the program. Thus `acid-cat check` tests them, `list` gives their usage to agents, and each core reads them the same way. A property of a positional argument stays a flag, so a script can give each value with its name, and a value that starts with `-` has a form. An argument that starts with `-` is never a positional value, so a mistyped flag stops with an error and does not become a value. A word after a prefix default, or after the one-word alias of a group with two-word aliases, is a command, so these aliases take no positional arguments: a mistyped command, such as `inbox adpot`, stops with exit code 2 and does not run the alias with the value `adpot`. For the same reason, the default alias takes no positional arguments: with them, each mistyped command would be a value of the default alias.
 
 A repeated flag is easier to type than JSON text, and it needs fewer quotes in a shell. A repeated flag also takes JSON text of the whole array. Thus a script can give JSON text to each array flag, with simple items or not.
 

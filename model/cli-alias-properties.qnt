@@ -19,8 +19,8 @@ module cliAliasNames {
   )
 
   pure val ID: Text = ["p", ".", "r"]
-  pure val CAPABILITIES: List[Entry] = [{ id: ID, inTarget: true, input: Properties([["x"]]) }]
-  pure val VALUE: AliasValue = AliasObject({ capability: Id(ID), event: Absent, input: NoFixedInput, others: [] })
+  pure val CAPABILITIES: List[Entry] = [{ id: ID, inTarget: true, input: Properties([{ name: ["x"], kind: SimpleValue, required: false }]) }]
+  pure val VALUE: AliasValue = AliasObject({ capability: Id(ID), event: Absent, input: NoFixedInput, arguments: NoArguments, others: [] })
 
   var name: Text
   var checked: Checked

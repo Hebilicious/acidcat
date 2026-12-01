@@ -132,6 +132,27 @@ pub(crate) const INPUT_NOT_OBJECT_MESSAGE: &str =
 pub(crate) const NO_PROPERTIES_MESSAGE: &str =
     "{where}: the alias {name} has a fixed input, but the input schema of {id} has no properties";
 pub(crate) const NOT_A_PROPERTY_MESSAGE: &str = "{where}: the alias {name} has the fixed input {members}, which is not a property of the input of {id}";
+pub(crate) const ARGUMENTS_NOT_LIST_MESSAGE: &str =
+    "{where}: the alias {name} must have a list of names of properties as its arguments";
+pub(crate) const FLAG_ALIAS_ARGUMENTS_MESSAGE: &str =
+    "{where}: the alias {name} is a flag alias, so it takes no arguments";
+pub(crate) const PREFIX_DEFAULT_ARGUMENTS_MESSAGE: &str =
+    "{where}: the alias {name} is a shared prefix, so it takes no arguments";
+pub(crate) const ARGUMENTS_NO_PROPERTIES_MESSAGE: &str =
+    "{where}: the alias {name} has arguments, but the input schema of {id} has no properties";
+pub(crate) const ARGUMENT_NOT_A_PROPERTY_MESSAGE: &str = "{where}: the alias {name} has the argument {argument}, which is not a property of the input of {id}";
+pub(crate) const ARGUMENT_FIXED_MESSAGE: &str =
+    "{where}: the alias {name} has the argument {argument}, which is in its fixed input";
+pub(crate) const ARGUMENT_TWICE_MESSAGE: &str =
+    "{where}: the alias {name} has the argument {argument} two times";
+pub(crate) const ARGUMENT_KIND_MESSAGE: &str = "{where}: the alias {name} has the argument {argument}, which must be a string, an integer, a number, an enum of strings, or an array of these";
+pub(crate) const REPEATED_NOT_LAST_MESSAGE: &str = "{where}: the alias {name} has the repeated argument {argument}, which is not the last argument";
+pub(crate) const OPTIONAL_BEFORE_REQUIRED_MESSAGE: &str =
+    "{where}: the alias {name} has the optional argument {argument} before a required argument";
+pub(crate) const GROUP_ARGUMENTS_MESSAGE: &str =
+    "{where}: the alias {name} has arguments, but its group has two-word aliases";
+pub(crate) const DEFAULT_ARGUMENTS_MESSAGE: &str =
+    "{where}: the default alias {name} takes no arguments";
 pub(crate) const BAD_DEFAULT_MESSAGE: &str =
     "{where}: options.cli.default must be the name of a command alias";
 pub(crate) const DEFAULT_HAS_RESERVED_FLAG_MESSAGE: &str =
