@@ -56,7 +56,6 @@ export interface Options {
 
 export const DEFAULT_EVENT_BUFFER = 1024;
 
-/** A session is a provider of its target. */
 export interface Session<R = never> extends Shape {
   readonly target: string;
   /**

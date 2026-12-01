@@ -124,7 +124,6 @@ impl Defect {
 }
 
 impl Defect {
-    /// The call failure that this defect carries, if its cause is one.
     pub fn call_failure(&self) -> Option<&CallFailure> {
         self.0.downcast_ref::<CallFailure>()
     }

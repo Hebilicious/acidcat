@@ -86,10 +86,7 @@ function outsideTarget<Input, Value, Failure, State>(capability: { readonly id: 
   };
 }
 
-/**
- * A session. Its functions do not use `this`, so code can pass them on alone, for example `onClose(session.dispose)`. A
- * session is a provider of its target.
- */
+/** A session. Its functions do not use `this`, so code can pass them on alone, for example `onClose(session.dispose)`. */
 export interface Session<Context = unknown> extends Provider {
   readonly target: string;
   /**

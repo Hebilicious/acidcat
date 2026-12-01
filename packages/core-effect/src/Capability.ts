@@ -241,7 +241,6 @@ const decoderOf = <Input extends AnySchema>(schema: Input) => ({
 
 const anyInput = decoderOf(AnyObject);
 
-/** A declaration of a capability with no `run`, for example from a generated file. */
 export type Forwarded = Omit<Any, "pipeline" | "forwardedTo" | "availability">;
 
 /**

@@ -194,7 +194,6 @@ function typedCopy<Payload extends AnySchema>(
   return (data) => Effect.flatMap(encoded(data), (json) => Effect.mapError(decode(json), disagrees));
 }
 
-/** A declaration of an event with no `subscribe`, for example from a generated file. */
 export type Forwarded = Omit<Any, "pipeline">;
 
 /**

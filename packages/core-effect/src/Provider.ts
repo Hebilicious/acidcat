@@ -4,7 +4,6 @@ import type { Effect, Scope, Stream } from "effect";
 
 import type { CallFailed } from "./Session.ts";
 
-/** A capability of the target of a provider, with its availability. */
 export type Listed = { readonly id: string } & Availability;
 
 /**

@@ -42,7 +42,6 @@ pub trait Provider: Send + Sync {
     ) -> BoxFuture<'a, Result<OccurrenceStream, CallFailure>>;
 }
 
-/// The provider of each session: the services of the session give it.
 pub(crate) type ProviderOf<C> = Arc<dyn Fn(&C) -> Arc<dyn Provider> + Send + Sync>;
 
 fn cancelled_subscription() -> CallFailure {
