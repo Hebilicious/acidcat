@@ -160,7 +160,7 @@ test("the provider of an event receives the target of the session", async () => 
 
 test("a capability and the provider of an event serve another target of the application of their session, with the context of the session", async () => {
   const askApi = async (application: Application) => {
-    const answer = await askCaller(application.use((served, context) => httpHandler(served, { allowedOrigins: [], toJsonSchema, context })));
+    const answer = await askCaller(httpHandler(application, { toJsonSchema }));
     return (await readJson(answer, z.object({ ok: z.literal(true), value: Who }))).value;
   };
   const relaying = defineApp({

@@ -1,6 +1,6 @@
 import type { Availability, CallFailure, Occurrence, Outcome } from "@acid-cat/spec-ts";
 
-import type { AnyCapability, AnyEventDefinition } from "./app.ts";
+import type { AnyCapability, AnyEventDefinition, App } from "./app.ts";
 import type { StandardSchemaV1 } from "./standard-schema.ts";
 
 export interface SubscribeOptions {
@@ -78,6 +78,26 @@ export function forwardEvent<Context, const Declaration extends ForwardedEvent>(
       if (issues !== undefined) return { issues };
       return { start: (subscription) => provider(subscription.context).subscribe(id, input === undefined ? {} : value, subscription) };
     },
+  };
+}
+
+/** The capabilities and events of a catalog, with no work. `acid-cat generate --core ts` writes them in `declarations`. */
+export interface Declarations {
+  readonly capabilities: readonly ForwardedCapability<never>[];
+  readonly events?: readonly ForwardedEvent[] | undefined;
+}
+
+/**
+ * The application with each capability and event of `declarations` that it does not have forwarded to the provider,
+ * as `forwardCapability` and `forwardEvent` do. Give a handler to each capability and event that the program runs
+ * itself, and forward the rest with one call.
+ */
+export function forwardRest<Context>(app: App<Context>, declarations: Declarations, provider: (context: Context) => Provider): App<Context> {
+  const ids = new Set([...app.capabilities, ...(app.events ?? [])].map(({ id }) => id));
+  return {
+    ...app,
+    capabilities: [...app.capabilities, ...declarations.capabilities.filter(({ id }) => !ids.has(id)).map((declaration) => forwardCapability(declaration, provider))],
+    events: [...(app.events ?? []), ...(declarations.events ?? []).filter(({ id }) => !ids.has(id)).map((declaration) => forwardEvent(declaration, provider))],
   };
 }
 

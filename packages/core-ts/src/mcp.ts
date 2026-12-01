@@ -22,7 +22,7 @@ import {
 } from "@acid-cat/spec-ts";
 import type { JsonObject, McpServerCardSettings, Rejection } from "@acid-cat/spec-ts";
 
-import type { App, ToJsonSchema } from "./app.ts";
+import type { App, Application, ToJsonSchema } from "./app.ts";
 import { openContext, refusalResponse } from "./context.ts";
 import type { ContextOption } from "./context.ts";
 import { systemClock } from "./clock.ts";
@@ -46,8 +46,8 @@ export interface McpSettings {
    * description of the application.
    */
   readonly instructions?: string | undefined;
-  /** The origins that can call the server. A request with no `Origin` header is accepted. */
-  readonly allowedOrigins: readonly string[];
+  /** The origins that can call the server. A request with no `Origin` header is accepted. The default is no origin. */
+  readonly allowedOrigins?: readonly string[] | undefined;
   readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
   readonly target?: string | undefined;
@@ -120,9 +120,14 @@ function readRequest(body: unknown): JsonRpcRequest {
  * context. `createContext` can refuse a request: then the handler answers with the refusal, and opens no session.
  * Each poll lease and each webhook subscription also has its own session, with the context of the request that
  * started it. The handler releases that context when the answer is done and each of those leases and subscriptions
- * has ended.
+ * has ended. Give the `application` of a call or a subscription to serve the application of its session, with the
+ * context of its session.
  */
-export function mcpHandler<Context>(app: App<Context>, options: McpOptions<Context>): McpHandler {
+export function mcpHandler(application: Application, settings: McpSettings): McpHandler;
+export function mcpHandler<Context>(app: App<Context>, options: McpOptions<Context>): McpHandler;
+export function mcpHandler<Context>(app: App<Context> | Application, options: McpOptions<Context> | McpSettings): McpHandler {
+  if ("use" in app) return app.use((served, context) => mcpHandler(served, { ...options, context, createContext: undefined }));
+  if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
   const maximumBytes = options.maximumBytes ?? 1_048_576;
   const leases = new PollLeases(options.poll, options.clock);
   const closeAll = async () => {
@@ -137,7 +142,7 @@ export function mcpHandler<Context>(app: App<Context>, options: McpOptions<Conte
     if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
     const screened = screenRequest(request, {
       methods: ["POST"],
-      allowedOrigins: options.allowedOrigins,
+      allowedOrigins: options.allowedOrigins ?? [],
       mediaType: "application/json",
       maximumBytes,
     });

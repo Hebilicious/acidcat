@@ -23,8 +23,8 @@ export type {
   Target,
   ToJsonSchema,
 } from "./app.ts";
-export { forwardCapability, forwardEvent } from "./provider.ts";
-export type { ForwardedCapability, ForwardedEvent, Provider } from "./provider.ts";
+export { forwardCapability, forwardEvent, forwardRest } from "./provider.ts";
+export type { Declarations, ForwardedCapability, ForwardedEvent, Provider } from "./provider.ts";
 export { createSession } from "./session.ts";
 export type { EventHandle, EventHandleOf, Handle, HandleOf, Session, SessionOptions, SubscribeOptions } from "./session.ts";
 export { DEFAULT_BUFFER_LIMIT } from "./subscription.ts";
@@ -38,7 +38,7 @@ export type { Clock } from "./clock.ts";
 export { mcpHandshake } from "@acid-cat/mcp-handshake";
 export type { McpHandshakeOptions } from "@acid-cat/mcp-handshake";
 export { main as mcpStdioMain, runMcpStdio } from "./mcp-stdio.ts";
-export type { McpStdioIo, McpStdioOptions } from "./mcp-stdio.ts";
+export type { McpStdioIo, McpStdioOptions, McpStdioSettings } from "./mcp-stdio.ts";
 export { httpHandler } from "./http.ts";
 export type { HttpOptions, HttpSettings } from "./http.ts";
 export { isRefusal, refuse } from "./context.ts";
