@@ -1,4 +1,4 @@
-import { serverClosing } from "@acid-cat/cores-internal/server-closing";
+import { servedUntil, serverClosing } from "@acid-cat/cores-internal/server-closing";
 import { SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import { Cause, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
 
@@ -7,6 +7,11 @@ import { headOf, IncomingRequest, Refusal, refusalResponse } from "../Remote.ts"
 export type Keep = (holder: Scope.Scope) => Effect.Effect<void>;
 
 export const keepNothing: Keep = () => Effect.void;
+
+export function servedLike(copy: Request, request: Request): Request {
+  const closing = serverClosing(request);
+  return closing === undefined ? copy : servedUntil(copy, closing);
+}
 
 export function answerWith<R, E>(layer: Layer.Layer<R, E, IncomingRequest>, services: "shared" | "per-request" | undefined) {
   const runtime = services === "per-request" ? undefined : ManagedRuntime.make(Layer.provide(layer, Layer.succeed(IncomingRequest, noRequest)));

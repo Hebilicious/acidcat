@@ -1,4 +1,4 @@
-import { capabilityOutsideTarget, detached, eventOutsideTarget } from "@acid-cat/cores-internal/handles";
+import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/cores-internal/handles";
 import { AVAILABLE, CallFailureError, callFailure, isCallFailure, targetCatalog, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogDocument, Emitted, Outcome, Result } from "@acid-cat/spec-ts";
 
@@ -197,7 +197,7 @@ export function subscribeWithMaxAge(
   });
 }
 
-const always: Observable<Availability> = { getSnapshot: () => AVAILABLE, subscribe: () => ({ unsubscribe() {} }) };
+const always: Observable<Availability> = constant(AVAILABLE);
 
 const applications = new WeakSet<object>();
 
