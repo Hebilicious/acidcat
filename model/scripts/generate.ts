@@ -126,7 +126,7 @@ function schemaMembers(value: unknown): { readonly [key: string]: unknown } {
   return {
     ...(typeOf.tag === "OneType" ? { type: string(typeOf.value) } : typeOf.tag === "TypeList" ? { type: list(typeOf.value).map(string) } : {}),
     ...(mediaType.tag === "MediaType" ? { contentMediaType: string(mediaType.value) } : mediaType.tag === "MediaTypeNotText" ? { contentMediaType: 7 } : {}),
-    ...(boolean(field(value, "encoded")) ? { contentEncoding: "base64" } : {}),
+    ...(boolean(field(value, "hasContentEncoding")) ? { contentEncoding: "base64" } : {}),
   };
 }
 

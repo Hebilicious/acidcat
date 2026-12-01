@@ -112,7 +112,6 @@ interface Presentation {
 
 const Presentation = Context.Reference<Presentation>("@acid-cat/core-effect/Cli/Presentation", { defaultValue: () => ({ form: "json", ui: ui(false) }) });
 
-/** Standard output of `Stdio`, which `runCommand` gives, for a document that the command line writes as it is. */
 const DocumentOutput = Context.Reference<Stdio.Stdio["stdout"] | undefined>("@acid-cat/core-effect/Cli/DocumentOutput", { defaultValue: () => undefined });
 
 const writeDocument = (text: string) =>

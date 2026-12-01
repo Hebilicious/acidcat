@@ -248,13 +248,11 @@ module cliOutput {
 
   type CallEnd = EndsWithValue | EndsWithFailure | EndsWithCallFailure
 
-  // The members of a schema that tell whether an output schema is a document. `encoded` is a `contentEncoding`,
-  // which the rule does not read.
   type TypeMember = NoType | OneType(str) | TypeList(List[str])
 
   type MediaTypeMember = NoMediaType | MediaType(str) | MediaTypeNotText
 
-  type Members = { typeOf: TypeMember, mediaType: MediaTypeMember, encoded: bool }
+  type Members = { typeOf: TypeMember, mediaType: MediaTypeMember, hasContentEncoding: bool }
 
   type Referred = NoReference | RefersTo(Members)
 
@@ -473,9 +471,9 @@ module cliOutput {
   }
 
   run writtenTest = {
-    val text = { typeOf: OneType("string"), mediaType: MediaType("text/plain"), encoded: false }
-    val plain = { typeOf: OneType("string"), mediaType: NoMediaType, encoded: false }
-    val bare = { typeOf: NoType, mediaType: NoMediaType, encoded: false }
+    val text = { typeOf: OneType("string"), mediaType: MediaType("text/plain"), hasContentEncoding: false }
+    val plain = { typeOf: OneType("string"), mediaType: NoMediaType, hasContentEncoding: false }
+    val bare = { typeOf: NoType, mediaType: NoMediaType, hasContentEncoding: false }
     def own(members) = Given({ own: members, referred: NoReference })
     def referring(members, referred) = Given({ own: members, referred: RefersTo(referred) })
     all {
@@ -484,7 +482,7 @@ module cliOutput {
       assert(written(outputKind(own(text)), EndsWithValue) == WritesDocument),
       assert(written(outputKind(own(text)), EndsWithFailure) == WritesInForm),
       assert(written(outputKind(NoOutputSchema), EndsWithCallFailure) == WritesInForm),
-      assert(outputKind(own({ ...text, encoded: true })) == DocumentOutput("text/plain")),
+      assert(outputKind(own({ ...text, hasContentEncoding: true })) == DocumentOutput("text/plain")),
       assert(outputKind(own({ ...text, typeOf: TypeList(["string", "null"]) })) == OtherOutput),
       assert(outputKind(own({ ...text, typeOf: NoType })) == OtherOutput),
       assert(outputKind(own({ ...text, mediaType: MediaTypeNotText })) == OtherOutput),

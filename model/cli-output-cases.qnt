@@ -164,7 +164,7 @@ module cliOutputCases {
 
   pure def membersOf(encodings: List[bool]): List[Members] =
     TYPE_MEMBERS.foldl([], (every, typeOf) => MEDIA_TYPE_MEMBERS.foldl(every, (byMedia, mediaType) =>
-      encodings.foldl(byMedia, (more, encoded) => more.append({ typeOf: typeOf, mediaType: mediaType, encoded: encoded }))))
+      encodings.foldl(byMedia, (more, hasContentEncoding) => more.append({ typeOf: typeOf, mediaType: mediaType, hasContentEncoding: hasContentEncoding }))))
 
   pure val OWN_SCHEMAS: List[OutputSchema] =
     membersOf([false, true]).foldl([], (schemas, members) => schemas.append(Given({ own: members, referred: NoReference })))
