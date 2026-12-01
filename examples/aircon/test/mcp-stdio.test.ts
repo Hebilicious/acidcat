@@ -1,26 +1,29 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { test } from "node:test";
 
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { bundledProgram } from "./bundled-program.ts";
+import { endsWith } from "./run.ts";
+import { startServer } from "./server.ts";
+
+type Core = "core-ts" | "core-effect" | "core-rust";
 
 const rust = new URL("../core-rust/target/debug/aircon", import.meta.url).pathname;
 
-function command(core: "core-ts" | "core-effect" | "core-rust") {
-  if (core === "core-rust") return { command: rust, args: ["mcp-stdio"] };
-  return { command: process.execPath, args: [bundledProgram(`${core}/mcp-stdio.ts`)] };
-}
+const program = (core: Core): readonly [string, ...string[]] => (core === "core-rust" ? [rust] : [process.execPath, bundledProgram(`${core}/cli.ts`)]);
 
-async function connect(core: "core-ts" | "core-effect" | "core-rust") {
+async function connect(core: Core, env: Record<string, string> = {}) {
+  const [command, ...args] = program(core);
   const client = new Client({ name: "aircon-test", version: "0.0.0" });
-  await client.connect(new StdioClientTransport({ ...command(core), stderr: "ignore" }));
+  await client.connect(new StdioClientTransport({ command, args: [...args, "mcp"], env: { ...getDefaultEnvironment(), ...env }, stderr: "ignore" }));
   return client;
 }
 
 for (const core of ["core-ts", "core-effect", "core-rust"] as const) {
-  test(`the MCP server of ${core} serves the mcp target through standard input and output`, async () => {
+  test(`aircon mcp of ${core} serves the mcp target through standard input and output`, async () => {
     const client = await connect(core);
     try {
       const { tools } = await client.listTools();
@@ -37,5 +40,39 @@ for (const core of ["core-ts", "core-effect", "core-rust"] as const) {
     } finally {
       await client.close();
     }
+  });
+}
+
+for (const core of ["core-ts", "core-effect", "core-rust"] as const) {
+  test(`aircon mcp of ${core} writes only MCP messages on standard output, and exits with 0 when standard input ends`, async (t) => {
+    const [command, ...args] = program(core);
+    const child = spawn(command, [...args, "mcp"], { stdio: ["pipe", "pipe", "ignore"], ...endsWith(t) });
+    let stdout = "";
+    const answered = new Promise<void>((resolve) =>
+      child.stdout.setEncoding("utf-8").on("data", (chunk: string) => {
+        stdout += chunk;
+        if (stdout.includes("\n")) resolve();
+      }),
+    );
+    const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`);
+    await answered;
+    child.stdin.end();
+    assert.equal(await exited, 0);
+    const lines = stdout.split("\n").filter((line) => line !== "");
+    assert.ok(lines.length > 0);
+    for (const line of lines) assert.partialDeepStrictEqual(JSON.parse(line), { jsonrpc: "2.0" }, line);
+  });
+
+  test(`with AIRCON_URL, aircon mcp of ${core} runs in the program and controls the unit of the server`, async (t) => {
+    const server = await startServer(t, program(core));
+    const client = await connect(core, { AIRCON_URL: server.url });
+    try {
+      await client.callTool({ name: "aircon.power.set", arguments: { on: true } });
+    } finally {
+      await client.close();
+    }
+    const status = await fetch(`${server.url}/capabilities/aircon.status.get`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    assert.partialDeepStrictEqual(await status.json(), { ok: true, value: { power: true } });
   });
 }

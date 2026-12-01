@@ -15,7 +15,7 @@ import { createSession, renderCatalog, runCli } from "@acid-cat/core-ts";
 import { OFFLINE, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
-import { assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -169,7 +169,7 @@ function finish(child: ChildProcessByStdio<null, Readable, Readable>): Promise<{
 }
 
 test("the TypeScript command line controls the unit of a server, and watch follows its changes", async (context) => {
-  const url = await startServer(context, process.execPath, [bundledProgram("core-ts/serve.ts")]);
+  const { url } = await startServer(context, [process.execPath, program]);
   const client = (target: string) => (...args: string[]) => spawn(process.execPath, [program, ...args], { env: { ...process.env, AIRCON_URL: target }, stdio: ["ignore", "pipe", "pipe"] , ...endsWith(context) });
   const remote = client(url);
 
@@ -184,19 +184,20 @@ test("the TypeScript command line controls the unit of a server, and watch follo
   const proxy = await subscriptionProxy(context, url);
   const watcher = client(proxy.url);
   const watch = watcher("watch", "aircon.status.changed");
-  const lines = Promise.all([firstLine(watch, context), firstLine(watcher("--output", "human", "watch", "aircon.status.changed"), context)]);
+  const human = watcher("--output", "human", "watch", "aircon.status.changed");
+  const lines = Promise.all([firstLine(watch, watch.stdout, context), firstLine(human, human.stdout, context)]);
   await proxy.started(2);
   assert.equal((await finish(remote("aircon", "fan", "set", "--speed", "high"))).code, 0);
-  const [line, human] = await lines;
+  const [line, humanLine] = await lines;
   assert.partialDeepStrictEqual(JSON.parse(line), { name: "aircon.status.changed", data: { power: true, fan: "high" } });
-  assert.equal(human, "on · cool · fan high · target 22°C · room 25°C");
+  assert.equal(humanLine, "on · cool · fan high · target 22°C · room 25°C");
   const exited = new Promise<number | null>((resolve) => watch.on("close", resolve));
   watch.kill("SIGINT");
   assert.equal(await exited, 130);
 });
 
 test("the TypeScript command line reaches a server on a Unix socket", async (context) => {
-  await assertUnixSocketCli(context, [process.execPath, bundledProgram("core-ts/serve.ts")], [process.execPath, program]);
+  await assertUnixSocketCli(context, [process.execPath, program]);
 });
 
 test("aircon.status.export writes a file through the command line", async (context) => {
@@ -209,4 +210,8 @@ test("aircon.status.export writes a file through the command line", async (conte
 
 test("the command line writes the command list of a shared prefix", async (t) => {
   await assertHelp((...args) => run(t, program, ...args));
+});
+
+test("aircon serve and aircon mcp are capabilities of the TypeScript command line, and run in the program with AIRCON_URL", async (context) => {
+  await assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context, [process.execPath, program]);
 });

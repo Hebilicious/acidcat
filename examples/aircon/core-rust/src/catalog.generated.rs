@@ -88,6 +88,12 @@ pub struct AirconScheduleSetInput {
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconServerRunInput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AirconStatusExportInput {
     pub path: String,
 }
@@ -197,6 +203,11 @@ pub fn aircon_firmware_update<C>() -> acid_cat_core::Capability<C, (), (), Failu
         ])
 }
 
+pub fn aircon_mcp_serve<C>() -> acid_cat_core::Capability<C, (), (), acid_cat_core::NoFailure, acid_cat_core::NoInput> {
+    acid_cat_core::Capability::new("aircon.mcp.serve", "Serve the unit to one agent through standard input and output.")
+        .audience(["cli"])
+}
+
 pub fn aircon_mode_set<C>() -> acid_cat_core::Capability<C, AirconModeSetInput, (), FailureOfflineOrPoweredOff, AirconModeSetInput> {
     acid_cat_core::Capability::new("aircon.mode.set", "Choose how the unit runs.")
         .destructive(true)
@@ -283,6 +294,21 @@ pub fn aircon_schedule_set<C>() -> acid_cat_core::Capability<C, AirconScheduleSe
                 "$ref": "#/$defs/Offline"
             })),
         ])
+}
+
+pub fn aircon_server_run<C>() -> acid_cat_core::Capability<C, AirconServerRunInput, (), acid_cat_core::NoFailure, AirconServerRunInput> {
+    acid_cat_core::Capability::new("aircon.server.run", "Serve the unit to the command lines of other machines, until the program stops.")
+        .audience(["cli"])
+        .input_schema::<AirconServerRunInput>(serde_json::json!({
+            "properties": {
+                "port": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        }))
 }
 
 pub fn aircon_status_export<C>() -> acid_cat_core::Capability<C, AirconStatusExportInput, (), FailureOfflineOrWriteFailed, AirconStatusExportInput> {
@@ -425,6 +451,12 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                             },
                             "follow": {
                                 "event": "aircon.status.changed"
+                            },
+                            "mcp": {
+                                "capability": "aircon.mcp.serve"
+                            },
+                            "serve": {
+                                "capability": "aircon.server.run"
                             },
                             "status": {
                                 "capability": "aircon.status.get"

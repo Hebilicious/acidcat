@@ -59,6 +59,12 @@
             "follow": {
               "event": "aircon.status.changed"
             },
+            "mcp": {
+              "capability": "aircon.mcp.serve"
+            },
+            "serve": {
+              "capability": "aircon.server.run"
+            },
             "status": {
               "capability": "aircon.status.get"
             }
@@ -219,6 +225,12 @@
         }
       }
     },
+    "aircon.mcp.serve": {
+      "description": "Serve the unit to one agent through standard input and output.",
+      "audience": [
+        "cli"
+      ]
+    },
     "aircon.mode.set": {
       "description": "Choose how the unit runs.",
       "audience": [
@@ -319,6 +331,22 @@
       },
       "destructive": true,
       "idempotent": true
+    },
+    "aircon.server.run": {
+      "description": "Serve the unit to the command lines of other machines, until the program stops.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "properties": {
+          "port": {
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
     },
     "aircon.status.export": {
       "description": "Write the status to a JSON file. A cancelled call can still write the file.",

@@ -1,5 +1,5 @@
-import { AVAILABLE, capabilitiesFor, cliFormat, defineApp, eventsFor, fail, ok, unavailable } from "@acid-cat/core-ts";
-import type { Availability, CliOutput, CliUi, Observable } from "@acid-cat/core-ts";
+import { AVAILABLE, callFailure, capabilitiesFor, cliFormat, defineApp, eventsFor, fail, forwardCapability, forwardEvent, httpHandler, ok, runMcpStdio, unavailable } from "@acid-cat/core-ts";
+import type { App, Availability, CliOutput, CliUi, McpStdioIo, Observable, Provider } from "@acid-cat/core-ts";
 
 import * as catalog from "./catalog.generated.ts";
 import type { Schedule, Status } from "./catalog.generated.ts";
@@ -81,9 +81,17 @@ export class Unit {
   }
 }
 
+export interface Listening {
+  readonly url: string;
+  readonly close: () => Promise<void>;
+}
+
+/** A web page cannot load the file system, network and standard input and output modules of Node.js, so the program on Node.js gives them. */
 export interface Context {
   readonly unit: Unit;
   readonly writeFile?: (path: string, text: string) => Promise<void>;
+  readonly listen?: (routes: { readonly [prefix: string]: (request: Request) => Promise<Response> }, port: number | undefined) => Promise<Listening>;
+  readonly stdio?: McpStdioIo;
 }
 
 const capability = capabilitiesFor<Context>();
@@ -134,16 +142,20 @@ export const scheduleSet = capability({
   },
 });
 
+const written = async (context: Context, path: string, status: unknown) => {
+  if (context.writeFile === undefined) return fail({ _tag: "WriteFailed" });
+  return context.writeFile(path, JSON.stringify(status)).then(
+    () => ok(null),
+    () => fail({ _tag: "WriteFailed" }),
+  );
+};
+
 export const statusExport = capability({
   ...catalog.airconStatusExport,
   run: async ({ path }, { context }) => {
     const { online, firmware: _firmware, ...status } = context.unit.state;
     if (!online) return fail({ _tag: "Offline" });
-    if (context.writeFile === undefined) return fail({ _tag: "WriteFailed" });
-    return context.writeFile(path, JSON.stringify(status)).then(
-      () => ok(null),
-      () => fail({ _tag: "WriteFailed" }),
-    );
+    return written(context, path, status);
   },
 });
 
@@ -160,11 +172,68 @@ export const statusChanged = event({
   },
 });
 
-export const aircon = defineApp<Context>({
+const cancelled = (signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted) resolve();
+    signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+
+const cannotServe = () => callFailure("unavailable", "This program cannot serve the unit.");
+
+const serving = (app: () => App<Context>) => [
+  capability({
+    ...catalog.airconServerRun,
+    finishAfterCancel: true,
+    run: async ({ port }, { context, signal }) => {
+      if (context.listen === undefined) return cannotServe();
+      const server = await context.listen({ "/api": httpHandler(app(), { allowedOrigins: [], target: "api", base: "/api", context }) }, port);
+      console.error(`${server.url}/api`);
+      await cancelled(signal);
+      await server.close();
+      return ok(null);
+    },
+  }),
+  capability({
+    ...catalog.airconMcpServe,
+    run: async (_, { context }) => {
+      if (context.stdio === undefined) return cannotServe();
+      await runMcpStdio(app(), { name: "aircon", version: "0.1.0", context }, context.stdio);
+      return ok(null);
+    },
+  }),
+];
+
+export const aircon: App<Context> = defineApp<Context>({
   ...catalog.application,
-  capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, statusExport, firmwareUpdate],
+  capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, statusExport, firmwareUpdate, ...serving(() => aircon)],
   events: [statusChanged],
 });
+
+export function forwardedTo(provider: Provider): App<Context> {
+  const to = () => provider;
+  const app: App<Context> = defineApp<Context>({
+    ...catalog.application,
+    capabilities: [
+      forwardCapability(catalog.airconStatusGet, to),
+      forwardCapability(catalog.airconPowerSet, to),
+      forwardCapability(catalog.airconModeSet, to),
+      forwardCapability(catalog.airconTemperatureSet, to),
+      forwardCapability(catalog.airconFanSet, to),
+      forwardCapability(catalog.airconScheduleSet, to),
+      capability({
+        ...catalog.airconStatusExport,
+        run: async ({ path }, { context, signal }) => {
+          const status = await provider.invoke(catalog.airconStatusGet.id, {}, { signal });
+          if ("kind" in status) return status;
+          return status.ok ? written(context, path, status.value) : fail({ _tag: "Offline" });
+        },
+      }),
+      ...serving(() => app),
+    ],
+    events: [forwardEvent(catalog.airconStatusChanged, to)],
+  });
+  return app;
+}
 
 const statusText = ({ power, mode, fan, targetCelsius, roomCelsius }: Status, ui: CliUi): string =>
   `${ui.bold(power ? "on" : "off")} · ${mode} · fan ${fan} · target ${targetCelsius}°C · room ${roomCelsius}°C`;

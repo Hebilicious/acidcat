@@ -28,6 +28,8 @@ export function airconCatalog(): Catalog {
             fan: { capability: "aircon.fan.set" },
             "fan auto": { capability: "aircon.fan.set", input: { speed: "auto" } },
             "fan high": { capability: "aircon.fan.set", input: { speed: "high" } },
+            serve: { capability: "aircon.server.run" },
+            mcp: { capability: "aircon.mcp.serve" },
           },
           default: "status",
         },
@@ -121,6 +123,15 @@ export function airconCatalog(): Catalog {
       audience: ["cli"],
       input: { type: "object", required: ["path"], properties: { path: { type: "string" } } },
       failures: { Offline: offline, WriteFailed: { type: "object" } },
+    })
+    .capability("aircon.server.run", {
+      description: "Serve the unit to the command lines of other machines, until the program stops.",
+      audience: ["cli"],
+      input: { type: "object", properties: { port: { type: "integer", minimum: 0, maximum: 65535 } } },
+    })
+    .capability("aircon.mcp.serve", {
+      description: "Serve the unit to one agent through standard input and output.",
+      audience: ["cli"],
     })
     .capability("aircon.firmware.update", {
       description: "Install the latest firmware. The unit restarts and is offline for about a minute.",

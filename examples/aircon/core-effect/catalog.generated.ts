@@ -169,6 +169,12 @@ export const AirconScheduleSetInput = app.withJsonSchema(
 );
 export type AirconScheduleSetInput = typeof AirconScheduleSetInput.Type;
 
+export const AirconServerRunInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "port": Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0).annotate({ "expected": "a value greater than or equal to 0" })).check(Schema.isLessThanOrEqualTo(65535).annotate({ "expected": "a value less than or equal to 65535" }))) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"port":{"maximum":65535,"minimum":0,"type":"integer"}},"type":"object", $defs },
+);
+export type AirconServerRunInput = typeof AirconServerRunInput.Type;
+
 export const AirconStatusExportInput = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "path": Schema.String }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
   { "properties":{"path":{"type":"string"}},"required":["path"],"type":"object", $defs },
@@ -210,6 +216,12 @@ export const airconFirmwareUpdate = {
   failures: [FailureOffline, FailureUpToDate],
 } as const;
 
+export const airconMcpServe = {
+  id: "aircon.mcp.serve",
+  "description": "Serve the unit to one agent through standard input and output.",
+  "audience": ["cli"],
+} as const;
+
 export const airconModeSet = {
   id: "aircon.mode.set",
   "description": "Choose how the unit runs.",
@@ -239,6 +251,13 @@ export const airconScheduleSet = {
   input: AirconScheduleSetInput,
   output: Schedule,
   failures: [FailureOffline],
+} as const;
+
+export const airconServerRun = {
+  id: "aircon.server.run",
+  "description": "Serve the unit to the command lines of other machines, until the program stops.",
+  "audience": ["cli"],
+  input: AirconServerRunInput,
 } as const;
 
 export const airconStatusExport = {
@@ -336,6 +355,12 @@ export const application = {
             },
             "follow": {
               "event": "aircon.status.changed"
+            },
+            "mcp": {
+              "capability": "aircon.mcp.serve"
+            },
+            "serve": {
+              "capability": "aircon.server.run"
             },
             "status": {
               "capability": "aircon.status.get"
