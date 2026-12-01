@@ -221,7 +221,7 @@ node cli.ts follow    # the same subscription as: node cli.ts watch aircon.statu
 node cli.ts           # the default alias: node cli.ts status
 ```
 
-With the `remote` option and `Http.client(url)`, the command line sends every call and subscription to the HTTP surface of a server.
+Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-effect/). A server is a capability with `finishAfterCancel: true` that waits for `Session.cancelled`: after Ctrl+C, it closes its scope and ends the call with its value, so the program exits with 0.
 
 ## Forward to a server
 
@@ -237,12 +237,12 @@ const app = App.make({
   capabilities: [Capability.forward(catalog.airconPowerSet), statusExport],
   events: [Event.forward(catalog.airconStatusChanged)],
 });
-const layer = Layer.succeed(Provider.Provider, Http.client("http://pi.local:8080/cli"));
+const layer = Layer.succeed(Provider.Provider, Http.client("http://pi.local:8080/api"));
 ```
 
 The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. A provider that you write is a `Provider.Shape`: it can wrap the client, for example to change the input of one capability.
 
 ## Read more
 
-- The full [`@acid-cat/core-effect` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md): availability and state, poll and webhook delivery, events beside your own MCP server, output for a person, and application flags and commands.
+- The full [`@acid-cat/core-effect` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md): availability and state, poll and webhook delivery, events beside your own MCP server, output for a person, and application flags.
 - [The air conditioner on the Effect core](/examples/core-effect/), in a code explorer.

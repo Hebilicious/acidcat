@@ -422,25 +422,9 @@ node cli.ts watch aircon.status.changed --cursor 41 --max-age-ms 300000
 
 After an interrupt (`SIGINT`), `cliMain` waits one second (`INTERRUPT_GRACE_MS` from `@acid-cat/spec-ts`) for the call or subscription to end, then exits with 130. The option `interruptGraceMs` gives a different time. A call that ends in this time writes its outcome, and the process exits with the exit code of that outcome. When the run ends with no interrupt, `cliMain` no longer listens for interrupts.
 
-#### Application commands
+#### Each command comes from the catalog
 
-The `commands` option adds your own commands. A command has a `name`, a `description` for the help, and `run(args, io)`. `run` gets the arguments after the name and `io` with `stdout`, `stderr`, `signal`, `output` and `context`, and returns the exit code. The names follow the [rules for application commands](../../spec/surfaces/cli.md#commands). The `description` option sets the text at the top of the help; the default is the application's description, then its title, then the program name.
-
-```ts
-import { cliMain } from "@acid-cat/core-ts";
-import type { CliCommand } from "@acid-cat/core-ts";
-
-const report: CliCommand<{ unit: Unit }> = {
-  name: "report",
-  description: "Write the temperature of the room.",
-  run: (_args, { context, stdout }) => {
-    stdout(`The room is at ${context.unit.state.roomCelsius} °C.`);
-    return 0;
-  },
-};
-
-cliMain(aircon, { name: "aircon", version: "0.1.0", context: { unit }, toJsonSchema, description: "Control the air conditioner.", commands: [report] });
-```
+Each command of the command line is the command of a capability, an alias, `watch` of an event, or `call` and `list`. A program needs no other command: a server or an MCP server through stdio is a capability of the target `cli`, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows. The `description` option sets the text at the top of the help; the default is the application's description, then its title, then the program name.
 
 #### Aliases
 
@@ -475,7 +459,7 @@ In the JSON form, a result, a failure and the output of `list` are one line of J
 
 Without the `output` option, the command line writes JSON only, even on a terminal. The `output` option adds a human form:
 
-- `flags`: the output flags. Each has `names` (`--word`, or `-x` with one letter or digit) and either `form: "human" | "json"` for a switch, or `values` that map each value to a form. An output flag can appear anywhere before a later `--`; for an application command it comes before the command name, and `io.output` holds the form. The last output flag wins. A missing or unknown value exits with 3.
+- `flags`: the output flags. Each has `names` (`--word`, or `-x` with one letter or digit) and either `form: "human" | "json"` for a switch, or `values` that map each value to a form. An output flag can appear anywhere before a later `--`. The last output flag wins. A missing or unknown value exits with 3.
 - `default`: `"json"` (the default) or `"auto"`. With `"auto"`, `cliMain` picks the human form when standard output is a terminal, `CI` is not set, and no coding agent is detected. `runCli` takes the form from `io.output`.
 - `formats`: formatters made by `cliFormat`.
 
@@ -534,7 +518,7 @@ A `Provider` has the three operations of a target: `capabilities({ signal })` gi
 import { cliMain, defineApp, forwardCapability, forwardEvent, httpClient } from "@acid-cat/core-ts";
 import * as catalog from "./catalog.generated.ts";
 
-const server = httpClient("http://pi.local:8080/cli");
+const server = httpClient("http://pi.local:8080/api");
 const app = defineApp({
   ...catalog.application,
   capabilities: [forwardCapability(catalog.airconPowerSet, () => server), statusExport],
@@ -559,32 +543,56 @@ const quiet: Provider = {
 };
 ```
 
-### Remote command line
+### Run some capabilities, forward the others
 
-Pass `remote: httpClient(url, { headers?, fetch? })` to `cliMain` or `runCli` to send every call and subscription of a target to a server through its HTTP surface, as [Server](../../spec/surfaces/cli.md#server) describes. To send only some of them, [forward](#forward-to-a-provider) them instead. Commands, flags and help still come from the local catalog of the target. `httpClient` throws if the URL is not `http` or `https`, or has credentials, a query or a fragment, or if a header is invalid; the error never contains a header value.
+A program runs some capabilities itself, and [forwards](#forward-to-a-provider) the others to the HTTP surface of a server with `httpClient(url, { headers?, fetch? })`. The commands, the flags and the help come from the catalog of the target in the program, as [Server](../../spec/surfaces/cli.md#server) describes. `httpClient` throws if the URL is not `http` or `https`, or has credentials, a query or a fragment, or if a header is invalid; the error never contains a header value.
 
-Serve the HTTP surface with the command line's target, as [`examples/aircon/core-ts/serve.ts`](../../examples/aircon/core-ts/serve.ts) does. [`examples/aircon/core-ts/cli.ts`](../../examples/aircon/core-ts/cli.ts) forwards the declarations of the unit to it when `AIRCON_URL` is set:
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finishAfterCancel: true`, Ctrl+C cancels the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `interruptGraceMs` when the server can take more than one second to close. A capability that serves the application of the program gets it from a function, because the application holds the capability:
 
 ```ts
-// On the server.
-serve({ "/cli": httpHandler(aircon, { allowedOrigins: [], target: "cli", base: "/cli", context: { unit }, toJsonSchema }) }, { hostname: "0.0.0.0", port: 8080 });
+import { capabilitiesFor, cliMain, defineApp, forwardCapability, forwardEvent, httpClient, httpHandler, ok } from "@acid-cat/core-ts";
+import type { App } from "@acid-cat/core-ts";
+import { serve } from "@acid-cat/core-ts/node";
 
-// In the command line.
-cliMain(aircon, { name: "aircon", version: "0.1.0", context: { unit: new Unit() }, toJsonSchema, remote: httpClient("http://pi.local:8080/cli", { headers: { Authorization: `Bearer ${token}` } }) });
+import * as catalog from "./catalog.generated.ts";
+
+const capability = capabilitiesFor<Context>();
+
+const serving = (app: () => App<Context>) =>
+  capability({
+    ...catalog.airconServerRun,
+    finishAfterCancel: true,
+    run: async ({ port }, { context, signal }) => {
+      const api = httpHandler(app(), { allowedOrigins: [], target: "api", base: "/api", context });
+      const server = await serve({ "/api": api }, { hostname: "0.0.0.0", port: port ?? 0 });
+      await new Promise((ended) => signal.addEventListener("abort", ended, { once: true }));
+      await server.close();
+      return ok(null);
+    },
+  });
+
+// The unit of a server: forward the capabilities and the event of the target that the server serves.
+const server = httpClient("http://pi.local:8080/api", { headers: { Authorization: `Bearer ${token}` } });
+const app: App<Context> = defineApp<Context>({
+  ...catalog.application,
+  capabilities: [forwardCapability(catalog.airconStatusGet, () => server), forwardCapability(catalog.airconPowerSet, () => server), serving(() => app)],
+  events: [forwardEvent(catalog.airconStatusChanged, () => server)],
+});
+cliMain(app, { name: "aircon", version: "0.1.0", context, interruptGraceMs: 5000 });
 ```
 
-The client also works alone, as a [provider](#forward-to-a-provider).
+The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it. A program can also wrap a forwarded call with logic of its own: in [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line. The client also works alone, as a [provider](#forward-to-a-provider).
 
-To reach a server on a Unix socket, give the fetch of `unixSocketFetch(path)` from `@acid-cat/core-ts/node`. It sends plain HTTP/1.1 through the socket, and the URL gives the path and the `Host` header. A socket that does not exist gives `unavailable`. With `AIRCON_SOCKET` set, the command line of the example does this:
+To reach a server on a Unix socket, give the fetch of `unixSocketFetch(path)` from `@acid-cat/core-ts/node`. It sends plain HTTP/1.1 through the socket, and the URL gives the path and the `Host` header. A socket that does not exist gives `unavailable`. With `AIRCON_SOCKET` set, the program of the example serves and connects this way:
 
 ```ts
 import { unixSocketFetch } from "@acid-cat/core-ts/node";
 
-// On the server.
-serve({ "/cli": cli }, { path: "/var/lib/aircon/aircon.sock" });
+// In the capability that serves.
+serve({ "/api": api }, { path: "/var/lib/aircon/aircon.sock" });
 
-// In the command line.
-const remote = httpClient("http://localhost/cli", { fetch: unixSocketFetch("/var/lib/aircon/aircon.sock") });
+// In the program that forwards.
+const server = httpClient("http://localhost/api", { fetch: unixSocketFetch("/var/lib/aircon/aircon.sock") });
 ```
 
 ## Examples and tests

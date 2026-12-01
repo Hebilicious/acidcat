@@ -213,7 +213,7 @@ node cli.ts fan high  # same as: node cli.ts aircon fan set --speed high
 
 By default, the command line writes JSON only. The `output` option adds a human form, with output flags such as `--json` and formatters made by `cliFormat`. With `default: "auto"`, the human form is used on a terminal, and JSON in a pipe, in CI or under a coding agent.
 
-`remote: httpClient(url)` makes the command line send every call and subscription to the HTTP surface of a server. The commands still come from the local catalog of the target.
+Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-ts/). A server is a capability with `finishAfterCancel: true`: after Ctrl+C, it closes and ends the call with its value, so the program exits with 0.
 
 ## Forward to a server
 
@@ -223,7 +223,7 @@ A program can run some capabilities and events itself, and [forward](/spec/invoc
 import { defineApp, forwardCapability, forwardEvent, httpClient } from "@acid-cat/core-ts";
 import * as catalog from "./catalog.generated.ts";
 
-const server = httpClient("http://pi.local:8080/cli");
+const server = httpClient("http://pi.local:8080/api");
 const app = defineApp({
   ...catalog.application,
   capabilities: [forwardCapability(catalog.airconPowerSet, () => server), statusExport],
@@ -235,6 +235,6 @@ The client gets the outcome of the server without change: the value, the failure
 
 ## Read more
 
-- The full [`@acid-cat/core-ts` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md): every option, poll and webhook delivery, human output and application commands.
+- The full [`@acid-cat/core-ts` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md): every option, poll and webhook delivery, human output, and a server that is a capability of the command line.
 - [The air conditioner on the TypeScript core](/examples/core-ts/), in a code explorer.
 - [Surfaces](/docs/concepts/surfaces/) and [the TypeScript surface](/spec/surfaces/typescript/).

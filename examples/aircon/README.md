@@ -7,9 +7,9 @@ The same application exists on all three cores, so you can compare them:
 | Directory | Contents |
 | --- | --- |
 | [`catalog/`](catalog) | The catalog, written in Pkl, TypeScript, Python, Go and Rust. Each language writes the same bytes. |
-| [`core-ts/`](core-ts) | The application on [`@acid-cat/core-ts`](../../packages/core-ts), with declarations generated from the catalog: command line (`cli.ts`), MCP server through stdio (`mcp-stdio.ts`), remote command-line server (`serve.ts`), and web page with WebMCP tools (`page.ts`, `serve-page.ts`). |
+| [`core-ts/`](core-ts) | The application on [`@acid-cat/core-ts`](../../packages/core-ts), with declarations generated from the catalog: the program `aircon` (`cli.ts`), whose commands all come from the catalog, and a web page with WebMCP tools (`page.ts`, `serve-page.ts`). |
 | [`core-effect/`](core-effect) | The same files on [`@acid-cat/core-effect`](../../packages/core-effect), written entirely in Effect. |
-| [`core-rust/`](core-rust) | The application on [`acid-cat-core`](../../packages/core-rust), with declarations generated from the catalog, as one program: `aircon cli`, `aircon mcp-stdio` and `aircon serve`. |
+| [`core-rust/`](core-rust) | The application on [`acid-cat-core`](../../packages/core-rust), with declarations generated from the catalog: the program `aircon`, whose commands all come from the catalog. |
 | [`web/`](web) | The page markup and controls that both TypeScript cores use. |
 | [`apis/`](apis) | Hand-written APIs: GraphQL, Cap'n Web, Elysia and an MCP server. |
 | [`test/`](test) | The tests for every part. |
@@ -32,7 +32,7 @@ The program of each core gets its declarations, types and CLI aliases from a gen
 - The core-ts program uses [core-ts/catalog.generated.ts](core-ts/catalog.generated.ts). Its schemas check each value with code in that file, so the program has no schema library. It adds its handlers, state and availability in [core-ts/aircon.ts](core-ts/aircon.ts).
 - The Rust program uses [core-rust/src/catalog.generated.rs](core-rust/src/catalog.generated.rs). Each schema is a Rust type with `serde`, and the core checks each value against the JSON Schema of the catalog. The program adds its handlers, state, availability and human output in [core-rust/src/main.rs](core-rust/src/main.rs). It adds each capability and event to `catalog::application()` in the order of its command list.
 
-The test of each program compares its catalog (`App.render(aircon)`, `renderCatalog(aircon)`, `aircon catalog`) with the Pkl catalog byte for byte.
+The test of each program compares its catalog (`App.render(aircon)`, `renderCatalog(aircon)`, and `aircon().0.render_catalog()` in a test of the Rust crate) with the Pkl catalog byte for byte.
 
 ```sh
 pnpm exec acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts
@@ -53,7 +53,7 @@ node core-ts/cli.ts aircon schedule set --days mon --days fri --hours 7 --hours 
 node core-ts/cli.ts list
 node core-ts/cli.ts aircon status get --output human
 node core-effect/cli.ts status --json
-cargo run --manifest-path core-rust/Cargo.toml -- cli aircon fan set --speed high
+cargo run --manifest-path core-rust/Cargo.toml -- aircon fan set --speed high
 node core-ts/cli.ts aircon power set --help
 node core-effect/cli.ts aircon status --help
 ```
@@ -79,7 +79,7 @@ off · cool · fan auto · target 22°C · room 25°C
 
 ### Aliases
 
-The `cli` target defines eight [aliases](../../spec/surfaces/cli.md#aliases) in `options.cli`:
+The `cli` target defines ten [aliases](../../spec/surfaces/cli.md#aliases) in `options.cli`:
 
 | Alias | Runs |
 | --- | --- |
@@ -89,6 +89,7 @@ The `cli` target defines eight [aliases](../../spec/surfaces/cli.md#aliases) in 
 | `fan` | `aircon.fan.set` with the flag `--speed`. |
 | `fan auto`, `fan high` | `aircon.fan.set` with a fixed speed. `fan medium` is an unknown command. |
 | `aircon power` | `aircon.power.set` with the flag `--on`. It is the default of the shared prefix `aircon power`; `aircon power set` still works. |
+| `serve`, `mcp` | `aircon.server.run` and `aircon.mcp.serve`. See [Serve the unit](#serve-the-unit). |
 
 ```sh
 node core-ts/cli.ts --on
@@ -97,31 +98,42 @@ node core-ts/cli.ts follow
 node core-effect/cli.ts fan high
 node core-ts/cli.ts fan --speed low
 node core-ts/cli.ts aircon power --on
-cargo run --manifest-path core-rust/Cargo.toml -- cli --off
+cargo run --manifest-path core-rust/Cargo.toml -- --off
 ```
 
-### Control a unit in another process
+### Serve the unit
 
-Each core can serve the [HTTP surface](../../spec/surfaces/cli.md#server) of the `cli` target and prints its URL. With `AIRCON_URL` set, the command line [forwards](../../spec/invocation.md#forwarding) the capabilities and the event of the unit to the HTTP client of that server. It builds them from the generated declarations (`catalog.generated.*`) with no handler: `forwardCapability` and `forwardEvent` in core-ts, `Capability.forward` and `Event.forward` with the service `Provider.Provider` in core-effect, and `.forward(...)` in core-rust. `list` then shows the availability that the server gives. Start each server in its own terminal:
+Each command of the program comes from the catalog. A server and an MCP server are two capabilities of the `cli` target, with the aliases `serve` and `mcp`:
+
+| Command | Capability | What it does |
+| --- | --- | --- |
+| `aircon serve [--port <integer>]` | `aircon.server.run` | Serves the [HTTP surface](../../spec/surfaces/http.md) of the `api` target at `/api`, on each network interface, and writes its URL on standard error. The default port is 0: the system chooses a free port. Ctrl+C closes the server, and the program exits with 0. |
+| `aircon mcp` | `aircon.mcp.serve` | Serves the [MCP surface through stdio](../../spec/surfaces/mcp.md#stdio) for the `mcp` target, until the client closes standard input. Standard output has only MCP messages. |
+
+`aircon serve --help` writes the usage and the description, and `list` has both capabilities, as for each other command. `aircon.server.run` [finishes after a cancellation](../../spec/invocation.md#cancellation-and-concurrency): after Ctrl+C, it closes the server and ends the call with its value. The program gives a grace period of five seconds, because an open request can keep the server open: an open subscription, such as `follow`, keeps it open until the grace period ends, and the program then exits with 130.
+
+With `AIRCON_URL` set, the program [forwards](../../spec/invocation.md#forwarding) the capabilities and the event of the unit to the HTTP client of that server, from the generated declarations (`catalog.generated.*`) with no handler: `forwardCapability` and `forwardEvent` in core-ts, `Capability.forward` and `Event.forward` in core-effect, and `.forward(...)` in core-rust. `list` then shows the availability that the server gives. `aircon.server.run` and `aircon.mcp.serve` still run in the program, so `AIRCON_URL=… aircon mcp` is an MCP server for the unit of the server, and `AIRCON_URL=… aircon serve` serves it again. Start each server in its own terminal:
 
 ```sh
-node core-ts/serve.ts 0.0.0.0:8080
-node core-effect/serve.ts 0.0.0.0:8081
-core-rust/target/debug/aircon serve 0.0.0.0:8082
-AIRCON_URL=http://localhost:8080/cli node core-ts/cli.ts aircon power set --on
-AIRCON_URL=http://localhost:8081/cli node core-effect/cli.ts aircon power set --on
-AIRCON_URL=http://localhost:8082/cli core-rust/target/debug/aircon cli aircon power set --on
+node core-ts/cli.ts serve --port 8080
+node core-effect/cli.ts serve --port 8081
+core-rust/target/debug/aircon serve --port 8082
+AIRCON_URL=http://localhost:8080/api node core-ts/cli.ts aircon power set --on
+AIRCON_URL=http://localhost:8081/api node core-effect/cli.ts aircon power set --on
+AIRCON_URL=http://localhost:8082/api core-rust/target/debug/aircon aircon power set --on
 ```
 
-With `AIRCON_SOCKET` set, a server serves on a new Unix socket at that path in place of an address, and prints `http://localhost/cli`. With `AIRCON_SOCKET` set, the command line connects through that socket. `AIRCON_URL` is still necessary: it gives the path and the `Host` header of each request. Unix sockets work on Linux and macOS:
+The server serves the `api` target, which does not have `aircon.server.run` or `aircon.mcp.serve`. Thus a client of the server cannot start a server on the server: the call fails with `unknown-capability`. Each capability of the `cli` target that the server serves is forwarded. The other capabilities of the `cli` target run in the program.
+
+With `AIRCON_SOCKET` set, a server serves on a new Unix socket at that path in place of a port, and writes `http://localhost/api`. With `AIRCON_SOCKET` set, the program also connects through that socket. `AIRCON_URL` is still necessary: it gives the path and the `Host` header of each request. `AIRCON_SOCKET` is a setting of the deployment, as `AIRCON_URL` is, so the server and its clients read the same variable. Unix sockets work on Linux and macOS:
 
 ```sh
-AIRCON_SOCKET=aircon-ts.sock node core-ts/serve.ts
-AIRCON_SOCKET=aircon-ts.sock AIRCON_URL=http://localhost/cli node core-ts/cli.ts aircon power set --on
-AIRCON_SOCKET=aircon-effect.sock node core-effect/serve.ts
-AIRCON_SOCKET=aircon-effect.sock AIRCON_URL=http://localhost/cli node core-effect/cli.ts aircon power set --on
+AIRCON_SOCKET=aircon-ts.sock node core-ts/cli.ts serve
+AIRCON_SOCKET=aircon-ts.sock AIRCON_URL=http://localhost/api node core-ts/cli.ts aircon power set --on
+AIRCON_SOCKET=aircon-effect.sock node core-effect/cli.ts serve
+AIRCON_SOCKET=aircon-effect.sock AIRCON_URL=http://localhost/api node core-effect/cli.ts aircon power set --on
 AIRCON_SOCKET=aircon-rust.sock core-rust/target/debug/aircon serve
-AIRCON_SOCKET=aircon-rust.sock AIRCON_URL=http://localhost/cli core-rust/target/debug/aircon cli aircon power set --on
+AIRCON_SOCKET=aircon-rust.sock AIRCON_URL=http://localhost/api core-rust/target/debug/aircon aircon power set --on
 ```
 
 ### Command line only
@@ -132,19 +144,19 @@ AIRCON_SOCKET=aircon-rust.sock AIRCON_URL=http://localhost/cli core-rust/target/
 node core-ts/cli.ts aircon status export --path status.json
 ```
 
-The MCP servers, WebMCP and the APIs fail with `unknown-capability`. The server of the command line serves the `cli` target, so it has the capability and fails with `WriteFailed`.
+The MCP servers, WebMCP and the APIs fail with `unknown-capability`. With `AIRCON_URL` set, the program does not forward this capability, because the file belongs on the machine of the command line: it reads the status through the HTTP client of the server, then writes the file itself.
 
 ## MCP server through stdio
 
-Each application has an [MCP server through stdio](../../spec/surfaces/mcp.md#stdio) for the `mcp` target. Give your MCP client one of these commands, with the repository root as its working directory:
+`aircon mcp` is an [MCP server through stdio](../../spec/surfaces/mcp.md#stdio) for the `mcp` target. Give your MCP client one of these commands, with the repository root as its working directory:
 
 ```sh
-node examples/aircon/core-ts/mcp-stdio.ts
-node examples/aircon/core-effect/mcp-stdio.ts
-examples/aircon/core-rust/target/debug/aircon mcp-stdio
+node examples/aircon/core-ts/cli.ts mcp
+node examples/aircon/core-effect/cli.ts mcp
+examples/aircon/core-rust/target/debug/aircon mcp
 ```
 
-The process is one session with one simulated unit. It exits when standard input ends.
+The process is one session with one simulated unit, or with the unit of a server when `AIRCON_URL` is set. It exits with 0 when standard input ends.
 
 Look at the tool annotations. The setters, such as `aircon.power.set`, have the [hints](../../spec/catalog.md#capabilities) `destructive` and `idempotent`, and `aircon.status.get` is `readOnly`. The servers send them as `destructiveHint`, `idempotentHint` and `readOnlyHint`.
 

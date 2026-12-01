@@ -287,7 +287,7 @@ By default the command line writes only JSON, even on a terminal, and takes no o
 | `.default_form(default)` | The form with no output flag: `OutputDefault::Json` (the default) or `OutputDefault::Auto` |
 | `.formats(formats)` | The [formats](#formats) of the human form |
 
-[Output flags](../../model/README.md#output-flags-and-the-automatic-form) has the rules for names, parsing and startup checks. For an application command, the output flag comes before the command name, and `io.form` holds the chosen form. The help lists the output flags under `Output:`.
+[Output flags](../../model/README.md#output-flags-and-the-automatic-form) has the rules for names, parsing and startup checks. The help lists the output flags under `Output:`.
 
 With `OutputDefault::Auto`, the form is human when standard output is a terminal, `CI` is not truthy, and none of these variables is truthy: `AI_AGENT`, `CLAUDECODE`, `CODEX_THREAD_ID`, `CURSOR_AGENT`, `GEMINI_CLI`, `OPENCODE`, `AMP_CURRENT_THREAD_ID`, `AUGMENT_AGENT`, `QWEN_CODE_SESSION_ID`, `PI_CODING_AGENT`, `CRUSH`, `COPILOT_AGENT`. `cli::output_form(is_terminal, env)` makes this choice. `run_cli` takes the form from `CliOptions::auto_form` instead, and defaults to JSON.
 
@@ -335,10 +335,10 @@ The generic layout writes a string as it is and a number as JSON. An array of sc
 
 The trait `Provider` has the three operations of a target: `capabilities(cancel)` gives the availability of each capability, `invoke(id, input, cancel)` calls one, and `subscribe(id, input, options)` subscribes to an event with the cursor and `max_age_ms` of `SubscribeOptions`. No method fails in another way than with a call failure. `HttpClient` is a provider, and so is a `Session`.
 
-`Capability::forward(f)` and `Event::forward(f)` [forward](../../spec/invocation.md#forwarding) a declaration to the provider that `f(context)` gives, so each session can have its own. A generated declaration works, with no `run` or `subscribe`. A program can run some capabilities itself and forward the others. Here `status_export` runs in the program:
+`Capability::forward(f)` and `Event::forward(f)` [forward](../../spec/invocation.md#forwarding) a declaration to the provider that `f(context)` gives, so each session can have its own. A generated declaration works, with no `run` or `subscribe`. `CapabilityDefinition::forward` and `EventDefinition::forward` do the same for a definition that already has its `run` or its `subscribe`, for example to serve a test application from a server and forward to it. A program can run some capabilities itself and forward the others. Here `status_export` runs in the program:
 
 ```rust,ignore
-let server: Arc<dyn Provider> = Arc::new(HttpClient::new("http://pi.local:8080/cli")?);
+let server: Arc<dyn Provider> = Arc::new(HttpClient::new("http://pi.local:8080/api")?);
 let to = move |_: &Unit| server.clone();
 let app = catalog::application()
     .capability(catalog::aircon_power_set().forward(to.clone()))
@@ -375,22 +375,43 @@ impl Provider for Quiet {
 }
 ```
 
-### A command line for a server
+### Run some capabilities, forward the others
 
-`CliOptions::remote(client)` makes the command line send every call and subscription to a [server's HTTP surface](../../spec/surfaces/cli.md#server). To send only some of them, [forward](#forward-to-a-provider) them instead:
+Each command of the command line is the command of a capability, an alias, `watch` of an event, or `call` and `list`. A program needs no other command: a server or an MCP server through stdio is a capability of the target `cli`. The commands, the flags and the help come from the catalog of the target in the program, also for the capabilities that it [forwards](#forward-to-a-provider) to a [server's HTTP surface](../../spec/surfaces/cli.md#server).
+
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finish_after_cancel()`, Ctrl+C cancels the token of the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `CliOptions::interrupt_grace` when the server can take more than one second to close. The builder of an application takes the capability before the application exists, so a capability that serves the application builds it again with the same function. The unit lives in the context, so the two applications share it:
 
 ```rust,ignore
-let client = HttpClient::new("http://pi.local:8080/cli")?.header("Authorization", &format!("Bearer {token}"))?;
-cli_main(app, context, CliOptions::new("aircon", "1.0.0").remote(client)).await;
+fn program(server: Arc<dyn Provider>) -> Arc<Application<Unit>> {
+    let to = { let server = server.clone(); move |_: &Unit| server.clone() };
+    catalog::application()
+        .capability(catalog::aircon_power_set().forward(to.clone()))
+        .capability(catalog::aircon_server_run::<Unit>().finish_after_cancel().run(move |AirconServerRunInput { port }, call| {
+            let app = program(server.clone());
+            async move {
+                let api = HttpSurface::new(app, call.context_arc(), HttpOptions { target: "api".into(), base: "/api".into(), ..HttpOptions::default() });
+                let served = remote::serve(([0, 0, 0, 0], u16::try_from(port.unwrap_or(0))?).into(), vec![("/api".into(), Arc::new(api))]).await?;
+                call.cancel_token().cancelled().await;
+                served.close().await;
+                Ok(())
+            }
+        }))
+        .event(catalog::aircon_status_changed().forward(to))
+        .build()
+        .expect("the application conforms")
+}
+
+let client = HttpClient::new("http://pi.local:8080/api")?.header("Authorization", &format!("Bearer {token}"))?;
+cli_main(program(Arc::new(client)), context, CliOptions::new("aircon", "1.0.0").interrupt_grace(Duration::from_secs(5))).await;
 ```
 
-- Build the program and the server from one application, so they share a catalog.
-- Serve the HTTP surface with the same target: `HttpOptions { target: "cli".into(), base: "/cli".into(), .. }`.
+- The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it.
+- A program can wrap a forwarded call with logic of its own: in [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line.
 - `HttpClient::trust_certificate(pem)` trusts a self-signed certificate for an `https` URL.
-- `HttpClient::unix_socket(path)` connects to a server on a Unix socket, with plain HTTP/1.1. The base URL still gives the path and the `Host` header of each request: `HttpClient::new("http://localhost/cli")?.unix_socket("/var/lib/aircon/aircon.sock")`. A socket that does not exist gives the call failure `unavailable`, as a server that does not answer. The method exists on each system. On a system that is not Unix, each call gives `unavailable`.
+- `HttpClient::unix_socket(path)` connects to a server on a Unix socket, with plain HTTP/1.1. The base URL still gives the path and the `Host` header of each request: `HttpClient::new("http://localhost/api")?.unix_socket("/var/lib/aircon/aircon.sock")`. A socket that does not exist gives the call failure `unavailable`, as a server that does not answer. The method exists on each system. On a system that is not Unix, each call gives `unavailable`.
 
 ## Tests
 
-`moon run core-rust:test` runs the tests. It needs `pnpm install` at the repository root, and `openssl`. The tests run `acid-cat conform` against the fixture through every protocol surface, including poll and webhook delivery and the command line against a server.
+`moon run core-rust:test` runs the tests. It needs `pnpm install` at the repository root, and `openssl`. The tests run `acid-cat conform` against the fixture through every protocol surface, including poll and webhook delivery and a command line that forwards each capability and event to a server.
 
 The heartbeats, poll leases and webhook timers (lifetimes, retries and the wait for each answer) use the clock of Tokio. A test pauses it with `#[tokio::test(start_paused = true)]` and moves it with `tokio::time::advance`, or lets Tokio move it to the next timer when every task waits.

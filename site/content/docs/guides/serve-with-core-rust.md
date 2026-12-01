@@ -132,27 +132,24 @@ When the catalog file has another owner, such as a Pkl module, generate the decl
 | HTTP | `http::HttpSurface::new(app, context, HttpOptions::default())` |
 | CLI | `cli::cli_main(app, context, CliOptions::new(name, version))` |
 
-`McpSurface` and `HttpSurface` are handlers. `remote::serve(address, routes)` serves them by path prefix. The air conditioner serves the HTTP surface of its `cli` target this way, in this excerpt of `examples/aircon/core-rust/src/main.rs`:
+`McpSurface` and `HttpSurface` are handlers. `remote::serve(address, routes)` serves them by path prefix. The air conditioner serves the HTTP surface of its `api` target this way, in its capability `aircon.server.run`, until the call is cancelled. This excerpt is from `examples/aircon/core-rust/src/main.rs`:
 
 ```rust title="main.rs"
-use acid_cat_core::http::{HttpSurface, HttpOptions};
-let cli = HttpSurface::new(
+use acid_cat_core::http::{HttpOptions, HttpSurface};
+let api = HttpSurface::new(
     app,
-    unit,
+    call.context_arc(),
     HttpOptions {
-        target: "cli".into(),
-        base: "/cli".into(),
+        target: "api".into(),
+        base: "/api".into(),
         ..HttpOptions::default()
     },
 );
-let address = args.get(1).map_or("127.0.0.1:0", String::as_str);
-let served = acid_cat_core::remote::serve(
-    address.parse().expect("an address such as 0.0.0.0:8080"),
-    vec![("/cli".into(), Arc::new(cli))],
-)
-.await
-.expect("the server starts");
-println!("{}/cli", served.url());
+let port = u16::try_from(port.unwrap_or(0)).map_err(Defect::from)?;
+let served = acid_cat_core::remote::serve(([0, 0, 0, 0], port).into(), vec![("/api".into(), Arc::new(api))]).await?;
+eprintln!("{}/api", served.url());
+call.cancel_token().cancelled().await;
+served.close().await;
 ```
 
 Each request gets its own session. `HttpSurface::with_request_context` and `McpSurface::with_request_context` build a context for each request, and can refuse a request with a `Refusal`, for example to authenticate callers.
@@ -168,12 +165,12 @@ Each request gets its own session. `HttpSurface::with_request_context` and `McpS
 .alias("aircon power", &power_set) // the prefix default of `aircon power`
 ```
 
-`CliOptions::output(CliOutput::new()...)` adds a human form, and `CliOptions::remote(client)` makes the command line send every call and subscription to the HTTP surface of a server.
+`CliOptions::output(CliOutput::new()...)` adds a human form. Each command comes from the catalog: a server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-rust/). The server above has `finish_after_cancel()`, so after Ctrl+C it closes and ends the call with its value, and the program exits with 0.
 
 A program can also run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to a provider. `HttpClient` implements the trait `Provider`, and so does a `Session`. `forward(f)` takes the provider for the context of each session, and works on a generated declaration:
 
 ```rust
-let server: Arc<dyn Provider> = Arc::new(HttpClient::new("http://pi.local:8080/cli")?);
+let server: Arc<dyn Provider> = Arc::new(HttpClient::new("http://pi.local:8080/api")?);
 let to = move |_: &Unit| server.clone();
 let app = catalog::application()
     .capability(catalog::aircon_power_set().forward(to.clone()))
