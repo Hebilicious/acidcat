@@ -264,16 +264,7 @@ fn interrupted_blocking(args: &[&str], interrupts: usize) -> Interrupted {
         interrupted = Instant::now();
         interrupt();
     }
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("the status of the fixture") {
-            break Some(status);
-        }
-        if interrupted.elapsed() > DEADLINE {
-            child.kill().expect("the fixture stops");
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    let status = exit_before_the_deadline(&mut child, interrupted);
     let elapsed = interrupted.elapsed();
     let mut stderr = String::new();
     if status.is_some() {
@@ -291,6 +282,115 @@ fn interrupted_blocking(args: &[&str], interrupts: usize) -> Interrupted {
         after_interrupt: elapsed,
         exited_on,
     }
+}
+
+#[cfg(unix)]
+fn exit_before_the_deadline(child: &mut Child, from: Instant) -> Option<std::process::ExitStatus> {
+    loop {
+        if let Some(status) = child.try_wait().expect("the status of the fixture") {
+            return Some(status);
+        }
+        if from.elapsed() > DEADLINE {
+            child.kill().expect("the fixture stops");
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(unix)]
+#[derive(Debug, PartialEq)]
+struct Served {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    closed: bool,
+}
+
+#[cfg(unix)]
+fn interrupted_while_serving(grace: Duration, stuck: bool) -> (Served, Duration) {
+    let directory = std::env::temp_dir().join(format!(
+        "acid-cat-core-rust-serving-{}-{stuck}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).expect("the directory is made");
+    let marker = directory.join("serving");
+    let mut fixture = Command::new(fixture());
+    fixture
+        .args(["cli-finishing", "fixture", "serve", "--marker"])
+        .arg(&marker)
+        .env("FIXTURE_INTERRUPT_GRACE_MS", grace.as_millis().to_string())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if stuck {
+        fixture.arg("--stuck");
+    }
+    let mut child = fixture.spawn().expect("the fixture starts");
+    wait_for(&marker, "did not write its marker file");
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    let interrupted = Instant::now();
+    let status = exit_before_the_deadline(&mut child, interrupted);
+    let elapsed = interrupted.elapsed();
+    let (mut stdout, mut stderr) = (String::new(), String::new());
+    if status.is_some() {
+        use std::io::Read;
+        let mut out = child.stdout.take().expect("standard output");
+        out.read_to_string(&mut stdout)
+            .expect("standard output is text");
+        let mut err = child.stderr.take().expect("standard error");
+        err.read_to_string(&mut stderr)
+            .expect("standard error is text");
+    }
+    let closed = directory.join("serving.closed").exists();
+    let _ = std::fs::remove_dir_all(&directory);
+    (
+        Served {
+            code: status.and_then(|status| status.code()),
+            stdout,
+            stderr,
+            closed,
+        },
+        elapsed,
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_capability_that_finishes_after_a_cancellation_closes_and_exits_with_the_code_of_its_value() {
+    let (served, _) = interrupted_while_serving(Duration::from_secs(60), false);
+    assert_eq!(
+        served,
+        Served {
+            code: Some(exit::VALUE),
+            stdout: "{\"closed\":true}\n".to_owned(),
+            stderr: String::new(),
+            closed: true,
+        }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_capability_that_never_finishes_after_a_cancellation_exits_with_130_at_the_end_of_the_grace_period_of_the_program()
+ {
+    let grace = Duration::from_millis(200);
+    let (served, elapsed) = interrupted_while_serving(grace, true);
+    assert_eq!(
+        served,
+        Served {
+            code: Some(exit::CANCELLED),
+            stdout: String::new(),
+            stderr: String::new(),
+            closed: false,
+        }
+    );
+    assert!(
+        elapsed >= grace,
+        "exited {elapsed:?} after the interrupt, before the grace period"
+    );
 }
 
 #[cfg(unix)]

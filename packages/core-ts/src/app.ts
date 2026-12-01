@@ -47,6 +47,11 @@ export interface CapabilityParts<Context, Value, Failures, State, Id extends str
   readonly state?: { readonly schema: StandardSchemaV1<unknown, State>; readonly source: (context: Context) => Observable<NoInfer<State>> } | undefined;
   /** The availability of the capability. With none, the capability is always available. */
   readonly availability?: ((context: Context) => Observable<Availability>) | undefined;
+  /**
+   * `true`: after a cancellation, the session waits for `run`, and the call ends with its outcome. `run` sees the
+   * cancellation through `call.signal`. Without it, the call ends as `cancelled` at once.
+   */
+  readonly finishAfterCancel?: boolean | undefined;
 }
 
 /**
@@ -96,6 +101,7 @@ export interface AnyCapability<Context = never> {
   /** With no source, the capability has the state schema in the catalog, and no state in a session. */
   readonly state?: { readonly schema: StandardSchemaV1; readonly source?: ((context: Context) => Observable<unknown>) | undefined } | undefined;
   readonly availability?: ((context: Context) => Observable<Availability>) | undefined;
+  readonly finishAfterCancel?: boolean | undefined;
   /** The provider of a forwarded capability. `Session.capabilities` gives the availability that it gives. */
   readonly forwardedTo?: ((context: Context) => Provider) | undefined;
   readonly decode: Decode<Context>;

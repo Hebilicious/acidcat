@@ -91,7 +91,7 @@ A message template has a named placeholder for each part, such as `The option {n
 | `PROGRAM_FLAGS` | Program flags | `CLI_RESERVED_FLAGS` | `PROGRAM_FLAGS` in `cli/output_generated.rs` |
 | `RESUME_FLAGS` | Flags of `watch` | `CLI_RESUME_FLAGS`, without `--` | `RESUME_FLAGS` in `cli/output_generated.rs` |
 | `KEEPALIVE_MS` | Time after which a stream sends a keepalive | same | read by `remote::KEEPALIVE` |
-| `INTERRUPT_GRACE_MS` | Time after an interrupt before the command line exits with code 130 | same | read by `cli::INTERRUPT_GRACE` |
+| `INTERRUPT_GRACE_MS` | Default time after an interrupt before the command line exits with code 130. A program can give another time | same | read by `cli::INTERRUPT_GRACE` |
 | `SSE_MEDIA_TYPE` | Media type of server-sent events | same | same |
 | `MCP_PROTOCOL_VERSION` | MCP revision | same | read by `mcp::PROTOCOL_VERSION` |
 | `MCP_PROTOCOL_VERSION_KEY` | Key of the revision in `_meta` | same | same |

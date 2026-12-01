@@ -1,6 +1,6 @@
 import { AVAILABLE, callFailure, occurrenceOf, targetCatalog, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogDocument, Emitted, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
-import { Cause, Context, Data, Effect, Exit, Fiber, FiberSet, Queue, Ref, Schema, Scope, Stream, SubscriptionRef } from "effect";
+import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, FiberSet, Queue, Ref, Schema, Scope, Stream, SubscriptionRef } from "effect";
 
 import * as App from "./App.ts";
 import type * as Capability from "./Capability.ts";
@@ -16,6 +16,19 @@ import { register } from "./internal/served.ts";
  * it, so it is not in the services that an application needs. Outside a session, its value is the empty string.
  */
 export const Target: Context.Reference<string> = Context.Reference<string>("@acid-cat/core-effect/Session/Target", { defaultValue: () => "" });
+
+const Cancellation = Context.Reference<Effect.Effect<void>>("@acid-cat/core-effect/Session/Cancellation", { defaultValue: () => Effect.never });
+
+/**
+ * Ends when the call that runs the effect is cancelled, or when its session closes. The `run` of a capability with
+ * `finishAfterCancel` waits for it, stops its work, and ends the call with its own outcome. Elsewhere, it never ends.
+ */
+export const cancelled: Effect.Effect<void> = Effect.flatten(Cancellation);
+
+// Effect ends an interrupted fiber as interrupted, so only the wait stops at an interrupt of the caller: then the caller
+// stops the fiber, waits for its end, and still gets its exit.
+const awaitAfterStop = <A, E>(fiber: Fiber.Fiber<A, E>, stop: Effect.Effect<unknown>) =>
+  Effect.uninterruptible(Effect.interruptible(Fiber.await(fiber)).pipe(Effect.catchCause(() => Effect.andThen(stop, Fiber.await(fiber)))));
 
 export class CallFailed extends Data.TaggedError("CallFailed")<CallFailure> {}
 
@@ -138,7 +151,15 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
     const scope = yield* Effect.scope;
     const running = yield* FiberSet.make<unknown, unknown>();
     const closed = yield* Ref.make(false);
-    yield* Scope.addFinalizer(scope, Ref.set(closed, true));
+    const finishing = new Map<Fiber.Fiber<unknown, unknown>, Deferred.Deferred<void>>();
+    yield* Scope.addFinalizer(
+      scope,
+      Effect.gen(function* () {
+        yield* Ref.set(closed, true);
+        for (const cancel of finishing.values()) yield* Deferred.succeed(cancel, undefined);
+        yield* Fiber.awaitAll(finishing.keys());
+      }),
+    );
 
     const served = new Map<string, Served<R>>();
     for (const capability of app.capabilities) {
@@ -173,14 +194,19 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       return entry.availability === undefined ? Effect.succeed(AVAILABLE) : SubscriptionRef.get(entry.availability);
     };
 
-    const call = <A, E>(program: Effect.Effect<A, E | CallFailed, R>) =>
+    const call = <A, E>(program: Effect.Effect<A, E | CallFailed, R>, finishAfterCancel: boolean | undefined) =>
       Effect.gen(function* () {
+        const cancel = yield* Deferred.make<void>();
         const settled = program.pipe(
           Effect.map((value): Outcome<A, E> => ({ ok: true, value })),
           Effect.catchIf(isCallFailed, (failed) => Effect.succeed<Outcome<A, E>>(callFailure(failed.kind, failed.message))),
+          Effect.provideService(Cancellation, Deferred.await(cancel)),
         );
         const fiber = yield* FiberSet.run(running, inSession(settled));
-        const exit = yield* Fiber.await(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
+        if (finishAfterCancel === true) finishing.set(fiber, cancel);
+        const stop = finishAfterCancel === true ? Deferred.succeed(cancel, undefined) : Fiber.interrupt(fiber);
+        const exit = yield* awaitAfterStop(fiber, stop);
+        finishing.delete(fiber);
         if (Exit.isSuccess(exit)) return exit.value;
         const failure = Cause.findErrorOption(exit.cause);
         if (failure._tag === "Some") return { ok: false as const, error: failure.value };
@@ -206,7 +232,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       Effect.gen(function* () {
         const admitted = yield* admit(id);
         if ("kind" in admitted) return admitted;
-        const outcome = yield* call(use(admitted.pipeline));
+        const outcome = yield* call(use(admitted.pipeline), admitted.finishAfterCancel);
         if ("kind" in outcome) return outcome;
         if (outcome.ok) return outcome;
         switch (outcome.error._tag) {
@@ -230,7 +256,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         if ("kind" in admitted) return admitted;
         const program = yield* Effect.result(prepared);
         if (program._tag === "Failure") return callFailure("invalid-input", program.failure);
-        return yield* call(program.success);
+        return yield* call(program.success, admitted.finishAfterCancel);
       });
 
     const outcome: Session<R>["outcome"] = (capability, input) => perform(capability, Effect.succeed(Effect.suspend(() => capability.run(input))));

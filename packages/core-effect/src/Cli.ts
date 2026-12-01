@@ -92,6 +92,11 @@ export interface Options<Commands extends ReadonlyArray<Command.Command.Any> = r
    * capability or an event of the target.
    */
   readonly output?: Output | undefined;
+  /**
+   * The time in milliseconds that `NodeCli.main` gives the call or the subscription to end after an interrupt, before
+   * the process exits with 130. The default is `INTERRUPT_GRACE_MS`.
+   */
+  readonly interruptGraceMs?: number | undefined;
 }
 
 /**
@@ -438,13 +443,16 @@ export function command<R, const Commands extends ReadonlyArray<Command.Command.
       process.exitCode = cliExitCode(outcome);
     });
 
+  // Effect ends an interrupted fiber as interrupted. The session gives the outcome of a call after an interrupt, so the
+  // command line writes it in a region that an interrupt does not stop.
+  const keepTheOutcomeOfASessionAfterAnInterrupt = Effect.uninterruptible;
+
   const cancelledByInterrupt = Effect.onInterrupt(() => printFailure({ kind: "cancelled", message: "The call was cancelled." }, CLI_EXIT_CODES.cancelled));
 
-  const invoke = (id: string, input: unknown) =>
-    Effect.scoped(Effect.flatMap(openProvider, (provider) => provider.invoke(id, input))).pipe(
-      Effect.flatMap((outcome) => print(id, outcome)),
-      cancelledByInterrupt,
-    );
+  const invoke = (id: string, input: unknown) => {
+    const called = Effect.scoped(Effect.flatMap(openProvider, (provider) => provider.invoke(id, input))).pipe(Effect.flatMap((outcome) => print(id, outcome)));
+    return client === undefined ? keepTheOutcomeOfASessionAfterAnInterrupt(called) : called.pipe(cancelledByInterrupt);
+  };
 
   const flagsOf = (input: JsonObject | undefined) => flagsOfBundled(cliInputSchema(input ?? { type: "object" }, types));
 

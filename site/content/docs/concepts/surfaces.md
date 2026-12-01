@@ -22,7 +22,7 @@ The specification defines these surfaces:
 
 ## CLI
 
-The CLI surface serves the catalog of a target as a command line. Each capability is a command, and the segments of its id give the path: `aircon.power.set` becomes `aircon power set`. Each top-level property of the input is a flag, for example `--celsius 22`. The target can also declare **aliases**, such as `home --on` or `home fan high`. The output is JSON, and each outcome has its own exit code: 0 for a value, 1 for a failure, 2 for an unknown command, and 130 after an interrupt. See the [CLI surface](/spec/surfaces/cli/).
+The CLI surface serves the catalog of a target as a command line. Each capability is a command, and the segments of its id give the path: `aircon.power.set` becomes `aircon power set`. Each top-level property of the input is a flag, for example `--celsius 22`. The target can also declare **aliases**, such as `home --on` or `home fan high`. The output is JSON, and each outcome has its own exit code: 0 for a value, 1 for a failure, 2 for an unknown command, and 130 after an interrupt. A capability that finishes after a cancellation, such as a server, can stop cleanly after the interrupt and exit with the code of its own outcome. See the [CLI surface](/spec/surfaces/cli/).
 
 ## MCP
 

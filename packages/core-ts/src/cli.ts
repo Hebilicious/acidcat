@@ -70,6 +70,11 @@ export interface CliOptions<Context> {
    * of the input of a capability or an event of the target.
    */
   readonly output?: CliOutput | undefined;
+  /**
+   * The time in milliseconds that `main` gives the call or the subscription to end after an interrupt, before it exits
+   * with 130. The default is `INTERRUPT_GRACE_MS`.
+   */
+  readonly interruptGraceMs?: number | undefined;
 }
 
 export interface CliIo {
@@ -115,7 +120,7 @@ class UsageError extends Error {
 
 /**
  * Run the command line as the main program of the process. An interrupt (`SIGINT`) cancels the call or the subscription.
- * If the run has not ended `INTERRUPT_GRACE_MS` after the interrupt, or at a second interrupt, the process exits with
+ * If the run has not ended `interruptGraceMs` after the interrupt, or at a second interrupt, the process exits with
  * code 130. When the run ends with no interrupt, the process no longer listens for interrupts. The default arguments are the arguments of the process. With `default: "auto"` in the option `output`, the
  * form is human when standard output is a terminal and no CI and no coding agent is detected, and JSON in all other
  * cases.
@@ -125,7 +130,7 @@ export function main<Context>(app: App<Context>, options: CliOptions<Context>, a
   const onInterrupt = () => {
     if (interrupt.signal.aborted) process.exit(CLI_EXIT_CODES.cancelled);
     interrupt.abort();
-    setTimeout(() => process.exit(CLI_EXIT_CODES.cancelled), INTERRUPT_GRACE_MS).unref();
+    setTimeout(() => process.exit(CLI_EXIT_CODES.cancelled), options.interruptGraceMs ?? INTERRUPT_GRACE_MS).unref();
   };
   process.on("SIGINT", onInterrupt);
   void runCli(app, options, args, {

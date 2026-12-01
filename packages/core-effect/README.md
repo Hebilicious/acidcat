@@ -97,6 +97,20 @@ export const whoGet = Capability.make({
 });
 ```
 
+### Finish after a cancellation
+
+A cancellation interrupts the fiber of `run`. Its finalizers run, and the session waits for them. Then the call ends as `cancelled`: an interrupted fiber gives no value. With `finishAfterCancel: true`, the session does not interrupt `run`. `Session.cancelled` ends when the call is cancelled or the session closes. `run` waits for it, stops its work, and ends the call with its own outcome ([Cancellation](../../spec/invocation.md#cancellation-and-concurrency)). Use it for work that runs until a client stops it, such as a server:
+
+```ts
+export const serveApi = Capability.make({
+  ...catalog.appServe,
+  finishAfterCancel: true,
+  run: () => Effect.scoped(Effect.andThen(Api.serve, Session.cancelled)).pipe(Effect.as(null)),
+});
+```
+
+Here the scope of the server closes after the cancellation, and the call ends with `null`. Through the command line, an interrupt then ends the call with exit code 0.
+
 ### Availability and state
 
 A session gets each ref once, when it opens, and starts no fiber. It reads availability on each call, so a call after `SubscriptionRef.set` sees the new value. `session.changes` and `session.state(id)` follow the refs only while they run; a handle follows them only while it has listeners.
@@ -530,7 +544,7 @@ Package specifics:
 
 - A command line that breaks a surface rule (a capability path that is a prefix of another, a duplicate path) fails at startup: `Cli.command` throws, `Cli.run` and `Cli.runCommand` die, and `NodeCli.main` and `NodeCli.runCommand` write the message to standard error and exit with 5.
 - The surface's help replaces the `effect/cli` help for capability commands, aliases, events and shared prefixes. The root command, `call`, `list` and `watch` keep the `effect/cli` help.
-- On `SIGINT`, `NodeCli` interrupts the fiber of the call or subscription. If it has not ended after `INTERRUPT_GRACE_MS` (1 second, from `@acid-cat/spec-ts`), the process exits with 130 and writes nothing more. A second interrupt exits at once. When the run ends with no interrupt, `NodeCli` no longer listens for interrupts.
+- On `SIGINT`, `NodeCli` interrupts the fiber of the call or subscription. If it has not ended after `INTERRUPT_GRACE_MS` (1 second, from `@acid-cat/spec-ts`), the process exits with 130 and writes nothing more. The option `interruptGraceMs` of `NodeCli.main` and `NodeCli.runCommand` gives a different time. A call that ends in this time, for example a capability with `finishAfterCancel`, writes its outcome, and the process exits with the exit code of that outcome. A second interrupt exits at once. When the run ends with no interrupt, `NodeCli` no longer listens for interrupts.
 
 #### Follow an event
 

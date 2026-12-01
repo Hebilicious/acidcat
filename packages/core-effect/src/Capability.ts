@@ -60,6 +60,12 @@ export interface Capability<
   /** `true` when a second call with the same input has no further effect that a client can see. */
   readonly idempotent?: boolean | undefined;
   /**
+   * `true`: after a cancellation, the session does not interrupt `run`. `run` sees the cancellation through
+   * `Session.cancelled`, and the call ends with its outcome. Without it, the session interrupts `run`, its finalizers
+   * run, and the call ends as `cancelled`.
+   */
+  readonly finishAfterCancel?: boolean | undefined;
+  /**
    * The input, a `Schema.Struct`, or a `Schema.Union` of structs. With no input schema, the input is an empty object.
    */
   readonly input?: Input | undefined;
@@ -105,6 +111,7 @@ export interface Any<R = unknown> {
   readonly readOnly?: boolean | undefined;
   readonly destructive?: boolean | undefined;
   readonly idempotent?: boolean | undefined;
+  readonly finishAfterCancel?: boolean | undefined;
   readonly input?: AnySchema | undefined;
   readonly output?: AnySchema | undefined;
   readonly failures?: readonly AnySchema[] | undefined;
@@ -124,6 +131,7 @@ export interface Declaration<Output extends AnySchema, Failure extends AnySchema
   readonly readOnly?: boolean | undefined;
   readonly destructive?: boolean | undefined;
   readonly idempotent?: boolean | undefined;
+  readonly finishAfterCancel?: boolean | undefined;
   readonly output?: Output | undefined;
   readonly failures?: readonly Failure[] | undefined;
   readonly availability?: Effect.Effect<SubscriptionRef.SubscriptionRef<Availability>, never, RAvailability> | undefined;
@@ -205,6 +213,7 @@ export function make<
     readOnly: definition.readOnly,
     destructive: definition.destructive,
     idempotent: definition.idempotent,
+    finishAfterCancel: definition.finishAfterCancel,
     input: definition.input,
     output: definition.output,
     failures: definition.failures,

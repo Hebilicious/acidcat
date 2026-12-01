@@ -228,6 +228,7 @@ pub struct Capability<C, I = (), O = (), F = NoFailure, X = NoInput> {
     read_only: bool,
     destructive: Option<bool>,
     idempotent: Option<bool>,
+    finish_after_cancel: bool,
     input: Option<Value>,
     output: Option<Value>,
     failures: Vec<(String, Value)>,
@@ -249,6 +250,7 @@ impl<C> Capability<C> {
             read_only: false,
             destructive: None,
             idempotent: None,
+            finish_after_cancel: false,
             input: None,
             output: None,
             failures: Vec::new(),
@@ -272,6 +274,7 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
             read_only: self.read_only,
             destructive: self.destructive,
             idempotent: self.idempotent,
+            finish_after_cancel: self.finish_after_cancel,
             input: self.input,
             output: self.output,
             failures: self.failures,
@@ -318,6 +321,14 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
     /// `true`: a second call with the same input has no further effect that a client can see.
     pub fn idempotent(mut self, idempotent: bool) -> Self {
         self.idempotent = Some(idempotent);
+        self
+    }
+
+    /// After a cancellation, the session waits for the work, and the call ends with the outcome of the work. The work
+    /// sees the cancellation through [`Call::cancel_token`]. With no opt-in, the call ends as `cancelled` at once, and
+    /// the session drops the work. When the future of the call is dropped, the work goes on to its end.
+    pub fn finish_after_cancel(mut self) -> Self {
+        self.finish_after_cancel = true;
         self
     }
 
@@ -430,7 +441,8 @@ where
     F: Serialize + Send + 'static,
 {
     /// The work of the capability. The future gives the value, a failure (with [`crate::fail`]), a call failure (with
-    /// [`crate::fail_call`]) or a defect. When the call is cancelled, the core drops the future.
+    /// [`crate::fail_call`]) or a defect. When the call is cancelled, the core drops the future, unless the capability
+    /// has [`Capability::finish_after_cancel`].
     pub fn run<Run, Work>(self, run: Run) -> CapabilityDefinition<C, X, O, F>
     where
         Run: Fn(I, Call<C>) -> Work + Send + Sync + 'static,
@@ -476,6 +488,7 @@ where
             read_only: self.read_only,
             destructive: self.destructive,
             idempotent: self.idempotent,
+            finish_after_cancel: self.finish_after_cancel,
             input: self.input,
             output: self.output,
             failures: self.failures,
@@ -526,6 +539,7 @@ pub struct CapabilityDefinition<C, X = NoInput, O = (), F = NoFailure> {
     pub(crate) read_only: bool,
     pub(crate) destructive: Option<bool>,
     pub(crate) idempotent: Option<bool>,
+    pub(crate) finish_after_cancel: bool,
     pub(crate) input: Option<Value>,
     pub(crate) output: Option<Value>,
     pub(crate) failures: Vec<(String, Value)>,
@@ -550,6 +564,7 @@ impl<C, X, O, F> CapabilityDefinition<C, X, O, F> {
             read_only: self.read_only,
             destructive: self.destructive,
             idempotent: self.idempotent,
+            finish_after_cancel: self.finish_after_cancel,
             input: self.input,
             output: self.output,
             failures: self.failures,
