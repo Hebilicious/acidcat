@@ -259,9 +259,9 @@ export function checkWriter(core: string, definitionNames: ReadonlyMap<string, s
     let count = 0;
     const fresh = (prefix: string) => `${prefix}${++count}`;
     const body = checks(where, schema, "value", [], "issues", fresh);
-    if (body.length === 0) return `function ${checkName(name)}(_value: unknown): ${guard === undefined ? "boolean" : `_value is ${guard}`} {\n  return true;\n}`;
     needed.add("Path");
     needed.add("Issues");
+    if (body.length === 0) return `function ${checkName(name)}(_value: unknown, _path: Path, _issues: Issues): ${guard === undefined ? "boolean" : `_value is ${guard}`} {\n  return true;\n}`;
     const returns = guard === undefined ? "boolean" : `value is ${guard}`;
     return `function ${checkName(name)}(value: unknown, path: Path, issues: Issues): ${returns} {\n  const count = issues.length;\n${body.map((line) => `  ${line}`).join("\n")}\n  return issues.length === count;\n}`;
   };
