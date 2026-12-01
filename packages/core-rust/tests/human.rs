@@ -119,6 +119,7 @@ async fn run_options(options: &CliOptions, args: &[&str]) -> Result<Ran, String>
         stdout: Box::new(move |text| out.lock().unwrap().push(text.to_owned())),
         stderr: Box::new(move |text| err.lock().unwrap().push(text.to_owned())),
         write: Box::new(move |text| written.lock().unwrap().push_str(text)),
+        stdin: Box::new(|| Ok(Vec::new())),
         cancel: CancellationToken::new(),
     };
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();

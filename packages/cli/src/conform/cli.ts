@@ -21,6 +21,7 @@ const USAGES: { readonly [id: string]: string } = {
   "fixture.hold": "fixture hold --key <string> [--marker <string>]",
   "fixture.note": "fixture note --text <string> [--loud]",
   "fixture.raw": "call fixture.raw '<json>'",
+  "fixture.read": "fixture read --text <document> [--data <json>]",
   "fixture.refuse": "fixture refuse",
   "fixture.release": "fixture release --key <string>",
   "fixture.switch.set": "fixture switch set --on",
@@ -48,6 +49,7 @@ const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
   "fixture.held": ["held-keys"],
   "fixture.note": ["fixed-note [--loud]", "notes add --text <string> [--loud]", "notes loud --text <string>"],
   "fixture.raw": ["notes '<json>'", "raw '<json>'"],
+  "fixture.read": ["read <text> [--data <json>]"],
   "fixture.release": ["release --key <string>"],
 };
 
@@ -62,6 +64,7 @@ const EVENT_ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
 
 const ALIASES = `${RULE}#aliases`;
 const DOCUMENTS = `${RULE}#documents`;
+const STANDARD_INPUT = `${RULE}#standard-input`;
 
 const DOCUMENT = 'a "quote", a \\ backslash,\na second line: été, 日本';
 const POSITIONAL_ARGUMENTS = `${RULE}#positional-arguments`;
@@ -83,21 +86,28 @@ interface Run {
   readonly stderr: string;
 }
 
+type Stdin = "empty" | Uint8Array | "open";
+
 /**
  * The rejection is observed here too, so that a check that stops waiting first, for example at the deadline, records a
  * failure and does not end the process with an unhandled rejection.
  */
-function start(command: readonly string[], args: readonly string[], signal: AbortSignal) {
+function start(command: readonly string[], args: readonly string[], signal: AbortSignal, stdin: Stdin = "empty") {
   const [program, ...programArgs] = command;
   if (program === undefined) throw new Error("the command that starts the command line is empty");
-  const child = spawn(program, [...programArgs, ...args], { stdio: ["ignore", "pipe", "pipe"], signal, killSignal: "SIGKILL" });
+  const child = spawn(program, [...programArgs, ...args], { stdio: ["pipe", "pipe", "pipe"], signal, killSignal: "SIGKILL" });
+  child.stdin.on("error", () => undefined);
+  if (stdin !== "open") child.stdin.end(stdin === "empty" ? undefined : stdin);
   const run = new Promise<Run>((resolve, reject) => {
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
     child.on("error", (error) => reject(signal.aborted ? new Error(`waiting until the command line exits: ${args.join(" ")}`) : error));
-    child.on("close", (code, exitSignal) => resolve({ code, signal: exitSignal, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() }));
+    child.on("close", (code, exitSignal) => {
+      child.stdin.destroy();
+      resolve({ code, signal: exitSignal, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() });
+    });
   });
   run.catch(() => undefined);
   return { child, run };
@@ -251,12 +261,72 @@ export async function checkCli(command: readonly string[], options: { readonly d
         expectEqual(rest.join(" "), kind === "event" ? EVENT_USAGES[id] : USAGES[id], `usage of ${id} after the name of the program`);
       }
     });
+    checkStandardInput(check, command);
     checkHelp(check, command, listed);
     checkAliases(check, command, listed);
     checkWatch(check, command);
   });
   await checkWatchInterrupt(checks, command);
   return checks;
+}
+
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+function checkStandardInput(check: Define, command: readonly string[]): void {
+  const run = (signal: AbortSignal, stdin: Stdin, ...args: string[]) => start(command, args, signal, stdin).run;
+  const expectSame = (result: Run, inline: Run, what: string) => {
+    expectEqual(result.code, inline.code, `exit code of ${what}, with standard error ${JSON.stringify(result.stderr)}`);
+    expectEqual(result.stdout, inline.stdout, `standard output of ${what}`);
+  };
+  const expectOutput = (result: Run, expected: unknown, what: string) => {
+    expectEqual(result.code, 0, `exit code of ${what}, with standard error ${JSON.stringify(result.stderr)}`);
+    const output = parseJson(result.stdout);
+    expect(isDeepStrictEqual(output, expected), `standard output of ${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(output)}`);
+  };
+  const json = '{"a":[1,"two"]}';
+
+  check("the value - of a flag that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
+    const inline = await run(signal, "empty", "fixture", "flags", "--mode", "fast", "--extra", json);
+    expectSame(await run(signal, bytes(json), "fixture", "flags", "--mode", "fast", "--extra", "-"), inline, "--extra -");
+    expectSame(await run(signal, bytes(json), "fixture", "flags", "--mode", "fast", "--extra=-"), inline, "--extra=-");
+  });
+  check("the value - of a document flag is the text of standard input, as it is", STANDARD_INPUT, async (signal) => {
+    for (const text of ['a "q" \\ \né', "x\n", ""]) {
+      expectOutput(await run(signal, bytes(text), "fixture", "read", "--text", "-"), { text }, `fixture read --text - with ${JSON.stringify(text)}`);
+      expectOutput(await run(signal, bytes(text), "read", "--text=-"), { text }, `read --text=- with ${JSON.stringify(text)}`);
+    }
+  });
+  check("the value - of a plain string flag is the text -, and the program does not read standard input", STANDARD_INPUT, async (signal) => {
+    for (const stdin of ["empty", "open"] as const) expectOutput(await run(signal, stdin, "fixture", "echo", "--text", "-"), { text: "-" }, `fixture echo --text - with standard input ${stdin}`);
+  });
+  check("a command with no value - does not wait for standard input", STANDARD_INPUT, async (signal) => {
+    expectOutput(await run(signal, "open", "fixture", "echo", "--text", "hi"), { text: "hi" }, "fixture echo --text hi with standard input open");
+  });
+  check("the input - of call and of an alias that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
+    for (const args of [["call", "fixture.raw"], ["raw"], ["notes"]]) {
+      expectSame(await run(signal, bytes(json), ...args, "-"), await run(signal, "empty", ...args, json), `${args.join(" ")} -`);
+    }
+  });
+  check("the input - of watch and of an alias of an event that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
+    for (const args of [["watch", "fixture.echoes"], ["echoes"]]) {
+      const result = await run(signal, bytes(json), ...args, "-");
+      expectEqual(result.code, 0, `exit code of ${args.join(" ")} -, with standard error ${JSON.stringify(result.stderr)}`);
+      expectEqual(occurrencesIn(result.stdout, "fixture.echoes").map((occurrence) => occurrence.data), [JSON.parse(json)], `the data of the occurrences of ${args.join(" ")} -`);
+    }
+  });
+  check("two values - in one call are invalid input, and the program does not call the capability", STANDARD_INPUT, async (signal) => {
+    const result = await run(signal, bytes(json), "fixture", "read", "--text", "-", "--data", "-");
+    await expectUsageError(Promise.resolve(result), 3);
+    expect(result.stderr !== "", "standard error must tell why the input is not valid");
+  });
+  check("standard input that is not JSON, for a value that takes JSON text, gives the outcome of the same text inline", STANDARD_INPUT, async (signal) => {
+    for (const args of [["fixture", "flags", "--mode", "fast", "--extra"], ["call", "fixture.raw"], ["raw"]]) {
+      expectSame(await run(signal, bytes("not json"), ...args, "-"), await run(signal, "empty", ...args, "not json"), `${args.join(" ")} - with not json`);
+    }
+  });
+  check("standard input that is not UTF-8 is invalid input", STANDARD_INPUT, async (signal) => {
+    await expectUsageError(run(signal, new Uint8Array([0x61, 0xff, 0xfe]), "fixture", "read", "--text", "-"), 3);
+  });
 }
 
 function checkHelp(check: Define, command: readonly string[], listed: Listed): void {
@@ -276,7 +346,7 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
 
   check("--help after the path of a command writes the help of the capability", `${RULE}#commands`, async (signal) => {
     const entries = await listed(signal);
-    const helps = ["fixture.raw", "fixture.switch.set"].map((id) => ({ id, args: [...id.split("."), "--help"] }));
+    const helps = ["fixture.raw", "fixture.read", "fixture.switch.set"].map((id) => ({ id, args: [...id.split("."), "--help"] }));
     helps.push({ id: "fixture.echo", args: ["fixture", "echo", "--text", "hello", "--help"] });
     helps.push({ id: "fixture.echo", args: ["fixture", "echo", "--text", "--help"] });
     await Promise.all(

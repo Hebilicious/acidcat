@@ -1,5 +1,6 @@
 use acid_cat_core::cli::{
-    CliOutput, OutputDefault, OutputForm, OutputKind, Written, output_form, output_kind, written,
+    CliOutput, OutputDefault, OutputForm, OutputKind, StandardInput, Written, output_form,
+    output_kind, standard_input, written,
 };
 use acid_cat_core::{CallFailure, Kind, Outcome};
 use serde_json::{Value, json};
@@ -176,5 +177,24 @@ fn the_output_schema_and_the_end_of_each_call_give_what_the_command_line_writes_
         };
         assert_eq!(kind, expected_kind, "{case}");
         assert_eq!(written(&outcome, &kind), expected, "{case}");
+    }
+}
+
+#[test]
+fn the_schema_of_each_property_tells_what_the_value_dash_reads_from_standard_input_as_in_the_model()
+{
+    for case in cases()["inputs"].as_array().expect("a list of cases") {
+        let definitions = case["$defs"].as_object().expect("the types");
+        let expected = match case["reads"].as_str() {
+            Some("none") => StandardInput::None,
+            Some("document") => StandardInput::Document,
+            Some("json") => StandardInput::Json,
+            _ => panic!("{case} reads nothing that the test knows"),
+        };
+        assert_eq!(
+            standard_input(&case["property"], definitions),
+            expected,
+            "{case}"
+        );
     }
 }

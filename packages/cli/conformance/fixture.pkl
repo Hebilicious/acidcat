@@ -29,6 +29,7 @@ targets {
         ["steps"] { capability = "fixture.flags"; input { mode = "fast" }; arguments { "steps" } }
         ["ticks-to"] { event = "fixture.ticks"; arguments { "count" } }
         ["page"] { capability = "fixture.document"; arguments { "text" } }
+        ["read"] { capability = "fixture.read"; arguments { "text" } }
       }
       default = "quick"
     }
@@ -85,6 +86,15 @@ local flags = new Dynamic {
     extra { type = "object" }
     steps { type = "array"; items { type = "integer" } }
     tags { type = "array"; items { type = "string" } }
+  }
+}
+
+local reading = new Dynamic {
+  type = "object"
+  required { "text" }
+  properties {
+    text { type = "string"; contentMediaType = "text/plain" }
+    data { type = "object" }
   }
 }
 
@@ -188,6 +198,13 @@ capabilities {
       type = "string"
       contentMediaType = "text/plain"
     }
+  }
+  ["fixture.read"] {
+    description = "Return the input. The text is a plain-text document."
+    audience { "cli" }
+    readOnly = true
+    input = reading
+    output = reading
   }
   ["fixture.signal"] {
     description = "Give an occurrence of fixture.watch to each subscription that watches the key. Return the number of these subscriptions."

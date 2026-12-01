@@ -27,7 +27,7 @@ mod output_generated;
 use output::filled;
 use output_generated::{
     GENERIC_COMMAND_MESSAGE, PROGRAM_FLAGS, RESERVED_FLAGS, RESUME_FLAGS, RESUME_PROPERTY_MESSAGE,
-    SHARED_PREFIX_MESSAGE,
+    SHARED_PREFIX_MESSAGE, STANDARD_INPUT_NOT_TEXT_MESSAGE, TWO_STANDARD_INPUTS_MESSAGE,
 };
 
 pub use human::{CliFormats, CliUi, OutputForm, output_form};
@@ -288,6 +288,9 @@ pub struct CliIo {
     pub stderr: Box<dyn FnMut(&str) + Send>,
     /// Writes a document to standard output as it is, with no line feed after it (spec/surfaces/cli.md#documents).
     pub write: Box<dyn FnMut(&str) + Send>,
+    /// Reads the bytes of standard input, up to its end. The command line calls it only for a value `-` that reads
+    /// standard input (spec/surfaces/cli.md#standard-input).
+    pub stdin: Box<dyn FnMut() -> std::io::Result<Vec<u8>> + Send>,
     /// Cancelled by an interrupt. It cancels the call or the subscription.
     pub cancel: CancellationToken,
 }
@@ -311,6 +314,11 @@ impl CliIo {
                 let mut stdout = std::io::stdout().lock();
                 let _ = stdout.write_all(text.as_bytes());
                 let _ = stdout.flush();
+            }),
+            stdin: Box::new(|| {
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut bytes)?;
+                Ok(bytes)
             }),
             cancel,
         }
@@ -829,8 +837,8 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 let id = args.get(1).ok_or_else(|| {
                     usage_error("Give the id of a capability.", exit::INVALID_INPUT)
                 })?;
-                let text = args.get(2).map_or("{}", String::as_str);
-                let Ok(input) = serde_json::from_str::<Value>(text) else {
+                let text = json_text(args.get(2), io)?;
+                let Ok(input) = serde_json::from_str::<Value>(&text) else {
                     // Text that is not JSON is invalid input, but the kinds before it in spec/invocation.md#call-failures
                     // come first: cancelled, unknown-capability and unavailable.
                     let failure = if io.cancel.is_cancelled() {
@@ -927,7 +935,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     (io.stdout)(&help(&usage_of(id), description_of(&entry)));
                     return Ok(exit::VALUE);
                 }
-                let input = parse_flags(flags, &schema)?;
+                let input = parse_flags(flags, &schema, io)?;
                 let outcome = provider.invoke(id, Value::Object(input), &io.cancel).await;
                 Ok(printer.outcome(io, id, &outcome))
             }
@@ -938,6 +946,55 @@ pub async fn run_cli<C: Send + Sync + 'static>(
         (io.stderr)(&error.message);
         error.code
     }))
+}
+
+/// What the value `-` of the flag of a property reads from standard input (spec/surfaces/cli.md#standard-input).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StandardInput {
+    /// The value `-` is the text `-`.
+    None,
+    /// The value is the text of standard input, as it is.
+    Document,
+    /// The value is the JSON text of standard input.
+    Json,
+}
+
+pub fn standard_input(property: &Value, definitions: &Map<String, Value>) -> StandardInput {
+    let resolved = resolve(property, definitions);
+    let takes_no_text = is_string_enum(resolved).is_some()
+        || matches!(
+            resolved.get("type").and_then(Value::as_str),
+            Some("boolean" | "integer" | "number")
+        )
+        || repeated_items(resolved, definitions).is_some();
+    if takes_no_text {
+        StandardInput::None
+    } else if resolved.get("type") != Some(&json!("string")) {
+        StandardInput::Json
+    } else if matches!(
+        output_kind(Some(property), definitions),
+        OutputKind::Document(_)
+    ) {
+        StandardInput::Document
+    } else {
+        StandardInput::None
+    }
+}
+
+const FROM_STANDARD_INPUT: &str = "-";
+
+fn standard_input_text(io: &mut CliIo) -> Result<String, UsageError> {
+    let not_text = || usage_error(STANDARD_INPUT_NOT_TEXT_MESSAGE, exit::INVALID_INPUT);
+    let bytes = (io.stdin)().map_err(|_| not_text())?;
+    String::from_utf8(bytes).map_err(|_| not_text())
+}
+
+fn json_text(given: Option<&String>, io: &mut CliIo) -> Result<String, UsageError> {
+    match given.map(String::as_str) {
+        None => Ok("{}".to_owned()),
+        Some(FROM_STANDARD_INPUT) => standard_input_text(io),
+        Some(text) => Ok(text.to_owned()),
+    }
 }
 
 fn availability_of(served: &[(String, Availability)], id: &str) -> Availability {
@@ -1020,7 +1077,7 @@ async fn run_alias(
     };
     let input = if schema.get("properties").is_some() {
         let mut input = alias.fixed_input.clone().unwrap_or_default();
-        input.extend(parse_flags(&args, &schema)?);
+        input.extend(parse_flags(&args, &schema, io)?);
         Value::Object(input)
     } else {
         if let Some(extra) = args.get(1) {
@@ -1029,8 +1086,7 @@ async fn run_alias(
                 exit::INVALID_INPUT,
             ));
         }
-        let Ok(input) = serde_json::from_str::<Value>(args.first().map_or("{}", String::as_str))
-        else {
+        let Ok(input) = serde_json::from_str::<Value>(&json_text(args.first(), io)?) else {
             // Text that is not JSON is invalid input. For a call, cancelled and unavailable come first
             // (spec/invocation.md#call-failures).
             let failure = if is_event {
@@ -1095,7 +1151,7 @@ async fn watch(
             return Ok(exit::VALUE);
         }
         if schema.get("properties").is_some() {
-            input = Value::Object(parse_flags(flags, &schema)?);
+            input = Value::Object(parse_flags(flags, &schema, io)?);
         } else {
             if let Some(extra) = flags.get(1) {
                 return Err(usage_error(
@@ -1103,7 +1159,7 @@ async fn watch(
                     exit::INVALID_INPUT,
                 ));
             }
-            match serde_json::from_str(flags.first().map_or("{}", String::as_str)) {
+            match serde_json::from_str(&json_text(flags.first(), io)?) {
                 Ok(parsed) => input = parsed,
                 Err(_) => {
                     return Ok(printer.call_failure(
@@ -1422,6 +1478,8 @@ fn cli_flags(input: &Value) -> Vec<String> {
                 format!("--{name} <{}>...", flag_value(&items))
             } else if property.get("type") == Some(&json!("boolean")) {
                 format!("--{name}")
+            } else if standard_input(&properties[name], definitions) == StandardInput::Document {
+                format!("--{name} <document>")
             } else {
                 format!("--{name} <{}>", flag_value(property))
             };
@@ -2130,10 +2188,15 @@ fn read_arguments(
     ArgumentsRead::Read(read)
 }
 
-fn parse_flags(args: &[String], schema: &Value) -> Result<Map<String, Value>, UsageError> {
+fn parse_flags(
+    args: &[String],
+    schema: &Value,
+    io: &mut CliIo,
+) -> Result<Map<String, Value>, UsageError> {
     let properties = object_at(schema, "properties");
     let definitions = object_at(schema, "$defs");
     let mut input = Map::new();
+    let mut from_standard_input: Option<(&str, &Value)> = None;
     let mut repeated: Vec<(String, Value, Vec<String>)> = Vec::new();
     let mut remaining = args.iter();
     while let Some(arg) = remaining.next() {
@@ -2143,13 +2206,13 @@ fn parse_flags(args: &[String], schema: &Value) -> Result<Map<String, Value>, Us
                 exit::INVALID_INPUT,
             ));
         };
-        let Some(property) = properties.get(name) else {
+        let Some(declared) = properties.get(name) else {
             return Err(usage_error(
                 format!("Unknown flag --{name}."),
                 exit::INVALID_INPUT,
             ));
         };
-        let property = resolve(property, definitions);
+        let property = resolve(declared, definitions);
         if property.get("type") == Some(&json!("boolean")) {
             input.insert(
                 name.to_owned(),
@@ -2166,6 +2229,19 @@ fn parse_flags(args: &[String], schema: &Value) -> Result<Map<String, Value>, Us
                     exit::INVALID_INPUT,
                 )
             })?;
+        if text == FROM_STANDARD_INPUT
+            && standard_input(declared, definitions) != StandardInput::None
+        {
+            if from_standard_input.is_some() {
+                return Err(usage_error(
+                    TWO_STANDARD_INPUTS_MESSAGE,
+                    exit::INVALID_INPUT,
+                ));
+            }
+            from_standard_input = Some((name, property));
+            input.remove(name);
+            continue;
+        }
         match repeated_items(property, definitions) {
             None => {
                 input.insert(name.to_owned(), value_of(name, &text, property)?);
@@ -2193,6 +2269,12 @@ fn parse_flags(args: &[String], schema: &Value) -> Result<Map<String, Value>, Us
             ),
         };
         input.insert(name, value);
+    }
+    if let Some((name, property)) = from_standard_input
+        && !input.contains_key(name)
+    {
+        let text = standard_input_text(io)?;
+        input.insert(name.to_owned(), value_of(name, &text, property)?);
     }
     for name in schema
         .get("required")

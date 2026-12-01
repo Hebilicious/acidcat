@@ -185,6 +185,7 @@ export const toJsonSchema = (schema: unknown) => {
 export const readJson = async <S extends z.ZodType>(response: Response, schema: S): Promise<z.output<S>> => schema.parse(await response.json());
 
 const Text = z.object({ text: z.string() });
+const Reading = z.object({ text: z.string().meta({ contentMediaType: "text/plain" }), data: z.record(z.string(), z.unknown()).optional() });
 const Key = z.object({ key: z.string() });
 const Hold = z.object({ key: z.string(), marker: z.string().optional() });
 const Keys = z.object({ keys: z.array(z.string()) });
@@ -241,6 +242,7 @@ export const fixture = defineApp<Context>({
             steps: { capability: "fixture.flags", input: { mode: "fast" }, arguments: ["steps"] },
             "ticks-to": { event: "fixture.ticks", arguments: ["count"] },
             page: { capability: "fixture.document", arguments: ["text"] },
+            read: { capability: "fixture.read", arguments: ["text"] },
           },
           default: "quick",
         },
@@ -361,6 +363,15 @@ export const fixture = defineApp<Context>({
       input: Text,
       output: z.string().meta({ contentMediaType: "text/plain" }),
       run: ({ text }) => ok(text),
+    }),
+    defineCapability({
+      id: "fixture.read",
+      description: "Return the input. The text is a plain-text document.",
+      audience: ["cli"],
+      readOnly: true,
+      input: Reading,
+      output: Reading,
+      run: (input) => ok(input),
     }),
     capability({
       id: "fixture.signal",

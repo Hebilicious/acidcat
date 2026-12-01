@@ -120,6 +120,7 @@ async fn cli_for<C: Send + Sync + 'static>(
         stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
         stderr: Box::new(move |text| stderr.lock().unwrap().push_str(text)),
         write: Box::new(move |text| document.lock().unwrap().push_str(text)),
+        stdin: Box::new(|| Ok(Vec::new())),
         cancel: CancellationToken::new(),
     };
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
@@ -350,6 +351,7 @@ async fn an_interrupt_ends_list_of_a_server_that_does_not_answer_with_exit_code_
         stdout: Box::new(|_| {}),
         stderr: Box::new(|_| {}),
         write: Box::new(|_| {}),
+        stdin: Box::new(|| Ok(Vec::new())),
         cancel,
     };
     let code = tokio::time::timeout(
@@ -390,6 +392,7 @@ async fn an_interrupt_before_the_answer_to_watch_exits_with_130_and_writes_nothi
         stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
         stderr: Box::new(move |text| stderr.lock().unwrap().push_str(text)),
         write: Box::new(move |text| document.lock().unwrap().push_str(text)),
+        stdin: Box::new(|| Ok(Vec::new())),
         cancel,
     };
     let code = tokio::time::timeout(

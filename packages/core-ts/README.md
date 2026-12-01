@@ -476,6 +476,8 @@ In each form, a capability with no output schema prints nothing for its value, a
 
 A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form: no quotes, no escapes and no line feed after it. A formatter of the human form does not apply to it, and `list` gives its `mediaType`. With Zod, give the keyword with `meta`: `output: z.string().meta({ contentMediaType: "text/csv" })`. `main` writes the string with `process.stdout.write`; `runCli` writes it with `write` of `CliIo`, or with `stdout` when `write` is not given. `cliOutputKind` and `cliWritten` of `@acid-cat/spec-ts` make these choices.
 
+The value `-` reads a value from [standard input](../../spec/surfaces/cli.md#standard-input): the value of a flag that takes JSON text, the value of the flag of a string property with `contentMediaType` (a document input, with the usage `<document>`), and the JSON input of `call`, `watch` and an alias. With Zod, give the keyword with `meta`: `text: z.string().meta({ contentMediaType: "text/plain" })`. `main` reads the standard input of the process; `runCli` reads `stdin` of `CliIo`, or no bytes when `stdin` is not given. The command line reads standard input only for such a value `-`. `cliStandardInput` of `@acid-cat/spec-ts` makes this choice.
+
 The human form changes only how output looks; exit codes, streams, help and `--version` stay the same:
 
 - A value or a failure goes through its formatter, or the generic layout. A `null` value prints nothing.
