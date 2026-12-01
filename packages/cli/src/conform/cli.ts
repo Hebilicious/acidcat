@@ -153,6 +153,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
       ["a capability outside the target with input that is not JSON has exit code 2", ["call", "fixture.hidden", "{bad"], 2],
       ["a missing required flag has exit code 3", ["fixture", "echo"], 3],
       ["an unknown flag has exit code 3", ["fixture", "echo", "--text", "hello", "--nope", "x"], 3],
+      ["a flag that takes a value, with no argument after it, has exit code 3", ["fixture", "echo", "--text"], 3],
       ["a flag that is not valid has exit code 3", ["fixture", "flags", "--mode", "fast", "--ratio", "soon"], 3],
       ["an item of a repeated flag that is not valid has exit code 3", ["fixture", "flags", "--mode", "fast", "--steps", "1", "--steps", "soon"], 3],
       ["an item of a repeated flag as JSON text that is not valid has exit code 3", ["fixture", "flags", "--mode", "fast", "--steps", '[1,"soon"]'], 3],
@@ -198,6 +199,11 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const expected = { mode: "fast", verbose: true, steps: [2, 1], tags: ["a", "b"] };
       const output = parseJson(result.stdout);
       expect(isDeepStrictEqual(output, expected), `standard output: expected ${JSON.stringify(expected)}, got ${JSON.stringify(output)}`);
+    });
+    check("a flag takes the next argument as its value, also when it starts with -", `${RULE}#commands`, async (signal) => {
+      const result = await run(signal, "fixture", "echo", "--text", "-x");
+      expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
+      expectEqual(parseJson(result.stdout), { text: "-x" }, "standard output");
     });
     check("a first argument -- is ignored", `${RULE}#commands`, async (signal) => {
       const result = await run(signal, "--", "fixture", "echo", "--text", "hello");
@@ -401,6 +407,9 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
     expectOutput(await run(signal, "pick", "--mode=slow", "note"), { mode: "slow", label: "note" });
     expectOutput(await run(signal, "pick", "--label=-note", "fast"), { mode: "fast", label: "-note" });
   });
+  check("a flag of an alias with positional arguments takes the next argument as its value, also when it starts with -", POSITIONAL_ARGUMENTS, async (signal) => {
+    expectOutput(await run(signal, "pick", "slow", "--label", "-x"), { mode: "slow", label: "-x" });
+  });
   check("a repeated argument takes each value that remains", POSITIONAL_ARGUMENTS, async (signal) => {
     expectOutput(await run(signal, "steps", "1", "2", "3"), { mode: "fast", steps: [1, 2, 3] });
     expectOutput(await run(signal, "steps"), { mode: "fast" });
@@ -448,7 +457,6 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
     ["a positional value that is not valid for its property has exit code 3", ["pick", "medium"]],
     ["a value of a repeated argument that is not valid for its items has exit code 3", ["steps", "1", "x"]],
     ["an argument that starts with - is a flag, not a positional value, so it has exit code 3", ["pick", "-x"]],
-    ["an argument that starts with - is not the value of the flag before it, so that flag has no value and exit code 3", ["pick", "slow", "--label", "-x"]],
   ] as const) {
     check(name, POSITIONAL_ARGUMENTS, async (signal) => {
       await expectUsageError(run(signal, ...args), 3);
