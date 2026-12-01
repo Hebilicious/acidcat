@@ -1,8 +1,8 @@
 import { createServer, request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { requestOf, router } from "@acid-cat/cores-internal/node-server";
-import { callFailure, ok } from "@acid-cat/spec-ts";
+import { baseUrl, portInUse, requestOf, router } from "@acid-cat/cores-internal/node-server";
+import { ok } from "@acid-cat/spec-ts";
 import type { CallFailure, Result } from "@acid-cat/spec-ts";
 
 export { webhookDelivery } from "./webhook.ts";
@@ -108,7 +108,7 @@ export function serve(handler: WebHandler | Routes, options: ServeOptions | Unix
     server.listen(options.port ?? 3000, hostname, () => {
       const address = server.address();
       const port = typeof address === "object" && address !== null ? address.port : 0;
-      listening({ url: `http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${port}`, port, close, [Symbol.asyncDispose]: close });
+      listening({ url: baseUrl(hostname, port), port, close, [Symbol.asyncDispose]: close });
     });
   });
 }
@@ -132,10 +132,9 @@ export async function serveUntilCancelled(
   options: (ServeOptions | UnixServeOptions) & UntilCancelled,
 ): Promise<Result<null, never> | CallFailure> {
   const served = await serve(handler, options).catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && error.code === "EADDRINUSE" && "port" in error && typeof error.port === "number") {
-      return callFailure("unavailable", `The port ${error.port} is in use.`);
-    }
-    throw error;
+    const failure = portInUse(error);
+    if (failure === undefined) throw error;
+    return failure;
   });
   if ("kind" in served) return served;
   try {

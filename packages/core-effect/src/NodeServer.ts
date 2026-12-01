@@ -5,8 +5,7 @@ import type { ListenOptions } from "node:net";
 import { Data, Effect, Exit, FiberSet, Layer } from "effect";
 import type { Scope } from "effect";
 
-import { requestOf, router } from "@acid-cat/cores-internal/node-server";
-import { callFailure } from "@acid-cat/spec-ts";
+import { baseUrl, portInUse, requestOf, router } from "@acid-cat/cores-internal/node-server";
 
 import * as Session from "./Session.ts";
 
@@ -99,7 +98,7 @@ const serveOn = Effect.fnUntraced(function* (handler: WebHandler | Routes, optio
   const { host } = listenOn;
   const listened = server.address();
   const port = typeof listened === "object" && listened !== null ? listened.port : 0;
-  const address: Address = { url: `http://${host.includes(":") ? `[${host}]` : host}:${port}`, port };
+  const address: Address = { url: baseUrl(host, port), port };
   return address;
 });
 
@@ -124,10 +123,10 @@ export const serveUntilCancelled = (handler: WebHandler | Routes, options: (Serv
     }),
   );
 
-const inUse = ({ cause }: ServeError) =>
-  cause instanceof Error && "code" in cause && cause.code === "EADDRINUSE" && "port" in cause && typeof cause.port === "number"
-    ? Effect.fail(new Session.CallFailed(callFailure("unavailable", `The port ${cause.port} is in use.`)))
-    : Effect.die(cause);
+const inUse = ({ cause }: ServeError) => {
+  const failure = portInUse(cause);
+  return failure === undefined ? Effect.die(cause) : Effect.fail(new Session.CallFailed(failure));
+};
 
 /**
  * A layer that serves the handlers while it is built. Run it as a program with `Layer.launch`, which serves until the

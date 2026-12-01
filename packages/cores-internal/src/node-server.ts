@@ -1,6 +1,20 @@
 import type { IncomingMessage } from "node:http";
 
+import { callFailure } from "@acid-cat/spec-ts";
+import type { CallFailure } from "@acid-cat/spec-ts";
+
 import { servedUntil } from "./server-closing.ts";
+
+/** The base URL of a server that listens on `host` and `port`. */
+export const baseUrl = (host: string, port: number): string => `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
+
+/** The call failure of a server that cannot listen because its port is in use, or `undefined` for an other error. */
+export function portInUse(error: unknown): CallFailure | undefined {
+  if (error instanceof Error && "code" in error && error.code === "EADDRINUSE" && "port" in error && typeof error.port === "number") {
+    return callFailure("unavailable", `The port ${error.port} is in use.`);
+  }
+  return undefined;
+}
 
 type Routes<Handler> = { readonly [prefix: string]: Handler };
 
