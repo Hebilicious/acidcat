@@ -5,6 +5,7 @@ import type { Scope } from "effect";
 
 import { App, Capability, Event, Http, Mcp, Session } from "@acid-cat/core-effect";
 import type { Provider } from "@acid-cat/core-effect";
+import type { ServeError } from "@acid-cat/core-effect/NodeServer";
 
 import * as catalog from "./catalog.generated.ts";
 import type { Schedule, Status } from "./catalog.generated.ts";
@@ -42,7 +43,7 @@ export class Network extends Context.Service<
     readonly listen: (
       routes: { readonly [prefix: string]: (request: Request) => Promise<Response> },
       port: number | undefined,
-    ) => Effect.Effect<{ readonly url: string }, never, Scope.Scope>;
+    ) => Effect.Effect<{ readonly url: string }, ServeError, Scope.Scope>;
   }
 >()("aircon/Network") {}
 
@@ -140,6 +141,12 @@ export const statusChanged = Event.make({
 
 const cannotServe = new Session.CallFailed(callFailure("unavailable", "This program cannot serve the unit."));
 
+const portInUse = (error: unknown): error is Error & { readonly port: number } =>
+  error instanceof Error && "code" in error && error.code === "EADDRINUSE" && "port" in error && typeof error.port === "number";
+
+const inUse = (error: ServeError) =>
+  portInUse(error.cause) ? Effect.fail(new Session.CallFailed(callFailure("unavailable", `The port ${error.cause.port} is in use.`))) : Effect.die(error);
+
 const serving = <R>(app: () => App.App<R>) =>
   [
     Capability.make({
@@ -153,7 +160,7 @@ const serving = <R>(app: () => App.App<R>) =>
           const api = (request: Request) => Effect.runPromise(Effect.provideContext(Http.handle(app(), request, { allowedOrigins: [], target: "api", base: "/api" }), context));
           yield* Effect.scoped(
             Effect.gen(function* () {
-              const { url } = yield* network.value.listen({ "/api": api }, port);
+              const { url } = yield* network.value.listen({ "/api": api }, port).pipe(Effect.catchTag("ServeError", inUse));
               yield* Console.error(`${url}/api`);
               yield* Session.cancelled;
             }),

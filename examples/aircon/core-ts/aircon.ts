@@ -180,13 +180,21 @@ const cancelled = (signal: AbortSignal) =>
 
 const cannotServe = () => callFailure("unavailable", "This program cannot serve the unit.");
 
+const portInUse = (error: unknown): error is Error & { readonly port: number } =>
+  error instanceof Error && "code" in error && error.code === "EADDRINUSE" && "port" in error && typeof error.port === "number";
+
 const serving = (app: () => App<Context>) => [
   capability({
     ...catalog.airconServerRun,
     finishAfterCancel: true,
     run: async ({ port }, { context, signal }) => {
       if (context.listen === undefined) return cannotServe();
-      const server = await context.listen({ "/api": httpHandler(app(), { allowedOrigins: [], target: "api", base: "/api", context }) }, port);
+      const routes = { "/api": httpHandler(app(), { allowedOrigins: [], target: "api", base: "/api", context }) };
+      const server = await context.listen(routes, port).catch((error: unknown) => {
+        if (portInUse(error)) return callFailure("unavailable", `The port ${error.port} is in use.`);
+        throw error;
+      });
+      if ("kind" in server) return server;
       console.error(`${server.url}/api`);
       await cancelled(signal);
       await server.close();

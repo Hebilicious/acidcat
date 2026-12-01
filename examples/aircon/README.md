@@ -107,7 +107,7 @@ Each command of the program comes from the catalog. A server and an MCP server a
 
 | Command | Capability | What it does |
 | --- | --- | --- |
-| `aircon serve [--port <integer>]` | `aircon.server.run` | Serves the [HTTP surface](../../spec/surfaces/http.md) of the `api` target at `/api`, on each network interface, and writes its URL on standard error. The default port is 0: the system chooses a free port. Ctrl+C closes the server, and the program exits with 0. |
+| `aircon serve [--port <integer>]` | `aircon.server.run` | Serves the [HTTP surface](../../spec/surfaces/http.md) of the `api` target at `/api`, on each network interface, and writes its URL on standard error. The default port is 0: the system chooses a free port. Ctrl+C closes the server, and the program exits with 0. If the port is in use, the call fails with `unavailable` and the message `The port <port> is in use.`, and the program exits with 4. |
 | `aircon mcp` | `aircon.mcp.serve` | Serves the [MCP surface through stdio](../../spec/surfaces/mcp.md#stdio) for the `mcp` target, until the client closes standard input. Standard output has only MCP messages. |
 
 `aircon serve --help` writes the usage and the description, and `list` has both capabilities, as for each other command. `aircon.server.run` [finishes after a cancellation](../../spec/invocation.md#cancellation-and-concurrency): after Ctrl+C, it closes the server and ends the call with its value. The program gives a grace period of five seconds, because an open request can keep the server open: an open subscription, such as `follow`, keeps it open until the grace period ends, and the program then exits with 130.

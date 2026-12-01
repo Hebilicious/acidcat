@@ -2,7 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use acid_cat_core::cli::{CliFormats, CliOutput, CliUi, OutputDefault, OutputForm};
 use acid_cat_core::{
-    App, Application, Availability, Defect, Emitted, Outcome, Provider, RunResult, fail, fail_call,
+    App, Application, Availability, CallFailure, Defect, Emitted, Kind, Outcome, Provider,
+    RunResult, fail, fail_call,
 };
 use futures::future::BoxFuture;
 use serde::Serialize;
@@ -149,7 +150,13 @@ async fn serve_api(
         }
         None => {
             let port = u16::try_from(port.unwrap_or(0)).map_err(Defect::from)?;
-            let served = serve(([0, 0, 0, 0], port).into(), routes).await?;
+            let served = match serve(([0, 0, 0, 0], port).into(), routes).await {
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                    let message = format!("The port {port} is in use.");
+                    return fail_call(CallFailure::new(Kind::Unavailable, message));
+                }
+                served => served?,
+            };
             (served.url(), Box::pin(served.close()))
         }
     };
