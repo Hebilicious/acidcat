@@ -1,3 +1,4 @@
+import { capabilityOutsideTarget, detached, eventOutsideTarget } from "@acid-cat/cores-internal/handles";
 import { AVAILABLE, CallFailureError, callFailure, isCallFailure, targetCatalog, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogDocument, Emitted, Outcome, Result } from "@acid-cat/spec-ts";
 
@@ -47,11 +48,6 @@ type InputOf<D extends { readonly input?: StandardSchemaV1 | undefined }> = Stan
 
 export type EventHandleOf<E extends AnyEventDefinition> = [E] extends [EventParts<infer Payload, string>] ? EventHandle<InputOf<E>, Payload> : never;
 
-function eventOutsideTarget<Input, Payload>(event: { readonly id: string; readonly description: string }): EventHandle<Input, Payload> {
-  const reject = () => Promise.reject(new CallFailureError(callFailure("unknown-capability", `There is no event ${event.id}.`)));
-  return { id: event.id, description: event.description, audience: [], subscribe: reject, subscribeExternal: reject };
-}
-
 /**
  * The handle of a capability (spec/surfaces/typescript.md#handles). `Input`, `Value`, `Failure` and `State` are the
  * types of the schemas of the capability. `session.handle` gives a handle with these types. A handle of
@@ -72,20 +68,6 @@ export interface Handle<Input = never, Value = unknown, Failure = unknown, State
 
 export type HandleOf<C extends AnyCapability> =
   [C] extends [CapabilityParts<never, infer Value, infer Failures, infer State, string>] ? Handle<InputOf<C>, Value, FailureOf<Failures>, State> : never;
-
-function outsideTarget<Input, Value, Failure, State>(capability: { readonly id: string; readonly description: string }): Handle<Input, Value, Failure, State> {
-  const failure = callFailure("unknown-capability", `There is no capability ${capability.id}.`);
-  const unavailable: Availability = { available: false, reason: failure.message };
-  const reject = () => Promise.reject(new CallFailureError(failure));
-  return {
-    id: capability.id,
-    description: capability.description,
-    audience: [],
-    availability: { getSnapshot: () => unavailable, subscribe: () => ({ unsubscribe() {} }) },
-    execute: reject,
-    invokeExternal: reject,
-  };
-}
 
 /** A session. Its functions do not use `this`, so code can pass them on alone, for example `onClose(session.dispose)`. */
 export interface Session<Context = unknown> extends Provider {
@@ -311,7 +293,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     capability: Capability<Context, Input, Value, Failures, State, Id>,
   ): Handle<Input, Value, FailureOf<Failures>, State> {
     const entry = served.get(capability.id);
-    if (entry === undefined || entry.capability !== capability) return outsideTarget(capability);
+    if (entry === undefined || entry.capability !== capability) return capabilityOutsideTarget(capability);
     const state = capability.state?.source(options.context);
     const run = async (input: Input, call: Call<Context>) => {
       const ran = await (capability.input === undefined ? capability.run({}, call) : capability.run(input, call));
@@ -563,13 +545,6 @@ async function checkPayload<Payload>(schema: StandardSchemaV1<unknown, Payload> 
   const checked = await schema["~standard"].validate(data);
   if (checked.issues !== undefined) throw new Error(`The data of an occurrence does not agree with the payload schema: ${checked.issues[0]?.message}`);
   return structuredClone(checked.value);
-}
-
-function detached<T>(source: Observable<T>): Observable<T> {
-  return {
-    getSnapshot: () => structuredClone(source.getSnapshot()),
-    subscribe: (listener) => source.subscribe((value) => listener(structuredClone(value))),
-  };
 }
 
 async function checkResult(capability: AnyCapability<never>, result: Result<unknown, unknown>): Promise<Outcome<unknown, unknown>> {
