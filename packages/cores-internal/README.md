@@ -1,6 +1,6 @@
 # @acid-cat/cores-internal
 
-The run-time code that `@acid-cat/core-ts` and `@acid-cat/core-effect` share. It is plain TypeScript, with no dependency, so that `@acid-cat/core-ts` keeps no third-party run-time dependency. Code that needs Effect stays in `@acid-cat/core-effect`.
+The run-time code that `@acid-cat/core-ts` and `@acid-cat/core-effect` share. It is plain TypeScript. Its only dependency is `@acid-cat/spec-ts`, which each package that bundles it lists in `dependencies`, so that `@acid-cat/core-ts` keeps no third-party run-time dependency. Code that needs Effect stays in `@acid-cat/core-effect`.
 
 The package is private, and it is never published. Each core lists it in `devDependencies` and imports a module by its path, for example `@acid-cat/cores-internal/server-closing`. `@acid-cat/mcp-handshake` also lists it, for one module: `request-body`, which reads the body of a request up to a limit. In the workspace, the import resolves to the TypeScript source. The `build` task of each of these packages bundles the modules that it imports into its `dist/` ([`scripts/build-package.ts`](../../scripts/build-package.ts)), so a user of these packages installs nothing more.
 
