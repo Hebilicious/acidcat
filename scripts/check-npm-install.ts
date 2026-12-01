@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { dependencies, manifestPaths, npmPackages, pack, parseObject, root, sharedPackage, stringMember } from "./npm-packages.ts";
+import { dependencies, manifestPaths, npmPackages, pack, parseObject, root, sharedPackage, stringArrayRecord, stringMember } from "./npm-packages.ts";
 
 const project = path.join(root, ".out", "npm-install");
 rmSync(project, { recursive: true, force: true });
@@ -34,14 +34,7 @@ const lockedVersions = Object.fromEntries(
 
 const specifiers = packages.flatMap(({ name, file, manifest }) => Object.keys(manifestPaths(manifest, "exports", file)).map((subpath) => name + subpath.slice(1)));
 
-const importEach = specifiers
-  .map((specifier, index) =>
-    specifier.endsWith(".json") ? `import json${index} from "${specifier}" with { type: "json" };` : `import * as module${index} from "${specifier}";`,
-  )
-  .join("\n");
-
-const program = `${importEach}
-import { defineApp, defineCapability, httpHandler, ok } from "@acid-cat/core-ts";
+const program = `import { defineApp, defineCapability, httpHandler, ok } from "@acid-cat/core-ts";
 import { serve } from "@acid-cat/core-ts/node";
 import { App, Capability, Http } from "@acid-cat/core-effect";
 import { Effect } from "effect";
@@ -96,6 +89,24 @@ const mentions = packages.flatMap(({ name }) =>
     }),
 );
 if (mentions.length > 0) throw new Error(`These installed files name ${sharedPackage}, which is not published:\n${mentions.join("\n")}`);
+
+const listNames = `const names = {};
+for (const specifier of JSON.parse(process.argv[1])) names[specifier] = Object.keys(await import(specifier));
+console.log(JSON.stringify(names));`;
+const modules = specifiers.filter((specifier) => !specifier.endsWith(".json"));
+const runtimeNames = stringArrayRecord(
+  execFileSync("node", ["--input-type=module", "--eval", listNames, JSON.stringify(modules)], { cwd: project, encoding: "utf8" }),
+  "The names that each module exports at run time",
+);
+
+const exportsFile = specifiers
+  .map((specifier, index) => {
+    if (specifier.endsWith(".json")) return `import json${index} from "${specifier}" with { type: "json" };`;
+    const names = (runtimeNames[specifier] ?? []).map((name) => `${JSON.stringify(name)}: true`).join(", ");
+    return `import * as module${index} from "${specifier}";\nexport const names${index} = { ${names} } satisfies Record<keyof typeof module${index}, true>;`;
+  })
+  .join("\n");
+writeFileSync(path.join(project, "exports.ts"), exportsFile);
 
 run(path.join(root, "node_modules", ".bin", "tsc"), ["-p", "."]);
 run("node", ["main.ts"]);

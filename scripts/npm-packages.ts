@@ -42,6 +42,15 @@ export function stringRecord(value: unknown, what: string): Record<string, strin
   return record;
 }
 
+export function stringArrayRecord(text: string, what: string): Record<string, string[]> {
+  const record: Record<string, string[]> = {};
+  for (const [key, member] of Object.entries(parseObject(text, what))) {
+    if (!Array.isArray(member) || !member.every((each) => typeof each === "string")) throw new Error(`${what}: "${key}" is not an array of strings.`);
+    record[key] = member;
+  }
+  return record;
+}
+
 export function manifestPaths(manifest: JsonObject, member: "exports" | "bin", what: string): Record<string, string> {
   const value = manifest[member];
   if (value === undefined) return {};

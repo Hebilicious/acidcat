@@ -35,9 +35,9 @@ The private package `@acid-cat/shared-ts` is in the same `linked-versions` group
 
 ## The build and its checks
 
-- `moon run :build` builds each npm package into `dist/` with tsdown. `scripts/npm-build.ts` holds the one config: ESM for Node.js 24, one JavaScript file for each source module, and the declarations of each entry. It keeps every package external except the private package `@acid-cat/shared-ts`, whose code and types it bundles. The `build` task is in `.moon/tasks/npm-package.yml`, for each project with the tag `npm-package`.
+- `moon run :build` builds each npm package into `dist/` with tsdown. `scripts/npm-build.ts` holds the one config: ESM for Node.js 24, one JavaScript file and one declaration file for each export and each `bin`, and shared chunks. It keeps every package external except the private package `@acid-cat/shared-ts`, whose code and types it bundles. The `build` task is in `.moon/tasks/npm-package.yml`, for each project with the tag `npm-package`.
 - The build fails when a file in `dist/`, a declaration file included, imports a package that is not in `dependencies`, `peerDependencies` or `optionalDependencies`, or a Node.js built-in module (`deps.onlyImport` of tsdown). tsdown does not see a `require()` call.
-- `moon run npm-install` packs the six packages, installs the tarballs into a new project in `.out/npm-install/`, type-checks a file that imports each export with `skipLibCheck: false`, runs a program that calls an application of each core through HTTP, and runs `acid-cat --version`. It fails when an installed file names `@acid-cat/shared-ts`. When it fails, read the error of `tsc` or `node`: it names the file of the tarball.
+- `moon run npm-install` packs the six packages, installs the tarballs into a new project in `.out/npm-install/`, type-checks a file that imports each export with `skipLibCheck: false`, runs a program that calls an application of each core through HTTP, and runs `acid-cat --version`. It fails when the declarations of an export give a value name that its module does not have at run time, or the reverse, and when an installed file names `@acid-cat/shared-ts`. When it fails, read the error of `tsc` or `node`: it names the file of the tarball.
 
 ## Add an npm package
 

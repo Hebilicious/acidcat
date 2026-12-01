@@ -10,7 +10,6 @@ export function npmPackageConfig(): UserConfig {
     entry: [...sources("exports"), ...sources("bin")],
     format: "esm",
     platform: "node",
-    unbundle: true,
     dts: true,
     fixedExtension: false,
     deps: {

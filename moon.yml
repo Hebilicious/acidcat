@@ -69,7 +69,7 @@ tasks:
     inputs: ["scripts/npm-packages.ts", "scripts/check-npm-packages.ts", "packages/**/package.json", "release-please-config.json"]
 
   npm-install:
-    description: "Pack the npm packages, install the tarballs into a new project, type-check a file that imports each export with the declarations of every package, run a program that calls an application of each core, and run `acid-cat --version`. It fails when an installed file names the package that the builds bundle."
+    description: "Pack the npm packages, install the tarballs into a new project, type-check a file that imports each export with the declarations of every package, check that the declarations of each export give as values the names that its module has at run time, run a program that calls an application of each core, and run `acid-cat --version`. It fails when an installed file names the package that the builds bundle."
     command: "node"
     args: ["scripts/check-npm-install.ts"]
     deps: ["#npm-package:build"]
