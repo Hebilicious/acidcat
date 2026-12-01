@@ -65,7 +65,7 @@ A **session** is one period in which one client calls the capabilities of one ta
 
 - Each call ends exactly one time. A call never gets the outcome of a different call.
 - When a client cancels a call, only that call stops. Work that other calls wait for continues.
-- A cancellation asks the work of the call to stop. The provider can end the call as `cancelled` at once. It can also let the work stop cleanly, for example a server that closes its connections. Then the call ends when the work ends, with the outcome of the work: a value, a failure or a call failure. After a client cancels a call, it MUST accept each of these outcomes.
+- A cancellation asks the work of the call to stop. The provider can end the call as `cancelled` at once. It can also let the work stop cleanly, for example a server that closes its connections. Then the call ends when the work ends, with the outcome of the work: a value, a failure or a call failure. A client that cancels a call can thus get an outcome other than `cancelled`.
 - When a session closes, it cancels its calls in the same way. When the client of a call goes away, for example when it closes an HTTP request, the call is cancelled, and no client gets the outcome. In both cases, the provider can still let the work stop cleanly.
 - When a call arrives during other work, the provider decides what to do. It can run the two at the same time, join them, reject the new call, replace the old work, or stop the old work.
 - If the provider uses a failure to reject or replace a call, that failure MUST be in `failures`.
