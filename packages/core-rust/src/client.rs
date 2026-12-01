@@ -20,22 +20,17 @@ pub(crate) async fn connect(
         .trim_end_matches(']')
         .to_owned();
     let port = url.port_u16().unwrap_or(if secure { 443 } else { 80 });
-    let address: SocketAddr = match host.parse::<IpAddr>() {
-        Ok(ip) if accepts(&ip) => SocketAddr::new(ip, port),
-        Ok(_) => return Err("connection_refused"),
-        Err(_) => {
-            let addresses = tokio::net::lookup_host((host.as_str(), port))
-                .await
-                .map_err(|_| "connection_refused")?;
-            addresses
-                .into_iter()
-                .find(|address| accepts(&address.ip()))
-                .ok_or("connection_refused")?
-        }
+    let addresses: Vec<SocketAddr> = match host.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, port)],
+        Err(_) => tokio::net::lookup_host((host.as_str(), port))
+            .await
+            .map_err(|_| "connection_refused")?
+            .collect(),
     };
-    let stream = TcpStream::connect(address)
-        .await
-        .map_err(|_| "connection_refused")?;
+    let accepted = addresses
+        .into_iter()
+        .filter(|address| accepts(&address.ip()));
+    let stream = connect_first(accepted).await.ok_or("connection_refused")?;
     let _ = stream.set_nodelay(true);
     if !secure {
         return handshake(stream).await;
@@ -46,6 +41,15 @@ pub(crate) async fn connect(
         .await
         .map_err(|_| "tls_error")?;
     handshake(tls).await
+}
+
+async fn connect_first(addresses: impl IntoIterator<Item = SocketAddr>) -> Option<TcpStream> {
+    for address in addresses {
+        if let Ok(stream) = TcpStream::connect(address).await {
+            return Some(stream);
+        }
+    }
+    None
 }
 
 #[cfg(unix)]
@@ -178,5 +182,33 @@ impl rustls::client::danger::ServerCertVerifier for Verifier {
         self.provider
             .signature_verification_algorithms
             .supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+
+    use tokio::net::TcpListener;
+
+    use super::connect_first;
+
+    #[tokio::test]
+    async fn connect_first_reaches_a_later_address_when_an_earlier_one_has_no_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("the listener binds");
+        let listening = listener.local_addr().expect("the listener has an address");
+        let silent = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), listening.port());
+
+        let stream = connect_first([silent, listening])
+            .await
+            .expect("the client connects");
+
+        assert_eq!(
+            stream.peer_addr().expect("the stream has a peer"),
+            listening
+        );
+        listener.accept().await.expect("the listener accepts");
     }
 }
