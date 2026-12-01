@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -134,6 +134,65 @@ for (const { keyword, value, at } of cases) {
 }
 `);
   assert.equal(program.status, 0, program.stderr);
+});
+
+test("generate --core ts and --core effect write a file that passes the strict type check for each form of schema and declaration", (t) => {
+  const { folder, file } = folderOf(t);
+  const closed = (properties: object, required: readonly string[]) => ({ type: "object", properties, required, additionalProperties: false });
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["typescript"] } },
+    $defs: {
+      Note: { description: "A note with no keyword to check." },
+      Tree: closed({ name: { type: "string" }, children: { type: "array", items: { $ref: "#/$defs/Tree" } } }, ["name"]),
+      Word: { type: "string", minLength: 1 },
+      StoreSaveInput: { type: "integer" },
+    },
+    capabilities: {
+      "store.save": {
+        description: "Save a value of each form.",
+        audience: ["app"],
+        input: closed({
+          note: { $ref: "#/$defs/Note" },
+          tree: { $ref: "#/$defs/Tree" },
+          word: { $ref: "#/$defs/Word", maxLength: 9 },
+          alias: { $ref: "#/$defs/StoreSaveInput" },
+          choice: { oneOf: [{ type: "string" }, { type: "integer" }] },
+          either: { anyOf: [{ type: "boolean" }, { type: "null" }] },
+          both: { allOf: [{ type: "number", minimum: 0, exclusiveMaximum: 10 }, { maximum: 9, exclusiveMinimum: -1 }] },
+          other: { not: { type: "string" } },
+          level: { enum: ["low", { high: [1] }] },
+          fixed: { const: { a: [1, 2] } },
+          list: { const: [1, "two"] },
+          tags: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 3 },
+          code: { type: "string", minLength: 2, maxLength: 8, pattern: "^[a-z]+$" },
+          "max-age": { type: "integer" },
+          "1st": { type: "boolean" },
+          class: { type: "string" },
+          default: { type: "number" },
+          labels: { type: "object", additionalProperties: { description: "Any label." } },
+        }, ["tree", "class"]),
+        output: { not: {} },
+        failures: { Busy: closed({ retryAfterSeconds: { type: "integer", minimum: 1 } }, ["retryAfterSeconds"]) },
+        state: { $ref: "#/$defs/Tree" },
+      },
+      "store.ping": { description: "Check that the store answers.", audience: ["app"] },
+    },
+    events: { "store.saved": {
+      description: "A value was saved.",
+      audience: ["app"],
+      input: { type: "object", properties: { since: { type: "string", format: "date-time" } } },
+      payload: closed({ note: { $ref: "#/$defs/Note" } }, ["note"]),
+    } },
+  }));
+  for (const core of ["ts", "effect"]) {
+    const written = generate(file, core, join(folder, `${core}.ts`));
+    assert.equal(written.status, 0, written.stderr);
+  }
+  symlinkSync(fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url)), join(folder, "node_modules"));
+  writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ extends: fileURLToPath(new URL("../../../tsconfig.base.json", import.meta.url)), include: ["ts.ts", "effect.ts"] }));
+  const compiler = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)), "-p", folder], { encoding: "utf-8" });
+  assert.equal(compiler.status, 0, compiler.stdout + compiler.stderr);
 });
 
 test("generate --core ts and --core effect stop at a keyword that they cannot check, and write no file", (t) => {
