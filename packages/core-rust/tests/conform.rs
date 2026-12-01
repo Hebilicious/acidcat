@@ -101,15 +101,34 @@ fn assert_conforms(args: &[&str], minimum: usize) -> Value {
     report
 }
 
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let directory =
+            std::env::temp_dir().join(format!("acid-cat-core-rust-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("the directory is made");
+        Scratch(directory)
+    }
+
+    fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 struct Certificate {
-    directory: PathBuf,
+    directory: Scratch,
 }
 
 impl Certificate {
     fn new() -> Certificate {
-        let directory =
-            std::env::temp_dir().join(format!("acid-cat-core-rust-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("the directory of the certificate");
+        let directory = Scratch::new("certificate");
         let status = Command::new("openssl")
             .args([
                 "req",
@@ -142,12 +161,6 @@ impl Certificate {
 
     fn file(&self, name: &str) -> String {
         self.directory.join(name).to_string_lossy().into_owned()
-    }
-}
-
-impl Drop for Certificate {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
 
@@ -223,13 +236,71 @@ fn wait_for(path: &Path, what: &str) {
 }
 
 #[cfg(unix)]
+fn send_interrupt(child: &Child) -> Instant {
+    let sent = Instant::now();
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    sent
+}
+
+#[cfg(unix)]
+struct Exited {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    after_interrupt: Duration,
+}
+
+/// Starts the fixture, waits for its marker file, and interrupts it. `interrupt` gives the time just before the signal
+/// that the measure starts from, so the measure never starts after the clock of the fixture. A fixture that has not
+/// exited at the deadline is killed, and its code is `None`.
+#[cfg(unix)]
+fn interrupted_after_marker(
+    fixture: &mut Command,
+    marker: &Path,
+    interrupt: impl FnOnce(&Child) -> Instant,
+) -> Exited {
+    let mut child = fixture
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the fixture starts");
+    wait_for(marker, "did not write its marker file");
+    let interrupted = interrupt(&child);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the status of the fixture") {
+            break Some(status);
+        }
+        if interrupted.elapsed() > DEADLINE {
+            child.kill().expect("the fixture stops");
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let after_interrupt = interrupted.elapsed();
+    let (mut stdout, mut stderr) = (String::new(), String::new());
+    if status.is_some() {
+        use std::io::Read;
+        let mut out = child.stdout.take().expect("standard output");
+        out.read_to_string(&mut stdout)
+            .expect("standard output is text");
+        let mut err = child.stderr.take().expect("standard error");
+        err.read_to_string(&mut stderr)
+            .expect("standard error is text");
+    }
+    Exited {
+        code: status.and_then(|status| status.code()),
+        stdout,
+        stderr,
+        after_interrupt,
+    }
+}
+
+#[cfg(unix)]
 fn interrupted_blocking(args: &[&str], interrupts: usize) -> Interrupted {
-    let directory = std::env::temp_dir().join(format!(
-        "acid-cat-core-rust-interrupt-{}-{}-{interrupts}",
-        std::process::id(),
-        args[0]
-    ));
-    std::fs::create_dir_all(&directory).expect("the directory is made");
+    let directory = Scratch::new(&format!("interrupt-{}-{interrupts}", args[0]));
     let marker = directory.join("held");
     let record = directory.join("exit");
     let mut fixture = Command::new(fixture());
@@ -238,63 +309,28 @@ fn interrupted_blocking(args: &[&str], interrupts: usize) -> Interrupted {
         .args(args)
         .arg("--marker")
         .arg(&marker)
-        .env("FIXTURE_EXIT_RECORD", &record)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .env("FIXTURE_EXIT_RECORD", &record);
     if interrupts == 2 {
         fixture.env("FIXTURE_HOLD_FIRST_INTERRUPT_UNTIL_SECOND", "1");
     }
-    let mut child = fixture.spawn().expect("the fixture starts");
-    wait_for(&marker, "did not write its marker file");
-    let interrupt = || {
-        Command::new("kill")
-            .args(["-INT", &child.id().to_string()])
-            .status()
-            .expect("kill runs");
-    };
-    let mut interrupted = Instant::now();
-    interrupt();
-    if interrupts == 2 {
+    let exited = interrupted_after_marker(&mut fixture, &marker, |child| {
+        let first = send_interrupt(child);
+        if interrupts == 1 {
+            return first;
+        }
         // The fixture holds the cancellation of the first interrupt until the second interrupt reaches the process, so
         // the grace period cannot start before the second interrupt, however slow the computer.
         wait_for(
             &directory.join("held.cancelled"),
             "did not write its marker file when it was cancelled",
         );
-        interrupted = Instant::now();
-        interrupt();
-    }
-    let status = exit_before_the_deadline(&mut child, interrupted);
-    let elapsed = interrupted.elapsed();
-    let mut stderr = String::new();
-    if status.is_some() {
-        std::io::Read::read_to_string(
-            &mut child.stderr.take().expect("standard error"),
-            &mut stderr,
-        )
-        .expect("standard error is text");
-    }
-    let exited_on = std::fs::read_to_string(&record).unwrap_or_default();
-    let _ = std::fs::remove_dir_all(&directory);
+        send_interrupt(child)
+    });
     Interrupted {
-        code: status.and_then(|status| status.code()),
-        stderr,
-        after_interrupt: elapsed,
-        exited_on,
-    }
-}
-
-#[cfg(unix)]
-fn exit_before_the_deadline(child: &mut Child, from: Instant) -> Option<std::process::ExitStatus> {
-    loop {
-        if let Some(status) = child.try_wait().expect("the status of the fixture") {
-            return Some(status);
-        }
-        if from.elapsed() > DEADLINE {
-            child.kill().expect("the fixture stops");
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(5));
+        code: exited.code,
+        stderr: exited.stderr,
+        after_interrupt: exited.after_interrupt,
+        exited_on: std::fs::read_to_string(&record).unwrap_or_default(),
     }
 }
 
@@ -309,52 +345,24 @@ struct Served {
 
 #[cfg(unix)]
 fn interrupted_while_serving(grace: Duration, stuck: bool) -> (Served, Duration) {
-    let directory = std::env::temp_dir().join(format!(
-        "acid-cat-core-rust-serving-{}-{stuck}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&directory).expect("the directory is made");
+    let directory = Scratch::new(&format!("serving-{stuck}"));
     let marker = directory.join("serving");
     let mut fixture = Command::new(fixture());
     fixture
         .args(["cli-finishing", "fixture", "serve", "--marker"])
         .arg(&marker)
-        .env("FIXTURE_INTERRUPT_GRACE_MS", grace.as_millis().to_string())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .env("FIXTURE_INTERRUPT_GRACE_MS", grace.as_millis().to_string());
     if stuck {
         fixture.arg("--stuck");
     }
-    let mut child = fixture.spawn().expect("the fixture starts");
-    wait_for(&marker, "did not write its marker file");
-    Command::new("kill")
-        .args(["-INT", &child.id().to_string()])
-        .status()
-        .expect("kill runs");
-    let interrupted = Instant::now();
-    let status = exit_before_the_deadline(&mut child, interrupted);
-    let elapsed = interrupted.elapsed();
-    let (mut stdout, mut stderr) = (String::new(), String::new());
-    if status.is_some() {
-        use std::io::Read;
-        let mut out = child.stdout.take().expect("standard output");
-        out.read_to_string(&mut stdout)
-            .expect("standard output is text");
-        let mut err = child.stderr.take().expect("standard error");
-        err.read_to_string(&mut stderr)
-            .expect("standard error is text");
-    }
-    let closed = directory.join("serving.closed").exists();
-    let _ = std::fs::remove_dir_all(&directory);
-    (
-        Served {
-            code: status.and_then(|status| status.code()),
-            stdout,
-            stderr,
-            closed,
-        },
-        elapsed,
-    )
+    let exited = interrupted_after_marker(&mut fixture, &marker, send_interrupt);
+    let served = Served {
+        code: exited.code,
+        stdout: exited.stdout,
+        stderr: exited.stderr,
+        closed: directory.join("serving.closed").exists(),
+    };
+    (served, exited.after_interrupt)
 }
 
 #[cfg(unix)]

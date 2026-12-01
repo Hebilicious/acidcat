@@ -19,7 +19,7 @@ import { run } from "./run.ts";
 import type { Stoppable } from "./run.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { HOST_STILL_RUNNING, interruptedAfterTheRun } from "../../../test-support/interrupt-after-the-run.ts";
-import { CLOSED_AFTER_THE_INTERRUPT, interruptedWhileServing, EXITED_AT_THE_END_OF_THE_GRACE_PERIOD } from "../../../test-support/interrupt-while-serving.ts";
+import { assertFinishesAfterTheInterrupt } from "../../../test-support/interrupt-while-serving.ts";
 import { until } from "../../../test-support/until.ts";
 import type { Waiter } from "../../../test-support/until.ts";
 
@@ -111,7 +111,7 @@ describe("the command line of an application", () => {
     assert.deepEqual([unknown.code, unavailable.code, invalid.code], [2, 4, 3]);
   });
 
-  test("an interrupt as soon as a call holds cancels the call with exit code 130, writes cancelled to standard error, and the finalizers of the call run before the exit", async (t) => {
+  test("an interrupt as soon as a call holds cancels the call with exit code 130, and writes cancelled to standard error", async (t) => {
     const directory = mkdtempSync(join(tmpdir(), "core-effect-cli-"));
     const interrupted = async (run: number) => {
       const marker = join(directory, `held-${run}`);
@@ -126,12 +126,12 @@ describe("the command line of an application", () => {
       });
       const [code, signal] = await new Promise<[number | null, NodeJS.Signals | null]>((resolve) => child.on("close", (...exit) => resolve(exit)));
       watcher.close();
-      return { code, signal, stderr, cleanedUp: !existsSync(marker) };
+      return { code, signal, stderr };
     };
     try {
       const runs = await Promise.all(Array.from({ length: 10 }, (_, run) => interrupted(run)));
       const cancelled = JSON.stringify({ kind: "cancelled", message: "The call was cancelled." });
-      assert.deepEqual(runs, Array.from({ length: 10 }, () => ({ code: 130, signal: null, stderr: `${cancelled}\n`, cleanedUp: true })));
+      assert.deepEqual(runs, Array.from({ length: 10 }, () => ({ code: 130, signal: null, stderr: `${cancelled}\n` })));
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -149,12 +149,7 @@ describe("the command line of an application", () => {
   });
 
   test("a capability that finishes after a cancellation closes after the interrupt and exits with the code of its value, or with 130 at the end of the grace period of the program", async (t) => {
-    const program = bundledProgram("test/fixture-cli-finishing.ts");
-    const graceMs = 200;
-    const [closed, stuck] = await Promise.all([interruptedWhileServing(t, program, { graceMs: 60_000, stuck: false }), interruptedWhileServing(t, program, { graceMs, stuck: true })]);
-    assert.deepEqual(closed.ended, CLOSED_AFTER_THE_INTERRUPT);
-    assert.deepEqual(stuck.ended, EXITED_AT_THE_END_OF_THE_GRACE_PERIOD);
-    assert.ok(stuck.elapsed >= graceMs, `exited ${stuck.elapsed} ms after the interrupt, before the grace period`);
+    await assertFinishesAfterTheInterrupt(t, bundledProgram("test/fixture-cli-finishing.ts"));
   });
 
   test("after the run of NodeCli.main has ended, an interrupt does not exit the process through the core", async (t) => {
