@@ -3,10 +3,12 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { isDeepStrictEqual } from "node:util";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join, posix } from "node:path";
 import { build } from "rolldown";
+import { parseAst } from "rolldown/parseAst";
 
-import { isJsonObject, parseObject, stringMember, stringRecord } from "./npm-packages.ts";
+import { isJsonObject, objectArrayMember, parseObject, stringMember, stringRecord } from "./npm-packages.ts";
+import type { JsonObject } from "./npm-packages.ts";
 
 type Exports = string | Record<string, string>;
 
@@ -83,7 +85,7 @@ const isBundled = (id: string) => manifest.bundled.some((name) => id === name ||
 
 rmSync("dist", { recursive: true, force: true });
 
-const bundle = await build({
+await build({
   input: entryPoints,
   platform: "node",
   transform: { target: "node24" },
@@ -110,22 +112,63 @@ for (const file of readdirSync("dist", { recursive: true, encoding: "utf8" })) {
 
 const packageOf = (specifier: string) => specifier.split("/", specifier.startsWith("@") ? 2 : 1).join("/");
 const isBuiltin = (name: string) => name.startsWith("node:") || builtinModules.includes(name);
-const declarationImport = /(?:from|import)\s*\(?\s*["']([^"'.][^"']*)["']/g;
 
-const imports = [
-  ...bundle.output.flatMap((chunk) =>
-    chunk.type === "chunk" ? [...chunk.imports, ...chunk.dynamicImports].map((id) => ({ file: chunk.fileName, id })) : [],
-  ),
-  ...readdirSync("dist", { recursive: true, encoding: "utf8" })
-    .filter((file) => file.endsWith(".d.ts"))
-    .flatMap((file) => [...readFileSync(join("dist", file), "utf8").matchAll(declarationImport)].map((match) => ({ file, id: match[1] ?? "" }))),
-];
-const undeclared = imports
-  .filter(({ id }) => !id.startsWith(".") && !isAbsolute(id) && !bundle.output.some((each) => each.fileName === id))
-  .map(({ file, id }) => ({ file, name: packageOf(id) }))
-  .filter(({ name }) => !isBuiltin(name) && !manifest.declared.includes(name))
-  .map(({ file, name }) => `dist/${file} imports ${name}, which is not in dependencies, peerDependencies or optionalDependencies`);
-if (undeclared.length > 0) {
-  console.error(`${manifest.name}: a user who installs the package cannot resolve these imports:\n${[...new Set(undeclared)].join("\n")}`);
+const packed = parseObject(execFileSync("pnpm", ["pack", "--dry-run", "--json"], { encoding: "utf8" }), "The output of pnpm pack --dry-run");
+const packedFiles = new Set(objectArrayMember(packed, "files", "The output of pnpm pack --dry-run").map((file) => stringMember(file, "path", "pnpm pack --dry-run: files")));
+
+const problems = [...packedFiles].flatMap((file) => [...namedBundles(file), ...unresolved(file)]);
+if (problems.length > 0) {
+  console.error(`${manifest.name}: a user who installs the package cannot use these files:\n${[...new Set(problems)].join("\n")}`);
   process.exit(1);
+}
+
+function namedBundles(file: string): string[] {
+  const text = readFileSync(file, "utf8");
+  const published = file === "package.json" ? JSON.stringify({ ...parseObject(text, file), devDependencies: undefined }) : text;
+  return manifest.bundled.filter((name) => published.includes(name)).map((name) => `${file} names ${name}, which the build bundles and which is not published`);
+}
+
+function unresolved(file: string): string[] {
+  if (!/\.(?:[cm]?js|d\.[cm]?ts)$/.test(file)) return [];
+  return specifiersOf(file).flatMap((specifier) => {
+    if (specifier.startsWith("./") || specifier.startsWith("../")) {
+      const target = posix.join(posix.dirname(file), specifier);
+      const candidates = [target, target.replace(/\.([cm]?)js$/, ".d.$1ts"), `${target}.js`, `${target}.d.ts`, `${target}/index.js`, `${target}/index.d.ts`];
+      return candidates.some((candidate) => packedFiles.has(candidate)) ? [] : [`${file} refers to ${specifier}, which is not a file of the package`];
+    }
+    if (isAbsolute(specifier) || (/^[a-z][a-z\d+.-]*:/i.test(specifier) && !specifier.startsWith("node:"))) return [`${file} refers to ${specifier}, which is not a file of the package`];
+    const name = packageOf(specifier);
+    if (isBuiltin(name) || name === manifest.name || manifest.declared.includes(name)) return [];
+    return [`${file} imports ${name}, which is not in dependencies, peerDependencies or optionalDependencies`];
+  });
+}
+
+function specifiersOf(file: string): string[] {
+  const text = readFileSync(file, "utf8");
+  const references = [...text.matchAll(/^\s*\/\/\/\s*<reference\s[^>]*?\b(path|types)\s*=\s*(["'])(.*?)\2/gm)].map(([, kind, , value = ""]) =>
+    kind === "path" && !value.startsWith(".") && !value.startsWith("/") ? `./${value}` : value,
+  );
+  const found: string[] = [];
+  visit(parseAst(text, { lang: /\.[cm]?js$/.test(file) ? "js" : "dts" }, file), (node) => {
+    const source = literalOf(node.source);
+    if (source !== undefined && ["ImportDeclaration", "ExportNamedDeclaration", "ExportAllDeclaration", "ImportExpression", "TSImportType"].includes(String(node.type))) found.push(source);
+    const id = literalOf(node.id);
+    if (node.type === "TSModuleDeclaration" && id !== undefined) found.push(id);
+    const expression = literalOf(node.expression);
+    if (node.type === "TSExternalModuleReference" && expression !== undefined) found.push(expression);
+    const argument = Array.isArray(node.arguments) ? literalOf(node.arguments.at(0)) : undefined;
+    if (node.type === "CallExpression" && isJsonObject(node.callee) && node.callee.name === "require" && argument !== undefined) found.push(argument);
+  });
+  return [...references, ...found];
+}
+
+function literalOf(node: unknown): string | undefined {
+  return isJsonObject(node) && node.type === "Literal" && typeof node.value === "string" ? node.value : undefined;
+}
+
+function visit(node: unknown, onNode: (node: JsonObject) => void): void {
+  if (Array.isArray(node)) return node.forEach((each) => visit(each, onNode));
+  if (!isJsonObject(node)) return;
+  onNode(node);
+  Object.values(node).forEach((each) => visit(each, onNode));
 }
