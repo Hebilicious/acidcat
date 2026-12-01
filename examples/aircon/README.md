@@ -7,7 +7,7 @@ The same application exists on all three cores, so you can compare them:
 | Directory | Contents |
 | --- | --- |
 | [`catalog/`](catalog) | The catalog, written in Pkl, TypeScript, Python, Go and Rust. Each language writes the same bytes. |
-| [`core-ts/`](core-ts) | The application on [`@acid-cat/core-ts`](../../packages/core-ts), with declarations generated from the catalog: the program `aircon` (`cli.ts`), whose commands all come from the catalog, and a web page with WebMCP tools (`page.ts`, `serve-page.ts`). |
+| [`core-ts/`](core-ts) | The application on [`@acid-cat/core-ts`](../../packages/core-ts), with declarations generated from the catalog: the unit, its capabilities and its event (`unit.ts`), the capabilities that need Node.js (`aircon.ts`), the program `aircon` (`cli.ts`), whose commands all come from the catalog, and a web page with WebMCP tools (`page.ts`, `serve-page.ts`). |
 | [`core-effect/`](core-effect) | The same files on [`@acid-cat/core-effect`](../../packages/core-effect), written entirely in Effect. |
 | [`core-rust/`](core-rust) | The application on [`acid-cat-core`](../../packages/core-rust), with declarations generated from the catalog: the program `aircon`, whose commands all come from the catalog. |
 | [`web/`](web) | The page markup and controls that both TypeScript cores use. |
@@ -28,8 +28,8 @@ Run the commands below from `examples/aircon` unless a section says otherwise. B
 
 The program of each core gets its declarations, types and CLI aliases from a generated file. No program reads the catalog file when it runs:
 
-- The Effect program uses [core-effect/catalog.generated.ts](core-effect/catalog.generated.ts). It adds its handlers, state, availability and layers in [core-effect/aircon.ts](core-effect/aircon.ts).
-- The core-ts program uses [core-ts/catalog.generated.ts](core-ts/catalog.generated.ts). Its schemas check each value with code in that file, so the program has no schema library. It adds its handlers, state and availability in [core-ts/aircon.ts](core-ts/aircon.ts).
+- The Effect program uses [core-effect/catalog.generated.ts](core-effect/catalog.generated.ts). It adds its handlers, state, availability and layers in [core-effect/unit.ts](core-effect/unit.ts), which a web page can load, and the capabilities that need Node.js in [core-effect/aircon.ts](core-effect/aircon.ts).
+- The core-ts program uses [core-ts/catalog.generated.ts](core-ts/catalog.generated.ts). Its schemas check each value with code in that file, so the program has no schema library. It adds its handlers, state and availability in [core-ts/unit.ts](core-ts/unit.ts), which a web page can load, and the capabilities that need Node.js in [core-ts/aircon.ts](core-ts/aircon.ts).
 - The Rust program uses [core-rust/src/catalog.generated.rs](core-rust/src/catalog.generated.rs). Each schema is a Rust type with `serde`, and the core checks each value against the JSON Schema of the catalog. The program adds its handlers, state, availability and human output in [core-rust/src/main.rs](core-rust/src/main.rs). It adds each capability and event to `catalog::application()` in the order of its command list.
 
 The test of each program compares its catalog (`App.render(aircon)`, `renderCatalog(aircon)`, and `aircon().0.render_catalog()` in a test of the Rust crate) with the Pkl catalog byte for byte.
@@ -110,9 +110,9 @@ Each command of the program comes from the catalog. A server and an MCP server a
 | `aircon serve [--port <integer>]` | `aircon.server.run` | Serves the [HTTP surface](../../spec/surfaces/http.md) of the `api` target at `/api`, on each network interface, and writes its URL on standard error. The default port is 0: the system chooses a free port. Ctrl+C closes the server, and the program exits with 0. If the port is in use, the call fails with `unavailable` and the message `The port <port> is in use.`, and the program exits with 4. |
 | `aircon mcp` | `aircon.mcp.serve` | Serves the [MCP surface through stdio](../../spec/surfaces/mcp.md#stdio) for the `mcp` target, until the client closes standard input. Standard output has only MCP messages. |
 
-`aircon serve --help` writes the usage and the description, and `list` has both capabilities, as for each other command. `aircon.server.run` [finishes after a cancellation](../../spec/invocation.md#cancellation-and-concurrency): after Ctrl+C, it closes the server and ends the call with its value. The server ends each open subscription as complete, so a client that follows the event, such as `follow` with `AIRCON_URL`, exits with 0. The server answers each call in progress before it closes. The program gives a grace period of five seconds for these calls. Each of the two capabilities gives the application of its session to the surface: `call.application.use` in core-ts, `yield* Session.Application` in core-effect, and `call.application()` in core-rust. So the same two capabilities serve the application that runs the unit and the application that forwards to a server.
+`aircon serve --help` writes the usage and the description, and `list` has both capabilities, as for each other command. `aircon.server.run` [finishes after a cancellation](../../spec/invocation.md#cancellation-and-concurrency): after Ctrl+C, it closes the server and ends the call with its value. Its work is one function of the core: `serveUntilCancelled` in core-ts, `NodeServer.serveUntilCancelled` in core-effect, and `remote::serve_until_cancelled` in core-rust. The server ends each open subscription as complete, so a client that follows the event, such as `follow` with `AIRCON_URL`, exits with 0. The server answers each call in progress before it closes, within the default grace period of the command line. Each of the two capabilities gives the application of its session to the surface: `httpHandler(application, …)` and `runMcpStdio(application, …)` in core-ts, `yield* Session.Application` in core-effect, and `call.application()` in core-rust. So the same two capabilities serve the application that runs the unit and the application that forwards to a server.
 
-With `AIRCON_URL` set, the program [forwards](../../spec/invocation.md#forwarding) the capabilities and the event of the unit to the HTTP client of that server, from the generated declarations (`catalog.generated.*`) with no handler: `forwardCapability` and `forwardEvent` in core-ts, `Capability.forward` and `Event.forward` in core-effect, and `.forward(...)` in core-rust. `list` then shows the availability that the server gives. `aircon.server.run` and `aircon.mcp.serve` still run in the program, so `AIRCON_URL=… aircon mcp` is an MCP server for the unit of the server, and `AIRCON_URL=… aircon serve` serves it again. Start each server in its own terminal:
+With `AIRCON_URL` set, the program [forwards](../../spec/invocation.md#forwarding) the capabilities and the event of the unit to the HTTP client of that server, which is a provider. It gives a handler only to what it runs itself, and forwards each other generated declaration (`declarations` in `catalog.generated.*`) with one call: `forwardRest` in core-ts, `App.forwardRest` in core-effect, and `App::forward_rest` in core-rust. The README of each core tells the model in its section "Forward to a provider". `list` then shows the availability that the server gives. `aircon.server.run` and `aircon.mcp.serve` still run in the program, so `AIRCON_URL=… aircon mcp` is an MCP server for the unit of the server, and `AIRCON_URL=… aircon serve` serves it again. Start each server in its own terminal:
 
 ```sh
 node core-ts/cli.ts serve --port 8080
@@ -166,8 +166,8 @@ Each TypeScript core has a web page for the `app` target, with the [WebMCP surfa
 
 | Page | Session | WebMCP |
 | --- | --- | --- |
-| [`core-ts/page.ts`](core-ts/page.ts) | `createSession(aircon, { target: "app", … })` | `installWebMcp(session)` |
-| [`core-effect/page.ts`](core-effect/page.ts) | `Session.make(aircon, { target: "app" })`, in one Effect program | `WebMcp.install(session)` |
+| [`core-ts/page.ts`](core-ts/page.ts) | `createSession(unitApp, { target: "app", … })` | `installWebMcp(session)` |
+| [`core-effect/page.ts`](core-effect/page.ts) | `Session.make(unitApp, { target: "app" })`, in one Effect program | `WebMcp.install(session)` |
 
 Both pages use [`web/page.ts`](web/page.ts) and [`web/controls.ts`](web/controls.ts). Serve one:
 
