@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { z } from "zod";
 
-import { cliOutputKind, cliWritten } from "@acid-cat/spec-ts";
+import { cliOutputKind, cliStandardInput, cliWritten } from "@acid-cat/spec-ts";
 import type { Outcome } from "@acid-cat/spec-ts";
 
 import { autoForm, outputChoice, outputErrors, outputFlagHelp, outputRun } from "../src/cli-output.ts";
@@ -44,6 +44,13 @@ const Cases = z.object({
       mediaType: z.string().optional(),
       end: z.enum(["value", "failure", "call-failure"]),
       written: z.enum(["nothing", "form", "document"]),
+    }),
+  ),
+  inputs: z.array(
+    z.object({
+      property: z.record(z.string(), z.unknown()),
+      $defs: z.record(z.string(), z.record(z.string(), z.unknown())),
+      reads: z.enum(["none", "document", "json"]),
     }),
   ),
 });
@@ -93,4 +100,8 @@ test("the output schema and the end of each call give what the command line writ
     assert.deepEqual(actual, kind === "document" ? { kind, mediaType } : { kind }, where);
     assert.equal(cliWritten(ENDS[end], actual), written, where);
   }
+});
+
+test("the schema of each property tells what the value - reads from standard input, as in the model", () => {
+  for (const { property, $defs, reads } of cases.inputs) assert.equal(cliStandardInput(property, $defs), reads, JSON.stringify({ property, $defs }));
 });

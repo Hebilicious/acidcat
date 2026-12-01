@@ -180,6 +180,14 @@ module cliOutputCases {
       more.append({ schema: schema, kind: kind, end: end, written: written(kind, end) })
     }))
 
+  pure val PROPERTY_SCHEMAS: List[PropertySchema] = [SwitchProperty, ChoiceProperty, NumberProperty, RepeatedProperty]
+    .concat(OUTPUT_SCHEMAS.foldl([], (properties, schema) => match schema {
+      | NoOutputSchema => properties
+      | Given(given) => if (given.own.hasContentEncoding) properties else properties.append(TypedProperty(given))
+    }))
+
+  pure val INPUT_CASES = PROPERTY_SCHEMAS.foldl([], (cases, property) => cases.append({ property: property, reads: standardInput(property) }))
+
   var data: {
     ciVariable: str,
     agentVariables: List[str],
@@ -191,7 +199,7 @@ module cliOutputCases {
     invalidInputExitCode: int,
     messages: {
       noName: Text, badName: Text, sameAsOutputFlag: Text, sameAsOther: Text, noValues: Text, badValue: Text,
-      switchHelp: Text, valuesHelp: Text, meaning: Text,
+      switchHelp: Text, valuesHelp: Text, meaning: Text, twoStandardInputs: Text, standardInputNotText: Text,
     },
     formNames: { human: Text, json: Text },
     list: { separator: Text, orWord: Text, andWord: Text, names: Text, values: Text },
@@ -208,6 +216,8 @@ module cliOutputCases {
   var helpCases: List[{ flag: OutputFlag, line: Text }]
 
   var resultCases: List[{ schema: OutputSchema, kind: OutputKind, end: CallEnd, written: Written }]
+
+  var inputCases: List[{ property: PropertySchema, reads: StandardInput }]
 
   action init = all {
     data' = {
@@ -229,6 +239,7 @@ module cliOutputCases {
     decideCases' = DECIDE_CASES,
     helpCases' = HELP_CASES,
     resultCases' = RESULT_CASES,
+    inputCases' = INPUT_CASES,
   }
 
   action step = all {
@@ -239,5 +250,6 @@ module cliOutputCases {
     decideCases' = decideCases,
     helpCases' = helpCases,
     resultCases' = resultCases,
+    inputCases' = inputCases,
   }
 }

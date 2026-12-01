@@ -47,6 +47,8 @@ pub(crate) const SWITCH_HELP_MESSAGE: &str = "{names}  Write {form}.";
 pub(crate) const VALUES_HELP_MESSAGE: &str =
     "{names} <{values}>  The form of the output: {meanings}.";
 pub(crate) const MEANING_MESSAGE: &str = "{value} is {form}";
+pub(crate) const TWO_STANDARD_INPUTS_MESSAGE: &str = "Only one value can come from standard input.";
+pub(crate) const STANDARD_INPUT_NOT_TEXT_MESSAGE: &str = "Standard input is not UTF-8 text.";
 pub(crate) const GENERIC_COMMAND_MESSAGE: &str =
     "The command {command} has the same name as a command of the command line.";
 pub(crate) const SHARED_PREFIX_MESSAGE: &str = "The command {command} is also the start of the command {longer}. A shared prefix only contains other commands.";
