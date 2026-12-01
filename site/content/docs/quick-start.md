@@ -637,8 +637,10 @@ Use `--core effect` for core-effect, and `--core rust --out src/catalog.generate
 
 ```ts
 import * as catalog from "./catalog.generated.ts";
+// …
 
 const capability = capabilitiesFor<Context>();
+// …
 
 export const powerSet = capability({
   ...catalog.airconPowerSet,

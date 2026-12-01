@@ -616,10 +616,11 @@ Without a formatter, `Cli.layout(value)` writes a generic layout: one line per o
 `App.format` makes a formatter. It gets the value decoded with its schema (`Type` form) and `ui`: the styles `bold`, `dim`, `ok`, `warn`, `error`, and `table(header, rows)`. From [`examples/aircon/core-effect/output.ts`](../../examples/aircon/core-effect/output.ts):
 
 ```ts
-const statusText = ({ power, mode, fan, targetCelsius, roomCelsius }: typeof Status.Type, ui: Cli.Ui) =>
+const statusText = ({ power, mode, fan, targetCelsius, roomCelsius }: Status, ui: Cli.Ui) =>
   `${ui.bold(power ? "on" : "off")} · ${mode} · fan ${fan} · target ${targetCelsius}°C · room ${roomCelsius}°C`;
 
 export const output: Cli.Output = {
+  default: "auto",
   flags: [
     { names: ["--output", "-o"], values: { human: "human", json: "json" } },
     { names: ["--json"], form: "json" },
@@ -632,8 +633,6 @@ export const output: Cli.Output = {
     App.format(statusChanged, statusText),
   ],
 };
-
-NodeCli.main(aircon, layer, { name: "aircon", version: "0.1.0", output });
 ```
 
 ```sh
@@ -659,7 +658,7 @@ To [forward](../../spec/invocation.md#forwarding) a capability or an event is to
 - Availability: `session.capabilities` and `list` of the command line show the availability that the provider gives, and a capability that the provider does not serve is unavailable there. Handles, MCP and HTTP show a forwarded capability as available. If the provider refuses a call as `unavailable`, the call fails as `unavailable`. A forwarded capability has no availability of its own: an `availability` of the declaration is dropped.
 - State: a forwarded capability keeps its state schema in the catalog, and has no state in a session.
 
-`Capability.forward(declaration)` and `Event.forward(declaration)` forward one declaration. `App.forwardRest(app, declarations)` gives the application with each capability and event of `declarations` that the application does not have, forwarded. Each one forwards to the service `Provider.Provider`: give it with a layer, and a per-request layer gives each session its own provider. A second argument, an Effect that gives the provider, replaces the service. A declaration needs no `run` or `subscribe`: [`acid-cat generate`](#write-the-catalog) writes each declaration, and all of them in `declarations`.
+`Capability.forward(declaration)` and `Event.forward(declaration)` forward one declaration. `App.forwardRest(app, declarations)` gives the application with each capability and event of `declarations` that the application does not have, forwarded. Each one forwards to the service `Provider.Provider`: give it with a layer, and a per-request layer gives each session its own provider. An Effect that gives the provider replaces the service: the second argument of `Capability.forward` and `Event.forward`, and the third argument of `App.forwardRest`. A declaration needs no `run` or `subscribe`: [`acid-cat generate`](#write-the-catalog) writes each declaration, and all of them in `declarations`.
 
 A program gives a `run` or a `subscribe` to each capability and event that it runs itself, and forwards the rest with one call. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) runs `aircon.status.export` and the servers in the program, and forwards each other declaration of the catalog to the provider that it gets:
 

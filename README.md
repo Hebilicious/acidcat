@@ -134,8 +134,10 @@ The core-ts program spreads each generated declaration and adds its handler. An 
 
 ```ts
 import * as catalog from "./catalog.generated.ts";
+// …
 
 const capability = capabilitiesFor<Context>();
+// …
 
 export const powerSet = capability({
   ...catalog.airconPowerSet,
