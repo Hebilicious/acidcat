@@ -41,6 +41,7 @@ export const aircon = defineApp<{ unit: Unit }>({
 
 - `run(input, { signal, context, target })` gets the decoded input, an `AbortSignal`, the context and the target of the session.
 - `run` returns `ok(value)` or `fail(failure)`. If `run` throws, the call fails as `internal`.
+- `run` can also return a call failure, for example `callFailure("unavailable", "The pump is starting.")`. Each surface gives the client that kind and that message.
 - The context comes from the `context` option of `cliMain`, `httpHandler` and the other entry points.
 - `availability` and `state` are optional. They give observables that the session reads.
 
@@ -67,6 +68,8 @@ export const statusChanged = event({
 ```
 
 The signal aborts when the subscription ends, however it ends. Release resources then.
+
+`subscribe` can return `callFailure(kind, message)` to refuse the subscription before it starts. The iterable can throw a `CallFailureError` to end the subscription: before the first occurrence, the client gets that call failure; after it, `internal` with its message.
 
 ## Write the catalog
 
@@ -209,7 +212,25 @@ node cli.ts fan high  # same as: node cli.ts aircon fan set --speed high
 
 By default, the command line writes JSON only. The `output` option adds a human form, with output flags such as `--json` and formatters made by `cliFormat`. With `default: "auto"`, the human form is used on a terminal, and JSON in a pipe, in CI or under a coding agent.
 
-`remote: httpClient(url)` makes the command line a client of the HTTP surface of a server. The commands still come from the local catalog of the target.
+`remote: httpClient(url)` makes the command line send every call and subscription to the HTTP surface of a server. The commands still come from the local catalog of the target.
+
+## Forward to a server
+
+A program can run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to a provider. The client of a server, `httpClient(url)`, is a provider. `forwardCapability(declaration, provider)` and `forwardEvent(declaration, provider)` take a declaration with no `run` or `subscribe`, so a generated declaration works:
+
+```ts
+import { defineApp, forwardCapability, forwardEvent, httpClient } from "@acid-cat/core-ts";
+import * as catalog from "./catalog.generated.ts";
+
+const server = httpClient("http://pi.local:8080/cli");
+const app = defineApp({
+  ...catalog.application,
+  capabilities: [forwardCapability(catalog.airconPowerSet, () => server), statusExport],
+  events: [forwardEvent(catalog.airconStatusChanged, () => server)],
+});
+```
+
+The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. A provider that you write is an object with `capabilities`, `invoke` and `subscribe`: it can wrap the client, for example to change the input of one capability.
 
 ## Read more
 

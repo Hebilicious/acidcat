@@ -74,6 +74,7 @@ export const aircon = App.make({
 
 - `input` is a `Schema.Struct`, or a `Schema.Union` of structs.
 - `failures` are `Schema.TaggedStruct`s. The tag is the failure tag of the catalog.
+- `run` can also fail with `new Session.CallFailed({ kind: "unavailable", message: "The pump is starting." })`. Each surface gives the client that kind and that message.
 - For numbers, use `Schema.Finite` or `Schema.Int`. `Schema.Number` accepts `Infinity` and `NaN`, which JSON cannot hold.
 - An `identifier` annotation on a shared type makes it a named type in `$defs`.
 - `availability` and `state` take a `SubscriptionRef`. Make each ref in a layer, so all sessions share it.
@@ -98,7 +99,9 @@ export const statusChanged = Event.make({
 });
 ```
 
-The stream has no error channel. Put a problem of the source in the payload, for example as a union with a `_tag`. Release resources with `Stream.ensuring` or a scoped resource.
+Put a problem of the source in the payload, for example as a union with a `_tag`. Release resources with `Stream.ensuring` or a scoped resource.
+
+`subscribe` can give an Effect of the stream that fails with a `Session.CallFailed`, to refuse the subscription before it starts. The stream can fail with a `Session.CallFailed` to end the subscription: before the first occurrence, the client gets that call failure; after it, `internal` with its message.
 
 ## Write the catalog
 
@@ -217,7 +220,26 @@ node cli.ts follow    # the same subscription as: node cli.ts watch aircon.statu
 node cli.ts           # the default alias: node cli.ts status
 ```
 
-With the `remote` option and `Http.client(url)`, the command line calls the HTTP surface of a server.
+With the `remote` option and `Http.client(url)`, the command line sends every call and subscription to the HTTP surface of a server.
+
+## Forward to a server
+
+A program can run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to the service `Provider.Provider`. The client of a server, `Http.client(url)`, is a provider. `Capability.forward(declaration)` and `Event.forward(declaration)` take a declaration with no `run` or `subscribe`, so a generated declaration works:
+
+```ts
+import { App, Capability, Event, Http, Provider } from "@acid-cat/core-effect";
+import { Layer } from "effect";
+import * as catalog from "./catalog.generated.ts";
+
+const app = App.make({
+  ...catalog.application,
+  capabilities: [Capability.forward(catalog.airconPowerSet), statusExport],
+  events: [Event.forward(catalog.airconStatusChanged)],
+});
+const layer = Layer.succeed(Provider.Provider, Http.client("http://pi.local:8080/cli"));
+```
+
+The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. A provider that you write is a `Provider.Shape`: it can wrap the client, for example to change the input of one capability.
 
 ## Read more
 

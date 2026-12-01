@@ -101,14 +101,15 @@ async fn main() {
 | `availability(f)` | Returns a `watch::Receiver<Availability>` for each session |
 | `state(f)` | Returns a `watch::Receiver<T>` for each session |
 | `run(f)` | The work: `f(input, call)` returns a future of a `Result` |
+| `forward(f)` | In place of `run`: forward each call to the provider that `f(context)` gives |
 
-The work returns `Ok(value)`, or `fail(failure)` for a failure. An error or a panic becomes the call failure `internal`, with no internal data in its message.
+The work returns `Ok(value)`, or `fail(failure)` for a failure. `fail_call(CallFailure::new(Kind::Unavailable, "The pump is starting."))` ends the call with that call failure, and each surface gives the client its kind and its message. Any other error or a panic becomes the call failure `internal`, with no internal data in its message.
 
 On cancellation, the core drops the future of the work and cancels `call.cancel_token()`. Release resources in `Drop`.
 
 ## Events
 
-`Event::new(id, description)` starts an event. `input::<T>()` and `payload::<T>()` give the schemas. `subscribe(f)` returns a `Stream` of `Result<Emitted<P>, Defect>`. The end of the stream completes the subscription. An `Err` item or a panic ends it with `internal`.
+`Event::new(id, description)` starts an event. `input::<T>()` and `payload::<T>()` give the schemas. `subscribe(f)` returns a `Stream` of `Result<Emitted<P>, Defect>`. The end of the stream completes the subscription. An `Err` item or a panic ends it with `internal`. An `Err` item whose cause is a `CallFailure` ends it with that call failure before the first occurrence, and with `internal` and its message after it. `try_subscribe(f)` can also refuse the subscription before it starts.
 
 ## The application and its catalog
 
@@ -167,7 +168,21 @@ Each request gets its own session. `HttpSurface::with_request_context` and `McpS
 .alias("aircon power", &power_set) // the prefix default of `aircon power`
 ```
 
-`CliOptions::output(CliOutput::new()...)` adds a human form, and `CliOptions::remote(client)` makes the command line a client of the HTTP surface of a server.
+`CliOptions::output(CliOutput::new()...)` adds a human form, and `CliOptions::remote(client)` makes the command line send every call and subscription to the HTTP surface of a server.
+
+A program can also run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to a provider. `HttpClient` implements the trait `Provider`, and so does a `Session`. `forward(f)` takes the provider for the context of each session, and works on a generated declaration:
+
+```rust
+let server: Arc<dyn Provider> = Arc::new(HttpClient::new("http://pi.local:8080/cli")?);
+let to = move |_: &Unit| server.clone();
+let app = catalog::application()
+    .capability(catalog::aircon_power_set().forward(to.clone()))
+    .capability(status_export())
+    .event(catalog::aircon_status_changed().forward(to))
+    .build()?;
+```
+
+The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. A provider that you write implements `Provider`: it can wrap the client, for example to change the input of one capability.
 
 Run the air conditioner on the Rust core from `examples/aircon`:
 
