@@ -245,7 +245,7 @@ pub struct Capability<C, I = (), O = (), F = NoFailure, X = NoInput> {
     types: Map<String, Value>,
     problems: Vec<String>,
     availability: Option<AvailabilityFn<C>>,
-    state: Option<(Value, StateFn<C>)>,
+    state: Option<(Value, Option<StateFn<C>>)>,
     derived: Derived,
     marker: PhantomData<fn(I) -> (O, F)>,
     fixed_input: PhantomData<fn(X)>,
@@ -374,13 +374,34 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
         self.set_state(schema, source)
     }
 
+    /// The state schema with no source: the catalog has the state schema, and a session has no state, as for a
+    /// forwarded capability. Give the source later with [`Capability::state_source`].
+    pub fn declared_state(mut self, schema: Value) -> Self {
+        self.derived.state = false;
+        self.state = Some((schema, None));
+        self
+    }
+
+    /// The source of the state that [`Capability::declared_state`] declares.
+    pub fn state_source<T: Serialize + Send + Sync + 'static>(
+        mut self,
+        source: impl Fn(&C) -> watch::Receiver<T> + Send + Sync + 'static,
+    ) -> Self {
+        let Some((schema, _)) = self.state.take() else {
+            let problem = format!("{} has a state source and no state schema", self.id);
+            self.problems.push(problem);
+            return self;
+        };
+        self.set_state(schema, source)
+    }
+
     fn set_state<T: Serialize + Send + Sync + 'static>(
         mut self,
         schema: Value,
         source: impl Fn(&C) -> watch::Receiver<T> + Send + Sync + 'static,
     ) -> Self {
         let source: StateFn<C> = Arc::new(move |context: &C| Box::new(source(context)));
-        self.state = Some((schema, source));
+        self.state = Some((schema, Some(source)));
         self
     }
 
@@ -556,7 +577,7 @@ pub struct CapabilityDefinition<C, X = NoInput, O = (), F = NoFailure> {
     types: Map<String, Value>,
     problems: Vec<String>,
     pub(crate) availability: Option<AvailabilityFn<C>>,
-    pub(crate) state: Option<(Value, StateFn<C>)>,
+    pub(crate) state: Option<(Value, Option<StateFn<C>>)>,
     derived: Derived,
     pub(crate) run: Dispatch<C>,
     fixed_input: PhantomData<fn(X)>,
@@ -873,6 +894,38 @@ pub(crate) struct ServedEvent<C> {
 
 type OnDefect = Arc<dyn Fn(&str, &Defect) + Send + Sync>;
 
+/// The capabilities and events of a catalog with no work, for [`App::forward_rest`]. `acid-cat generate --core rust`
+/// writes them in the function `declarations`.
+pub struct Declarations<C> {
+    capabilities: Vec<Capability<C>>,
+    events: Vec<Event<C>>,
+}
+
+impl<C> Default for Declarations<C> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<C> Declarations<C> {
+    pub fn new() -> Self {
+        Declarations {
+            capabilities: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+
+    pub fn capability<I, O, F, X>(mut self, capability: Capability<C, I, O, F, X>) -> Self {
+        self.capabilities.push(capability.retype());
+        self
+    }
+
+    pub fn event<I, P, X>(mut self, event: Event<C, I, P, X>) -> Self {
+        self.events.push(event.retype());
+        self
+    }
+}
+
 /// An application that is being declared. Finish it with [`App::build`].
 pub struct App<C> {
     title: Option<String>,
@@ -959,6 +1012,39 @@ impl<C: Send + Sync + 'static> App<C> {
     pub fn event<X, P>(mut self, event: EventDefinition<C, X, P>) -> Self {
         self.events.push(event.untyped());
         self
+    }
+
+    /// Forward each capability and each event of `declarations` that the application does not have yet to the provider
+    /// that `provider` gives for the context of the session, as [`Capability::forward`] and [`Event::forward`] do.
+    /// Call it after the capabilities and the events that the program runs itself.
+    pub fn forward_rest(
+        mut self,
+        declarations: Declarations<C>,
+        provider: impl Fn(&C) -> Arc<dyn Provider> + Send + Sync + 'static,
+    ) -> Self {
+        let provider: ProviderOf<C> = Arc::new(provider);
+        let to = || {
+            let provider = provider.clone();
+            move |context: &C| provider(context)
+        };
+        for capability in declarations.capabilities {
+            if !self.has(&capability.id) {
+                self.capabilities.push(capability.forward(to()));
+            }
+        }
+        for event in declarations.events {
+            if !self.has(&event.id) {
+                self.events.push(event.forward(to()));
+            }
+        }
+        self
+    }
+
+    fn has(&self, id: &str) -> bool {
+        self.capabilities
+            .iter()
+            .any(|capability| capability.id == id)
+            || self.events.iter().any(|event| event.id == id)
     }
 
     /// Record a defect: the id of the capability or the event, and the cause. The default writes it to standard error.

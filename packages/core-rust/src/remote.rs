@@ -22,6 +22,8 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::outcome::{CallFailure, Kind, RunError, RunResult};
+
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 pub type RequestBody = UnsyncBoxBody<Bytes, BoxError>;
@@ -406,6 +408,57 @@ pub async fn serve_unix(
     let path = path.into();
     let running = run_unix(&path, routes)?;
     Ok(UnixServed { path, running })
+}
+
+/// Where [`serve_until_cancelled`] listens: an address, or a new Unix socket at a path.
+pub enum Listen {
+    Address(SocketAddr),
+    UnixSocket(std::path::PathBuf),
+}
+
+impl From<SocketAddr> for Listen {
+    fn from(address: SocketAddr) -> Self {
+        Listen::Address(address)
+    }
+}
+
+/// The work of a capability that serves handlers until its call is cancelled, for example `aircon serve`. It listens,
+/// gives the base URL to `listening`, waits for `cancel`, and closes the server. A port in use ends the call with the
+/// call failure `unavailable` and the message "The port <port> is in use.". Each other error of the listen is a defect.
+/// Give the capability [`crate::Capability::finish_after_cancel`], so that the call ends when the server is closed.
+pub async fn serve_until_cancelled<F>(
+    listen: Listen,
+    routes: Routes,
+    cancel: &CancellationToken,
+    listening: impl FnOnce(&str),
+) -> RunResult<(), F> {
+    let in_use = |error: std::io::Error, port: u16| -> RunError<F> {
+        if error.kind() == std::io::ErrorKind::AddrInUse {
+            RunError::CallFailure(CallFailure::new(
+                Kind::Unavailable,
+                format!("The port {port} is in use."),
+            ))
+        } else {
+            error.into()
+        }
+    };
+    match listen {
+        Listen::Address(address) => {
+            let served = serve(address, routes)
+                .await
+                .map_err(|error| in_use(error, address.port()))?;
+            listening(&served.url());
+            cancel.cancelled().await;
+            served.close().await;
+        }
+        Listen::UnixSocket(path) => {
+            let served = serve_unix(path, routes).await?;
+            listening(&served.url());
+            cancel.cancelled().await;
+            served.close().await;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(unix)]

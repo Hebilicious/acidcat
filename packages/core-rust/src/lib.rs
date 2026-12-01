@@ -11,8 +11,8 @@ mod session;
 mod subscription;
 
 pub use app::{
-    App, Application, Call, Capability, CapabilityDefinition, Emitted, Event, EventDefinition,
-    NoInput, NoPayload, StateWatch, Subscription, Target,
+    App, Application, Call, Capability, CapabilityDefinition, Declarations, Emitted, Event,
+    EventDefinition, NoInput, NoPayload, StateWatch, Subscription, Target,
 };
 pub use outcome::{
     Availability, CallFailure, Defect, Kind, NoFailure, Outcome, RunError, RunResult, fail,
