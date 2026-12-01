@@ -527,7 +527,6 @@ export async function readBounded(
 
 export const MCP_REJECTIONS: { readonly [R in Rejection]: { readonly status: number; readonly code?: number } } = REJECTIONS;
 
-/** The JSON-RPC error for a call failure of a subscription before it starts. */
 export function mcpSubscribeError(failure: CallFailure): { readonly code: number; readonly message: string; readonly data?: JsonObject } {
   if (failure.kind === "unknown-capability") return { code: MCP_EVENT_ERRORS.notFound, message: failure.message, data: { kind: "event" } };
   if (failure.kind === "unavailable") return { code: MCP_EVENT_ERRORS.internal, message: failure.message, data: { kind: "unavailable" } };
