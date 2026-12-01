@@ -168,7 +168,7 @@ The output is JSON, except the value of a [document output](#documents). A resul
 
 A core MAY also write a form of the output for a person. That form, and the way to choose it, are a concern of the core. The flags that choose the form are flags that the application adds. When standard output is not a terminal, the output MUST be JSON, unless the user asks for another form or the result is the value of a document output. The exit code and the stream of each outcome are the same in each form.
 
-When standard output is not a terminal, the program SHOULD write a result, a failure and the output of `list` in the JSON form each as one line of JSON. On a terminal, the layout of the JSON is a concern of the core.
+When standard output is not a terminal, the program SHOULD write a result, a failure and the output of `list` in the JSON form each as one line of JSON. The result of a [document output](#documents) is the exception: the program writes it as it is. On a terminal, the layout of the JSON is a concern of the core.
 
 When a capability with no output schema in the catalog of the program ends with a value, the program MUST write nothing to standard output, in each form. The output schema decides, not the value: in the JSON form, a capability with an output schema writes each value that it returns, also the value `null`. A failure and a call failure of each capability go to their streams as the table tells.
 
@@ -189,11 +189,11 @@ A **document output** is an output schema whose values are documents: texts that
 - **String.** The output schema, or the type that its `$ref` refers to, has `type: "string"`. Each `type` that the two have is `"string"`.
 - **Media type.** The output schema, or the type that its `$ref` refers to, has `contentMediaType`. Its value is a string: the media type of the documents, for example `text/plain`. If the two have `contentMediaType`, the one of the output schema applies.
 
-The rules read only `type`, `contentMediaType` and `$ref`. Thus a `type` that is a list, such as `["string", "null"]`, and a union, such as `anyOf`, are not document outputs. A string output schema with no `contentMediaType` is not a document output: its value goes out as JSON in the JSON form. `contentMediaType` on a schema that is not a string changes nothing, as in JSON Schema, and `acid-cat check` accepts it.
+The rules read only `type`, `contentMediaType` and `$ref`. Thus a `type` that is a list, such as `["string", "null"]`, is not a document output. A schema that has `anyOf` and no `type` is not a document output. The other members of the schema change nothing. A string output schema with no `contentMediaType` is not a document output: its value goes out as JSON in the JSON form. `contentMediaType` on a schema that is not a string changes nothing, as in JSON Schema, and `acid-cat check` accepts it.
 
 When a capability with a document output ends with a value, the program MUST write the string to standard output as it is, in each form: with no quotes, no escapes and no line feed after it. An empty string writes nothing. The program decodes nothing: if the output schema has `contentEncoding`, such as `base64`, the program writes the encoded string. A format of the human form does not apply to the value. A failure and a call failure go to their streams as the table tells.
 
-The catalog of the program decides, not the value. The command of the capability, its aliases and `call` write the string as it is, also when the program [forwards](#server) the capability. `list` gives `mediaType` for the capability, so an agent knows before the call that the output is not JSON. An occurrence of an event is always JSON, because its payload is an object. The other surfaces do not change: through MCP, HTTP and the language surfaces, the value is the JSON string.
+The catalog of the program decides, not the value. The command of the capability, its aliases and `call` write the string as it is, also when the program [forwards](#server) the capability. `list` gives `mediaType` for the capability, so an agent knows before the call that the output is not JSON. The payload of an event is an object, so a payload schema is never a document output. The other surfaces do not change: through MCP, HTTP and the language surfaces, the value is the JSON string.
 
 ## Server
 
