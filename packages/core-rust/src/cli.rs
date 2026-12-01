@@ -162,6 +162,45 @@ impl CliAliases {
         self
     }
 
+    /// An alias of a capability or an event that takes properties of the input as positional arguments, in order
+    /// (spec/surfaces/cli.md#positional-arguments).
+    pub fn alias_arguments<Argument: Into<String>>(
+        self,
+        name: impl Into<String>,
+        of: &impl Aliased,
+        arguments: impl IntoIterator<Item = Argument>,
+    ) -> Self {
+        let name = name.into();
+        self.alias(name.clone(), of)
+            .with_arguments(&name, arguments)
+    }
+
+    /// An alias with positional arguments as in [`CliAliases::alias_arguments`], and a fixed input as in
+    /// [`CliAliases::alias_with`].
+    pub fn alias_arguments_with<Of: Aliased<Input: Serialize>, Argument: Into<String>>(
+        self,
+        name: impl Into<String>,
+        of: &Of,
+        arguments: impl IntoIterator<Item = Argument>,
+        fixed: Of::Input,
+    ) -> Self {
+        let name = name.into();
+        self.alias_with(name.clone(), of, fixed)
+            .with_arguments(&name, arguments)
+    }
+
+    fn with_arguments<Argument: Into<String>>(
+        mut self,
+        name: &str,
+        arguments: impl IntoIterator<Item = Argument>,
+    ) -> Self {
+        let arguments: Vec<String> = arguments.into_iter().map(Into::into).collect();
+        if let Some(Value::Object(alias)) = self.aliases.get_mut(name) {
+            alias.insert("arguments".into(), json!(arguments));
+        }
+        self
+    }
+
     /// The alias that runs when the program gets no arguments. It must be a command alias, and a target has one at most.
     pub fn alias_default(self, name: impl Into<String>, of: &impl Aliased) -> Self {
         let name = name.into();
