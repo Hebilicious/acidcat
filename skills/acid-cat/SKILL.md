@@ -27,6 +27,8 @@ The specification is at https://github.com/Hebilicious/acidcat/tree/main/spec. R
 
 The catalog file (`*.acidcat.json`) is the input of the build of each program. One owner writes the file. Each other program generates its declarations from the file. No program reads the file when it runs.
 
+With one program in one language, write nothing two times: the types of each handler come from the declarations of the core. Never declare the capabilities of a catalog file again with a schema library and compare two catalogs: each schema library writes JSON Schema in its own way.
+
 | Owner of the catalog file | Command that writes the file |
 | --- | --- |
 | The code of one core: the core writes the catalog from its capabilities | `renderCatalog(app, { toJsonSchema })` (core-ts), `App.render(app)` (core-effect), `app.render_catalog()` (core-rust) |

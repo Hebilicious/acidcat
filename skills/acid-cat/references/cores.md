@@ -6,6 +6,8 @@ Each example is the same capability: `aircon.power.set` turns the unit on or off
 - core-effect: https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md
 - core-rust: https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/README.md
 
+In these examples, the code of the core owns the catalog. When another owner writes the catalog file, generate the declarations from it, as [Where the catalog comes from](../SKILL.md#where-the-catalog-comes-from) tells.
+
 ## core-ts
 
 ```ts

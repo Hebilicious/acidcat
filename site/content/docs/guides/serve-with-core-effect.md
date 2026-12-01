@@ -109,6 +109,8 @@ import { App } from "@acid-cat/core-effect";
 await writeFile("acidcat.catalog.json", App.render(aircon));
 ```
 
+When another owner writes the catalog file, generate the declarations from the file with `acid-cat generate --core effect`, as [Share the catalog file](/docs/quick-start/#share-the-catalog-file) tells.
+
 ## Serve each surface
 
 | Module | Surface | Entry point |

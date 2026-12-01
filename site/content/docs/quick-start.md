@@ -71,6 +71,8 @@ Commit the source and the JSON together, and run `acid-cat check` in your build.
 
 A core can also write the catalog from the code of the application. Then the code is the source of the catalog. This step declares `aircon.power.set` in a core, writes its catalog, and checks it.
 
+Choose one owner for the catalog file, and declare each capability one time. When the code of a core owns the file, as in this step, you do not need the source of step 2. When the source of step 2 owns the file, do not declare the capability again: [share the catalog file](#share-the-catalog-file) tells how a program takes its declarations from the file.
+
 <EcosystemTabs of="cores" own>
 <TabItem for="core-ts">
 
@@ -617,6 +619,31 @@ The TypeScript surface is for TypeScript code, so the Rust core does not serve i
 </EcosystemTabs>
 
 `session.call` checks the input against the input schema. The result is `{ ok: true, value }` or `{ ok: false, error }`, where `error` is a failure such as `Offline`.
+
+## Share the catalog file
+
+The catalog file is the input of the build of each program. One owner writes it: the code of one core, as in step 3, or the source of step 2. With one program in one language, the types of each handler come from the declarations of the core, so you write nothing two times.
+
+Each other program takes its declarations and its types from the catalog file at build time, with `acid-cat generate`. Its author writes only the handlers. Programs in more than one language share one catalog in this way:
+
+<PackageRun command="acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts" />
+
+Use `--core effect` for core-effect, and `--core rust --out src/catalog.generated.rs` for core-rust. The program spreads each generated declaration, and adds its handler. This excerpt of [`examples/aircon/core-ts/aircon.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/aircon.ts) shows one capability:
+
+```ts
+import * as catalog from "./catalog.generated.ts";
+
+const capability = capabilitiesFor<Context>();
+
+export const powerSet = capability({
+  ...catalog.airconPowerSet,
+  run: ({ on }, { context }) => change(context.unit, { power: on }),
+});
+```
+
+- The build fails when the program and the catalog file disagree. Compare the catalog that the program writes with the file in a test, byte for byte, and run `acid-cat generate` with `--check` in CI.
+- The program does not read the catalog file when it runs. The generated file holds the schemas as code.
+- Do not declare the capabilities again with a schema library and compare two catalogs. Each schema library writes JSON Schema in its own way.
 
 ## What you have
 

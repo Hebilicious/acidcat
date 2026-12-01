@@ -94,7 +94,7 @@ node catalog.ts
 acid-cat check aircon.acidcat.json
 ```
 
-When a catalog file has another owner, such as a Pkl module or another program, generate the declarations at build time with `acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts`, `--core effect` for core-effect, or `--core rust --out catalog.generated.rs` for core-rust. The program takes its declarations and types from the generated file and adds its handlers. It does not read the catalog file when it runs. With `--core ts`, the generated file also checks each value with its own code, so the program needs no schema library. The air conditioner example checks that the program of each core writes the same catalog as the Pkl module, byte for byte.
+When a catalog file has another owner, such as a Pkl module or another program, see [The catalog file and the build](#-the-catalog-file-and-the-build).
 
 ### 2. Serve it
 
@@ -112,6 +112,37 @@ null
 ```
 
 Pass the same `aircon` to `mcpStdioMain` for an MCP server, or to `httpHandler` for an HTTP API. MCP clients get `destructiveHint` and `idempotentHint`, so an agent knows to ask before it turns the unit off.
+
+## 🧱 The catalog file and the build
+
+The catalog file (`*.acidcat.json`) is the contract, and the input of the build of each program.
+
+1. One owner writes the catalog file: the code of one core, a [Pkl](packages/catalog/pkl) module, or a [catalog library](packages/catalog). In the code of a core, the declarations are the catalog, and the core writes the file.
+2. With one program in one language, you write nothing two times: the types of each handler come from the declarations of the core, as in the example above.
+3. Each other program takes its declarations and its types from the catalog file with `acid-cat generate`, at build time. Its author writes only the handlers. Programs in more than one language share one catalog in this way. Do not declare the capabilities again with a schema library and compare two catalogs: each schema library writes JSON Schema in its own way.
+4. The build fails when a program and the catalog file disagree. A test compares the catalog that the program writes with the file, byte for byte, and `acid-cat generate --check` fails for a stale generated file.
+5. No program reads the catalog file when it runs. The generated file holds the schemas as code.
+
+In the [air conditioner](examples/aircon/README.md#the-catalog), a Pkl module owns `catalog/aircon.acidcat.json`. The programs on core-ts, core-effect and core-rust generate their declarations from it, with `--core ts`, `--core effect` and `--core rust`:
+
+```sh
+acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts
+```
+
+The core-ts program spreads each generated declaration and adds its handler. An excerpt of [`core-ts/aircon.ts`](examples/aircon/core-ts/aircon.ts):
+
+```ts
+import * as catalog from "./catalog.generated.ts";
+
+const capability = capabilitiesFor<Context>();
+
+export const powerSet = capability({
+  ...catalog.airconPowerSet,
+  run: ({ on }, { context }) => change(context.unit, { power: on }),
+});
+```
+
+The test of each program compares its catalog with `catalog/aircon.acidcat.json`, byte for byte. [`acid-cat generate`](packages/cli/README.md#generate) gives the rules of the generated file for each core.
 
 ## 🧭 How it works
 
@@ -135,7 +166,7 @@ Pass the same `aircon` to `mcpStdioMain` for an MCP server, or to `httpHandler` 
 - The command line can call the HTTP surface of a server on another machine, or of a server on a Unix socket on the same machine, for example in a private data folder. Each core serves the MCP and HTTP surfaces on a port or on a Unix socket, and its HTTP client connects to both ([remote command line](examples/aircon/README.md#control-a-unit-in-another-process)). Unix sockets work on Linux and macOS. In core-rust, the socket API exists on each system: on a system that is not Unix, the client gives `unavailable`, and `remote::serve_unix` fails with an error of kind `Unsupported`. Windows named pipes are not supported.
 - In code, a session gives a handle for each capability and an event handle for each event. The [programmatic surface](spec/surfaces/programmatic.md) gives the rules of handles, outcomes, availability, state, cancellation and events for every language. The [TypeScript](spec/surfaces/typescript.md) and [Rust](spec/surfaces/rust.md) surfaces map it to their language.
 - The HTTP server of each core (`serve` of `@acid-cat/core-ts/node`, `NodeServer` of `@acid-cat/core-effect`, `remote::serve` of `acid-cat-core`) closes no idle connection, so a client never sends a request on a connection at the moment when the server closes it. When a server closes, it cuts no request that it accepted: it ends each connection when both its request and its response are complete, so an open stream keeps `close()` waiting.
-- One owner writes a catalog file: the code of one core, a Pkl module or a catalog library. `acid-cat generate` writes the declarations and the types of the file for each other program, for core-effect, core-ts and core-rust. Each generated declaration carries the schemas of the file, and each core writes these schemas unchanged, so the catalog of each program equals the file byte for byte. `acid-cat generate --check` in CI finds a generated file that is stale. A declaration that you write can also carry a JSON Schema: `withJsonSchema` in core-ts, `App.withJsonSchema` in core-effect, and the `*_schema` methods in core-rust.
+- `acid-cat generate` writes the declarations and the types of a catalog file for core-effect, core-ts and core-rust ([the catalog file and the build](#-the-catalog-file-and-the-build)). Each generated declaration carries the schemas of the file, and each core writes these schemas unchanged, so the catalog of each program equals the file byte for byte. A declaration that you write can also carry a JSON Schema: `withJsonSchema` in core-ts, `App.withJsonSchema` in core-effect, and the `*_schema` methods in core-rust.
 - For an API you design yourself, such as GraphQL, call the same capabilities through a session ([examples](examples/aircon/README.md#apis)).
 
 ## 📚 Specification
