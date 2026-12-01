@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { cliLayout } from "../src/cli-human.ts";
 import { cliAlias, cliFormat, defineApp, defineCapability, defineEvent, fail, ok, runCli } from "../src/index.ts";
-import type { CliCommand, CliForm, CliFormat, CliOutput, ToJsonSchema } from "../src/index.ts";
+import type { CliForm, CliFormat, CliOutput, ToJsonSchema } from "../src/index.ts";
 
 const Probe = z.object({ name: z.string(), celsius: z.number() });
 const Broken = z.object({ _tag: z.literal("Broken"), part: z.string() });
@@ -41,10 +41,10 @@ const toJsonSchema: ToJsonSchema = (schema) => {
   return z.toJSONSchema(schema, { unrepresentable: "any" });
 };
 
-const runWith = async (output: CliOutput | undefined, args: readonly string[], terminal?: CliForm, commands?: readonly CliCommand<{}>[], pretty?: boolean) => {
+const runWith = async (output: CliOutput | undefined, args: readonly string[], terminal?: CliForm, pretty?: boolean) => {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await runCli(app, { name: "probe", version: "0.0.0", context: {}, toJsonSchema, output, commands }, args, {
+  const code = await runCli(app, { name: "probe", version: "0.0.0", context: {}, toJsonSchema, output }, args, {
     stdout: (text) => out.push(text),
     stderr: (text) => err.push(text),
     output: terminal,
@@ -177,31 +177,6 @@ test("output flags are anywhere in the arguments, the last one wins, and an outp
   );
 });
 
-test("an application command gets its arguments unchanged and the chosen form, and output flags before its name choose the form", async () => {
-  const seen: { readonly args: readonly string[]; readonly output: CliForm | undefined }[] = [];
-  const deploy: CliCommand<{}> = {
-    name: "deploy",
-    description: "Deploy the probe.",
-    run: (args, io) => {
-      seen.push({ args, output: io.output });
-      return 0;
-    },
-  };
-  const output: CliOutput = {
-    default: "json",
-    flags: [
-      { names: ["--json"], form: "json" },
-      { names: ["--format", "-f"], values: { text: "human", json: "json" } },
-    ],
-  };
-  await runWith(output, ["deploy", "--json", "-f", "prod"], undefined, [deploy]);
-  await runWith(output, ["-f", "text", "deploy", "--json"], undefined, [deploy]);
-  assert.deepEqual(seen, [
-    { args: ["--json", "-f", "prod"], output: "json" },
-    { args: ["--json"], output: "human" },
-  ]);
-});
-
 test("auto gives the human form only on a terminal", async () => {
   assert.deepEqual(await runWith({ default: "auto" }, ["probe", "read"], "human"), { code: 0, out: [PROBE_TEXT], err: [] });
   assert.deepEqual(await runWith({ default: "auto" }, ["probe", "read"]), { code: 0, out: [PROBE_JSON], err: [] });
@@ -213,7 +188,7 @@ test("the JSON form writes a value, a failure and the list on one line, and on a
   assert.equal(code, 0);
   assert.equal(out.length, 1);
   assert.equal(out[0], JSON.stringify(JSON.parse(out[0] ?? "")));
-  assert.deepEqual(await runWith(undefined, ["probe", "read"], undefined, undefined, true), { code: 0, out: ['{\n  "name": "attic",\n  "celsius": 21\n}'], err: [] });
+  assert.deepEqual(await runWith(undefined, ["probe", "read"], undefined, true), { code: 0, out: ['{\n  "name": "attic",\n  "celsius": 21\n}'], err: [] });
 });
 
 test("the command line stops when it starts if an output flag has the name of a flag of watch, an alias or an input", async () => {

@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use acid_cat_core::cli::{CliIo, CliOptions, OutputForm, exit, run_cli};
+use acid_cat_core::cli::{CliIo, CliOptions, exit, run_cli};
 use acid_cat_core::mcp::{McpStdioOptions, PROTOCOL_VERSION, run_stdio};
 use acid_cat_core::{
     App, Application, Availability, Defect, Emitted, Kind, Outcome, Session, SubscribeOptions,
@@ -117,7 +117,6 @@ async fn cli_for<C: Send + Sync + 'static>(
         stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
         stderr: Box::new(move |text| stderr.lock().unwrap().push_str(text)),
         cancel: CancellationToken::new(),
-        form: OutputForm::Json,
     };
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let code = run_cli(
@@ -318,6 +317,27 @@ async fn a_client_that_stops_reading_gets_truncated_occurrences_and_still_gets_a
     client.close().await;
 }
 
+fn forwarding() -> Arc<Application<Arc<dyn acid_cat_core::Provider>>> {
+    let to = |context: &Arc<dyn acid_cat_core::Provider>| context.clone();
+    App::new()
+        .target("cli", ["cli"])
+        .capability(
+            acid_cat_core::Capability::new("test.echo", "Return the input text.")
+                .audience(["cli"])
+                .input::<Text>()
+                .output::<Text>()
+                .forward(to),
+        )
+        .event(
+            acid_cat_core::Event::new("test.slow", "Give the occurrences n = 1 to 300.")
+                .audience(["cli"])
+                .payload::<Tick>()
+                .forward(to),
+        )
+        .build()
+        .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"))
+}
+
 #[tokio::test]
 async fn an_interrupt_ends_list_of_a_server_that_does_not_answer_with_exit_code_130() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -336,14 +356,13 @@ async fn an_interrupt_ends_list_of_a_server_that_does_not_answer_with_exit_code_
         stdout: Box::new(|_| {}),
         stderr: Box::new(|_| {}),
         cancel,
-        form: OutputForm::Json,
     };
     let code = tokio::time::timeout(
         Duration::from_secs(5),
         run_cli(
-            &application(),
-            Arc::new(Services::default()),
-            &CliOptions::new("test", "0.0.0").remote(client),
+            &forwarding(),
+            Arc::new(Arc::new(client)),
+            &CliOptions::new("test", "0.0.0"),
             &["list".to_owned()],
             &mut io,
         ),
@@ -376,14 +395,13 @@ async fn an_interrupt_before_the_answer_to_watch_exits_with_130_and_writes_nothi
         stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
         stderr: Box::new(move |text| stderr.lock().unwrap().push_str(text)),
         cancel,
-        form: OutputForm::Json,
     };
     let code = tokio::time::timeout(
         Duration::from_secs(5),
         run_cli(
-            &application(),
-            Arc::new(Services::default()),
-            &CliOptions::new("test", "0.0.0").remote(client),
+            &forwarding(),
+            Arc::new(Arc::new(client)),
+            &CliOptions::new("test", "0.0.0"),
             &["watch".to_owned(), "test.slow".to_owned()],
             &mut io,
         ),

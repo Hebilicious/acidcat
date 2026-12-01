@@ -91,7 +91,6 @@ module cliOutputCases {
     { names: [["-", "-", "l", "e", "v", "e", "l"], ["-", "l"]], kind: Values(LEVEL_VALUES) },
   ]
 
-  pure val DEPLOY: Text = ["d", "e", "p", "l", "o", "y"]
 
   pure val ARGUMENTS: List[Text] = [
     ["-", "-", "j", "s", "o", "n"],
@@ -112,11 +111,9 @@ module cliOutputCases {
     ["1"],
     ["-", "-", "l", "e", "v", "e", "l", "=", "2"],
     END_OF_FLAGS,
-    DEPLOY,
     ["x"],
   ]
 
-  // A smaller set for the lists of 3 arguments, for example an application command in the second place.
   pure val THREE_ARGUMENTS: List[Text] = [
     ["-", "-", "j", "s", "o", "n"],
     ["-", "-", "f", "o", "r", "m", "a", "t"],
@@ -124,17 +121,15 @@ module cliOutputCases {
     TEXT_VALUE,
     ["-", "-", "l", "e", "v", "e", "l"],
     END_OF_FLAGS,
-    DEPLOY,
     ["x"],
   ]
 
   pure val ARGUMENT_LISTS: List[List[Text]] = listsUpTo(ARGUMENTS, 2).concat(extend(extend(extend([[]], THREE_ARGUMENTS), THREE_ARGUMENTS), THREE_ARGUMENTS))
 
-  pure val CHOICE_CASES = [[], [DEPLOY]].foldl([], (cases, commands) =>
-    ARGUMENT_LISTS.foldl(cases, (more, args) => {
-      val outcome = outputChoice(CHOICE_FLAGS, args, commands)
-      more.append({ flags: CHOICE_FLAGS, args: args, commands: commands, outcome: outcome, message: outcomeMessage(outcome) })
-    }))
+  pure val CHOICE_CASES = ARGUMENT_LISTS.foldl([], (cases, args) => {
+    val outcome = outputChoice(CHOICE_FLAGS, args)
+    cases.append({ flags: CHOICE_FLAGS, args: args, outcome: outcome, message: outcomeMessage(outcome) })
+  })
 
   pure val DECIDE_ENVIRONMENTS: List[str -> Text] = [Map(), Map(CI_VARIABLE -> ["1"]), Map("CLAUDECODE" -> ["<TAB>", "0"]), Map("CODEX_THREAD_ID" -> ["t", "1"])]
 
@@ -151,7 +146,7 @@ module cliOutputCases {
     [true, false].foldl(cases, (byTerminal, isTerminal) =>
       DECIDE_ENVIRONMENTS.foldl(byTerminal, (byEnv, env) =>
         DECIDE_ARGUMENTS.foldl(byEnv, (more, args) => {
-          val result = decide(fallback, isTerminal, env, outputChoice(CHOICE_FLAGS, args, []))
+          val result = decide(fallback, isTerminal, env, outputChoice(CHOICE_FLAGS, args))
           more.append({ fallback: fallback, isTerminal: isTerminal, env: env, args: args, result: result, message: runMessage(result) })
         }))))
 
@@ -188,7 +183,7 @@ module cliOutputCases {
 
   var problemCases: List[{ flags: List[OutputFlag], others: List[(Text, str)], problems: List[Text] }]
 
-  var choiceCases: List[{ flags: List[OutputFlag], args: List[Text], commands: List[Text], outcome: Outcome, message: Text }]
+  var choiceCases: List[{ flags: List[OutputFlag], args: List[Text], outcome: Outcome, message: Text }]
 
   var decideCases: List[{ fallback: Default, isTerminal: bool, env: str -> Text, args: List[Text], result: Run, message: Text }]
 

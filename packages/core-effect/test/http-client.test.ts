@@ -17,7 +17,7 @@ import { events, feedForPromises } from "./events-fixture.ts";
 import { runWith } from "./run.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
-const remoteCli = bundledProgram("test/fixture-cli-remote.ts");
+const forwardingCli = bundledProgram("test/fixture-cli-forwarded.ts");
 const WITHOUT_GRACE = fileURLToPath(new URL("../../../test-support/without-interrupt-grace.ts", import.meta.url));
 const TOKEN = "Bearer secret-token-of-the-test";
 
@@ -149,11 +149,11 @@ test("the reader of server-sent events reads comments, line ends, split chunks a
   assert.equal(notAnOccurrence._tag === "Failure" && notAnOccurrence.failure.kind, "internal");
 });
 
-test("the command line that calls a server never writes its headers", async (context) => {
+test("the command line that forwards to a server never writes its headers", async (context) => {
   const down = await closedUrl();
   const garbage = await serve(() => new Response("not the HTTP surface", { status: 200 }));
   context.after(garbage.close);
-  const withToken = (url: string, ...args: string[]) => runWith(context, { FIXTURE_AUTHORIZATION: TOKEN }, remoteCli, url, ...args);
+  const withToken = (url: string, ...args: string[]) => runWith(context, { FIXTURE_AUTHORIZATION: TOKEN }, forwardingCli, url, ...args);
   const [unavailable, internal, list] = await Promise.all([
     withToken(down, "fixture", "echo", "--text", "hi"),
     withToken(garbage.url, "fixture", "echo", "--text", "hi"),
@@ -163,7 +163,8 @@ test("the command line that calls a server never writes its headers", async (con
   assert.partialDeepStrictEqual(JSON.parse(unavailable.stderr), { kind: "unavailable" });
   assert.equal(internal.code, 5);
   assert.partialDeepStrictEqual(JSON.parse(internal.stderr), { kind: "internal" });
-  assert.equal(list.code, 4);
+  assert.equal(list.code, 0);
+  assert.equal(decodeText(Schema.Array(Schema.Struct({ id: Schema.String, available: Schema.optionalKey(Schema.Boolean) })), list.stdout).find(({ id }) => id === "fixture.echo")?.available, false);
   for (const result of [unavailable, internal, list]) {
     assert.ok(!`${result.stdout}${result.stderr}`.includes("secret-token"), `${result.stdout}${result.stderr}`);
   }
@@ -181,7 +182,7 @@ test("an interrupt before the server answers a subscription ends watch with 130,
       }),
   );
   context.after(server.close);
-  const child = spawn(process.execPath, [remoteCli, server.url, "watch", "fixture.ticks", "--count", "1"], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [forwardingCli, server.url, "watch", "fixture.ticks", "--count", "1"], { stdio: ["ignore", "pipe", "pipe"] });
   context.after(() => child.kill("SIGKILL"));
   let stdout = "";
   let stderr = "";
@@ -208,7 +209,7 @@ test("an interrupt during a call or list of a server that does not answer is can
   );
   context.after(server.close);
   const interrupted = (...args: string[]) => {
-    const child = spawn(process.execPath, ["--import", WITHOUT_GRACE, remoteCli, server.url, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, ["--import", WITHOUT_GRACE, forwardingCli, server.url, ...args], { stdio: ["ignore", "pipe", "pipe"] });
     context.after(() => child.kill("SIGKILL"));
     let stdout = "";
     let stderr = "";
@@ -228,7 +229,7 @@ test("an interrupt during a call or list of a server that does not answer is can
 test("list marks a capability that the server does not list as unavailable", async (context) => {
   const server = await serve(() => Response.json([{ id: "fixture.echo", available: true }, { id: "fixture.toggle", available: false, reason: "Off." }]));
   context.after(server.close);
-  const listed = await runWith(context, {}, remoteCli, server.url, "list");
+  const listed = await runWith(context, {}, forwardingCli, server.url, "list");
   assert.equal(listed.code, 0, listed.stderr);
   const Entry = Schema.Struct({ id: Schema.String, available: Schema.optionalKey(Schema.Boolean), reason: Schema.optionalKey(Schema.String) });
   const entries = decodeText(Schema.Array(Entry), listed.stdout);
@@ -252,7 +253,7 @@ test("a cursor that is not a header value is invalid-input, and the client sends
     assert.equal(failure.kind, "invalid-input", JSON.stringify(cursor));
   }
   assert.equal(requests, 0);
-  const watched = await runWith(context, {}, remoteCli, server.url, "watch", "fixture.ticks", "--count", "1", "--cursor", "a→b");
+  const watched = await runWith(context, {}, forwardingCli, server.url, "watch", "fixture.ticks", "--count", "1", "--cursor", "a→b");
   assert.equal(watched.code, 3, watched.stderr);
   assert.partialDeepStrictEqual(JSON.parse(watched.stderr), { kind: "invalid-input" });
   assert.equal(requests, 0);

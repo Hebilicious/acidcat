@@ -5,14 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::Provider;
-use futures::future::BoxFuture;
 use futures::stream::StreamExt;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::app::{Application, CapabilityDefinition, EventDefinition};
-use crate::http::HttpClient;
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
 use crate::schema::{cli_input_schema, resolve};
 use crate::session::{Session, SubscribeOptions};
@@ -246,9 +244,6 @@ pub struct CliIo {
     pub stderr: Box<dyn FnMut(&str) + Send>,
     /// Cancelled by an interrupt. It cancels the call or the subscription.
     pub cancel: CancellationToken,
-    /// The form of the output that the arguments and [`CliOptions::output`] choose. [`run_cli`] sets it before it
-    /// runs a command of the application.
-    pub form: OutputForm,
 }
 
 impl CliIo {
@@ -266,40 +261,17 @@ impl CliIo {
                 let _ = stderr.flush();
             }),
             cancel,
-            form: OutputForm::Json,
         }
     }
 }
 
-/// The work of a command of the application: the arguments after its name, the io and the services. The arguments
-/// come unchanged: the command line reads output flags only before the name. `io.form` is the chosen form. The result
-/// is the exit code.
-pub type CommandRun<C> =
-    Arc<dyn for<'a> Fn(Vec<String>, &'a mut CliIo, Arc<C>) -> BoxFuture<'a, i32> + Send + Sync>;
-
-pub struct CliCommand<C> {
-    pub name: String,
-    /// The text that the help gives for the command.
-    pub description: String,
-    pub run: CommandRun<C>,
-}
-
-pub struct CliOptions<C> {
+pub struct CliOptions {
     pub name: String,
     pub version: String,
     /// The target that the command line serves. The default is `cli`.
     pub target: String,
     /// The text at the top of the help. The default is the description of the application, then `name`.
     pub description: Option<String>,
-    /// The commands of the application. The name of each one must not be `call`, `list`, `watch`, the name of
-    /// another command of the application, the first word of a command alias, or the first word of the command of a
-    /// capability.
-    pub commands: Vec<CliCommand<C>>,
-    /// The HTTP surface of the application in another process or on another machine. With it, the command line
-    /// sends each call and each subscription to that server. The commands still come from the catalog of the target `target` in
-    /// this program. Serve the HTTP surface with a target that has the same capabilities and events, for
-    /// example the target `cli`.
-    pub remote: Option<HttpClient>,
     /// The human form of the output: its flags, its default and its formats. With `None`, the command line writes
     /// JSON only. [`run_cli`] gives an error if the name of an output flag is not valid, is in two output flags, or is
     /// the name of another flag: `--help`, `--version`, `--cursor`, `--max-age-ms`, a flag alias, or a flag of the
@@ -320,15 +292,13 @@ pub struct CliOptions<C> {
     pub interrupt_grace: Duration,
 }
 
-impl<C> CliOptions<C> {
+impl CliOptions {
     pub fn new(name: impl Into<String>, version: impl Into<String>) -> Self {
         CliOptions {
             name: name.into(),
             version: version.into(),
             target: "cli".into(),
             description: None,
-            commands: Vec::new(),
-            remote: None,
             output: None,
             auto_form: None,
             color: None,
@@ -348,12 +318,6 @@ impl<C> CliOptions<C> {
         self.interrupt_grace = grace;
         self
     }
-
-    /// Send each call and each subscription to the HTTP surface of a server.
-    pub fn remote(mut self, client: HttpClient) -> Self {
-        self.remote = Some(client);
-        self
-    }
 }
 
 /// Run the command line as the main program, with the arguments of the process, and exit with its exit code. An
@@ -363,7 +327,7 @@ impl<C> CliOptions<C> {
 pub async fn cli_main<C: Send + Sync + 'static>(
     app: Arc<Application<C>>,
     context: Arc<C>,
-    options: CliOptions<C>,
+    options: CliOptions,
 ) -> ! {
     let args = std::env::args().skip(1).collect();
     let code = run_cli_process(app, context, options, args).await;
@@ -377,7 +341,7 @@ pub async fn cli_main<C: Send + Sync + 'static>(
 pub async fn run_cli_process<C: Send + Sync + 'static>(
     app: Arc<Application<C>>,
     context: Arc<C>,
-    mut options: CliOptions<C>,
+    mut options: CliOptions,
     args: Vec<String>,
 ) -> i32 {
     let is_terminal = std::io::stdout().is_terminal();
@@ -545,25 +509,19 @@ fn usage_error(message: impl Into<String>, code: i32) -> UsageError {
     }
 }
 
-/// Run the command line with arguments. The result is the exit code (spec/surfaces/cli.md#outcomes), or a rule of
-/// the commands that the application breaks.
+/// Run the command line with arguments. The result is the exit code (spec/surfaces/cli.md#outcomes), or the message
+/// of a rule of the CLI surface that the target or the options break.
 pub async fn run_cli<C: Send + Sync + 'static>(
     app: &Arc<Application<C>>,
     context: Arc<C>,
-    options: &CliOptions<C>,
+    options: &CliOptions,
     args: &[String],
     io: &mut CliIo,
 ) -> Result<i32, String> {
     let catalog = app.target_catalog(&options.target);
-    let local;
-    let _close;
-    let provider: &dyn Provider = if let Some(remote) = &options.remote {
-        remote
-    } else {
-        local = Session::open(app, &options.target, context.clone());
-        _close = crate::remote::OnDrop(|| local.close());
-        &local
-    };
+    let session = Session::open(app, &options.target, context);
+    let _close = crate::remote::OnDrop(|| session.close());
+    let provider: &dyn Provider = &session;
     let ids_of = |member: &str| -> Vec<String> {
         catalog
             .get(member)
@@ -640,25 +598,6 @@ pub async fn run_cli<C: Send + Sync + 'static>(
             return Err(output_errors.join("\n"));
         }
     }
-    let mut taken: Vec<String> = GENERIC_COMMANDS
-        .iter()
-        .map(|name| (*name).to_owned())
-        .chain(commands.iter().map(|(_, path)| path[0].clone()))
-        .chain(
-            aliases
-                .iter()
-                .map(|alias| leading_word(&alias.name).to_owned()),
-        )
-        .collect();
-    for command in &options.commands {
-        if taken.contains(&command.name) {
-            return Err(format!(
-                "The command {} of the application has the same name as another command.",
-                command.name
-            ));
-        }
-        taken.push(command.name.clone());
-    }
 
     let capability = |id: &str| {
         catalog
@@ -685,18 +624,9 @@ pub async fn run_cli<C: Send + Sync + 'static>(
     let result: Result<i32, UsageError> = async {
         let (form, args) = match &options.output {
             None => (OutputForm::Json, output::program_arguments(args).to_vec()),
-            Some(output) => {
-                let command_names: Vec<&str> = options
-                    .commands
-                    .iter()
-                    .map(|command| command.name.as_str())
-                    .collect();
-                output
-                    .decide(args, &command_names, || {
-                        options.auto_form.unwrap_or_default()
-                    })
-                    .map_err(|(code, message)| usage_error(message, code))?
-            }
+            Some(output) => output
+                .decide(args, || options.auto_form.unwrap_or_default())
+                .map_err(|(code, message)| usage_error(message, code))?,
         };
         let printer = Printer {
             form,
@@ -735,12 +665,6 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                         "  watch <id> [flags] [--cursor <string>] [--max-age-ms <integer>]".into(),
                     );
                 }
-                lines.extend(
-                    options
-                        .commands
-                        .iter()
-                        .map(|command| format!("  {}  {}", command.name, command.description)),
-                );
                 if !aliases.is_empty() {
                     lines.push(String::new());
                     lines.push("Aliases:".into());
@@ -768,6 +692,9 @@ pub async fn run_cli<C: Send + Sync + 'static>(
             }
             Some("list") => {
                 let availability = match provider.capabilities(&io.cancel).await {
+                    Ok(_) if io.cancel.is_cancelled() => {
+                        return Ok(printer.call_failure(io, &CallFailure::cancelled()));
+                    }
                     Ok(availability) => availability,
                     Err(failure) => return Ok(printer.call_failure(io, &failure)),
                 };
@@ -901,20 +828,6 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     io,
                 )
                 .await
-            }
-            Some(name) if options.commands.iter().any(|command| command.name == name) => {
-                let command = options
-                    .commands
-                    .iter()
-                    .find(|command| command.name == name)
-                    .map(|command| command.run.clone());
-                match command {
-                    Some(run) => {
-                        io.form = form;
-                        Ok(run(args[1..].to_vec(), io, context.clone()).await)
-                    }
-                    None => Ok(exit::UNKNOWN_CAPABILITY),
-                }
             }
             Some(_) => {
                 let found = commands
@@ -1758,10 +1671,6 @@ fn args_with_default_alias(
             }
         }
     }
-}
-
-fn leading_word(name: &str) -> &str {
-    name.split(' ').next().unwrap_or(name)
 }
 
 enum AliasOfArgs<'a> {

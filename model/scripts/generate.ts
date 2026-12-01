@@ -220,7 +220,6 @@ const cases = {
     flags: list(field(firstChoice, "flags")).map(flag),
     cases: choiceCases.map((each) => ({
       args: list(field(each, "args")).map(text),
-      commands: list(field(each, "commands")).map(text),
       ...outcome(field(each, "outcome"), text(field(each, "message"))),
     })),
   },

@@ -181,11 +181,10 @@ impl CliOutput {
     pub fn decide(
         &self,
         args: &[String],
-        command_names: &[&str],
         auto: impl FnOnce() -> OutputForm,
     ) -> Result<(OutputForm, Vec<String>), (i32, String)> {
         let (chosen, rest) = self
-            .choose(args, command_names)
+            .choose(args)
             .map_err(|message| (INVALID_INPUT_EXIT_CODE, message))?;
         let form = chosen.unwrap_or_else(|| match self.default {
             OutputDefault::Auto => auto(),
@@ -196,16 +195,12 @@ impl CliOutput {
 
     /// The form that the output flags in the arguments choose, and the other arguments, or the message of a bad value.
     #[doc(hidden)]
-    pub fn choose(
-        &self,
-        args: &[String],
-        command_names: &[&str],
-    ) -> Result<(Option<OutputForm>, Vec<String>), String> {
+    pub fn choose(&self, args: &[String]) -> Result<(Option<OutputForm>, Vec<String>), String> {
         let mut rest = Vec::new();
         let mut form = None;
         let mut items = program_arguments(args).iter();
         while let Some(arg) = items.next() {
-            if arg == "--" || (rest.is_empty() && command_names.contains(&arg.as_str())) {
+            if arg == "--" {
                 rest.push(arg.clone());
                 rest.extend(items.cloned());
                 break;

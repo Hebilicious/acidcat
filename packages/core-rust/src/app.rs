@@ -554,6 +554,17 @@ pub struct CapabilityDefinition<C, X = NoInput, O = (), F = NoFailure> {
 }
 
 impl<C, X, O, F> CapabilityDefinition<C, X, O, F> {
+    /// The capability with each call forwarded to the provider that `provider` gives, as [`Capability::forward`]
+    /// does, also when the definition already has its work.
+    pub fn forward(
+        mut self,
+        provider: impl Fn(&C) -> Arc<dyn Provider> + Send + Sync + 'static,
+    ) -> Self {
+        self.availability = None;
+        self.run = Dispatch::Forward(Arc::new(provider));
+        self
+    }
+
     /// The definition without the types of its input, its value and its failures, to keep definitions with
     /// different types in one list.
     pub fn untyped(self) -> CapabilityDefinition<C> {
@@ -733,35 +744,8 @@ where
         self,
         provider: impl Fn(&C) -> Arc<dyn Provider> + Send + Sync + 'static,
     ) -> EventDefinition<C, X, P> {
-        let id = Arc::<str>::from(self.id.as_str());
-        let has_input = self.input.is_some();
-        self.finish(Arc::new(move |input, subscription| {
-            let input = if has_input {
-                input
-            } else {
-                Value::Object(serde_json::Map::new())
-            };
-            let provider = provider(subscription.context());
-            let id = id.clone();
-            let options = SubscribeOptions {
-                cancel: subscription.cancel,
-                cursor: subscription.cursor,
-                max_age_ms: subscription.max_age_ms.map(|ms| ms as f64),
-            };
-            Ok(EventSource::Forwarded(Box::pin(async move {
-                let stream = provider.subscribe(&id, input, options).await?;
-                Ok(stream
-                    .map_ok(|item| Emitted {
-                        data: item.data,
-                        event_id: Some(item.event_id),
-                        timestamp: Some(item.timestamp),
-                        truncated: item.truncated,
-                        cursor: item.cursor,
-                    })
-                    .map_err(Defect::from)
-                    .boxed())
-            })))
-        }))
+        let subscribe = forwarded(&self.id, self.input.is_some(), provider);
+        self.finish(subscribe)
     }
 
     fn finish(self, subscribe: ErasedSubscribe<C>) -> EventDefinition<C, X, P> {
@@ -781,6 +765,41 @@ where
     }
 }
 
+fn forwarded<C: Send + Sync + 'static>(
+    id: &str,
+    has_input: bool,
+    provider: impl Fn(&C) -> Arc<dyn Provider> + Send + Sync + 'static,
+) -> ErasedSubscribe<C> {
+    let id = Arc::<str>::from(id);
+    Arc::new(move |input, subscription| {
+        let input = if has_input {
+            input
+        } else {
+            Value::Object(serde_json::Map::new())
+        };
+        let provider = provider(subscription.context());
+        let id = id.clone();
+        let options = SubscribeOptions {
+            cancel: subscription.cancel,
+            cursor: subscription.cursor,
+            max_age_ms: subscription.max_age_ms.map(|ms| ms as f64),
+        };
+        Ok(EventSource::Forwarded(Box::pin(async move {
+            let stream = provider.subscribe(&id, input, options).await?;
+            Ok(stream
+                .map_ok(|item| Emitted {
+                    data: item.data,
+                    event_id: Some(item.event_id),
+                    timestamp: Some(item.timestamp),
+                    truncated: item.truncated,
+                    cursor: item.cursor,
+                })
+                .map_err(Defect::from)
+                .boxed())
+        })))
+    })
+}
+
 /// An event, ready for [`App::event`]. `X` is the type of a fixed input of an alias: the input type of a subscription,
 /// or [`NoInput`]. `P` is the type of the payload, which a format of the command line gets.
 pub struct EventDefinition<C, X = NoInput, P = NoPayload> {
@@ -795,6 +814,18 @@ pub struct EventDefinition<C, X = NoInput, P = NoPayload> {
     pub(crate) subscribe: ErasedSubscribe<C>,
     fixed_input: PhantomData<fn(X)>,
     payload_type: PhantomData<fn() -> P>,
+}
+
+impl<C: Send + Sync + 'static, X, P> EventDefinition<C, X, P> {
+    /// The event with each subscription forwarded to the provider that `provider` gives, as [`Event::forward`] does,
+    /// also when the definition already has its provider of occurrences.
+    pub fn forward(
+        mut self,
+        provider: impl Fn(&C) -> Arc<dyn Provider> + Send + Sync + 'static,
+    ) -> Self {
+        self.subscribe = forwarded(&self.id, self.input.is_some(), provider);
+        self
+    }
 }
 
 impl<C, X, P> EventDefinition<C, X, P> {

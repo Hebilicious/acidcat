@@ -19,7 +19,7 @@ import { run } from "./run.ts";
 import type { Stoppable } from "./run.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { HOST_STILL_RUNNING, interruptedAfterTheRun } from "../../../test-support/interrupt-after-the-run.ts";
-import { assertFinishesAfterTheInterrupt, interruptedWhileServing } from "../../../test-support/interrupt-while-serving.ts";
+import { assertFinishesAfterTheInterrupt } from "../../../test-support/interrupt-while-serving.ts";
 import { until } from "../../../test-support/until.ts";
 import type { Waiter } from "../../../test-support/until.ts";
 
@@ -27,7 +27,6 @@ const commandLine = (file: string) => (t: Stoppable, ...args: string[]) => run(t
 
 const cli = commandLine("test/fixture-cli.ts");
 const cliWithFlag = commandLine("test/fixture-cli-flags.ts");
-const cliWithCommand = commandLine("test/fixture-cli-commands.ts");
 
 const cliWithRepeated = commandLine("test/fixture-cli-repeated.ts");
 
@@ -152,23 +151,9 @@ describe("the command line of an application", () => {
     await assertFinishesAfterTheInterrupt(t, bundledProgram("test/fixture-cli-finishing.ts"));
   });
 
-  test("an interrupt of a command of the application that set process.exitCode exits with 130", async (t) => {
-    const { ended } = await interruptedWhileServing(t, bundledProgram("test/fixture-cli-finishing.ts"), { args: ["set-exit-code-and-hold"], graceMs: 60_000 });
-    assert.deepEqual(ended, { code: 130, signal: null, stdout: "", stderr: "", closed: false });
-  });
-
   test("after the run of NodeCli.main has ended, an interrupt does not exit the process through the core", async (t) => {
     const ended = await interruptedAfterTheRun(t, [bundledProgram("test/fixture-cli.ts"), "fixture", "echo", "--text", "hi"]);
     assert.deepEqual(ended, { code: 0, signal: null, stderr: HOST_STILL_RUNNING });
-  });
-
-  test("a command of the application runs beside the commands of the capabilities, and the help describes it", async (t) => {
-    const [position, echo, help] = await Promise.all([cliWithCommand(t, "position", "switch"), cliWithCommand(t, "fixture", "echo", "--text", "hi"), cliWithCommand(t, "--help")]);
-    assert.equal(position.code, 0);
-    assert.equal(position.stdout.trim(), "switch: on");
-    assert.equal(echo.code, 0);
-    assert.match(help.stdout, /DESCRIPTION\n {2}The fixture, with a command of its own\./);
-    assert.match(help.stdout, /\n {2}position +Write the position of the switch\.\n\nALIASES\n/);
   });
 
   test("a first -- is not an argument, and a -- after the first argument is an argument", async (t) => {
@@ -242,15 +227,6 @@ test("the description of the command line is the option, else the description of
   assert.equal(Cli.command(fixture, { ...options, description: "Own." }).description, "Own.");
   assert.equal(Cli.command(fixture, options).description, fixture.description);
   assert.equal(Cli.command({ ...fixture, description: undefined }, options).description, fixture.title);
-});
-
-test("a command of the application must not have the name of another command", () => {
-  const options = { name: "fixture", version: "0.0.0" };
-  const named = (name: string) => Command.make(name);
-  for (const name of ["call", "list", "fixture", "say", "shout"]) {
-    assert.throws(() => Cli.command(fixture, { ...options, commands: [named(name)] }), new RegExp(`The command ${name} of the application`));
-  }
-  assert.throws(() => Cli.command(fixture, { ...options, commands: [named("report"), named("report")] }), /The command report of the application/);
 });
 
 test("App.alias writes options.cli, with one default command alias at most", () => {

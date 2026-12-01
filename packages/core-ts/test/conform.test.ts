@@ -68,8 +68,8 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: true }, (
     assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli.ts")] }), 20);
   });
 
-  test("through the command line that calls a server", { timeout }, async (t) => {
-    assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli-remote.ts"), `${url}/cli`] }), 20);
+  test("through the command line that forwards each capability and event to a server", { timeout }, async (t) => {
+    assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts"), `${url}/cli`] }), 20);
   });
 
   test("through WebMCP, on a model context in Node.js", { timeout }, async (t) => {

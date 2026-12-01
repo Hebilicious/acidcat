@@ -1,7 +1,7 @@
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use acid_cat_core::cli::{CliAliases, CliCommand, CliIo, CliOptions, OutputForm, exit, run_cli};
+use acid_cat_core::cli::{CliAliases, CliIo, CliOptions, exit, run_cli};
 use acid_cat_core::{App, Application, CapabilityDefinition, Emitted, EventDefinition, Target};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -23,10 +23,6 @@ fn fixture_cli(args: &[&str]) -> (i32, String) {
         .expect("the fixture runs");
     let stdout = String::from_utf8(output.stdout).expect("the output is UTF-8");
     (output.status.code().unwrap_or(-1), stdout)
-}
-
-fn probe(aliases: Value, capabilities: Vec<CapabilityDefinition<()>>) -> Arc<Application<()>> {
-    probe_with(json!({ "aliases": aliases }), capabilities, Vec::new())
 }
 
 fn probe_with(
@@ -60,7 +56,7 @@ fn ping() -> CapabilityDefinition<()> {
 
 async fn run(
     app: &Arc<Application<()>>,
-    options: CliOptions<()>,
+    options: CliOptions,
     args: &[&str],
 ) -> Result<(i32, String), String> {
     let written = Arc::new(Mutex::new(String::new()));
@@ -69,7 +65,6 @@ async fn run(
         stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
         stderr: Box::new(move |text| stderr.lock().unwrap().push_str(text)),
         cancel: CancellationToken::new(),
-        form: OutputForm::Json,
     };
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let code = run_cli(app, Arc::new(()), &options, &args, &mut io).await?;
@@ -93,24 +88,6 @@ fn a_first_double_dash_is_not_an_argument() {
     let plain = fixture_cli(&["say", "--text", "hi"]);
     assert_eq!(plain.0, exit::VALUE);
     assert_eq!(fixture_cli(&["--", "say", "--text", "hi"]), plain);
-}
-
-#[tokio::test]
-async fn a_command_of_the_application_must_not_have_the_first_word_of_an_alias() {
-    let app = probe(
-        json!({ "say it": { "capability": "probe.ping" } }),
-        vec![ping()],
-    );
-    let mut options = CliOptions::new("probe", "0.0.0");
-    options.commands.push(CliCommand {
-        name: "say".into(),
-        description: "A command.".into(),
-        run: Arc::new(|_, _, _| Box::pin(async { 0 })),
-    });
-    assert_eq!(
-        run(&app, options, &["list"]).await,
-        Err("The command say of the application has the same name as another command.".into())
-    );
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

@@ -22,8 +22,8 @@ const Cases = z.object({
     flags: z.array(Flag),
     cases: z.array(
       z.union([
-        z.object({ args: Words, commands: Words, error: z.string() }),
-        z.object({ args: Words, commands: Words, form: Form.nullable(), rest: Words }),
+        z.object({ args: Words, error: z.string() }),
+        z.object({ args: Words, form: Form.nullable(), rest: Words }),
       ]),
     ),
   }),
@@ -55,7 +55,7 @@ test("the output flags in the arguments give the form, the arguments or the erro
   const { flags } = cases.choices;
   for (const expected of cases.choices.cases) {
     const wanted = "error" in expected ? { error: expected.error } : { form: expected.form ?? undefined, args: expected.rest };
-    assert.deepEqual(cliOutputChoice(flags, expected.args, expected.commands), wanted, JSON.stringify(expected));
+    assert.deepEqual(cliOutputChoice(flags, expected.args), wanted, JSON.stringify(expected));
   }
 });
 
@@ -63,7 +63,7 @@ test("the output flag, the default and the automatic form give the form or the e
   const { flags } = cases.decisions;
   for (const expected of cases.decisions.cases) {
     const wanted = "error" in expected ? { exitCode: expected.exitCode, error: expected.error } : { form: expected.form, args: expected.rest };
-    const actual = cliOutputRun(flags, expected.args, [], expected.default, () => defaultCliOutput(expected.isTerminal, expected.env));
+    const actual = cliOutputRun(flags, expected.args, expected.default, () => defaultCliOutput(expected.isTerminal, expected.env));
     assert.deepEqual(actual, wanted, JSON.stringify(expected));
   }
 });

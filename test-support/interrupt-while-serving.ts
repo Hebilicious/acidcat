@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { until } from "./until.ts";
 import type { Waiter } from "./until.ts";
 
-export async function interruptedWhileServing(t: Waiter, program: string, { args, graceMs }: { readonly args: readonly string[]; readonly graceMs: number }) {
+async function interruptedWhileServing(t: Waiter, program: string, { args, graceMs }: { readonly args: readonly string[]; readonly graceMs: number }) {
   const directory = mkdtempSync(join(tmpdir(), "acid-cat-serving-"));
   const marker = join(directory, "serving");
   const child = spawn(process.execPath, [program, ...args, "--marker", marker], {

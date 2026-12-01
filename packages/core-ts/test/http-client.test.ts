@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { httpClient, httpHandler, runCli } from "../src/index.ts";
-import type { CliOptions, HttpClient } from "../src/index.ts";
+import type { HttpClient } from "../src/index.ts";
 import { SseParser } from "../src/http-client.ts";
 import { serve } from "../src/node.ts";
 import type { WebHandler } from "../src/node.ts";
-import { fixture, options } from "./fixture.ts";
-import type { Context } from "./fixture.ts";
+import { fixture, forwardedFixture, options } from "./fixture.ts";
 import { until } from "../../../test-support/until.ts";
 
 const SECRET = "Bearer s3cr3t-t0k3n";
@@ -15,8 +14,7 @@ const SECRET = "Bearer s3cr3t-t0k3n";
 async function remoteCli(remote: HttpClient, args: readonly string[], signal?: AbortSignal) {
   const stdout: string[] = [];
   const stderr: string[] = [];
-  const cliOptions: CliOptions<Context> = { name: "fixture", version: "0.0.0", ...options(), remote };
-  const code = await runCli(fixture, cliOptions, args, { stdout: (text) => stdout.push(text), stderr: (text) => stderr.push(text), signal });
+  const code = await runCli(forwardedFixture(remote), { name: "fixture", version: "0.0.0", ...options() }, args, { stdout: (text) => stdout.push(text), stderr: (text) => stderr.push(text), signal });
   return { code, stdout: stdout.join("\n"), stderr: stderr.join("\n") };
 }
 
@@ -25,24 +23,33 @@ const kindOf = (stderr: string): unknown => {
   return typeof parsed === "object" && parsed !== null && "kind" in parsed ? parsed.kind : undefined;
 };
 
+const listed = (stdout: string, id: string): unknown => {
+  const entries: unknown = JSON.parse(stdout);
+  return Array.isArray(entries) ? entries.find((item: unknown) => typeof item === "object" && item !== null && "id" in item && item.id === id) : undefined;
+};
+
 async function served(handler: WebHandler, context: { after: (fn: () => Promise<void>) => void }): Promise<string> {
   const server = await serve(handler, { port: 0 });
   context.after(() => server.close());
   return server.url;
 }
 
-describe("the command line that calls a server", () => {
+describe("the command line that forwards each capability and event to a server", () => {
   test("a server that does not answer is unavailable, with exit code 4, and the header is not written", async () => {
     const server = await serve(() => new Response(null), { port: 0 });
     await server.close();
     const remote = httpClient(server.url, { headers: { Authorization: SECRET } });
-    for (const args of [["fixture", "echo", "--text", "hi"], ["call", "fixture.echo", '{"text":"hi"}'], ["list"], ["watch", "fixture.ticks", "--count", "1"]]) {
+    for (const args of [["fixture", "echo", "--text", "hi"], ["call", "fixture.echo", '{"text":"hi"}'], ["watch", "fixture.ticks", "--count", "1"]]) {
       const run = await remoteCli(remote, args);
       assert.equal(run.code, 4, args.join(" "));
       assert.equal(kindOf(run.stderr), "unavailable");
       assert.equal(run.stdout, "");
       assert.ok(!run.stderr.includes("s3cr3t"), "the header is not on standard error");
     }
+    const list = await remoteCli(remote, ["list"]);
+    assert.equal(list.code, 0);
+    assert.partialDeepStrictEqual(listed(list.stdout, "fixture.echo"), { available: false });
+    assert.ok(!`${list.stdout}${list.stderr}`.includes("s3cr3t"), "the header is not written");
   });
 
   test("an answer that the HTTP surface does not give, or a stream with an occurrence that is not valid or with no complete, is internal, with exit code 5", async (context) => {
@@ -55,11 +62,12 @@ describe("the command line that calls a server", () => {
     for (const answer of answers) {
       const url = await served(answer, context);
       const remote = httpClient(url);
-      for (const args of [["fixture", "echo", "--text", "hi"], ["list"], ["watch", "fixture.ticks", "--count", "1"]]) {
+      for (const args of [["fixture", "echo", "--text", "hi"], ["watch", "fixture.ticks", "--count", "1"]]) {
         const run = await remoteCli(remote, args);
         assert.equal(run.code, 5, `${args.join(" ")} with ${url}`);
         assert.equal(kindOf(run.stderr), "internal");
       }
+      assert.partialDeepStrictEqual(listed((await remoteCli(remote, ["list"])).stdout, "fixture.echo"), { available: false });
     }
     for (const stream of ['event: next\ndata: {"not":"an occurrence"}\n\n', ": only a comment\n\n"]) {
       const url = await served(() => new Response(stream, { headers: { "Content-Type": "text/event-stream" } }), context);
@@ -91,12 +99,9 @@ describe("the command line that calls a server", () => {
     const url = await served(() => Response.json([{ id: "fixture.echo", available: true }, { id: "fixture.toggle", available: false, reason: "Off." }]), context);
     const run = await remoteCli(httpClient(url), ["list"]);
     assert.equal(run.code, 0);
-    const listed: unknown = JSON.parse(run.stdout);
-    assert.ok(Array.isArray(listed));
-    const entry = (id: string): unknown => listed.find((item: unknown) => typeof item === "object" && item !== null && "id" in item && item.id === id);
-    assert.partialDeepStrictEqual(entry("fixture.echo"), { available: true });
-    assert.partialDeepStrictEqual(entry("fixture.toggle"), { available: false, reason: "Off." });
-    assert.partialDeepStrictEqual(entry("fixture.refuse"), { available: false, reason: "The server does not serve this capability." });
+    assert.partialDeepStrictEqual(listed(run.stdout, "fixture.echo"), { available: true });
+    assert.partialDeepStrictEqual(listed(run.stdout, "fixture.toggle"), { available: false, reason: "Off." });
+    assert.partialDeepStrictEqual(listed(run.stdout, "fixture.refuse"), { available: false, reason: "The server does not serve this capability." });
   });
 
   test("an interrupt during list or a call is cancelled, with exit code 130, and closes the request", async (context) => {

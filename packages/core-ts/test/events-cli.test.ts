@@ -35,7 +35,7 @@ test("in a process, a command line that breaks a rule stops when it starts, with
   const { status, stdout, stderr } = spawnSync(process.execPath, [fixture, "list"], { encoding: "utf-8" });
   assert.equal(status, 5);
   assert.equal(stdout, "");
-  assert.equal(stderr, "The command watch of the application has the same name as another command.\n");
+  assert.equal(stderr, "The output flag --cursor has the same name as the flag --cursor of watch.\n");
 });
 
 test("watch --cursor and --max-age-ms resume the subscription", async (t) => {

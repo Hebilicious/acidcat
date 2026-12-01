@@ -192,13 +192,13 @@ module cliOutput {
       | NoValue => { ...reading, awaiting: NotAwaiting, failure: Failed({ flag: flag, values: valueNames(values) }) }
     }
 
-  pure def read(flags: List[OutputFlag], commands: List[Text], reading: Reading, arg: Text): Reading =
+  pure def read(flags: List[OutputFlag], reading: Reading, arg: Text): Reading =
     if (reading.failure != NoFailure) reading
     else if (reading.stopped) { ...reading, rest: reading.rest.append(arg) }
     else match reading.awaiting {
       | AwaitingValue(pending) => take(reading, pending.flag, pending.values, arg)
       | NotAwaiting =>
-        if (arg == END_OF_FLAGS or (reading.rest.length() == 0 and includes(commands, arg)))
+        if (arg == END_OF_FLAGS)
           { ...reading, rest: reading.rest.append(arg), stopped: true }
         else {
           val parts = split(arg)
@@ -222,12 +222,12 @@ module cliOutput {
   pure def programArguments(args: List[Text]): List[Text] =
     if (args.length() > 0 and args[0] == END_OF_FLAGS) args.slice(1, args.length()) else args
 
-  pure def outputChoice(flags: List[OutputFlag], args: List[Text], commands: List[Text]): Outcome =
-    readOutputFlags(flags, programArguments(args), commands)
+  pure def outputChoice(flags: List[OutputFlag], args: List[Text]): Outcome =
+    readOutputFlags(flags, programArguments(args))
 
-  pure def readOutputFlags(flags: List[OutputFlag], args: List[Text], commands: List[Text]): Outcome = {
+  pure def readOutputFlags(flags: List[OutputFlag], args: List[Text]): Outcome = {
     val start = { rest: [], chosen: ByDefault, stopped: false, awaiting: NotAwaiting, failure: NoFailure }
-    val reading = args.foldl(start, (state, arg) => read(flags, commands, state, arg))
+    val reading = args.foldl(start, (state, arg) => read(flags, state, arg))
     match reading.failure {
       | Failed(failure) => BadValue(failure)
       | NoFailure => match reading.awaiting {
@@ -405,29 +405,26 @@ module cliOutput {
   }
 
   run choiceTest = all {
-    val deploy = ["d", "e", "p", "l", "o", "y"]
     val x = ["x"]
     all {
-      assert(outputChoice(FLAGS, [x, JSON_FLAG, x], []) == Parsed({ chosen: ByFlag(Json), rest: [x, x] })),
-      assert(outputChoice(FLAGS, [F_FLAG, TEXT, JSON_FLAG], []) == Parsed({ chosen: ByFlag(Json), rest: [] })),
-      assert(outputChoice(FLAGS, [JSON_FLAG, ["-", "-", "f", "o", "r", "m", "a", "t", "=", "t", "e", "x", "t"]], []) == Parsed({ chosen: ByFlag(Human), rest: [] })),
-      assert(outputChoice(FLAGS, [JSON_FLAG, END_OF_FLAGS, F_FLAG], []) == Parsed({ chosen: ByFlag(Json), rest: [END_OF_FLAGS, F_FLAG] })),
-      assert(outputChoice(FLAGS, [END_OF_FLAGS, JSON_FLAG, x], []) == Parsed({ chosen: ByFlag(Json), rest: [x] })),
-      assert(outputChoice(FLAGS, [END_OF_FLAGS, END_OF_FLAGS, JSON_FLAG], []) == Parsed({ chosen: ByDefault, rest: [END_OF_FLAGS, JSON_FLAG] })),
-      assert(outputChoice(FLAGS, [END_OF_FLAGS], []) == Parsed({ chosen: ByDefault, rest: [] })),
-      assert(outputChoice(FLAGS, [deploy, F_FLAG], [deploy]) == Parsed({ chosen: ByDefault, rest: [deploy, F_FLAG] })),
-      assert(outputChoice(FLAGS, [x, deploy, JSON_FLAG], [deploy]) == Parsed({ chosen: ByFlag(Json), rest: [x, deploy] })),
-      assert(outputChoice(FLAGS, [["-", "-", "j", "s", "o", "n", "=", "1"]], []) == Parsed({ chosen: ByDefault, rest: [["-", "-", "j", "s", "o", "n", "=", "1"]] })),
-      assert(outputChoice(FLAGS, [F_FLAG], []) == BadValue({ flag: F_FLAG, values: [TEXT, JSON] })),
-      assert(outputChoice(FLAGS, [F_FLAG, x, JSON_FLAG], []) == BadValue({ flag: F_FLAG, values: [TEXT, JSON] })),
-      assert(outputChoice(FLAGS, [["-", "f", "=", "t", "e", "x", "t"]], []) == Parsed({ chosen: ByDefault, rest: [["-", "f", "=", "t", "e", "x", "t"]] })),
+      assert(outputChoice(FLAGS, [x, JSON_FLAG, x]) == Parsed({ chosen: ByFlag(Json), rest: [x, x] })),
+      assert(outputChoice(FLAGS, [F_FLAG, TEXT, JSON_FLAG]) == Parsed({ chosen: ByFlag(Json), rest: [] })),
+      assert(outputChoice(FLAGS, [JSON_FLAG, ["-", "-", "f", "o", "r", "m", "a", "t", "=", "t", "e", "x", "t"]]) == Parsed({ chosen: ByFlag(Human), rest: [] })),
+      assert(outputChoice(FLAGS, [JSON_FLAG, END_OF_FLAGS, F_FLAG]) == Parsed({ chosen: ByFlag(Json), rest: [END_OF_FLAGS, F_FLAG] })),
+      assert(outputChoice(FLAGS, [END_OF_FLAGS, JSON_FLAG, x]) == Parsed({ chosen: ByFlag(Json), rest: [x] })),
+      assert(outputChoice(FLAGS, [END_OF_FLAGS, END_OF_FLAGS, JSON_FLAG]) == Parsed({ chosen: ByDefault, rest: [END_OF_FLAGS, JSON_FLAG] })),
+      assert(outputChoice(FLAGS, [END_OF_FLAGS]) == Parsed({ chosen: ByDefault, rest: [] })),
+      assert(outputChoice(FLAGS, [["-", "-", "j", "s", "o", "n", "=", "1"]]) == Parsed({ chosen: ByDefault, rest: [["-", "-", "j", "s", "o", "n", "=", "1"]] })),
+      assert(outputChoice(FLAGS, [F_FLAG]) == BadValue({ flag: F_FLAG, values: [TEXT, JSON] })),
+      assert(outputChoice(FLAGS, [F_FLAG, x, JSON_FLAG]) == BadValue({ flag: F_FLAG, values: [TEXT, JSON] })),
+      assert(outputChoice(FLAGS, [["-", "f", "=", "t", "e", "x", "t"]]) == Parsed({ chosen: ByDefault, rest: [["-", "f", "=", "t", "e", "x", "t"]] })),
     }
   }
 
   run decideTest = all {
-    assert(decide(JsonDefault, true, Map(), outputChoice(FLAGS, [], [])) == Proceeds({ form: Json, rest: [] })),
-    assert(decide(AutoDefault, true, Map(), outputChoice(FLAGS, [], [])) == Proceeds({ form: Human, rest: [] })),
-    assert(decide(AutoDefault, true, Map(), outputChoice(FLAGS, [F_FLAG], [])) == Stops({ exitCode: 3, flag: F_FLAG, values: [TEXT, JSON] })),
+    assert(decide(JsonDefault, true, Map(), outputChoice(FLAGS, [])) == Proceeds({ form: Json, rest: [] })),
+    assert(decide(AutoDefault, true, Map(), outputChoice(FLAGS, [])) == Proceeds({ form: Human, rest: [] })),
+    assert(decide(AutoDefault, true, Map(), outputChoice(FLAGS, [F_FLAG])) == Stops({ exitCode: 3, flag: F_FLAG, values: [TEXT, JSON] })),
   }
 
   run writesResultTest = all {
@@ -457,7 +454,7 @@ module cliOutput {
     assert(inCodePointOrder([["b"], ["a", "b"], ["a"], ["B"], ["1", "0"], ["9"]], v => v) == [["1", "0"], ["9"], ["B"], ["a"], ["a", "b"], ["b"]])
 
   run messageTest = all {
-    assert(outcomeMessage(outputChoice(FLAGS, [F_FLAG], [])) == ["The option ", "-", "f", " must be ", "j", "s", "o", "n", " ", "or", " ", "t", "e", "x", "t", "."]),
+    assert(outcomeMessage(outputChoice(FLAGS, [F_FLAG])) == ["The option ", "-", "f", " must be ", "j", "s", "o", "n", " ", "or", " ", "t", "e", "x", "t", "."]),
     assert(helpLine(FLAGS[1]) == helpLine({ names: [FORMAT_FLAG, F_FLAG], kind: Values([(JSON, Json), (TEXT, Human)]) })),
   }
 }

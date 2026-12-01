@@ -2,7 +2,6 @@
 import { writeFile } from "node:fs/promises";
 
 import { Effect, Layer, Schema } from "effect";
-import { Command, Flag } from "effect/cli";
 
 import * as App from "../src/App.ts";
 import * as Capability from "../src/Capability.ts";
@@ -29,17 +28,8 @@ const serve = Capability.make({
     }),
 });
 
-const setExitCodeAndHold = Command.make("set-exit-code-and-hold", { marker: Flag.String("marker") }, ({ marker }) =>
-  Effect.gen(function* () {
-    process.exitCode = 7;
-    yield* write(marker);
-    return yield* Effect.never;
-  }),
-).pipe(Command.withDescription("Set the exit code of the process to 7, write a file at the marker path, and never end."));
-
 NodeCli.main(App.make({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [serve] }), Layer.empty, {
   name: "fixture",
   version: "0.0.0",
-  commands: [setExitCodeAndHold],
   interruptGraceMs: Number(process.env.FIXTURE_INTERRUPT_GRACE_MS),
 });

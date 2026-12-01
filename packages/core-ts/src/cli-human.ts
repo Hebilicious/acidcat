@@ -246,12 +246,12 @@ export type CliOutputChoice = { readonly form?: CliForm | undefined; readonly ar
 // Package runners, such as `pnpm` and `npx`, pass a `--` before the arguments of the program.
 const programArguments = (args: readonly string[]): readonly string[] => (args[0] === "--" ? args.slice(1) : args);
 
-export function cliOutputChoice(flags: readonly CliOutputFlag[], args: readonly string[], commandNames: readonly string[]): CliOutputChoice {
+export function cliOutputChoice(flags: readonly CliOutputFlag[], args: readonly string[]): CliOutputChoice {
   const rest: string[] = [];
   let form: CliForm | undefined;
   const items = programArguments(args).values();
   for (const arg of items) {
-    if (arg === "--" || (rest.length === 0 && commandNames.includes(arg))) {
+    if (arg === "--") {
       rest.push(arg, ...items);
       break;
     }
@@ -278,11 +278,10 @@ export type CliOutputRun = { readonly form: CliForm; readonly args: readonly str
 export function cliOutputRun(
   flags: readonly CliOutputFlag[],
   args: readonly string[],
-  commandNames: readonly string[],
   fallback: "auto" | "json" | undefined,
   auto: () => CliForm,
 ): CliOutputRun {
-  const chosen = cliOutputChoice(flags, args, commandNames);
+  const chosen = cliOutputChoice(flags, args);
   if (chosen.error !== undefined) return { exitCode: INVALID_INPUT_EXIT_CODE, error: chosen.error };
   return { form: chosen.form ?? (fallback === "auto" ? auto() : "json"), args: chosen.args };
 }

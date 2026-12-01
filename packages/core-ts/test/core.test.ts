@@ -7,7 +7,7 @@ import { isJsonObject } from "@acid-cat/spec-ts";
 import { z } from "zod";
 
 import { AVAILABLE, CallFailureError, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli } from "../src/index.ts";
-import type { App, CliAlias, CliCommand, CliOptions, ModelContextTool, Outcome } from "../src/index.ts";
+import type { App, CliAlias, CliOptions, ModelContextTool, Outcome } from "../src/index.ts";
 import { fixture, Holds, options, readJson, Switch, toJsonSchema, Watchers } from "./fixture.ts";
 import type { Context } from "./fixture.ts";
 import { until } from "../../../test-support/until.ts";
@@ -382,22 +382,6 @@ test("a required repeated flag must occur, an empty JSON array gives no items, a
   assert.match((await run("list")).stdout, /"usage":"probe probe plan --days <mon\|tue>\.\.\. \[--hours <integer>\.\.\.\]"/);
 });
 
-const position: CliCommand<Context> = {
-  name: "position",
-  description: "Write the position of the switch.",
-  run: (args, { context, stdout }) => {
-    stdout(`${args[0]}: ${context.switch.getSnapshot().available ? "on" : "off"}`);
-    return 0;
-  },
-};
-
-test("a command of the application runs beside the commands of the capabilities, and the help lists it with its description", async () => {
-  const run = (...args: string[]) => commandLine(fixture, { name: "fixture", version: "0.0.0", ...options(), commands: [position] }, ...args);
-  assert.deepEqual(await run("position", "switch"), { code: 0, stdout: "switch: on", stderr: "" });
-  assert.equal((await run("fixture", "echo", "--text", "hi")).code, 0);
-  assert.match((await run("--help")).stdout, /\n {2}list\n {2}watch <id> \[flags\] \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}position {2}Write the position of the switch\.\n\nAliases:\n/);
-});
-
 test("the help gives the description of the options, else the description of the application, else its title", async () => {
   const firstLine = async (app: App<Context>, description?: string) =>
     (await commandLine(app, { name: "fixture", version: "0.0.0", ...options(), description }, "--help")).stdout.split("\n")[0];
@@ -406,13 +390,7 @@ test("the help gives the description of the options, else the description of the
   assert.equal(await firstLine({ ...fixture, description: undefined }), fixture.title);
 });
 
-test("a command of the application must not have the name of another command", async () => {
-  const named = (name: string): CliCommand<Context> => ({ name, description: "A command.", run: () => 0 });
-  const run = (commands: CliCommand<Context>[]) => commandLine(fixture, { name: "fixture", version: "0.0.0", ...options(), commands }, "list");
-  for (const name of ["call", "list", "watch", "fixture", "say", "shout"]) {
-    await assert.rejects(run([named(name)]), new RegExp(`The command ${name} of the application`));
-  }
-  await assert.rejects(run([named("report"), named("report")]), /The command report of the application/);
+test("the path of a capability must not start with a generic command", async () => {
   const watchCapability = defineApp({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [defineCapability({ id: "watch.start", description: "Start.", audience: ["cli"], run: () => ok(null) })] });
   await assert.rejects(commandLine(watchCapability, { name: "probe", version: "0.0.0", ...options() }, "list"), /watch start/);
 });

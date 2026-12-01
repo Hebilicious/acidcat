@@ -32,7 +32,6 @@ import type { HelpDoc } from "effect/cli";
 
 import * as App from "./App.ts";
 import type { AnySchema } from "./Capability.ts";
-import type * as Http from "./Http.ts";
 import { KeepWrittenExitCode } from "./internal/exitCode.ts";
 import { filled, formOf, hasColor, layout, outputErrors, outputFlagHelp, outputRun, programArguments, ui } from "./internal/human.ts";
 import type { Environment, Form, OutputFlag, Ui } from "./internal/human.ts";
@@ -63,7 +62,7 @@ export interface Output {
   readonly formats?: readonly App.Format[] | undefined;
 }
 
-export interface Options<Commands extends ReadonlyArray<Command.Command.Any> = readonly []> {
+export interface Options {
   readonly name: string;
   readonly version: string;
   /** The target that the command line serves. The default is `"cli"`. */
@@ -73,20 +72,6 @@ export interface Options<Commands extends ReadonlyArray<Command.Command.Any> = r
    * `name`.
    */
   readonly description?: string | undefined;
-  /**
-   * The commands of the application, beside the commands of the capabilities, `call`, `list` and `watch`. The name of
-   * each one must not be `call`, `list`, `watch`, the name of another command of the application, the first word of a
-   * command alias, or the first word of the command of a capability (spec/surfaces/cli.md#commands).
-   */
-  readonly commands?: Commands | undefined;
-  /**
-   * The HTTP surface of the application on a server (spec/surfaces/cli.md#server), from `Http.client`. With it, the
-   * command line sends each call, the availability of `list` and each subscription of `watch` to that server, and opens
-   * no session in this process. The commands still come from the catalog of the target `target` in this program. Serve
-   * the HTTP surface with the same target, so that both have the same target catalog. To send only some capabilities
-   * and events to a server, forward them with `Capability.forward` and `Event.forward` instead.
-   */
-  readonly remote?: Http.Client | undefined;
   /**
    * The human form of the output: its flags, its default and its formats. Without it, the command line writes JSON
    * only. `command` throws if the name of an output flag is not valid, is in two output flags, or is the name of
@@ -128,20 +113,7 @@ const writeJson = (value: unknown) =>
     yield* Console.log(stdoutIsTerminal ? JSON.stringify(value, null, 2) : JSON.stringify(value));
   });
 
-/**
- * The form of the output that the arguments and `Options.output` choose. A command of the application reads it to
- * write in the same form. Without `Options.output`, it is `"json"`.
- */
-export const outputForm: Effect.Effect<Form> = Effect.gen(function* () {
-  return (yield* Presentation).form;
-});
-
-interface OutputSettings {
-  readonly output: Output;
-  readonly commands: readonly string[];
-}
-
-const OutputSettings = Context.Reference<OutputSettings | undefined>("@acid-cat/core-effect/Cli/Output", { defaultValue: () => undefined });
+const OutputSettings = Context.Reference<Output | undefined>("@acid-cat/core-effect/Cli/Output", { defaultValue: () => undefined });
 
 interface AliasEntry {
   readonly name: string;
@@ -164,8 +136,6 @@ const pathKey = (words: readonly string[]): string => words.join(" ");
 const SharedPrefixes = Context.Reference<ReadonlySet<string>>("@acid-cat/core-effect/Cli/SharedPrefixes", { defaultValue: () => new Set() });
 
 const CommandPaths = Context.Reference<ReadonlyArray<ReadonlyArray<string>>>("@acid-cat/core-effect/Cli/CommandPaths", { defaultValue: () => [] });
-
-const ApplicationCommands = Context.Reference<ReadonlySet<string>>("@acid-cat/core-effect/Cli/ApplicationCommands", { defaultValue: () => new Set() });
 
 /**
  * `effect/cli` reads a flag alias such as `--on` as a flag, never as a command, and the arguments of a process cannot
@@ -194,7 +164,7 @@ const availabilityOf = (provider: Provider.Shape, ids: readonly string[]): Effec
  * The command line as an Effect. Exit codes follow spec/surfaces/cli.md. To run it as the main program of a Node.js
  * process, use `NodeCli.main` from `@acid-cat/core-effect/node`.
  */
-export const run = <R, const Commands extends ReadonlyArray<Command.Command.Any> = readonly []>(app: App.App<R>, options: Options<Commands>) =>
+export const run = <R>(app: App.App<R>, options: Options) =>
   runCommand(command(app, options), options);
 
 /**
@@ -244,8 +214,7 @@ function parentUsageError(commandPath: readonly string[]): { readonly message: s
  * argument starts with `--` and is not a flag alias or a global flag: then all the arguments are its flags. The help of
  * the root command ends with the aliases. The program stops with a defect when it starts if the name of a flag alias,
  * or of a flag of the default alias, is the name of a global flag: a flag of `effect/cli`, such as `--log-level`, or a
- * flag of the application. A `--` after the first argument is an argument, but a command of the application gets its
- * arguments unchanged.
+ * flag of the application. A `--` after the first argument is an argument.
  */
 export const runCommand = <Name extends string, Input, ContextInput, E, R>(
   command: Command.Command<Name, Input, ContextInput, E, R>,
@@ -254,16 +223,15 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
   const aliases = Context.get(command.annotations, Aliases);
   const paths = Context.get(command.annotations, CommandPaths);
   const settings = Context.get(command.annotations, OutputSettings);
-  const claimed = new Set(settings?.output.flags?.flatMap(({ names }) => names) ?? []);
+  const claimed = new Set(settings?.flags?.flatMap(({ names }) => names) ?? []);
   const sharedPrefixes = Context.get(command.annotations, SharedPrefixes);
   const isSharedPrefix = (commandPath: readonly string[]) => sharedPrefixes.has(pathKey(commandPath.slice(1)));
   const isInvalidSharedPrefix = (error: CliError.CliError) => error._tag === "ShowHelp" && error.errors.length > 0 && isSharedPrefix(error.commandPath);
-  const applicationCommands = Context.get(command.annotations, ApplicationCommands);
   const dispatch = (given: readonly string[]) =>
     Effect.gen(function* () {
     const runWith = Command.runWith(command, { version: options.version });
     const { builtIns } = yield* CliConfig.CliConfig;
-    const args = startsApplicationCommand(command, builtIns, applicationCommands, given) ? given : dashesAsArguments(given);
+    const args = dashesAsArguments(given);
     if (aliases.length === 0) return yield* runWith(args);
     const taken = new Set(globalFlagsOfEveryCommand(command, builtIns).flatMap(flagNames));
     const clash = aliases.find(({ name }) => name.startsWith("--") && taken.has(name.slice(2)));
@@ -290,12 +258,11 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
   const program = Effect.gen(function* () {
     const args = yield* (yield* Stdio.Stdio).args;
     if (settings === undefined) return yield* dispatch(programArguments(args));
-    const { output, commands } = settings;
     const { builtIns } = yield* CliConfig.CliConfig;
-    const clashes = outputErrors(output.flags ?? [], flagsOfCommandLine(command, builtIns));
+    const clashes = outputErrors(settings.flags ?? [], flagsOfCommandLine(command, builtIns));
     if (clashes.length > 0) return yield* Effect.die(new Error(clashes.join("\n")));
     const terminal = yield* Terminal;
-    const chosen = outputRun(output.flags ?? [], args, commands, output.default, () => formOf(terminal.stdoutIsTerminal, terminal.environment));
+    const chosen = outputRun(settings.flags ?? [], args, settings.default, () => formOf(terminal.stdoutIsTerminal, terminal.environment));
     if (chosen.exitCode !== undefined) {
       yield* Console.error(chosen.error);
       process.exitCode = chosen.exitCode;
@@ -346,13 +313,6 @@ const flagNames = (flag: CommandSpec.Flag): readonly string[] => [flag.name, ...
 
 const longFlagName = (arg: string): string => arg.slice(2).split("=", 1)[0] ?? "";
 
-function startsApplicationCommand(command: Command.Command.Any, builtIns: BuiltIns, applicationCommands: ReadonlySet<string>, args: readonly string[]): boolean {
-  const root = CommandSpec.resolve(command, [command.name], { builtIns });
-  const names = new Set(Option.isNone(root) ? [] : root.value.subcommands.flatMap(({ name, alias }) => (alias === undefined ? [name] : [name, alias])));
-  const head = args.find((arg) => names.has(arg));
-  return head !== undefined && applicationCommands.has(head);
-}
-
 /**
  * `effect/cli` reads a `--` as the end of the flags (spec/surfaces/cli.md: after the first argument, it is an
  * argument). A `--` after a long flag with no value becomes the value of the flag. For any other `--`, a second `--`
@@ -382,7 +342,7 @@ function withoutClaimedAliases(doc: HelpDoc.HelpDoc, claimed: ReadonlySet<string
 }
 
 function withOutputFlags(help: string, doc: { readonly annotations: Context.Context<never> }): string {
-  const flags = Context.get(doc.annotations, OutputSettings)?.output.flags ?? [];
+  const flags = Context.get(doc.annotations, OutputSettings)?.flags ?? [];
   if (flags.length === 0) return help;
   return [help, "", "OUTPUT FLAGS", ...flags.map((flag) => `  ${outputFlagHelp(flag)}`)].join("\n");
 }
@@ -408,17 +368,12 @@ export function exitCodeOf(error: CliError.CliError): number {
 export type AppCommand<R, E = never> = Command.Command<string, {}, {}, E, R>;
 
 /**
- * The root command: one command for each capability in the target, `call`, `list`, `watch` with one command for each
- * event in the target, and the commands of the application. It throws if the name of a command of the application is not
- * allowed (see `Options.commands`), or if the path of a capability is the start of the path of another capability.
+ * The root command: one command for each capability in the target, `call`, `list`, and `watch` with one command for
+ * each event in the target. It throws if the path of a capability is the start of the path of another capability.
  */
-export function command<R, const Commands extends ReadonlyArray<Command.Command.Any> = readonly []>(
-  app: App.App<R>,
-  options: Options<Commands>,
-): AppCommand<R | Command.Services<Commands[number]>, Command.Error<Commands[number]>> {
+export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
   const target = options.target ?? "cli";
-  const client = options.remote;
-  const openProvider: Effect.Effect<Provider.Shape, never, R | Scope.Scope> = client === undefined ? Session.make(app, { target }) : Effect.succeed(client);
+  const openProvider: Effect.Effect<Provider.Shape, never, R | Scope.Scope> = Session.make(app, { target });
   const document = App.document(app);
   const catalog: CatalogDocument = {
     ...document,
@@ -458,7 +413,6 @@ export function command<R, const Commands extends ReadonlyArray<Command.Command.
 
   const invoke = (id: string, input: unknown) => {
     const called = Effect.scoped(Effect.flatMap(openProvider, (provider) => provider.invoke(id, input)));
-    if (client !== undefined) return called.pipe(Effect.flatMap((outcome) => print(id, outcome)), cancelledByInterrupt);
     const printAndKeepTheExitCode = (outcome: Outcome<unknown, unknown>) =>
       Effect.andThen(print(id, outcome), Effect.flatMap(KeepWrittenExitCode, (keep) => Effect.sync(() => keep(cliExitCode(outcome)))));
     return keepTheOutcomeOfASessionAfterAnInterrupt(Effect.flatMap(called, printAndKeepTheExitCode));
@@ -659,12 +613,9 @@ export function command<R, const Commands extends ReadonlyArray<Command.Command.
   });
 
   const reserved = new Set<string>(CLI_GENERIC_COMMANDS);
-  const taken = new Set(reserved);
   for (const { path } of leaves) {
     const [first] = path;
-    if (first === undefined) continue;
-    if (reserved.has(first)) throw new Error(filled(MESSAGES.genericCommand, { command: path.join(" ") }));
-    taken.add(first);
+    if (first !== undefined && reserved.has(first)) throw new Error(filled(MESSAGES.genericCommand, { command: path.join(" ") }));
   }
   // A shared prefix is a command that only contains other commands (`spec/surfaces/cli.md`), so the path of a capability
   // must not be the start of the path of another capability.
@@ -674,17 +625,12 @@ export function command<R, const Commands extends ReadonlyArray<Command.Command.
       throw new Error(filled(MESSAGES.sharedPrefix, { command: path.join(" "), longer: longer.path.join(" ") }));
     }
   }
-  for (const { name } of aliases) taken.add(name.split(" ")[0] ?? name);
   const errors = outputErrors(options.output?.flags ?? [], takenFlags(catalog, aliases));
   if (errors.length > 0) throw new Error(errors.join("\n"));
-  for (const added of options.commands ?? []) {
-    if (taken.has(added.name)) throw new Error(`The command ${added.name} of the application has the same name as another command.`);
-    taken.add(added.name);
-  }
 
   return Command.make(options.name).pipe(
     Command.withDescription(options.description ?? app.description ?? app.title ?? options.name),
-    Command.withSubcommands([call, list, watch, ...group(leaves, [], usages), ...aliasCommands.map(({ subcommand }) => subcommand), ...(options.commands ?? [])]),
+    Command.withSubcommands([call, list, watch, ...group(leaves, [], usages), ...aliasCommands.map(({ subcommand }) => subcommand)]),
     Command.annotate(
       Aliases,
       aliasCommands.map(({ entry }) => entry),
@@ -694,8 +640,7 @@ export function command<R, const Commands extends ReadonlyArray<Command.Command.
       CommandPaths,
       leaves.map(({ path }) => path),
     ),
-    Command.annotate(ApplicationCommands, new Set((options.commands ?? []).map(({ name }) => name))),
-    Command.annotate(OutputSettings, options.output === undefined ? undefined : { output: options.output, commands: (options.commands ?? []).map(({ name }) => name) }),
+    Command.annotate(OutputSettings, options.output),
   );
 }
 
