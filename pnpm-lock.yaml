@@ -672,6 +672,10 @@ importers:
         version: 4.6.7
 
   packages/cores-internal:
+    dependencies:
+      '@acid-cat/spec-ts':
+        specifier: workspace:*
+        version: link:../spec-ts
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

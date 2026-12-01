@@ -1,5 +1,6 @@
 import { canonicalText } from "@acid-cat/catalog";
-import { isJsonObject, moveDefinitions, objectInput } from "@acid-cat/spec-ts";
+import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/cores-internal/catalog";
+import { isJsonObject, objectInput } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CatalogEvent, Emitted, JsonObject, Result } from "@acid-cat/spec-ts";
 
 import type { Provider } from "./provider.ts";
@@ -297,11 +298,6 @@ export interface CliAlias {
 
 type Aliased<Encoded> = { readonly id: string; readonly input?: StandardSchemaV1<Encoded, unknown> | undefined } & ({ readonly run: unknown } | { readonly subscribe: unknown });
 
-const aliasOf = <Encoded>(of: Aliased<Encoded>, input: Partial<Encoded> | undefined, isDefault: boolean): CliAlias => {
-  if (input !== undefined && !isJsonObject(input)) throw new Error(`The fixed input of an alias of ${of.id} must be a JSON object.`);
-  return { member: "run" in of ? "capability" : "event", id: of.id, ...(input === undefined ? {} : { input }), isDefault };
-};
-
 /** An alias of a capability or an event. The fixed input has some properties of the input, in the form that the input schema accepts. */
 export const cliAlias = <Encoded>(of: Aliased<Encoded>, input?: NoInfer<Partial<Encoded>>): CliAlias => aliasOf(of, input, false);
 
@@ -438,39 +434,7 @@ function write(app: App<never>, toJsonSchema: ToJsonSchema | undefined): Catalog
     };
   }
 
-  return {
-    acidcat: "0.1",
-    ...(app.title === undefined ? {} : { title: app.title }),
-    ...(app.description === undefined ? {} : { description: app.description }),
-    targets: Object.fromEntries(
-      Object.entries(app.targets).map(([name, target]) => [
-        name,
-        {
-          surfaces: target.surfaces,
-          ...(target.description === undefined ? {} : { description: target.description }),
-          ...optionsOf(name, target),
-        },
-      ]),
-    ),
-    ...(Object.keys(types).length === 0 ? {} : { $defs: types }),
-    capabilities,
-    ...(Object.keys(events).length === 0 ? {} : { events }),
-  };
-}
-
-function optionsOf(name: string, target: Target): { readonly options?: JsonObject } {
-  if (target.cli === undefined) return target.options === undefined ? {} : { options: target.options };
-  if (target.options?.cli !== undefined) throw new Error(`Target ${name}: give the aliases in cli or in options.cli, not in both.`);
-  const aliases: Record<string, JsonObject> = {};
-  const defaults: string[] = [];
-  for (const [alias, { member, id, input, isDefault }] of Object.entries(target.cli.aliases)) {
-    aliases[alias] = { [member]: id, ...(input === undefined ? {} : { input }) };
-    if (isDefault) defaults.push(alias);
-  }
-  const [defaultAlias, ...others] = defaults;
-  if (others.length > 0) throw new Error(`Target ${name}: the aliases ${defaults.join(", ")} are all default aliases. Give one at most.`);
-  if (defaultAlias?.startsWith("--") === true) throw new Error(`Target ${name}: the default alias ${defaultAlias} is a flag alias. Make it a command alias.`);
-  return { options: { ...target.options, cli: { aliases, ...(defaultAlias === undefined ? {} : { default: defaultAlias }) } } };
+  return catalogDocument(app, { types, capabilities, events });
 }
 
 /** The catalog of an application, as text in canonical form. */

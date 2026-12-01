@@ -8,6 +8,9 @@
   "exports": {
     "./*": "./src/*.ts"
   },
+  "dependencies": {
+    "@acid-cat/spec-ts": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "catalog:",
     "typescript": "catalog:"
