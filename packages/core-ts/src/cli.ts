@@ -503,7 +503,7 @@ function valueOf(name: string, text: string, type: JsonObject): unknown {
   if (type.type === "integer" || type.type === "number") {
     const number = Number(text);
     if (text.trim() === "" || !Number.isFinite(number) || (type.type === "integer" && !Number.isInteger(number))) {
-      throw new UsageError(`The flag --${name} must be a ${type.type}.`, CLI_EXIT_CODES["invalid-input"]);
+      throw new UsageError(`The flag --${name} must be ${type.type === "integer" ? "an integer" : "a number"}.`, CLI_EXIT_CODES["invalid-input"]);
     }
     return number;
   }

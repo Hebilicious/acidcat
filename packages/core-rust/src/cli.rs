@@ -1874,8 +1874,13 @@ fn value_of(name: &str, text: &str, property: &Value) -> Result<Value, UsageErro
                     number.is_finite() && (kind == "number" || number.fract() == 0.0)
                 });
             let number = number.ok_or_else(|| {
+                let kind = if kind == "integer" {
+                    "an integer"
+                } else {
+                    "a number"
+                };
                 usage_error(
-                    format!("The flag --{name} must be a {kind}."),
+                    format!("The flag --{name} must be {kind}."),
                     exit::INVALID_INPUT,
                 )
             })?;
