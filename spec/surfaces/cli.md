@@ -49,7 +49,7 @@ A protocol surface that serves the catalog of a target as a command line. The co
   3. The description.
 
   For example: `aircon power set --help` writes `Usage: aircon power set --on`, an empty line, and `Turn the unit on or off.`
-- **Shared prefix.** The **command list** of a shared prefix has the line `Commands:`, then one line for each capability whose path starts with the words of the shared prefix. Each of these lines is two spaces and the usage of the capability. The capabilities are in the order of `list`. For example, `aircon status` has the command list `Commands:`, `  aircon status get` and `  aircon status export --path <string>`.
+- **Shared prefix.** The **command list** of a shared prefix has the line `Commands:`, then one line for each capability whose path starts with the words of the shared prefix. Each of these lines is two spaces and the usage of the capability. The capabilities are in the order of `list`. For example, `aircon status` has the command list `Commands:`, `  aircon status get`, `  aircon status report` and `  aircon status export --path <string>`.
 
   | Arguments | Standard output | Standard error | Exit code |
   | --- | --- | --- | --- |
@@ -189,7 +189,7 @@ A **document output** is an output schema whose values are documents: texts that
 - **String.** The output schema, or the type that its `$ref` refers to, has `type: "string"`. Each `type` that the two have is `"string"`.
 - **Media type.** The output schema, or the type that its `$ref` refers to, has `contentMediaType`. Its value is a string: the media type of the documents, for example `text/plain`. If the two have `contentMediaType`, the one of the output schema applies.
 
-The rules read only `type`, `contentMediaType` and `$ref`. Thus a `type` that is a list, such as `["string", "null"]`, and a union, such as `anyOf`, are not document outputs. A string output schema with no `contentMediaType` is not a document output: its value goes out as JSON in the JSON form.
+The rules read only `type`, `contentMediaType` and `$ref`. Thus a `type` that is a list, such as `["string", "null"]`, and a union, such as `anyOf`, are not document outputs. A string output schema with no `contentMediaType` is not a document output: its value goes out as JSON in the JSON form. `contentMediaType` on a schema that is not a string changes nothing, as in JSON Schema, and `acid-cat check` accepts it.
 
 When a capability with a document output ends with a value, the program MUST write the string to standard output as it is, in each form: with no quotes, no escapes and no line feed after it. An empty string writes nothing. The program decodes nothing: if the output schema has `contentEncoding`, such as `base64`, the program writes the encoded string. A format of the human form does not apply to the value. A failure and a call failure go to their streams as the table tells.
 

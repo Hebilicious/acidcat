@@ -214,7 +214,7 @@ node cli.ts fan high  # same as: node cli.ts aircon fan set --speed high
 node cli.ts export status.json  # same as: node cli.ts aircon status export --path status.json
 ```
 
-By default, the command line writes JSON only. The `output` option adds a human form, with output flags such as `--json` and formatters made by `cliFormat`. With `default: "auto"`, the human form is used on a terminal, and JSON in a pipe, in CI or under a coding agent.
+By default, the command line writes JSON only. The `output` option adds a human form, with output flags such as `--json` and formatters made by `cliFormat`. With `default: "auto"`, the human form is used on a terminal, and JSON in a pipe, in CI or under a coding agent. A capability whose output schema is a string with `contentMediaType`, such as `z.string().meta({ contentMediaType: "text/plain" })`, writes its value as it is in each form, so `aircon report > status.txt` writes a text file. See [document outputs](/spec/surfaces/cli/#documents).
 
 Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-ts/). A server is a capability with `finishAfterCancel: true`, and `serveUntilCancelled` from `@acid-cat/core-ts/node` is its work: after Ctrl+C, it closes and ends the call with its value, so the program exits with 0. A port in use ends the call as `unavailable`. `httpHandler(application, settings)` and `runMcpStdio(application, settings)` serve the application of the session with the context of the session.
 
