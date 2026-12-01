@@ -234,7 +234,7 @@ export function checkWriter(core: string, definitionNames: ReadonlyMap<string, s
       const known = Object.keys(properties);
       const entries = mentions(inner, child) ? `const [${key}, ${child}] of Object.entries(${value})` : `const ${key} of Object.keys(${value})`;
       const body = known.length === 0 ? inner.map((line) => `  ${line}`) : [`    if (!${literal(known)}.includes(${key})) {`, ...inner.map((line) => `    ${line}`), "    }"];
-      objects.push(`  for (${entries}) {`, ...body, "  }");
+      if (inner.length > 0) objects.push(`  for (${entries}) {`, ...body, "  }");
     }
     if (objects.length > 0) {
       needed.add("isJsonObject");
@@ -267,9 +267,11 @@ export function checkWriter(core: string, definitionNames: ReadonlyMap<string, s
     const body = checks(where, schema, "value", [], "issues", fresh);
     needed.add("Path");
     needed.add("Issues");
-    if (body.length === 0) return `function ${checkName(name)}(_value: unknown, _path: Path, _issues: Issues): ${guard === undefined ? "boolean" : `_value is ${guard}`} {\n  return true;\n}`;
-    const returns = guard === undefined ? "boolean" : `value is ${guard}`;
-    return `function ${checkName(name)}(value: unknown, path: Path, issues: Issues): ${returns} {\n  const count = issues.length;\n${body.map((line) => `  ${line}`).join("\n")}\n  return issues.length === count;\n}`;
+    const parameter = (each: string) => (mentions(body, each) ? each : `_${each}`);
+    const value = parameter("value");
+    const signature = `function ${checkName(name)}(${value}: unknown, ${parameter("path")}: Path, ${parameter("issues")}: Issues): ${guard === undefined ? "boolean" : `${value} is ${guard}`}`;
+    if (body.length === 0) return `${signature} {\n  return true;\n}`;
+    return `${signature} {\n  const count = issues.length;\n${body.map((line) => `  ${line}`).join("\n")}\n  return issues.length === count;\n}`;
   };
 }
 
