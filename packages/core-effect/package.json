@@ -128,6 +128,7 @@
     "effect": "catalog:",
     "esbuild": "catalog:",
     "playwright": "catalog:",
+    "tsdown": "catalog:",
     "typescript": "catalog:"
   }
 }

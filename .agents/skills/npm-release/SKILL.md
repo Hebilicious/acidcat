@@ -33,6 +33,12 @@ The private package `@acid-cat/cores-internal` is in the same `linked-versions` 
 
 `scripts/publish-npm.ts` skips a version that is on npm already. Before it publishes anything, it checks that each package is on npm. If a package is not, it publishes nothing, and tells you to add the package (see below).
 
+## The build and its checks
+
+- `moon run :build` builds each npm package into `dist/` with tsdown. `scripts/npm-build.ts` holds the one config: ESM for Node.js 24, one JavaScript file for each source module, and the declarations of each entry. It keeps every package external except the private package `@acid-cat/cores-internal`, whose code and types it bundles.
+- The build fails when a file in `dist/`, a declaration file included, imports a package that is not in `dependencies`, `peerDependencies` or `optionalDependencies`, or a Node.js built-in module (`deps.onlyImport` of tsdown). tsdown does not see a `require()` call.
+- `moon run npm-install` packs the six packages, installs the tarballs into a new project in `.out/npm-install/`, type-checks a file that imports each export with `skipLibCheck: false`, runs a program that calls an application of each core through HTTP, and runs `acid-cat --version`. It fails when an installed file names `@acid-cat/cores-internal`. When it fails, read the error of `tsc` or `node`: it names the file of the tarball.
+
 ## Add an npm package
 
 npm accepts a trusted publisher only for a package that exists. `npm trust github` for a name that is not on npm gets `404`. So a new package needs its name on npm before its first release. In the pull request that adds the package:
@@ -41,7 +47,10 @@ npm accepts a trusted publisher only for a package that exists. `npm trust githu
    - `npmPackages` in `scripts/npm-packages.ts`, in dependency order;
    - `packages` and the `npm` group of `linked-versions` in `release-please-config.json`;
    - `.release-please-manifest.json`, with the current version of the npm packages;
-   - `pnpm-workspace.yaml`, `.moon/workspace.yml`, and the `build`, `test` and `typecheck` tasks in `deps` of `verify` in `moon.yml`.
+   - `pnpm-workspace.yaml`, `.moon/workspace.yml`, and the `build`, `test` and `typecheck` tasks in `deps` of `verify` in `moon.yml`;
+   - the `build` task in `deps` of `npm-install` in `moon.yml`.
+
+   The package builds with tsdown, as the other npm packages do. Give it `tsdown` in `devDependencies` (`catalog:`), a `tsdown.config.ts` that exports `npmPackageConfig()` from `scripts/npm-build.ts`, and a `build` task with the command `tsdown`. Its `exports` and `bin` point to its sources in `src/`, and its `publishConfig` gives the same keys with the files in `dist/`. If it bundles the shared package, list that package in `devDependencies` and add `../cores-internal/src` to the `include` of its `tsconfig.json`: the declarations of the shared package come from that program.
 2. Before the release, reserve the name: publish an empty placeholder with no code, version `0.0.0`, and add the trusted publisher. Log in first (see [npm login and 2FA](#npm-login-and-2fa)).
 
    ```sh

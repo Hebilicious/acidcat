@@ -10,10 +10,9 @@ toolchains:
 
 tasks:
   build:
-    description: "Bundle the package and write its declarations into dist/, for npm."
-    command: "node"
-    args: ["../../scripts/build-package.ts"]
-    inputs: ["src/**/*", "package.json", "tsconfig.json", "tsconfig.build.json", "/tsconfig.base.json", "/scripts/build-package.ts"]
+    description: "Build the package and its declarations into dist/ with tsdown, for npm."
+    command: "tsdown"
+    inputs: ["src/**/*", "package.json", "tsconfig.json", "tsdown.config.ts", "/tsconfig.base.json", "/scripts/npm-build.ts", "/scripts/npm-packages.ts"]
     outputs: ["dist/**/*"]
 
   test:
