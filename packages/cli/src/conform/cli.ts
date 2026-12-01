@@ -395,6 +395,7 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
   check("an alias takes its positional arguments in order, with flags before, between and after them", POSITIONAL_ARGUMENTS, async (signal) => {
     expectOutput(await run(signal, "pick", "slow", "note"), { mode: "slow", label: "note" });
     expectOutput(await run(signal, "pick", "--count", "2", "slow", "--verbose", "note"), { mode: "slow", count: 2, verbose: true, label: "note" });
+    expectOutput(await run(signal, "pick", "slow", "note", "--count", "2"), { mode: "slow", label: "note", count: 2 });
   });
   check("a positional value fills the next positional argument whose property is not a flag", POSITIONAL_ARGUMENTS, async (signal) => {
     expectOutput(await run(signal, "pick", "--mode=slow", "note"), { mode: "slow", label: "note" });
@@ -412,6 +413,7 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
     };
     expectEqual(await data("2"), [{ n: 1 }, { n: 2 }], "the data of the occurrences with the count 2");
     expectEqual(await data("--cursor", "1", "3"), [{ n: 2 }, { n: 3 }], "the data of the occurrences after the cursor 1, with the count 3");
+    expectEqual(await data("3", "--cursor", "1"), [{ n: 2 }, { n: 3 }], "the data of the occurrences with the count 3, after the cursor 1");
   });
   check("the default alias runs with no arguments", ALIASES, async (signal) => {
     expectOutput(await run(signal), { mode: "fast" });
