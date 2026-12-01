@@ -1,10 +1,6 @@
-# Files that a tool writes. GitHub collapses them in a diff.
-
-# acid-cat generate, from the catalog of the example (moon run example-aircon:generate).
+# GitHub collapses these files in a diff.
 examples/aircon/core-*/catalog.generated.ts linguist-generated
 examples/aircon/core-rust/src/catalog.generated.rs linguist-generated
-
-# The model (moon run model:generate).
 packages/spec-ts/src/facts.generated.ts linguist-generated
 packages/core-ts/src/cli-output.generated.ts linguist-generated
 packages/core-effect/src/internal/output.generated.ts linguist-generated

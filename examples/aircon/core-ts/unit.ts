@@ -146,7 +146,6 @@ export const statusChanged = event({
   },
 });
 
-/** A web page imports this module, so it loads no module of Node.js. The program on Node.js adds the other capabilities (aircon.ts). */
 export const unitApp: App<Context> = defineApp<Context>({
   ...catalog.application,
   capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],

@@ -110,7 +110,6 @@ export const statusChanged = Event.make({
     ),
 });
 
-/** A web page imports this module, so it loads no module of Node.js. The program on Node.js adds the other capabilities (aircon.ts). */
 export const unitApp: App.App<Unit> = App.make({
   ...catalog.application,
   capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
