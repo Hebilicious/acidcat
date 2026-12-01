@@ -217,8 +217,15 @@ export function subscribeWithMaxAge(
 
 const always: Observable<Availability> = { getSnapshot: () => AVAILABLE, subscribe: () => ({ unsubscribe() {} }) };
 
+const applications = new WeakSet<object>();
+
+export function isApplication<Context>(value: App<Context> | Application): value is Application {
+  return applications.has(value);
+}
+
 export function createSession<Context>(app: App<Context>, options: SessionOptions<Context>): Session<Context> {
   const application: Application = { use: (serve) => serve(app, options.context) };
+  applications.add(application);
   const lifetime = new AbortController();
   const running = new Set<Promise<unknown>>();
   const listeners = new Set<() => void>();

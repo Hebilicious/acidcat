@@ -4,7 +4,7 @@ import type { CallFailure, Rejection } from "@acid-cat/spec-ts";
 import type { App, Application, ToJsonSchema } from "./app.ts";
 import { openContext, refusalResponse } from "./context.ts";
 import type { ContextOption } from "./context.ts";
-import { createSession, maxAgeOfText, subscribeWithMaxAge } from "./session.ts";
+import { createSession, isApplication, maxAgeOfText, subscribeWithMaxAge } from "./session.ts";
 import type { Session } from "./session.ts";
 import { closeWithServer } from "./server-closing.ts";
 import { idlePuller, textStream } from "./stream.ts";
@@ -37,7 +37,7 @@ export interface HttpSettings {
 export function httpHandler(application: Application, settings: HttpSettings): (request: Request) => Promise<Response>;
 export function httpHandler<Context>(app: App<Context>, options: HttpOptions<Context>): (request: Request) => Promise<Response>;
 export function httpHandler<Context>(app: App<Context> | Application, options: HttpOptions<Context> | HttpSettings): (request: Request) => Promise<Response> {
-  if ("use" in app) return app.use((served, context) => httpHandler(served, { ...options, context, createContext: undefined }));
+  if (isApplication(app)) return app.use((served, context) => httpHandler(served, { ...options, context, createContext: undefined }));
   if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
   const maximumBytes = options.maximumBytes ?? 1_048_576;
   return async (request: Request): Promise<Response> => {

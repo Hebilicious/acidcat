@@ -32,7 +32,7 @@ import type { OpenSession, RpcAnswer, WebhookDelivery } from "./mcp-events.ts";
 import { PollLeases } from "./mcp-poll.ts";
 import type { PollOptions } from "./mcp-poll.ts";
 import { closeWithServer } from "./server-closing.ts";
-import { createSession } from "./session.ts";
+import { createSession, isApplication } from "./session.ts";
 import type { Session } from "./session.ts";
 import { textStream } from "./stream.ts";
 
@@ -126,7 +126,7 @@ function readRequest(body: unknown): JsonRpcRequest {
 export function mcpHandler(application: Application, settings: McpSettings): McpHandler;
 export function mcpHandler<Context>(app: App<Context>, options: McpOptions<Context>): McpHandler;
 export function mcpHandler<Context>(app: App<Context> | Application, options: McpOptions<Context> | McpSettings): McpHandler {
-  if ("use" in app) return app.use((served, context) => mcpHandler(served, { ...options, context, createContext: undefined }));
+  if (isApplication(app)) return app.use((served, context) => mcpHandler(served, { ...options, context, createContext: undefined }));
   if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
   const maximumBytes = options.maximumBytes ?? 1_048_576;
   const leases = new PollLeases(options.poll, options.clock);

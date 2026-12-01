@@ -9,7 +9,7 @@ import { eventCapabilities, listEvents, servesEvents, startEventStream, unsuppor
 import type { OpenSession } from "./mcp-events.ts";
 import { PollLeases } from "./mcp-poll.ts";
 import type { PollOptions } from "./mcp-poll.ts";
-import { createSession } from "./session.ts";
+import { createSession, isApplication } from "./session.ts";
 import type { Session } from "./session.ts";
 
 export type McpStdioOptions<Context> = McpStdioSettings & { readonly context: Context };
@@ -79,7 +79,7 @@ function readMessage(body: JsonObject): Message {
 export function runMcpStdio(application: Application, settings: McpStdioSettings, io?: McpStdioIo): Promise<void>;
 export function runMcpStdio<Context>(app: App<Context>, options: McpStdioOptions<Context>, io?: McpStdioIo): Promise<void>;
 export async function runMcpStdio<Context>(app: App<Context> | Application, options: McpStdioOptions<Context> | McpStdioSettings, io: McpStdioIo = processStdio()): Promise<void> {
-  if ("use" in app) return app.use((served, context) => runMcpStdio(served, { ...options, context }, io));
+  if (isApplication(app)) return app.use((served, context) => runMcpStdio(served, { ...options, context }, io));
   if (!("context" in options)) throw new TypeError("Give the option context.");
   const session = createSession(app, {
     target: options.target ?? "mcp",
