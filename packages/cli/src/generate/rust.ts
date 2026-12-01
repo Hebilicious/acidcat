@@ -230,8 +230,9 @@ export function generateRust(catalog: CatalogDocument): string {
     types.blocks.push(`${DERIVE}\n#[serde(tag = "_tag")]\npub enum ${name} {\n${variants.join("\n")}\n}`, ...conversions);
   }
 
-  const functionName = uniqueNames(["application"]);
+  const functionName = uniqueNames(["application", "declarations"]);
   const blocks = [...types.blocks];
+  const listed: string[] = [];
   for (const declaration of declarations) {
     const { id, metadata, members } = declaration;
     const name = identifier(functionName(snakeCase(id)));
@@ -251,17 +252,27 @@ export function generateRust(catalog: CatalogDocument): string {
         const pairs = declaration.failures.map(([tag, schemaName]) => `            (${rustString(tag)}, ${jsonMacro(schemaOf.get(schemaName), "            ")}),`);
         calls.push(`.failure_schemas::<${failures}, &str>([\n${pairs.join("\n")}\n        ])`);
       }
-      const state = member("state");
-      if (state !== undefined) calls.push(`.state_schema(${carried("state")}, state)`);
-      const parameter = state === undefined ? "" : `\n    state: impl Fn(&C) -> tokio::sync::watch::Receiver<${state}> + Send + Sync + 'static,\n`;
       const returned = `acid_cat_core::Capability<C, ${input ?? "()"}, ${output}, ${failures}, ${fixed}>`;
-      blocks.push(`pub fn ${name}<C>(${parameter}) -> ${returned} {\n${chain(head("Capability"), calls)}\n}`);
+      const state = member("state");
+      if (state === undefined) {
+        blocks.push(`pub fn ${name}<C>() -> ${returned} {\n${chain(head("Capability"), calls)}\n}`);
+        listed.push(`.capability(${name}())`);
+      } else {
+        const declared = identifier(functionName(`${snakeCase(id)}_declared`));
+        calls.push(`.declared_state(${carried("state")})`);
+        const parameter = `\n    state: impl Fn(&C) -> tokio::sync::watch::Receiver<${state}> + Send + Sync + 'static,\n`;
+        blocks.push(`pub fn ${name}<C>(${parameter}) -> ${returned} {\n    ${declared}().state_source(state)\n}`);
+        blocks.push(`fn ${declared}<C>() -> ${returned} {\n${chain(head("Capability"), calls)}\n}`);
+        listed.push(`.capability(${declared}())`);
+      }
     } else {
       const payload = member("payload") ?? "acid_cat_core::NoPayload";
       if (member("payload") !== undefined) calls.push(`.payload_schema::<${payload}>(${carried("payload")})`);
       blocks.push(`pub fn ${name}<C>() -> acid_cat_core::Event<C, ${input ?? "()"}, ${payload}, ${fixed}> {\n${chain(head("Event"), calls)}\n}`);
+      listed.push(`.event(${name}())`);
     }
   }
+  blocks.push(`pub fn declarations<C>() -> acid_cat_core::Declarations<C> {\n${chain("acid_cat_core::Declarations::new()", listed)}\n}`);
 
   const settings: string[] = [];
   if (typeof application.title === "string") settings.push(`.title(${rustString(application.title)})`);

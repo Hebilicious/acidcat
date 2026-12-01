@@ -3,7 +3,7 @@ import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
 import { declarationsOf, GenerateError } from "./model.ts";
 import type { NamedSchema } from "./model.ts";
-import { applicationBlock, carried, declarationBlock, definitionsBlock, literal, sourceOf } from "./typescript.ts";
+import { applicationBlock, carried, declarationBlock, declarationsBlock, definitionsBlock, literal, sourceOf } from "./typescript.ts";
 
 /** JSON Schema 2020-12 treats `format` as an annotation by default. */
 const ANNOTATIONS = new Set(["$comment", "$schema", "default", "deprecated", "description", "examples", "format", "readOnly", "title", "writeOnly"]);
@@ -308,7 +308,7 @@ function whereOf(schema: NamedSchema, places: ReadonlyMap<string, string>): stri
 }
 
 export function generateTs(catalog: CatalogDocument): string {
-  const model = declarationsOf(catalog, ["$defs", "application", ...HELPERS.map(([name]) => name), ...IMPORTS.map(([name]) => name)]);
+  const model = declarationsOf(catalog, ["$defs", "application", "declarations", ...HELPERS.map(([name]) => name), ...IMPORTS.map(([name]) => name)]);
   const { definitions, schemas } = model;
   const definitionNames = new Map(schemas.flatMap((schema) => (schema.definition === undefined ? [] : [[schema.definition, schema.name] as const])));
   const places = new Map<string, string>();
@@ -326,7 +326,7 @@ export function generateTs(catalog: CatalogDocument): string {
   for (const declaration of model.declarations) {
     blocks.push(declarationBlock(declaration, (failures) => `{ ${failures.map(([tag, name]) => `${literal(tag)}: ${name}`).join(", ")} }`));
   }
-  blocks.push(applicationBlock(model));
+  blocks.push(declarationsBlock(model), applicationBlock(model));
   const { imports, helpers } = helpersFor(needed);
   return sourceOf(imports, [helpers, ...blocks]);
 }

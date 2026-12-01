@@ -23,6 +23,13 @@ export function declarationBlock({ id, name, metadata, members, failures }: Decl
   return `export const ${name} = {\n${fields.join("\n")}\n} as const;`;
 }
 
+export function declarationsBlock({ declarations }: Declarations): string {
+  const names = (member: Declaration["member"]) => declarations.filter((each) => each.member === member).map(({ name }) => name);
+  const events = names("event");
+  const members = [`  capabilities: [${names("capability").join(", ")}],`, ...(events.length === 0 ? [] : [`  events: [${events.join(", ")}],`])];
+  return `export const declarations = {\n${members.join("\n")}\n} as const;`;
+}
+
 export const applicationBlock = ({ application }: Declarations): string => `export const application = ${literal(application, 2)} as const;`;
 
 export const sourceOf = (imports: readonly string[], blocks: readonly (string | undefined)[]): string =>

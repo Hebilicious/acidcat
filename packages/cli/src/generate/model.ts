@@ -10,6 +10,7 @@ export interface NamedSchema {
 }
 
 export interface Declaration {
+  readonly member: "capability" | "event";
   readonly id: string;
   readonly name: string;
   readonly metadata: JsonObject;
@@ -70,7 +71,8 @@ export function declarationsOf(catalog: CatalogDocument, reserved: readonly stri
     }
   }
 
-  const declaration = (id: string, metadata: JsonObject): Declaration => ({
+  const declaration = (member: Declaration["member"], id: string, metadata: JsonObject): Declaration => ({
+    member,
     id,
     name: unique(camelCase(id)),
     metadata,
@@ -79,10 +81,10 @@ export function declarationsOf(catalog: CatalogDocument, reserved: readonly stri
   });
   const declarations = [
     ...Object.entries(catalog.capabilities).map(([id, { input: _input, output: _output, failures: _failures, state: _state, audience = [], ...metadata }]) =>
-      declaration(id, { ...metadata, audience }),
+      declaration("capability", id, { ...metadata, audience }),
     ),
     ...Object.entries(catalog.events ?? {}).map(([id, { input: _input, payload: _payload, audience = [], ...metadata }]) =>
-      declaration(id, { ...metadata, audience }),
+      declaration("event", id, { ...metadata, audience }),
     ),
   ];
   const { title, description, targets } = catalog;
