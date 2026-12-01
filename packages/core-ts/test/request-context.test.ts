@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { z } from "zod";
 
 import { capabilitiesFor, createSession, defineApp, eventsFor, httpHandler, isRefusal, mcpHandler, ok, refuse } from "../src/index.ts";
-import type { Refusal } from "../src/index.ts";
+import type { Application, Refusal } from "../src/index.ts";
 import { webhookDelivery } from "../src/node.ts";
 import { readJson, toJsonSchema } from "./fixture.ts";
 import { ManualClock } from "./manual-clock.ts";
@@ -22,19 +22,22 @@ const event = eventsFor<Services>();
 
 const Who = z.object({ caller: z.string(), target: z.string() });
 
+const callerGet = capability({
+  id: "caller.get",
+  description: "Give the caller of the request and the target of the session.",
+  audience: ["api", "mcp"],
+  readOnly: true,
+  output: Who,
+  run: (_input, { context, target }) => ok({ caller: context.caller, target }),
+});
+
+const askCaller = (handler: ReturnType<typeof httpHandler>, headers: Record<string, string> = {}) =>
+  handler(new Request("https://who.example/capabilities/caller.get", { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: "{}" }));
+
 const app = defineApp({
   description: "Tell who calls, and through which target.",
   targets: { app: { surfaces: ["typescript"] }, api: { surfaces: ["http"] }, mcp: { surfaces: ["mcp"] } },
-  capabilities: [
-    capability({
-      id: "caller.get",
-      description: "Give the caller of the request and the target of the session.",
-      audience: ["api", "mcp"],
-      readOnly: true,
-      output: Who,
-      run: (_input, { context, target }) => ok({ caller: context.caller, target }),
-    }),
-  ],
+  capabilities: [callerGet],
   events: [
     event({
       id: "caller.greeted",
@@ -77,8 +80,7 @@ const Message = z.object({ message: z.string() }).strict();
 test("through HTTP, a capability reads the caller from the context of the request and the target from the call", async () => {
   const { counts, createContext } = bearerContexts();
   const handler = httpHandler(app, { allowedOrigins: [], toJsonSchema, createContext });
-  const call = (headers: Record<string, string>) =>
-    handler(new Request("https://who.example/capabilities/caller.get", { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: "{}" }));
+  const call = (headers: Record<string, string>) => askCaller(handler, headers);
 
   const answer = await call({ Authorization: "Bearer ada" });
   assert.equal(answer.status, 200);
@@ -156,33 +158,43 @@ test("the provider of an event receives the target of the session", async () => 
   assert.deepEqual(step.value.data, { caller: "local", target: "app" });
 });
 
-test("a capability serves another target of the application of its session, with the context of its call or another context", async () => {
-  const callerGet = capability({
-    id: "caller.get",
-    description: "Give the caller of the request and the target of the session.",
-    audience: ["api"],
-    output: Who,
-    run: (_input, { context, target }) => ok({ caller: context.caller, target }),
-  });
-  const askApi = async (served: ReturnType<typeof httpHandler>) => {
-    const answer = await served(new Request("https://who.example/capabilities/caller.get", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
+test("a capability and the provider of an event serve another target of the application of their session, with the context of the session", async () => {
+  const askApi = async (application: Application) => {
+    const answer = await askCaller(application.use((served, context) => httpHandler(served, { allowedOrigins: [], toJsonSchema, context })));
     return (await readJson(answer, z.object({ ok: z.literal(true), value: Who }))).value;
   };
-  const relay = capability({
-    id: "caller.relay",
-    description: "Ask the HTTP surface of the application who calls, with the context of the call and with another context.",
-    audience: ["app"],
-    output: z.object({ own: Who, other: Who }),
-    run: async (_input, { context, application }) =>
-      ok({
-        own: await askApi(httpHandler(application, { allowedOrigins: [], toJsonSchema, context })),
-        other: await askApi(httpHandler(application, { allowedOrigins: [], toJsonSchema, context: { caller: "grace" } })),
+  const relaying = defineApp({
+    targets: { app: { surfaces: ["typescript"] }, api: { surfaces: ["http"] } },
+    capabilities: [
+      callerGet,
+      capability({
+        id: "caller.relay",
+        description: "Ask the HTTP surface of the application who calls.",
+        audience: ["app"],
+        output: Who,
+        run: async (_input, { application }) => ok(await askApi(application)),
       }),
+    ],
+    events: [
+      event({
+        id: "caller.relayed",
+        description: "Give one occurrence with the answer of the HTTP surface of the application to who calls, then end.",
+        audience: ["app"],
+        payload: Who,
+        async *subscribe(_input, { application }) {
+          yield { data: await askApi(application) };
+        },
+      }),
+    ],
   });
-  const relaying = defineApp({ targets: { app: { surfaces: ["typescript"] }, api: { surfaces: ["http"] } }, capabilities: [callerGet, relay] });
 
   await using session = createSession(relaying, { target: "app", context: { caller: "ada" }, toJsonSchema });
-  assert.deepEqual(await session.call(relay, {}), { ok: true, value: { own: { caller: "ada", target: "api" }, other: { caller: "grace", target: "api" } } });
+  assert.deepEqual(await session.invoke("caller.relay", {}), { ok: true, value: { caller: "ada", target: "api" } });
+  const occurrences = await session.subscribe("caller.relayed", {});
+  assert.ok(!("kind" in occurrences));
+  const step = await occurrences.next();
+  assert.ok(step.done !== true);
+  assert.deepEqual(step.value.data, { caller: "ada", target: "api" });
 });
 
 function mcpRequest(caller: string, method: string, params: object): Request {

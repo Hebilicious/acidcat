@@ -33,7 +33,7 @@ import { PollLeases } from "./mcp-poll.ts";
 import type { PollOptions } from "./mcp-poll.ts";
 import { closeWithServer } from "./server-closing.ts";
 import { createSession } from "./session.ts";
-import type { Application, Session } from "./session.ts";
+import type { Session } from "./session.ts";
 import { textStream } from "./stream.ts";
 
 export type McpOptions<Context> = McpSettings & ContextOption<Context>;
@@ -122,7 +122,7 @@ function readRequest(body: unknown): JsonRpcRequest {
  * started it. The handler releases that context when the answer is done and each of those leases and subscriptions
  * has ended.
  */
-export function mcpHandler<Context>(app: App<Context> | Application<Context>, options: McpOptions<Context>): McpHandler {
+export function mcpHandler<Context>(app: App<Context>, options: McpOptions<Context>): McpHandler {
   const maximumBytes = options.maximumBytes ?? 1_048_576;
   const leases = new PollLeases(options.poll, options.clock);
   const closeAll = async () => {

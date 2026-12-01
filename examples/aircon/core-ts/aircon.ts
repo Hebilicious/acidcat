@@ -188,7 +188,7 @@ const serverRun = capability({
   finishAfterCancel: true,
   run: async ({ port }, { context, signal, application }) => {
     if (context.listen === undefined) return cannotServe();
-    const routes = { "/api": httpHandler(application, { allowedOrigins: [], target: "api", base: "/api", context }) };
+    const routes = { "/api": application.use((app, context) => httpHandler(app, { allowedOrigins: [], target: "api", base: "/api", context })) };
     const server = await context.listen(routes, port).catch((error: unknown) => {
       if (portInUse(error)) return callFailure("unavailable", `The port ${error.port} is in use.`);
       throw error;
@@ -204,8 +204,9 @@ const serverRun = capability({
 const mcpServe = capability({
   ...catalog.airconMcpServe,
   run: async (_, { context, application }) => {
-    if (context.stdio === undefined) return cannotServe();
-    await runMcpStdio(application, { name: "aircon", version: "0.1.0", context }, context.stdio);
+    const { stdio } = context;
+    if (stdio === undefined) return cannotServe();
+    await application.use((app, context) => runMcpStdio(app, { name: "aircon", version: "0.1.0", context }, stdio));
     return ok(null);
   },
 });

@@ -104,7 +104,7 @@ No type parameter is required: the types come from the schemas. The only one you
 - `availability` is an optional function that returns an observable. The session reads it with `getSnapshot` when a call arrives, and subscribes only while something listens.
 - `state` is an optional `{ schema, source }` for [state](../../spec/invocation.md#state). The handle exposes it as `snapshot`.
 - `run`, `availability` and `state` get the same `Context`.
-- The second argument of `run` has the `context`, the `signal`, the `target` of the session, and `application`: the application of the session. Each function that takes an application also takes `application`, for example to [serve another target](#run-some-capabilities-forward-the-others). The `subscribe` of an event also gets `target` and `application`.
+- The second argument of `run` has the `context`, the `signal`, the `target` of the session, and `application`: the application of the session. `application.use((app, context) => …)` gives the application and the context of the session to a function, which can give them to each function that takes an application, for example to [serve another target](#run-some-capabilities-forward-the-others). The `subscribe` of an event also gets `target` and `application`.
 - `defineCapability` and `capabilitiesFor` keep the literal type of `id`. An application lists only capabilities made by them.
 
 ## Write events
@@ -564,7 +564,7 @@ const quiet: Provider = {
 
 A program runs some capabilities itself, and [forwards](#forward-to-a-provider) the others to the HTTP surface of a server with `httpClient(url, { headers?, fetch? })`. The commands, the flags and the help come from the catalog of the target in the program, as [Server](../../spec/surfaces/cli.md#server) describes. `httpClient` throws if the URL is not `http` or `https`, or has credentials, a query or a fragment, or if a header is invalid; the error never contains a header value.
 
-The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finishAfterCancel: true`, Ctrl+C cancels the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `interruptGraceMs` when the server can take more than one second to close. `call.application` is the application of the session. `httpHandler`, `mcpHandler`, `runMcpStdio`, `runCli` and `createSession` take it in place of an application, with the context of the call or another context. So the same capability serves the application that runs the capabilities and the application that forwards them. When the port is in use, the capability ends the call with the call failure `unavailable`, so the process exits with 4. This excerpt of [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts) serves the target `api`:
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finishAfterCancel: true`, Ctrl+C cancels the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `interruptGraceMs` when the server can take more than one second to close. `call.application.use` gives the application and the context of the session to a function, and the function gives them to `httpHandler` or `runMcpStdio`. The context has the type of the application, which a capability does not know, so the function can give only the context of the session. So the same capability serves the application that runs the capabilities and the application that forwards them. When the port is in use, the capability ends the call with the call failure `unavailable`, so the process exits with 4. This excerpt of [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts) serves the target `api`:
 
 ```ts
 const serverRun = capability({
@@ -572,7 +572,7 @@ const serverRun = capability({
   finishAfterCancel: true,
   run: async ({ port }, { context, signal, application }) => {
     if (context.listen === undefined) return cannotServe();
-    const routes = { "/api": httpHandler(application, { allowedOrigins: [], target: "api", base: "/api", context }) };
+    const routes = { "/api": application.use((app, context) => httpHandler(app, { allowedOrigins: [], target: "api", base: "/api", context })) };
     const server = await context.listen(routes, port).catch((error: unknown) => {
       if (portInUse(error)) return callFailure("unavailable", `The port ${error.port} is in use.`);
       throw error;

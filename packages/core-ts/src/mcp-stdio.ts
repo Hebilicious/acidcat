@@ -10,7 +10,7 @@ import type { OpenSession } from "./mcp-events.ts";
 import { PollLeases } from "./mcp-poll.ts";
 import type { PollOptions } from "./mcp-poll.ts";
 import { createSession } from "./session.ts";
-import type { Application, Session } from "./session.ts";
+import type { Session } from "./session.ts";
 
 export interface McpStdioOptions<Context> {
   readonly name: string;
@@ -73,7 +73,7 @@ function readMessage(body: JsonObject): Message {
  * Serve the MCP server on the lines of `io.input` until the input ends. Then the session closes: the calls in progress
  * are cancelled, and the promise resolves. This function works in all runtimes.
  */
-export async function runMcpStdio<Context>(app: App<Context> | Application<Context>, options: McpStdioOptions<Context>, io: McpStdioIo): Promise<void> {
+export async function runMcpStdio<Context>(app: App<Context>, options: McpStdioOptions<Context>, io: McpStdioIo): Promise<void> {
   const session = createSession(app, {
     target: options.target ?? "mcp",
     context: options.context,
@@ -103,7 +103,7 @@ export async function runMcpStdio<Context>(app: App<Context> | Application<Conte
  * Run the MCP server on the standard input and output of the process, until standard input ends. The logs of the
  * session go to standard error.
  */
-export function main<Context>(app: App<Context> | Application<Context>, options: McpStdioOptions<Context>): void {
+export function main<Context>(app: App<Context>, options: McpStdioOptions<Context>): void {
   void runMcpStdio(app, options, { input: process.stdin, write: (text) => process.stdout.write(text) });
 }
 

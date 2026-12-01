@@ -5,7 +5,7 @@ import type { App, ToJsonSchema } from "./app.ts";
 import { openContext, refusalResponse } from "./context.ts";
 import type { ContextOption } from "./context.ts";
 import { createSession, maxAgeOfText, subscribeWithMaxAge } from "./session.ts";
-import type { Application, Session } from "./session.ts";
+import type { Session } from "./session.ts";
 import { closeWithServer } from "./server-closing.ts";
 import { idlePuller, textStream } from "./stream.ts";
 
@@ -33,7 +33,7 @@ export interface HttpSettings {
  * A web request handler for the API. Each request has its own session, and with `createContext` its own context.
  * `createContext` can refuse a request: then the handler answers with the refusal, and opens no session.
  */
-export function httpHandler<Context>(app: App<Context> | Application<Context>, options: HttpOptions<Context>) {
+export function httpHandler<Context>(app: App<Context>, options: HttpOptions<Context>) {
   const maximumBytes = options.maximumBytes ?? 1_048_576;
   return async (request: Request): Promise<Response> => {
     const screened = screenRequest(request, {

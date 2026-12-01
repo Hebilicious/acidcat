@@ -33,7 +33,6 @@ import type { CliForm, CliFormat, CliOutput, CliOutputFlag, CliOutputRun, CliRen
 import { MESSAGES, PROGRAM_FLAGS, RESERVED_FLAGS } from "./cli-output.generated.ts";
 import type { App, ToJsonSchema } from "./app.ts";
 import { createSession } from "./session.ts";
-import type { Application } from "./session.ts";
 
 export interface CliOptions<Context> {
   readonly name: string;
@@ -97,7 +96,7 @@ class UsageError extends Error {
  * form is human when standard output is a terminal and no CI and no coding agent is detected, and JSON in all other
  * cases.
  */
-export function main<Context>(app: App<Context> | Application<Context>, options: CliOptions<Context>, args: readonly string[] = process.argv.slice(2)): void {
+export function main<Context>(app: App<Context>, options: CliOptions<Context>, args: readonly string[] = process.argv.slice(2)): void {
   const interrupt = new AbortController();
   const onInterrupt = () => {
     if (interrupt.signal.aborted) process.exit(CLI_EXIT_CODES.cancelled);
@@ -130,7 +129,7 @@ export function main<Context>(app: App<Context> | Application<Context>, options:
 const listedAvailability = (served: ReadonlyMap<string, Availability>, id: string): Availability => served.get(id) ?? unavailable(MISSING_CAPABILITY_MESSAGE);
 
 /** Run the command line with arguments. The result is the exit code (spec/surfaces/cli.md#outcomes). */
-export async function runCli<Context>(app: App<Context> | Application<Context>, options: CliOptions<Context>, argv: readonly string[], io: CliIo): Promise<number> {
+export async function runCli<Context>(app: App<Context>, options: CliOptions<Context>, argv: readonly string[], io: CliIo): Promise<number> {
   const target = options.target ?? "cli";
   const session = createSession(app, { target, context: options.context, toJsonSchema: options.toJsonSchema });
   const catalog = session.catalog;
