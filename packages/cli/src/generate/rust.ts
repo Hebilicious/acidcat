@@ -15,7 +15,7 @@ const NOT_RAW = new Set(["crate", "self", "Self", "super"]);
 const VALUE_ONLY_KEYWORDS = new Set([
   "$comment", "$schema", "default", "deprecated", "description", "examples", "format", "readOnly", "title", "writeOnly",
   "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "pattern",
-  "minItems", "maxItems", "uniqueItems", "minProperties", "maxProperties", "contentEncoding", "contentMediaType",
+  "minItems", "maxItems", "uniqueItems", "minProperties", "maxProperties", "contentEncoding", "contentMediaType", "contentSchema",
 ]);
 const SHAPE_KEYWORDS = new Set(["$ref", "type", "enum", "properties", "required", "items", "additionalProperties"]);
 

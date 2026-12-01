@@ -83,7 +83,10 @@ export function helperCode(helpers: readonly Helper[], needed: ReadonlySet<strin
 }
 
 /** JSON Schema 2020-12 treats `format` as an annotation by default. */
-const ANNOTATIONS = new Set(["$comment", "$schema", "default", "deprecated", "description", "examples", "format", "readOnly", "title", "writeOnly"]);
+const ANNOTATIONS = new Set([
+  "$comment", "$schema", "contentEncoding", "contentMediaType", "contentSchema", "default", "deprecated", "description", "examples", "format", "readOnly", "title",
+  "writeOnly",
+]);
 
 const TYPES: { readonly [type: string]: { readonly test: (value: string) => string; readonly noun: string } } = {
   string: { test: (value) => `typeof ${value} === "string"`, noun: "a string" },

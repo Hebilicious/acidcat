@@ -171,6 +171,7 @@ test("generate --core ts and --core effect write a file that passes the strict t
           class: { type: "string" },
           default: { type: "number" },
           labels: { type: "object", additionalProperties: { description: "Any label." } },
+          page: { type: "string", contentMediaType: "text/plain", contentEncoding: "base64", contentSchema: { type: "object" } },
         }, ["tree", "class"]),
         output: { not: {} },
         failures: { Busy: closed({ retryAfterSeconds: { type: "integer", minimum: 1 } }, ["retryAfterSeconds"]) },
@@ -224,12 +225,20 @@ test("generate --core rust gives a schema with no Rust form the type serde_json:
     capabilities: { "store.save": {
       description: "Save an object with exactly one of the two keys.",
       audience: ["app"],
-      input: { type: "object", properties: { value: { type: "object", oneOf: [{ required: ["a"] }, { required: ["b"] }] } }, required: ["value"] },
+      input: {
+        type: "object",
+        properties: {
+          value: { type: "object", oneOf: [{ required: ["a"] }, { required: ["b"] }] },
+          page: { type: "string", contentMediaType: "text/plain", contentEncoding: "base64", contentSchema: { type: "object" } },
+        },
+        required: ["value"],
+      },
     } },
   }));
   const written = generate(file, "rust", out);
   assert.equal(written.status, 0, written.stderr);
   assert.match(readFileSync(out, "utf-8"), /pub value: serde_json::Value,/u);
+  assert.match(readFileSync(out, "utf-8"), /pub page: Option<String>,/u);
 
   const core = fileURLToPath(new URL("../../core-rust/", import.meta.url));
   copyFileSync(join(core, "Cargo.lock"), join(folder, "Cargo.lock"));
@@ -258,7 +267,7 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::main]
 async fn main() {
-    let save = catalog::store_save::<()>().run(|catalog::StoreSaveInput { value }, _| async move {
+    let save = catalog::store_save::<()>().run(|catalog::StoreSaveInput { value, .. }, _| async move {
         let _: Value = value;
         Ok(())
     });
