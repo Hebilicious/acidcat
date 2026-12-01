@@ -1,5 +1,6 @@
-import { callFailure, HTTP_STATUS, httpEventMessage, httpStatus, isCallFailure, KEEPALIVE_MS, readBounded, screenRequest } from "@acid-cat/spec-ts";
-import type { CallFailure, Rejection } from "@acid-cat/spec-ts";
+import { admitted, jsonResponse, pathUnder } from "@acid-cat/cores-internal/remote";
+import { callFailure, HTTP_STATUS, httpEventMessage, httpStatus, isCallFailure, KEEPALIVE_MS } from "@acid-cat/spec-ts";
+import type { CallFailure } from "@acid-cat/spec-ts";
 import { Effect, Exit, Layer, Scope, Stream } from "effect";
 
 import type * as App from "./App.ts";
@@ -91,9 +92,9 @@ export function toWebHandler<R, E>(
 function webHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options) {
   const { answer } = answerWith(layer, options.services);
   return async (request: Request): Promise<Response> => {
-    const admitted = await admit(request, options);
-    if (admitted instanceof Response) return admitted;
-    return answer(request, (scope) => respond(app, request, admitted.text, options, scope));
+    const body = await admitted("http", request, options);
+    if (body instanceof Response) return body;
+    return answer(request, (scope) => respond(app, request, body.text, options, scope));
   };
 }
 
@@ -104,30 +105,14 @@ function webHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequ
  */
 export const handle = <R>(app: App.App<R>, request: Request, options: Options): Effect.Effect<Response, never, R> =>
   Effect.flatMap(
-    Effect.promise(() => admit(request, options)),
-    (admitted) =>
-      admitted instanceof Response ? Effect.succeed(admitted) : Effect.flatMap(Scope.make(), (scope) => respond(app, request, admitted.text, options, scope)),
+    Effect.promise(() => admitted("http", request, options)),
+    (body) => (body instanceof Response ? Effect.succeed(body) : Effect.flatMap(Scope.make(), (scope) => respond(app, request, body.text, options, scope))),
   );
-
-async function admit(request: Request, options: Options): Promise<Response | { readonly text: string }> {
-  const maximumBytes = options.maximumBytes ?? 1_048_576;
-  const screened = screenRequest(request, {
-    methods: ["GET", "POST"],
-    allowedOrigins: options.allowedOrigins ?? [],
-    mediaType: "application/json",
-    maximumBytes,
-  });
-  if (screened !== undefined) return rejection(screened);
-  const body = await readBounded(request, maximumBytes);
-  return "rejection" in body ? rejection(body.rejection) : body;
-}
 
 const respond = <R>(app: App.App<R>, request: Request, body: string, options: Options, scope: Scope.Closeable): Effect.Effect<Response, never, R> =>
   Effect.gen(function* () {
     const url = new URL(request.url);
-    const base = options.base ?? "";
-    const underBase = url.pathname === base || url.pathname.startsWith(`${base}/`);
-    const path = underBase ? url.pathname.slice(base.length) : undefined;
+    const path = pathUnder(url.pathname, options.base ?? "");
     const session = yield* Session.make(app, { target: options.target ?? "api", eventBuffer: options.eventBuffer }).pipe(Scope.provide(scope));
 
     if (request.method === "GET" && path === "/capabilities") {
@@ -136,28 +121,28 @@ const respond = <R>(app: App.App<R>, request: Request, body: string, options: Op
         if (!capability.audience.includes(session.target)) continue;
         list.push({ id: capability.id, ...(yield* session.availability(capability.id)) });
       }
-      return json(200, list);
+      return jsonResponse(200, list);
     }
     if (request.method === "GET" && path === "/events") {
-      return json(200, Object.keys(session.catalog.events ?? {}).map((id) => ({ id })));
+      return jsonResponse(200, Object.keys(session.catalog.events ?? {}).map((id) => ({ id })));
     }
     if (request.method === "GET" && path === "/catalog" && options.serveCatalog !== false) {
-      return json(200, session.catalog);
+      return jsonResponse(200, session.catalog);
     }
     const route = request.method === "POST" && path !== undefined ? routeOf(path) : undefined;
-    if (route === undefined) return json(404, callFailure("unknown-capability", "There is no such route."));
+    if (route === undefined) return jsonResponse(404, callFailure("unknown-capability", "There is no such route."));
 
     let input: unknown;
     try {
       input = body === "" ? {} : JSON.parse(body);
     } catch {
       const failure = yield* failureBeforeInput(app, session, route);
-      if (failure !== undefined) return json(HTTP_STATUS[failure.kind], failure);
-      return json(422, callFailure("invalid-input", "The request body is not JSON."));
+      if (failure !== undefined) return jsonResponse(HTTP_STATUS[failure.kind], failure);
+      return jsonResponse(422, callFailure("invalid-input", "The request body is not JSON."));
     }
     if (route.kind === "event") return yield* subscribe(session, route.id, input, request, url, options, scope);
     const outcome = yield* session.invoke(route.id, input).pipe(cancelOnAbort(request.signal));
-    return json(httpStatus(outcome), isCallFailure(outcome) ? { kind: outcome.kind, message: outcome.message } : outcome);
+    return jsonResponse(httpStatus(outcome), isCallFailure(outcome) ? { kind: outcome.kind, message: outcome.message } : outcome);
   }).pipe(closeUnlessStreaming(scope));
 
 const failureBeforeInput = <R>(
@@ -202,7 +187,7 @@ const subscribe = <R>(
     );
     if (started._tag === "Failure") {
       const { kind, message } = started.failure;
-      return json(HTTP_STATUS[kind], { kind, message });
+      return jsonResponse(HTTP_STATUS[kind], { kind, message });
     }
     const messages = Stream.concat(Stream.map(started.success, httpEventMessage.next), Stream.make(httpEventMessage.complete())).pipe(
       Stream.catchTag("CallFailed", (failure) => Stream.make(httpEventMessage.error(failure))),
@@ -215,19 +200,3 @@ const subscribe = <R>(
     return eventStream(body, request, scope);
   });
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-
-const statuses: { readonly [R in Rejection]: number } = {
-  method: 405,
-  origin: 403,
-  "media-type": 415,
-  "too-large": 413,
-  "not-utf8": 400,
-};
-
-function rejection(reason: Rejection): Response {
-  const headers = new Headers({ "Cache-Control": "no-store" });
-  if (reason === "method") headers.set("Allow", "GET, POST");
-  return new Response(null, { status: statuses[reason], headers });
-}

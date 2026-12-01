@@ -1,5 +1,6 @@
-import { CallFailureError, callFailure, httpEventMessage, httpStatus, isCallFailure, KEEPALIVE_MS, readBounded, screenRequest, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
-import type { CallFailure, Rejection } from "@acid-cat/spec-ts";
+import { admitted, jsonResponse, pathUnder } from "@acid-cat/cores-internal/remote";
+import { CallFailureError, callFailure, httpEventMessage, httpStatus, isCallFailure, KEEPALIVE_MS, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
+import type { CallFailure } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
 import { openContext, refusalResponse } from "./context.ts";
@@ -39,17 +40,9 @@ export function httpHandler<Context>(app: App<Context>, options: HttpOptions<Con
 export function httpHandler<Context>(app: App<Context> | Application, options: HttpOptions<Context> | HttpSettings): (request: Request) => Promise<Response> {
   if (isApplication(app)) return app.use((served, context) => httpHandler(served, { ...options, context, createContext: undefined }));
   if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
-  const maximumBytes = options.maximumBytes ?? 1_048_576;
   return async (request: Request): Promise<Response> => {
-    const screened = screenRequest(request, {
-      methods: ["GET", "POST"],
-      allowedOrigins: options.allowedOrigins ?? [],
-      mediaType: "application/json",
-      maximumBytes,
-    });
-    if (screened !== undefined) return rejection(screened);
-    const body = await readBounded(request, maximumBytes);
-    if ("rejection" in body) return rejection(body.rejection);
+    const body = await admitted("http", request, options);
+    if (body instanceof Response) return body;
 
     const url = new URL(request.url);
     const path = pathUnder(url.pathname, options.base ?? "");
@@ -68,28 +61,28 @@ export function httpHandler<Context>(app: App<Context> | Application, options: H
     let streamOwnsClose = false;
     try {
       if (request.method === "GET" && path === "/capabilities") {
-        return json(
+        return jsonResponse(
           200,
           [...session.handles.values()].map((handle) => ({ id: handle.id, ...handle.availability.getSnapshot() })),
         );
       }
-      if (request.method === "GET" && path === "/events") return json(200, [...session.eventHandles.keys()].map((id) => ({ id })));
-      if (request.method === "GET" && path === "/catalog" && options.serveCatalog !== false) return json(200, session.catalog);
+      if (request.method === "GET" && path === "/events") return jsonResponse(200, [...session.eventHandles.keys()].map((id) => ({ id })));
+      if (request.method === "GET" && path === "/catalog" && options.serveCatalog !== false) return jsonResponse(200, session.catalog);
       const route = request.method === "POST" && path !== undefined ? postRoute(path) : undefined;
-      if (route === undefined) return json(404, callFailure("unknown-capability", "There is no such route."));
+      if (route === undefined) return jsonResponse(404, callFailure("unknown-capability", "There is no such route."));
 
       const id = decodedId(route.id);
-      if (id === undefined) return json(404, callFailure("unknown-capability", "There is no such route."));
+      if (id === undefined) return jsonResponse(404, callFailure("unknown-capability", "There is no such route."));
       let input: unknown;
       try {
         input = body.text === "" ? {} : JSON.parse(body.text);
       } catch {
         const failure = notJson(session, route.kind, id, request.signal);
-        return json(httpStatus(failure), failureBody(failure));
+        return jsonResponse(httpStatus(failure), failureBody(failure));
       }
       if (route.kind === "capability") {
         const outcome = await session.invoke(id, input, { signal: request.signal });
-        return json(httpStatus(outcome), isCallFailure(outcome) ? failureBody(outcome) : outcome);
+        return jsonResponse(httpStatus(outcome), isCallFailure(outcome) ? failureBody(outcome) : outcome);
       }
       const subscribed = await subscribe(session, id, input, url, request, { keepaliveMs: options.keepaliveMs ?? KEEPALIVE_MS, close });
       streamOwnsClose = subscribed.streamOwnsClose;
@@ -98,11 +91,6 @@ export function httpHandler<Context>(app: App<Context> | Application, options: H
       if (!streamOwnsClose) await close();
     }
   };
-}
-
-function pathUnder(pathname: string, base: string): string | undefined {
-  if (pathname !== base && !pathname.startsWith(`${base}/`)) return undefined;
-  return pathname.slice(base.length);
 }
 
 function postRoute(path: string): { readonly kind: "capability" | "event"; readonly id: string } | undefined {
@@ -151,7 +139,7 @@ async function subscribe(
     cursor: request.headers.get("Last-Event-ID") ?? undefined,
     maxAge: maxAgeOfText(url.searchParams.get("maxAgeMs")),
   });
-  if ("kind" in subscribed) return { response: json(httpStatus(subscribed), failureBody(subscribed)), streamOwnsClose: false };
+  if ("kind" in subscribed) return { response: jsonResponse(httpStatus(subscribed), failureBody(subscribed)), streamOwnsClose: false };
 
   const pull = idlePuller(subscribed, stream.keepaliveMs);
   let ended = false;
@@ -179,19 +167,3 @@ function callFailureOf(error: unknown): CallFailure {
 
 const failureBody = (failure: CallFailure) => ({ kind: failure.kind, message: failure.message });
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-
-const statuses: { readonly [R in Rejection]: number } = {
-  method: 405,
-  origin: 403,
-  "media-type": 415,
-  "too-large": 413,
-  "not-utf8": 400,
-};
-
-function rejection(reason: Rejection): Response {
-  const headers = new Headers({ "Cache-Control": "no-store" });
-  if (reason === "method") headers.set("Allow", "GET, POST");
-  return new Response(null, { status: statuses[reason], headers });
-}

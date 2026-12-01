@@ -1,3 +1,4 @@
+import { admitted, jsonResponse, mcpRejection } from "@acid-cat/cores-internal/remote";
 import { servedLike } from "@acid-cat/cores-internal/server-closing";
 import {
   bundle,
@@ -6,7 +7,6 @@ import {
   MCP_EVENTS_EXTENSION,
   MCP_HEADER_MISMATCH,
   MCP_PROTOCOL_VERSION,
-  MCP_REJECTIONS,
   mcpDiscovered,
   mcpHeaderMismatch,
   mcpServerCard,
@@ -19,13 +19,11 @@ import {
   mcpToolResult,
   mcpWrappedRequest,
   publishesOnServerCard,
-  readBounded,
-  screenRequest,
   SSE_MEDIA_TYPE,
   sseMessage,
   targetCatalog,
 } from "@acid-cat/spec-ts";
-import type { JsonObject, McpServerCardIdentity, McpServerCardSettings, Outcome, Rejection } from "@acid-cat/spec-ts";
+import type { JsonObject, McpServerCardIdentity, McpServerCardSettings, Outcome } from "@acid-cat/spec-ts";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberMap, Layer, Logger, Option, Queue, Schema, Scope, Semaphore, Sink, Stdio, Stream, SubscriptionRef } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -224,21 +222,13 @@ interface Admitted {
 }
 
 async function admit(request: Request, options: Pick<Options, "allowedOrigins" | "maximumBytes">): Promise<Admitted | Response> {
-  const maximumBytes = options.maximumBytes ?? 1_048_576;
-  const screened = screenRequest(request, {
-    methods: ["POST"],
-    allowedOrigins: options.allowedOrigins ?? [],
-    mediaType: "application/json",
-    maximumBytes,
-  });
-  if (screened !== undefined) return rejection(screened);
-  const body = await readBounded(request, maximumBytes);
-  if ("rejection" in body) return rejection(body.rejection);
+  const body = await admitted("mcp", request, options);
+  if (body instanceof Response) return body;
   let message: unknown;
   try {
     message = JSON.parse(body.text);
   } catch {
-    return rejection("not-utf8");
+    return mcpRejection("not-utf8");
   }
   return { request: servedLike(new Request(request.url, { body: body.text, headers: request.headers, method: "POST", signal: request.signal }), request), message };
 }
@@ -438,9 +428,6 @@ const respondToEvents = <R>(
     );
     return eventStream(body, http, scope);
   });
-
-const jsonResponse = (status: number, body: JsonObject) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 /**
  * Register one tool for each available capability in the catalog of the session. The abort of `signal` cancels the calls
@@ -691,20 +678,3 @@ const decodeToolInput = (schema: JsonObject) => Effect.orDie(Schema.decodeUnknow
 const decodeToolOutput = (schema: unknown) => Effect.orDie(Schema.decodeUnknownEffect(McpSchema.ToolOutputJson)(schema));
 const decodeToolResult = (result: unknown) => Effect.orDie(Schema.decodeUnknownEffect(McpSchema.CallToolResult)(result));
 
-function rejection(reason: Rejection): Response {
-  const { status, code } = MCP_REJECTIONS[reason];
-  const headers = new Headers({ "Cache-Control": "no-store" });
-  if (reason === "method") headers.set("Allow", "POST");
-  if (code === undefined) return new Response(null, { status, headers });
-  const body: JsonObject = { jsonrpc: "2.0", id: null, error: { code, message: messages[reason] } };
-  headers.set("Content-Type", "application/json");
-  return new Response(JSON.stringify(body), { status, headers });
-}
-
-const messages: { readonly [R in Rejection]: string } = {
-  method: "Use POST.",
-  origin: "This origin is not allowed.",
-  "media-type": "Use application/json.",
-  "too-large": "The request body is too large.",
-  "not-utf8": "The request body is not UTF-8 JSON.",
-};
