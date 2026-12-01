@@ -3,10 +3,10 @@ import type { Result } from "@acid-cat/core-ts";
 import type { Outcome } from "@acid-cat/spec-ts";
 
 import { bindPage, callFailureOf } from "../web/controls.ts";
-import { aircon, fanSet, firmwareUpdate, modeSet, powerSet, statusGet, temperatureSet, Unit } from "./aircon.ts";
+import { fanSet, firmwareUpdate, modeSet, powerSet, statusGet, temperatureSet, Unit, unitApp } from "./unit.ts";
 
 const unit = new Unit();
-const session = createSession(aircon, { target: "app", context: { unit } });
+const session = createSession(unitApp, { target: "app", context: { unit } });
 
 const outcome = (call: Promise<Result<unknown, unknown>>): Promise<Outcome<unknown, unknown>> => call.catch(callFailureOf);
 
