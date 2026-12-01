@@ -95,6 +95,9 @@ class CliAlias {
   /// The fixed input: some properties of the input.
   input: Dynamic?
 
+  /// The properties of the input that the alias takes as positional arguments, in order.
+  arguments: Listing<String>(isDistinct)?
+
   /// Members that this specification does not define, rendered with an `x-` prefix.
   extensions: Mapping<String, Any>
 }
