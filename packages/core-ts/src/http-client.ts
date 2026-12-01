@@ -1,9 +1,8 @@
+import { broken, MAXIMUM_ANSWER, notAnAnswer } from "@acid-cat/cores-internal/http-client";
 import { AVAILABLE, CALL_FAILURE_KINDS, CallFailureError, callFailure, isJsonObject, isOccurrence, SSE_MEDIA_TYPE, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CallFailureKind, Occurrence } from "@acid-cat/spec-ts";
 
 import type { Provider, SubscribeOptions } from "./provider.ts";
-
-const MAXIMUM_ANSWER = 64 * 1024 * 1024;
 
 export interface HttpClientOptions {
   /**
@@ -88,7 +87,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
     try {
       return { status: response.status, body: JSON.parse(text) };
     } catch {
-      return notAnAnswer();
+      return notAnAnswer;
     }
   }
 
@@ -100,11 +99,11 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       const answer = await read(response, callOptions.signal);
       if (!("status" in answer)) return answer;
       if (answer.status !== 200) return failureOf(answer.body);
-      if (!Array.isArray(answer.body)) return notAnAnswer();
+      if (!Array.isArray(answer.body)) return notAnAnswer;
       const served = new Map<string, Availability>();
       for (const item of answer.body) {
         const entry = availabilityEntry(item);
-        if (entry === undefined) return notAnAnswer();
+        if (entry === undefined) return notAnAnswer;
         served.set(entry.id, entry.availability);
       }
       return served;
@@ -118,7 +117,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       const { body } = answer;
       if (isJsonObject(body) && body.ok === true && "value" in body) return { ok: true, value: body.value };
       if (isJsonObject(body) && body.ok === false && "error" in body) return { ok: false, error: body.error };
-      return notAnAnswer();
+      return notAnAnswer;
     },
     async subscribe(id, input, subscribeOptions = {}) {
       const query = subscribeOptions.maxAgeMs === undefined ? "" : `?maxAgeMs=${encodeURIComponent(String(subscribeOptions.maxAgeMs))}`;
@@ -135,7 +134,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       const mediaType = (response.headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase();
       if (mediaType !== SSE_MEDIA_TYPE || response.body === null) {
         await response.body?.cancel().catch(() => undefined);
-        return notAnAnswer();
+        return notAnAnswer;
       }
       return occurrencesOf(response.body, subscribeOptions.signal);
     },
@@ -147,15 +146,11 @@ const aborted = (signal: AbortSignal | undefined): boolean => signal?.aborted ==
 
 const cancelled = () => callFailure("cancelled", "The call was cancelled.");
 
-const notAnAnswer = () => callFailure("internal", "The server gave an answer that the HTTP surface does not give.");
-
-const broken = () => callFailure("internal", "The connection to the server broke.");
-
 const isCallFailureKind = (value: unknown): value is CallFailureKind => CALL_FAILURE_KINDS.some((kind) => kind === value);
 
 function failureOf(body: unknown): CallFailure {
   if (isJsonObject(body) && isCallFailureKind(body.kind) && typeof body.message === "string") return callFailure(body.kind, body.message);
-  return notAnAnswer();
+  return notAnAnswer;
 }
 
 function availabilityEntry(item: unknown): { readonly id: string; readonly availability: Availability } | undefined {
@@ -178,12 +173,12 @@ async function boundedText(response: Response, signal: AbortSignal | undefined):
       size += chunk.value.byteLength;
       if (size > MAXIMUM_ANSWER) {
         await reader.cancel().catch(() => undefined);
-        return notAnAnswer();
+        return notAnAnswer;
       }
       text += decoder.decode(chunk.value, { stream: true });
     }
   } catch {
-    return aborted(signal) ? cancelled() : broken();
+    return aborted(signal) ? cancelled() : broken;
   }
 }
 
@@ -261,21 +256,21 @@ async function* occurrencesOf(body: ReadableStream<Uint8Array>, signal: AbortSig
         chunk = await reader.read();
       } catch {
         if (aborted(signal)) return;
-        throw new CallFailureError(broken());
+        throw new CallFailureError(broken);
       }
       if (chunk.done) {
         if (aborted(signal)) return;
-        throw new CallFailureError(broken());
+        throw new CallFailureError(broken);
       }
       for (const message of parser.push(decoder.decode(chunk.value, { stream: true }))) {
         const data = parseJson(message.data);
         if (message.event === "next") {
-          if (data === undefined || !isOccurrence(data.value)) throw new CallFailureError(notAnAnswer());
+          if (data === undefined || !isOccurrence(data.value)) throw new CallFailureError(notAnAnswer);
           yield data.value;
         } else if (message.event === "complete") {
           return;
         } else if (message.event === "error") {
-          throw new CallFailureError(data === undefined ? notAnAnswer() : failureOf(data.value));
+          throw new CallFailureError(data === undefined ? notAnAnswer : failureOf(data.value));
         }
       }
     }

@@ -1,3 +1,4 @@
+import { broken, MAXIMUM_ANSWER, notAnAnswer } from "@acid-cat/cores-internal/http-client";
 import { CALL_FAILURE_KINDS, callFailure, isOccurrence, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import type { CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Context, Effect, Layer, Option, Result, Schema, Stream } from "effect";
@@ -6,8 +7,6 @@ import type { HttpClientResponse } from "effect/http";
 
 import type { Listed, Shape } from "../Provider.ts";
 import { CallFailed } from "../Session.ts";
-
-const MAXIMUM_ANSWER = 64 * 1024 * 1024;
 
 export type { Listed } from "../Provider.ts";
 
@@ -117,11 +116,7 @@ const CapabilityList = Schema.Array(
 
 const isHeaderValue = (text: string): boolean => /^[\t\x20-\x7e]*$/.test(text);
 
-export const notAnAnswer = callFailure("internal", "The server gave an answer that the HTTP surface does not give.");
-
 const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
-
-const broken = callFailure("internal", "The connection to the server broke.");
 
 function failureOf(body: unknown): CallFailure {
   return Option.getOrElse(Schema.decodeUnknownOption(CallFailureSchema)(body), () => notAnAnswer);
