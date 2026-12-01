@@ -237,6 +237,8 @@ export const fixture = defineApp<Context>({
             "notes add": { capability: "fixture.note" },
             "notes loud": { capability: "fixture.note", input: { loud: true } },
             "shout hello": { capability: "fixture.echo", input: { text: "HELLO" } },
+            pick: { capability: "fixture.flags", arguments: ["mode", "label"] },
+            steps: { capability: "fixture.flags", input: { mode: "fast" }, arguments: ["steps"] },
           },
           default: "quick",
         },

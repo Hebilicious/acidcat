@@ -39,7 +39,9 @@ const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
   "fixture.echo": ["--hello", "say --text <string>", "shout hello"],
   "fixture.flags": [
     "fixture [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
+    "pick <fast|slow> [<label>] [--count <integer>] [--extra <json>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
     "quick [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
+    "steps [<steps>...] [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--tags <string>...] [--verbose]",
   ],
   "fixture.held": ["held-keys"],
   "fixture.note": ["fixed-note [--loud]", "notes add --text <string> [--loud]", "notes loud --text <string>"],
@@ -54,6 +56,7 @@ const EVENT_ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
 };
 
 const ALIASES = `${RULE}#aliases`;
+const POSITIONAL_ARGUMENTS = `${RULE}#positional-arguments`;
 
 type Entry = JsonObject & { readonly id: string };
 
@@ -258,14 +261,21 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
   check("--help after the name of an alias writes the help of the alias", ALIASES, async (signal) => {
     const entries = await listed(signal);
     await Promise.all(
-      ([["say", "fixture.echo"], ["notes add", "fixture.note"], ["ticks", "fixture.ticks"]] as const).map(async ([name, id]) => {
+      (
+        [
+          ["say", "fixture.echo", []],
+          ["notes add", "fixture.note", []],
+          ["ticks", "fixture.ticks", []],
+          ["pick", "fixture.flags", ["slow"]],
+        ] as const
+      ).map(async ([name, id, values]) => {
         const { aliases, description } = entry(entries, id);
         const usage = aliases.find((each) => {
           const rest = each.split(" ").slice(1).join(" ");
           return rest === name || rest.startsWith(`${name} `);
         });
         expect(usage !== undefined, `list must give the usage of the alias ${name} of ${id}`);
-        expectHelp(await run(signal, ...name.split(" "), "--help"), usage, description);
+        expectHelp(await run(signal, ...name.split(" "), ...values, "--help"), usage, description);
       }),
     );
   });
@@ -379,6 +389,18 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
     expectEqual(occurrencesIn(result.stdout, "fixture.broken").map((occurrence) => occurrence.data), [{ n: 1 }], "the data of the occurrences");
     expect(/"kind":"internal"/.test(result.stderr), `standard error must contain the call failure internal, got ${JSON.stringify(result.stderr)}`);
   });
+  check("an alias takes its positional arguments in order, with flags before, between and after them", POSITIONAL_ARGUMENTS, async (signal) => {
+    expectOutput(await run(signal, "pick", "slow", "note"), { mode: "slow", label: "note" });
+    expectOutput(await run(signal, "pick", "--count", "2", "slow", "--verbose", "note"), { mode: "slow", count: 2, verbose: true, label: "note" });
+  });
+  check("a positional value fills the next positional argument whose property is not a flag", POSITIONAL_ARGUMENTS, async (signal) => {
+    expectOutput(await run(signal, "pick", "--mode=slow", "note"), { mode: "slow", label: "note" });
+    expectOutput(await run(signal, "pick", "--label=-note", "fast"), { mode: "fast", label: "-note" });
+  });
+  check("a repeated argument takes each value that remains", POSITIONAL_ARGUMENTS, async (signal) => {
+    expectOutput(await run(signal, "steps", "1", "2", "3"), { mode: "fast", steps: [1, 2, 3] });
+    expectOutput(await run(signal, "steps"), { mode: "fast" });
+  });
   check("the default alias runs with no arguments", ALIASES, async (signal) => {
     expectOutput(await run(signal), { mode: "fast" });
   });
@@ -404,6 +426,17 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
   ] as const) {
     check(name, ALIASES, async (signal) => {
       expectEqual((await run(signal, ...args)).code, code, "exit code");
+    });
+  }
+  for (const [name, args] of [
+    ["a required positional argument with no value has exit code 3", ["pick"]],
+    ["a positional value with no positional argument to fill has exit code 3", ["pick", "slow", "note", "more"]],
+    ["a positional value that is not valid for its property has exit code 3", ["pick", "medium"]],
+    ["a value of a repeated argument that is not valid for its items has exit code 3", ["steps", "1", "x"]],
+    ["an argument that starts with - is a flag, not a positional value, so it has exit code 3", ["pick", "-x"]],
+  ] as const) {
+    check(name, POSITIONAL_ARGUMENTS, async (signal) => {
+      await expectUsageError(run(signal, ...args), 3);
     });
   }
   check("list gives the usage of the aliases of each capability", ALIASES, async (signal) => {

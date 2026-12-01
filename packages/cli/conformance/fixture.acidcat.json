@@ -60,6 +60,13 @@
                 "loud": true
               }
             },
+            "pick": {
+              "arguments": [
+                "mode",
+                "label"
+              ],
+              "capability": "fixture.flags"
+            },
             "quick": {
               "capability": "fixture.flags",
               "input": {
@@ -79,6 +86,15 @@
               "capability": "fixture.echo",
               "input": {
                 "text": "HELLO"
+              }
+            },
+            "steps": {
+              "arguments": [
+                "steps"
+              ],
+              "capability": "fixture.flags",
+              "input": {
+                "mode": "fast"
               }
             },
             "ticks": {
