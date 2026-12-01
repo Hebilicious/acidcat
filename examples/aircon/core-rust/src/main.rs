@@ -14,9 +14,10 @@ mod catalog;
 
 use catalog::{
     AirconFanSetInput, AirconModeSetInput, AirconPowerSetInput, AirconScheduleSetInput,
-    AirconServerRunInput, AirconStatusExportInput, AirconTemperatureSetInput, FailureOffline,
-    FailureOfflineOrPoweredOff, FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed,
-    Mode, Offline, Schedule, Status,
+    AirconServerRunInput, AirconStatusExportInput, AirconStatusRestoreInput,
+    AirconTemperatureSetInput, FailureOffline, FailureOfflineOrPoweredOff,
+    FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed, Mode, Offline, Schedule,
+    Status,
 };
 
 pub struct Unit {
@@ -226,6 +227,16 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
                 Ok(report(&unit.status.borrow()))
             }),
         )
+        .capability(catalog::aircon_status_restore::<Unit>().run(
+            |AirconStatusRestoreInput { status: restored }, call| async move {
+                call.context().change::<FailureOffline>(|status| {
+                    *status = Status {
+                        room_celsius: status.room_celsius,
+                        ..restored
+                    }
+                })
+            },
+        ))
         .capability(catalog::aircon_power_set::<Unit>().run(
             |AirconPowerSetInput { on }, call| async move {
                 call.context()
@@ -503,6 +514,7 @@ mod tests {
             stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
             stderr: Box::new(|text| panic!("no text on standard error: {text}")),
             write: Box::new(move |text| document.lock().unwrap().push_str(text)),
+            stdin: Box::new(|| Ok(Vec::new())),
             cancel: CancellationToken::new(),
         };
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();

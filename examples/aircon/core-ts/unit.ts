@@ -114,6 +114,11 @@ export const statusReport = capability({
   },
 });
 
+export const statusRestore = capability({
+  ...catalog.airconStatusRestore,
+  run: ({ status: { power, mode, fan, targetCelsius } }, { context }) => change(context.unit, { power, mode, fan, targetCelsius }),
+});
+
 export const powerSet = capability({
   ...catalog.airconPowerSet,
   run: ({ on }, { context }) => change(context.unit, { power: on }),
@@ -159,6 +164,6 @@ export const statusChanged = event({
 
 export const unitApp: App<Context> = defineApp<Context>({
   ...catalog.application,
-  capabilities: [statusGet, statusReport, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  capabilities: [statusGet, statusReport, statusRestore, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

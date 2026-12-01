@@ -32,6 +32,7 @@ export function airconCatalog(): Catalog {
             mcp: { capability: "aircon.mcp.serve" },
             export: { capability: "aircon.status.export", arguments: ["path"] },
             report: { capability: "aircon.status.report" },
+            restore: { capability: "aircon.status.restore" },
           },
           default: "status",
         },
@@ -132,6 +133,11 @@ export function airconCatalog(): Catalog {
       readOnly: true,
       output: { type: "string", contentMediaType: "text/plain" },
       failures: { Offline: offline },
+    })
+    .capability("aircon.status.restore", {
+      description: "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
+      audience: ["cli", "api"],
+      ...setting("status", status),
     })
     .capability("aircon.server.run", {
       description: "Serve the unit to the command lines of other machines, until the program stops.",

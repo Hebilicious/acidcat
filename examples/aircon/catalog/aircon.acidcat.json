@@ -71,6 +71,9 @@
             "report": {
               "capability": "aircon.status.report"
             },
+            "restore": {
+              "capability": "aircon.status.restore"
+            },
             "serve": {
               "capability": "aircon.server.run"
             },
@@ -420,6 +423,31 @@
         }
       },
       "readOnly": true
+    },
+    "aircon.status.restore": {
+      "description": "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
+      "audience": [
+        "cli",
+        "api"
+      ],
+      "input": {
+        "properties": {
+          "status": {
+            "$ref": "#/$defs/Status"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "failures": {
+        "Offline": {
+          "$ref": "#/$defs/Offline"
+        }
+      },
+      "destructive": true,
+      "idempotent": true
     },
     "aircon.temperature.set": {
       "description": "Set the target temperature in degrees Celsius.",

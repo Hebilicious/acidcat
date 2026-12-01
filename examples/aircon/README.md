@@ -62,6 +62,8 @@ When a capability with no output schema, such as `aircon.power.set`, ends with a
 
 `aircon.status.report` has a [document output](../../spec/surfaces/cli.md#documents): a string output schema with `"contentMediaType": "text/plain"`. The command line writes the text as it is, so `node core-ts/cli.ts report > status.txt` writes a text file. `list` gives its `mediaType`. Through HTTP, the value is a JSON string.
 
+`aircon.status.restore` sets the power, mode, fan speed and target temperature from a status. Its flag `--status` takes JSON text, so the value `-` reads the status from [standard input](../../spec/surfaces/cli.md#standard-input): `node core-ts/cli.ts status > status.json`, and later `node core-ts/cli.ts restore --status - < status.json`. With `AIRCON_URL`, `aircon status | AIRCON_URL=<url> aircon restore --status -` copies the status of one unit to the unit of a server. In `list` and `--help`, the usage `--status <json>` tells that the flag accepts `-`.
+
 What to look at:
 
 - `--mode` takes a shared type, so it accepts only that type's values.
@@ -81,7 +83,7 @@ off · cool · fan auto · target 22°C · room 25°C
 
 ### Aliases
 
-The `cli` target defines twelve [aliases](../../spec/surfaces/cli.md#aliases) in `options.cli`:
+The `cli` target defines thirteen [aliases](../../spec/surfaces/cli.md#aliases) in `options.cli`:
 
 | Alias | Runs |
 | --- | --- |
@@ -93,6 +95,7 @@ The `cli` target defines twelve [aliases](../../spec/surfaces/cli.md#aliases) in
 | `aircon power` | `aircon.power.set` with the flag `--on`. It is the default of the shared prefix `aircon power`; `aircon power set` still works. |
 | `serve`, `mcp` | `aircon.server.run` and `aircon.mcp.serve`. See [Serve the unit](#serve-the-unit). |
 | `report` | `aircon.status.report`, which writes the status as plain text. |
+| `restore` | `aircon.status.restore`, which takes the status as JSON text, also from standard input with `--status -`. |
 | `export` | `aircon.status.export` with the path as a [positional argument](../../spec/surfaces/cli.md#positional-arguments): `aircon export status.json` is `aircon aircon status export --path status.json`. |
 
 ```sh

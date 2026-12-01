@@ -101,6 +101,11 @@ pub struct AirconStatusExportInput {
 pub type AirconStatusReportOutput = String;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconStatusRestoreInput {
+    pub status: Status,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AirconTemperatureSetInput {
     pub celsius: f64,
 }
@@ -375,6 +380,29 @@ pub fn aircon_status_report<C>() -> acid_cat_core::Capability<C, (), AirconStatu
         ])
 }
 
+pub fn aircon_status_restore<C>() -> acid_cat_core::Capability<C, AirconStatusRestoreInput, (), FailureOffline, AirconStatusRestoreInput> {
+    acid_cat_core::Capability::new("aircon.status.restore", "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.")
+        .destructive(true)
+        .idempotent(true)
+        .audience(["cli", "api"])
+        .input_schema::<AirconStatusRestoreInput>(serde_json::json!({
+            "properties": {
+                "status": {
+                    "$ref": "#/$defs/Status"
+                }
+            },
+            "required": [
+                "status"
+            ],
+            "type": "object"
+        }))
+        .failure_schemas::<FailureOffline, &str>([
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+        ])
+}
+
 pub fn aircon_temperature_set<C>() -> acid_cat_core::Capability<C, AirconTemperatureSetInput, (), FailureOffline, AirconTemperatureSetInput> {
     acid_cat_core::Capability::new("aircon.temperature.set", "Set the target temperature in degrees Celsius.")
         .destructive(true)
@@ -424,6 +452,7 @@ pub fn declarations<C>() -> acid_cat_core::Declarations<C> {
         .capability(aircon_status_export())
         .capability(aircon_status_get_declared())
         .capability(aircon_status_report())
+        .capability(aircon_status_restore())
         .capability(aircon_temperature_set())
         .event(aircon_status_changed())
 }
@@ -500,6 +529,9 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                             },
                             "report": {
                                 "capability": "aircon.status.report"
+                            },
+                            "restore": {
+                                "capability": "aircon.status.restore"
                             },
                             "serve": {
                                 "capability": "aircon.server.run"

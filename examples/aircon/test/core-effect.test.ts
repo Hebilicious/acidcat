@@ -19,7 +19,7 @@ import { bundledProgram } from "./bundled-program.ts";
 import { assertHelp } from "./help.ts";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { endsWith, run } from "./run.ts";
-import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import type { Run } from "./run.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -224,4 +224,8 @@ test("the command line writes the command list of a shared prefix", async (t) =>
 
 test("aircon serve and aircon mcp are capabilities of the Effect command line, and run in the program with AIRCON_URL", async (context) => {
   await assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context, [process.execPath, cliPath]);
+});
+
+test("the command line of a server restores the status that it reads from standard input", async (context) => {
+  await assertStatusRestoredFromStandardInput(context, [process.execPath, cliPath]);
 });

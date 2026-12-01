@@ -423,6 +423,21 @@ function checkAirconStatusReportOutput(value: unknown, path: Path, issues: Issue
 }
 export const AirconStatusReportOutput = standard(checkAirconStatusReportOutput, { "contentMediaType":"text/plain","type":"string", $defs });
 
+export type AirconStatusRestoreInput = { readonly "status": Status };
+function checkAirconStatusRestoreInput(value: unknown, path: Path, issues: Issues): value is AirconStatusRestoreInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "status")) report(issues, path, "must have the property \"status\"");
+    if (Object.hasOwn(value, "status")) {
+      const value1 = value["status"];
+      checkStatus(value1, [...path, "status"], issues);
+    }
+  }
+  return issues.length === count;
+}
+export const AirconStatusRestoreInput = standard(checkAirconStatusRestoreInput, { "properties":{"status":{"$ref":"#/$defs/Status"}},"required":["status"],"type":"object", $defs });
+
 export type AirconTemperatureSetInput = { readonly "celsius": number };
 function checkAirconTemperatureSetInput(value: unknown, path: Path, issues: Issues): value is AirconTemperatureSetInput {
   const count = issues.length;
@@ -538,6 +553,16 @@ export const airconStatusReport = {
   failures: { "Offline": FailureOffline },
 } as const;
 
+export const airconStatusRestore = {
+  id: "aircon.status.restore",
+  "description": "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["cli","api"],
+  input: AirconStatusRestoreInput,
+  failures: { "Offline": FailureOffline },
+} as const;
+
 export const airconTemperatureSet = {
   id: "aircon.temperature.set",
   "description": "Set the target temperature in degrees Celsius.",
@@ -557,7 +582,7 @@ export const airconStatusChanged = {
 } as const;
 
 export const declarations = {
-  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconTemperatureSet],
+  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
   events: [airconStatusChanged],
 } as const;
 
@@ -632,6 +657,9 @@ export const application = {
             },
             "report": {
               "capability": "aircon.status.report"
+            },
+            "restore": {
+              "capability": "aircon.status.restore"
             },
             "serve": {
               "capability": "aircon.server.run"

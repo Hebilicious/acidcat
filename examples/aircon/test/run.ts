@@ -18,8 +18,9 @@ export function run(t: Stoppable, path: string, ...args: string[]): Promise<Run>
   return runCommand(t, process.execPath, [path, ...args]);
 }
 
-export function runCommand(t: Stoppable, command: string, args: readonly string[], env: NodeJS.ProcessEnv = process.env): Promise<Run> {
-  const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"], ...endsWith(t) });
+export function runCommand(t: Stoppable, command: string, args: readonly string[], env: NodeJS.ProcessEnv = process.env, input?: string): Promise<Run> {
+  const child = spawn(command, args, { env, stdio: ["pipe", "pipe", "pipe"], ...endsWith(t) });
+  child.stdin.end(input);
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf-8").on("data", (chunk: string) => (stdout += chunk));
