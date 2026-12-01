@@ -320,7 +320,10 @@ async fn main() {
         files: true,
         ..Unit::default()
     });
-    cli_main(app, unit, CliOptions::new("aircon", "0.1.0").output(output)).await
+    let options = CliOptions::new("aircon", "0.1.0")
+        .output(output)
+        .interrupt_grace(std::time::Duration::from_secs(5));
+    cli_main(app, unit, options).await
 }
 
 #[cfg(test)]

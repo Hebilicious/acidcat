@@ -21,7 +21,7 @@ function clientOf(url: string): Http.Client {
 }
 
 const layer = Layer.merge(unitLayer, Layer.succeed(Files, { writeFile }));
-const options = { name: "aircon", version: "0.1.0", output };
+const options = { name: "aircon", version: "0.1.0", output, interruptGraceMs: 5000 };
 const url = process.env.AIRCON_URL;
 if (url === undefined) NodeCli.main(aircon, layer, options);
 else NodeCli.main(forwardedTo(clientOf(url)), layer, options);

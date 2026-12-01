@@ -578,7 +578,7 @@ A web page imports [`examples/aircon/core-ts/unit.ts`](../../examples/aircon/cor
 ```ts
 const url = process.env.AIRCON_URL;
 const app: App<Context> = url === undefined ? aircon : forwardedTo(clientOf(url));
-cliMain(app, { name: "aircon", version: "0.1.0", context: { unit: new Unit() }, output });
+cliMain(app, { name: "aircon", version: "0.1.0", context: { unit: new Unit() }, output, interruptGraceMs: 5000 });
 ```
 
 The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it. A program can also wrap a forwarded call with logic of its own: in [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line. The client also works alone, as a [provider](#forward-to-a-provider).

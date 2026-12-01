@@ -18,4 +18,4 @@ function clientOf(url: string): HttpClient {
 
 const url = process.env.AIRCON_URL;
 const app: App<Context> = url === undefined ? aircon : forwardedTo(clientOf(url));
-cliMain(app, { name: "aircon", version: "0.1.0", context: { unit: new Unit() }, output });
+cliMain(app, { name: "aircon", version: "0.1.0", context: { unit: new Unit() }, output, interruptGraceMs: 5000 });
