@@ -15,10 +15,16 @@ function isJsonObject(value: unknown): value is { readonly [key: string]: unknow
 }
 
 function equalJson(left: unknown, right: unknown): boolean {
-  if (Array.isArray(left)) return Array.isArray(right) && left.length === right.length && left.every((each, index) => equalJson(each, right[index]));
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index++) if (!equalJson(left[index], right[index])) return false;
+    return true;
+  }
   if (!isJsonObject(left)) return left === right;
+  const prototype: unknown = Object.getPrototypeOf(left);
+  if (!isJsonObject(right) || (prototype !== null && !(isJsonObject(prototype) && prototype.constructor === Object))) return false;
   const keys = Object.keys(left);
-  return isJsonObject(right) && keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && equalJson(left[key], right[key]));
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && equalJson(left[key], right[key]));
 }
 
 function equalsOneOf(value: unknown, values: readonly unknown[]): boolean {

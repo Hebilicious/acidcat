@@ -66,7 +66,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
 const KEYWORD_CASES = {
   type: { property: { type: "string" }, value: 1 },
   enum: { property: { enum: ["a", { b: [1] }] }, value: { b: [2] } },
-  const: { property: { const: 1 }, value: 2 },
+  const: { property: { const: [1] }, value: [2] },
   minimum: { property: { minimum: 0 }, value: -1 },
   maximum: { property: { maximum: 9 }, value: 10 },
   exclusiveMinimum: { property: { exclusiveMinimum: 0 }, value: 0 },
@@ -112,6 +112,8 @@ const cases = ${JSON.stringify(Object.entries(KEYWORD_CASES).map(([keyword, { va
 const capability = defineCapability({ ...storeSave, run: () => ok(null) });
 await using session = createSession(defineApp({ ...application, capabilities: [capability] }), { target: "app", context: {} });
 assert.deepEqual(await session.invoke(storeSave.id, { since: "not a date", properties: { on: true } }), { ok: true, value: null });
+const sparse = await session.invoke(storeSave.id, { const: Array(1) });
+assert.equal("kind" in sparse && sparse.kind, "invalid-input");
 for (const { keyword, value, at } of cases) {
   const outcome = await session.invoke(storeSave.id, { [keyword]: value });
   assert.equal("kind" in outcome && outcome.kind, "invalid-input", keyword);
