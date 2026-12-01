@@ -1,9 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { isJsonObject, npmPackages, objectArrayMember, parseObject, root } from "./npm-packages.ts";
-
-const PUBLISHED_DEPENDENCIES = ["dependencies", "optionalDependencies", "peerDependencies"] as const;
+import { dependencies, npmPackages, objectArrayMember, parseObject, publishedDependencies, root } from "./npm-packages.ts";
 
 const isPrivate = (directory: string, name: string) => {
   const file = path.join(root, directory, "node_modules", name, "package.json");
@@ -21,11 +19,9 @@ const published = new Set<string>();
 for (const npmPackage of npmPackages) {
   const file = path.join(npmPackage.directory, "package.json");
   const manifest = parseObject(readFileSync(path.join(root, file), "utf-8"), file);
-  for (const member of PUBLISHED_DEPENDENCIES) {
-    const dependencies = manifest[member];
-    if (!isJsonObject(dependencies)) continue;
-    for (const [name, version] of Object.entries(dependencies)) {
-      if (typeof version !== "string" || !version.startsWith("workspace:") || published.has(name)) continue;
+  for (const member of publishedDependencies) {
+    for (const [name, version] of Object.entries(dependencies(manifest, member, file))) {
+      if (!version.startsWith("workspace:") || published.has(name)) continue;
       if (isPrivate(npmPackage.directory, name)) {
         problems.push(`${npmPackage.name} depends on ${name}, which is private: list it in devDependencies, so that the build bundles it`);
         continue;
@@ -33,9 +29,8 @@ for (const npmPackage of npmPackages) {
       problems.push(`${npmPackage.name} depends on ${name}, which npmPackages in scripts/npm-packages.ts does not list before it`);
     }
   }
-  const devDependencies = manifest.devDependencies;
-  for (const [name, version] of Object.entries(isJsonObject(devDependencies) ? devDependencies : {})) {
-    if (typeof version !== "string" || !version.startsWith("workspace:") || !isPrivate(npmPackage.directory, name) || linked.has(name)) continue;
+  for (const [name, version] of Object.entries(dependencies(manifest, "devDependencies", file))) {
+    if (!version.startsWith("workspace:") || !isPrivate(npmPackage.directory, name) || linked.has(name)) continue;
     problems.push(
       `${npmPackage.name} bundles ${name}, which the npm group of linked-versions in release-please-config.json does not list: a change to ${name} alone would release no npm package`,
     );

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { npmPackages, pack, parseObject, root, sharedPackage, stringMember, stringRecord } from "./npm-packages.ts";
+import { dependencies, manifestPaths, npmPackages, pack, parseObject, root, sharedPackage, stringMember } from "./npm-packages.ts";
 
 const project = path.join(root, ".out", "npm-install");
 rmSync(project, { recursive: true, force: true });
@@ -24,18 +24,15 @@ const tarballs = Object.fromEntries(packages.map(({ name, tarball }) => [name, t
 
 const lockedVersions = Object.fromEntries(
   packages.flatMap(({ directory, file, manifest }) =>
-    ["dependencies", "peerDependencies"].flatMap((member) =>
-      Object.keys(manifest[member] === undefined ? {} : stringRecord(manifest[member], `${file}: ${member}`))
+    (["dependencies", "peerDependencies"] as const).flatMap((member) =>
+      Object.keys(dependencies(manifest, member, file))
         .filter((name) => !(name in tarballs))
         .map((name) => [name, installedVersion(directory, name)]),
     ),
   ),
 );
 
-const specifiers = packages.flatMap(({ name, file, manifest }) => {
-  const subpaths = typeof manifest.exports === "string" ? ["."] : Object.keys(stringRecord(manifest.exports, `${file}: exports`));
-  return subpaths.map((subpath) => name + subpath.slice(1));
-});
+const specifiers = packages.flatMap(({ name, file, manifest }) => Object.keys(manifestPaths(manifest, "exports", file)).map((subpath) => name + subpath.slice(1)));
 
 const importEach = specifiers
   .map((specifier, index) =>

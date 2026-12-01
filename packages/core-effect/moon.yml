@@ -1,5 +1,6 @@
 language: "typescript"
 layer: "library"
+tags: ["npm-package"]
 
 project:
   title: "@acid-cat/core-effect"
@@ -10,10 +11,7 @@ toolchains:
 
 tasks:
   build:
-    description: "Build the package and its declarations into dist/ with tsdown, for npm."
-    command: "tsdown"
-    inputs: ["src/**/*", "package.json", "tsconfig.json", "tsdown.config.ts", "/tsconfig.base.json", "/scripts/npm-build.ts", "/scripts/npm-packages.ts", "/packages/shared-ts/src/**/*.ts"]
-    outputs: ["dist/**/*"]
+    inputs: ["/packages/shared-ts/src/**/*.ts"]
 
   test-programs:
     description: "Bundle each TypeScript program that the tests start as a process into .out/programs/. A bundle starts in less time than its source modules."

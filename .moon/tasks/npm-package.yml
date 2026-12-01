@@ -1,0 +1,9 @@
+inheritedBy:
+  tags: ["npm-package"]
+
+tasks:
+  build:
+    description: "Build the package and its declarations into dist/ with tsdown, for npm."
+    command: "tsdown"
+    inputs: ["src/**/*", "package.json", "tsconfig.json", "tsdown.config.ts", "/tsconfig.base.json", "/scripts/npm-build.ts", "/scripts/npm-packages.ts"]
+    outputs: ["dist/**/*"]

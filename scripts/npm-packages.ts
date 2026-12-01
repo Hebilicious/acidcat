@@ -42,6 +42,19 @@ export function stringRecord(value: unknown, what: string): Record<string, strin
   return record;
 }
 
+export function manifestPaths(manifest: JsonObject, member: "exports" | "bin", what: string): Record<string, string> {
+  const value = manifest[member];
+  if (value === undefined) return {};
+  return typeof value === "string" ? { ".": value } : stringRecord(value, `${what}: ${member}`);
+}
+
+export const publishedDependencies = ["dependencies", "peerDependencies", "optionalDependencies"] as const;
+
+export function dependencies(manifest: JsonObject, member: (typeof publishedDependencies)[number] | "devDependencies", what: string): Record<string, string> {
+  const value = manifest[member];
+  return value === undefined ? {} : stringRecord(value, `${what}: ${member}`);
+}
+
 export const npmPackages = [
   { name: "@acid-cat/spec-ts", directory: "packages/spec-ts" },
   { name: "@acid-cat/mcp-handshake", directory: "packages/mcp-handshake" },
@@ -78,5 +91,3 @@ export const pack = (npmPackage: NpmPackage, destination: string): Packed => {
   };
 };
 
-export const packedManifest = (tarball: string): JsonObject =>
-  parseObject(execFileSync("tar", ["-xzOf", tarball, "package/package.json"], { encoding: "utf-8" }), `The manifest in ${tarball}`);
