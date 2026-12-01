@@ -22,3 +22,10 @@ test("the fixed input of an alias has some properties of the encoded input, with
   const noInput = App.alias(status, { typo: true });
   void [unknownKey, wrongType, noInput];
 });
+
+test("the positional arguments of an alias are properties of the encoded input", () => {
+  const named = App.aliasArguments(power, ["on"]);
+  // @ts-expect-error The input of probe.power.set has no property onn.
+  const unknownKey = App.aliasArguments(power, ["onn"]);
+  void [named, unknownKey];
+});

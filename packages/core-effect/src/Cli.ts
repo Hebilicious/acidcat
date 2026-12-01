@@ -17,6 +17,8 @@ import {
   cliHelp,
   cliInputSchema,
   cliJsonArray,
+  cliPositions,
+  cliReadArguments,
   cliRepeatedItems,
   cliResolve,
   cliUsage,
@@ -27,7 +29,7 @@ import {
   ownMember,
   unavailable,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogDocument, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CatalogDocument, CliPosition, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Console, Context, Effect, Exit, Logger, Option, Predicate, Schema, Scope, Stdio, Stream } from "effect";
 import { Argument, CliConfig, CliError, CliOutput, Command, CommandSpec, Flag, Primitive } from "effect/cli";
 import type { HelpDoc } from "effect/cli";
@@ -122,6 +124,7 @@ interface AliasEntry {
   readonly description: string;
   readonly default: boolean;
   readonly flags: readonly string[];
+  readonly positions: readonly CliPosition[];
 }
 
 /**
@@ -243,7 +246,18 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
       return yield* Effect.die(new Error(`The default alias ${fallback.name} has the flag --${shadowed}, which is a flag of the command line.`));
     }
     const runAlias = (alias: AliasEntry, rest: readonly string[]) =>
-      rest.includes("--help") || rest.includes("-h") ? Console.log(cliHelp(alias.usage, alias.description)) : runWith([aliasSubcommandName(alias.name), ...rest]);
+      Effect.gen(function* () {
+        if (rest.includes("--help") || rest.includes("-h")) return yield* Console.log(cliHelp(alias.usage, alias.description));
+        const subcommand = aliasSubcommandName(alias.name);
+        if (alias.positions.length === 0) return yield* runWith([subcommand, ...rest]);
+        const read = cliReadArguments(rest, alias.positions, valueFlagsOf(command, subcommand, builtIns));
+        if ("unexpected" in read) {
+          yield* Console.error(`Unexpected argument ${read.unexpected}.`);
+          process.exitCode = CLI_EXIT_CODES["invalid-input"];
+          return;
+        }
+        return yield* runWith([subcommand, ...read.args]);
+      });
     const named = cliAliasOfArgs(aliases, paths, args);
     if (named !== undefined && "unknownCommand" in named) {
       yield* Console.error(`There is no command ${named.unknownCommand.join(" ")}.`);
@@ -308,6 +322,16 @@ function globalFlagsOfEveryCommand(command: Command.Command.Any, builtIns: Built
   };
   visit([command.name]);
   return flags;
+}
+
+/** The flags of a subcommand of the root that take a value, as an argument gives them: `--name` or `-x`. */
+function valueFlagsOf(command: Command.Command.Any, subcommand: string, builtIns: BuiltIns): readonly string[] {
+  const spec = CommandSpec.resolve(command, [command.name, subcommand], { builtIns });
+  if (Option.isNone(spec)) return [];
+  return spec.value.flags
+    .filter(({ type }) => type._tag !== "Boolean")
+    .flatMap(flagNames)
+    .map((name) => (name.length === 1 ? `-${name}` : `--${name}`));
 }
 
 const flagNames = (flag: CommandSpec.Flag): readonly string[] => [flag.name, ...flag.aliases, ...(flag.negation === undefined ? [] : [flag.negation])];
@@ -601,6 +625,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
       description: described.description,
       default: alias.name === defaultAlias?.name,
       flags: cliAliasFlagNames(catalog, alias),
+      positions: cliPositions(alias, schema),
     };
     const finish: Finish = (made) => made.pipe(Command.withDescription(described.description), Command.unlisted);
     const name = aliasSubcommandName(alias.name);

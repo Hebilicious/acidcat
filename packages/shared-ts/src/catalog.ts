@@ -5,6 +5,7 @@ interface Alias {
   readonly member: "capability" | "event";
   readonly id: string;
   readonly input?: JsonObject | undefined;
+  readonly arguments?: readonly string[] | undefined;
   readonly isDefault: boolean;
 }
 
@@ -17,9 +18,15 @@ interface Target {
 
 type Aliased = { readonly id: string } & ({ readonly run: unknown } | { readonly subscribe: unknown });
 
-export function aliasOf(of: Aliased, input: unknown, isDefault: boolean): Alias {
+export function aliasOf(of: Aliased, input: unknown, isDefault: boolean, positional: readonly string[] = []): Alias {
   if (input !== undefined && !isJsonObject(input)) throw new Error(`The fixed input of an alias of ${of.id} must be a JSON object.`);
-  return { member: "run" in of ? "capability" : "event", id: of.id, ...(input === undefined ? {} : { input }), isDefault };
+  return {
+    member: "run" in of ? "capability" : "event",
+    id: of.id,
+    ...(input === undefined ? {} : { input }),
+    ...(positional.length === 0 ? {} : { arguments: positional }),
+    isDefault,
+  };
 }
 
 export function moveDefinitions(schema: JsonObject, types: Record<string, JsonObject>, where: string): JsonObject {
@@ -70,8 +77,8 @@ function optionsOf(name: string, target: Target): { readonly options?: JsonObjec
   if (target.options?.cli !== undefined) throw new Error(`Target ${name}: give the aliases in cli or in options.cli, not in both.`);
   const aliases: Record<string, JsonObject> = {};
   const defaults: string[] = [];
-  for (const [alias, { member, id, input, isDefault }] of Object.entries(target.cli.aliases)) {
-    aliases[alias] = { [member]: id, ...(input === undefined ? {} : { input }) };
+  for (const [alias, { member, id, input, arguments: positional, isDefault }] of Object.entries(target.cli.aliases)) {
+    aliases[alias] = { [member]: id, ...(input === undefined ? {} : { input }), ...(positional === undefined ? {} : { arguments: positional }) };
     if (isDefault) defaults.push(alias);
   }
   const [defaultAlias, ...others] = defaults;
