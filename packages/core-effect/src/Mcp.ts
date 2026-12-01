@@ -1,3 +1,4 @@
+import { servedLike } from "@acid-cat/cores-internal/server-closing";
 import {
   bundle,
   isJsonObject,
@@ -37,7 +38,7 @@ import type { Opener, Polls, PollOptions } from "./internal/poll.ts";
 import { refsOf } from "./internal/served.ts";
 import { makeWebhooks } from "./internal/webhooks.ts";
 import type { WebhookOptions, Webhooks } from "./internal/webhooks.ts";
-import { answerWith, closeUnlessStreaming, closeWithServer, eventStream, keepNothing, servedLike } from "./internal/web.ts";
+import { answerWith, closeUnlessStreaming, closeWithServer, eventStream, keepNothing } from "./internal/web.ts";
 import type { Keep, Streaming } from "./internal/web.ts";
 import type { IncomingRequest } from "./Remote.ts";
 import * as Session from "./Session.ts";

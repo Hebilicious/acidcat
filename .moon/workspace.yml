@@ -1,6 +1,7 @@
 projects:
   acid-cat: "."
   spec-ts: "packages/spec-ts"
+  cores-internal: "packages/cores-internal"
   mcp-handshake: "packages/mcp-handshake"
   cli: "packages/cli"
   core-effect: "packages/core-effect"

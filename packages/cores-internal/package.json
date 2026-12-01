@@ -1,0 +1,15 @@
+{
+  "name": "@acid-cat/cores-internal",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The run-time code that the two TypeScript cores share. The build of each core bundles it, so it is never published.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -13,14 +13,14 @@ tasks:
     description: "Bundle the package and write its declarations into dist/, for npm."
     command: "node"
     args: ["../../scripts/build-package.ts"]
-    inputs: ["src/**/*", "package.json", "tsconfig.json", "tsconfig.build.json", "/tsconfig.base.json", "/scripts/build-package.ts"]
+    inputs: ["src/**/*", "package.json", "tsconfig.json", "tsconfig.build.json", "/tsconfig.base.json", "/scripts/build-package.ts", "/packages/cores-internal/src/**/*.ts"]
     outputs: ["dist/**/*"]
 
   test-programs:
     description: "Bundle each TypeScript program that the tests start as a process into .out/programs/. A bundle starts in less time than its source modules."
     command: "node"
     args: ["../../scripts/bundle-programs.ts", "test/fixture-cli.ts", "test/fixture-cli-flags.ts", "test/fixture-cli-repeated.ts", "test/fixture-cli-inherited.ts", "test/fixture-cli-ignoring-interruption.ts", "test/fixture-cli-finishing.ts", "test/fixture-cli-forwarded.ts", "test/fixture-mcp-stdio.ts", "test/events-cli.ts", "test/events-cli-reserved.ts", "test/lamp-cli.ts"]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "/scripts/bundle-programs.ts", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "/scripts/bundle-programs.ts", "/packages/spec-ts/src/**/*.ts", "/packages/cores-internal/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts"]
     outputs: [".out/programs/**/*"]
 
   test:
@@ -31,10 +31,10 @@ tasks:
     env:
       TEST_TIMEOUT_MS: "60000"
       NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
-    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/*.json", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/*.json", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/packages/spec-ts/src/**/*.ts", "/packages/cores-internal/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json"]
 
   typecheck:
     description: "Type-check the sources and tests."
     command: "tsc"
     args: ["-p", "."]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "/test-support/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "/test-support/**/*.ts", "/packages/cores-internal/src/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]

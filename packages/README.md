@@ -27,8 +27,11 @@ The cores in this repository also take the rules they share from the formal mode
 | Core for Effect | [`core-effect/`](core-effect) | npm `@acid-cat/core-effect` | Serve capabilities, written fully in Effect: capabilities are Effect programs, sessions are scopes, services are layers |
 | Core for TypeScript | [`core-ts/`](core-ts) | npm `@acid-cat/core-ts` | Serve capabilities in plain TypeScript, with no Effect dependency: capabilities return promises, inputs use Standard Schema |
 | MCP handshake | [`mcp-handshake/`](mcp-handshake) | npm `@acid-cat/mcp-handshake` | Serve MCP clients of earlier revisions, which open the session with `initialize`, from an MCP server through HTTP. Both TypeScript cores re-export it. The Rust core serves the handshake itself |
+| Shared code of the cores | [`cores-internal/`](cores-internal) | None: private | The run-time code that both TypeScript cores share, in plain TypeScript. The build of each core bundles it, so it is not published |
 
 `@acid-cat/spec-ts` holds only data and pure functions. Runtime code, such as servers and I/O, goes in the cores and in `@acid-cat/mcp-handshake`, which works in front of either core.
+
+Run-time code that both TypeScript cores need in the same way goes in `@acid-cat/cores-internal`, one time. It is a private workspace package. Each core lists it in `devDependencies`, and [`scripts/build-package.ts`](../scripts/build-package.ts) bundles each private workspace package in `devDependencies` into the `dist/` of the core. The published declarations of a core cannot refer to it, so its types stay out of the public types of the cores. It has no dependency, and code that needs Effect stays in `@acid-cat/core-effect`.
 
 When a test of a TypeScript package starts a program as a process, it starts the bundle of the program. The `test-programs` task of the package writes the bundles into `.out/programs/` with [`scripts/bundle-programs.ts`](../scripts/bundle-programs.ts), and the `test` task depends on it. A bundle starts in less time than its source modules, because Node does not load and strip the types of each module. Run the tests with `moon run <package>:test`, so that the bundles are up to date.
 
@@ -108,7 +111,7 @@ Each registry has its own release workflow. A tag pushed by hand on `main` also 
 ### npm
 
 - `moon run :build` writes `dist/` in each npm package with [`scripts/build-package.ts`](../scripts/build-package.ts). In the workspace, `exports` and `bin` point to the TypeScript sources. `publishConfig` points to `dist/`, and pnpm uses it when it packs a package.
-- `moon run verify` builds each npm package.
+- `moon run verify` builds each npm package. The build bundles each private workspace package that the package lists in `devDependencies`, such as `@acid-cat/cores-internal`. It fails when a file in `dist/` imports a package that is not a Node.js built-in module and not in `dependencies`, `peerDependencies` or `optionalDependencies`, because a user who installs the package cannot resolve that import.
 - `node scripts/publish-npm.ts [--dry-run] [<package> ...]` publishes in dependency order and skips versions already on npm.
 - Peer dependency ranges come from the `peers` catalog in `pnpm-workspace.yaml`. The packages test against the versions in the lockfile. `effect` and its platform packages have `^` ranges in the default catalog, so a published package does not hold `effect` back while a platform package moves on.
 - The release workflow publishes every version of every npm package, with trusted publishing and provenance. Do not publish a version from your computer.

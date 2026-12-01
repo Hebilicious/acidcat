@@ -1,10 +1,9 @@
 import { createServer, request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { servedUntil } from "@acid-cat/cores-internal/server-closing";
 import { callFailure, ok } from "@acid-cat/spec-ts";
 import type { CallFailure, Result } from "@acid-cat/spec-ts";
-
-import { servedUntil } from "./server-closing.ts";
 
 export { webhookDelivery } from "./webhook.ts";
 export type { WebhookOptions } from "./webhook.ts";

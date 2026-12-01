@@ -5,9 +5,9 @@ import type { ListenOptions } from "node:net";
 import { Data, Effect, Exit, FiberSet, Layer } from "effect";
 import type { Scope } from "effect";
 
+import { servedUntil } from "@acid-cat/cores-internal/server-closing";
 import { callFailure } from "@acid-cat/spec-ts";
 
-import { servedUntil } from "./internal/web.ts";
 import * as Session from "./Session.ts";
 
 export type WebHandler = (request: Request) => Promise<Response> | Response;

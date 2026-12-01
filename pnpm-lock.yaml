@@ -612,6 +612,9 @@ importers:
       '@acid-cat/cli':
         specifier: workspace:*
         version: link:../cli
+      '@acid-cat/cores-internal':
+        specifier: workspace:*
+        version: link:../cores-internal
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.1.3(effect@4.1.3)(redis@6.3.0(@opentelemetry/api@1.10.0))
@@ -646,6 +649,9 @@ importers:
       '@acid-cat/cli':
         specifier: workspace:*
         version: link:../cli
+      '@acid-cat/cores-internal':
+        specifier: workspace:*
+        version: link:../cores-internal
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -664,6 +670,15 @@ importers:
       zod:
         specifier: 'catalog:'
         version: 4.6.7
+
+  packages/cores-internal:
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
 
   packages/mcp-handshake:
     dependencies:
