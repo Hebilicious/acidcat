@@ -11,18 +11,16 @@ import {
 } from "./typescript.ts";
 import type { Helper } from "./typescript.ts";
 
-/**
- * Effect strips the properties that a struct does not name before a check of the decoded value runs. The check of the
- * encoded value sees the value as it arrives.
- */
+/** An Effect struct removes the properties that it does not name, when it decodes and when it encodes. */
 const HELPERS: readonly Helper[] = [
   ...CHECK_HELPERS,
   ["checked", `function checked<S extends Schema.Top>(schema: S, check: (value: unknown, path: Path, issues: Issues) => boolean) {
-  return Schema.declare(Schema.is(Schema.toEncoded(schema))).check(Schema.makeFilter((value) => {
+  const filter = Schema.makeFilter((value) => {
     const issues: Issues = [];
     check(value, [], issues);
     return issues.map(({ path, message }) => ({ path, issue: message }));
-  })).pipe(Schema.decodeTo(schema));
+  });
+  return Schema.declare(Schema.is(Schema.toEncoded(schema))).check(filter).pipe(Schema.decodeTo(schema.check(filter)));
 }`, ["Path", "Issues"]],
   ["checkedFailure", `function checkedFailure<S extends Schema.Top>(schema: S, check: (value: unknown, path: Path, issues: Issues) => boolean) {
   return checked(schema, (value, path, issues) => check(withoutTag(value), path, issues));

@@ -24,6 +24,7 @@ const runInExample = (source: string) =>
 
 test("generate checks its output without writing and validates a JSON value that Effect cannot represent", (t) => {
   const { file, out } = folderOf(t);
+  const closed = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false };
   writeFileSync(file, JSON.stringify({
     acidcat: "0.1",
     targets: { app: { surfaces: ["typescript"] } },
@@ -31,7 +32,13 @@ test("generate checks its output without writing and validates a JSON value that
       description: "Save an object with exactly one of the two keys.",
       audience: ["app"],
       input: { type: "object", oneOf: [{ required: ["a"] }, { required: ["b"] }], not: { required: ["reserved"] } },
+    }, "store.ask": {
+      description: "Give an answer.",
+      audience: ["app"],
+      output: closed,
+      state: closed,
     } },
+    events: { "store.asked": { description: "An answer was given.", audience: ["app"], payload: closed } },
   }));
   const written = generate(file, "effect", out);
   assert.equal(written.status, 0, written.stderr);
@@ -44,15 +51,21 @@ test("generate checks its output without writing and validates a JSON value that
   assert.match(source, /checked\(\s*Schema\.Json\b/u);
   const program = runInExample(source + `
 import assert from "node:assert/strict";
-import { App, Capability, Session } from "@acid-cat/core-effect";
-import { Effect } from "effect";
+import { App, Capability, Event, Session } from "@acid-cat/core-effect";
+import { Effect, Exit, Stream, SubscriptionRef } from "effect";
 const capability = Capability.make({ ...storeSave, run: () => Effect.succeed(null) });
+const extra = { answer: "Yes.", extra: true };
+const ask = Capability.make({ ...storeAsk, state: { schema: storeAsk.state.schema, value: SubscriptionRef.make(extra) }, run: () => Effect.succeed(extra) });
+const asked = Event.make({ ...storeAsked, subscribe: () => Stream.make({ data: extra }) });
 await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-  const session = yield* Session.make(App.make({ ...application, capabilities: [capability] }), { target: "app" });
+  const session = yield* Session.make(App.make({ ...application, capabilities: [capability, ask], events: [asked] }), { target: "app" });
   assert.deepEqual(yield* session.invoke(storeSave.id, { b: 1 }), { ok: true, value: null });
   for (const input of [{ a: 1, b: 2 }, { a: 1, reserved: false }]) {
     assert.equal((yield* session.invoke(storeSave.id, input)).kind, "invalid-input");
   }
+  assert.equal((yield* session.invoke(storeAsk.id, {})).kind, "internal");
+  assert.ok(Exit.isFailure(yield* Effect.exit(Stream.runHead(session.state(storeAsk.id)))));
+  assert.equal((yield* Effect.flip(Stream.runDrain(yield* session.subscribe(storeAsked.id, {})))).kind, "internal");
 })));
 `);
   assert.equal(program.status, 0, program.stderr);
