@@ -1,3 +1,4 @@
+import { undeclared } from "@acid-cat/cores-internal/forward";
 import type { Availability, CallFailure, Occurrence, Outcome } from "@acid-cat/spec-ts";
 
 import type { AnyCapability, AnyEventDefinition, App } from "./app.ts";
@@ -93,11 +94,11 @@ export interface Declarations {
  * itself, and forward the rest with one call.
  */
 export function forwardRest<Context>(app: App<Context>, declarations: Declarations, provider: (context: Context) => Provider): App<Context> {
-  const ids = new Set([...app.capabilities, ...(app.events ?? [])].map(({ id }) => id));
+  const rest = undeclared(app, declarations);
   return {
     ...app,
-    capabilities: [...app.capabilities, ...declarations.capabilities.filter(({ id }) => !ids.has(id)).map((declaration) => forwardCapability(declaration, provider))],
-    events: [...(app.events ?? []), ...(declarations.events ?? []).filter(({ id }) => !ids.has(id)).map((declaration) => forwardEvent(declaration, provider))],
+    capabilities: [...app.capabilities, ...rest.capabilities.map((declaration) => forwardCapability(declaration, provider))],
+    events: [...(app.events ?? []), ...rest.events.map((declaration) => forwardEvent(declaration, provider))],
   };
 }
 

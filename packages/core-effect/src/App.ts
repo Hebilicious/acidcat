@@ -1,5 +1,6 @@
 import { canonicalText } from "@acid-cat/catalog";
 import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/cores-internal/catalog";
+import { undeclared } from "@acid-cat/cores-internal/forward";
 import { isJsonObject, objectInput, REFERENCE } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument, CatalogEvent, JsonObject } from "@acid-cat/spec-ts";
 import { Predicate, Schema } from "effect";
@@ -134,11 +135,11 @@ export function forwardRest<R>(app: App<R>, declarations: Declarations): App<R |
 export function forwardRest<R, RProvider>(app: App<R>, declarations: Declarations, provider: Effect.Effect<Shape, never, RProvider>): App<R | RProvider>;
 export function forwardRest<R, RProvider>(app: App<R>, declarations: Declarations, provider?: Effect.Effect<Shape, never, RProvider>): App<R | RProvider | Provider> {
   const source: Effect.Effect<Shape, never, RProvider | Provider> = provider ?? Provider.useSync((given) => given);
-  const ids = new Set([...app.capabilities, ...(app.events ?? [])].map(({ id }) => id));
+  const rest = undeclared(app, declarations);
   return {
     ...app,
-    capabilities: [...app.capabilities, ...declarations.capabilities.filter(({ id }) => !ids.has(id)).map((declaration) => Capability.forward(declaration, source))],
-    events: [...(app.events ?? []), ...(declarations.events ?? []).filter(({ id }) => !ids.has(id)).map((declaration) => Event.forward(declaration, source))],
+    capabilities: [...app.capabilities, ...rest.capabilities.map((declaration) => Capability.forward(declaration, source))],
+    events: [...(app.events ?? []), ...rest.events.map((declaration) => Event.forward(declaration, source))],
   };
 }
 
