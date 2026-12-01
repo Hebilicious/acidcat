@@ -10,6 +10,13 @@ export function pathUnder(pathname: string, base: string): string | undefined {
   return pathname.slice(base.length);
 }
 
+/** The answer to a request that the code of an application refuses: the status, the headers, and the body `{ "message": message }`. */
+export function refusalResponse(refusal: { readonly status: number; readonly message: string; readonly headers: HeadersInit }): Response {
+  const headers = new Headers(refusal.headers);
+  headers.set("Content-Type", "application/json");
+  return new Response(JSON.stringify({ message: refusal.message }), { status: refusal.status, headers });
+}
+
 export interface Screening {
   readonly allowedOrigins?: readonly string[] | undefined;
   readonly maximumBytes?: number | undefined;

@@ -1,9 +1,9 @@
-import { admitted, jsonResponse, pathUnder } from "@acid-cat/cores-internal/remote";
+import { admitted, jsonResponse, pathUnder, refusalResponse } from "@acid-cat/cores-internal/remote";
 import { CallFailureError, callFailure, httpEventMessage, httpStatus, isCallFailure, KEEPALIVE_MS, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import type { CallFailure } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
-import { openContext, refusalResponse } from "./context.ts";
+import { openContext } from "./context.ts";
 import type { ContextOption } from "./context.ts";
 import { createSession, isApplication, maxAgeOfText, subscribeWithMaxAge } from "./session.ts";
 import type { Session } from "./session.ts";

@@ -1,4 +1,4 @@
-import { admitted, mcpRejection } from "@acid-cat/cores-internal/remote";
+import { admitted, mcpRejection, refusalResponse } from "@acid-cat/cores-internal/remote";
 import {
   bundle,
   isJsonObject,
@@ -21,7 +21,7 @@ import {
 import type { JsonObject, McpServerCardSettings } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
-import { openContext, refusalResponse } from "./context.ts";
+import { openContext } from "./context.ts";
 import type { ContextOption } from "./context.ts";
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
