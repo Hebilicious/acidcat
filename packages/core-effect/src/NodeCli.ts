@@ -6,7 +6,7 @@ import type { Command } from "effect/cli";
 
 import type * as App from "./App.ts";
 import * as Cli from "./Cli.ts";
-import { KeepExitCode } from "./internal/exitCode.ts";
+import { KeepWrittenExitCode } from "./internal/exitCode.ts";
 
 /**
  * `NodeRuntime.runMain` installs its interrupt handlers after `Effect.runFork` returns, and `runFork` runs the program
@@ -40,7 +40,7 @@ const runMain = <E>(program: Effect.Effect<unknown, E>): void => {
   let written: number | undefined;
   const teardown: Runtime.Teardown = (exit, onExit) =>
     written !== undefined && Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? onExit(written) : Runtime.defaultTeardown(exit, onExit);
-  NodeRuntime.runMain(Effect.provideService(program, KeepExitCode, (code) => (written = code)), { teardown });
+  NodeRuntime.runMain(Effect.provideService(program, KeepWrittenExitCode, (code) => (written = code)), { teardown });
 };
 
 const withArgs = (args: readonly string[]) =>

@@ -18,9 +18,7 @@ const aborted = (signal: AbortSignal) =>
     return Effect.sync(() => signal.removeEventListener("abort", cancel));
   });
 
-// Effect ends an interrupted fiber as interrupted, also when the session gives the outcome of a call that finished
-// after the interrupt. The session waits for its calls in interruptible regions, so the runner takes the exit in a
-// region that an interrupt does not stop.
+// Effect ends an interrupted fiber as interrupted, also when its effect finished after the interrupt.
 export const runner =
   (lifetime: AbortSignal, context: Context.Context<never>) =>
   <A>(effect: Effect.Effect<A, unknown>, options: { readonly signal?: AbortSignal | undefined } | undefined): Promise<A> => {

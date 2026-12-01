@@ -236,7 +236,7 @@ fn wait_for(path: &Path, what: &str) {
 }
 
 #[cfg(unix)]
-fn send_interrupt(child: &Child) -> Instant {
+fn start_the_clock_and_interrupt(child: &Child) -> Instant {
     let sent = Instant::now();
     Command::new("kill")
         .args(["-INT", &child.id().to_string()])
@@ -253,14 +253,11 @@ struct Exited {
     after_interrupt: Duration,
 }
 
-/// Starts the fixture, waits for its marker file, and interrupts it. `interrupt` gives the time just before the signal
-/// that the measure starts from, so the measure never starts after the clock of the fixture. A fixture that has not
-/// exited at the deadline is killed, and its code is `None`.
 #[cfg(unix)]
 fn interrupted_after_marker(
     fixture: &mut Command,
     marker: &Path,
-    interrupt: impl FnOnce(&Child) -> Instant,
+    start_the_clock_and_interrupt: impl FnOnce(&Child) -> Instant,
 ) -> Exited {
     let mut child = fixture
         .stdout(Stdio::piped())
@@ -268,7 +265,7 @@ fn interrupted_after_marker(
         .spawn()
         .expect("the fixture starts");
     wait_for(marker, "did not write its marker file");
-    let interrupted = interrupt(&child);
+    let interrupted = start_the_clock_and_interrupt(&child);
     let status = loop {
         if let Some(status) = child.try_wait().expect("the status of the fixture") {
             break Some(status);
@@ -314,7 +311,7 @@ fn interrupted_blocking(args: &[&str], interrupts: usize) -> Interrupted {
         fixture.env("FIXTURE_HOLD_FIRST_INTERRUPT_UNTIL_SECOND", "1");
     }
     let exited = interrupted_after_marker(&mut fixture, &marker, |child| {
-        let first = send_interrupt(child);
+        let first = start_the_clock_and_interrupt(child);
         if interrupts == 1 {
             return first;
         }
@@ -324,7 +321,7 @@ fn interrupted_blocking(args: &[&str], interrupts: usize) -> Interrupted {
             &directory.join("held.cancelled"),
             "did not write its marker file when it was cancelled",
         );
-        send_interrupt(child)
+        start_the_clock_and_interrupt(child)
     });
     Interrupted {
         code: exited.code,
@@ -355,7 +352,7 @@ fn interrupted_while_serving(grace: Duration, stuck: bool) -> (Served, Duration)
     if stuck {
         fixture.arg("--stuck");
     }
-    let exited = interrupted_after_marker(&mut fixture, &marker, send_interrupt);
+    let exited = interrupted_after_marker(&mut fixture, &marker, start_the_clock_and_interrupt);
     let served = Served {
         code: exited.code,
         stdout: exited.stdout,
