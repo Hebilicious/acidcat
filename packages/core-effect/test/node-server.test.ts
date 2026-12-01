@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
 import { test } from "node:test";
 
-import { Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
+import { Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect";
 
 import * as App from "../src/App.ts";
 import * as Event from "../src/Event.ts";
-import { Http, Mcp } from "../src/index.ts";
+import { Capability, Http, Mcp, Session } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
 import { checkSubscriptionsWhenTheServerCloses, providerReaches } from "../../../test-support/server-close.ts";
@@ -46,6 +46,37 @@ test("NodeServer.serve fails with ServeError when the port is in use", async () 
   );
   assert.ok(Exit.isFailure(exit));
   assert.match(String(exit.cause), /ServeError/);
+});
+
+test("NodeServer.serveUntilCancelled serves the application of the session until the call is cancelled, and tells a port in use", async () => {
+  const listened = Effect.runSync(Deferred.make<string>());
+  const serving = Capability.make({
+    id: "test.serve",
+    description: "Serve the application until the call is cancelled.",
+    audience: ["app"],
+    input: Schema.Struct({ port: Schema.Number }),
+    finishAfterCancel: true,
+    run: ({ port }) =>
+      Effect.flatMap(Session.Application, (application) =>
+        NodeServer.serveUntilCancelled({ "/api": Http.toWebHandler(application, { target: "app", base: "/api" }) }, { port, listening: ({ url }) => Effect.asVoid(Deferred.succeed(listened, url)) }),
+      ),
+  });
+  const app = App.make({ targets: { app: { surfaces: ["typescript", "http"] } }, capabilities: [serving] });
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const session = yield* Session.make(app, { target: "app" });
+        const taken = yield* NodeServer.serve(() => new Response("taken"), { port: 0 });
+        assert.deepEqual(yield* session.invoke(serving.id, { port: taken.port }), { kind: "unavailable", message: `The port ${taken.port} is in use.` });
+        const call = yield* Effect.forkChild(session.invoke(serving.id, { port: 0 }), { startImmediately: true });
+        const url = yield* Deferred.await(listened);
+        const listed = yield* Effect.promise(async (): Promise<unknown> => (await fetch(`${url}/api/capabilities`)).json());
+        assert.deepEqual(listed, [{ id: "test.serve", available: true }]);
+        yield* Fiber.interrupt(call);
+        yield* Effect.promise(() => assert.rejects(fetch(`${url}/api/capabilities`)));
+      }),
+    ),
+  );
 });
 
 test("NodeServer.layer serves until the program that launches it is interrupted", async (t) => {

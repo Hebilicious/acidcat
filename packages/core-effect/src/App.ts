@@ -2,12 +2,15 @@ import { canonicalText } from "@acid-cat/catalog";
 import { isJsonObject, moveDefinitions, objectInput, REFERENCE } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument, CatalogEvent, JsonObject } from "@acid-cat/spec-ts";
 import { Predicate, Schema } from "effect";
+import type { Effect } from "effect";
 import { dual } from "effect/Function";
 
-import type * as Capability from "./Capability.ts";
+import * as Capability from "./Capability.ts";
 import type { AnySchema } from "./Capability.ts";
-import type * as Event from "./Event.ts";
+import * as Event from "./Event.ts";
 import type { Ui } from "./internal/human.ts";
+import { Provider } from "./Provider.ts";
+import type { Shape } from "./Provider.ts";
 
 /** An alias of the command line (spec/surfaces/cli.md#aliases). Make it with `App.alias` or `App.aliasDefault`. */
 export interface Alias {
@@ -119,6 +122,29 @@ export const make = <const Capabilities extends readonly Capability.Any[], const
   readonly capabilities: EachNeedsOnly<Capabilities, Capability.Any<Services<Capabilities, Events>>>;
   readonly events?: EachNeedsOnly<Events, Event.Any<Services<Capabilities, Events>>>;
 }): App<Services<Capabilities, Events>> => app;
+
+/** The capabilities and events of a catalog, with no work. `acid-cat generate --core effect` writes them in `declarations`. */
+export interface Declarations {
+  readonly capabilities: readonly Capability.Forwarded[];
+  readonly events?: readonly Event.Forwarded[] | undefined;
+}
+
+/**
+ * The application with each capability and event of `declarations` that it does not have forwarded to the service
+ * `Provider.Provider`, or to the provider that `provider` gives, as `Capability.forward` and `Event.forward` do. Give a
+ * `run` or a `subscribe` to each capability and event that the program runs itself, and forward the rest with one call.
+ */
+export function forwardRest<R>(app: App<R>, declarations: Declarations): App<R | Provider>;
+export function forwardRest<R, RProvider>(app: App<R>, declarations: Declarations, provider: Effect.Effect<Shape, never, RProvider>): App<R | RProvider>;
+export function forwardRest<R, RProvider>(app: App<R>, declarations: Declarations, provider?: Effect.Effect<Shape, never, RProvider>): App<R | RProvider | Provider> {
+  const source: Effect.Effect<Shape, never, RProvider | Provider> = provider ?? Provider.useSync((given) => given);
+  const ids = new Set([...app.capabilities, ...(app.events ?? [])].map(({ id }) => id));
+  return {
+    ...app,
+    capabilities: [...app.capabilities, ...declarations.capabilities.filter(({ id }) => !ids.has(id)).map((declaration) => Capability.forward(declaration, source))],
+    events: [...(app.events ?? []), ...(declarations.events ?? []).filter(({ id }) => !ids.has(id)).map((declaration) => Event.forward(declaration, source))],
+  };
+}
 
 const jsonSchemaKey = "acidcat/jsonSchema";
 

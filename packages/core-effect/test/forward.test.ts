@@ -242,3 +242,23 @@ describe("a forwarded declaration", () => {
     assert.equal(failure?._tag === "Some" ? failure.value.kind : undefined, "cancelled");
   });
 });
+
+test("App.forwardRest forwards each declaration that has no handler, and keeps the handler of the program", async (context) => {
+  const echo = Capability.make({
+    id: "fixture.echo",
+    description: "Answer here.",
+    audience: ["cli"],
+    input: Schema.Struct({ text: Schema.String }),
+    run: () => Effect.fail(new Session.CallFailed({ kind: "unavailable", message: "local" })),
+  });
+  const declarations = { capabilities: [capabilityOf("fixture.echo"), capabilityOf("fixture.refuse")], events: [ticks()] };
+  const app = App.forwardRest(App.make({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [echo] }), declarations);
+  assert.deepEqual(
+    [app.capabilities.map((capability) => capability.id), app.events?.map((event) => event.id)],
+    [["fixture.echo", "fixture.refuse"], ["fixture.ticks"]],
+  );
+  const layer = through(Http.client(await server(context)));
+  assert.deepEqual((await cli(app, layer, ["fixture", "echo", "--text", "hi"])).stderr.map(parse), [{ kind: "unavailable", message: "local" }]);
+  assert.deepEqual((await cli(app, layer, ["fixture", "refuse"])).stdout.map(parse), [{ _tag: "Refused", reason: "No." }]);
+  assert.partialDeepStrictEqual((await cli(app, layer, ["watch", "fixture.ticks", "--count", "1"])).stdout.map(parse), [{ name: "fixture.ticks", cursor: "1" }]);
+});

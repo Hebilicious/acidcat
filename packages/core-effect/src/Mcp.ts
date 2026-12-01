@@ -63,8 +63,8 @@ export interface Options {
    * description of the application.
    */
   readonly instructions?: string | undefined;
-  /** The origins that can call the server. A request with no `Origin` header is accepted. */
-  readonly allowedOrigins: readonly string[];
+  /** The origins that can call the server. A request with no `Origin` header is accepted. The default is no origin. */
+  readonly allowedOrigins?: readonly string[] | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
   readonly target?: string | undefined;
   /** The URL path. The default is `"/mcp"`. */
@@ -226,7 +226,7 @@ async function admit(request: Request, options: Pick<Options, "allowedOrigins" |
   const maximumBytes = options.maximumBytes ?? 1_048_576;
   const screened = screenRequest(request, {
     methods: ["POST"],
-    allowedOrigins: options.allowedOrigins,
+    allowedOrigins: options.allowedOrigins ?? [],
     mediaType: "application/json",
     maximumBytes,
   });
@@ -256,7 +256,7 @@ const respond = <R>(app: App.App<R>, admitted: Admitted, options: Options, scope
       instructions: options.instructions ?? app.description,
       path: options.path ?? "/mcp",
       protocols: [McpProtocol.v2026_07_28],
-      allowedOrigins: [...options.allowedOrigins],
+      allowedOrigins: [...(options.allowedOrigins ?? [])],
       ...(hasEvents ? { extensions: McpEvents.EXTENSIONS } : {}),
     });
     const routes = Layer.effectDiscard(registerTools(session, request.signal)).pipe(Layer.provideMerge(server));
