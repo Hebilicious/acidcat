@@ -167,6 +167,8 @@ const ValueFlagsOfCommands = Context.Reference<ReadonlyArray<ValueFlagsOfCommand
  */
 const aliasSubcommandName = (name: string): string => `\u0000${name}`;
 
+const UNKNOWN_EVENT = aliasSubcommandName("watch");
+
 const withoutAliasMarks = (text: string): string => text.replaceAll("\u0000", "");
 
 /** The formatter of `effect/cli` escapes the NUL of a command in an error, so the command loses it before. */
@@ -248,8 +250,11 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
   const paths = Context.get(command.annotations, CommandPaths);
   const valueFlagsOfCommands = Context.get(command.annotations, ValueFlagsOfCommands);
   const withValuesOfTheCommand = (args: readonly string[]) => {
+    const [first, id] = args;
     const found = valueFlagsOfCommands.find(({ path }) => path.every((word, index) => args[index] === word));
-    return found === undefined || isHelp(args) ? args : withFlagValuesJoined(args, found.valueFlags);
+    if (first === "watch" && id !== undefined && !id.startsWith("-") && found === undefined) return [UNKNOWN_EVENT, id];
+    if (found === undefined) return args;
+    return isHelp(args) ? args.filter((arg) => arg !== "--") : withFlagValuesJoined(args, found.valueFlags);
   };
   const settings = Context.get(command.annotations, OutputSettings);
   const claimed = new Set(settings?.flags?.flatMap(({ names }) => names) ?? []);
@@ -281,7 +286,7 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
           process.exitCode = CLI_EXIT_CODES["invalid-input"];
           return;
         }
-        return yield* runWith([subcommand, ...withFlagValuesJoined(read.args, alias.valueFlags)]);
+        return yield* runWith([subcommand, ...read.args]);
       });
     const named = cliAliasOfArgs(aliases, paths, args);
     if (named !== undefined && "unknownCommand" in named) {
@@ -655,6 +660,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     const watcher = followCommand(id, id, schema, undefined, (made) => made.pipe(Command.withDescription(event.description), Command.annotate(HelpText, help)));
     return { watcher, path: ["watch", id], valueFlags: cliValueFlags({ kind: "event" }, schema) };
   });
+  const watchUnknownEvent = Command.make(UNKNOWN_EVENT, { id: Argument.String("id") }, ({ id }) => follow(id, {}, {})).pipe(Command.unlisted);
   const watch = Command.make("watch").pipe(
     Command.withDescription(
       options.output === undefined
@@ -700,7 +706,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
 
   return Command.make(options.name).pipe(
     Command.withDescription(options.description ?? app.description ?? app.title ?? options.name),
-    Command.withSubcommands([call, list, watch, ...group(leaves, [], usages), ...aliasCommands.map(({ subcommand }) => subcommand)]),
+    Command.withSubcommands([call, list, watch, watchUnknownEvent, ...group(leaves, [], usages), ...aliasCommands.map(({ subcommand }) => subcommand)]),
     Command.annotate(
       Aliases,
       aliasCommands.map(({ entry }) => entry),

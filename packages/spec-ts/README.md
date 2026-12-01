@@ -33,7 +33,7 @@ for (const outcome of outcomes) {
 | `ownMember` | An object's member for a key, or `undefined`. Inherited names, such as `constructor`, are not members |
 | `mcpToolAnnotations` | A capability's MCP `annotations`: `readOnlyHint` from `readOnly`, plus `destructiveHint` and `idempotentHint` from `destructive` and `idempotent` when the capability has them. See [Tools](../../spec/surfaces/mcp.md#tools) |
 | `cliAliases`, `cliAliasOfArgs`, `cliAliasUsage` | Check a target's [aliases](../../spec/surfaces/cli.md#aliases), find the alias that the command-line arguments name, and write an alias's usage. See below |
-| `cliPositions`, `cliValueFlags`, `cliReadArguments` | Read the [positional arguments](../../spec/surfaces/cli.md#positional-arguments) of an alias: its positions, the flags that take a value (also of a command), and the arguments with each positional value in the flag form `--name=value`. See below |
+| `cliPositions`, `cliValueFlags`, `cliReadArguments` | Read the arguments of an alias or of `watch` from left to right, with the [positional arguments](../../spec/surfaces/cli.md#positional-arguments) of an alias: its positions, the flags that take a value (also of a command), and the arguments with each positional value, and each flag that takes a value with its value, in the flag form `--name=value`. See below |
 | `byCodePoint` | Sort strings by Unicode code point, as the [canonical form](../../spec/catalog.md#canonical-form) sorts keys |
 
 The remaining exports give each [surface](../../spec/surfaces/README.md)'s names, flags, exit codes and tool shapes.

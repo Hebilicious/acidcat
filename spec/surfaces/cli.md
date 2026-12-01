@@ -5,7 +5,7 @@ A protocol surface that serves the catalog of a target as a command line. The co
 ## Commands
 
 - **Names.** Each capability in the target is a command. The segments of the id give the path of the command: `aircon.power.set` becomes `aircon power set`. A shared prefix is a command that only contains other commands.
-- **Input.** Each top-level property of the input schema becomes a flag with the same name, for example `--celsius 22` or `--celsius=22`. Each flag that is not a switch takes a value. Such a flag, with no `=`, takes the next argument as its value, also when that argument starts with `-`: `--key --cursor` gives the value `--cursor`. The argument `--help` is the exception: it is not the value of the flag before it, and the program writes the help. Such a flag with no argument after it is not valid. A switch takes no value, so the argument after it is an argument of its own. If the input schema has a `$ref`, use the type that it refers to, also when the schema has other members, such as a `description`. If a property schema is a `$ref`, use the type that it refers to. A property in `required` is a required flag. The provider validates the input against the schema.
+- **Input.** Each top-level property of the input schema becomes a flag with the same name, for example `--celsius 22` or `--celsius=22`. Each flag that is not a switch takes a value. Such a flag, with no `=`, takes the next argument as its value, also when that argument starts with `-`: `--key --cursor` gives the value `--cursor`. The argument `--help` is the exception: it is not the value of the flag before it, and the program writes the help. The same is true for `-h`, when the program takes it as `--help`. Such a flag with no argument after it is not valid. A switch takes no value, so the argument after it is an argument of its own. If the input schema has a `$ref`, use the type that it refers to, also when the schema has other members, such as a `description`. If a property schema is a `$ref`, use the type that it refers to. A property in `required` is a required flag. The provider validates the input against the schema.
 
   | Property schema | Flag value |
   | --- | --- |
@@ -50,6 +50,8 @@ A protocol surface that serves the catalog of a target as a command line. The co
   3. The description.
 
   For example: `aircon power set --help` writes `Usage: aircon power set --on`, an empty line, and `Turn the unit on or off.`
+
+  A program MAY take the argument `-h` as `--help` in each rule of this surface, unless a flag that the application adds has the name `-h`.
 - **Shared prefix.** The **command list** of a shared prefix has the line `Commands:`, then one line for each capability whose path starts with the words of the shared prefix. Each of these lines is two spaces and the usage of the capability. The capabilities are in the order of `list`. For example, `aircon status` has the command list `Commands:`, `  aircon status get`, `  aircon status report` and `  aircon status export --path <string>`.
 
   | Arguments | Standard output | Standard error | Exit code |
@@ -184,9 +186,9 @@ A **positional argument** is a property of the input that an alias takes as a va
 
 ## Events
 
-- **Names.** `watch <id>` subscribes to the event with that id.
+- **Names.** `watch <id>` subscribes to the event with that id. If the event is not in the target, the subscription fails as `unknown-capability`, whatever the arguments after the id, also `--help`.
 - **Input.** If the input schema of the event has a top-level `properties` member, each property is a flag, with the rules of [Commands](#commands): `aircon watch aircon.status.changed --room kitchen`. If not, `watch <id> [input]` takes the input as JSON text. The default input is `{}`.
-- **Cursor.** `--cursor <cursor>` gives the cursor, and `--max-age-ms <integer>` gives `maxAgeMs`. Each occurrence on standard output has its cursor, so a script can keep the last cursor, and resume with it after the program stops. These two flags are not properties of the input. If the input schema of an event has a top-level property `cursor` or `max-age-ms`, the program MUST stop with an error when it starts.
+- **Cursor.** `--cursor <cursor>` gives the cursor, and `--max-age-ms <integer>` gives `maxAgeMs`. Each occurrence on standard output has its cursor, so a script can keep the last cursor, and resume with it after the program stops. They take a value as the flags of the input do. The program reads the arguments from left to right, so `--key --cursor` gives the flag `--key` the value `--cursor`, and `--cursor --key` gives the cursor `--key`. These two flags are not properties of the input. If the input schema of an event has a top-level property `cursor` or `max-age-ms`, the program MUST stop with an error when it starts.
 - **Usage.** The `usage` of an event is the name of the program, `watch`, the id, the flags as for a capability, and then `[--cursor <string>] [--max-age-ms <integer>]`. If the input schema has no top-level `properties` member, it is the name of the program, `watch <id> '<json>'`, and the same two flags.
 - **Help.** If an argument after `watch <id>` is `--help`, and the event is in the target, the program MUST write the [help](#commands) of the event to standard output, with the usage of the event, and the exit code is 0. The program does not subscribe.
 - **Occurrences.** Each occurrence goes to standard output as its JSON on one line, as soon as it comes.

@@ -539,9 +539,9 @@ export function cliValueFlags(command: Pick<CliAlias, "kind">, input: JsonObject
 }
 
 /**
- * The arguments after the name of an alias, with each positional value in the flag form `--name=value`
- * (spec/surfaces/cli.md#positional-arguments). A flag in `valueFlags` with no `=` takes the next argument as its
- * value, also when that argument starts with `-`. Each other argument that starts with `-` is a flag. The positional
+ * The arguments after the name of an alias or the id of an event, with each positional value, and each flag in
+ * `valueFlags` with its value, in the flag form `--name=value` (spec/surfaces/cli.md#positional-arguments). A flag in
+ * `valueFlags` with no `=` takes the next argument as its value, also when that argument starts with `-`. Each other argument that starts with `-` is a flag. The positional
  * values fill, in order, the positions whose properties are not given as flags. A repeated last position takes each
  * remaining value. The result is the last argument if it is a flag with no value, or else the first positional value
  * with no position, or else the arguments.
@@ -565,7 +565,8 @@ export function cliReadArguments(
   let next = 0;
   for (const [index, arg] of args.entries()) {
     const position = open[next];
-    if (roles[index] !== "positional") read.push(arg);
+    if (roles[index] === "value of a flag") read.push(`${read.pop() ?? ""}=${arg}`);
+    else if (roles[index] === "flag") read.push(arg);
     else if (position === undefined) return { unexpected: arg };
     else {
       read.push(`--${position.name}=${arg}`);
