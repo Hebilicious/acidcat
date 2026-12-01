@@ -3,8 +3,8 @@ import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
 import { declarationsOf, GenerateError } from "./model.ts";
 import {
-  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, definitionsBlock, helperCode, literal,
-  placesOf, referencedType, sourceOf, typeNames,
+  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, definitionNamesOf, definitionsBlock, helperCode,
+  literal, ownSchema, placesOf, referencedType, sourceOf, typeNames,
 } from "./typescript.ts";
 import type { Helper } from "./typescript.ts";
 
@@ -97,15 +97,14 @@ function typeWriter(definitionNames: ReadonlyMap<string, string>, needed: Set<st
 
 export function generateTs(catalog: CatalogDocument): string {
   const model = declarationsOf(catalog, ["$defs", "application", "declarations", ...HELPERS.map(([name]) => name), ...IMPORTS.map(([name]) => name)]);
-  const { definitions, schemas } = model;
-  const definitionNames = new Map(schemas.flatMap((schema) => (schema.definition === undefined ? [] : [[schema.definition, schema.name] as const])));
+  const definitionNames = definitionNamesOf(model);
   const whereOf = placesOf(model);
   const needed = new Set<string>();
   const typeOf = typeWriter(definitionNames, needed);
   const checkFunction = checkWriter("ts", definitionNames, needed);
   const blocks = [definitionsBlock(model)];
-  for (const schema of schemas) {
-    const own = schema.definition === undefined ? schema.schema : (definitions[schema.definition] ?? {});
+  for (const schema of model.schemas) {
+    const own = ownSchema(model, schema);
     const where = whereOf(schema);
     const wrapper = schema.tag === undefined ? "standard" : "failure";
     needed.add(wrapper);

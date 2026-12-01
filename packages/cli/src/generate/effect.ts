@@ -6,7 +6,8 @@ import { readSchemas } from "../catalog.ts";
 import { declarationsOf } from "./model.ts";
 import type { NamedSchema } from "./model.ts";
 import {
-  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, definitionsBlock, helperCode, placesOf, sourceOf,
+  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, definitionNamesOf, definitionsBlock, helperCode,
+  ownSchema, placesOf, sourceOf,
 } from "./typescript.ts";
 import type { Helper } from "./typescript.ts";
 
@@ -70,13 +71,13 @@ export function generateEffect(catalog: CatalogDocument): string {
   const { definitions, schemas } = model;
   const { document, fallback } = schemaCode(schemas, definitions);
   const needsCheck = (root: NamedSchema) => fallback.has(root) || closedObject(root, definitions);
-  const definitionNames = new Map(schemas.flatMap((root) => (root.definition === undefined ? [] : [[root.definition, root.name] as const])));
+  const definitionNames = definitionNamesOf(model);
   const whereOf = placesOf(model);
   const needed = new Set<string>();
   const checkFunction = checkWriter("effect", definitionNames, needed);
   const checks = new Map<string, string>();
   for (const root of schemas.filter(needsCheck)) {
-    const own = root.definition === undefined ? root.schema : (definitions[root.definition] ?? {});
+    const own = ownSchema(model, root);
     if (!checks.has(root.name)) checks.set(root.name, checkFunction(whereOf(root), root.name, own));
     for (const [definition, schema] of typesUsedBy(own, definitions)) {
       const name = definitionNames.get(definition) ?? definition;

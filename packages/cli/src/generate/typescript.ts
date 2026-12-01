@@ -102,6 +102,12 @@ const mentions = (lines: readonly string[], name: string) => lines.some((line) =
 const isNumber = (value: unknown): value is number => typeof value === "number";
 const isCount = (value: unknown): value is number => Number.isInteger(value) && isNumber(value) && value >= 0;
 
+export const definitionNamesOf = ({ schemas }: Declarations): ReadonlyMap<string, string> =>
+  new Map(schemas.flatMap(({ definition, name }) => (definition === undefined ? [] : [[definition, name] as const])));
+
+export const ownSchema = ({ definitions }: Declarations, { definition, schema }: NamedSchema): JsonObject =>
+  definition === undefined ? schema : (definitions[definition] ?? {});
+
 export function referencedType(definitionNames: ReadonlyMap<string, string>, where: string, schema: JsonObject): string {
   const name = typeof schema.$ref === "string" ? REFERENCE.exec(schema.$ref)?.[1] : undefined;
   const type = name === undefined ? undefined : definitionNames.get(name);
