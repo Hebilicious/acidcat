@@ -109,7 +109,7 @@ On cancellation, the core drops the future of the work and cancels `call.cancel_
 
 ## Events
 
-`Event::new(id, description)` starts an event. `input::<T>()` and `payload::<T>()` give the schemas. `subscribe(f)` returns a `Stream` of `Result<Emitted<P>, Defect>`. The end of the stream completes the subscription. An `Err` item or a panic ends it with `internal`. An `Err` item whose cause is a `CallFailure` ends it with that call failure before the first occurrence, and with `internal` and its message after it. `try_subscribe(f)` can also refuse the subscription before it starts.
+`Event::new(id, description)` starts an event. `input::<T>()` and `payload::<T>()` give the schemas. `subscribe(f)` returns a `Stream` of `Result<Emitted<P>, Defect>`. The end of the stream completes the subscription. An `Err` item or a panic ends it with `internal`. An `Err` item whose cause is a `CallFailure` ends it with `internal` and its message. `try_subscribe(f)` can also refuse the subscription before it starts, with the kind of its call failure.
 
 ## The application and its catalog
 

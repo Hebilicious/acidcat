@@ -108,7 +108,7 @@ An optional `Option` field takes the value of its type, not `null`, so add `#[se
 
 - `Emitted::new(data)` is one occurrence. `event_id`, `timestamp`, `cursor` and `truncated` set its other members.
 - The end of the stream completes the subscription. An `Err` item or a panic ends it with `internal`. The core drops the stream when the subscription is cancelled or the session closes. See [Ending](../../spec/events.md#ending).
-- An `Err` item whose cause is a `CallFailure` (`Defect::from(failure)`) ends the subscription with that call failure before the first occurrence, and with `internal` and its message after it. `try_subscribe(f)` is `subscribe` for a provider that can refuse the subscription before it starts: `f` returns `Result<stream, CallFailure>`.
+- An `Err` item whose cause is a `CallFailure` (`Defect::from(failure)`) ends the subscription with `internal` and the message of that call failure, also before the first occurrence. `try_subscribe(f)` is `subscribe` for a provider that can refuse the subscription before it starts: `f` returns `Result<stream, CallFailure>`, and the client gets the `Err` call failure with its kind.
 - `forward(f)`, in place of `subscribe`, [forwards](#forward-to-a-provider) each subscription to the provider that `f(context)` gives.
 - `subscription.cursor()` and `subscription.max_age_ms()` tell the provider where to [resume](../../spec/events.md#resuming).
 
@@ -328,12 +328,12 @@ let app = catalog::application()
     .build()?;
 ```
 
-- The session validates the input with the input schema. The provider gets the input without change.
-- The outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value against the output schema.
-- A forwarded event gives the occurrences of the provider, with their cursors. The cursor and `max_age_ms` of the client go to the provider. A call failure of the provider ends the subscription as an `Err` item of `subscribe` does. `Session::open_subscription` waits until the provider accepts the subscription, so a refusal comes before the first occurrence.
+- The session validates the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
+- The outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas of the declaration.
+- A forwarded event gives the occurrences of the provider, with their cursors. The session does not check them against the payload schema. The cursor and `max_age_ms` of the client go to the provider. If the provider refuses the subscription (its `subscribe` gives `Err`), the client gets that call failure with its kind. If its stream gives an `Err` call failure, the client gets `internal` with its message. `Session::open_subscription`, which the surfaces use, waits until the provider accepts the subscription, so a refusal is the answer to the subscription. `Session::subscribe` gives the occurrences at once, and a refusal ends them with its call failure.
 - The cancellation token of the call or the subscription goes to the provider.
 - `Session::capabilities(cancel)` and `list` of the command line show the availability that the provider gives. A capability that the provider does not serve is unavailable in `list`. MCP and HTTP show a forwarded capability as available; if the provider refuses a call as `unavailable`, the call fails as `unavailable`.
-- A forwarded capability keeps its state schema in the catalog, and has no state in a session: `Session::state(id)` gives `None`.
+- A forwarded capability keeps its state schema in the catalog, and has no state in a session: `Session::state(id)` gives `None`. It has no availability of its own: `forward` drops an `availability` of the declaration.
 
 A provider that you write implements `Provider`. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
 

@@ -69,7 +69,7 @@ export const statusChanged = event({
 
 The signal aborts when the subscription ends, however it ends. Release resources then.
 
-`subscribe` can return `callFailure(kind, message)` to refuse the subscription before it starts. The iterable can throw a `CallFailureError` to end the subscription: before the first occurrence, the client gets that call failure; after it, `internal` with its message.
+`subscribe` can return `callFailure(kind, message)` to refuse the subscription before it starts. The iterable can throw a `CallFailureError` to end the subscription: the client gets `internal` with its message.
 
 ## Write the catalog
 

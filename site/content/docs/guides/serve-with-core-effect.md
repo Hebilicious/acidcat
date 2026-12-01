@@ -101,7 +101,7 @@ export const statusChanged = Event.make({
 
 Put a problem of the source in the payload, for example as a union with a `_tag`. Release resources with `Stream.ensuring` or a scoped resource.
 
-`subscribe` can give an Effect of the stream that fails with a `Session.CallFailed`, to refuse the subscription before it starts. The stream can fail with a `Session.CallFailed` to end the subscription: before the first occurrence, the client gets that call failure; after it, `internal` with its message.
+`subscribe` can give an Effect of the stream that fails with a `Session.CallFailed`, to refuse the subscription before it starts. The stream can fail with a `Session.CallFailed` to end the subscription: the client gets `internal` with its message.
 
 ## Write the catalog
 

@@ -158,7 +158,7 @@ export const aircon = App.make({ targets, capabilities: [powerSet], events: [sta
 - `payload`: an object schema. With none, each occurrence's data is `{}`.
 - Each stream value is an `Emitted`: `data`, and optionally `eventId`, `timestamp`, `cursor` and `truncated`. Pass the source's `eventId` when it has one; the session fills in the rest.
 - Put source problems in the payload (for example a union with a `_tag`). A defect or a payload that does not match ends the subscription with `internal`; details go to the log.
-- `subscribe` can also give an Effect of the stream, which fails with a `Session.CallFailed` to refuse the subscription before it starts. The stream can fail with a `Session.CallFailed` to end the subscription: before the first occurrence, the client gets that call failure; after it, `internal` with its message ([Ending](../../spec/events.md#ending)).
+- `subscribe` can also give an Effect of the stream, which fails with a `Session.CallFailed` to refuse the subscription before it starts. The client gets that call failure with its kind. The stream can fail with a `Session.CallFailed` to end a subscription that started: the client gets `internal` with its message, also before the first occurrence ([Ending](../../spec/events.md#ending)).
 - Release resources with `Stream.ensuring` or a scoped resource. The stream ends on completion, cancellation (fiber interrupted) or session close ([Ending](../../spec/events.md#ending)).
 - The stream starts in a session fiber before `subscribe` returns and runs until it first waits. A stream that subscribes to a `PubSub` without waiting gets every value published after `subscribe` returns; one that waits first can miss values.
 - Capabilities and events share one id space. `App.document` throws on a duplicate id or a non-object payload.
@@ -648,12 +648,12 @@ const app = App.make({
 NodeCli.main(app, Layer.merge(filesLayer, Layer.succeed(Provider.Provider, Http.client("http://pi.local:8080/cli"))), { name: "aircon", version: "0.1.0" });
 ```
 
-- The session decodes the input with the input schema. The provider gets the input without change.
-- The outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value against the output schema.
-- A forwarded event gives the occurrences of the provider, with their cursors. The cursor and `maxAgeMs` of the client go to the provider. A call failure of the provider ends the subscription as a `Session.CallFailed` of `subscribe` does.
+- The session decodes the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
+- The outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas of the declaration.
+- A forwarded event gives the occurrences of the provider, with their cursors. The session does not check them against the payload schema. The cursor and `maxAgeMs` of the client go to the provider. If the provider refuses the subscription (its `subscribe` effect fails), the client gets that call failure with its kind. If its stream fails with a call failure, the client gets `internal` with its message. If the session closes while the provider opens the subscription, the subscription fails as `cancelled`.
 - An interrupt of the call, or the end of the scope of the subscription, reaches the provider.
 - `session.capabilities` and `list` of the command line show the availability that the provider gives. A capability that the provider does not serve is unavailable in `list`. Handles, MCP and HTTP show a forwarded capability as available; if the provider refuses a call as `unavailable`, the call fails as `unavailable`.
-- A forwarded capability keeps its state schema in the catalog, and has no state in a session.
+- A forwarded capability keeps its state schema in the catalog, and has no state in a session. It has no availability of its own: `Capability.forward` drops an `availability` of the declaration.
 
 A provider that you write is a `Provider.Shape`. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
 

@@ -91,7 +91,7 @@ A subscription ends exactly one time:
 | --- | --- |
 | Complete | The provider has no more occurrences, or the session closes |
 | Cancelled | The client stops the subscription |
-| Call failure | The provider fails, ends the subscription with a call failure, or gives data that does not match the payload schema. Before the first occurrence, the client gets the call failure of the provider. After it, the client gets `internal` |
+| Call failure | The provider fails, ends the subscription with a call failure, or gives data that does not match the payload schema. The client gets `internal`. A provider that refuses to start the subscription gives its call failure, with its kind, in place of the stream |
 
 A problem in the source of the event is not a call failure. Put it in the payload, for example as a union with a `_tag`.
 
