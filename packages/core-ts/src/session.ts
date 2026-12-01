@@ -435,7 +435,8 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     if (lifetime.signal.aborted || subscribeOptions?.signal?.aborted === true) return callFailure("cancelled", "The subscription was cancelled.");
     const event = servedEvents.get(id);
     if (event === undefined) return callFailure("unknown-capability", `There is no event ${id}.`);
-    return start(id, () => event.decode(input), (data: unknown) => checkPayload(event.payload, data, (value) => value), subscribeOptions);
+    const check = event.forwardedTo === undefined ? (data: unknown) => checkPayload(event.payload, data, (value) => value) : (data: unknown) => Promise.resolve(data);
+    return start(id, () => event.decode(input), check, subscribeOptions);
   }
 
   const opened = async <Payload>(subscription: Promise<Occurrences<Payload> | CallFailure>): Promise<Occurrences<Payload>> => {

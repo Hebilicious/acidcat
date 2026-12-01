@@ -17,6 +17,7 @@ import {
   mcpHandler,
   runCli,
   runMcpStdio,
+  unavailable,
 } from "../src/index.ts";
 import type { AnyCapability, AnyEventDefinition, App, Provider } from "../src/index.ts";
 import { serve } from "../src/node.ts";
@@ -52,13 +53,13 @@ const pump = defineApp({
       id: "pump.levels",
       description: "The level of the pump changed.",
       audience: ["cli"],
-      input: z.object({ late: z.boolean().optional() }),
+      input: z.object({ refuse: z.boolean().optional() }),
       payload: z.object({ level: z.number() }),
-      subscribe({ late }) {
-        if (late !== true) return callFailure("invalid-input", "Give a start level.");
+      subscribe({ refuse }) {
+        if (refuse === true) return callFailure("unavailable", "The pump is off.");
         return (async function* () {
-          yield { data: { level: 1 } };
-          throw new CallFailureError(callFailure("unavailable", "The pump stopped."));
+          yield* [];
+          throw new CallFailureError(callFailure("unavailable", "The pump is off."));
         })();
       },
     }),
@@ -83,13 +84,17 @@ describe("a handler that ends with a call failure", () => {
     assert.deepEqual(await called.json(), { kind: "unavailable", message: "The pump is starting." });
   });
 
-  test("ends a subscription with that call failure before the first occurrence, and with internal after it", async () => {
-    const before = await cli(pump, ["watch", "pump.levels"]);
-    assert.deepEqual([before.code, before.stdout, before.stderr], [3, [], [JSON.stringify({ kind: "invalid-input", message: "Give a start level." })]]);
-    const after = await cli(pump, ["watch", "pump.levels", "--late"]);
-    assert.equal(after.code, 5);
-    assert.partialDeepStrictEqual(after.stdout.map(parse), [{ name: "pump.levels", data: { level: 1 } }]);
-    assert.deepEqual(after.stderr, [JSON.stringify({ kind: "internal", message: "The pump stopped." })]);
+  test("refuses a subscription at its start with its kind, and ends a stream that fails with internal", async () => {
+    const http = httpHandler(pump, { allowedOrigins: [], target: "cli", context: {}, toJsonSchema });
+    const watch = async (input: { readonly refuse?: true }) => {
+      const run = await cli(pump, ["watch", "pump.levels", ...(input.refuse === true ? ["--refuse"] : [])]);
+      const answer = await http(new Request("https://pump.example/events/pump.levels", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }));
+      return [run.code, run.stderr, answer.status, await answer.text()];
+    };
+    const refused = JSON.stringify({ kind: "unavailable", message: "The pump is off." });
+    const failed = JSON.stringify({ kind: "internal", message: "The pump is off." });
+    assert.deepEqual(await watch({ refuse: true }), [4, [refused], 503, refused]);
+    assert.deepEqual(await watch({}), [5, [failed], 200, `event: error\ndata: ${failed}\n\n`]);
   });
 });
 
@@ -107,20 +112,22 @@ const ticks = (): AnyEventDefinition<never> => {
   return found;
 };
 
+const localGate = () => ({ getSnapshot: () => unavailable("local gate"), subscribe: () => ({ unsubscribe: () => undefined }) });
+
 function forwarding(provider: Provider): App {
   const to = () => provider;
-  const { id, description, audience, input, payload } = ticks();
+  const { id, description, audience, input } = ticks();
   return defineApp({
     targets: { cli: { surfaces: ["cli", "mcp"] } },
     capabilities: [
-      forwardCapability(declared(fixtureCapability("fixture.echo")), to),
+      forwardCapability({ ...declared(fixtureCapability("fixture.echo")), availability: localGate }, to),
       forwardCapability(declared(fixtureCapability("fixture.refuse")), to),
       forwardCapability(declared(fixtureCapability("fixture.crash")), to),
       forwardCapability(declared(fixtureCapability("fixture.toggle")), to),
       forwardCapability({ ...declared(fixtureCapability("fixture.switch.set")), input: z.record(z.string(), z.unknown()) }, to),
       forwardCapability({ ...declared(fixtureCapability("fixture.hidden")), audience: ["cli"] }, to),
     ],
-    events: [forwardEvent({ id, description, audience, input, payload }, to)],
+    events: [forwardEvent({ id, description, audience, input, payload: z.object({ n: z.string() }) }, to)],
   });
 }
 
@@ -171,15 +178,20 @@ describe("a forwarded declaration", () => {
 
   test("goes to a provider of the program that changes the input of one capability, through the command line and MCP through stdio", async (context) => {
     const client = httpClient(await server(context));
+    const inputs: unknown[] = [];
     const shouting: Provider = {
       capabilities: (callOptions) => client.capabilities(callOptions),
-      invoke: (id, input, callOptions) =>
-        client.invoke(id, id === "fixture.echo" && isJsonObject(input) && typeof input.text === "string" ? { ...input, text: input.text.toUpperCase() } : input, callOptions),
+      invoke: (id, input, callOptions) => {
+        inputs.push(input);
+        return client.invoke(id, id === "fixture.echo" && isJsonObject(input) && typeof input.text === "string" ? { ...input, text: input.text.toUpperCase() } : input, callOptions);
+      },
       subscribe: (id, input, subscribeOptions) => client.subscribe(id, input, subscribeOptions),
     };
     const app = forwarding(shouting);
     const run = await cli(app, ["fixture", "echo", "--text", "hi"]);
     assert.deepEqual([run.code, run.stdout], [0, [JSON.stringify({ text: "HI" })]]);
+    await cli(app, ["call", "fixture.refuse", '{"x":42}']);
+    assert.deepEqual(inputs.at(-1), {});
     assert.partialDeepStrictEqual(await mcpStdioCall(app, "fixture.echo", { text: "hi" }), { id: 1, result: { structuredContent: { text: "HI" } } });
   });
 });

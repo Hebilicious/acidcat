@@ -246,9 +246,10 @@ export type Forwarded = Omit<Any, "pipeline" | "forwardedTo" | "availability">;
 /**
  * A capability whose calls go to a provider: the service `Provider.Provider`, or the provider that `provider` gives,
  * for example from the services of a session. The input schema checks the input, and the provider gets the input
- * unchanged. The outcome of the provider is the outcome of the call: its value, its failure, or its call failure with
- * the same kind and message. The availability is the one that the provider gives in `capabilities`. The capability
- * keeps its state schema in the catalog, and has no state in a session.
+ * unchanged, or `{}` when there is no input schema. The outcome of the provider is the outcome of the call, and the
+ * schemas do not check it: its value, its failure, or its call failure with the same kind and message. The
+ * availability is the one that the provider gives in `capabilities`. The capability keeps its state schema in the
+ * catalog, and has no state in a session.
  */
 export function forward<const D extends Forwarded>(declaration: D): D & Any<Provider>;
 export function forward<const D extends Forwarded, R>(declaration: D, provider: Effect.Effect<Shape, never, R>): D & Any<R>;
@@ -258,7 +259,7 @@ export function forward<const D extends Forwarded, R>(declaration: D, provider?:
   const validate = Schema.decodeUnknownEffect(schema);
   const encode = Schema.encodeUnknownEffect(schema);
   const send = (input: unknown) => Effect.gen(function* () {
-    const outcome = yield* (yield* source).invoke(declaration.id, input);
+    const outcome = yield* (yield* source).invoke(declaration.id, declaration.input === undefined ? {} : input);
     if ("kind" in outcome) return yield* Effect.fail<PipelineError>({ _tag: "CallFailed", failure: outcome });
     if (!outcome.ok) return yield* Effect.fail<PipelineError>({ _tag: "Failure", error: outcome.error });
     return outcome.value;
@@ -266,6 +267,7 @@ export function forward<const D extends Forwarded, R>(declaration: D, provider?:
   const invalid = (error: Schema.SchemaError): PipelineError => ({ _tag: "InvalidInput", message: describe(error.issue) });
   return {
     ...declaration,
+    availability: undefined,
     forwardedTo: source,
     pipeline: {
       state: undefined,

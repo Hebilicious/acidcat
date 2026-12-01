@@ -4,14 +4,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
 
-use futures::{FutureExt, StreamExt, TryFutureExt, TryStreamExt};
+use futures::FutureExt;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
 use crate::app::{
-    Application, Dispatch, EventItems, EventSource, ServedCapability, ServedEvent, StateWatch,
-    call, subscription,
+    Application, Dispatch, EventSource, ServedCapability, ServedEvent, StateWatch, call,
+    subscription,
 };
 use crate::outcome::{Availability, CallFailure, Defect, Kind, Outcome};
 use crate::provider::Provider;
@@ -332,6 +332,11 @@ impl<C: Send + Sync + 'static> Session<C> {
                 Dispatch::Forward(provider) => {
                     let provider = provider(&inner.context);
                     let cancel = token.clone();
+                    let input = if capability.input.is_some() {
+                        input
+                    } else {
+                        Value::Object(serde_json::Map::new())
+                    };
                     return Ok(async move { Ok(provider.invoke(id, input, &cancel).await) }.boxed());
                 }
             };
@@ -412,9 +417,10 @@ impl<C: Send + Sync + 'static> Session<C> {
         })
     }
 
-    /// A subscription with an input that is not trusted. The result is the occurrences, or the call failure before
-    /// the first occurrence (spec/events.md#subscribing). A forwarded event starts before its provider answers, so the
-    /// occurrences end with the call failure of the provider. [`Session::open_subscription`] waits for the answer.
+    /// A subscription with an input that is not trusted. The result is the occurrences, or the call failure that
+    /// refuses the subscription before it starts (spec/events.md#subscribing). A forwarded event starts before its
+    /// provider answers, so a refusal of the provider ends the occurrences with its call failure.
+    /// [`Session::open_subscription`] waits for the answer.
     pub fn subscribe(
         &self,
         id: &str,
@@ -422,17 +428,11 @@ impl<C: Send + Sync + 'static> Session<C> {
         options: SubscribeOptions,
     ) -> Result<Occurrences, CallFailure> {
         let (source, start) = self.prepare_subscription(id, input, options)?;
-        let stream = match source {
-            EventSource::Ready(stream) => stream,
-            EventSource::Pending(open) => futures::stream::once(open.map_err(Defect::from))
-                .try_flatten()
-                .boxed(),
-        };
-        Ok(start(stream))
+        Ok(start(source))
     }
 
     /// A subscription with an input that is not trusted, which starts when the provider of a forwarded event accepts it.
-    /// The result is the occurrences, or the call failure before the first occurrence, also the one of the provider.
+    /// The result is the occurrences, or the call failure that refuses the subscription, also the one of the provider.
     pub async fn open_subscription(
         &self,
         id: &str,
@@ -443,14 +443,14 @@ impl<C: Send + Sync + 'static> Session<C> {
         let (source, start) = self.prepare_subscription(id, input, options)?;
         let stream = match source {
             EventSource::Ready(stream) => stream,
-            EventSource::Pending(open) => tokio::select! {
+            EventSource::Forwarded(open) => tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(CallFailure::cancelled()),
                 () = self.inner.closing.cancelled() => return Err(CallFailure::cancelled()),
                 opened = AssertUnwindSafe(open).catch_unwind() => opened.map_err(|panic| internal(&self.inner, id, &Defect::from_panic(panic), INTERNAL_MESSAGE))??,
             },
         };
-        Ok(start(stream))
+        Ok(start(EventSource::Ready(stream)))
     }
 
     fn prepare_subscription(
@@ -461,7 +461,7 @@ impl<C: Send + Sync + 'static> Session<C> {
     ) -> Result<
         (
             EventSource,
-            impl FnOnce(EventItems) -> Occurrences + use<'_, C>,
+            impl FnOnce(EventSource) -> Occurrences + use<'_, C>,
         ),
         CallFailure,
     > {
@@ -518,6 +518,7 @@ impl<C: Send + Sync + 'static> Session<C> {
                 ));
             }
         };
+        let forwarded = matches!(source, EventSource::Forwarded(_));
         let checked = event.clone();
         let app = inner.app.clone();
         let name = id.to_owned();
@@ -527,6 +528,7 @@ impl<C: Send + Sync + 'static> Session<C> {
                 name: event_name,
                 source,
                 check: Box::new(move |data: &Value| match &checked.payload {
+                    _ if forwarded => None,
                     Some(validator) => validator.issues(data),
                     None if data.as_object().is_some_and(serde_json::Map::is_empty) => None,
                     None => Some(

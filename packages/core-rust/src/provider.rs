@@ -32,7 +32,7 @@ pub trait Provider: Send + Sync {
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Outcome>;
 
-    /// Subscribe to an event. The result is the occurrences, or the call failure before the first occurrence.
+    /// Subscribe to an event. The result is the occurrences, or the call failure that refuses the subscription.
     /// `options.cancel` cancels the subscription: the stream then ends after the provider stops.
     fn subscribe<'a>(
         &'a self,

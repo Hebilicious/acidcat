@@ -502,7 +502,7 @@ async fn a_client_reaches_a_server_on_a_unix_socket_and_a_missing_socket_is_unav
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
-struct Loud(acid_cat_core::http::HttpClient);
+struct Loud(acid_cat_core::http::HttpClient, Mutex<Vec<Value>>);
 
 impl acid_cat_core::Provider for Loud {
     fn capabilities<'a>(
@@ -526,6 +526,7 @@ impl acid_cat_core::Provider for Loud {
         {
             input["text"] = json!(text.to_uppercase());
         }
+        self.1.lock().unwrap().push(input.clone());
         acid_cat_core::Provider::invoke(&self.0, id, input, cancel)
     }
 
@@ -621,7 +622,8 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
     .await
     .unwrap();
     let client = HttpClient::new(&format!("{}/api", server.url())).unwrap();
-    let provider: Arc<dyn Provider> = Arc::new(Loud(client));
+    let loud = Arc::new(Loud(client, Mutex::new(Vec::new())));
+    let provider: Arc<dyn Provider> = loud.clone();
     let to = |context: &Arc<dyn Provider>| context.clone();
     let app = App::new()
         .target("cli", ["cli"])
@@ -647,7 +649,7 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
         .event(
             acid_cat_core::Event::new("test.ticks", "A tick occurs.")
                 .audience(["cli"])
-                .payload::<Tick>()
+                .payload::<Text>()
                 .forward(to),
         )
         .build()
@@ -692,6 +694,11 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
             2,
             json!({"kind":"unknown-capability","message":"There is no capability test.missing."})
         )
+    );
+    let (code, _) = cli_for(&app, context.clone(), &["call", "test.off", r#"{"x":42}"#]).await;
+    assert_eq!(
+        (code, loud.1.lock().unwrap().last().cloned()),
+        (4, Some(json!({})))
     );
     let (code, body) = cli_for(&app, context.clone(), &["list"]).await;
     assert_eq!(code, 0);
@@ -746,4 +753,70 @@ async fn a_program_forwards_calls_and_events_through_its_own_provider() {
         json!({"kind":"internal","message":"The pump stopped."})
     );
     server.close().await;
+}
+
+#[tokio::test]
+async fn a_refusal_at_the_start_keeps_its_kind_and_a_failure_of_the_stream_is_internal() {
+    use acid_cat_core::CallFailure;
+    use acid_cat_core::http::{HttpOptions, HttpSurface};
+    use acid_cat_core::remote::request_body;
+    use http_body_util::{BodyExt, Full};
+
+    let app = App::new()
+        .target("cli", ["cli", "http"])
+        .event(
+            Event::new("test.pump", "The pump changed.")
+                .audience(["cli"])
+                .input::<Text>()
+                .payload::<Tick>()
+                .try_subscribe(|input, _| {
+                    let failure = CallFailure::new(Kind::Unavailable, "The pump is off.");
+                    match input.text.as_str() {
+                        "refuse" => Err(failure),
+                        _ => Ok(futures::stream::iter([Err::<Emitted<Tick>, _>(
+                            Defect::from(failure),
+                        )])),
+                    }
+                }),
+        )
+        .build()
+        .unwrap();
+    let context = Arc::new(Services::default());
+    let options = HttpOptions {
+        target: "cli".into(),
+        ..HttpOptions::default()
+    };
+    let surface = HttpSurface::new(app.clone(), context.clone(), options);
+    for (text, code, status, body) in [
+        (
+            "refuse",
+            4,
+            503,
+            r#"{"kind":"unavailable","message":"The pump is off."}"#,
+        ),
+        (
+            "fail",
+            5,
+            200,
+            "event: error\ndata: {\"kind\":\"internal\",\"message\":\"The pump is off.\"}\n\n",
+        ),
+    ] {
+        let (exit, _) = cli_for(
+            &app,
+            context.clone(),
+            &["watch", "test.pump", "--text", text],
+        )
+        .await;
+        let request = http::Request::post("/events/test.pump")
+            .header("content-type", "application/json")
+            .body(Full::new(json!({ "text": text }).to_string().into()))
+            .unwrap();
+        let answer = surface.handle(request_body(request)).await;
+        let answered = answer.status().as_u16();
+        let bytes = answer.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            (exit, answered, String::from_utf8_lossy(&bytes).into_owned()),
+            (code, status, body.to_owned())
+        );
+    }
 }

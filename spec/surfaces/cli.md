@@ -138,7 +138,7 @@ If an alias breaks a rule of this section, the program MUST stop with an error w
 | Cancelled | Nothing | 130 |
 | `internal` | `{ "kind", "message" }` | 5 |
 
-A call failure before the first occurrence has the exit code of the table in [Outcomes](#outcomes), and goes to standard error. An interrupt is always the end Cancelled, also before the first occurrence and before the subscription starts: nothing goes to standard error.
+A call failure before the subscription starts has the exit code of the table in [Outcomes](#outcomes), and goes to standard error. An interrupt is always the end Cancelled, also before the first occurrence and before the subscription starts: nothing goes to standard error.
 
 ## Outcomes
 

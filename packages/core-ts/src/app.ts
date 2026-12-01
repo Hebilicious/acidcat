@@ -179,9 +179,9 @@ export type EventSource<P> = AsyncIterable<Emitted<P>> | CallFailure;
 
 /**
  * The function of an event. It gives one value for each occurrence, in order, until the signal aborts or the source
- * has no more occurrences. Each `data` must agree with the payload schema. A `CallFailureError` that the source throws
- * ends the subscription with that call failure before the first occurrence, and with `internal` and its message after
- * it.
+ * has no more occurrences. Each `data` must agree with the payload schema. To refuse the subscription before it
+ * starts, return a call failure, or throw a `CallFailureError`: the client gets it with its kind. A `CallFailureError`
+ * that the source throws ends the subscription with `internal` and its message.
  */
 export type Subscribe<Context, Input, Payload> = (input: Input, subscription: Subscription<Context>) => EventSource<NoInfer<Payload>> | Promise<EventSource<NoInfer<Payload>>>;
 
@@ -228,6 +228,8 @@ export interface AnyEventDefinition<Context = never> {
   readonly audience: readonly string[];
   readonly input?: StandardSchemaV1 | undefined;
   readonly payload?: StandardSchemaV1 | undefined;
+  /** The provider of a forwarded event. The payload schema does not check its occurrences. */
+  readonly forwardedTo?: ((context: Context) => Provider) | undefined;
   readonly decode: (input: unknown) => Promise<DecodedEvent<Context>>;
 }
 

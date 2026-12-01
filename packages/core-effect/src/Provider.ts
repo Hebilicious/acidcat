@@ -16,7 +16,7 @@ export interface Shape {
   /** Call a capability. The outcome is in its JSON form, and the effect never fails. Interrupt it to cancel the call. */
   readonly invoke: (id: string, input: unknown) => Effect.Effect<Outcome<unknown, unknown>>;
   /**
-   * Subscribe to an event. The effect fails with the call failure before the first occurrence. The stream fails with
+   * Subscribe to an event. The effect fails with the call failure that refuses the subscription. The stream fails with
    * the call failure that ends the subscription. Close the scope, or interrupt the stream, to cancel the subscription.
    */
   readonly subscribe: (id: string, input: unknown, options?: Resume) => Effect.Effect<Stream.Stream<Occurrence, CallFailed>, CallFailed, Scope.Scope>;

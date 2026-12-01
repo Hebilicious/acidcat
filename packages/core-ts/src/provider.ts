@@ -22,7 +22,7 @@ export interface Provider {
   /** Call a capability. Abort the signal to cancel the call. */
   invoke(id: string, input: unknown, options?: { readonly signal?: AbortSignal | undefined }): Promise<Outcome<unknown, unknown>>;
   /**
-   * Subscribe to an event. The result is the occurrences, or the call failure before the first occurrence. The
+   * Subscribe to an event. The result is the occurrences, or the call failure that refuses the subscription. The
    * occurrences reject with a `CallFailureError` when the subscription ends with a call failure.
    */
   subscribe(id: string, input: unknown, options?: SubscribeOptions): Promise<AsyncIterable<Occurrence> | CallFailure>;
@@ -31,14 +31,15 @@ export interface Provider {
 export type ForwardedCapability<Context> = Omit<AnyCapability<Context>, "decode" | "forwardedTo" | "availability" | "state"> & {
   readonly state?: { readonly schema: StandardSchemaV1 } | undefined;
 };
-export type ForwardedEvent = Omit<AnyEventDefinition, "decode">;
+export type ForwardedEvent = Omit<AnyEventDefinition, "decode" | "forwardedTo">;
 
 /**
  * A capability whose calls go to a provider, for example the client of a server. `provider` gets the context of the
  * session, so a program can give each session its own provider. The input schema checks the input, and the provider
- * gets the input unchanged. The outcome of the provider is the outcome of the call: its value, its failure, or its
- * call failure with the same kind and message. The availability is the one that the provider gives in
- * `capabilities`. The capability keeps its state schema in the catalog, and has no state in a session.
+ * gets the input unchanged, or `{}` when there is no input schema. The outcome of the provider is the outcome of the
+ * call, and the schemas do not check it: its value, its failure, or its call failure with the same kind and message.
+ * The availability is the one that the provider gives in `capabilities`. The capability keeps its state schema in the
+ * catalog, and has no state in a session.
  */
 export function forwardCapability<Context, const Declaration extends ForwardedCapability<Context>>(
   declaration: Declaration,
@@ -47,6 +48,7 @@ export function forwardCapability<Context, const Declaration extends ForwardedCa
   const { id, input, state } = declaration;
   return {
     ...declaration,
+    availability: undefined,
     ...(state === undefined ? {} : { state: { schema: state.schema } }),
     forwardedTo: provider,
     decode: async (value) => {
@@ -59,8 +61,9 @@ export function forwardCapability<Context, const Declaration extends ForwardedCa
 
 /**
  * An event whose subscriptions go to a provider. Each occurrence of the provider is an occurrence of the event, with
- * its cursor. The cursor and `maxAgeMs` of the client go to the provider. A call failure of the provider ends the
- * subscription as a call failure of a handler does.
+ * its cursor, and the payload schema does not check it. The cursor and `maxAgeMs` of the client go to the provider. A
+ * refusal of the provider refuses the subscription with its kind, and a call failure of its occurrences ends the
+ * subscription with `internal`.
  */
 export function forwardEvent<Context, const Declaration extends ForwardedEvent>(
   declaration: Declaration,
@@ -69,6 +72,7 @@ export function forwardEvent<Context, const Declaration extends ForwardedEvent>(
   const { id, input } = declaration;
   return {
     ...declaration,
+    forwardedTo: provider,
     decode: async (value) => {
       const issues = await issuesOf(input, value);
       if (issues !== undefined) return { issues };

@@ -53,8 +53,8 @@ export interface Event<Input extends AnySchema = AnySchema, Payload extends AnyS
    * The things that happen, for an input that is already decoded. The stream starts at `resume`, or now when `resume`
    * has no cursor. A subscription ends when the stream ends, or when it is interrupted. Put the problems of the source
    * in the payload: a defect of the stream ends the subscription with the call failure `internal`. A `CallFailed`
-   * error ends the subscription with that call failure before the first occurrence, and with `internal` and its
-   * message after it.
+   * error of the stream ends the subscription with `internal` and its message. To refuse the subscription with its
+   * kind, `subscribe` in `make` gives an effect that fails with `CallFailed` before it gives the stream.
    */
   readonly subscribe: (input: Input["Type"], resume: Resume) => Stream.Stream<Emitted<Payload["Type"]>, CallFailed, R>;
   /**
@@ -198,9 +198,10 @@ export type Forwarded = Omit<Any, "pipeline">;
 
 /**
  * An event whose subscriptions go to a provider: the service `Provider.Provider`, or the provider that `provider`
- * gives. The input schema checks the input, and the provider gets the input unchanged, with the cursor and `maxAgeMs`.
- * Each occurrence of the provider is an occurrence of the event, with its cursor. A call failure of the provider ends
- * the subscription as a `CallFailed` of `subscribe` does.
+ * gives. The input schema checks the input, and the provider gets the input unchanged, or `{}` when there is no input
+ * schema, with the cursor and `maxAgeMs`. Each occurrence of the provider is an occurrence of the event, with its
+ * cursor, and the payload schema does not check it. A refusal of the provider refuses the subscription with its kind,
+ * and a call failure of its stream ends the subscription with `internal`.
  */
 export function forward<const D extends Forwarded>(declaration: D): D & Any<Provider>;
 export function forward<const D extends Forwarded, R>(declaration: D, provider: Effect.Effect<Shape, never, R>): D & Any<R>;
@@ -214,7 +215,7 @@ export function forward<const D extends Forwarded, R>(declaration: D, provider?:
       prepare: (untrusted) => decodeInput(untrusted).pipe(
         Effect.mapError((error) => describe(error.issue)),
         Effect.map((): Opener<unknown, R | Provider> => (resume) =>
-          Effect.flatMap(source, (provider) => provider.subscribe(declaration.id, untrusted, resume))),
+          Effect.flatMap(source, (provider) => provider.subscribe(declaration.id, declaration.input === undefined ? {} : untrusted, resume))),
       ),
     },
   };

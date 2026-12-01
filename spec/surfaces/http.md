@@ -33,7 +33,7 @@ The deployment chooses a base URL. All paths are relative to it.
 `POST {base}/events/{id}` subscribes to an event. The body is the input.
 
 - **Cursor.** The `Last-Event-ID` header gives the cursor. The `maxAgeMs` query parameter gives `maxAgeMs`, for example `?maxAgeMs=60000`.
-- **Failures before the first occurrence.** The answer is a call failure, with the body `{ "kind", "message" }` and the status of the table above. The surface sends it before the stream starts.
+- **Failures before the start.** If the subscription cannot start, the answer is a call failure, with the body `{ "kind", "message" }` and the status of the table above. The surface sends it before the stream starts.
 - **Stream.** If the subscription starts, the answer has the status 200, the media type `text/event-stream`, and the header `Cache-Control: no-store`. The stream uses the framing of the "distinct connections" mode of the GraphQL over server-sent events protocol:
 
   | Message | Fields |

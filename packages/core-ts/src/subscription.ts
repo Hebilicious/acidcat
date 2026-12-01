@@ -100,7 +100,6 @@ export function runSubscription<Source, Payload>(parts: SubscriptionParts<Source
     settle();
   };
 
-  let delivered = false;
   void (async () => {
     try {
       const iterator = parts.source[Symbol.asyncIterator]();
@@ -115,11 +114,10 @@ export function runSubscription<Source, Payload>(parts: SubscriptionParts<Source
         const data = await parts.check(emitted.data);
         if (stopped) return;
         push(occurrenceOf(parts.name, { ...emitted, data }, () => crypto.randomUUID(), () => new Date()));
-        delivered = true;
       }
     } catch (cause) {
       if (stopped) return;
-      if (cause instanceof CallFailureError) return end({ failure: delivered ? new CallFailureError(callFailure("internal", cause.message)) : cause });
+      if (cause instanceof CallFailureError) return end({ failure: new CallFailureError(callFailure("internal", cause.message)) });
       parts.onDefect(cause);
       end({ failure: new CallFailureError(callFailure("internal", INTERNAL_MESSAGE)) });
     }

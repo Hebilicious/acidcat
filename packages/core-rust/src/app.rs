@@ -203,7 +203,7 @@ pub(crate) type ErasedEmitted = Emitted<Value>;
 pub(crate) type EventItems = BoxStream<'static, Result<ErasedEmitted, Defect>>;
 pub(crate) enum EventSource {
     Ready(EventItems),
-    Pending(BoxFuture<'static, Result<EventItems, CallFailure>>),
+    Forwarded(BoxFuture<'static, Result<EventItems, CallFailure>>),
 }
 
 pub(crate) type ErasedSubscribe<C> =
@@ -456,8 +456,9 @@ where
     }
 
     /// Forward each call to the provider that `provider` gives for the context of the session, for example an
-    /// [`crate::http::HttpClient`]. The session validates the input, and the provider gets it unchanged. The outcome of
-    /// the provider is the outcome of the call. The availability of the capability is the one that the provider gives.
+    /// [`crate::http::HttpClient`]. The session validates the input, and the provider gets it unchanged, or `{}` when
+    /// the capability has no input schema. The outcome of the provider is the outcome of the call, and the schemas do not
+    /// check it. The availability of the capability is the one that the provider gives.
     /// The capability keeps its state schema in the catalog, and has no state in a session.
     pub fn forward(
         mut self,
@@ -668,9 +669,9 @@ where
     P: Serialize + Send + 'static,
 {
     /// The provider of the event: a stream of occurrences for each subscription. An `Err` item, or a panic, ends the
-    /// subscription with the call failure `internal`. An `Err` item whose cause is a [`CallFailure`] ends it with that
-    /// call failure before the first occurrence, and with `internal` and its message after it. The end of the stream
-    /// ends the subscription as complete. When the subscription ends in another way, the core drops the stream.
+    /// subscription with the call failure `internal`. An `Err` item whose cause is a [`CallFailure`] ends it with
+    /// `internal` and the message of that call failure. To refuse the subscription with its kind, use
+    /// [`Self::try_subscribe`]. The end of the stream ends the subscription as complete. When the subscription ends in another way, the core drops the stream.
     pub fn subscribe<Provider, Occurrences>(self, provider: Provider) -> EventDefinition<C, X, P>
     where
         Provider: Fn(I, Subscription<C>) -> Occurrences + Send + Sync + 'static,
@@ -679,7 +680,8 @@ where
         self.try_subscribe(move |input, subscription| Ok(provider(input, subscription)))
     }
 
-    /// As [`Self::subscribe`], but the provider can refuse the subscription before it starts with a call failure.
+    /// As [`Self::subscribe`], but the provider can refuse the subscription before it starts with a call failure. The
+    /// client gets that call failure with its kind and its message.
     pub fn try_subscribe<S>(
         self,
         provider: impl Fn(I, Subscription<C>) -> Result<S, CallFailure> + Send + Sync + 'static,
@@ -708,13 +710,21 @@ where
     }
 
     /// Forward each subscription to the provider that `provider` gives for the context of the session, with the input,
-    /// the cursor and `maxAgeMs`. The occurrences of the provider, with their cursors, are the occurrences of the event.
+    /// the cursor and `maxAgeMs`. The occurrences of the provider, with their cursors, are the occurrences of the event,
+    /// and the payload schema does not check them. A refusal of the provider refuses the subscription with its kind, and
+    /// a call failure of its stream ends the subscription with `internal`.
     pub fn forward(
         self,
         provider: impl Fn(&C) -> Arc<dyn Provider> + Send + Sync + 'static,
     ) -> EventDefinition<C, X, P> {
         let id = Arc::<str>::from(self.id.as_str());
+        let has_input = self.input.is_some();
         self.finish(Arc::new(move |input, subscription| {
+            let input = if has_input {
+                input
+            } else {
+                Value::Object(serde_json::Map::new())
+            };
             let provider = provider(subscription.context());
             let id = id.clone();
             let options = SubscribeOptions {
@@ -722,7 +732,7 @@ where
                 cursor: subscription.cursor,
                 max_age_ms: subscription.max_age_ms.map(|ms| ms as f64),
             };
-            Ok(EventSource::Pending(Box::pin(async move {
+            Ok(EventSource::Forwarded(Box::pin(async move {
                 let stream = provider.subscribe(&id, input, options).await?;
                 Ok(stream
                     .map_ok(|item| Emitted {

@@ -36,9 +36,9 @@ If more than one kind applies, use the first kind in the table.
 
 A provider can **forward** a capability or an event to a second provider, for example to the HTTP surface of the application on a server.
 
-- The first provider validates the input, as for each call. The second provider gets the input without change, and validates it again.
+- The first provider validates the input, as for each call. The second provider gets the input without change, and validates it again. If there is no input schema, the second provider gets an empty object.
 - The outcome of the second provider MUST reach the client without change: the value, the failure, or the call failure with its kind and its message.
-- For an event, the second provider gets the input, the cursor and `maxAgeMs`. The client gets the occurrences of the second provider, with their cursors. The subscription ends when the subscription of the second provider ends, in the same way.
+- For an event, the second provider gets the input, the cursor and `maxAgeMs`. If the second provider refuses the subscription, the subscription fails with that call failure, with its kind and its message. The client gets the occurrences of the second provider without change, with their cursors. The subscription ends when the subscription of the second provider ends, as [Ending](events.md#ending) tells.
 - When the client cancels the call or the subscription, the first provider cancels the forwarded call or subscription.
 - A surface can show the availability that the second provider gives for a forwarded capability, or show the capability as available. If the second provider refuses a call as `unavailable`, the call fails as `unavailable`.
 

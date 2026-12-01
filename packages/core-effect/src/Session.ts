@@ -258,23 +258,23 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         };
         const buffer = yield* truncatingBuffer<P>(capacity);
         const subscriptionScope = yield* Effect.scope;
-        const stream: Stream.Stream<Emitted<P>, Event.PayloadDisagrees | CallFailed, R> = yield* inSession(
-          Scope.provide(Effect.suspend(() => opener(where)), subscriptionScope),
-        ).pipe(Effect.catchDefect((defect) => Effect.succeed(Stream.die(defect))));
-        let delivered = false;
+        const opening = yield* FiberSet.run(running, inSession(Scope.provide(Effect.suspend(() => opener(where)), subscriptionScope)));
+        const opened = yield* Fiber.await(opening).pipe(Effect.onInterrupt(() => Fiber.interrupt(opening)));
+        if (Exit.isFailure(opened) && Cause.hasInterruptsOnly(opened.cause)) {
+          return yield* new CallFailed(callFailure("cancelled", "The subscription was cancelled."));
+        }
+        const stream: Stream.Stream<Emitted<P>, Event.PayloadDisagrees | CallFailed, R> = yield* Exit.match(opened, {
+          onSuccess: Effect.succeed,
+          onFailure: (cause) => Effect.catchDefect(Effect.failCause(cause), (defect) => Effect.succeed(Stream.die(defect))),
+        });
         const provider = stream.pipe(
-          Stream.runForEach((emitted) =>
-            Effect.sync(() => {
-              buffer.offer(occurrenceOf(id, emitted, newEventId, () => new Date()));
-              delivered = true;
-            }),
-          ),
+          Stream.runForEach((emitted) => Effect.sync(() => buffer.offer(occurrenceOf(id, emitted, newEventId, () => new Date())))),
           Effect.exit,
           Effect.flatMap((exit) => {
             if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) return buffer.end;
             const error = Cause.findErrorOption(exit.cause);
             if (error._tag === "Some" && error.value instanceof CallFailed) {
-              return buffer.fail(delivered ? new CallFailed(callFailure("internal", error.value.message)) : error.value);
+              return buffer.fail(new CallFailed(callFailure("internal", error.value.message)));
             }
             const disagrees = error._tag === "Some";
             return Effect.logError(disagrees ? "An event gave a payload that does not agree with its schema" : "An event failed with a defect", Cause.pretty(exit.cause)).pipe(

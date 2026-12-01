@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { isJsonObject } from "@acid-cat/spec-ts";
-import { Cause, Console, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Sink, Stdio, Stream } from "effect";
+import { isJsonObject, unavailable } from "@acid-cat/spec-ts";
+import { Cause, Console, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Sink, Stdio, Stream, SubscriptionRef } from "effect";
 
 import { App, Capability, Cli, Event, Http, Mcp, Provider, Session } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
@@ -43,10 +43,12 @@ const pump = App.make({
       id: "pump.levels",
       description: "The level of the pump changed.",
       audience: ["cli"],
-      input: Schema.Struct({ late: Schema.optionalKey(Schema.Boolean) }),
+      input: Schema.Struct({ refuse: Schema.optionalKey(Schema.Boolean) }),
       payload: Schema.Struct({ level: Schema.Number }),
-      subscribe: ({ late }) =>
-        late === true ? Stream.concat(Stream.make({ data: { level: 1 } }), Stream.fail(new Session.CallFailed({ kind: "unavailable", message: "The pump stopped." }))) : Effect.fail(new Session.CallFailed({kind: "invalid-input", message: "Give a start level."})),
+      subscribe: ({ refuse }) => {
+        const failure = new Session.CallFailed({ kind: "unavailable", message: "The pump is off." });
+        return refuse === true ? Effect.fail(failure) : Stream.fail(failure);
+      },
     }),
   ],
 });
@@ -78,14 +80,17 @@ describe("a handler that ends with a call failure", () => {
     assert.deepEqual(await called.json(), { kind: "unavailable", message: "The pump is starting." });
   });
 
-  test("ends a subscription with that call failure before the first occurrence, and with internal after it", async () => {
-    const failure = JSON.stringify({ kind: "internal", message: "The pump stopped." });
-    const before = await cli(pump, Layer.empty, ["watch", "pump.levels"]);
-    assert.deepEqual([before.code, before.stdout, before.stderr], [3, [], [JSON.stringify({kind: "invalid-input", message: "Give a start level."})]]);
-    const after = await cli(pump, Layer.empty, ["watch", "pump.levels", "--late"]);
-    assert.equal(after.code, 5);
-    assert.partialDeepStrictEqual(after.stdout.map(parse), [{ name: "pump.levels", data: { level: 1 } }]);
-    assert.deepEqual(after.stderr, [failure]);
+  test("refuses a subscription at its start with its kind, and ends a stream that fails with internal", async () => {
+    const http = Http.toWebHandler(pump, Layer.empty, { allowedOrigins: [], target: "cli" });
+    const watch = async (input: { readonly refuse?: true }) => {
+      const run = await cli(pump, Layer.empty, ["watch", "pump.levels", ...(input.refuse === true ? ["--refuse"] : [])]);
+      const answer = await http(new Request("https://pump.example/events/pump.levels", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }));
+      return [run.code, run.stderr, answer.status, await answer.text()];
+    };
+    const refused = JSON.stringify({ kind: "unavailable", message: "The pump is off." });
+    const failed = JSON.stringify({ kind: "internal", message: "The pump is off." });
+    assert.deepEqual(await watch({ refuse: true }), [4, [refused], 503, refused]);
+    assert.deepEqual(await watch({}), [5, [failed], 200, `event: error\ndata: ${failed}\n\n`]);
   });
 });
 
@@ -106,14 +111,14 @@ const ticks = () => {
 const forwarding = App.make({
   targets: { cli: { surfaces: ["cli", "mcp"] } },
   capabilities: [
-    Capability.forward(capabilityOf("fixture.echo")),
+    Capability.forward({ ...capabilityOf("fixture.echo"), availability: SubscriptionRef.make(unavailable("local gate")) }),
     Capability.forward(capabilityOf("fixture.refuse")),
     Capability.forward(capabilityOf("fixture.crash")),
     Capability.forward(capabilityOf("fixture.toggle")),
     Capability.forward({ ...capabilityOf("fixture.switch.set"), input: Schema.Record(Schema.String, Schema.Json) }),
     Capability.forward({ ...capabilityOf("fixture.hidden"), audience: ["cli"] }),
   ],
-  events: [Event.forward(ticks())],
+  events: [Event.forward({ ...ticks(), payload: Schema.Struct({ n: Schema.String }) })],
 });
 
 async function server(context: { after: (fn: () => Promise<void>) => void }): Promise<string> {
@@ -166,13 +171,19 @@ describe("a forwarded declaration", () => {
 
   test("goes to a provider of the program that changes the input of one capability, through the command line and MCP through stdio", async (context) => {
     const client = Http.client(await server(context));
+    const inputs: unknown[] = [];
     const shouting: Provider.Shape = {
       capabilities: client.capabilities,
-      invoke: (id, input) => client.invoke(id, id === "fixture.echo" && isJsonObject(input) && typeof input.text === "string" ? { ...input, text: input.text.toUpperCase() } : input),
+      invoke: (id, input) => {
+        inputs.push(input);
+        return client.invoke(id, id === "fixture.echo" && isJsonObject(input) && typeof input.text === "string" ? { ...input, text: input.text.toUpperCase() } : input);
+      },
       subscribe: client.subscribe,
     };
     const run = await cli(forwarding, through(shouting), ["fixture", "echo", "--text", "hi"]);
     assert.deepEqual([run.code, run.stdout], [0, [JSON.stringify({ text: "HI" })]]);
+    await cli(forwarding, through(shouting), ["call", "fixture.refuse", '{"x":42}']);
+    assert.deepEqual(inputs.at(-1), {});
 
     const answer = await Effect.runPromise(
       Effect.scoped(
@@ -197,5 +208,27 @@ describe("a forwarded declaration", () => {
       ),
     );
     assert.partialDeepStrictEqual(answer, { id: 1, result: { structuredContent: { text: "HI" } } });
+  });
+
+  test("ends as cancelled when the session closes while the provider opens the subscription", async () => {
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const opening = yield* Deferred.make<void>();
+        const waiting: Provider.Shape = {
+          capabilities: Effect.succeed([]),
+          invoke: () => Effect.never,
+          subscribe: () => Effect.andThen(Deferred.succeed(opening, undefined), Effect.never),
+        };
+        const app = App.make({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [], events: [Event.forward(ticks(), Effect.succeed(waiting))] });
+        const sessionScope = yield* Scope.make();
+        const session = yield* Session.make(app, { target: "cli" }).pipe(Scope.provide(sessionScope));
+        const subscriber = yield* Effect.scoped(session.subscribe("fixture.ticks", { count: 1 })).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(opening);
+        yield* Scope.close(sessionScope, Exit.void);
+        return yield* Fiber.await(subscriber);
+      }),
+    );
+    const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : undefined;
+    assert.equal(failure?._tag === "Some" ? failure.value.kind : undefined, "cancelled");
   });
 });
