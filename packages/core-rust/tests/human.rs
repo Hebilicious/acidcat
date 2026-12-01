@@ -55,6 +55,27 @@ fn last() -> CapabilityDefinition<(), acid_cat_core::NoInput, Option<Count>> {
         .run(|(), _| async { Ok(None) })
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct Text {
+    text: String,
+}
+
+fn report() -> CapabilityDefinition<(), Text, String> {
+    Capability::new("probe.report", "Give the text as a report.")
+        .audience(["cli"])
+        .input::<Text>()
+        .output_schema::<String>(json!({ "type": "string", "contentMediaType": "text/plain" }))
+        .run(|Text { text }, _| async move { Ok(text) })
+}
+
+fn quote() -> CapabilityDefinition<(), Text, String> {
+    Capability::new("probe.quote", "Give the text.")
+        .audience(["cli"])
+        .input::<Text>()
+        .output_schema::<String>(json!({ "type": "string" }))
+        .run(|Text { text }, _| async move { Ok(text) })
+}
+
 fn probe() -> Arc<Application<()>> {
     App::new()
         .target("cli", ["cli"])
@@ -63,6 +84,8 @@ fn probe() -> Arc<Application<()>> {
         .capability(jam())
         .capability(reset())
         .capability(last())
+        .capability(report())
+        .capability(quote())
         .build()
         .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"))
 }
@@ -71,6 +94,7 @@ struct Ran {
     code: i32,
     stdout: String,
     stderr: String,
+    document: String,
 }
 
 async fn run_with(
@@ -89,10 +113,12 @@ async fn run_options(options: &CliOptions, args: &[&str]) -> Result<Ran, String>
         Arc::new(Mutex::new(Vec::<String>::new())),
         Arc::new(Mutex::new(Vec::<String>::new())),
     );
-    let (out, err) = (stdout.clone(), stderr.clone());
+    let document = Arc::new(Mutex::new(String::new()));
+    let (out, err, written) = (stdout.clone(), stderr.clone(), document.clone());
     let mut io = CliIo {
         stdout: Box::new(move |text| out.lock().unwrap().push(text.to_owned())),
         stderr: Box::new(move |text| err.lock().unwrap().push(text.to_owned())),
+        write: Box::new(move |text| written.lock().unwrap().push_str(text)),
         cancel: CancellationToken::new(),
     };
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
@@ -101,10 +127,12 @@ async fn run_options(options: &CliOptions, args: &[&str]) -> Result<Ran, String>
         stdout.lock().unwrap().join("\n"),
         stderr.lock().unwrap().join("\n"),
     );
+    let document = document.lock().unwrap().clone();
     Ok(Ran {
         code,
         stdout,
         stderr,
+        document,
     })
 }
 
@@ -272,4 +300,39 @@ async fn a_capability_with_no_output_schema_writes_nothing_in_each_form_and_one_
     }
     let null = run_with(None, &["probe", "last"], None).await.unwrap();
     assert_eq!((null.code, null.stdout.as_str()), (exit::VALUE, "null"));
+}
+
+const DOCUMENT: &str = "say \"hi\" \\ to\nété 日本";
+
+#[tokio::test]
+async fn a_document_is_written_as_it_is_in_each_form_and_a_string_with_no_media_type_is_json() {
+    let human = || {
+        let formats = CliFormats::new().capability(&report(), |_: &String, _| "formatted".into());
+        CliOutput::new()
+            .switch(["-h"], OutputForm::Human)
+            .formats(formats)
+    };
+    for text in [DOCUMENT, ""] {
+        for form in [&[][..], &["-h"]] {
+            let args: Vec<&str> = [form, &["probe", "report", "--text", text]].concat();
+            let ran = run_with(Some(human()), &args, None).await.unwrap();
+            assert_eq!(
+                (
+                    ran.code,
+                    ran.document.as_str(),
+                    ran.stdout.as_str(),
+                    ran.stderr.as_str()
+                ),
+                (exit::VALUE, text, "", ""),
+                "{args:?}"
+            );
+        }
+    }
+    let quoted = run_with(None, &["probe", "quote", "--text", DOCUMENT], None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (quoted.stdout, quoted.document),
+        (serde_json::to_string(DOCUMENT).unwrap(), String::new())
+    );
 }

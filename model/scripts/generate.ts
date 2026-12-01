@@ -118,6 +118,38 @@ const callEnd = (value: unknown): "value" | "failure" | "call-failure" => {
   return tag === "EndsWithValue" ? "value" : tag === "EndsWithFailure" ? "failure" : "call-failure";
 };
 
+const REFERRED_TYPE = "Report";
+
+function schemaMembers(value: unknown): { readonly [key: string]: unknown } {
+  const typeOf = variant(field(value, "typeOf"), ["NoType", "OneType", "TypeList"]);
+  const mediaType = variant(field(value, "mediaType"), ["NoMediaType", "MediaType", "MediaTypeNotText"]);
+  return {
+    ...(typeOf.tag === "OneType" ? { type: string(typeOf.value) } : typeOf.tag === "TypeList" ? { type: list(typeOf.value).map(string) } : {}),
+    ...(mediaType.tag === "MediaType" ? { contentMediaType: string(mediaType.value) } : mediaType.tag === "MediaTypeNotText" ? { contentMediaType: 7 } : {}),
+    ...(boolean(field(value, "encoded")) ? { contentEncoding: "base64" } : {}),
+  };
+}
+
+function outputSchema(value: unknown): { readonly output?: unknown; readonly $defs: { readonly [name: string]: unknown } } {
+  const schema = variant(value, ["NoOutputSchema", "Given"]);
+  if (schema.tag === "NoOutputSchema") return { $defs: {} };
+  const own = schemaMembers(field(schema.value, "own"));
+  const referred = variant(field(schema.value, "referred"), ["NoReference", "RefersTo"]);
+  if (referred.tag === "NoReference") return { output: own, $defs: {} };
+  return { output: { $ref: `#/$defs/${REFERRED_TYPE}`, ...own }, $defs: { [REFERRED_TYPE]: schemaMembers(referred.value) } };
+}
+
+function outputKind(value: unknown): { readonly kind: "none" | "document" | "other"; readonly mediaType?: string } {
+  const kind = variant(value, ["NoOutput", "DocumentOutput", "OtherOutput"]);
+  if (kind.tag === "DocumentOutput") return { kind: "document", mediaType: string(kind.value) };
+  return { kind: kind.tag === "NoOutput" ? "none" : "other" };
+}
+
+const written = (value: unknown): "nothing" | "form" | "document" => {
+  const { tag } = variant(value, ["WritesNothing", "WritesInForm", "WritesDocument"]);
+  return tag === "WritesNothing" ? "nothing" : tag === "WritesInForm" ? "form" : "document";
+};
+
 const fallback = (value: unknown): "auto" | "json" => (variant(value, ["AutoDefault", "JsonDefault"]).tag === "AutoDefault" ? "auto" : "json");
 
 function modelState(file: string, main: string): unknown {
@@ -235,9 +267,10 @@ const cases = {
   },
   help: list(field(state, "helpCases")).map((each) => ({ flag: flag(field(each, "flag")), line: text(field(each, "line")) })),
   results: list(field(state, "resultCases")).map((each) => ({
-    hasOutputSchema: boolean(field(each, "hasOutputSchema")),
+    ...outputSchema(field(each, "schema")),
+    ...outputKind(field(each, "kind")),
     end: callEnd(field(each, "end")),
-    writes: boolean(field(each, "writes")),
+    written: written(field(each, "written")),
   })),
 };
 

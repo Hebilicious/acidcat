@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Cause, Console, Effect, Exit, Layer, Schema, Stdio, Stream } from "effect";
+import { Cause, Console, Effect, Exit, Layer, Schema, Sink, Stdio, Stream } from "effect";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 
 import { App, Capability, Cli, Event } from "../src/index.ts";
@@ -30,26 +30,46 @@ const fill = Capability.make({
 
 const last = Capability.make({ id: "probe.last", description: "Give the last level, or null.", audience: ["cli"], output: Schema.NullOr(Level), run: () => Effect.succeed(null) });
 
+const report = Capability.make({
+  id: "probe.report",
+  description: "Give the text as a report.",
+  audience: ["cli"],
+  input: Schema.Struct({ text: Schema.String }),
+  output: App.withJsonSchema(Schema.String, { type: "string", contentMediaType: "text/plain" }),
+  run: ({ text }) => Effect.succeed(text),
+});
+
+const quote = Capability.make({ id: "probe.quote", description: "Give the text.", audience: ["cli"], input: Schema.Struct({ text: Schema.String }), output: Schema.String, run: ({ text }) => Effect.succeed(text) });
+
 const tick = Event.make({ id: "probe.tick", description: "Give one tick, then end.", audience: ["cli"], subscribe: () => Stream.make({ data: {} }) });
 
-const probe = App.make({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { "--now": App.alias(level) } } } }, capabilities: [level, fill, last], events: [tick] });
+const probe = App.make({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { "--now": App.alias(level) } } } }, capabilities: [level, fill, last, report, quote], events: [tick] });
 
-const runWith = (output: Cli.Output | undefined, args: readonly string[], stdoutIsTerminal = false) =>
+const runWithDocuments = (output: Cli.Output | undefined, args: readonly string[], stdoutIsTerminal = false) =>
   Effect.gen(function* () {
     const stdout: string[] = [];
     const stderr: string[] = [];
+    const documents: string[] = [];
     const captured = { ...console, log: (text: string) => stdout.push(text), error: (text: string) => stderr.push(text) };
+    const written = (chunk: string | Uint8Array) => Effect.sync(() => documents.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)));
+    const stdio = Layer.effect(
+      Stdio.Stdio,
+      Effect.map(Effect.service(Stdio.Stdio), (stdio) => ({ ...stdio, args: Effect.succeed(args), stdout: () => Sink.forEach(written) })),
+    );
     const before = process.exitCode;
     process.exitCode = 0;
     yield* Cli.run(probe, { name: "probe", version: "0.0.0", output }).pipe(
       Effect.provideService(Console.Console, captured),
       Effect.provideService(Cli.Terminal, { stdoutIsTerminal, environment: { NO_COLOR: "1" } }),
-      Effect.provide(Layer.provideMerge(Layer.effect(Stdio.Stdio, Effect.map(Effect.service(Stdio.Stdio), (stdio) => ({ ...stdio, args: Effect.succeed(args) }))), NodeServices.layer)),
+      Effect.provide(Layer.provideMerge(stdio, NodeServices.layer)),
     );
     const code = process.exitCode;
     process.exitCode = before;
-    return { code, stdout: stdout.join("\n"), stderr: stderr.join("\n") };
+    return { code, stdout: stdout.join("\n"), stderr: stderr.join("\n"), documents };
   });
+
+const runWith = (output: Cli.Output | undefined, args: readonly string[], stdoutIsTerminal = false) =>
+  Effect.map(runWithDocuments(output, args, stdoutIsTerminal), ({ code, stdout, stderr }) => ({ code, stdout, stderr }));
 
 const runHuman = (formats: readonly App.Format[], ...args: string[]) => runWith({ default: "auto", formats }, args, true);
 
@@ -221,4 +241,18 @@ test("a capability with no output schema writes nothing in each form, and one wh
   assert.deepEqual(json, { code: 0, stdout: "", stderr: "" });
   assert.deepEqual(text, { code: 0, stdout: "", stderr: "" });
   assert.deepEqual(nullable, { code: 0, stdout: "null", stderr: "" });
+});
+
+const DOCUMENT = 'say "hi" \\ to\nété 日本';
+
+test("a document is written as it is in each form, and a string with no media type is JSON", async () => {
+  const output: Cli.Output = { flags: [{ names: ["-h"], form: "human" }], formats: [App.format(report, () => "formatted")] };
+  for (const text of [DOCUMENT, ""]) {
+    const results = await Effect.runPromise(
+      Effect.all([runWithDocuments(output, ["probe", "report", "--text", text]), runWithDocuments(output, ["-h", "probe", "report", "--text", text])]),
+    );
+    for (const result of results) assert.deepEqual(result, { code: 0, stdout: "", stderr: "", documents: [text] });
+  }
+  const quoted = await Effect.runPromise(runWithDocuments(undefined, ["probe", "quote", "--text", DOCUMENT]));
+  assert.deepEqual(quoted, { code: 0, stdout: JSON.stringify(DOCUMENT), stderr: "", documents: [] });
 });

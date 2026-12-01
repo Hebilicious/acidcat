@@ -158,9 +158,27 @@ module cliOutputCases {
 
   pure val HELP_CASES = HELP_FLAGS.foldl([], (cases, flag) => cases.append({ flag: flag, line: helpLine(flag) }))
 
-  pure val RESULT_CASES = [true, false].foldl([], (cases, hasOutputSchema) =>
-    [EndsWithValue, EndsWithFailure, EndsWithCallFailure].foldl(cases, (more, end) =>
-      more.append({ hasOutputSchema: hasOutputSchema, end: end, writes: writesResult(hasOutputSchema, end) })))
+  pure val TYPE_MEMBERS: List[TypeMember] = [NoType, OneType("string"), OneType("object"), TypeList(["string", "null"])]
+
+  pure val MEDIA_TYPE_MEMBERS: List[MediaTypeMember] = [NoMediaType, MediaType("text/plain"), MediaType("text/csv"), MediaTypeNotText]
+
+  pure def membersOf(encodings: List[bool]): List[Members] =
+    TYPE_MEMBERS.foldl([], (every, typeOf) => MEDIA_TYPE_MEMBERS.foldl(every, (byMedia, mediaType) =>
+      encodings.foldl(byMedia, (more, encoded) => more.append({ typeOf: typeOf, mediaType: mediaType, encoded: encoded }))))
+
+  pure val OWN_SCHEMAS: List[OutputSchema] =
+    membersOf([false, true]).foldl([], (schemas, members) => schemas.append(Given({ own: members, referred: NoReference })))
+
+  pure val REFERRING_SCHEMAS: List[OutputSchema] = membersOf([false]).foldl([], (schemas, own) =>
+    membersOf([false]).foldl(schemas, (more, referred) => more.append(Given({ own: own, referred: RefersTo(referred) }))))
+
+  pure val OUTPUT_SCHEMAS: List[OutputSchema] = [NoOutputSchema].concat(OWN_SCHEMAS).concat(REFERRING_SCHEMAS)
+
+  pure val RESULT_CASES = OUTPUT_SCHEMAS.foldl([], (cases, schema) =>
+    [EndsWithValue, EndsWithFailure, EndsWithCallFailure].foldl(cases, (more, end) => {
+      val kind = outputKind(schema)
+      more.append({ schema: schema, kind: kind, end: end, written: written(kind, end) })
+    }))
 
   var data: {
     ciVariable: str,
@@ -189,7 +207,7 @@ module cliOutputCases {
 
   var helpCases: List[{ flag: OutputFlag, line: Text }]
 
-  var resultCases: List[{ hasOutputSchema: bool, end: CallEnd, writes: bool }]
+  var resultCases: List[{ schema: OutputSchema, kind: OutputKind, end: CallEnd, written: Written }]
 
   action init = all {
     data' = {

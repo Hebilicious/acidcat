@@ -478,10 +478,11 @@ mod tests {
 
         let (app, output) = aircon();
         let written = Arc::new(Mutex::new(String::new()));
-        let stdout = written.clone();
+        let (stdout, document) = (written.clone(), written.clone());
         let mut io = CliIo {
             stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
             stderr: Box::new(|text| panic!("no text on standard error: {text}")),
+            write: Box::new(move |text| document.lock().unwrap().push_str(text)),
             cancel: CancellationToken::new(),
         };
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();

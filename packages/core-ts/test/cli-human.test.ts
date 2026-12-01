@@ -25,6 +25,17 @@ const reset = defineCapability({ id: "probe.reset", description: "Reset the prob
 
 const last = defineCapability({ id: "probe.last", description: "Give the last reading, or null.", audience: ["cli"], output: Probe.nullable(), run: () => ok(null) });
 
+const report = defineCapability({
+  id: "probe.report",
+  description: "Give the text as a report.",
+  audience: ["cli"],
+  input: z.object({ text: z.string() }),
+  output: z.string().meta({ contentMediaType: "text/plain" }),
+  run: ({ text }) => ok(text),
+});
+
+const quote = defineCapability({ id: "probe.quote", description: "Give the text.", audience: ["cli"], input: z.object({ text: z.string() }), output: z.string(), run: ({ text }) => ok(text) });
+
 const tick = defineEvent({
   id: "probe.tick",
   description: "A tick of the probe occurred.",
@@ -34,7 +45,7 @@ const tick = defineEvent({
   },
 });
 
-const app = defineApp({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { "--now": cliAlias(clock) } } } }, capabilities: [read, clock, reset, last], events: [tick] });
+const app = defineApp({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { "--now": cliAlias(clock) } } } }, capabilities: [read, clock, reset, last, report, quote], events: [tick] });
 
 const toJsonSchema: ToJsonSchema = (schema) => {
   if (!(schema instanceof z.ZodType)) throw new Error("The probe has only Zod schemas.");
@@ -203,4 +214,25 @@ test("a capability with no output schema writes nothing in each form, and one wh
   assert.deepEqual(await runWith(human, ["probe", "reset"]), { code: 0, out: [], err: [] });
   assert.deepEqual(await runWith(human, ["-h", "probe", "reset"]), { code: 0, out: [], err: [] });
   assert.deepEqual(await runWith(undefined, ["probe", "last"]), { code: 0, out: ["null"], err: [] });
+});
+
+const DOCUMENT = 'say "hi" \\ to\nété 日本';
+
+test("a document is written as it is in each form, and a string with no media type is JSON", async () => {
+  const output: CliOutput = { flags: [{ names: ["-h"], form: "human" }], formats: [cliFormat(report, { value: () => "formatted" })] };
+  const written = async (args: readonly string[]) => {
+    const documents: string[] = [];
+    const out: string[] = [];
+    const code = await runCli(app, { name: "probe", version: "0.0.0", context: {}, toJsonSchema, output }, args, {
+      stdout: (text) => out.push(text),
+      stderr: (text) => out.push(text),
+      write: (text) => documents.push(text),
+    });
+    return { code, documents, out };
+  };
+  for (const text of [DOCUMENT, ""]) {
+    assert.deepEqual(await written(["probe", "report", "--text", text]), { code: 0, documents: [text], out: [] });
+    assert.deepEqual(await written(["-h", "probe", "report", "--text", text]), { code: 0, documents: [text], out: [] });
+  }
+  assert.deepEqual(await written(["probe", "quote", "--text", DOCUMENT]), { code: 0, documents: [], out: [JSON.stringify(DOCUMENT)] });
 });

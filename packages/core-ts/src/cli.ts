@@ -10,16 +10,17 @@ import {
   cliCommandList,
   cliEventUsage,
   cliExitCode,
-  cliWritesResult,
   cliHelp,
   cliInputSchema,
   cliJsonArray,
+  cliOutputKind,
   cliPositions,
   cliReadArguments,
   cliRepeatedItems,
   cliResolve,
   cliUsage,
   cliValueFlags,
+  cliWritten,
   commandPath,
   INTERRUPT_GRACE_MS,
   isCallFailure,
@@ -68,6 +69,11 @@ export interface CliOptions<Context> {
 export interface CliIo {
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
+  /**
+   * Write a document to standard output as it is, with no line feed after it (spec/surfaces/cli.md#documents). The
+   * default is `stdout`.
+   */
+  readonly write?: ((text: string) => void) | undefined;
   readonly signal?: AbortSignal | undefined;
   /** The form that `default: "auto"` of the option `output` gives. The default is `"json"`. */
   readonly output?: CliForm | undefined;
@@ -111,6 +117,7 @@ export function main<Context>(app: App<Context>, options: CliOptions<Context>, a
   void runCli(app, options, args, {
     stdout: (text) => process.stdout.write(`${text}\n`),
     stderr: (text) => process.stderr.write(`${text}\n`),
+    write: (text) => process.stdout.write(text),
     signal: interrupt.signal,
     output: autoForm(process.stdout.isTTY, process.env),
     color: process.stdout.isTTY && (process.env.NO_COLOR ?? "") === "",
@@ -193,10 +200,13 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const tag = isJsonObject(failure) && typeof failure._tag === "string" ? failure._tag : undefined;
     await show(tag === undefined ? undefined : format?.failures.get(tag), failure);
   };
-  const hasOutputSchema = (id: string | undefined): boolean => id !== undefined && ownMember(catalog.capabilities, id)?.output !== undefined;
+  const outputKind = (id: string | undefined) => cliOutputKind(id === undefined ? undefined : ownMember(catalog.capabilities, id)?.output, types);
+  const writeDocument = io.write ?? io.stdout;
   const print = async (outcome: Outcome<unknown, unknown>, id?: string): Promise<number> => {
-    if (!cliWritesResult(outcome, hasOutputSchema(id))) return cliExitCode(outcome);
-    if (isCallFailure(outcome)) printFailure(outcome);
+    const written = cliWritten(outcome, outputKind(id));
+    if (written === "nothing") return cliExitCode(outcome);
+    if (written === "document" && !isCallFailure(outcome) && outcome.ok && typeof outcome.value === "string") writeDocument(outcome.value);
+    else if (isCallFailure(outcome)) printFailure(outcome);
     else if (output === "human" && id !== undefined) await printHuman(id, outcome);
     else io.stdout(jsonText(outcome.ok ? outcome.value : outcome.error));
     return cliExitCode(outcome);
@@ -324,12 +334,14 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
         jsonText([
           ...Object.entries(catalog.capabilities).map(([id, capability]) => {
             const usages = aliasUsages("capability", id);
+            const result = outputKind(id);
             return {
               kind: "capability",
               id,
               description: capability.description,
               ...listedAvailability(availability, id),
               usage: usageOf(id),
+              ...(result.kind === "document" ? { mediaType: result.mediaType } : {}),
               ...(usages.length > 0 ? { aliases: usages } : {}),
             };
           }),

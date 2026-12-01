@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { z } from "zod";
 
-import { cliWritesResult } from "@acid-cat/spec-ts";
+import { cliOutputKind, cliWritten } from "@acid-cat/spec-ts";
 import type { Outcome } from "@acid-cat/spec-ts";
 
 import { autoForm, outputChoice, outputErrors, outputFlagHelp, outputRun } from "../src/cli-output.ts";
@@ -36,7 +36,16 @@ const Cases = z.object({
     ),
   }),
   help: z.array(z.object({ flag: Flag, line: z.string() })),
-  results: z.array(z.object({ hasOutputSchema: z.boolean(), end: z.enum(["value", "failure", "call-failure"]), writes: z.boolean() })),
+  results: z.array(
+    z.object({
+      output: z.record(z.string(), z.unknown()).optional(),
+      $defs: z.record(z.string(), z.record(z.string(), z.unknown())),
+      kind: z.enum(["none", "document", "other"]),
+      mediaType: z.string().optional(),
+      end: z.enum(["value", "failure", "call-failure"]),
+      written: z.enum(["nothing", "form", "document"]),
+    }),
+  ),
 });
 
 const cases = Cases.parse(JSON.parse(readFileSync(new URL("fixtures/cli-output-cases.json", import.meta.url), "utf8")));
@@ -77,6 +86,11 @@ const ENDS: { readonly [end in "value" | "failure" | "call-failure"]: Outcome<un
   "call-failure": { kind: "internal", message: "The call failed." },
 };
 
-test("the result of each end of a call is written or not as in the model", () => {
-  for (const { hasOutputSchema, end, writes } of cases.results) assert.equal(cliWritesResult(ENDS[end], hasOutputSchema), writes, JSON.stringify({ hasOutputSchema, end }));
+test("the output schema and the end of each call give what the command line writes, as in the model", () => {
+  for (const { output, $defs, kind, mediaType, end, written } of cases.results) {
+    const actual = cliOutputKind(output, $defs);
+    const where = JSON.stringify({ output, $defs, end });
+    assert.deepEqual(actual, kind === "document" ? { kind, mediaType } : { kind }, where);
+    assert.equal(cliWritten(ENDS[end], actual), written, where);
+  }
 });

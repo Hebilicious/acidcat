@@ -24,7 +24,7 @@ A protocol surface that serves the catalog of a target as a command line. The co
   A required repeated flag MUST occur at least once. If an optional repeated flag does not occur, the input does not have the property. An `array` with other items, or with no `items` schema, takes JSON text.
 
 - **First `--`.** A program MUST ignore a first argument `--`: `aircon -- status` is `aircon status`. Package runners, such as `pnpm` and `npx`, pass this `--` to the program. A `--` after the first argument is an argument.
-- **Generic commands.** `call <id> [input]` calls a capability with its input as JSON text. The default input is `{}`. Use `call` when the input schema has no top-level `properties` member. `list` writes a JSON array: one item for each capability of the target, then one item for each event of the target. A capability has `kind: "capability"`, `id`, `description`, `available` and `usage`. A capability with one or more [aliases](#aliases) also has `aliases`: the usage of each alias, in code point order of the names of the aliases. An event has `kind: "event"`, `id`, `description` and `usage`, and `aliases` in the same way.
+- **Generic commands.** `call <id> [input]` calls a capability with its input as JSON text. The default input is `{}`. Use `call` when the input schema has no top-level `properties` member. `list` writes a JSON array: one item for each capability of the target, then one item for each event of the target. A capability has `kind: "capability"`, `id`, `description`, `available` and `usage`. A capability with a [document output](#documents) also has `mediaType`: the media type of its documents. A capability with one or more [aliases](#aliases) also has `aliases`: the usage of each alias, in code point order of the names of the aliases. An event has `kind: "event"`, `id`, `description` and `usage`, and `aliases` in the same way.
 - **Usage.** The `usage` of a capability is one line of text that tells how to call it. Each part has one space before it:
 
   1. The name of the program.
@@ -164,9 +164,9 @@ A call failure before the subscription starts has the exit code of the table in 
 
 ## Outcomes
 
-The output is JSON. A result goes to standard output. A call failure goes to standard error as `{ "kind", "message" }`.
+The output is JSON, except the value of a [document output](#documents). A result goes to standard output. A call failure goes to standard error as `{ "kind", "message" }`.
 
-A core MAY also write a form of the output for a person. That form, and the way to choose it, are a concern of the core. The flags that choose the form are flags that the application adds. When standard output is not a terminal, the output MUST be JSON, unless the user asks for another form. The exit code and the stream of each outcome are the same in each form.
+A core MAY also write a form of the output for a person. That form, and the way to choose it, are a concern of the core. The flags that choose the form are flags that the application adds. When standard output is not a terminal, the output MUST be JSON, unless the user asks for another form or the result is the value of a document output. The exit code and the stream of each outcome are the same in each form.
 
 When standard output is not a terminal, the program SHOULD write a result, a failure and the output of `list` in the JSON form each as one line of JSON. On a terminal, the layout of the JSON is a concern of the core.
 
@@ -174,13 +174,26 @@ When a capability with no output schema in the catalog of the program ends with 
 
 | Outcome | Standard output | Exit code |
 | --- | --- | --- |
-| Value | The value, or nothing for a capability with no output schema | 0 |
+| Value | The value, the string as it is for a [document output](#documents), or nothing for a capability with no output schema | 0 |
 | Failure | The failure | 1 |
 | `unknown-capability`, or an unknown command | Nothing | 2 |
 | `invalid-input`, or a flag that is not valid | Nothing | 3 |
 | `unavailable` | Nothing | 4 |
 | `internal` | Nothing | 5 |
 | `cancelled` | Nothing | 130 |
+
+### Documents
+
+A **document output** is an output schema whose values are documents: texts that a program writes to standard output as they are, such as a report, a patch or a configuration file. The output schema of a capability is a document output when these two rules are true:
+
+- **String.** The output schema, or the type that its `$ref` refers to, has `type: "string"`. Each `type` that the two have is `"string"`.
+- **Media type.** The output schema, or the type that its `$ref` refers to, has `contentMediaType`. Its value is a string: the media type of the documents, for example `text/plain`. If the two have `contentMediaType`, the one of the output schema applies.
+
+The rules read only `type`, `contentMediaType` and `$ref`. Thus a `type` that is a list, such as `["string", "null"]`, and a union, such as `anyOf`, are not document outputs. A string output schema with no `contentMediaType` is not a document output: its value goes out as JSON in the JSON form.
+
+When a capability with a document output ends with a value, the program MUST write the string to standard output as it is, in each form: with no quotes, no escapes and no line feed after it. An empty string writes nothing. The program decodes nothing: if the output schema has `contentEncoding`, such as `base64`, the program writes the encoded string. A format of the human form does not apply to the value. A failure and a call failure go to their streams as the table tells.
+
+The catalog of the program decides, not the value. The command of the capability, its aliases and `call` write the string as it is, also when the program [forwards](#server) the capability. `list` gives `mediaType` for the capability, so an agent knows before the call that the output is not JSON. An occurrence of an event is always JSON, because its payload is an object. The other surfaces do not change: through MCP, HTTP and the language surfaces, the value is the JSON string.
 
 ## Server
 
@@ -204,6 +217,8 @@ Different exit codes let a script or an agent know if "the capability said no" o
 One line of JSON for each occurrence lets a script read occurrences one at a time, for example with `jq`, while the subscription continues.
 
 One line of JSON for a result, a failure and the output of `list` gives an agent or a script less text to read. JSON with an indent is easier for a person to read on a terminal.
+
+A document output lets a command write a file to standard output, such as `acid-cat format catalog.json > formatted.json`, with the exact bytes of the file. The output schema in the catalog decides, and not the value or the code of the program. Thus `list` tells agents which commands write a document, each core writes the same bytes, and a value never changes the form of the output. `contentMediaType` is the keyword of JSON Schema that tells that a string holds a document of a media type. It is an annotation: it does not change which values are valid. Thus a capability that adds it keeps its values, and each other surface keeps the JSON string. A string output with no `contentMediaType` stays JSON, so a script that reads a string value as JSON keeps working.
 
 A default alias gives a program one main operation, such as `build`, with no command word.
 

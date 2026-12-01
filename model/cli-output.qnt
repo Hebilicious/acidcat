@@ -248,10 +248,55 @@ module cliOutput {
 
   type CallEnd = EndsWithValue | EndsWithFailure | EndsWithCallFailure
 
-  pure def writesResult(hasOutputSchema: bool, end: CallEnd): bool = match end {
-    | EndsWithValue => hasOutputSchema
-    | EndsWithFailure => true
-    | EndsWithCallFailure => true
+  // The members of a schema that tell whether an output schema is a document. `encoded` is a `contentEncoding`,
+  // which the rule does not read.
+  type TypeMember = NoType | OneType(str) | TypeList(List[str])
+
+  type MediaTypeMember = NoMediaType | MediaType(str) | MediaTypeNotText
+
+  type Members = { typeOf: TypeMember, mediaType: MediaTypeMember, encoded: bool }
+
+  type Referred = NoReference | RefersTo(Members)
+
+  type OutputSchema = NoOutputSchema | Given({ own: Members, referred: Referred })
+
+  type OutputKind = NoOutput | DocumentOutput(str) | OtherOutput
+
+  type Written = WritesNothing | WritesInForm | WritesDocument
+
+  pure def parts(own: Members, referred: Referred): List[Members] = match referred {
+    | NoReference => [own]
+    | RefersTo(members) => [own, members]
+  }
+
+  pure def isString(schemas: List[Members]): bool = {
+    val typed = schemas.select(members => members.typeOf != NoType)
+    typed.length() > 0 and typed.foldl(true, (every, members) => every and members.typeOf == OneType("string"))
+  }
+
+  pure def firstMediaType(schemas: List[Members]): MediaTypeMember =
+    schemas.foldl(NoMediaType, (found, members) => if (found == NoMediaType) members.mediaType else found)
+
+  pure def outputKind(schema: OutputSchema): OutputKind = match schema {
+    | NoOutputSchema => NoOutput
+    | Given(given) => {
+      val schemas = parts(given.own, given.referred)
+      match firstMediaType(schemas) {
+        | MediaType(mediaType) => if (isString(schemas)) DocumentOutput(mediaType) else OtherOutput
+        | NoMediaType => OtherOutput
+        | MediaTypeNotText => OtherOutput
+      }
+    }
+  }
+
+  pure def written(kind: OutputKind, end: CallEnd): Written = match end {
+    | EndsWithValue => match kind {
+      | NoOutput => WritesNothing
+      | DocumentOutput(_) => WritesDocument
+      | OtherOutput => WritesInForm
+    }
+    | EndsWithFailure => WritesInForm
+    | EndsWithCallFailure => WritesInForm
   }
 
   pure val LIST_SEPARATOR: Text = [", "]
@@ -427,11 +472,28 @@ module cliOutput {
     assert(decide(AutoDefault, true, Map(), outputChoice(FLAGS, [F_FLAG])) == Stops({ exitCode: 3, flag: F_FLAG, values: [TEXT, JSON] })),
   }
 
-  run writesResultTest = all {
-    assert(not(writesResult(false, EndsWithValue))),
-    assert(writesResult(true, EndsWithValue)),
-    assert(writesResult(false, EndsWithFailure)),
-    assert(writesResult(false, EndsWithCallFailure)),
+  run writtenTest = {
+    val text = { typeOf: OneType("string"), mediaType: MediaType("text/plain"), encoded: false }
+    val plain = { typeOf: OneType("string"), mediaType: NoMediaType, encoded: false }
+    val bare = { typeOf: NoType, mediaType: NoMediaType, encoded: false }
+    def own(members) = Given({ own: members, referred: NoReference })
+    def referring(members, referred) = Given({ own: members, referred: RefersTo(referred) })
+    all {
+      assert(written(outputKind(NoOutputSchema), EndsWithValue) == WritesNothing),
+      assert(written(outputKind(own(plain)), EndsWithValue) == WritesInForm),
+      assert(written(outputKind(own(text)), EndsWithValue) == WritesDocument),
+      assert(written(outputKind(own(text)), EndsWithFailure) == WritesInForm),
+      assert(written(outputKind(NoOutputSchema), EndsWithCallFailure) == WritesInForm),
+      assert(outputKind(own({ ...text, encoded: true })) == DocumentOutput("text/plain")),
+      assert(outputKind(own({ ...text, typeOf: TypeList(["string", "null"]) })) == OtherOutput),
+      assert(outputKind(own({ ...text, typeOf: NoType })) == OtherOutput),
+      assert(outputKind(own({ ...text, mediaType: MediaTypeNotText })) == OtherOutput),
+      assert(outputKind(referring({ ...bare, mediaType: MediaType("text/csv") }, plain)) == DocumentOutput("text/csv")),
+      assert(outputKind(referring(bare, text)) == DocumentOutput("text/plain")),
+      assert(outputKind(referring({ ...bare, mediaType: MediaType("text/csv") }, text)) == DocumentOutput("text/csv")),
+      assert(outputKind(referring({ ...text, typeOf: TypeList(["string", "null"]) }, plain)) == OtherOutput),
+      assert(outputKind(referring({ ...bare, mediaType: MediaTypeNotText }, text)) == OtherOutput),
+    }
   }
 
   run reservedFlagsTest = assert(RESERVED_FLAGS.foldl([], (names, flag) => names.append(flag._1)) == PROGRAM_FLAGS.concat(RESUME_FLAGS))

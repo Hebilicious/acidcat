@@ -13,16 +13,17 @@ import {
   cliCommandList,
   cliEventUsage,
   cliExitCode,
-  cliWritesResult,
   cliHelp,
   cliInputSchema,
   cliJsonArray,
+  cliOutputKind,
   cliPositions,
   cliReadArguments,
   cliRepeatedItems,
   cliResolve,
   cliUsage,
   cliValueFlags,
+  cliWritten,
   commandPath,
   isCallFailure,
   isJsonObject,
@@ -110,6 +111,14 @@ interface Presentation {
 }
 
 const Presentation = Context.Reference<Presentation>("@acid-cat/core-effect/Cli/Presentation", { defaultValue: () => ({ form: "json", ui: ui(false) }) });
+
+/** Standard output of `Stdio`, which `runCommand` gives, for a document that the command line writes as it is. */
+const DocumentOutput = Context.Reference<Stdio.Stdio["stdout"] | undefined>("@acid-cat/core-effect/Cli/DocumentOutput", { defaultValue: () => undefined });
+
+const writeDocument = (text: string) =>
+  Effect.flatMap(DocumentOutput, (stdout) =>
+    stdout === undefined ? Effect.die(new Error("Only runCommand can write a document.")) : Effect.orDie(Stream.run(Stream.make(text), stdout())),
+  );
 
 const writeJson = (value: unknown) =>
   Effect.gen(function* () {
@@ -301,8 +310,9 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
     const presentation: Presentation = { form, ui: ui(hasColor(form, terminal.stdoutIsTerminal, terminal.environment)) };
     return yield* Effect.provideService(dispatch(chosen.args), Presentation, presentation);
   });
+  const withDocumentOutput = Effect.flatMap(Effect.service(Stdio.Stdio), (stdio) => Effect.provideService(program, DocumentOutput, (options) => stdio.stdout(options)));
   return Effect.catchIf(
-    program,
+    withDocumentOutput,
     CliError.isCliError,
     (error) => Effect.sync(() => (process.exitCode = isInvalidSharedPrefix(error) ? CLI_EXIT_CODES["unknown-capability"] : exitCodeOf(error))),
     Effect.fail,
@@ -439,10 +449,15 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     formats.set(format.id, format);
   }
 
+  const outputKind = (id: string) => cliOutputKind(ownMember(catalog.capabilities, id)?.output, types);
+
   const write = (id: string, outcome: Outcome<unknown, unknown>) =>
     Effect.gen(function* () {
       const { form, ui } = yield* Presentation;
-      if (isCallFailure(outcome)) yield* writeCallFailure(outcome);
+      const written = cliWritten(outcome, outputKind(id));
+      if (written === "nothing") return;
+      if (written === "document" && !isCallFailure(outcome) && outcome.ok && typeof outcome.value === "string") yield* writeDocument(outcome.value);
+      else if (isCallFailure(outcome)) yield* writeCallFailure(outcome);
       else if (form === "json") yield* writeJson(outcome.ok ? outcome.value : outcome.error);
       else if (outcome.ok) yield* writeText(humanValue(formats.get(id), outcome.value, ui));
       else yield* writeText(humanFailure(formats.get(id), outcome.error, ui));
@@ -450,7 +465,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
 
   const print = (id: string, outcome: Outcome<unknown, unknown>) =>
     Effect.gen(function* () {
-      if (cliWritesResult(outcome, ownMember(catalog.capabilities, id)?.output !== undefined)) yield* write(id, outcome);
+      yield* write(id, outcome);
       process.exitCode = cliExitCode(outcome);
     });
 
@@ -549,12 +564,14 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
         const entries = [];
         for (const [index, [id, capability]] of capabilities.entries()) {
           const aliases = aliasUsages("capability", id);
+          const result = outputKind(id);
           entries.push({
             kind: "capability",
             id,
             description: capability.description,
             ...availability.success[index],
             usage: usageOf(id, capability.input),
+            ...(result.kind === "document" ? { mediaType: result.mediaType } : {}),
             ...(aliases.length > 0 ? { aliases } : {}),
           });
         }

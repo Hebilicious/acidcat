@@ -1,4 +1,6 @@
-use acid_cat_core::cli::{CliOutput, OutputDefault, OutputForm, output_form, writes_result};
+use acid_cat_core::cli::{
+    CliOutput, OutputDefault, OutputForm, OutputKind, Written, output_form, output_kind, written,
+};
 use acid_cat_core::{CallFailure, Kind, Outcome};
 use serde_json::{Value, json};
 
@@ -148,7 +150,7 @@ fn the_help_of_each_output_flag_is_the_line_of_the_model() {
 }
 
 #[test]
-fn the_result_of_each_end_of_a_call_is_written_or_not_as_in_the_model() {
+fn the_output_schema_and_the_end_of_each_call_give_what_the_command_line_writes_as_in_the_model() {
     for case in cases()["results"].as_array().expect("a list of cases") {
         let outcome = match case["end"].as_str() {
             Some("value") => Outcome::Value(Value::Null),
@@ -158,11 +160,21 @@ fn the_result_of_each_end_of_a_call_is_written_or_not_as_in_the_model() {
             }
             _ => panic!("{case} has no end"),
         };
-        let has_output_schema = case["hasOutputSchema"] == Value::Bool(true);
-        assert_eq!(
-            writes_result(&outcome, has_output_schema),
-            case["writes"] == Value::Bool(true),
-            "{case}"
-        );
+        let types = case["$defs"].as_object().expect("the types of the case");
+        let kind = output_kind(case.get("output"), types);
+        let expected_kind = match (case["kind"].as_str(), case["mediaType"].as_str()) {
+            (Some("none"), None) => OutputKind::None,
+            (Some("document"), Some(media_type)) => OutputKind::Document(media_type.to_owned()),
+            (Some("other"), None) => OutputKind::Other,
+            _ => panic!("{case} has no kind"),
+        };
+        let expected = match case["written"].as_str() {
+            Some("nothing") => Written::Nothing,
+            Some("form") => Written::Form,
+            Some("document") => Written::Document,
+            _ => panic!("{case} has nothing written"),
+        };
+        assert_eq!(kind, expected_kind, "{case}");
+        assert_eq!(written(&outcome, &kind), expected, "{case}");
     }
 }
