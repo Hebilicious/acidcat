@@ -1,4 +1,4 @@
-import { bundle, CallFailureError, isCallFailure } from "@acid-cat/spec-ts";
+import { registerTools, registrationFailure, webMcpTool } from "@acid-cat/cores-internal/webmcp";
 
 import type { Observable } from "./app.ts";
 import type { Session } from "./session.ts";
@@ -59,51 +59,20 @@ export function installWebMcp(session: Session, options: { readonly host?: Model
   const lifetime = new AbortController();
   const registered = new Map<string, AbortController>();
   const calls = new Set<Promise<unknown>>();
-  const types = session.catalog.$defs ?? {};
   let updating = false;
   let requestedDuringUpdate = false;
 
-  const toolFor = (id: string): ModelContextTool => {
-    const capability = session.catalog.capabilities[id];
-    if (capability === undefined) throw new Error(`The catalog of the session has no capability ${id}.`);
-    return {
-      name: id,
-      description: capability.description,
-      inputSchema: bundle(capability.input ?? { type: "object" }, types),
-      execute: (input, callOptions) => {
-        const signal = AbortSignal.any([lifetime.signal, ...(callOptions?.signal ? [callOptions.signal] : [])]);
-        const call = session.invoke(id, input, { signal }).then((outcome) => {
-          if (isCallFailure(outcome)) throw new CallFailureError(outcome);
-          return outcome;
-        });
-        calls.add(call);
-        void call.finally(() => calls.delete(call)).catch(() => undefined);
-        return call;
-      },
-    };
-  };
+  const toolFor = (id: string): ModelContextTool =>
+    webMcpTool(
+      session.catalog,
+      id,
+      (input, callOptions) => session.invoke(id, input, { signal: AbortSignal.any([lifetime.signal, ...(callOptions?.signal ? [callOptions.signal] : [])]) }),
+      calls,
+    );
 
   async function pass(): Promise<void> {
     const wanted = new Set([...session.handles.values()].filter((handle) => handle.availability.getSnapshot().available).map((handle) => handle.id));
-    const added = new Map<string, AbortController>();
-    try {
-      for (const id of wanted) {
-        if (registered.has(id)) continue;
-        const controller = new AbortController();
-        added.set(id, controller);
-        await host.registerTool(toolFor(id), { signal: AbortSignal.any([controller.signal, lifetime.signal]) });
-      }
-    } catch (error) {
-      for (const controller of added.values()) controller.abort();
-      throw error;
-    }
-    for (const [id, controller] of added) registered.set(id, controller);
-    for (const [id, controller] of registered) {
-      if (!wanted.has(id)) {
-        controller.abort();
-        registered.delete(id);
-      }
-    }
+    await registerTools(host, wanted, registered, toolFor, { signals: [lifetime.signal] });
   }
 
   async function reconcile(): Promise<void> {
@@ -121,7 +90,7 @@ export function installWebMcp(session: Session, options: { readonly host?: Model
           await pass();
           setStatus({ phase: "ready", message: null });
         } catch (error) {
-          setStatus({ phase: "failed", message: error instanceof Error ? error.message : "A tool could not be registered." });
+          setStatus({ phase: "failed", message: registrationFailure(error) });
           requestedDuringUpdate = false;
         }
       } while (requestedDuringUpdate && !lifetime.signal.aborted);

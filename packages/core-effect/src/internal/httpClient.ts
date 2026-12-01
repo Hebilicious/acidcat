@@ -1,4 +1,4 @@
-import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer } from "@acid-cat/cores-internal/http-client";
+import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/cores-internal/http-client";
 import { CALL_FAILURE_KINDS, callFailure, isOccurrence, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import type { CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Context, Effect, Layer, Option, Result, Schema, Stream } from "effect";
@@ -39,12 +39,7 @@ export interface ClientOptions {
 }
 
 export function make(base: string, options: ClientOptions = {}): Client {
-  if (!URL.canParse(base)) throw new Error("The URL of the server is not a URL.");
-  const url = new URL(base);
-  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.hostname === "") throw new Error("The URL of the server is not an http or https URL.");
-  if (url.search !== "" || url.hash !== "") throw new Error("The URL of the server must not have a query or a fragment.");
-  if (url.username !== "" || url.password !== "") throw new Error("The URL of the server must not have a user name or a password. Give them in a header.");
-  const root = `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+  const root = serverBase(base);
   const headers = new Headers();
   for (const [name, value] of Object.entries(options.headers ?? {})) {
     try {

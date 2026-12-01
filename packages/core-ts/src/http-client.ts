@@ -1,4 +1,4 @@
-import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer } from "@acid-cat/cores-internal/http-client";
+import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/cores-internal/http-client";
 import { AVAILABLE, CALL_FAILURE_KINDS, CallFailureError, callFailure, isJsonObject, isOccurrence, SSE_MEDIA_TYPE, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CallFailureKind, Occurrence } from "@acid-cat/spec-ts";
 
@@ -37,16 +37,7 @@ export interface HttpClient extends Provider {
  * when the URL or a header is not valid. The error does not contain the value of a header.
  */
 export function httpClient(url: string, options: HttpClientOptions = {}): HttpClient {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    throw new Error("The URL of the server is not a URL.");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("The URL of the server is not an http or https URL.");
-  if (parsed.search !== "" || parsed.hash !== "") throw new Error("The URL of the server must not have a query or a fragment.");
-  if (parsed.username !== "" || parsed.password !== "") throw new Error("The URL of the server must not have a user name or a password. Give them in a header.");
-  const base = `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
+  const base = serverBase(url);
   const headers = new Headers();
   for (const [name, value] of Object.entries(options.headers ?? {})) {
     try {

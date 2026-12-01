@@ -1,7 +1,7 @@
-import { createServer, request as httpRequest } from "node:http";
+import { request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { baseUrl, portInUse, requestOf, router } from "@acid-cat/cores-internal/node-server";
+import { baseUrl, nodeServer, outgoingHeaders, portInUse, requestOf, router } from "@acid-cat/cores-internal/node-server";
 import { ok } from "@acid-cat/spec-ts";
 import type { CallFailure, Result } from "@acid-cat/spec-ts";
 
@@ -79,15 +79,7 @@ export function serve(handler: WebHandler | Routes, options?: ServeOptions | Uni
 export function serve(handler: WebHandler | Routes, options: ServeOptions | UnixServeOptions = {}): Promise<Served | UnixServed> {
   const route = router(handler);
   const closing = new AbortController();
-  // With `keepAliveTimeout: 0`, Node.js closes no idle connection and sends no `Keep-Alive` header, so a client never
-  // sends a request on a connection at the moment when the server closes it. `close` ends only the connections that are
-  // idle at that moment, so each other connection ends when both its request and its response are complete.
-  const server = createServer({ keepAliveTimeout: 0 }, (incoming, outgoing) => {
-    const closeIfIdle = () => server.listening || server.closeIdleConnections();
-    incoming.on("end", closeIfIdle);
-    outgoing.on("finish", closeIfIdle);
-    void answer(incoming, outgoing, route, closing.signal);
-  });
+  const server = nodeServer((incoming, outgoing) => void answer(incoming, outgoing, route, closing.signal));
   const close = () =>
     new Promise<void>((done) => {
       closing.abort();
@@ -205,11 +197,7 @@ async function answer(incoming: IncomingMessage, outgoing: ServerResponse, route
 }
 
 async function send(response: Response, outgoing: ServerResponse): Promise<void> {
-  const headers: Record<string, string | string[]> = {};
-  for (const [name, value] of response.headers) if (name !== "set-cookie") headers[name] = value;
-  const cookies = response.headers.getSetCookie();
-  if (cookies.length > 0) headers["set-cookie"] = cookies;
-  outgoing.writeHead(response.status, response.statusText, headers);
+  outgoing.writeHead(response.status, response.statusText, outgoingHeaders(response));
   if (response.body === null) {
     outgoing.end();
     return;

@@ -1,4 +1,5 @@
-import type { IncomingMessage } from "node:http";
+import { createServer } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 
 import { callFailure } from "@acid-cat/spec-ts";
 import type { CallFailure } from "@acid-cat/spec-ts";
@@ -12,6 +13,27 @@ export function portInUse(error: unknown): CallFailure | undefined {
     return callFailure("unavailable", `The port ${error.port} is in use.`);
   }
   return undefined;
+}
+
+// With `keepAliveTimeout: 0`, Node.js closes no idle connection and sends no `Keep-Alive` header, so a client never
+// sends a request on a connection at the moment when the server closes it. `close` ends only the connections that are
+// idle at that moment, so each other connection ends when both its request and its response are complete.
+export function nodeServer(answer: (incoming: IncomingMessage, outgoing: ServerResponse) => void): Server {
+  const server = createServer({ keepAliveTimeout: 0 }, (incoming, outgoing) => {
+    const closeIfIdle = () => server.listening || server.closeIdleConnections();
+    incoming.on("end", closeIfIdle);
+    outgoing.on("finish", closeIfIdle);
+    answer(incoming, outgoing);
+  });
+  return server;
+}
+
+export function outgoingHeaders(response: Response): Record<string, string | string[]> {
+  const headers: Record<string, string | string[]> = {};
+  for (const [name, value] of response.headers) if (name !== "set-cookie") headers[name] = value;
+  const cookies = response.headers.getSetCookie();
+  if (cookies.length > 0) headers["set-cookie"] = cookies;
+  return headers;
 }
 
 type Routes<Handler> = { readonly [prefix: string]: Handler };

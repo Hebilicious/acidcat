@@ -1,11 +1,10 @@
-import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { ListenOptions } from "node:net";
 
 import { Data, Effect, Exit, FiberSet, Layer } from "effect";
 import type { Scope } from "effect";
 
-import { baseUrl, portInUse, requestOf, router } from "@acid-cat/cores-internal/node-server";
+import { baseUrl, nodeServer, outgoingHeaders, portInUse, requestOf, router } from "@acid-cat/cores-internal/node-server";
 
 import * as Session from "./Session.ts";
 
@@ -80,15 +79,7 @@ const serveOn = Effect.fnUntraced(function* (handler: WebHandler | Routes, optio
   // The scope closes the server first, which waits for the open requests. Then the set interrupts the fibers that are left.
   const run = yield* FiberSet.makeRuntime();
   const closing = new AbortController();
-  // With `keepAliveTimeout: 0`, Node.js closes no idle connection and sends no `Keep-Alive` header, so a client never
-  // sends a request on a connection at the moment when the server closes it. `close` ends only the connections that are
-  // idle at that moment, so each other connection ends when both its request and its response are complete.
-  const server = createServer({ keepAliveTimeout: 0 }, (incoming, outgoing) => {
-    const closeIfIdle = () => server.listening || server.closeIdleConnections();
-    incoming.on("end", closeIfIdle);
-    outgoing.on("finish", closeIfIdle);
-    run(answer(incoming, outgoing, route, closing.signal));
-  });
+  const server = nodeServer((incoming, outgoing) => run(answer(incoming, outgoing, route, closing.signal)));
   const listenOn = "path" in options ? { path: options.path } : { port: options.port ?? 3000, host: options.hostname ?? "127.0.0.1" };
   yield* Effect.acquireRelease(listen(server, listenOn), () => Effect.andThen(Effect.sync(() => closing.abort()), close(server)));
   if ("path" in listenOn) {
@@ -180,12 +171,8 @@ const answer = (incoming: IncomingMessage, outgoing: ServerResponse, route: (pat
 
 const send = (response: Response, outgoing: ServerResponse) =>
   Effect.gen(function* () {
-    const headers: Record<string, string | string[]> = {};
-    for (const [name, value] of response.headers) if (name !== "set-cookie") headers[name] = value;
-    const cookies = response.headers.getSetCookie();
-    if (cookies.length > 0) headers["set-cookie"] = cookies;
     yield* Effect.try({
-      try: () => outgoing.writeHead(response.status, response.statusText, headers),
+      try: () => outgoing.writeHead(response.status, response.statusText, outgoingHeaders(response)),
       catch: (cause) => new HandlerError({ cause }),
     });
     const body = response.body;
