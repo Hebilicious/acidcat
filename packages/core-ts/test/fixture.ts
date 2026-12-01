@@ -239,6 +239,7 @@ export const fixture = defineApp<Context>({
             "shout hello": { capability: "fixture.echo", input: { text: "HELLO" } },
             pick: { capability: "fixture.flags", arguments: ["mode", "label"] },
             steps: { capability: "fixture.flags", input: { mode: "fast" }, arguments: ["steps"] },
+            "ticks-to": { event: "fixture.ticks", arguments: ["count"] },
           },
           default: "quick",
         },

@@ -52,7 +52,10 @@ const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
 const EVENT_ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
   "fixture.broken": ["broken-ticks [--cursor <string>] [--max-age-ms <integer>]"],
   "fixture.echoes": ["echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]"],
-  "fixture.ticks": ["ticks [--gap <integer>] [--key <string>] [--cursor <string>] [--max-age-ms <integer>]"],
+  "fixture.ticks": [
+    "ticks [--gap <integer>] [--key <string>] [--cursor <string>] [--max-age-ms <integer>]",
+    "ticks-to <count> [--gap <integer>] [--key <string>] [--cursor <string>] [--max-age-ms <integer>]",
+  ],
 };
 
 const ALIASES = `${RULE}#aliases`;
@@ -400,6 +403,15 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
   check("a repeated argument takes each value that remains", POSITIONAL_ARGUMENTS, async (signal) => {
     expectOutput(await run(signal, "steps", "1", "2", "3"), { mode: "fast", steps: [1, 2, 3] });
     expectOutput(await run(signal, "steps"), { mode: "fast" });
+  });
+  check("an alias of an event takes its positional arguments, and --cursor takes the next argument as its value", POSITIONAL_ARGUMENTS, async (signal) => {
+    const data = async (...args: string[]) => {
+      const result = await run(signal, "ticks-to", ...args);
+      expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
+      return occurrencesIn(result.stdout, "fixture.ticks").map((occurrence) => occurrence.data);
+    };
+    expectEqual(await data("2"), [{ n: 1 }, { n: 2 }], "the data of the occurrences with the count 2");
+    expectEqual(await data("--cursor", "1", "3"), [{ n: 2 }, { n: 3 }], "the data of the occurrences after the cursor 1, with the count 3");
   });
   check("the default alias runs with no arguments", ALIASES, async (signal) => {
     expectOutput(await run(signal), { mode: "fast" });

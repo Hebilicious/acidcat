@@ -102,6 +102,12 @@
               "input": {
                 "count": 2
               }
+            },
+            "ticks-to": {
+              "arguments": [
+                "count"
+              ],
+              "event": "fixture.ticks"
             }
           },
           "default": "quick"
