@@ -200,12 +200,14 @@ test("the TypeScript command line reaches a server on a Unix socket", async (con
   await assertUnixSocketCli(context, [process.execPath, program]);
 });
 
-test("aircon.status.export writes a file through the command line", async (context) => {
+test("aircon.status.export writes a file through the command line, and through its alias export with the path as a positional argument", async (context) => {
   const folder = await mkdtemp(join(tmpdir(), "aircon-"));
   context.after(() => rm(folder, { recursive: true, force: true }));
-  const file = join(folder, "status.json");
+  const [file, aliased] = [join(folder, "status.json"), join(folder, "aliased.json")];
   assert.equal((await run(context, program, "aircon", "status", "export", "--path", file)).code, 0);
   assert.partialDeepStrictEqual(JSON.parse(await readFile(file, "utf-8")), { power: false });
+  assert.equal((await run(context, program, "export", aliased)).code, 0);
+  assert.partialDeepStrictEqual(JSON.parse(await readFile(aliased, "utf-8")), { power: false });
 });
 
 test("the command line writes the command list of a shared prefix", async (t) => {

@@ -41,7 +41,8 @@ fn aircon_catalog() -> Catalog {
                         "fan auto": { "capability": "aircon.fan.set", "input": { "speed": "auto" } },
                         "fan high": { "capability": "aircon.fan.set", "input": { "speed": "high" } },
                         "serve": { "capability": "aircon.server.run" },
-                        "mcp": { "capability": "aircon.mcp.serve" }
+                        "mcp": { "capability": "aircon.mcp.serve" },
+                        "export": { "capability": "aircon.status.export", "arguments": ["path"] }
                     }, "default": "status" }
                 })),
                 ..Target::default()
