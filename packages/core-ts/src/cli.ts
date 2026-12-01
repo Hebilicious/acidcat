@@ -150,6 +150,8 @@ export function main<Context>(app: App<Context>, options: CliOptions<Context>, a
     });
 }
 
+const listedAvailability = (served: ReadonlyMap<string, Availability>, id: string): Availability => served.get(id) ?? unavailable(MISSING_CAPABILITY_MESSAGE);
+
 /** Run the command line with arguments. The result is the exit code (spec/surfaces/cli.md#outcomes). */
 export async function runCli<Context>(app: App<Context>, options: CliOptions<Context>, argv: readonly string[], io: CliIo): Promise<number> {
   const target = options.target ?? "cli";
@@ -158,7 +160,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   const catalog = "session" in opened ? opened.session.catalog : targetCatalog(catalogOf(app, { toJsonSchema: options.toJsonSchema }), target);
   const availabilityOf = async (id: string): Promise<Availability | CallFailure> => {
     const served = await provider.capabilities({ signal: io.signal });
-    return "kind" in served ? served : (served.get(id) ?? unavailable(MISSING_CAPABILITY_MESSAGE));
+    return "kind" in served ? served : listedAvailability(served, id);
   };
   const types = catalog.$defs ?? {};
   const commands = Object.keys(catalog.capabilities).map((id) => ({ id, path: commandPath(id) }));
@@ -349,7 +351,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
         io.stdout(
           cliListText(
             Object.entries(catalog.capabilities).map(([id, capability]) => {
-              const state = availability.get(id) ?? unavailable(MISSING_CAPABILITY_MESSAGE);
+              const state = listedAvailability(availability, id);
               return { id, description: capability.description, unavailable: state.available ? undefined : state.reason };
             }),
             Object.entries(catalog.events ?? {}).map(([id, event]) => ({ id, description: event.description })),
@@ -365,7 +367,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
               kind: "capability",
               id,
               description: capability.description,
-              ...(availability.get(id) ?? unavailable(MISSING_CAPABILITY_MESSAGE)),
+              ...listedAvailability(availability, id),
               usage: usageOf(id),
               ...(usages.length > 0 ? { aliases: usages } : {}),
             };
