@@ -19,7 +19,7 @@ import { run } from "./run.ts";
 import type { Stoppable } from "./run.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { HOST_STILL_RUNNING, interruptedAfterTheRun } from "../../../test-support/interrupt-after-the-run.ts";
-import { assertFinishesAfterTheInterrupt } from "../../../test-support/interrupt-while-serving.ts";
+import { assertFinishesAfterTheInterrupt, interruptedWhileServing } from "../../../test-support/interrupt-while-serving.ts";
 import { until } from "../../../test-support/until.ts";
 import type { Waiter } from "../../../test-support/until.ts";
 
@@ -150,6 +150,11 @@ describe("the command line of an application", () => {
 
   test("a capability that finishes after a cancellation closes after the interrupt and exits with the code of its value, or with 130 at the end of the grace period of the program", async (t) => {
     await assertFinishesAfterTheInterrupt(t, bundledProgram("test/fixture-cli-finishing.ts"));
+  });
+
+  test("an interrupt of a command of the application that set process.exitCode exits with 130", async (t) => {
+    const { ended } = await interruptedWhileServing(t, bundledProgram("test/fixture-cli-finishing.ts"), { args: ["set-exit-code-and-hold"], graceMs: 60_000 });
+    assert.deepEqual(ended, { code: 130, signal: null, stdout: "", stderr: "", closed: false });
   });
 
   test("after the run of NodeCli.main has ended, an interrupt does not exit the process through the core", async (t) => {

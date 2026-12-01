@@ -32,6 +32,7 @@ import type { HelpDoc } from "effect/cli";
 import * as App from "./App.ts";
 import type { AnySchema } from "./Capability.ts";
 import type * as Http from "./Http.ts";
+import { KeepExitCode } from "./internal/exitCode.ts";
 import { filled, formOf, hasColor, layout, outputErrors, outputFlagHelp, outputRun, programArguments, ui } from "./internal/human.ts";
 import type { Environment, Form, OutputFlag, Ui } from "./internal/human.ts";
 import { MESSAGES, PROGRAM_FLAGS, RESERVED_FLAGS } from "./internal/output.generated.ts";
@@ -450,8 +451,11 @@ export function command<R, const Commands extends ReadonlyArray<Command.Command.
   const cancelledByInterrupt = Effect.onInterrupt(() => printFailure({ kind: "cancelled", message: "The call was cancelled." }, CLI_EXIT_CODES.cancelled));
 
   const invoke = (id: string, input: unknown) => {
-    const called = Effect.scoped(Effect.flatMap(openProvider, (provider) => provider.invoke(id, input))).pipe(Effect.flatMap((outcome) => print(id, outcome)));
-    return client === undefined ? keepTheOutcomeOfASessionAfterAnInterrupt(called) : called.pipe(cancelledByInterrupt);
+    const called = Effect.scoped(Effect.flatMap(openProvider, (provider) => provider.invoke(id, input)));
+    if (client !== undefined) return called.pipe(Effect.flatMap((outcome) => print(id, outcome)), cancelledByInterrupt);
+    const printAndKeepTheExitCode = (outcome: Outcome<unknown, unknown>) =>
+      Effect.andThen(print(id, outcome), Effect.flatMap(KeepExitCode, (keep) => Effect.sync(() => keep(cliExitCode(outcome)))));
+    return keepTheOutcomeOfASessionAfterAnInterrupt(Effect.flatMap(called, printAndKeepTheExitCode));
   };
 
   const flagsOf = (input: JsonObject | undefined) => flagsOfBundled(cliInputSchema(input ?? { type: "object" }, types));

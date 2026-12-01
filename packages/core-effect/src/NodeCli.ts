@@ -6,6 +6,7 @@ import type { Command } from "effect/cli";
 
 import type * as App from "./App.ts";
 import * as Cli from "./Cli.ts";
+import { KeepExitCode } from "./internal/exitCode.ts";
 
 /**
  * `NodeRuntime.runMain` installs its interrupt handlers after `Effect.runFork` returns, and `runFork` runs the program
@@ -35,8 +36,12 @@ const exitAfterInterruptGrace = (graceMs: number) => <A, E, R>(program: Effect.E
 
 // Effect ends an interrupted main fiber as interrupted, also when the command line wrote the outcome of a call that
 // ended after the interrupt.
-const teardown: Runtime.Teardown = (exit, onExit) =>
-  Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) && typeof process.exitCode === "number" ? onExit(process.exitCode) : Runtime.defaultTeardown(exit, onExit);
+const runMain = <E>(program: Effect.Effect<unknown, E>): void => {
+  let written: number | undefined;
+  const teardown: Runtime.Teardown = (exit, onExit) =>
+    written !== undefined && Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? onExit(written) : Runtime.defaultTeardown(exit, onExit);
+  NodeRuntime.runMain(Effect.provideService(program, KeepExitCode, (code) => (written = code)), { teardown });
+};
 
 const withArgs = (args: readonly string[]) =>
   Layer.effect(
@@ -69,7 +74,7 @@ export function main<R, E, const Commands extends ReadonlyArray<Command.Command.
     Effect.provide(Layer.merge(layer, services)),
     afterInterruptHandlers,
     exitAfterInterruptGrace(options.interruptGraceMs ?? INTERRUPT_GRACE_MS),
-    NodeRuntime.runMain({ teardown }),
+    runMain,
   );
 }
 
@@ -82,6 +87,6 @@ export function runCommand<Name extends string, Input, ContextInput, E>(
     Effect.provide(Layer.provideMerge(terminal, NodeServices.layer)),
     afterInterruptHandlers,
     exitAfterInterruptGrace(options.interruptGraceMs ?? INTERRUPT_GRACE_MS),
-    NodeRuntime.runMain({ teardown }),
+    runMain,
   );
 }
