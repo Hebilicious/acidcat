@@ -593,7 +593,7 @@ node cli.ts aircon power --on  # a prefix default: aircon power set --on
 node cli.ts export status.json # the same call as: node cli.ts aircon status export --path status.json
 ```
 
-The specification gives the naming, group, prefix default, dispatch and positional argument rules. An alias that breaks one makes `Cli.command` throw at startup. Before `effect/cli` parses the arguments of an alias with positional arguments, the command line puts each positional value in the flag form `--name=value`, so `effect/cli` reads the values as the flags of the alias. `Cli.runCommand` stops with a defect at startup when a flag of the default alias has the name of an `effect/cli` or application global flag.
+The specification gives the naming, group, prefix default, dispatch and positional argument rules. An alias that breaks one makes `Cli.command` throw at startup. Before `effect/cli` parses the arguments of an alias with positional arguments, the command line puts each positional value in the flag form `--name=value`, so `effect/cli` reads the values as the flags of the alias. `effect/cli` reads each argument that starts with `-` as a flag, so for each command, alias and `watch <id>`, the command line also joins a flag that takes a value and the next argument into `--name=value`: `--text -x` gives the value `-x`, as the specification tells. `Cli.runCommand` stops with a defect at startup when a flag of the default alias has the name of an `effect/cli` or application global flag.
 
 #### Output for a person
 

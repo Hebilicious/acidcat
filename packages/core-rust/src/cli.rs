@@ -2054,26 +2054,25 @@ fn read_arguments(
     positions: &[Position],
     value_flags: &[String],
 ) -> ArgumentsRead {
-    let takes_value = |arg: &String| !arg.contains('=') && value_flags.contains(arg);
-    let missing_value = args.iter().enumerate().find(|(index, arg)| {
-        takes_value(arg) && args.get(index + 1).is_none_or(|next| next.starts_with('-'))
-    });
-    if let Some((_, flag)) = missing_value {
-        return ArgumentsRead::MissingValue(flag.clone());
+    let takes_value = |arg: &String, role: Role| {
+        role == Role::Flag && !arg.contains('=') && value_flags.contains(arg)
+    };
+    let mut roles: Vec<Role> = Vec::new();
+    for (index, arg) in args.iter().enumerate() {
+        let is_value = index > 0 && takes_value(&args[index - 1], roles[index - 1]);
+        roles.push(if is_value {
+            Role::FlagValue
+        } else if arg.starts_with('-') {
+            Role::Flag
+        } else {
+            Role::Positional
+        });
     }
-    let roles: Vec<Role> = args
-        .iter()
-        .enumerate()
-        .map(|(index, arg)| {
-            if arg.starts_with('-') {
-                Role::Flag
-            } else if index > 0 && takes_value(&args[index - 1]) {
-                Role::FlagValue
-            } else {
-                Role::Positional
-            }
-        })
-        .collect();
+    if let (Some(last), Some(role)) = (args.last(), roles.last())
+        && takes_value(last, *role)
+    {
+        return ArgumentsRead::MissingValue(last.clone());
+    }
     let given: Vec<&str> = args
         .iter()
         .zip(&roles)

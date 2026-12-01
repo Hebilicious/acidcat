@@ -247,18 +247,14 @@ module cliAliases {
   pure def rolesOf(valueFlags: List[Text], args: List[Text]): List[Role] =
     range(0, args.length()).foldl([], (roles, index) =>
       roles.append(
-        if (startsWithDash(args[index])) FlagRole
-        else if (index > 0 and takesValue(valueFlags, args[index - 1])) FlagValueRole
+        if (index > 0 and roles[index - 1] == FlagRole and takesValue(valueFlags, args[index - 1])) FlagValueRole
+        else if (startsWithDash(args[index])) FlagRole
         else PositionalRole))
 
-  pure def flagsWithMissingValue(valueFlags: List[Text], args: List[Text]): List[Text] =
-    range(0, args.length()).select(index =>
-      takesValue(valueFlags, args[index]) and (index + 1 == args.length() or startsWithDash(args[index + 1]))
-    ).foldl([], (flags, index) => flags.append(args[index]))
-
   pure def readArguments(positions: List[Position], valueFlags: List[Text], args: List[Text]): ArgumentsRead = {
-    val missing = flagsWithMissingValue(valueFlags, args)
     val roles = rolesOf(valueFlags, args)
+    val last = args.length() - 1
+    val missing = if (last >= 0 and roles[last] == FlagRole and takesValue(valueFlags, args[last])) [args[last]] else []
     val given = range(0, args.length()).foldl([], (names, index) =>
       if (roles[index] == FlagRole and startsWithDoubleDash(args[index])) names.append(flagNameOf(args[index])) else names)
     val open = positions.select(position => not(given.includes(position.name)))
@@ -373,7 +369,8 @@ module cliAliases {
       assert(readArguments([{ name: p, repeated: false }], [], [["a"], ["b"]]) == Unexpected(["b"])),
       assert(readArguments([], [], [["-", "x"], ["a"]]) == Unexpected(["a"])),
       assert(readArguments([{ name: p, repeated: false }], [], [["-", "-", "p", "=", "x"], ["a"]]) == Unexpected(["a"])),
-      assert(readArguments(positions, [flagP], [flagP, ["-", "x"], ["a"]]) == MissingValue(flagP)),
+      assert(readArguments(positions, [flagP], [flagP, ["-", "x"], ["a"]]) == ReadAsFlags([flagP, ["-", "x"], ["-", "-", "r", "=", "a"]])),
+      assert(readArguments(positions, [flagP], [flagP, flagP, ["a"]]) == ReadAsFlags([flagP, flagP, ["-", "-", "r", "=", "a"]])),
       assert(readArguments(positions, [flagP], [["a"], ["b"], flagP]) == MissingValue(flagP)),
       assert(readArguments([], [flagP], [["a"], flagP]) == MissingValue(flagP)),
     }

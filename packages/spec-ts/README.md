@@ -33,7 +33,7 @@ for (const outcome of outcomes) {
 | `ownMember` | An object's member for a key, or `undefined`. Inherited names, such as `constructor`, are not members |
 | `mcpToolAnnotations` | A capability's MCP `annotations`: `readOnlyHint` from `readOnly`, plus `destructiveHint` and `idempotentHint` from `destructive` and `idempotent` when the capability has them. See [Tools](../../spec/surfaces/mcp.md#tools) |
 | `cliAliases`, `cliAliasOfArgs`, `cliAliasUsage` | Check a target's [aliases](../../spec/surfaces/cli.md#aliases), find the alias that the command-line arguments name, and write an alias's usage. See below |
-| `cliPositions`, `cliValueFlags`, `cliReadArguments` | Read the [positional arguments](../../spec/surfaces/cli.md#positional-arguments) of an alias: its positions, the flags that take a value, and the arguments with each positional value in the flag form `--name=value`. See below |
+| `cliPositions`, `cliValueFlags`, `cliReadArguments` | Read the [positional arguments](../../spec/surfaces/cli.md#positional-arguments) of an alias: its positions, the flags that take a value (also of a command), and the arguments with each positional value in the flag form `--name=value`. See below |
 | `byCodePoint` | Sort strings by Unicode code point, as the [canonical form](../../spec/catalog.md#canonical-form) sorts keys |
 
 The remaining exports give each [surface](../../spec/surfaces/README.md)'s names, flags, exit codes and tool shapes.
@@ -43,7 +43,7 @@ The remaining exports give each [surface](../../spec/surfaces/README.md)'s names
 - A command alias has one or two words. Its name can be a shared prefix, but not a command's path.
 - `cliAliasOfArgs` takes the command paths. Arguments that start with a command's path name no alias.
 - `cliAliasOfArgs` returns `{ unknownCommand }` for a word that names no command and no alias, when the word follows a prefix default or the one-word alias of a group.
-- `cliReadArguments` returns `{ args }`, which the flag parser of a core then reads, `{ missingValue }` for the first flag that takes a value and has no value after it, or `{ unexpected }` for the first positional value that has no position. A core writes the last two as a flag that is not valid, with exit code 3.
+- `cliReadArguments` returns `{ args }`, which the flag parser of a core then reads, `{ missingValue }` for a last argument that is a flag that takes a value, or `{ unexpected }` for the first positional value that has no position. A core writes the last two as a flag that is not valid, with exit code 3.
 
 ## Generated facts
 
