@@ -79,7 +79,7 @@ off · cool · fan auto · target 22°C · room 25°C
 
 ### Aliases
 
-The `cli` target defines ten [aliases](../../spec/surfaces/cli.md#aliases) in `options.cli`:
+The `cli` target defines eleven [aliases](../../spec/surfaces/cli.md#aliases) in `options.cli`:
 
 | Alias | Runs |
 | --- | --- |
@@ -90,6 +90,7 @@ The `cli` target defines ten [aliases](../../spec/surfaces/cli.md#aliases) in `o
 | `fan auto`, `fan high` | `aircon.fan.set` with a fixed speed. `fan medium` is an unknown command. |
 | `aircon power` | `aircon.power.set` with the flag `--on`. It is the default of the shared prefix `aircon power`; `aircon power set` still works. |
 | `serve`, `mcp` | `aircon.server.run` and `aircon.mcp.serve`. See [Serve the unit](#serve-the-unit). |
+| `export` | `aircon.status.export` with the path as a [positional argument](../../spec/surfaces/cli.md#positional-arguments): `aircon export status.json` is `aircon aircon status export --path status.json`. |
 
 ```sh
 node core-ts/cli.ts --on
@@ -98,6 +99,7 @@ node core-ts/cli.ts follow
 node core-effect/cli.ts fan high
 node core-ts/cli.ts fan --speed low
 node core-ts/cli.ts aircon power --on
+node core-effect/cli.ts export status.json
 cargo run --manifest-path core-rust/Cargo.toml -- --off
 ```
 

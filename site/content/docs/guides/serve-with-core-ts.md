@@ -188,7 +188,7 @@ node cli.ts aircon power set --help
 node cli.ts watch aircon.status.changed --cursor 41 --max-age-ms 300000
 ```
 
-Declare aliases in the `cli` member of the `cli` target. `cliAlias(capabilityOrEvent, fixedInput?)` types the fixed input from the input schema, and `cliAliasDefault(…)` makes the default alias:
+Declare aliases in the `cli` member of the `cli` target. `cliAlias(capabilityOrEvent, fixedInput?)` types the fixed input from the input schema, `cliAliasDefault(…)` makes the default alias, and `cliAliasArguments(capabilityOrEvent, ["path"])` makes an alias that takes properties of the input as positional arguments:
 
 ```ts
 targets: {
@@ -201,6 +201,7 @@ targets: {
         "--off": cliAlias(powerSet, { on: false }),
         fan: cliAlias(fanSet),
         "fan high": cliAlias(fanSet, { speed: "high" }),
+        export: cliAliasArguments(statusExport, ["path"]),
       },
     },
   },
@@ -210,6 +211,7 @@ targets: {
 ```sh
 node cli.ts --on      # same as: node cli.ts aircon power set --on
 node cli.ts fan high  # same as: node cli.ts aircon fan set --speed high
+node cli.ts export status.json  # same as: node cli.ts aircon status export --path status.json
 ```
 
 By default, the command line writes JSON only. The `output` option adds a human form, with output flags such as `--json` and formatters made by `cliFormat`. With `default: "auto"`, the human form is used on a terminal, and JSON in a pipe, in CI or under a coding agent.
