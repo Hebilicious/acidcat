@@ -19,10 +19,7 @@ export type FailureOf<Failures> = { [Tag in keyof Failures]: { readonly _tag: Ta
 /** The schema of a failure describes the object, without or with its `_tag`. */
 export type FailureSchemas<Failures> = { readonly [Tag in keyof Failures]: StandardSchemaV1<unknown, Failures[Tag]> };
 
-/**
- * The application of a session, as a capability and the provider of an event get it. `use` gives the application and
- * the context of the session to a function, for example to serve another target with `httpHandler`.
- */
+/** `use` gives the application and the context of the session to a function. */
 export interface Application {
   readonly use: <Result>(serve: <Context>(app: App<Context>, context: Context) => Result) => Result;
 }
