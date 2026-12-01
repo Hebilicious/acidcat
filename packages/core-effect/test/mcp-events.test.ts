@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { Cause, Effect, Fiber, Layer, Queue, Schema, Sink, Stdio, Stream } from "effect";
 
 import { Mcp } from "../src/index.ts";
+import { sseReader } from "../../../test-support/sse.ts";
 import { events, feedForPromises, feedLayer } from "./events-fixture.ts";
 import { recordingApp } from "./fixture.ts";
 import { testClock } from "./test-clock.ts";
@@ -49,27 +50,12 @@ function mcpRequest(method: string, params: Record<string, unknown> = {}, init: 
 }
 
 function sseMessages(response: Response) {
-  assert.ok(response.body);
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffered = "";
+  const reader = sseReader(response);
   return async (): Promise<Message | undefined> => {
-    for (;;) {
-      const end = buffered.indexOf("\n\n");
-      if (end >= 0) {
-        const frame = buffered.slice(0, end);
-        buffered = buffered.slice(end + 2);
-        const data = frame
-          .split("\n")
-          .filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice(5).trimStart())
-          .join("\n");
-        if (data !== "") return decodeMessage(data);
-        continue;
-      }
-      const chunk = await reader.read();
-      if (chunk.done) return undefined;
-      buffered += chunk.value;
+    for (let message = await reader.next(); message !== undefined; message = await reader.next()) {
+      if (message.event !== "comment" && message.data !== "") return decodeMessage(message.data);
     }
+    return undefined;
   };
 }
 

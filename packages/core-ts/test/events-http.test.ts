@@ -6,7 +6,7 @@ import { isJsonObject } from "@acid-cat/spec-ts";
 import { httpHandler } from "../src/index.ts";
 import { serve } from "../src/node.ts";
 import { sensorOptions, Sensors, sensorsApp } from "./sensors.ts";
-import { sseReader } from "./sse.ts";
+import { sseReader } from "../../../test-support/sse.ts";
 import { until } from "../../../test-support/until.ts";
 
 function memberOf(text: string, key: string): unknown {
