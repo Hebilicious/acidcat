@@ -238,7 +238,7 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
   const valueFlagsOfCommands = Context.get(command.annotations, ValueFlagsOfCommands);
   const withValuesOfTheCommand = (args: readonly string[]) => {
     const found = valueFlagsOfCommands.find(({ path }) => path.every((word, index) => args[index] === word));
-    return found === undefined ? args : withFlagValuesJoined(args, found.valueFlags);
+    return found === undefined || isHelp(args) ? args : withFlagValuesJoined(args, found.valueFlags);
   };
   const settings = Context.get(command.annotations, OutputSettings);
   const claimed = new Set(settings?.flags?.flatMap(({ names }) => names) ?? []);
@@ -261,7 +261,7 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
     }
     const runAlias = (alias: AliasEntry, rest: readonly string[]) =>
       Effect.gen(function* () {
-        if (rest.includes("--help") || rest.includes("-h")) return yield* Console.log(cliHelp(alias.usage, alias.description));
+        if (isHelp(rest)) return yield* Console.log(cliHelp(alias.usage, alias.description));
         const subcommand = aliasSubcommandName(alias.name);
         if (alias.positions.length === 0) return yield* runWith([subcommand, ...withFlagValuesJoined(rest, alias.valueFlags)]);
         const read = cliReadArguments(rest, alias.positions, alias.valueFlags);
@@ -337,6 +337,8 @@ function globalFlagsOfEveryCommand(command: Command.Command.Any, builtIns: Built
   visit([command.name]);
   return flags;
 }
+
+const isHelp = (args: readonly string[]): boolean => args.includes("--help") || args.includes("-h");
 
 const flagNames = (flag: CommandSpec.Flag): readonly string[] => [flag.name, ...flag.aliases, ...(flag.negation === undefined ? [] : [flag.negation])];
 

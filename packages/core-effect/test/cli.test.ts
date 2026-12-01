@@ -240,7 +240,7 @@ test("App.alias writes options.cli, with one default command alias at most", () 
   assert.throws(() => write({ "--ping": App.aliasDefault(ping) }), /the default alias --ping is a flag alias/);
 });
 
-test("a long flag with a one-letter name takes the next argument as its value, before or after a positional value", async () => {
+test("a flag takes the next argument as its value, before or after a positional value, but not --help", async () => {
   const Trial = Schema.Struct({ name: Schema.String, x: Schema.optionalKey(Schema.String) });
   const trial = Capability.make({ id: "probe.trial", description: "Give the input.", audience: ["cli"], input: Trial, output: Trial, run: Effect.succeed });
   const app = App.make({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { trial: App.aliasArguments(trial, ["name"]) } } } }, capabilities: [trial] });
@@ -260,6 +260,10 @@ test("a long flag with a one-letter name takes the next argument as its value, b
   const expected = { code: 0, stdout: JSON.stringify({ name: "a", x: "b" }) };
   assert.deepEqual(await Effect.runPromise(runWith("trial", "--x", "b", "a")), expected);
   assert.deepEqual(await Effect.runPromise(runWith("trial", "a", "--x", "b")), expected);
+  const help = await Effect.runPromise(runWith("probe", "trial", "--name", "--help"));
+  assert.equal(help.code, 0);
+  assert.match(help.stdout, /--name/);
+  assert.doesNotMatch(help.stdout, /"name"/);
 });
 
 test("the command line stops when it starts if an alias breaks a rule", () => {
