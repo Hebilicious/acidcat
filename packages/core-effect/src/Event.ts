@@ -171,14 +171,14 @@ export function make<Input extends AnySchema, R, Payload extends AnySchema, cons
       definition.subscribe,
     );
   }
-  const subscribe = definition.subscribe;
+  const subscribe = (_input: unknown, resume: Resume) => definition.subscribe({}, resume);
   return finish(
     {
       decode: (input) => Schema.decodeUnknownEffect(AnyObject)(input).pipe(Effect.mapError((error) => describe(error.issue))),
       check: (input) => (Schema.is(AnyObject)(input) ? Effect.succeed(input) : Effect.fail(notInput)),
       subscribe,
     },
-    (_input, resume) => subscribe({}, resume),
+    subscribe,
   );
 }
 

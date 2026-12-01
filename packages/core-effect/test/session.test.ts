@@ -7,7 +7,7 @@ import type { Availability } from "@acid-cat/spec-ts";
 import type { CatalogDocument } from "@acid-cat/spec-ts";
 import { Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Stream, SubscriptionRef } from "effect";
 
-import { App, Capability, Session } from "../src/index.ts";
+import { App, Capability, Event, Session } from "../src/index.ts";
 import { echo, fixture, fixtureLayer, hidden, holdsLayer, position, refuse, Switch, switchLayer, watchersLayer } from "./fixture.ts";
 
 const withSession = <A, E>(target: string, body: (session: Session.Session) => Effect.Effect<A, E, Switch | Scope.Scope>) =>
@@ -72,6 +72,24 @@ test("a call gives a value, a failure or a call failure", () =>
       assert.deepEqual(yield* session.invoke("fixture.crash", {}), { kind: "internal", message: "The capability failed." });
     }),
   ));
+
+test("a capability and an event with no input schema get an empty object", async () => {
+  const seen: unknown[] = [];
+  const empty = Capability.make({ id: "probe.empty", description: "Record the input.", audience: ["app"], run: (input) => Effect.as(Effect.sync(() => seen.push(input)), null) });
+  const quiet = Event.make({ id: "probe.quiet", description: "Nothing happens.", audience: ["app"], subscribe: (input) => Stream.fromEffect(Effect.sync(() => seen.push(input))).pipe(Stream.drain) });
+  const app = App.make({ targets: { app: { surfaces: ["typescript"] } }, capabilities: [empty], events: [quiet] });
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const session = yield* Session.make(app, { target: "app" });
+        yield* session.invoke("probe.empty", { x: 42 });
+        const subscription = yield* session.subscribe("probe.quiet", { x: 42 });
+        yield* Stream.runDrain(subscription);
+      }),
+    ),
+  );
+  assert.deepEqual(seen, [{}, {}]);
+});
 
 test("a run that throws before it gives its Effect is the call failure internal, through each typed call", async () => {
   const throws = Capability.make({

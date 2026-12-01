@@ -230,8 +230,8 @@ export function make<
     const schema = definition.input;
     return finish({ ...decoderOf(schema), run: definition.run }, definition.run);
   }
-  const run = definition.run;
-  return finish({ ...anyInput, run }, () => run({}));
+  const run = () => definition.run({});
+  return finish({ ...anyInput, run }, run);
 }
 
 const decoderOf = <Input extends AnySchema>(schema: Input) => ({
