@@ -66,10 +66,7 @@ export function servedLike(copy: Request, request: Request): Request {
   return closing === undefined ? copy : servedUntil(copy, closing);
 }
 
-/**
- * Close the session of a subscription request, which `scope` holds, when its server starts to close: a subscription
- * that has not started fails as `cancelled`, and one that started ends as complete (spec/surfaces/README.md#remote-surfaces).
- */
+/** A subscription that has not started fails as `cancelled`, and one that started ends as complete (spec/surfaces/README.md#remote-surfaces). */
 export const closeWithServer = (request: Request, scope: Scope.Closeable): Effect.Effect<void> =>
   Effect.suspend(() => {
     const closing = closings.get(request);

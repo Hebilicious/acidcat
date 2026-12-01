@@ -9,7 +9,7 @@ import * as Event from "../src/Event.ts";
 import { Http, Mcp } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
-import { checkSubscriptionsWhenTheServerCloses, pendingOpeners } from "../../../test-support/server-close.ts";
+import { checkSubscriptionsWhenTheServerCloses, providerReaches } from "../../../test-support/server-close.ts";
 import { until } from "../../../test-support/until.ts";
 
 async function serve(handler: NodeServer.WebHandler | NodeServer.Routes, options: NodeServer.ServeOptions) {
@@ -191,7 +191,7 @@ test("when its scope closes, NodeServer.serve ends each connection, and cuts no 
 });
 
 test("when its scope closes, NodeServer.serve ends the subscriptions that started as complete, and the ones that did not start as cancelled", async () => {
-  const openers = pendingOpeners();
+  const reaches = providerReaches();
   const audience = ["api", "mcp"];
   const app = App.make({
     title: "Closing",
@@ -204,7 +204,7 @@ test("when its scope closes, NodeServer.serve ends the subscriptions that starte
         id: "test.opening",
         description: "Wait until the subscription is cancelled, and never start.",
         audience,
-        subscribe: () => Effect.andThen(Effect.sync(() => openers.reach()), Effect.never),
+        subscribe: () => Effect.andThen(Effect.sync(() => reaches.reach()), Effect.never),
       }),
     ],
   });
@@ -215,5 +215,5 @@ test("when its scope closes, NodeServer.serve ends the subscriptions that starte
     },
     { port: 0 },
   );
-  await checkSubscriptionsWhenTheServerCloses({ url: served.url, close: served[Symbol.asyncDispose] }, { quietEvent: "test.quiet", pendingEvent: "test.opening", openers });
+  await checkSubscriptionsWhenTheServerCloses({ url: served.url, close: served[Symbol.asyncDispose] }, { quietEvent: "test.quiet", neverStartingEvent: "test.opening", reaches });
 });

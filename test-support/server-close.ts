@@ -42,8 +42,7 @@ async function streamOf(response: Response) {
   };
 }
 
-/** The providers of an event whose subscriptions do not start: each one tells the test that a subscription reached it. */
-export function pendingOpeners() {
+export function providerReaches() {
   let reached = 0;
   let next = Promise.withResolvers<void>();
   return {
@@ -52,7 +51,7 @@ export function pendingOpeners() {
       next.resolve();
       next = Promise.withResolvers<void>();
     },
-    get reached() {
+    get count() {
       return reached;
     },
     async until(count: number) {
@@ -61,11 +60,7 @@ export function pendingOpeners() {
   };
 }
 
-/**
- * A request whose head reaches the server with `Expect: 100-continue`. It resolves when the server answers
- * `100 Continue`, so the server handles the request and waits for its body. `send` sends the body, and resolves with
- * the text of the connection when the server ends it.
- */
+/** With `Expect: 100-continue`, an HTTP server answers `100 Continue` when it handles the request, then waits for the body. */
 async function heldRequest(served: Closable, { path, headers, body }: Subscription) {
   const url = new URL(served.url);
   const socket = connect(Number(url.port), url.hostname);
@@ -95,24 +90,17 @@ function jsonOf(response: string): unknown {
   return JSON.parse(response.slice(response.indexOf("{"), response.lastIndexOf("}") + 1));
 }
 
-/**
- * Checks what the server does with each subscription when it starts to close, through the HTTP surface and through
- * `events/stream` of the MCP surface. A subscription that started ends as complete. A subscription that has not started
- * fails as `cancelled` (`409`, or a JSON-RPC error): one whose provider has not started yet, and one whose request body
- * reaches the server after the server started to close. `quietEvent` is an event that gives no occurrence.
- * `pendingEvent` is an event whose provider calls `openers.reach` and then waits until its subscription is cancelled.
- */
 export async function checkSubscriptionsWhenTheServerCloses(
   served: Closable,
-  { quietEvent, pendingEvent, openers }: { readonly quietEvent: string; readonly pendingEvent: string; readonly openers: ReturnType<typeof pendingOpeners> },
+  { quietEvent, neverStartingEvent, reaches }: { readonly quietEvent: string; readonly neverStartingEvent: string; readonly reaches: ReturnType<typeof providerReaches> },
 ): Promise<void> {
-  const pending = subscriptionRequests(pendingEvent, 8);
+  const pending = subscriptionRequests(neverStartingEvent, 8);
   const late = { http: await heldRequest(served, pending.http), mcp: await heldRequest(served, pending.mcp) };
   const quiet = subscriptionRequests(quietEvent, 7);
   const started = { http: await streamOf(await post(served, quiet.http)), mcp: await streamOf(await post(served, quiet.mcp)) };
   await started.mcp.until("notifications/events/active");
   const opening = { http: post(served, pending.http), mcp: post(served, pending.mcp) };
-  await openers.until(2);
+  await reaches.until(2);
 
   const closed = served.close();
   assert.equal((await started.http.last())?.event, "complete");
@@ -128,6 +116,6 @@ export async function checkSubscriptionsWhenTheServerCloses(
   const lateMcp = await late.mcp.send();
   assert.match(lateMcp, /^HTTP\/1\.1 100 Continue\r\n\r\nHTTP\/1\.1 200 /);
   assert.partialDeepStrictEqual(jsonOf(lateMcp), { id: 8, error: { code: JSON_RPC_INTERNAL_ERROR } });
-  assert.equal(openers.reached, 2, "no provider is reached after the server starts to close");
+  assert.equal(reaches.count, 2, "no provider is reached after the server starts to close");
   await closed;
 }

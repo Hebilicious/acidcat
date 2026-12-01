@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { defineApp, eventsFor, httpClient, httpHandler, mcpHandler } from "../src/index.ts";
 import { serve, unixSocketFetch } from "../src/node.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
-import { checkSubscriptionsWhenTheServerCloses, pendingOpeners } from "../../../test-support/server-close.ts";
+import { checkSubscriptionsWhenTheServerCloses, providerReaches } from "../../../test-support/server-close.ts";
 import { until } from "../../../test-support/until.ts";
 import { queueOf, sensorOptions, Sensors, sensorsApp } from "./sensors.ts";
 
@@ -194,7 +194,7 @@ test("close of serve resolves when each connection has ended, and cuts no reques
 });
 
 test("close of serve ends the subscriptions that started as complete, and the ones that did not start as cancelled", async () => {
-  const openers = pendingOpeners();
+  const reaches = providerReaches();
   const event = eventsFor<undefined>();
   const audience = ["api", "mcp"];
   const app = defineApp<undefined>({
@@ -209,7 +209,7 @@ test("close of serve ends the subscriptions that started as complete, and the on
         description: "Wait until the subscription is cancelled, and never start.",
         audience,
         async subscribe(_, { signal }) {
-          openers.reach();
+          reaches.reach();
           await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
           return queueOf(signal, () => () => {});
         },
@@ -223,7 +223,7 @@ test("close of serve ends the subscriptions that started as complete, and the on
     },
     { port: 0 },
   );
-  await checkSubscriptionsWhenTheServerCloses(served, { quietEvent: "test.quiet", pendingEvent: "test.opening", openers });
+  await checkSubscriptionsWhenTheServerCloses(served, { quietEvent: "test.quiet", neverStartingEvent: "test.opening", reaches });
 });
 
 test("a client with unixSocketFetch reaches a server on a Unix socket: capabilities, a call and a subscription that an abort closes", async (context) => {
