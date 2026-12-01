@@ -4,9 +4,12 @@ import { test } from "node:test";
 
 import { Effect, Exit, Fiber, Layer, Scope } from "effect";
 
+import { Http, Mcp } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
+import { checkSubscriptionsCompleteWhenTheServerCloses } from "../../../test-support/server-close.ts";
 import { until } from "../../../test-support/until.ts";
+import { events, feedForPromises } from "./events-fixture.ts";
 
 async function serve(handler: NodeServer.WebHandler | NodeServer.Routes, options: NodeServer.ServeOptions) {
   const scope = Effect.runSync(Scope.make());
@@ -184,4 +187,16 @@ test("when its scope closes, NodeServer.serve ends each connection, and cuts no 
     const served = await serve(handler, { port: 0 });
     return { url: served.url, close: served[Symbol.asyncDispose] };
   });
+});
+
+test("when its scope closes, NodeServer.serve ends the open subscriptions of the HTTP surface and of the MCP surface as complete", async () => {
+  const { layer } = feedForPromises();
+  const served = await serve(
+    {
+      "/api": Http.toWebHandler(events, layer, { allowedOrigins: [], base: "/api" }),
+      "/mcp": Mcp.toWebHandler(events, layer, { name: "feed", version: "0.0.0", allowedOrigins: [] }),
+    },
+    { port: 0 },
+  );
+  await checkSubscriptionsCompleteWhenTheServerCloses({ url: served.url, close: served[Symbol.asyncDispose] }, "feed.ticked");
 });

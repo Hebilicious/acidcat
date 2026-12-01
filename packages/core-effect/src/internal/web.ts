@@ -54,7 +54,27 @@ export const closeUnlessStreaming =
       Effect.map((each) => ("streaming" in each ? each.streaming : each)),
     );
 
+const closings = new WeakMap<Request, AbortSignal>();
+
+export function servedUntil(request: Request, closing: AbortSignal): Request {
+  closings.set(request, closing);
+  return request;
+}
+
+export function servedLike(copy: Request, request: Request): Request {
+  const closing = closings.get(request);
+  return closing === undefined ? copy : servedUntil(copy, closing);
+}
+
+/** When its server starts to close, the session closes, so that its subscriptions end (spec/surfaces/README.md#remote-surfaces). */
 export function eventStream(body: ReadableStream<Uint8Array>, request: Request, scope: Scope.Closeable): Streaming {
-  request.signal.addEventListener("abort", () => Effect.runFork(Scope.close(scope, Exit.void)), { once: true });
+  const close = () => Effect.runFork(Scope.close(scope, Exit.void));
+  request.signal.addEventListener("abort", close, { once: true });
+  const closing = closings.get(request);
+  if (closing?.aborted === true) close();
+  else if (closing !== undefined) {
+    closing.addEventListener("abort", close, { once: true });
+    Effect.runSync(Scope.addFinalizer(scope, Effect.sync(() => closing.removeEventListener("abort", close))));
+  }
   return { streaming: new Response(body, { status: 200, headers: { "Content-Type": SSE_MEDIA_TYPE, "Cache-Control": "no-store" } }) };
 }

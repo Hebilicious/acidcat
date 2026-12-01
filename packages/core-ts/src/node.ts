@@ -1,6 +1,8 @@
 import { createServer, request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { servedUntil } from "./server-closing.ts";
+
 export { webhookDelivery } from "./webhook.ts";
 export type { WebhookOptions } from "./webhook.ts";
 
@@ -35,7 +37,10 @@ export interface Served extends AsyncDisposable {
   /** The base URL, for example `http://127.0.0.1:3000`. */
   readonly url: string;
   readonly port: number;
-  /** Stop accepting connections, and resolve when the open requests are complete. */
+  /**
+   * Stop accepting connections, end the open subscriptions of the surfaces as complete, and resolve when the open
+   * requests are complete.
+   */
   readonly close: () => Promise<void>;
 }
 
@@ -44,7 +49,10 @@ export interface UnixServed extends AsyncDisposable {
   /** The base URL to give with the path of the socket, `http://localhost`. Each request uses it for its path and its `Host` header. */
   readonly url: string;
   readonly path: string;
-  /** Stop accepting connections, remove the socket file, and resolve when the open requests are complete. */
+  /**
+   * Stop accepting connections, remove the socket file, end the open subscriptions of the surfaces as complete, and
+   * resolve when the open requests are complete.
+   */
   readonly close: () => Promise<void>;
 }
 
@@ -58,6 +66,8 @@ export interface UnixServed extends AsyncDisposable {
  * - A path that no prefix matches gets `404`. A handler that throws or rejects gets `500`. A request that is not valid
  *   HTTP for a URL gets `400`.
  * - The body of a request is a stream that reads from the connection only when the handler reads it.
+ * - When the server closes, the handlers of `httpHandler` and `mcpHandler` end their open subscriptions as complete. A
+ *   call in progress still gets its answer.
  *
  * With `path`, the server listens on a Unix socket. Give its clients the fetch of `unixSocketFetch`.
  */
@@ -66,6 +76,7 @@ export function serve(handler: WebHandler | Routes, options?: ServeOptions): Pro
 export function serve(handler: WebHandler | Routes, options?: ServeOptions | UnixServeOptions): Promise<Served | UnixServed>;
 export function serve(handler: WebHandler | Routes, options: ServeOptions | UnixServeOptions = {}): Promise<Served | UnixServed> {
   const route = router(handler);
+  const closing = new AbortController();
   // With `keepAliveTimeout: 0`, Node.js closes no idle connection and sends no `Keep-Alive` header, so a client never
   // sends a request on a connection at the moment when the server closes it. `close` ends only the connections that are
   // idle at that moment, so each other connection ends when both its request and its response are complete.
@@ -73,9 +84,13 @@ export function serve(handler: WebHandler | Routes, options: ServeOptions | Unix
     const closeIfIdle = () => server.listening || server.closeIdleConnections();
     incoming.on("end", closeIfIdle);
     outgoing.on("finish", closeIfIdle);
-    void answer(incoming, outgoing, route);
+    void answer(incoming, outgoing, route, closing.signal);
   });
-  const close = () => new Promise<void>((done) => server.close(() => done()));
+  const close = () =>
+    new Promise<void>((done) => {
+      closing.abort();
+      server.close(() => done());
+    });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     const listening = (served: Served | UnixServed) => {
@@ -139,14 +154,14 @@ function router(handler: WebHandler | Routes): (path: string) => WebHandler | un
   };
 }
 
-async function answer(incoming: IncomingMessage, outgoing: ServerResponse, route: (path: string) => WebHandler | undefined): Promise<void> {
+async function answer(incoming: IncomingMessage, outgoing: ServerResponse, route: (path: string) => WebHandler | undefined, closing: AbortSignal): Promise<void> {
   const abort = new AbortController();
   outgoing.on("close", () => {
     if (!outgoing.writableFinished) abort.abort();
   });
   let request: Request;
   try {
-    request = requestOf(incoming, abort.signal);
+    request = servedUntil(requestOf(incoming, abort.signal), closing);
   } catch {
     outgoing.writeHead(400).end();
     return;

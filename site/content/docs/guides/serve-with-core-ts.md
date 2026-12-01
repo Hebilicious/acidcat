@@ -113,6 +113,7 @@ console.log(server.url); // http://127.0.0.1:3000
 
 - `serve` takes one handler, or handlers by path prefix. The longest matching prefix wins. Give the MCP handler its own prefix, because it answers on every path.
 - `hostname` is `127.0.0.1` by default. Use `0.0.0.0` or `::` to accept connections from the network.
+- `server.close()` ends each open subscription as complete, and answers each call in progress before it resolves.
 
 ::: caution
 `serve` is plain HTTP/1.1. For network clients, end TLS on the platform in front of it, for example a load balancer or Cloudflare Tunnel.

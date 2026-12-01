@@ -79,7 +79,16 @@ export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(contex
   const status = await aircon({ ...process.env, AIRCON_URL: relay.url }, "status");
   assert.partialDeepStrictEqual(JSON.parse(status.stdout), { power: true });
   assert.equal(await relay.interrupt(), 0);
+
+  const proxy = await subscriptionProxy(context, server.url);
+  const follower = spawn(program[0], [...program.slice(1), "follow"], { env: { ...process.env, AIRCON_URL: proxy.url }, stdio: ["ignore", "pipe", "inherit"] });
+  const followed = new Promise<number | null>((resolve) => follower.on("close", resolve));
+  const occurrence = firstLine(follower, follower.stdout, context);
+  await proxy.started(1);
+  assert.equal((await aircon(remote, "--off")).code, 0);
+  assert.partialDeepStrictEqual(JSON.parse(await occurrence), { name: "aircon.status.changed", data: { power: false } });
   assert.equal(await server.interrupt(), 0);
+  assert.equal(await followed, 0);
 }
 
 export function firstLine(child: ChildProcess, output: Readable, context: TestContext): Promise<string> {

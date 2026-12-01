@@ -37,7 +37,7 @@ import type { Opener, Polls, PollOptions } from "./internal/poll.ts";
 import { refsOf } from "./internal/served.ts";
 import { makeWebhooks } from "./internal/webhooks.ts";
 import type { WebhookOptions, Webhooks } from "./internal/webhooks.ts";
-import { answerWith, closeUnlessStreaming, eventStream, keepNothing } from "./internal/web.ts";
+import { answerWith, closeUnlessStreaming, eventStream, keepNothing, servedLike } from "./internal/web.ts";
 import type { Keep, Streaming } from "./internal/web.ts";
 import type { IncomingRequest } from "./Remote.ts";
 import * as Session from "./Session.ts";
@@ -239,7 +239,7 @@ async function admit(request: Request, options: Pick<Options, "allowedOrigins" |
   } catch {
     return rejection("not-utf8");
   }
-  return { request: new Request(request.url, { body: body.text, headers: request.headers, method: "POST", signal: request.signal }), message };
+  return { request: servedLike(new Request(request.url, { body: body.text, headers: request.headers, method: "POST", signal: request.signal }), request), message };
 }
 
 const respond = <R>(app: App.App<R>, admitted: Admitted, options: Options, scope: Scope.Closeable, state: Deliveries & { readonly keep: Keep }) =>

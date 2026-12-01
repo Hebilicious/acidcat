@@ -23,8 +23,8 @@ use crate::app::Application;
 use crate::http::async_stream;
 use crate::remote::{
     Contexts, DEFAULT_MAXIMUM_BYTES, Handler, KEEPALIVE, OnDrop, Refusal, Rejection, RequestBody,
-    ResponseBody, Rules, empty_response, header_text, json_response, read_request, sse_message,
-    sse_response,
+    ResponseBody, Rules, close_with_server, empty_response, header_text, json_response,
+    read_request, sse_message, sse_response,
 };
 use crate::session::{DEFAULT_BUFFER_LIMIT, Session};
 
@@ -384,6 +384,7 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                 true,
             ),
             "events/stream" if events && !id.is_null() => {
+                close_with_server(&parts, &session);
                 let mut stream = match EventStream::start(
                     &session,
                     id.clone(),

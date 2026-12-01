@@ -5,6 +5,8 @@ import type { ListenOptions } from "node:net";
 import { Data, Effect, Exit, FiberSet, Layer } from "effect";
 import type { Scope } from "effect";
 
+import { servedUntil } from "./internal/web.ts";
+
 export type WebHandler = (request: Request) => Promise<Response> | Response;
 
 /**
@@ -48,9 +50,10 @@ export class ServeError extends Data.TaggedError("ServeError")<{ readonly cause:
 
 /**
  * Serve one handler for all paths, or handlers by path prefix, for example `{ "/mcp": mcp, "/api": http }`. The effect
- * succeeds when the server listens. When the scope closes, the server stops accepting connections, and the scope waits
- * until the open requests are complete. The server serves plain HTTP/1.1. For HTTPS, HTTP/2 or middleware, use a
- * library for web handlers.
+ * succeeds when the server listens. When the scope closes, the server stops accepting connections, the handlers of
+ * `Http.toWebHandler`, `Mcp.toWebHandler` and `Mcp.withEvents` end their open subscriptions as complete, and the scope
+ * waits until the open requests are complete. A call in progress still gets its answer. The server serves plain
+ * HTTP/1.1. For HTTPS, HTTP/2 or middleware, use a library for web handlers.
  *
  * - The signal of each request aborts when the client closes the connection before the response is complete. The
  *   handlers of the core then cancel the call.
@@ -74,6 +77,7 @@ const serveOn = Effect.fnUntraced(function* (handler: WebHandler | Routes, optio
   const route = router(handler);
   // The scope closes the server first, which waits for the open requests. Then the set interrupts the fibers that are left.
   const run = yield* FiberSet.makeRuntime();
+  const closing = new AbortController();
   // With `keepAliveTimeout: 0`, Node.js closes no idle connection and sends no `Keep-Alive` header, so a client never
   // sends a request on a connection at the moment when the server closes it. `close` ends only the connections that are
   // idle at that moment, so each other connection ends when both its request and its response are complete.
@@ -81,10 +85,10 @@ const serveOn = Effect.fnUntraced(function* (handler: WebHandler | Routes, optio
     const closeIfIdle = () => server.listening || server.closeIdleConnections();
     incoming.on("end", closeIfIdle);
     outgoing.on("finish", closeIfIdle);
-    run(answer(incoming, outgoing, route));
+    run(answer(incoming, outgoing, route, closing.signal));
   });
   const listenOn = "path" in options ? { path: options.path } : { port: options.port ?? 3000, host: options.hostname ?? "127.0.0.1" };
-  yield* Effect.acquireRelease(listen(server, listenOn), () => close(server));
+  yield* Effect.acquireRelease(listen(server, listenOn), () => Effect.andThen(Effect.sync(() => closing.abort()), close(server)));
   if ("path" in listenOn) {
     const address: UnixAddress = { url: "http://localhost", path: listenOn.path };
     return address;
@@ -133,13 +137,13 @@ class BadRequest extends Data.TaggedError("BadRequest")<{ readonly cause: unknow
 
 class HandlerError extends Data.TaggedError("HandlerError")<{ readonly cause: unknown }> {}
 
-const answer = (incoming: IncomingMessage, outgoing: ServerResponse, route: (path: string) => WebHandler | undefined) =>
+const answer = (incoming: IncomingMessage, outgoing: ServerResponse, route: (path: string) => WebHandler | undefined, closing: AbortSignal) =>
   Effect.gen(function* () {
     const abort = new AbortController();
     outgoing.on("close", () => {
       if (!outgoing.writableFinished) abort.abort();
     });
-    const request = yield* Effect.try({ try: () => requestOf(incoming, abort.signal), catch: (cause) => new BadRequest({ cause }) });
+    const request = yield* Effect.try({ try: () => servedUntil(requestOf(incoming, abort.signal), closing), catch: (cause) => new BadRequest({ cause }) });
     const handler = route(new URL(request.url).pathname);
     if (handler === undefined) {
       outgoing.writeHead(404).end();

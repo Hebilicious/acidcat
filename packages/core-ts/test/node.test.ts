@@ -7,9 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { httpClient, httpHandler } from "../src/index.ts";
+import { httpClient, httpHandler, mcpHandler } from "../src/index.ts";
 import { serve, unixSocketFetch } from "../src/node.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
+import { checkSubscriptionsCompleteWhenTheServerCloses } from "../../../test-support/server-close.ts";
 import { until } from "../../../test-support/until.ts";
 import { sensorOptions, Sensors, sensorsApp } from "./sensors.ts";
 
@@ -190,6 +191,18 @@ test("serve closes no idle connection and sends no Keep-Alive header, so a clien
 
 test("close of serve resolves when each connection has ended, and cuts no request that the server accepted", async (t) => {
   await checkClose(t, (handler) => serve(handler, { port: 0 }));
+});
+
+test("close of serve ends the open subscriptions of the HTTP surface and of the MCP surface as complete", async () => {
+  const options = sensorOptions();
+  const served = await serve(
+    {
+      "/api": httpHandler(sensorsApp, { allowedOrigins: [], target: "api", base: "/api", ...options }),
+      "/mcp": mcpHandler(sensorsApp, { name: "sensors", version: "0.0.0", allowedOrigins: [], ...options }),
+    },
+    { port: 0 },
+  );
+  await checkSubscriptionsCompleteWhenTheServerCloses(served, "sensor.reading.changed");
 });
 
 test("a client with unixSocketFetch reaches a server on a Unix socket: capabilities, a call and a subscription that an abort closes", async (context) => {

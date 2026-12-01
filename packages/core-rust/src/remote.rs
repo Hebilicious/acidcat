@@ -308,6 +308,27 @@ impl<C: Send + Sync + 'static> Contexts<C> {
     }
 }
 
+#[derive(Clone)]
+struct ServerClosing(CancellationToken);
+
+/// Close the session of a subscription request when its server starts to close, so that its subscriptions end as
+/// complete (spec/surfaces/README.md#remote-surfaces).
+pub(crate) fn close_with_server<C: Send + Sync + 'static>(
+    parts: &http::request::Parts,
+    session: &crate::Session<C>,
+) {
+    let Some(ServerClosing(server)) = parts.extensions.get::<ServerClosing>().cloned() else {
+        return;
+    };
+    let session = session.clone();
+    tokio::spawn(async move {
+        tokio::select! {
+            () = server.cancelled() => session.close(),
+            () = session.closing().cancelled() => {}
+        }
+    });
+}
+
 /// A server that serves handlers. `close` stops it.
 pub struct Served {
     /// The address of the server, for example `127.0.0.1:40123`.
@@ -454,7 +475,9 @@ async fn serve_connection(
     stopped: CancellationToken,
 ) {
     let (opened, mut open_responses) = watch::channel(0_usize);
-    let service = hyper::service::service_fn(move |request: Request<hyper::body::Incoming>| {
+    let closing = ServerClosing(stopped.clone());
+    let service = hyper::service::service_fn(move |mut request: Request<hyper::body::Incoming>| {
+        request.extensions_mut().insert(closing.clone());
         let routes = routes.clone();
         opened.send_modify(|open| *open += 1);
         let opened = opened.clone();

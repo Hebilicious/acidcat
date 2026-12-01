@@ -175,7 +175,7 @@ call.cancel_token().cancelled().await;
 close.await;
 ```
 
-With `AIRCON_SOCKET` set, the capability serves on a Unix socket with `remote::serve_unix`. When the port is in use, it ends the call with the call failure `unavailable`, so the program exits with 4.
+With `AIRCON_SOCKET` set, the capability serves on a Unix socket with `remote::serve_unix`. When the port is in use, it ends the call with the call failure `unavailable`, so the program exits with 4. `close` ends each open subscription as complete, and answers each call in progress before it returns.
 
 Each request gets its own session. `HttpSurface::with_request_context` and `McpSurface::with_request_context` build a context for each request, and can refuse a request with a `Refusal`, for example to authenticate callers.
 
