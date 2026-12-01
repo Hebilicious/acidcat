@@ -1,5 +1,4 @@
-// The checks of the aliases of a target, in options.cli of the target (spec/surfaces/cli.md#aliases), and the reading of
-// the positional arguments of an alias.
+// The checks of the aliases of a target, in options.cli of the target (spec/surfaces/cli.md#aliases).
 // A name, an id or a property is a list of characters. A problem has the key of its template in ALIAS_MESSAGES, and
 // the parts that fill the template, except {where}: the generator writes "target <name>".
 module cliAliases {
@@ -16,8 +15,6 @@ module cliAliases {
     | NotObject
     | AliasObject({ capability: Member, event: Member, input: FixedInput, arguments: ArgumentsMember, others: List[Text] })
 
-  // The value of a property as a flag (spec/surfaces/cli.md#commands): one simple value, a switch, a repeated flag, or
-  // JSON text.
   type PropertyKind = SimpleValue | SwitchValue | RepeatedValue | JsonText
 
   type Property = { name: Text, kind: PropertyKind, required: bool }
@@ -86,7 +83,6 @@ module cliAliases {
 
   type Checked = Rejected(AliasProblem) | Accepted(Alias)
 
-  // A path that continues the words of a name is under it: the name is then a shared prefix.
   pure def isSharedPrefix(name: Text, paths: List[Text]): bool =
     paths.foldl(false, (found, path) => found or (path.length() > name.length() and path.slice(0, name.length()) == name and path[name.length()] == " "))
 
@@ -95,9 +91,6 @@ module cliAliases {
     | _ => []
   }
 
-  // The first problem of the arguments of an alias in the order of the arguments, or none. For each argument, in this
-  // order: not a property, in the fixed input, a second time, a switch or JSON text, repeated before the last
-  // argument, optional before a required argument.
   pure def argumentProblems(name: Text, id: Text, fixed: List[Text], arguments: List[Text], properties: List[Property]): List[AliasProblem] =
     arguments.foldl({ found: [], index: 0 }, (state, argument) => {
       val index = state.index
@@ -183,8 +176,7 @@ module cliAliases {
     properties.concat(if (alias.kind == EventAlias) RESUME_FLAGS.foldl([], (words, flag) => words.append(withoutDashes(flag))) else [])
   }
 
-  // A one-word alias with arguments whose group has two-word aliases: a mistyped second word would be a value.
-  pure def groupProblems(aliases: List[Alias]): List[AliasProblem] =
+  pure def argumentsInAGroupProblems(aliases: List[Alias]): List[AliasProblem] =
     aliases.select(alias => alias.arguments != [] and not(startsWithDoubleDash(alias.name)) and not(isTwoWords(alias.name)) and
       aliases.foldl(false, (found, other) => found or (isTwoWords(other.name) and leadingWord(other.name) == alias.name))
     ).foldl([], (problems, alias) => problems.append(problem("groupArguments", alias.name, [])))
@@ -215,7 +207,7 @@ module cliAliases {
           | Rejected(found) => { ...state, problems: state.problems.append(found) }
           | Accepted(alias) => { ...state, aliases: state.aliases.append(alias) }
         })
-        val done = { problems: checked.problems.concat(groupProblems(checked.aliases)), aliases: checked.aliases, default: NoDefaultAlias }
+        val done = { problems: checked.problems.concat(argumentsInAGroupProblems(checked.aliases)), aliases: checked.aliases, default: NoDefaultAlias }
         val badDefault = { ...done, problems: done.problems.append({ key: "badDefault", parts: [] }) }
         match settings.default {
           | NoDefault => done
@@ -236,13 +228,9 @@ module cliAliases {
     }
   }
 
-  // The positional arguments of an alias, in the order of `arguments` (spec/surfaces/cli.md#aliases). Only the last one
-  // can be repeated.
   type Position = { name: Text, repeated: bool }
 
-  // The arguments after the name of an alias with each positional value in the flag form `--name=value`, or the first
-  // positional value that has no position.
-  type ArgumentsRead = Read(List[Text]) | Unexpected(Text)
+  type ArgumentsRead = ReadAsFlags(List[Text]) | Unexpected(Text)
 
   type Role = FlagRole | FlagValueRole | PositionalRole
 
@@ -254,8 +242,6 @@ module cliAliases {
     withoutDashes(flag).foldl({ name: [], done: false }, (state, c) =>
       if (state.done or c == "=") { ...state, done: true } else { ...state, name: state.name.append(c) }).name
 
-  // An argument that starts with `-` is a flag. A flag in `valueFlags` with no `=` takes the next argument as its value.
-  // Each other argument is a positional value.
   pure def rolesOf(valueFlags: List[Text], args: List[Text]): List[Role] =
     args.foldl({ roles: [], pending: false }, (state, arg) =>
       if (state.pending) { roles: state.roles.append(FlagValueRole), pending: false }
@@ -263,8 +249,6 @@ module cliAliases {
       else { roles: state.roles.append(PositionalRole), pending: false }
     ).roles
 
-  // The positional values fill, in order, the positions whose properties are not given as flags. The last position
-  // takes each remaining value when it is repeated.
   pure def readArguments(positions: List[Position], valueFlags: List[Text], args: List[Text]): ArgumentsRead = {
     val roles = rolesOf(valueFlags, args)
     val given = range(0, args.length()).foldl([], (names, index) =>
@@ -281,7 +265,7 @@ module cliAliases {
         next: if (open[state.next].repeated) state.next else state.next + 1,
       }
     })
-    if (read.unexpected != []) Unexpected(read.unexpected[0]) else Read(read.args)
+    if (read.unexpected != []) Unexpected(read.unexpected[0]) else ReadAsFlags(read.args)
   }
 
   pure val READ: Text = ["p", "r", "o", "b", "e", ".", "r", "e", "a", "d"]
@@ -373,9 +357,9 @@ module cliAliases {
     val positions = [{ name: p, repeated: false }, { name: r, repeated: true }]
     val flagP = ["-", "-", "p"]
     all {
-      assert(readArguments(positions, [flagP], [["a"], ["b"], ["c"]]) == Read([["-", "-", "p", "=", "a"], ["-", "-", "r", "=", "b"], ["-", "-", "r", "=", "c"]])),
-      assert(readArguments(positions, [flagP], [flagP, ["a"], ["b"]]) == Read([flagP, ["a"], ["-", "-", "r", "=", "b"]])),
-      assert(readArguments(positions, [], [flagP, ["a"]]) == Read([flagP, ["-", "-", "r", "=", "a"]])),
+      assert(readArguments(positions, [flagP], [["a"], ["b"], ["c"]]) == ReadAsFlags([["-", "-", "p", "=", "a"], ["-", "-", "r", "=", "b"], ["-", "-", "r", "=", "c"]])),
+      assert(readArguments(positions, [flagP], [flagP, ["a"], ["b"]]) == ReadAsFlags([flagP, ["a"], ["-", "-", "r", "=", "b"]])),
+      assert(readArguments(positions, [], [flagP, ["a"]]) == ReadAsFlags([flagP, ["-", "-", "r", "=", "a"]])),
       assert(readArguments([{ name: p, repeated: false }], [], [["a"], ["b"]]) == Unexpected(["b"])),
       assert(readArguments([], [], [["-", "x"], ["a"]]) == Unexpected(["a"])),
       assert(readArguments([{ name: p, repeated: false }], [], [["-", "-", "p", "=", "x"], ["a"]]) == Unexpected(["a"])),

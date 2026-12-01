@@ -324,7 +324,6 @@ function globalFlagsOfEveryCommand(command: Command.Command.Any, builtIns: Built
   return flags;
 }
 
-/** The flags of a subcommand of the root that take a value, as an argument gives them: `--name` or `-x`. */
 function valueFlagsOf(command: Command.Command.Any, subcommand: string, builtIns: BuiltIns): readonly string[] {
   const spec = CommandSpec.resolve(command, [command.name, subcommand], { builtIns });
   if (Option.isNone(spec)) return [];

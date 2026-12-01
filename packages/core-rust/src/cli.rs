@@ -272,7 +272,6 @@ struct Alias {
     kind: AliasKind,
     id: String,
     fixed_input: Option<Map<String, Value>>,
-    /// The names of the properties that the alias takes as positional arguments, in order.
     arguments: Vec<String>,
 }
 
@@ -1628,13 +1627,13 @@ fn cli_aliases(catalog: &Value, target: &str) -> Aliases {
             .flatten()
             .filter_map(Value::as_str)
             .collect();
-        let context = properties.map(|properties| ArgumentsContext {
+        let input_properties = properties.map(|properties| InputProperties {
             properties,
             required: &required,
             fixed: fixed.as_ref(),
             types,
         });
-        let arguments = match arguments_of(name, value.get("arguments"), &paths, context) {
+        let arguments = match arguments_of(name, value.get("arguments"), &paths, input_properties) {
             Ok(arguments) => arguments,
             Err((template, argument)) => {
                 problem(template, &[("argument", &argument), ("id", id)]);
@@ -1722,20 +1721,18 @@ fn cli_aliases(catalog: &Value, target: &str) -> Aliases {
     result
 }
 
-struct ArgumentsContext<'a> {
+struct InputProperties<'a> {
     properties: &'a Map<String, Value>,
     required: &'a [&'a str],
     fixed: Option<&'a Map<String, Value>>,
     types: &'a Map<String, Value>,
 }
 
-/// The positional arguments of an alias (spec/surfaces/cli.md#aliases), or the template of their first problem and the
-/// argument that it names. `context` is `None` when the input schema has no properties.
 fn arguments_of(
     name: &str,
     member: Option<&Value>,
     paths: &[String],
-    context: Option<ArgumentsContext>,
+    input: Option<InputProperties>,
 ) -> Result<Vec<String>, (&'static str, String)> {
     let Some(member) = member else {
         return Ok(Vec::new());
@@ -1761,15 +1758,15 @@ fn arguments_of(
     {
         return Err((PREFIX_DEFAULT_ARGUMENTS_MESSAGE, String::new()));
     }
-    let Some(context) = context else {
+    let Some(input) = input else {
         return Err((ARGUMENTS_NO_PROPERTIES_MESSAGE, String::new()));
     };
     for (index, argument) in arguments.iter().enumerate() {
         let problem = |template| Err((template, argument.clone()));
-        let Some(declared) = context.properties.get(argument) else {
+        let Some(declared) = input.properties.get(argument) else {
             return problem(ARGUMENT_NOT_A_PROPERTY_MESSAGE);
         };
-        if context
+        if input
             .fixed
             .is_some_and(|fixed| fixed.contains_key(argument))
         {
@@ -1778,8 +1775,8 @@ fn arguments_of(
         if arguments[..index].contains(argument) {
             return problem(ARGUMENT_TWICE_MESSAGE);
         }
-        let property = resolve(declared, context.types);
-        let repeated = repeated_items(property, context.types).is_some();
+        let property = resolve(declared, input.types);
+        let repeated = repeated_items(property, input.types).is_some();
         let simple = is_string_enum(property).is_some()
             || matches!(
                 property.get("type").and_then(Value::as_str),
@@ -1791,7 +1788,7 @@ fn arguments_of(
         if repeated && index + 1 < arguments.len() {
             return problem(REPEATED_NOT_LAST_MESSAGE);
         }
-        let required = |name: &String| context.required.contains(&name.as_str());
+        let required = |name: &String| input.required.contains(&name.as_str());
         if !required(argument) && arguments[index + 1..].iter().any(required) {
             return problem(OPTIONAL_BEFORE_REQUIRED_MESSAGE);
         }
@@ -1992,7 +1989,6 @@ fn positional_usage(input: &Value, names: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// A positional argument of an alias (spec/surfaces/cli.md#aliases). Only the last one can be repeated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Position {
     name: String,
@@ -2016,7 +2012,6 @@ fn positions(alias: &Alias, input: &Value) -> Vec<Position> {
         .collect()
 }
 
-/// The flags of an input schema that take a value: each property that is not a boolean, with `--`.
 fn value_flags(input: &Value) -> Vec<String> {
     let properties = object_at(input, "properties");
     let definitions = object_at(input, "$defs");
@@ -2042,10 +2037,6 @@ enum Role {
     Positional,
 }
 
-/// The arguments after the name of an alias, with each positional value in the flag form `--name=value`
-/// (spec/surfaces/cli.md#aliases), or the first positional value that has no position. An argument that starts with `-`
-/// is a flag. A flag in `value_flags` with no `=` takes the next argument as its value. The positional values fill, in
-/// order, the positions whose properties are not given as flags. A repeated last position takes each remaining value.
 fn read_arguments(
     args: &[String],
     positions: &[Position],

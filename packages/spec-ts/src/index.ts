@@ -538,43 +538,39 @@ const ALIAS_MEMBERS = new Set(["capability", "event", "input", "arguments"]);
 
 const isStrings = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
-interface ArgumentsContext {
+interface InputProperties {
   readonly properties: JsonObject;
   readonly required: readonly string[];
   readonly fixed: JsonObject | undefined;
   readonly types: { readonly [name: string]: JsonObject };
 }
 
-/**
- * The first problem of the positional arguments of an alias (spec/surfaces/cli.md#aliases), or `undefined`. `context`
- * is `undefined` when the input schema has no properties.
- */
 function argumentsProblem(
   name: string,
   id: string,
   positional: unknown,
   paths: readonly string[],
-  context: ArgumentsContext | undefined,
+  input: InputProperties | undefined,
 ): { readonly template: string; readonly parts?: { readonly [part: string]: string } } | undefined {
   if (positional === undefined) return undefined;
   if (!isStrings(positional)) return { template: ALIAS_MESSAGES.argumentsNotList };
   if (positional.length === 0) return undefined;
   if (name.startsWith("--")) return { template: ALIAS_MESSAGES.flagAliasArguments };
   if (paths.some((path) => path.startsWith(`${name} `))) return { template: ALIAS_MESSAGES.prefixDefaultArguments };
-  if (context === undefined) return { template: ALIAS_MESSAGES.argumentsNoProperties, parts: { id } };
+  if (input === undefined) return { template: ALIAS_MESSAGES.argumentsNoProperties, parts: { id } };
   for (const [index, argument] of positional.entries()) {
     const parts = { argument };
-    const declared = ownMember(context.properties, argument);
+    const declared = ownMember(input.properties, argument);
     if (declared === undefined) return { template: ALIAS_MESSAGES.argumentNotAProperty, parts: { argument, id } };
-    if (context.fixed !== undefined && Object.hasOwn(context.fixed, argument)) return { template: ALIAS_MESSAGES.argumentFixed, parts };
+    if (input.fixed !== undefined && Object.hasOwn(input.fixed, argument)) return { template: ALIAS_MESSAGES.argumentFixed, parts };
     if (positional.slice(0, index).includes(argument)) return { template: ALIAS_MESSAGES.argumentTwice, parts };
-    const property = cliResolve(objectOrEmpty(declared), context.types);
-    const repeated = cliRepeatedItems(property, context.types) !== undefined;
+    const property = cliResolve(objectOrEmpty(declared), input.types);
+    const repeated = cliRepeatedItems(property, input.types) !== undefined;
     if (!repeated && !isStringEnum(property.enum) && property.type !== "integer" && property.type !== "number" && property.type !== "string") {
       return { template: ALIAS_MESSAGES.argumentKind, parts };
     }
     if (repeated && index + 1 < positional.length) return { template: ALIAS_MESSAGES.repeatedNotLast, parts };
-    if (!context.required.includes(argument) && positional.slice(index + 1).some((later) => context.required.includes(later))) {
+    if (!input.required.includes(argument) && positional.slice(index + 1).some((later) => input.required.includes(later))) {
       return { template: ALIAS_MESSAGES.optionalBeforeRequired, parts };
     }
   }

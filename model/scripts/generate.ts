@@ -363,8 +363,8 @@ const readingCases = list(field(aliasState, "readingCases"));
 const [firstReading] = readingCases;
 
 const reading = (value: unknown): { readonly read: readonly string[] } | { readonly unexpected: string } => {
-  const { tag, value: read } = variant(value, ["Read", "Unexpected"]);
-  return tag === "Read" ? { read: list(read).map(text) } : { unexpected: text(read) };
+  const { tag, value: read } = variant(value, ["ReadAsFlags", "Unexpected"]);
+  return tag === "ReadAsFlags" ? { read: list(read).map(text) } : { unexpected: text(read) };
 };
 
 const aliasCatalog = field(aliasState, "catalog");
