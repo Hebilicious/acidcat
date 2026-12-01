@@ -235,7 +235,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       Effect.gen(function* () {
         if (yield* Ref.get(closed)) return callFailure("cancelled", "The session is closed.");
         const entry = served.get(id);
-        if (entry === undefined || (object !== undefined && entry.capability !== object)) return unknown(id);
+        if (entry === undefined || (object !== undefined && !declares(entry.capability, object))) return unknown(id);
         const current = yield* availabilityOf(id);
         if (!current.available) return callFailure("unavailable", current.reason);
         return entry.capability;
@@ -288,7 +288,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       Effect.gen(function* () {
         if (yield* Ref.get(closed)) return yield* new CallFailed(callFailure("cancelled", "The session is closed."));
         const event = events.get(id);
-        if (event === undefined || (object !== undefined && event !== object)) {
+        if (event === undefined || (object !== undefined && !declares(event, object))) {
           return yield* new CallFailed(callFailure("unknown-capability", `There is no event ${id}.`));
         }
         const issue = resumeIssue(resume);
@@ -383,8 +383,8 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       availability: (id) => served.get(id)?.availability,
       state: (id) => served.get(id)?.state?.value,
       execute: (id, input) => throughPipeline(id, (pipeline) => pipeline.execute(input)),
-      serves: (capability) => served.get(capability.id)?.capability === capability,
-      servesEvent: (event) => events.get(event.id) === event,
+      serves: (capability) => declares(served.get(capability.id)?.capability, capability),
+      servesEvent: (event) => declares(events.get(event.id), event),
       perform,
     });
     return session;
@@ -418,6 +418,16 @@ const truncatingBuffer = <P>(capacity: number): Effect.Effect<TruncatingBuffer<P
     };
   });
 
+const declarations = new WeakMap<object, object>();
+
+const declares = (served: object | undefined, declaration: object): boolean =>
+  served !== undefined && (served === declaration || declarations.get(served) === declaration);
+
+const keeping = <T extends object>(declaration: object, copy: T): T => {
+  declarations.set(copy, declarations.get(declaration) ?? declaration);
+  return copy;
+};
+
 function withServices<R>(app: App.App<R>, services: Context.Context<R>): App.App {
   const under = <A, E>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E> =>
     Effect.updateContext(effect, (current: Context.Context<never>) => Context.merge(services, current));
@@ -429,17 +439,23 @@ function withServices<R>(app: App.App<R>, services: Context.Context<R>): App.App
   };
   return {
     ...app,
-    capabilities: app.capabilities.map(({ availability, forwardedTo, pipeline, ...capability }) => ({
-      ...capability,
-      ...(availability === undefined ? {} : { availability: under(availability) }),
-      ...(forwardedTo === undefined ? {} : { forwardedTo: under(forwardedTo) }),
-      pipeline: {
-        invoke: (input) => under(pipeline.invoke(input)),
-        execute: (input) => under(pipeline.execute(input)),
-        state: pipeline.state === undefined ? undefined : under(pipeline.state),
-      },
-    })),
-    events: app.events?.map(({ pipeline, ...event }) => ({ ...event, pipeline: { prepare: (input) => Effect.map(pipeline.prepare(input), opened) } })),
+    capabilities: app.capabilities.map((declaration) => {
+      const { availability, forwardedTo, pipeline, ...capability } = declaration;
+      return keeping(declaration, {
+        ...capability,
+        ...(availability === undefined ? {} : { availability: under(availability) }),
+        ...(forwardedTo === undefined ? {} : { forwardedTo: under(forwardedTo) }),
+        pipeline: {
+          invoke: (input) => under(pipeline.invoke(input)),
+          execute: (input) => under(pipeline.execute(input)),
+          state: pipeline.state === undefined ? undefined : under(pipeline.state),
+        },
+      });
+    }),
+    events: app.events?.map((declaration) => {
+      const { pipeline, ...event } = declaration;
+      return keeping(declaration, { ...event, pipeline: { prepare: (input) => Effect.map(pipeline.prepare(input), opened) } });
+    }),
   };
 }
 

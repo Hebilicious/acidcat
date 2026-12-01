@@ -87,7 +87,7 @@ The result keeps the literal type of `id` (`typeof powerSet.id`), and requires t
 
 `yield* Session.Target` gives the session's [target](../../spec/invocation.md#sessions) inside a capability, availability, state or event provider. The session provides it; outside a session it is the empty string.
 
-`yield* Session.Application` gives the application of the session, with the services of the session. Each function that takes an application also takes it, for example to [serve another target](#run-some-capabilities-forward-the-others). Services that you provide around the surface replace the services of the session. Outside a session, it is an application with no targets.
+`yield* Session.Application` gives the application of the session, with the services of the session. Each function that takes an application also takes it, for example to [serve another target](#run-some-capabilities-forward-the-others). Services that you provide around the surface replace the services of the session. A session of this application takes the declarations of the program in a typed call, such as `session.execute` and `session.follow`. Outside a session, it is an application with no targets.
 
 ```ts
 export const whoGet = Capability.make({
