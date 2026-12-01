@@ -213,6 +213,7 @@ export const fixture = App.make({
             pick: { capability: "fixture.flags", arguments: ["mode", "label"] },
             steps: { capability: "fixture.flags", input: { mode: "fast" }, arguments: ["steps"] },
             "ticks-to": { event: "fixture.ticks", arguments: ["count"] },
+            page: { capability: "fixture.document", arguments: ["text"] },
           },
           default: "quick",
         },
@@ -300,6 +301,15 @@ export const fixture = App.make({
       input: Schema.Record(Schema.String, Schema.Unknown),
       output: Schema.Record(Schema.String, Schema.Unknown),
       run: (input) => Effect.succeed(input),
+    }),
+    Capability.make({
+      id: "fixture.document",
+      description: "Return the input text as a plain-text document.",
+      audience: ["cli"],
+      readOnly: true,
+      input: Text,
+      output: App.withJsonSchema(Schema.String, { type: "string", contentMediaType: "text/plain" }),
+      run: ({ text }) => Effect.succeed(text),
     }),
     Capability.make({
       id: "fixture.signal",

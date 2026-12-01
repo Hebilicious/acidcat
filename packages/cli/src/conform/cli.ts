@@ -14,6 +14,7 @@ const RULE = "spec/surfaces/cli.md";
 
 const USAGES: { readonly [id: string]: string } = {
   "fixture.crash": "fixture crash",
+  "fixture.document": "fixture document --text <string>",
   "fixture.echo": "fixture echo --text <string>",
   "fixture.flags": "fixture flags --mode <fast|slow> [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
   "fixture.held": "fixture held",
@@ -36,6 +37,7 @@ const EVENT_USAGES: { readonly [id: string]: string } = {
 };
 
 const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
+  "fixture.document": ["page <text>"],
   "fixture.echo": ["--hello", "say --text <string>", "shout hello"],
   "fixture.flags": [
     "fixture [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
@@ -59,6 +61,9 @@ const EVENT_ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
 };
 
 const ALIASES = `${RULE}#aliases`;
+const DOCUMENTS = `${RULE}#documents`;
+
+const DOCUMENT = 'a "quote", a \\ backslash,\na second line: été, 日本';
 const POSITIONAL_ARGUMENTS = `${RULE}#positional-arguments`;
 
 type Entry = JsonObject & { readonly id: string };
@@ -87,12 +92,12 @@ function start(command: readonly string[], args: readonly string[], signal: Abor
   if (program === undefined) throw new Error("the command that starts the command line is empty");
   const child = spawn(program, [...programArgs, ...args], { stdio: ["ignore", "pipe", "pipe"], signal, killSignal: "SIGKILL" });
   const run = new Promise<Run>((resolve, reject) => {
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
     child.on("error", (error) => reject(signal.aborted ? new Error(`waiting until the command line exits: ${args.join(" ")}`) : error));
-    child.on("close", (code, exitSignal) => resolve({ code, signal: exitSignal, stdout, stderr }));
+    child.on("close", (code, exitSignal) => resolve({ code, signal: exitSignal, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() }));
   });
   run.catch(() => undefined);
   return { child, run };
@@ -133,6 +138,18 @@ export async function checkCli(command: readonly string[], options: { readonly d
         expectEqual(result.stdout, "", "standard output");
       }
     });
+    check("a document is written as it is, with exit code 0, through its command, an alias and call", DOCUMENTS, async (signal) => {
+      for (const text of [DOCUMENT, ""]) {
+        const calls = [["fixture", "document", "--text", text], ["call", "fixture.document", JSON.stringify({ text })], ["page", text]];
+        for (const result of await Promise.all(calls.map((args) => run(signal, ...args)))) {
+          expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
+          expectEqual(result.stdout, text, "standard output");
+        }
+      }
+    });
+    check("list gives the media type of a capability whose output schema is a document, and only of it", DOCUMENTS, async (signal) => {
+      for (const { id, mediaType } of await listed(signal)) expectEqual(mediaType, id === "fixture.document" ? "text/plain" : undefined, `the media type of ${id}`);
+    });
     check("a failure goes to standard output with exit code 1", `${RULE}#outcomes`, async (signal) => {
       const result = await run(signal, "fixture", "refuse");
       expectEqual(result.code, 1, "exit code");
@@ -158,6 +175,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
       ["an item of a repeated flag that is not valid has exit code 3", ["fixture", "flags", "--mode", "fast", "--steps", "1", "--steps", "soon"], 3],
       ["an item of a repeated flag as JSON text that is not valid has exit code 3", ["fixture", "flags", "--mode", "fast", "--steps", '[1,"soon"]'], 3],
       ["invalid input through call has exit code 3", ["call", "fixture.echo", '{"text":1}'], 3],
+      ["invalid input of a capability whose output schema is a document has exit code 3", ["call", "fixture.document", '{"text":1}'], 3],
     ] as const) {
       check(name, `${RULE}#outcomes`, async (signal) => {
         await expectUsageError(run(signal, ...args), code);

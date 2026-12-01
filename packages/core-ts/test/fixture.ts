@@ -240,6 +240,7 @@ export const fixture = defineApp<Context>({
             pick: { capability: "fixture.flags", arguments: ["mode", "label"] },
             steps: { capability: "fixture.flags", input: { mode: "fast" }, arguments: ["steps"] },
             "ticks-to": { event: "fixture.ticks", arguments: ["count"] },
+            page: { capability: "fixture.document", arguments: ["text"] },
           },
           default: "quick",
         },
@@ -351,6 +352,15 @@ export const fixture = defineApp<Context>({
       input: z.record(z.string(), z.unknown()),
       output: z.record(z.string(), z.unknown()),
       run: (input) => ok(input),
+    }),
+    defineCapability({
+      id: "fixture.document",
+      description: "Return the input text as a plain-text document.",
+      audience: ["cli"],
+      readOnly: true,
+      input: Text,
+      output: z.string().meta({ contentMediaType: "text/plain" }),
+      run: ({ text }) => ok(text),
     }),
     capability({
       id: "fixture.signal",
