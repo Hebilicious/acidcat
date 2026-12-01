@@ -1,10 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use acid_cat_core::App;
 use acid_cat_core::http::{HttpOptions, HttpSurface};
 use acid_cat_core::mcp::{McpOptions, McpSurface, PROTOCOL_VERSION};
 use acid_cat_core::remote::{Refusal, request_body};
+use acid_cat_core::{App, CapabilityDefinition, NoInput};
 use http::Request;
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
@@ -23,28 +23,30 @@ impl Drop for Caller {
 type Capability = acid_cat_core::Capability<Caller>;
 type Event = acid_cat_core::Event<Caller>;
 
-#[derive(serde::Serialize, schemars::JsonSchema)]
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 struct Who {
     caller: String,
     target: String,
+}
+
+fn who_get() -> CapabilityDefinition<Caller, NoInput, Who> {
+    Capability::new("who.get", "Give the caller and the target of the call.")
+        .audience(["api", "mcp"])
+        .read_only()
+        .output::<Who>()
+        .run(|(), call| async move {
+            Ok(Who {
+                caller: call.context().name.clone(),
+                target: call.target().to_owned(),
+            })
+        })
 }
 
 fn app() -> Arc<acid_cat_core::Application<Caller>> {
     App::new()
         .target("api", ["http"])
         .target("mcp", ["mcp"])
-        .capability(
-            Capability::new("who.get", "Give the caller and the target of the call.")
-                .audience(["api", "mcp"])
-                .read_only()
-                .output::<Who>()
-                .run(|(), call| async move {
-                    Ok(Who {
-                        caller: call.context().name.clone(),
-                        target: call.target().to_owned(),
-                    })
-                }),
-        )
+        .capability(who_get())
         .event(
             Event::new(
                 "who.seen",
@@ -113,19 +115,20 @@ fn post(path: &str, token: Option<&str>) -> http::request::Builder {
     request
 }
 
+fn call_who(token: Option<&str>) -> Request<acid_cat_core::remote::RequestBody> {
+    request_body(
+        post("/capabilities/who.get", token)
+            .body(Full::new(bytes::Bytes::from("{}")))
+            .expect("a request"),
+    )
+}
+
 #[tokio::test]
 async fn through_http_the_capability_gets_the_caller_of_the_request_and_the_target() {
     let alive = Arc::new(AtomicUsize::new(0));
     let surface = HttpSurface::with_request_context(app(), caller(&alive), HttpOptions::default());
-    let request = |token: Option<&str>| {
-        request_body(
-            post("/capabilities/who.get", token)
-                .body(Full::new(bytes::Bytes::from("{}")))
-                .expect("a request"),
-        )
-    };
 
-    let (status, body) = answer(surface.handle(request(Some("dashboard"))).await).await;
+    let (status, body) = answer(surface.handle(call_who(Some("dashboard"))).await).await;
     assert_eq!(status, 200);
     assert_eq!(
         body,
@@ -137,7 +140,7 @@ async fn through_http_the_capability_gets_the_caller_of_the_request_and_the_targ
         "the context is dropped after the answer"
     );
 
-    let refused = surface.handle(request(None)).await;
+    let refused = surface.handle(call_who(None)).await;
     assert_eq!(refused.headers()["www-authenticate"], "Bearer");
     let types: Vec<_> = refused.headers().get_all("content-type").iter().collect();
     assert_eq!(types, ["application/json"]);
@@ -273,29 +276,16 @@ async fn through_http_a_path_that_is_not_under_base_is_an_unknown_route() {
 }
 
 #[tokio::test]
-async fn a_capability_serves_another_target_of_the_application_of_its_session() {
+async fn a_capability_and_the_provider_of_an_event_serve_another_target_of_the_application_of_their_session()
+ {
     async fn ask(surface: HttpSurface<Caller>) -> Value {
-        let request = request_body(
-            post("/capabilities/who.get", None)
-                .body(Full::new(bytes::Bytes::from("{}")))
-                .expect("a request"),
-        );
-        answer(surface.handle(request).await).await.1["value"].take()
+        answer(surface.handle(call_who(None)).await).await.1["value"].take()
     }
     let relaying = App::new()
         .target("app", ["rust"])
         .target("api", ["http"])
-        .capability(
-            Capability::new("who.get", "Give the caller and the target of the call.")
-                .audience(["api"])
-                .output::<Who>()
-                .run(|(), call| async move {
-                    Ok(Who {
-                        caller: call.context().name.clone(),
-                        target: call.target().to_owned(),
-                    })
-                }),
-        )
+        .target("mcp", ["mcp"])
+        .capability(who_get())
         .capability(
             Capability::new(
                 "who.relay",
@@ -314,6 +304,25 @@ async fn a_capability_serves_another_target_of_the_application_of_its_session() 
                 });
                 let other = HttpSurface::new(call.application(), grace, options());
                 Ok(json!({ "own": ask(own).await, "other": ask(other).await }))
+            }),
+        )
+        .event(
+            Event::new(
+                "who.relayed",
+                "Give the answer of the HTTP surface of the application to who calls once.",
+            )
+            .audience(["app"])
+            .payload::<Who>()
+            .subscribe(|(), subscription| {
+                let surface = HttpSurface::new(
+                    subscription.application(),
+                    subscription.context_arc(),
+                    HttpOptions::default(),
+                );
+                futures::stream::once(async move {
+                    let who: Who = serde_json::from_value(ask(surface).await).expect("an answer of who.get");
+                    Ok(acid_cat_core::Emitted::new(who))
+                })
             }),
         )
         .build()
@@ -339,4 +348,18 @@ async fn a_capability_serves_another_target_of_the_application_of_its_session() 
             "other": { "caller": "grace", "target": "api" },
         }))
     );
+
+    let mut occurrences = session
+        .subscribe(
+            "who.relayed",
+            json!({}),
+            acid_cat_core::SubscribeOptions::default(),
+        )
+        .expect("the subscription starts");
+    let relayed = occurrences
+        .next()
+        .await
+        .expect("an occurrence")
+        .expect("no call failure");
+    assert_eq!(relayed.data, json!({ "caller": "ada", "target": "api" }));
 }
