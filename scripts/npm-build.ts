@@ -5,7 +5,6 @@ import { parseObject, sharedPackage, stringRecord } from "./npm-packages.ts";
 
 const PUBLISHED_DEPENDENCIES = ["dependencies", "peerDependencies", "optionalDependencies"];
 
-/** The tsdown config of the npm package in the current directory. Its entries are the sources of its `exports` and `bin`. */
 export function npmPackageConfig(): UserConfig {
   const manifest = parseObject(readFileSync("package.json", "utf8"), "package.json");
   const record = (member: string) => (manifest[member] === undefined ? {} : typeof manifest[member] === "string" ? { ".": manifest[member] } : stringRecord(manifest[member], `package.json: ${member}`));
