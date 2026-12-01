@@ -50,6 +50,7 @@ A subscription ends exactly one time, in one of these ways:
 | Cancelled | The client stops the subscription | Nothing more. The surface does not have to tell the client |
 | Call failure | The provider fails during the subscription, or it gives an occurrence that does not agree with the payload schema | The call failure `internal`, after the occurrences before it |
 
+- The provider can end a subscription with a call failure. Before the first occurrence, the client gets that call failure. After an occurrence, the client gets `internal` with the message of that call failure.
 - When a subscription ends, the provider stops its work for that subscription, and releases the resources.
 - The message of an `internal` failure MUST NOT show internal data.
 

@@ -30,12 +30,17 @@ If more than one kind applies, use the first kind in the table.
 - An `unknown-capability` failure MUST NOT show if the id exists for a different target.
 - The message of an `internal` failure MUST NOT show internal data. The provider SHOULD record the full cause for operators.
 - Messages are for people. Clients identify call failures by `kind`.
+- A provider can end a call with a call failure, for example `unavailable` when the operation cannot run now. The surface MUST give the client that call failure with its kind and its message.
 
 ## Forwarding
 
-A provider can end a call with a call failure. The surface MUST preserve its kind and message. A provider can forward a capability to another provider. Both providers validate the input. The outcome of the second provider MUST reach the client unchanged. Cancellation of the call cancels the forwarded call.
+A provider can **forward** a capability or an event to a second provider, for example to the HTTP surface of the application on a server.
 
-A provider can also forward an event. It gives the second provider the subscription input, cursor and maximum age. It delivers the occurrences with their cursors and ends the subscription as the second provider ends it. Cancellation of the subscription cancels the forwarded subscription.
+- The first provider validates the input, as for each call. The second provider gets the input without change, and validates it again.
+- The outcome of the second provider MUST reach the client without change: the value, the failure, or the call failure with its kind and its message.
+- For an event, the second provider gets the input, the cursor and `maxAgeMs`. The client gets the occurrences of the second provider, with their cursors. The subscription ends when the subscription of the second provider ends, in the same way.
+- When the client cancels the call or the subscription, the first provider cancels the forwarded call or subscription.
+- A surface can show the availability that the second provider gives for a forwarded capability, or show the capability as available. If the second provider refuses a call as `unavailable`, the call fails as `unavailable`.
 
 ## Availability
 
