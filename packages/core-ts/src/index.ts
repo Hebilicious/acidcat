@@ -25,7 +25,7 @@ export type {
 export { forwardCapability, forwardEvent } from "./provider.ts";
 export type { ForwardedCapability, ForwardedEvent, Provider } from "./provider.ts";
 export { createSession } from "./session.ts";
-export type { EventHandle, EventHandleOf, Handle, HandleOf, Session, SessionOptions, SubscribeOptions } from "./session.ts";
+export type { Application, EventHandle, EventHandleOf, Handle, HandleOf, Session, SessionOptions, SubscribeOptions } from "./session.ts";
 export { DEFAULT_BUFFER_LIMIT } from "./subscription.ts";
 export type { Occurrences } from "./subscription.ts";
 export { mcpHandler } from "./mcp.ts";

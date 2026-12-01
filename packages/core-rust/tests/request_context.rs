@@ -271,3 +271,72 @@ async fn through_http_a_path_that_is_not_under_base_is_an_unknown_route() {
         .await;
     assert_eq!(call.status(), 404);
 }
+
+#[tokio::test]
+async fn a_capability_serves_another_target_of_the_application_of_its_session() {
+    async fn ask(surface: HttpSurface<Caller>) -> Value {
+        let request = request_body(
+            post("/capabilities/who.get", None)
+                .body(Full::new(bytes::Bytes::from("{}")))
+                .expect("a request"),
+        );
+        answer(surface.handle(request).await).await.1["value"].take()
+    }
+    let relaying = App::new()
+        .target("app", ["rust"])
+        .target("api", ["http"])
+        .capability(
+            Capability::new("who.get", "Give the caller and the target of the call.")
+                .audience(["api"])
+                .output::<Who>()
+                .run(|(), call| async move {
+                    Ok(Who {
+                        caller: call.context().name.clone(),
+                        target: call.target().to_owned(),
+                    })
+                }),
+        )
+        .capability(
+            Capability::new(
+                "who.relay",
+                "Ask the HTTP surface of the application who calls, with the context of the call and with another context.",
+            )
+            .audience(["app"])
+            .output::<Value>()
+            .run(|(), call| async move {
+                let options = HttpOptions::default;
+                let own = HttpSurface::new(call.application(), call.context_arc(), options());
+                let alive = call.context().alive.clone();
+                alive.fetch_add(1, Ordering::SeqCst);
+                let grace = Arc::new(Caller {
+                    name: "grace".into(),
+                    alive,
+                });
+                let other = HttpSurface::new(call.application(), grace, options());
+                Ok(json!({ "own": ask(own).await, "other": ask(other).await }))
+            }),
+        )
+        .build()
+        .expect("the application conforms");
+
+    let alive = Arc::new(AtomicUsize::new(1));
+    let ada = Arc::new(Caller {
+        name: "ada".into(),
+        alive,
+    });
+    let session = acid_cat_core::Session::open(&relaying, "app", ada);
+    let outcome = session
+        .invoke(
+            "who.relay",
+            json!({}),
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+    assert_eq!(
+        outcome,
+        acid_cat_core::Outcome::Value(json!({
+            "own": { "caller": "ada", "target": "api" },
+            "other": { "caller": "grace", "target": "api" },
+        }))
+    );
+}

@@ -347,7 +347,12 @@ impl<C: Send + Sync + 'static> Session<C> {
             };
             run(
                 input,
-                call(inner.context.clone(), inner.target.clone(), token.clone()),
+                call(
+                    inner.context.clone(),
+                    inner.target.clone(),
+                    inner.app.clone(),
+                    token.clone(),
+                ),
             )
             .map(|work| {
                 async move {
@@ -513,6 +518,7 @@ impl<C: Send + Sync + 'static> Session<C> {
                 subscription(
                     inner.context.clone(),
                     inner.target.clone(),
+                    inner.app.clone(),
                     options.cursor,
                     max_age_ms,
                     token,

@@ -161,6 +161,18 @@ export interface SessionOptions<Context> {
   readonly bufferLimit?: number | undefined;
 }
 
+/**
+ * The application of a session, as `call.application` gives it to a capability. It opens sessions of every target of
+ * the application, with the context that it gets.
+ */
+export interface Application<Context> {
+  readonly title?: string | undefined;
+  readonly description?: string | undefined;
+  // A method, not a property: TypeScript then checks its parameter in both directions, so a capability that needs less
+  // context still fits an application with more context.
+  createSession(options: SessionOptions<Context>): Session<Context>;
+}
+
 interface Served<Context> {
   readonly capability: AnyCapability<Context>;
   readonly availability: Observable<Availability>;
@@ -216,7 +228,10 @@ export function subscribeWithMaxAge(
 
 const always: Observable<Availability> = { getSnapshot: () => AVAILABLE, subscribe: () => ({ unsubscribe() {} }) };
 
-export function createSession<Context>(app: App<Context>, options: SessionOptions<Context>): Session<Context> {
+export function createSession<Context>(from: App<Context> | Application<Context>, options: SessionOptions<Context>): Session<Context> {
+  if (!("capabilities" in from)) return from.createSession(options);
+  const app = from;
+  const application: Application<Context> = { title: app.title, description: app.description, createSession: (each) => createSession(app, each) };
   const lifetime = new AbortController();
   const running = new Set<Promise<unknown>>();
   const listeners = new Set<() => void>();
@@ -257,7 +272,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
 
       const { start } = prepared;
       const work = Promise.resolve()
-        .then(() => start({ signal: controller.signal, context: options.context, target: options.target }))
+        .then(() => start({ signal: controller.signal, context: options.context, target: options.target, application }))
         .catch((cause: unknown) => {
           onDefect(id, cause);
           return callFailure("internal", "The capability failed.");
@@ -399,6 +414,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
         signal: AbortSignal.any([controller.signal, lifetime.signal, ...(signal === undefined ? [] : [signal])]),
         context: options.context,
         target: options.target,
+        application,
         ...(subscribeOptions.cursor === undefined ? {} : { cursor: subscribeOptions.cursor }),
         ...(subscribeOptions.maxAgeMs === undefined ? {} : { maxAgeMs: subscribeOptions.maxAgeMs }),
       });

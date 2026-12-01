@@ -115,6 +115,36 @@ test("the provider of an event reads the target of its session", async () => {
   assert.match(await stream.text(), /"target":"api"/);
 });
 
+test("a capability serves another target of the application of its session, with the services of the session or other services", async () => {
+  const Answer = Schema.Struct({ ok: Schema.Literal(true), value: Who });
+  const ask = (served: Effect.Effect<Response>) => Effect.promise(async () => (await decodeBody(Answer, await Effect.runPromise(served))).value);
+  const relay = Capability.make({
+    id: "who.relay",
+    description: "Ask the HTTP surface of the application who calls, with the services of the session and with other services.",
+    audience: ["app"],
+    output: Schema.Struct({ own: Who, other: Who }),
+    run: () =>
+      Effect.gen(function* () {
+        const application = yield* Session.Application;
+        const request = () => new Request(`${ORIGIN}/capabilities/who.get`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const served = () => Http.handle(application, request(), { allowedOrigins: [ORIGIN] });
+        return {
+          own: yield* ask(served()),
+          other: yield* ask(served().pipe(Effect.provideService(Caller, { name: "grace" }))),
+        };
+      }),
+  });
+  const relaying = App.make({ targets: { app: { surfaces: ["typescript"] }, api: { surfaces: ["http"] } }, capabilities: [who, relay] });
+
+  const relayed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const session = yield* Session.make(relaying, { target: "app" });
+      return yield* session.execute(relay, {});
+    }).pipe(Effect.scoped, Effect.provideService(Caller, { name: "ada" })),
+  );
+  assert.deepEqual(relayed, { own: { caller: "ada", target: "api" }, other: { caller: "grace", target: "api" } });
+});
+
 test("only per-request services can read the request", () => {
   const shared = () =>
     // @ts-expect-error A layer that reads the request needs `services: "per-request"`.

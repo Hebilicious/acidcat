@@ -21,11 +21,11 @@ use crate::provider::{Provider, ProviderOf};
 use crate::schema::{Validator, schema_of, target_catalog};
 use crate::session::SubscribeOptions;
 
-/// What a capability gets for one call: the services of the application, the target of the session, and the signal of
-/// the call.
+/// What a capability gets for one call.
 pub struct Call<C> {
     context: Arc<C>,
     target: Arc<str>,
+    application: Arc<Application<C>>,
     cancel: CancellationToken,
 }
 
@@ -45,17 +45,22 @@ impl<C> Call<C> {
         self.context.clone()
     }
 
+    /// The application of the session.
+    pub fn application(&self) -> Arc<Application<C>> {
+        self.application.clone()
+    }
+
     /// The token that is cancelled when the call is cancelled. The core also drops the future of a cancelled call.
     pub fn cancel_token(&self) -> &CancellationToken {
         &self.cancel
     }
 }
 
-/// What an event gets for one subscription: the services of the application, where the subscription starts, and the
-/// signal of the subscription (spec/events.md#resuming).
+/// What an event gets for one subscription (spec/events.md#resuming).
 pub struct Subscription<C> {
     context: Arc<C>,
     target: Arc<str>,
+    application: Arc<Application<C>>,
     cursor: Option<String>,
     max_age_ms: Option<u64>,
     cancel: CancellationToken,
@@ -73,6 +78,11 @@ impl<C> Subscription<C> {
 
     pub fn context_arc(&self) -> Arc<C> {
         self.context.clone()
+    }
+
+    /// The application of the session.
+    pub fn application(&self) -> Arc<Application<C>> {
+        self.application.clone()
     }
 
     /// The cursor of the client. Start after this position.
@@ -1173,10 +1183,16 @@ impl<C> Application<C> {
     }
 }
 
-pub(crate) fn call<C>(context: Arc<C>, target: Arc<str>, cancel: CancellationToken) -> Call<C> {
+pub(crate) fn call<C>(
+    context: Arc<C>,
+    target: Arc<str>,
+    application: Arc<Application<C>>,
+    cancel: CancellationToken,
+) -> Call<C> {
     Call {
         context,
         target,
+        application,
         cancel,
     }
 }
@@ -1184,6 +1200,7 @@ pub(crate) fn call<C>(context: Arc<C>, target: Arc<str>, cancel: CancellationTok
 pub(crate) fn subscription<C>(
     context: Arc<C>,
     target: Arc<str>,
+    application: Arc<Application<C>>,
     cursor: Option<String>,
     max_age_ms: Option<u64>,
     cancel: CancellationToken,
@@ -1191,6 +1208,7 @@ pub(crate) fn subscription<C>(
     Subscription {
         context,
         target,
+        application,
         cursor,
         max_age_ms,
         cancel,

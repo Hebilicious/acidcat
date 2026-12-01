@@ -98,43 +98,34 @@ fn written(
     Ok(())
 }
 
-fn serving(
-    app: App<Unit>,
-    same_application_again: impl Fn() -> Arc<Application<Unit>> + Clone + Send + Sync + 'static,
-) -> App<Unit> {
-    let mcp = same_application_again.clone();
+fn serving(app: App<Unit>) -> App<Unit> {
     app.capability(
         catalog::aircon_server_run::<Unit>()
             .finish_after_cancel()
-            .run(move |AirconServerRunInput { port }, call| {
-                let app = same_application_again();
-                async move { serve_api(app, call, port).await }
-            }),
+            .run(|AirconServerRunInput { port }, call| serve_api(call, port)),
     )
-    .capability(catalog::aircon_mcp_serve::<Unit>().run(move |(), call| {
-        let app = mcp();
-        async move {
+    .capability(
+        catalog::aircon_mcp_serve::<Unit>().run(|(), call| async move {
             use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
             serve_stdio(
-                app,
+                call.application(),
                 call.context_arc(),
                 McpStdioOptions::new("aircon", "0.1.0"),
             )
             .await;
             Ok(())
-        }
-    }))
+        }),
+    )
 }
 
 async fn serve_api(
-    app: Arc<Application<Unit>>,
     call: acid_cat_core::Call<Unit>,
     port: Option<i64>,
 ) -> RunResult<(), acid_cat_core::NoFailure> {
     use acid_cat_core::http::{HttpOptions, HttpSurface};
     use acid_cat_core::remote::{Routes, serve, serve_unix};
     let api = HttpSurface::new(
-        app,
+        call.application(),
         call.context_arc(),
         HttpOptions {
             target: "api".into(),
@@ -304,7 +295,7 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
                 }),
         )
         .event(status_changed);
-    let app = serving(app, || aircon().0)
+    let app = serving(app)
         .build()
         .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"));
     (app, output.formats(formats))
@@ -314,10 +305,6 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
     let to = {
         let provider = provider.clone();
         move |_: &Unit| provider.clone()
-    };
-    let program = {
-        let provider = provider.clone();
-        move || forwarded_to(provider.clone())
     };
     let app = catalog::application()
         .capability(
@@ -342,7 +329,7 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
             },
         ))
         .event(catalog::aircon_status_changed().forward(to));
-    serving(app, program)
+    serving(app)
         .build()
         .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"))
 }

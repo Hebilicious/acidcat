@@ -214,7 +214,7 @@ node cli.ts fan high  # same as: node cli.ts aircon fan set --speed high
 
 By default, the command line writes JSON only. The `output` option adds a human form, with output flags such as `--json` and formatters made by `cliFormat`. With `default: "auto"`, the human form is used on a terminal, and JSON in a pipe, in CI or under a coding agent.
 
-Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-ts/). A server is a capability with `finishAfterCancel: true`: after Ctrl+C, it closes and ends the call with its value, so the program exits with 0.
+Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-ts/). A server is a capability with `finishAfterCancel: true`: after Ctrl+C, it closes and ends the call with its value, so the program exits with 0. It gives `call.application`, the application of its session, to `httpHandler` or `runMcpStdio`.
 
 ## Forward to a server
 
@@ -223,7 +223,7 @@ A program can run some capabilities and events itself, and [forward](/spec/invoc
 ```ts
 export function forwardedTo(provider: Provider): App<Context> {
   const to = () => provider;
-  const app: App<Context> = defineApp<Context>({
+  return defineApp<Context>({
     ...catalog.application,
     capabilities: [
       forwardCapability(catalog.airconStatusGet, to),
@@ -240,11 +240,11 @@ export function forwardedTo(provider: Provider): App<Context> {
           return status.ok ? written(context, path, status.value) : fail({ _tag: "Offline" });
         },
       }),
-      ...serving(() => app),
+      serverRun,
+      mcpServe,
     ],
     events: [forwardEvent(catalog.airconStatusChanged, to)],
   });
-  return app;
 }
 ```
 

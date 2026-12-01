@@ -156,6 +156,35 @@ test("the provider of an event receives the target of the session", async () => 
   assert.deepEqual(step.value.data, { caller: "local", target: "app" });
 });
 
+test("a capability serves another target of the application of its session, with the context of its call or another context", async () => {
+  const callerGet = capability({
+    id: "caller.get",
+    description: "Give the caller of the request and the target of the session.",
+    audience: ["api"],
+    output: Who,
+    run: (_input, { context, target }) => ok({ caller: context.caller, target }),
+  });
+  const askApi = async (served: ReturnType<typeof httpHandler>) => {
+    const answer = await served(new Request("https://who.example/capabilities/caller.get", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
+    return (await readJson(answer, z.object({ ok: z.literal(true), value: Who }))).value;
+  };
+  const relay = capability({
+    id: "caller.relay",
+    description: "Ask the HTTP surface of the application who calls, with the context of the call and with another context.",
+    audience: ["app"],
+    output: z.object({ own: Who, other: Who }),
+    run: async (_input, { context, application }) =>
+      ok({
+        own: await askApi(httpHandler(application, { allowedOrigins: [], toJsonSchema, context })),
+        other: await askApi(httpHandler(application, { allowedOrigins: [], toJsonSchema, context: { caller: "grace" } })),
+      }),
+  });
+  const relaying = defineApp({ targets: { app: { surfaces: ["typescript"] }, api: { surfaces: ["http"] } }, capabilities: [callerGet, relay] });
+
+  await using session = createSession(relaying, { target: "app", context: { caller: "ada" }, toJsonSchema });
+  assert.deepEqual(await session.call(relay, {}), { ok: true, value: { own: { caller: "ada", target: "api" }, other: { caller: "grace", target: "api" } } });
+});
+
 function mcpRequest(caller: string, method: string, params: object): Request {
   return new Request("https://who.example/mcp", {
     method: "POST",

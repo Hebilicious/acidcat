@@ -60,6 +60,7 @@ A **session** is one period in which one client calls the capabilities of one ta
 - A session is **open**, then **closing**, then **closed**. When a session starts to close, it accepts no new calls and cancels its work. A call after this time fails as `cancelled`. Its subscriptions end as [Events](events.md#sessions-and-concurrency) tells.
 - A provider MAY give sessions the services that it needs, for example authentication or storage. This specification does not define these services.
 - A provider SHOULD let the work of a capability and the provider of an event read the target of their session.
+- A provider SHOULD let the work of a capability and the provider of an event serve the application of their session through a surface, for example a capability that serves another target as a server.
 
 ## Cancellation and concurrency
 

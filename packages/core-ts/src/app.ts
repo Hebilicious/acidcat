@@ -3,6 +3,7 @@ import { isJsonObject, moveDefinitions, objectInput } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CatalogEvent, Emitted, JsonObject, Result } from "@acid-cat/spec-ts";
 
 import type { Provider } from "./provider.ts";
+import type { Application } from "./session.ts";
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "./standard-schema.ts";
 
 export interface Observable<T> {
@@ -24,6 +25,8 @@ export interface Call<Context> {
   readonly context: Context;
   /** The target of the session, for example `"mcp"` or `"cli"`. */
   readonly target: string;
+  /** The application of the session. */
+  readonly application: Application<Context>;
 }
 
 /** How `run` ends: a result, or a call failure that reaches the client with its kind and its message unchanged. */
@@ -174,6 +177,8 @@ export interface Subscription<Context> {
   readonly context: Context;
   /** The target of the session, for example `"mcp"` or `"cli"`. */
   readonly target: string;
+  /** The application of the session. */
+  readonly application: Application<Context>;
   /** The cursor of the client. With none, the subscription starts now. */
   readonly cursor?: string | undefined;
   /** The client wants no occurrence that is older than this number of milliseconds. */
