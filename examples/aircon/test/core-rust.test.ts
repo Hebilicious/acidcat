@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
 
-import { SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
+import { REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { assertHelp } from "./help.ts";
 import type { Run } from "./run.ts";
 import { endsWith } from "./run.ts";
@@ -68,6 +68,8 @@ test("the Rust command line controls the unit of a server, and watch and follow 
   assert.partialDeepStrictEqual(JSON.parse(status.stdout), { power: true });
   assert.partialDeepStrictEqual(JSON.parse((await run(context, "aircon", "status", "get")).stdout), { power: false });
   assert.equal((await finish(remote("--output", "human", "aircon", "status", "get"))).stdout, `${STATUS_ON}\n`);
+  const report = await finish(remote("report"));
+  assert.deepEqual([report.code, report.stdout], [0, REPORT_ON]);
 
   const proxy = await subscriptionProxy(context, url);
   const watcher = client(proxy.url);

@@ -17,7 +17,7 @@ import { aircon, Files, statusChanged, Unit, unitLayer } from "../core-effect/ai
 import { output } from "../core-effect/output.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { assertHelp } from "./help.ts";
-import { OFFLINE, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
+import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { endsWith, run } from "./run.ts";
 import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import type { Run } from "./run.ts";
@@ -159,6 +159,8 @@ test("the command line controls the unit of a server, and watch and follow write
   assert.partialDeepStrictEqual(JSON.parse(status.stdout), { power: true });
   assert.partialDeepStrictEqual(JSON.parse((await run(context, cliPath, "aircon", "status", "get")).stdout), { power: false });
   assert.equal((await finish(remote("--output", "human", "aircon", "status", "get"))).stdout, `${STATUS_ON}\n`);
+  const report = await finish(remote("report"));
+  assert.deepEqual([report.code, report.stdout], [0, REPORT_ON]);
 
   const proxy = await subscriptionProxy(context, url);
   const watcher = client(proxy.url);

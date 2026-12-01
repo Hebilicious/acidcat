@@ -68,6 +68,9 @@
             "mcp": {
               "capability": "aircon.mcp.serve"
             },
+            "report": {
+              "capability": "aircon.status.report"
+            },
             "serve": {
               "capability": "aircon.server.run"
             },
@@ -400,6 +403,23 @@
       "state": {
         "$ref": "#/$defs/Status"
       }
+    },
+    "aircon.status.report": {
+      "description": "Give the status as plain text, one setting on each line.",
+      "audience": [
+        "cli",
+        "api"
+      ],
+      "output": {
+        "contentMediaType": "text/plain",
+        "type": "string"
+      },
+      "failures": {
+        "Offline": {
+          "$ref": "#/$defs/Offline"
+        }
+      },
+      "readOnly": true
     },
     "aircon.temperature.set": {
       "description": "Set the target temperature in degrees Celsius.",

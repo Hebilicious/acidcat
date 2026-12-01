@@ -139,6 +139,17 @@ fn word(value: impl Serialize) -> String {
     }
 }
 
+fn report(status: &Status) -> String {
+    format!(
+        "power: {}\nmode: {}\nfan: {}\ntarget: {}°C\nroom: {}°C\n",
+        if status.power { "on" } else { "off" },
+        word(status.mode),
+        word(status.fan),
+        status.target_celsius,
+        status.room_celsius
+    )
+}
+
 fn status_text(status: &Status, ui: &CliUi) -> String {
     format!(
         "{} · {} · fan {} · target {}°C · room {}°C",
@@ -206,6 +217,15 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
 
     let app = catalog::application()
         .capability(status_get)
+        .capability(
+            catalog::aircon_status_report::<Unit>().run(|(), call| async move {
+                let unit = call.context();
+                if !unit.is_online() {
+                    return fail(OFFLINE.into());
+                }
+                Ok(report(&unit.status.borrow()))
+            }),
+        )
         .capability(catalog::aircon_power_set::<Unit>().run(
             |AirconPowerSetInput { on }, call| async move {
                 call.context()

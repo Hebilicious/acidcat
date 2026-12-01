@@ -103,6 +103,17 @@ export const statusGet = capability({
   },
 });
 
+const report = ({ power, mode, fan, targetCelsius, roomCelsius }: Status): string =>
+  `power: ${power ? "on" : "off"}\nmode: ${mode}\nfan: ${fan}\ntarget: ${targetCelsius}°C\nroom: ${roomCelsius}°C\n`;
+
+export const statusReport = capability({
+  ...catalog.airconStatusReport,
+  run: (_, { context }) => {
+    const { online, firmware: _firmware, ...status } = context.unit.state;
+    return online ? ok(report(status)) : fail({ _tag: "Offline" });
+  },
+});
+
 export const powerSet = capability({
   ...catalog.airconPowerSet,
   run: ({ on }, { context }) => change(context.unit, { power: on }),
@@ -148,6 +159,6 @@ export const statusChanged = event({
 
 export const unitApp: App<Context> = defineApp<Context>({
   ...catalog.application,
-  capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  capabilities: [statusGet, statusReport, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

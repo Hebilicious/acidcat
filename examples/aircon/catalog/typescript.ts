@@ -31,6 +31,7 @@ export function airconCatalog(): Catalog {
             serve: { capability: "aircon.server.run" },
             mcp: { capability: "aircon.mcp.serve" },
             export: { capability: "aircon.status.export", arguments: ["path"] },
+            report: { capability: "aircon.status.report" },
           },
           default: "status",
         },
@@ -124,6 +125,13 @@ export function airconCatalog(): Catalog {
       audience: ["cli"],
       input: { type: "object", required: ["path"], properties: { path: { type: "string" } } },
       failures: { Offline: offline, WriteFailed: { type: "object" } },
+    })
+    .capability("aircon.status.report", {
+      description: "Give the status as plain text, one setting on each line.",
+      audience: ["cli", "api"],
+      readOnly: true,
+      output: { type: "string", contentMediaType: "text/plain" },
+      failures: { Offline: offline },
     })
     .capability("aircon.server.run", {
       description: "Serve the unit to the command lines of other machines, until the program stops.",

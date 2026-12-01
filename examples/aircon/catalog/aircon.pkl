@@ -27,6 +27,7 @@ targets {
         ["serve"] { capability = "aircon.server.run" }
         ["mcp"] { capability = "aircon.mcp.serve" }
         ["export"] { capability = "aircon.status.export"; arguments { "path" } }
+        ["report"] { capability = "aircon.status.report" }
       }
       default = "status"
     }
@@ -151,6 +152,17 @@ capabilities {
       ["Offline"] = module.ref("Offline")
       ["WriteFailed"] { type = "object" }
     }
+  }
+
+  ["aircon.status.report"] {
+    description = "Give the status as plain text, one setting on each line."
+    audience { "cli"; "api" }
+    readOnly = true
+    output {
+      type = "string"
+      contentMediaType = "text/plain"
+    }
+    failures { ["Offline"] = module.ref("Offline") }
   }
 
   ["aircon.server.run"] {
