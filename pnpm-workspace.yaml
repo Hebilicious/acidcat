@@ -1,6 +1,6 @@
 packages:
   - "packages/spec-ts"
-  - "packages/cores-internal"
+  - "packages/shared-ts"
   - "packages/mcp-handshake"
   - "packages/cli"
   - "packages/core-effect"

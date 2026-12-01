@@ -1,4 +1,4 @@
-import { admitted, mcpRejection, refusalResponse } from "@acid-cat/cores-internal/remote";
+import { admitted, mcpRejection, refusalResponse } from "@acid-cat/shared-ts/remote";
 import {
   bundle,
   isJsonObject,

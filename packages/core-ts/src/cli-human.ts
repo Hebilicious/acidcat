@@ -1,4 +1,4 @@
-import { table } from "@acid-cat/cores-internal/cli-output";
+import { table } from "@acid-cat/shared-ts/cli-output";
 
 import type { EmptyInput, FailureData, FailureSchemas } from "./app.ts";
 import type { StandardSchemaV1 } from "./standard-schema.ts";

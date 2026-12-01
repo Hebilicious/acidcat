@@ -27,10 +27,10 @@ import {
 } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, JsonObject, Outcome } from "@acid-cat/spec-ts";
 
-import { checkCommandPaths, takenFlags } from "@acid-cat/cores-internal/cli-commands";
-import { autoForm, filled, outputErrors, outputFlagHelp, outputRun, ui as cliUi } from "@acid-cat/cores-internal/cli-output";
-import type { OutputRun } from "@acid-cat/cores-internal/cli-output";
-import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/cores-internal/cli-output.generated";
+import { checkCommandPaths, takenFlags } from "@acid-cat/shared-ts/cli-commands";
+import { autoForm, filled, outputErrors, outputFlagHelp, outputRun, ui as cliUi } from "@acid-cat/shared-ts/cli-output";
+import type { OutputRun } from "@acid-cat/shared-ts/cli-output";
+import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/shared-ts/cli-output.generated";
 
 import { cliFormatErrors, cliLayout, cliListText } from "./cli-human.ts";
 import type { CliForm, CliFormat, CliOutput, CliOutputFlag, CliRender } from "./cli-human.ts";

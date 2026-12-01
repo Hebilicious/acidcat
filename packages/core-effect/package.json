@@ -122,7 +122,7 @@
   },
   "devDependencies": {
     "@acid-cat/cli": "workspace:*",
-    "@acid-cat/cores-internal": "workspace:*",
+    "@acid-cat/shared-ts": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@types/node": "catalog:",
     "effect": "catalog:",

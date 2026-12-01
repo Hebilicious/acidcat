@@ -1,4 +1,4 @@
-import { serverClosing } from "@acid-cat/cores-internal/server-closing";
+import { serverClosing } from "@acid-cat/shared-ts/server-closing";
 
 /**
  * Close the session of a subscription request when its server starts to close, so that its subscriptions end as

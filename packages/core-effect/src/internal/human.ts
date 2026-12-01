@@ -1,4 +1,4 @@
-import { autoForm, table } from "@acid-cat/cores-internal/cli-output";
+import { autoForm, table } from "@acid-cat/shared-ts/cli-output";
 import { Predicate } from "effect";
 
 export type Form = "human" | "json";

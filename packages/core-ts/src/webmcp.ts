@@ -1,4 +1,4 @@
-import { registerTools, registrationFailure, webMcpTool } from "@acid-cat/cores-internal/webmcp";
+import { registerTools, registrationFailure, webMcpTool } from "@acid-cat/shared-ts/webmcp";
 
 import type { Observable } from "./app.ts";
 import type { Session } from "./session.ts";

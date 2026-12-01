@@ -1,4 +1,4 @@
-import { admitted, jsonResponse, pathUnder, refusalResponse } from "@acid-cat/cores-internal/remote";
+import { admitted, jsonResponse, pathUnder, refusalResponse } from "@acid-cat/shared-ts/remote";
 import { CallFailureError, callFailure, httpEventMessage, httpStatus, isCallFailure, KEEPALIVE_MS, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import type { CallFailure } from "@acid-cat/spec-ts";
 

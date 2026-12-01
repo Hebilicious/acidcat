@@ -54,7 +54,7 @@ export const npmPackages = [
 export type NpmPackage = (typeof npmPackages)[number];
 
 /** The private workspace package that the build of an npm package bundles. No published file names it. */
-export const sharedPackage = "@acid-cat/cores-internal";
+export const sharedPackage = "@acid-cat/shared-ts";
 
 export interface Packed {
   readonly name: string;

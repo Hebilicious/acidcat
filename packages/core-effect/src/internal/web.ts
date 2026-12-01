@@ -1,4 +1,4 @@
-import { servedUntil, serverClosing } from "@acid-cat/cores-internal/server-closing";
+import { servedUntil, serverClosing } from "@acid-cat/shared-ts/server-closing";
 import { SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import { Cause, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
 

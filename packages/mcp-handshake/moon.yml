@@ -12,17 +12,17 @@ tasks:
   build:
     description: "Build the package and its declarations into dist/ with tsdown, for npm."
     command: "tsdown"
-    inputs: ["src/**/*", "package.json", "tsconfig.json", "tsdown.config.ts", "/tsconfig.base.json", "/scripts/npm-build.ts", "/scripts/npm-packages.ts", "/packages/cores-internal/src/**/*.ts"]
+    inputs: ["src/**/*", "package.json", "tsconfig.json", "tsdown.config.ts", "/tsconfig.base.json", "/scripts/npm-build.ts", "/scripts/npm-packages.ts", "/packages/shared-ts/src/**/*.ts"]
     outputs: ["dist/**/*"]
 
   test:
     description: "Test the handshake in front of an MCP server."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "/packages/cores-internal/src/**/*.ts"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "/packages/shared-ts/src/**/*.ts"]
 
   typecheck:
     description: "Type-check the sources and tests."
     command: "tsc"
     args: ["-p", "."]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "/packages/cores-internal/src/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "/packages/shared-ts/src/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]

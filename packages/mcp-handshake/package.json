@@ -35,7 +35,7 @@
     "@acid-cat/spec-ts": "workspace:*"
   },
   "devDependencies": {
-    "@acid-cat/cores-internal": "workspace:*",
+    "@acid-cat/shared-ts": "workspace:*",
     "@types/node": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:"

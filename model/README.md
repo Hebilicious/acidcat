@@ -30,7 +30,7 @@ To change a rule:
 
 The case tests:
 
-- The two TypeScript cores take the output rules from `@acid-cat/cores-internal`, the private package of the code that they share. `packages/cores-internal/test/cli-output-cases.test.ts` runs the `cli-output` cases against these functions, and the result cases against `cliWritesResult` of `@acid-cat/spec-ts`, which both cores use.
+- The two TypeScript cores take the output rules from `@acid-cat/shared-ts`, the private package of the shared TypeScript code. `packages/shared-ts/test/cli-output-cases.test.ts` runs the `cli-output` cases against these functions, and the result cases against `cliWritesResult` of `@acid-cat/spec-ts`, which both cores use.
 - `packages/core-rust` has its own test that reads its `cli-output` cases file.
 - `packages/spec-ts/test/alias-cases.test.ts` runs the alias cases against `cliAliases`, which `@acid-cat/core-ts`, `@acid-cat/core-effect` and `acid-cat check` use.
 - `packages/core-rust/src/cli/alias_cases.rs` runs them against `cli_aliases`. It is a unit test because `cli_aliases` is private, and Cargo compiles it only for tests, so the crate builds without the cases file.
@@ -111,7 +111,7 @@ A message template has a named placeholder for each part, such as `The option {n
 | `MCP_EVENT_ERRORS` | JSON-RPC errors of the events extension | same | `event_errors` |
 | `MCP_REJECTIONS` | HTTP status and JSON-RPC error of each request rejection | same | `Rejection::status`, `Rejection::rpc_code` |
 | `ALIAS_MESSAGES` | Messages for a target's aliases | same, filled by `cliAliases` | one `*_MESSAGE` constant per message |
-| `START_MESSAGES` | Messages for a target that the command line cannot serve | none: `MESSAGES` in the generated output file of `@acid-cat/cores-internal` | one `*_MESSAGE` constant per message in `cli/output_generated.rs` |
+| `START_MESSAGES` | Messages for a target that the command line cannot serve | none: `MESSAGES` in the generated output file of `@acid-cat/shared-ts` | one `*_MESSAGE` constant per message in `cli/output_generated.rs` |
 
 In the Rust file, a `match` on `Kind` or `Rejection` fails to compile when the enum and the model have different variants.
 
@@ -141,7 +141,7 @@ The bounds are `MOST_SEGMENTS`, `MOST_AFTER` and `MOST_NAMES` in each module, wi
 | Core | Data | Cases |
 | --- | --- | --- |
 | `@acid-cat/spec-ts` | `packages/spec-ts/src/facts.generated.ts` | `packages/spec-ts/test/fixtures/cli-alias-cases.json` |
-| `@acid-cat/core-ts` and `@acid-cat/core-effect`, through `@acid-cat/cores-internal` | `packages/cores-internal/src/cli-output.generated.ts` | `packages/cores-internal/test/fixtures/cli-output-cases.json` |
+| `@acid-cat/core-ts` and `@acid-cat/core-effect`, through `@acid-cat/shared-ts` | `packages/shared-ts/src/cli-output.generated.ts` | `packages/shared-ts/test/fixtures/cli-output-cases.json` |
 | `acid-cat-core` | `packages/core-rust/src/facts_generated.rs`, `packages/core-rust/src/cli/output_generated.rs` | `packages/core-rust/tests/fixtures/cli_output_cases.json`, `packages/core-rust/tests/fixtures/cli_alias_cases.json` |
 
 The data holds the variables, false values and trim characters of the automatic form, the program, `watch` and reserved flags, the bad-value exit code, every message and help template, the form names, and the list words. The generator fails on a model value it does not know, such as a new variant.
