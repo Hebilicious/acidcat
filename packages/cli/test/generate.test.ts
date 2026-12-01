@@ -121,7 +121,7 @@ for (const { keyword, value, at } of cases) {
   assert.equal(program.status, 0, program.stderr);
 });
 
-test("generate --core ts stops at a keyword that it cannot check, and writes no file", (t) => {
+test("generate --core ts and --core effect stop at a keyword that they cannot check, and write no file", (t) => {
   const { file, out } = folderOf(t);
   writeFileSync(file, JSON.stringify({
     acidcat: "0.1",
@@ -129,13 +129,15 @@ test("generate --core ts stops at a keyword that it cannot check, and writes no 
     capabilities: { "store.save": {
       description: "Save a list of different values.",
       audience: ["app"],
-      input: { type: "object", properties: { values: { type: "array", uniqueItems: true } } },
+      input: { type: "object", properties: { values: { type: "array", uniqueItems: true } }, additionalProperties: false },
     } },
   }));
-  const result = generate(file, "ts", out);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /store\.save input: .*uniqueItems/u);
-  assert.equal(existsSync(out), false);
+  for (const core of ["ts", "effect"]) {
+    const result = generate(file, core, out);
+    assert.equal(result.status, 1, core);
+    assert.match(result.stderr, new RegExp(`store\\.save input: acid-cat generate --core ${core} cannot check the keyword uniqueItems`, "u"));
+    assert.equal(existsSync(out), false, core);
+  }
 });
 
 test("generate --core rust gives a schema with no Rust form the type serde_json::Value, and core-rust still rejects a value that breaks it", (t) => {

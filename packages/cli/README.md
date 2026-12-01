@@ -52,7 +52,7 @@ The exit code is 1 with errors, and 0 otherwise. With `--strict`, warnings also 
 
 Use a catalog file as the build input of a program ([the catalog file and the build](../../README.md#-the-catalog-file-and-the-build)). The command writes one file for the core that `--core` names: a TypeScript module with `effect` for `@acid-cat/core-effect` and `ts` for `@acid-cat/core-ts`, and a Rust module with `rust` for `acid-cat-core`. The TypeScript module exports the types of the catalog (`$defs`), a schema and a type for each type and each other schema, a declaration for each capability and event, and the application title, description and targets. The targets include the command-line aliases. A declaration has every member of a capability or an event except its handler: spread it into the function that makes the capability or the event, and add the handler, the state source and the availability. Each schema carries its JSON Schema from the catalog, so the core writes the catalog again byte for byte.
 
-With `--core effect`, each schema is an Effect schema. If Effect cannot express a schema, the program accepts a JSON value and checks it against that schema. The generated file then imports `@acid-cat/core-effect/JsonSchema`, and the program needs the package `ajv`.
+With `--core effect`, each schema is an Effect schema. The module imports only `effect` and `@acid-cat/core-effect`. Some schemas also get the check of the schema as code, the same check that `--core ts` writes: a schema that Effect cannot express, for example one with `oneOf` and `not`, and a schema with an object that has `additionalProperties: false`, because Effect removes the properties that a struct does not name. The Effect schema runs this check on each value as it arrives, and gives each issue with its message and its path. A schema that Effect cannot express has the type of a JSON value. The keywords of the table below apply only to a schema that has a check. A schema that Effect expresses fully has no check, so it can use any keyword that Effect reads, for example `uniqueItems`.
 
 With `--core rust`, the module holds:
 
@@ -63,7 +63,7 @@ With `--core rust`, the module holds:
 
 acid-cat-core cannot write a member of a capability, an event or a target that starts with `x-`, so for such a member the command writes no file and exits with 1. The module holds each schema as `serde_json::json!`. Include it with `#[rustfmt::skip]` and `#[path = "catalog.generated.rs"] mod catalog;`, because `cargo fmt` formats the module in a different way. The program needs `serde`, `serde_json`, and `tokio` if a capability has state.
 
-With `--core ts`, the module holds the check of each schema as code: a function that checks a JSON value and gives each issue with a message and a path. Each schema is a [Standard Schema](https://standardschema.dev) that calls this function. The module imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. A failure schema checks the failure without its `_tag`. The back end checks these keywords:
+With `--core ts`, the module holds the check of each schema as code: a function that checks a JSON value and gives each issue with a message and a path. Each schema is a [Standard Schema](https://standardschema.dev) that calls this function. The module imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. A failure schema checks the failure without its `_tag`. The checks of `--core ts` and `--core effect` know these keywords:
 
 | Kind | Keywords |
 | --- | --- |
@@ -73,7 +73,7 @@ With `--core ts`, the module holds the check of each schema as code: a function 
 | Object | `properties`, `required`, `additionalProperties` |
 | Array | `items`, `minItems`, `maxItems` |
 
-The annotations `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `$schema` and each member that starts with `x-` need no check. `format` is an annotation, as JSON Schema 2020-12 defines it by default: the check accepts a string in any format. The other cores also accept it. For any other keyword, the command writes no file, names the keyword and the place in the catalog, and exits with 1.
+The annotations `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `$schema` and each member that starts with `x-` need no check. `format` is an annotation, as JSON Schema 2020-12 defines it by default: the check accepts a string in any format. The other cores also accept it. For any other keyword in a schema that has a check, the command writes no file, names the keyword and the place in the catalog, and exits with 1.
 
 Commit the generated file beside the program. Run the same command with `--check` in CI. It writes nothing and exits with 0 for the current file or 1 for a stale or missing file. See the [Effect example](../../examples/aircon/core-effect/aircon.ts), the [TypeScript example](../../examples/aircon/core-ts/aircon.ts) and the [Rust example](../../examples/aircon/core-rust/src/main.rs) for the handlers.
 
