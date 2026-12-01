@@ -1,7 +1,7 @@
 import { createServer, request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { servedUntil } from "@acid-cat/cores-internal/server-closing";
+import { requestOf, router } from "@acid-cat/cores-internal/node-server";
 import { callFailure, ok } from "@acid-cat/spec-ts";
 import type { CallFailure, Result } from "@acid-cat/spec-ts";
 
@@ -179,17 +179,6 @@ function headersOf(raw: readonly string[]): Headers {
   return headers;
 }
 
-function router(handler: WebHandler | Routes): (path: string) => WebHandler | undefined {
-  if (typeof handler === "function") return () => handler;
-  const prefixes = Object.keys(handler).sort((a, b) => b.length - a.length);
-  const matches = (path: string, prefix: string) =>
-    prefix.endsWith("/") ? path.startsWith(prefix) || path === prefix.slice(0, -1) : path === prefix || path.startsWith(`${prefix}/`);
-  return (path) => {
-    const prefix = prefixes.find((candidate) => matches(path, candidate));
-    return prefix === undefined ? undefined : handler[prefix];
-  };
-}
-
 async function answer(incoming: IncomingMessage, outgoing: ServerResponse, route: (path: string) => WebHandler | undefined, closing: AbortSignal): Promise<void> {
   const abort = new AbortController();
   outgoing.on("close", () => {
@@ -197,7 +186,7 @@ async function answer(incoming: IncomingMessage, outgoing: ServerResponse, route
   });
   let request: Request;
   try {
-    request = servedUntil(requestOf(incoming, abort.signal), closing);
+    request = requestOf(incoming, abort.signal, closing, () => bodyOf(incoming, () => incoming.resume()));
   } catch {
     outgoing.writeHead(400).end();
     return;
@@ -214,21 +203,6 @@ async function answer(incoming: IncomingMessage, outgoing: ServerResponse, route
     if (outgoing.headersSent) outgoing.destroy();
     else outgoing.writeHead(500).end();
   }
-}
-
-function requestOf(incoming: IncomingMessage, signal: AbortSignal): Request {
-  const url = new URL(incoming.url ?? "/", `http://${incoming.headers.host ?? "localhost"}`);
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(incoming.headers)) {
-    if (Array.isArray(value)) value.forEach((item) => headers.append(name, item));
-    else if (value !== undefined) headers.set(name, value);
-  }
-  const method = incoming.method ?? "GET";
-  const init: RequestInit = { method, headers, signal };
-  if (method === "GET" || method === "HEAD") return new Request(url, init);
-  // A request with a stream body must have `duplex: "half"`. The type RequestInit of the DOM library does not declare it.
-  const withBody: RequestInit & { readonly duplex: "half" } = { ...init, body: bodyOf(incoming, () => incoming.resume()), duplex: "half" };
-  return new Request(url, withBody);
 }
 
 async function send(response: Response, outgoing: ServerResponse): Promise<void> {

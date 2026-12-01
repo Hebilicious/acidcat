@@ -5,7 +5,7 @@ import type { ListenOptions } from "node:net";
 import { Data, Effect, Exit, FiberSet, Layer } from "effect";
 import type { Scope } from "effect";
 
-import { servedUntil } from "@acid-cat/cores-internal/server-closing";
+import { requestOf, router } from "@acid-cat/cores-internal/node-server";
 import { callFailure } from "@acid-cat/spec-ts";
 
 import * as Session from "./Session.ts";
@@ -151,17 +151,6 @@ const close = (server: Server) =>
     server.close(() => resume(Effect.void));
   });
 
-function router(handler: WebHandler | Routes): (path: string) => WebHandler | undefined {
-  if (typeof handler === "function") return () => handler;
-  const prefixes = Object.keys(handler).sort((a, b) => b.length - a.length);
-  const matches = (path: string, prefix: string) =>
-    prefix.endsWith("/") ? path.startsWith(prefix) || path === prefix.slice(0, -1) : path === prefix || path.startsWith(`${prefix}/`);
-  return (path) => {
-    const prefix = prefixes.find((candidate) => matches(path, candidate));
-    return prefix === undefined ? undefined : handler[prefix];
-  };
-}
-
 class BadRequest extends Data.TaggedError("BadRequest")<{ readonly cause: unknown }> {}
 
 class HandlerError extends Data.TaggedError("HandlerError")<{ readonly cause: unknown }> {}
@@ -172,7 +161,7 @@ const answer = (incoming: IncomingMessage, outgoing: ServerResponse, route: (pat
     outgoing.on("close", () => {
       if (!outgoing.writableFinished) abort.abort();
     });
-    const request = yield* Effect.try({ try: () => servedUntil(requestOf(incoming, abort.signal), closing), catch: (cause) => new BadRequest({ cause }) });
+    const request = yield* Effect.try({ try: () => requestOf(incoming, abort.signal, closing, () => bodyOf(incoming)), catch: (cause) => new BadRequest({ cause }) });
     const handler = route(new URL(request.url).pathname);
     if (handler === undefined) {
       outgoing.writeHead(404).end();
@@ -189,21 +178,6 @@ const answer = (incoming: IncomingMessage, outgoing: ServerResponse, route: (pat
       Effect.sync(() => (outgoing.headersSent ? outgoing.destroy() : outgoing.writeHead(500).end())),
     ),
   );
-
-function requestOf(incoming: IncomingMessage, signal: AbortSignal): Request {
-  const url = new URL(incoming.url ?? "/", `http://${incoming.headers.host ?? "localhost"}`);
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(incoming.headers)) {
-    if (Array.isArray(value)) value.forEach((item) => headers.append(name, item));
-    else if (value !== undefined) headers.set(name, value);
-  }
-  const method = incoming.method ?? "GET";
-  const init: RequestInit = { method, headers, signal };
-  if (method === "GET" || method === "HEAD") return new Request(url, init);
-  // A request with a stream body must have `duplex: "half"`. The type RequestInit of the DOM library does not declare it.
-  const withBody: RequestInit & { readonly duplex: "half" } = { ...init, body: bodyOf(incoming), duplex: "half" };
-  return new Request(url, withBody);
-}
 
 const send = (response: Response, outgoing: ServerResponse) =>
   Effect.gen(function* () {
