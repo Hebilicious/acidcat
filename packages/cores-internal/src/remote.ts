@@ -1,5 +1,7 @@
-import { MCP_REJECTIONS, readBounded, screenRequest } from "@acid-cat/spec-ts";
+import { httpRejectionStatus, MCP_REJECTIONS, screenRequest } from "@acid-cat/spec-ts";
 import type { Rejection } from "@acid-cat/spec-ts";
+
+import { readBounded } from "./request-body.ts";
 
 export const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -34,18 +36,10 @@ export async function admitted(surface: "http" | "mcp", request: Request, option
   return "rejection" in body ? reject(body.rejection) : body;
 }
 
-const statuses: { readonly [R in Rejection]: number } = {
-  method: 405,
-  origin: 403,
-  "media-type": 415,
-  "too-large": 413,
-  "not-utf8": 400,
-};
-
 function httpRejection(reason: Rejection): Response {
   const headers = new Headers({ "Cache-Control": "no-store" });
   if (reason === "method") headers.set("Allow", "GET, POST");
-  return new Response(null, { status: statuses[reason], headers });
+  return new Response(null, { status: httpRejectionStatus(reason), headers });
 }
 
 export function mcpRejection(reason: Rejection): Response {

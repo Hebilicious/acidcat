@@ -472,10 +472,7 @@ export const httpEventMessage = {
 
 export type Rejection = "method" | "origin" | "media-type" | "too-large" | "not-utf8";
 
-/**
- * The first rule that a request breaks, before its body is read: method, origin, media type, declared length.
- * The body itself is checked as it arrives, with `readBounded`.
- */
+/** The first rule that a request breaks, before its body is read: method, origin, media type, declared length. */
 export function screenRequest(
   request: Request,
   rules: {
@@ -496,39 +493,10 @@ export function screenRequest(
   return undefined;
 }
 
-/** Read a request body as UTF-8 text. Count the bytes as they arrive, and stop at the limit. */
-export async function readBounded(
-  request: Request,
-  maximumBytes: number,
-): Promise<{ readonly text: string } | { readonly rejection: Rejection }> {
-  if (request.body === null) return { text: "" };
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    length += value.byteLength;
-    if (length > maximumBytes) {
-      await reader.cancel().catch(() => undefined);
-      return { rejection: "too-large" };
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
-  } catch {
-    return { rejection: "not-utf8" };
-  }
-}
-
 export const MCP_REJECTIONS: { readonly [R in Rejection]: { readonly status: number; readonly code?: number } } = REJECTIONS;
+
+/** The status of a rejected request through the HTTP surface (spec/surfaces/http.md). It is the status of the same rejection through MCP. */
+export const httpRejectionStatus = (reason: Rejection): number => REJECTIONS[reason].status;
 
 export function mcpSubscribeError(failure: CallFailure): { readonly code: number; readonly message: string; readonly data?: JsonObject } {
   if (failure.kind === "unknown-capability") return { code: MCP_EVENT_ERRORS.notFound, message: failure.message, data: { kind: "event" } };

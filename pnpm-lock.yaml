@@ -693,6 +693,9 @@ importers:
         specifier: workspace:*
         version: link:../spec-ts
     devDependencies:
+      '@acid-cat/cores-internal':
+        specifier: workspace:*
+        version: link:../cores-internal
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
