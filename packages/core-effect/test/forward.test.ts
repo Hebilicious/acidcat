@@ -91,6 +91,16 @@ describe("a handler that ends with a call failure", () => {
     const failed = JSON.stringify({ kind: "internal", message: "The pump is off." });
     assert.deepEqual(await watch({ refuse: true }), [4, [refused], 503, refused]);
     assert.deepEqual(await watch({}), [5, [failed], 200, `event: error\ndata: ${failed}\n\n`]);
+
+    const mcp = Mcp.toWebHandler(pump, Layer.empty, { name: "pump", version: "0.0.0", allowedOrigins: [], target: "cli" });
+    const answer = await mcp(
+      new Request("https://pump.example/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "events/stream", "Mcp-Name": "pump.levels" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/stream", params: { name: "pump.levels", arguments: { refuse: true }, _meta: META } }),
+      }),
+    );
+    assert.deepEqual(await answer.json(), { jsonrpc: "2.0", id: 1, error: { code: -32603, message: "The pump is off.", data: { kind: "unavailable" } } });
   });
 });
 

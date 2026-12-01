@@ -46,13 +46,16 @@ The server serves events through the MCP events extension, `io.modelcontextproto
 - **Listing.** `events/list` gives one entry for each event in the target. Its `name` is the id. Its `description` is the description of the event. Its `delivery` lists the modes that the server serves, in the order `push`, `poll`, `webhook`. Its `inputSchema` is the [bundled](../catalog.md#bundling) input schema, and its `payloadSchema` is the bundled payload schema, or `{ "type": "object" }` if the event has no payload schema. The result has `resultType: "complete"`, and no `nextCursor`.
 - **Subscription parameters.** In `events/stream`, `events/poll` and `events/subscribe`, `params.name` is the id, `params.arguments` is the input, and `params.cursor` and `params.maxAgeMs` are the cursor and `maxAgeMs`. An absent cursor and a `null` cursor are the same.
 - **Headers.** The `inputSchema` of an event gives each `x-mcp-header` member of the input schema unchanged. Through HTTP, the server checks the headers of `events/stream`, `events/poll`, `events/subscribe` and `events/unsubscribe` as for `tools/call` (see [Headers](#headers)), with the input schema of the event.
-- **Failures before the first occurrence.**
+- **Failures before the subscription starts.**
 
   | Kind | JSON-RPC error |
   | --- | --- |
   | `unknown-capability` | `NotFound` (`-32023`), with `data: { "kind": "event" }` |
+  | `unavailable` | `-32603`, with `data: { "kind": "unavailable" }` |
   | `invalid-input` | `-32602` |
   | `internal` | `-32603` |
+
+  The message of the error is the message of the call failure.
 
 - **Earlier revisions.** A client that opens the session with the `initialize` handshake gets no events. The capabilities of `initialize` have no `extensions` member for events.
 - **Server Card.** The entry `io.modelcontextprotocol/events` in the `extensionsInfo` of a [Server Card](#server-card) gives information about webhook delivery. It does not tell that the server serves the extension. A client learns that from `server/discover`.
@@ -103,7 +106,7 @@ A poll lease and a webhook subscription continue after the request that started 
 - **Size.** `params.maxEvents` limits the number of occurrences. It is an integer that is 1 or more. Another value gets the error `-32602`. The default is 100. If more occurrences are in the buffer, the result has `hasMore: true`.
 - **Next poll.** `nextPollMs` is 2000. The deployment can change it.
 - **Ending.** When the subscription of a lease is complete, the lease keeps its buffer until the lease ends. When the subscription ends with `internal`, the next poll with the key gets the error `-32603` with the message of the call failure, and the lease ends. That poll gets no occurrences, also if the buffer has occurrences.
-- **Failures.** A poll with a failure before the first occurrence starts no lease.
+- **Failures.** If a poll fails before the subscription starts, the server starts no lease.
 
 ### Webhook
 

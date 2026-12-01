@@ -411,6 +411,8 @@ pub(crate) fn subscribe_error(failure: &CallFailure) -> RpcError {
     match failure.kind {
         Kind::UnknownCapability => RpcError::new(codes::NOT_FOUND, failure.message.clone())
             .with_data(json!({ "kind": "event" })),
+        Kind::Unavailable => RpcError::new(codes::INTERNAL, failure.message.clone())
+            .with_data(json!({ "kind": "unavailable" })),
         Kind::InvalidInput => RpcError::invalid_params(failure.message.clone()),
         _ => RpcError::new(codes::INTERNAL, failure.message.clone()),
     }

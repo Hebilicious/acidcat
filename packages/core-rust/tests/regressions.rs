@@ -764,9 +764,10 @@ async fn a_refusal_at_the_start_keeps_its_kind_and_a_failure_of_the_stream_is_in
 
     let app = App::new()
         .target("cli", ["cli", "http"])
+        .target("mcp", ["mcp"])
         .event(
             Event::new("test.pump", "The pump changed.")
-                .audience(["cli"])
+                .audience(["cli", "mcp"])
                 .input::<Text>()
                 .payload::<Tick>()
                 .try_subscribe(|input, _| {
@@ -819,4 +820,16 @@ async fn a_refusal_at_the_start_keeps_its_kind_and_a_failure_of_the_stream_is_in
             (code, status, body.to_owned())
         );
     }
+    let mut mcp = Client::with_app(app, context, 65536);
+    mcp.write(&[request(
+        1,
+        "events/stream",
+        json!({"name":"test.pump","arguments":{"text":"refuse"}}),
+    )])
+    .await;
+    assert_eq!(
+        mcp.read().await["error"],
+        json!({"code":-32603,"message":"The pump is off.","data":{"kind":"unavailable"}})
+    );
+    mcp.close().await;
 }
