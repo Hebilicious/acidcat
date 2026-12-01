@@ -101,7 +101,7 @@ The work returns `Ok(value)`, or `fail(failure)` for a failure. `fail_call(CallF
 
 On cancellation, the core drops the work's future and cancels `call.cancel_token()`. `call.context()` gives the services, and `call.target()` the session's target, such as `mcp` or `cli`. A subscription has the same two methods.
 
-With `finish_after_cancel()`, the core does not drop the future. The work sees the cancellation on `call.cancel_token()`, stops cleanly, and its outcome is the outcome of the call ([Cancellation](../../spec/invocation.md#cancellation-and-concurrency)). The work runs in its own Tokio task, so it also goes on to its end when the session closes, or when the client goes away and its surface drops the call. Use it for work that runs until a client stops it, such as a server:
+With `finish_after_cancel()`, the core does not drop the future. The work sees the cancellation on `call.cancel_token()`, stops cleanly, and its outcome is the outcome of the call ([Cancellation](../../spec/invocation.md#cancellation-and-concurrency)). The work runs in its own Tokio task, so it also goes on to its end when the session closes, or when the client goes away and its surface drops the call. `Session::close` does not wait for the work. Use it for work that runs until a client stops it, such as a server:
 
 ```rust,ignore
 Capability::new("app.serve", "Serve the API until the call is cancelled.")

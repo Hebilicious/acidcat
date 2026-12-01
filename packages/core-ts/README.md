@@ -90,12 +90,14 @@ No type parameter is required: the types come from the schemas. The only one you
     finishAfterCancel: true,
     run: async (_input, { context, signal }) => {
       const server = await context.startServer();
-      await once(signal, "abort");
+      if (!signal.aborted) await once(signal, "abort");
       await server.close();
       return ok(null);
     },
   });
   ```
+
+  The signal can abort while the server starts. `once` does not see an abort that came before it, so check `signal.aborted` first.
 - `run` returns `ok(value)` or `fail(failure)`. The types check the value against the output schema and the failure against `failures`. A failure schema describes the whole object, `_tag` included. If `run` throws, the call fails as `internal`.
 - `run` can also return a call failure, `callFailure(kind, message)`, for example `callFailure("unavailable", "The pump is starting.")`. Each surface gives the client that kind and that message.
 - `readOnly`, `destructive` and `idempotent` are optional [hints](../../spec/catalog.md#capabilities).
