@@ -31,6 +31,7 @@ To change a rule:
 The case tests:
 
 - Each core has one test that reads its `cli-output` cases file.
+- The result cases of both TypeScript cores run against `cliWritesResult` of `@acid-cat/spec-ts`, which both cores use.
 - `packages/spec-ts/test/alias-cases.test.ts` runs the alias cases against `cliAliases`, which `@acid-cat/core-ts`, `@acid-cat/core-effect` and `acid-cat check` use.
 - `packages/core-rust/src/cli/alias_cases.rs` runs them against `cli_aliases`. It is a unit test because `cli_aliases` is private, and Cargo compiles it only for tests, so the crate builds without the cases file.
 
@@ -51,7 +52,7 @@ The case tests:
 
 | Module | Models | Spec |
 | --- | --- | --- |
-| [`cli-output.qnt`](cli-output.qnt) | Output flags and the automatic form: the startup check of the output flags, reading them from the arguments, choosing the form, and their messages and help lines. | [CLI surface](../spec/surfaces/cli.md) |
+| [`cli-output.qnt`](cli-output.qnt) | Output flags and the automatic form: the startup check of the output flags, reading them from the arguments, choosing the form, and their messages and help lines. Also whether the result of a call goes to its stream. | [CLI surface](../spec/surfaces/cli.md) |
 | [`cli-aliases.qnt`](cli-aliases.qnt) | The check of a target's aliases: errors, accepted aliases and the default alias. | [Aliases](../spec/surfaces/cli.md#aliases) |
 | [`facts.qnt`](facts.qnt) | [Shared facts](#shared-facts). | |
 | [`cli-output-properties.qnt`](cli-output-properties.qnt), [`cli-alias-properties.qnt`](cli-alias-properties.qnt) | [Properties](#properties). | |
@@ -66,6 +67,8 @@ The rules of `cli-output.qnt` that a core must match exactly:
 - The forms are `--name value`, `--name=value` and `-x value`; `-x=value` is not an output flag. The last flag wins. A missing or unknown value exits with code 3.
 - The form is the output flag's, else `json`, else the automatic form when the default is `auto`.
 - A list joins its last two items with a word and the others with `, `. Values in messages and help are in code point order.
+
+- `writesResult` tells whether the program writes the result of a call. A value of a capability with no output schema writes nothing. A value of a capability with an output schema, a failure and a call failure write their result. The input is whether the catalog of the program gives the capability an output schema, not the value.
 
 The model does not cover the human layout, the formatters, process I/O, or the names of commands and flags that the application adds. Each core's tests and startup checks cover those.
 
@@ -129,7 +132,7 @@ The bounds are `MOST_SEGMENTS`, `MOST_AFTER` and `MOST_NAMES` in each module, wi
 
 ## Cases
 
-[`cli-output-cases.qnt`](cli-output-cases.qnt) and [`cli-alias-cases.qnt`](cli-alias-cases.qnt) list every case of a bounded domain with the model's result. The output cases cover the automatic form (including U+0085 and U+FEFF, which the trim keeps), the flag check, reading, form choice and help lines. Each core reads `CI` and the coding-agent variables with one function, so the automatic-form cases give every test value to `CI`, and one true and one false value to each coding-agent variable. The alias cases run against a fixed catalog with 4 capabilities and 3 events, with one alias, pairs of aliases (such as `fan` and `fan high`), each kind of `options.cli`, and several default aliases. Read the modules for the exact domains.
+[`cli-output-cases.qnt`](cli-output-cases.qnt) and [`cli-alias-cases.qnt`](cli-alias-cases.qnt) list every case of a bounded domain with the model's result. The output cases cover the automatic form (including U+0085 and U+FEFF, which the trim keeps), the flag check, reading, form choice, help lines, and the result of each end of a call with and without an output schema. Each core reads `CI` and the coding-agent variables with one function, so the automatic-form cases give every test value to `CI`, and one true and one false value to each coding-agent variable. The alias cases run against a fixed catalog with 4 capabilities and 3 events, with one alias, pairs of aliases (such as `fan` and `fan high`), each kind of `options.cli`, and several default aliases. Read the modules for the exact domains.
 
 ## Generated files
 
@@ -148,4 +151,4 @@ The data holds the variables, false values and trim characters of the automatic 
 
 1. Add an emitter to [`scripts/generate.ts`](scripts/generate.ts). It writes the data and, unless the core imports them from a package, the shared facts, in the language's style. Each file's first line says it is generated, and by which command. Add the data and cases paths to the outputs and to the inputs of the `check` task, and the cases path to the inputs of the core's `test` task.
 2. Use the generated facts and data instead of the core's own constants. Fill the templates, trim only `TRIM_CHARACTERS`, fold only ASCII case, and sort values by code point.
-3. Add one test that runs each case against the core's pure functions (automatic form, output flag check, reading, form choice and help) and compares each result exactly, messages and exit codes included. Put it where the package does not need the cases file, such as a Rust crate's integration tests.
+3. Add one test that runs each case against the core's pure functions (automatic form, output flag check, reading, form choice, help and result) and compares each result exactly, messages and exit codes included. Put it where the package does not need the cases file, such as a Rust crate's integration tests.

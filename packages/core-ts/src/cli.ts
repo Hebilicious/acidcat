@@ -11,6 +11,7 @@ import {
   cliCommandList,
   cliEventUsage,
   cliExitCode,
+  cliWritesResult,
   cliHelp,
   cliInputSchema,
   cliJsonArray,
@@ -239,7 +240,9 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const tag = isJsonObject(failure) && typeof failure._tag === "string" ? failure._tag : undefined;
     await show(tag === undefined ? undefined : format?.failures.get(tag), failure);
   };
+  const hasOutputSchema = (id: string | undefined): boolean => id !== undefined && ownMember(catalog.capabilities, id)?.output !== undefined;
   const print = async (outcome: Outcome<unknown, unknown>, id?: string): Promise<number> => {
+    if (!cliWritesResult(outcome, hasOutputSchema(id))) return cliExitCode(outcome);
     if (isCallFailure(outcome)) printFailure(outcome);
     else if (output === "human" && id !== undefined) await printHuman(id, outcome);
     else io.stdout(jsonText(outcome.ok ? outcome.value : outcome.error));

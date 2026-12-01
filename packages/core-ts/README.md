@@ -483,6 +483,8 @@ The agent variables are `AI_AGENT`, `CLAUDECODE`, `CODEX_THREAD_ID`, `CURSOR_AGE
 
 An output flag name must be valid, unique, and not collide with `--help`, `--version`, `--cursor`, `--max-age-ms`, a flag alias, or an input flag in the target. `-h` is allowed: `--help` still prints the help. Colors appear only on a terminal without `NO_COLOR`.
 
+In each form, a capability with no output schema prints nothing for its value, also through an alias, `call` or `forwardCapability`. A capability whose output schema allows `null` prints `null` in the JSON form.
+
 The human form changes only how output looks; exit codes, streams, help and `--version` stay the same:
 
 - A value or a failure goes through its formatter, or the generic layout. A `null` value prints nothing.

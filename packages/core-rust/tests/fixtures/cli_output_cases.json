@@ -3108,5 +3108,13 @@
     {"flag":{"names":["--color"],"values":[["b","human"],["a-b","json"],["a","json"],["B","human"],["10","json"],["9","human"]]},"line":"--color <10|9|B|a|a-b|b>  The form of the output: 10 is JSON, 9 is the human form, B is the human form, a is JSON, a-b is JSON and b is the human form."},
     {"flag":{"names":["--plain","-p","-P"],"form":"human"},"line":"--plain, -p, -P  Write the human form."},
     {"flag":{"names":["-o"],"values":[["text","human"]]},"line":"-o <text>  The form of the output: text is the human form."}
+  ],
+  "results": [
+    {"hasOutputSchema":true,"end":"value","writes":true},
+    {"hasOutputSchema":true,"end":"failure","writes":true},
+    {"hasOutputSchema":true,"end":"call-failure","writes":true},
+    {"hasOutputSchema":false,"end":"value","writes":false},
+    {"hasOutputSchema":false,"end":"failure","writes":true},
+    {"hasOutputSchema":false,"end":"call-failure","writes":true}
   ]
 }

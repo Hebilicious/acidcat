@@ -4,6 +4,9 @@ import { test } from "node:test";
 
 import { Schema } from "effect";
 
+import { cliWritesResult } from "@acid-cat/spec-ts";
+import type { Outcome } from "@acid-cat/spec-ts";
+
 import { formOf, outputChoice, outputErrors, outputFlagHelp, outputRun } from "../src/internal/human.ts";
 import type { OutputFlag } from "../src/internal/human.ts";
 
@@ -37,6 +40,7 @@ const Cases = Schema.Struct({
     ),
   }),
   help: Schema.Array(Schema.Struct({ flag: Flag, line: Schema.String })),
+  results: Schema.Array(Schema.Struct({ hasOutputSchema: Schema.Boolean, end: Schema.Literals(["value", "failure", "call-failure"]), writes: Schema.Boolean })),
 });
 
 const cases = Schema.decodeUnknownSync(Schema.fromJsonString(Cases))(readFileSync(new URL("fixtures/cli-output-cases.json", import.meta.url), "utf8"));
@@ -69,4 +73,14 @@ test("the output flag, the default and the automatic form give the form or the e
 
 test("the help of each output flag is the line of the model", () => {
   for (const { flag, line } of cases.help) assert.equal(outputFlagHelp(outputFlag(flag)), line, JSON.stringify(flag));
+});
+
+const ENDS: { readonly [end in "value" | "failure" | "call-failure"]: Outcome<unknown, unknown> } = {
+  value: { ok: true, value: null },
+  failure: { ok: false, error: { _tag: "Busy" } },
+  "call-failure": { kind: "internal", message: "The call failed." },
+};
+
+test("the result of each end of a call is written or not as in the model", () => {
+  for (const { hasOutputSchema, end, writes } of cases.results) assert.equal(cliWritesResult(ENDS[end], hasOutputSchema), writes, JSON.stringify({ hasOutputSchema, end }));
 });

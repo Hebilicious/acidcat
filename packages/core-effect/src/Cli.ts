@@ -11,6 +11,7 @@ import {
   cliCommandList,
   cliEventUsage,
   cliExitCode,
+  cliWritesResult,
   cliHelp,
   cliInputSchema,
   cliJsonArray,
@@ -434,13 +435,18 @@ export function command<R, const Commands extends ReadonlyArray<Command.Command.
     formats.set(format.id, format);
   }
 
-  const print = (id: string, outcome: Outcome<unknown, unknown>) =>
+  const write = (id: string, outcome: Outcome<unknown, unknown>) =>
     Effect.gen(function* () {
       const { form, ui } = yield* Presentation;
       if (isCallFailure(outcome)) yield* writeCallFailure(outcome);
       else if (form === "json") yield* writeJson(outcome.ok ? outcome.value : outcome.error);
       else if (outcome.ok) yield* writeText(humanValue(formats.get(id), outcome.value, ui));
       else yield* writeText(humanFailure(formats.get(id), outcome.error, ui));
+    });
+
+  const print = (id: string, outcome: Outcome<unknown, unknown>) =>
+    Effect.gen(function* () {
+      if (cliWritesResult(outcome, ownMember(catalog.capabilities, id)?.output !== undefined)) yield* write(id, outcome);
       process.exitCode = cliExitCode(outcome);
     });
 

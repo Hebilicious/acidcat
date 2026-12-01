@@ -156,7 +156,7 @@ describe("a forwarded declaration", () => {
     assert.deepEqual(await outcome(["fixture", "hidden"]), { code: 2, out: [], err: [{ kind: "unknown-capability", message: "There is no capability fixture.hidden." }] });
     const invalid = await outcome(["call", "fixture.switch.set", '{"on":"yes"}']);
     assert.partialDeepStrictEqual(invalid, { code: 3, out: [], err: [{ kind: "invalid-input" }] });
-    assert.deepEqual(await outcome(["call", "fixture.switch.set", '{"on":false}']), { code: 0, out: [null], err: [] });
+    assert.deepEqual(await outcome(["call", "fixture.switch.set", '{"on":false}']), { code: 0, out: [], err: [] });
     assert.deepEqual(await outcome(["fixture", "toggle"]), { code: 4, out: [], err: [{ kind: "unavailable", message: "The switch is off." }] });
 
     const [listed] = (await outcome(["list"])).out;

@@ -293,6 +293,8 @@ With `OutputDefault::Auto`, the form is human when standard output is a terminal
 
 The human form uses color only on a terminal with `NO_COLOR` unset or empty. Exit codes and streams do not change.
 
+In each form, a capability with no output schema writes nothing for its value, also through an alias, `call` or `Capability::forward`. A capability whose output schema allows `null` writes `null` in the JSON form. `cli::writes_result` makes this choice.
+
 | Outcome | Human form |
 | --- | --- |
 | Value | Its format, or the generic layout. `null` writes nothing |

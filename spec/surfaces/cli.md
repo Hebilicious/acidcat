@@ -148,9 +148,11 @@ A core MAY also write a form of the output for a person. That form, and the way 
 
 When standard output is not a terminal, the program SHOULD write a result, a failure and the output of `list` in the JSON form each as one line of JSON. On a terminal, the layout of the JSON is a concern of the core.
 
+When a capability with no output schema in the catalog of the program ends with a value, the program MUST write nothing to standard output, in each form. The output schema decides, not the value: a capability whose output schema allows `null` writes the value `null`.
+
 | Outcome | Standard output | Exit code |
 | --- | --- | --- |
-| Value | The value | 0 |
+| Value | The value, or nothing for a capability with no output schema | 0 |
 | Failure | The failure | 1 |
 | `unknown-capability`, or an unknown command | Nothing | 2 |
 | `invalid-input`, or a flag that is not valid | Nothing | 3 |

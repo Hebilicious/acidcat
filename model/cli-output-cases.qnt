@@ -163,6 +163,10 @@ module cliOutputCases {
 
   pure val HELP_CASES = HELP_FLAGS.foldl([], (cases, flag) => cases.append({ flag: flag, line: helpLine(flag) }))
 
+  pure val RESULT_CASES = [true, false].foldl([], (cases, hasOutputSchema) =>
+    [EndsWithValue, EndsWithFailure, EndsWithCallFailure].foldl(cases, (more, end) =>
+      more.append({ hasOutputSchema: hasOutputSchema, end: end, writes: writesResult(hasOutputSchema, end) })))
+
   var data: {
     ciVariable: str,
     agentVariables: List[str],
@@ -190,6 +194,8 @@ module cliOutputCases {
 
   var helpCases: List[{ flag: OutputFlag, line: Text }]
 
+  var resultCases: List[{ hasOutputSchema: bool, end: CallEnd, writes: bool }]
+
   action init = all {
     data' = {
       ciVariable: CI_VARIABLE,
@@ -209,6 +215,7 @@ module cliOutputCases {
     choiceCases' = CHOICE_CASES,
     decideCases' = DECIDE_CASES,
     helpCases' = HELP_CASES,
+    resultCases' = RESULT_CASES,
   }
 
   action step = all {
@@ -218,5 +225,6 @@ module cliOutputCases {
     choiceCases' = choiceCases,
     decideCases' = decideCases,
     helpCases' = helpCases,
+    resultCases' = resultCases,
   }
 }

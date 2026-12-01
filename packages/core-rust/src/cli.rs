@@ -34,7 +34,7 @@ use output_generated::{
 
 pub use human::{CliFormats, CliUi, OutputForm, output_form};
 use human::{Formatted, aligned, output_color};
-pub use output::{CliOutput, OutputDefault};
+pub use output::{CliOutput, OutputDefault, writes_result};
 
 pub use crate::facts_generated::exit;
 use crate::facts_generated::{
@@ -700,6 +700,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
         };
         let printer = Printer {
             form,
+            catalog: &catalog,
             formats,
             ui: CliUi::new(options.color.unwrap_or(false)),
             pretty: options.pretty.unwrap_or(false),
@@ -1158,6 +1159,7 @@ async fn follow(
 
 struct Printer<'a> {
     form: OutputForm,
+    catalog: &'a Value,
     formats: &'a CliFormats,
     ui: CliUi,
     pretty: bool,
@@ -1180,6 +1182,10 @@ impl Printer<'_> {
     }
 
     fn outcome(&self, io: &mut CliIo, id: &str, outcome: &Outcome) -> i32 {
+        let has_output_schema = self.catalog["capabilities"][id].get("output").is_some();
+        if !writes_result(outcome, has_output_schema) {
+            return exit::VALUE;
+        }
         match (outcome, self.form) {
             (Outcome::Value(Value::Null), OutputForm::Human) => exit::VALUE,
             (Outcome::Value(value), OutputForm::Human) => {

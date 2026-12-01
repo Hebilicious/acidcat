@@ -419,13 +419,14 @@ test("a command of the application must not have the name of another command", a
 
 test("the help lists the aliases, and only the name of a flag alias selects it", async () => {
   const run = (...args: string[]) => commandLine(fixture, { name: "fixture", version: "0.0.0", ...options() }, ...args);
-  assert.match((await run("--help")).stdout, /\nAliases:\n {2}--hello\n {2}broken-ticks \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[--loud\]\n {2}fixture \[--count <integer>\][^\n]*\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[--loud\]\n {2}notes loud --text <string>\n {2}quick \[--count <integer>\][^\n]*\n {2}raw '<json>'\n {2}say --text <string>\n {2}shout hello\n {2}ticks \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]$/);
+  assert.match((await run("--help")).stdout, /\nAliases:\n {2}--hello\n {2}broken-ticks \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[--loud\]\n {2}fixture \[--count <integer>\][^\n]*\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[--loud\]\n {2}notes loud --text <string>\n {2}quick \[--count <integer>\][^\n]*\n {2}raw '<json>'\n {2}release --key <string>\n {2}say --text <string>\n {2}shout hello\n {2}ticks \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]$/);
   assert.equal((await run("alias --hello")).code, 2);
   assert.equal((await run("--hello", "--text", "x")).code, 3);
 });
 
 test("a flag is a property of the input itself, not a name that every object inherits", async () => {
   const calls: unknown[] = [];
+  const Name = z.object({ constructor: z.string(), text: z.string().optional() });
   const app = defineApp<Context>({
     targets: { cli: { surfaces: ["cli"], options: { cli: { aliases: { go: { capability: "probe.name", input: { constructor: "fixed" } } } } } } },
     capabilities: [
@@ -433,7 +434,8 @@ test("a flag is a property of the input itself, not a name that every object inh
         id: "probe.name",
         description: "Echo.",
         audience: ["cli"],
-        input: z.object({ constructor: z.string(), text: z.string().optional() }),
+        input: Name,
+        output: Name,
         run: (input) => {
           calls.push(input);
           return ok(input);

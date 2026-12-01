@@ -360,6 +360,7 @@ pub fn fixture() -> Arc<Application<Fixture>> {
                         "aliases": {
                             "say": { "capability": "fixture.echo" },
                             "raw": { "capability": "fixture.raw" },
+                            "release": { "capability": "fixture.release" },
                             "held-keys": { "capability": "fixture.held" },
                             "--hello": { "capability": "fixture.echo", "input": { "text": "hello" } },
                             "quick": { "capability": "fixture.flags", "input": { "mode": "fast" } },

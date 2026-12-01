@@ -43,12 +43,27 @@ fn jam() -> CapabilityDefinition<(), acid_cat_core::NoInput, (), Jammed> {
         .run(|(), _| async move { fail(Jammed::Jammed { at: 3 }) })
 }
 
+fn reset() -> CapabilityDefinition<(), acid_cat_core::NoInput, ()> {
+    Capability::new("probe.reset", "Reset the probe.")
+        .audience(["cli"])
+        .run(|(), _| async { Ok(()) })
+}
+
+fn last() -> CapabilityDefinition<(), acid_cat_core::NoInput, Option<Count>> {
+    Capability::new("probe.last", "Give the last count, or null.")
+        .audience(["cli"])
+        .output_schema::<Option<Count>>(json!({ "type": ["object", "null"] }))
+        .run(|(), _| async { Ok(None) })
+}
+
 fn probe() -> Arc<Application<()>> {
     App::new()
         .target("cli", ["cli"])
         .cli_aliases("cli", CliAliases::new().alias("--jammed", &jam()))
         .capability(count())
         .capability(jam())
+        .capability(reset())
+        .capability(last())
         .build()
         .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"))
 }
@@ -282,4 +297,19 @@ async fn the_command_line_stops_when_it_starts_if_an_output_flag_has_the_name_of
     for (names, message) in expected {
         assert_eq!(fails(names).await, Some(message.to_owned()), "{names:?}");
     }
+}
+
+#[tokio::test]
+async fn a_capability_with_no_output_schema_writes_nothing_in_each_form_and_one_whose_output_schema_allows_null_writes_null()
+ {
+    for args in [&["probe", "reset"][..], &["-h", "probe", "reset"]] {
+        let output = CliOutput::new().switch(["-h"], OutputForm::Human);
+        let ran = run_with(Some(output), args, None).await.unwrap();
+        assert_eq!(
+            (ran.code, ran.stdout.as_str(), ran.stderr.as_str()),
+            (exit::VALUE, "", "")
+        );
+    }
+    let null = run_with(None, &["probe", "last"], None).await.unwrap();
+    assert_eq!((null.code, null.stdout.as_str()), (exit::VALUE, "null"));
 }

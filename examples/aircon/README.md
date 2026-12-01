@@ -58,6 +58,8 @@ node core-ts/cli.ts aircon power set --help
 node core-effect/cli.ts aircon status --help
 ```
 
+A capability with no output schema, such as `aircon.power.set`, writes nothing on standard output, also through an alias such as `--on`, and also when the command line forwards it to a server.
+
 What to look at:
 
 - `--mode` takes a shared type, so it accepts only that type's values.

@@ -113,6 +113,11 @@ function run(value: unknown, message: string): { readonly form: Form; readonly r
   return { form: form(field(detail, "form")), rest: list(field(detail, "rest")).map(text) };
 }
 
+const callEnd = (value: unknown): "value" | "failure" | "call-failure" => {
+  const { tag } = variant(value, ["EndsWithValue", "EndsWithFailure", "EndsWithCallFailure"]);
+  return tag === "EndsWithValue" ? "value" : tag === "EndsWithFailure" ? "failure" : "call-failure";
+};
+
 const fallback = (value: unknown): "auto" | "json" => (variant(value, ["AutoDefault", "JsonDefault"]).tag === "AutoDefault" ? "auto" : "json");
 
 function modelState(file: string, main: string): unknown {
@@ -230,6 +235,11 @@ const cases = {
     })),
   },
   help: list(field(state, "helpCases")).map((each) => ({ flag: flag(field(each, "flag")), line: text(field(each, "line")) })),
+  results: list(field(state, "resultCases")).map((each) => ({
+    hasOutputSchema: boolean(field(each, "hasOutputSchema")),
+    end: callEnd(field(each, "end")),
+    writes: boolean(field(each, "writes")),
+  })),
 };
 
 const aliasState = modelState("cli-alias-cases.qnt", "cliAliasCases");
