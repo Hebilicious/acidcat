@@ -170,7 +170,28 @@ test("serveUntilCancelled tells a port in use, serves until the signal aborts, t
   stop.abort();
   assert.deepEqual(await serving, { ok: true, value: null });
   await assert.rejects(fetch(await url));
+
+  let listened = "";
+  const broken = new Error("listening failed");
+  const failing = (served: { readonly url: string }) => {
+    listened = served.url;
+    throw broken;
+  };
+  await assert.rejects(serveUntilCancelled(() => new Response("ok"), { port: 0, signal: new AbortController().signal, listening: failing }), broken);
+  assert.equal(await connection(listened), "ECONNREFUSED");
 });
+
+function connection(url: string): Promise<string> {
+  const { hostname, port } = new URL(url);
+  return new Promise((resolve) => {
+    const socket = connect(Number(port), hostname);
+    socket.on("connect", () => {
+      socket.destroy();
+      resolve("connected");
+    });
+    socket.on("error", (error) => resolve("code" in error ? String(error.code) : error.message));
+  });
+}
 
 test("close stops the server", async () => {
   const served = await serve(() => new Response("ok"), { port: 0 });

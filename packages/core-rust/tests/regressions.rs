@@ -995,4 +995,22 @@ async fn serve_until_cancelled_tells_a_port_in_use_serves_until_the_cancellation
         Kind::Unavailable,
         "the server is closed"
     );
+
+    let listened = Arc::new(std::sync::Mutex::new(None));
+    let failing = {
+        let listened = listened.clone();
+        let free = Listen::Address("127.0.0.1:0".parse().unwrap());
+        let cancel = CancellationToken::new();
+        tokio::spawn(async move {
+            serve_until_cancelled::<NoFailure>(free, routes(), &cancel, |url| {
+                *listened.lock().unwrap() = Some(url.to_owned());
+                panic!("listening failed")
+            })
+            .await
+        })
+    };
+    assert!(failing.await.unwrap_err().is_panic());
+    let url = listened.lock().unwrap().take().expect("the server listens");
+    let refused = std::net::TcpStream::connect(url.trim_start_matches("http://")).unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
 }

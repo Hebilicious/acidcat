@@ -425,7 +425,8 @@ impl From<SocketAddr> for Listen {
 /// The work of a capability that serves handlers until its call is cancelled, for example `aircon serve`. It listens,
 /// gives the base URL to `listening`, waits for `cancel`, and closes the server. A port in use ends the call with the
 /// call failure `unavailable` and the message "The port <port> is in use.". Each other error of the listen is a defect.
-/// Give the capability [`crate::Capability::finish_after_cancel`], so that the call ends when the server is closed.
+/// If `listening` panics, the server closes before the panic goes on. Give the capability
+/// [`crate::Capability::finish_after_cancel`], so that the call ends when the server is closed.
 pub async fn serve_until_cancelled<F>(
     listen: Listen,
     routes: Routes,
@@ -447,18 +448,30 @@ pub async fn serve_until_cancelled<F>(
             let served = serve(address, routes)
                 .await
                 .map_err(|error| in_use(error, address.port()))?;
-            listening(&served.url());
-            cancel.cancelled().await;
-            served.close().await;
+            until_cancelled(served.url(), cancel, listening, served.close()).await;
         }
         Listen::UnixSocket(path) => {
             let served = serve_unix(path, routes).await?;
-            listening(&served.url());
-            cancel.cancelled().await;
-            served.close().await;
+            until_cancelled(served.url(), cancel, listening, served.close()).await;
         }
     }
     Ok(())
+}
+
+async fn until_cancelled(
+    url: String,
+    cancel: &CancellationToken,
+    listening: impl FnOnce(&str),
+    close: impl Future<Output = ()>,
+) {
+    let listened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listening(&url)));
+    if listened.is_ok() {
+        cancel.cancelled().await;
+    }
+    close.await;
+    if let Err(panic) = listened {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 #[cfg(unix)]

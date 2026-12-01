@@ -125,8 +125,8 @@ export interface UntilCancelled {
  * The work of a capability that serves handlers until its call is cancelled, for example `aircon serve`. It listens as
  * `serve` does, calls `listening`, waits until the signal aborts, closes the server, and ends with the value `null`. A
  * port in use ends the call with the call failure `unavailable` and the message "The port <port> is in use.". Each
- * other error of `serve` rejects. Give the capability `finishAfterCancel: true`, so that the call ends when the server
- * is closed.
+ * other error of `serve` rejects. If `listening` throws, the server closes, and the call rejects with that error. Give
+ * the capability `finishAfterCancel: true`, so that the call ends when the server is closed.
  */
 export async function serveUntilCancelled(
   handler: WebHandler | Routes,
@@ -139,9 +139,12 @@ export async function serveUntilCancelled(
     throw error;
   });
   if ("kind" in served) return served;
-  options.listening?.(served);
-  if (!options.signal.aborted) await new Promise((resolve) => options.signal.addEventListener("abort", resolve, { once: true }));
-  await served.close();
+  try {
+    options.listening?.(served);
+    if (!options.signal.aborted) await new Promise((resolve) => options.signal.addEventListener("abort", resolve, { once: true }));
+  } finally {
+    await served.close();
+  }
   return ok(null);
 }
 
