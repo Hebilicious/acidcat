@@ -671,7 +671,8 @@ where
     /// The provider of the event: a stream of occurrences for each subscription. An `Err` item, or a panic, ends the
     /// subscription with the call failure `internal`. An `Err` item whose cause is a [`CallFailure`] ends it with
     /// `internal` and the message of that call failure. To refuse the subscription with its kind, use
-    /// [`Self::try_subscribe`]. The end of the stream ends the subscription as complete. When the subscription ends in another way, the core drops the stream.
+    /// [`Self::try_subscribe`]. The end of the stream ends the subscription as complete. When the subscription ends in
+    /// another way, the core drops the stream.
     pub fn subscribe<Provider, Occurrences>(self, provider: Provider) -> EventDefinition<C, X, P>
     where
         Provider: Fn(I, Subscription<C>) -> Occurrences + Send + Sync + 'static,
