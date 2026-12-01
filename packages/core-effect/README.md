@@ -647,20 +647,36 @@ node cli.ts status --json           # {"power": false, "mode": "cool", …}
 
 A `Provider.Shape` has the three operations of a target: `capabilities` gives the availability of each capability, `invoke(id, input)` calls one, and `subscribe(id, input, resume)` subscribes to an event in a scope. The client of a server (`Http.client`) is a provider, and so is a session.
 
-`Capability.forward(declaration)` and `Event.forward(declaration)` [forward](../../spec/invocation.md#forwarding) a declaration to the service `Provider.Provider`. The declaration needs no `run` or `subscribe`, so a generated declaration works. Give the provider with a layer: a per-request layer gives each session its own. `Capability.forward(declaration, provider)` takes an Effect that gives the provider from other services. A program can run some capabilities itself and forward the others. Here `statusExport` runs in the program:
+`Capability.forward(declaration)` and `Event.forward(declaration)` [forward](../../spec/invocation.md#forwarding) a declaration to the service `Provider.Provider`. The declaration needs no `run` or `subscribe`, so a generated declaration works. Give the provider with a layer: a per-request layer gives each session its own. `Capability.forward(declaration, provider)` takes an Effect that gives the provider from other services. A program can run some capabilities itself and forward the others. The aliases of `catalog.application` refer to capabilities of the catalog, so the program gives each of these capabilities a handler, or forwards it. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) forwards the capabilities and the event of the unit to the provider that it gets, and runs `aircon.status.export` and the servers in the program:
 
 ```ts
-import { App, Capability, Event, Http, Provider } from "@acid-cat/core-effect";
-import { NodeCli } from "@acid-cat/core-effect/node";
-import { Layer } from "effect";
-import * as catalog from "./catalog.generated.ts";
-
-const app = App.make({
-  ...catalog.application,
-  capabilities: [Capability.forward(catalog.airconPowerSet), statusExport],
-  events: [Event.forward(catalog.airconStatusChanged)],
-});
-NodeCli.main(app, Layer.merge(filesLayer, Layer.succeed(Provider.Provider, Http.client("http://pi.local:8080/api"))), { name: "aircon", version: "0.1.0" });
+export function forwardedTo(provider: Provider.Shape): App.App<never> {
+  const to = Effect.succeed(provider);
+  const app: App.App<never> = App.make({
+    ...catalog.application,
+    capabilities: [
+      Capability.forward(catalog.airconStatusGet, to),
+      Capability.forward(catalog.airconPowerSet, to),
+      Capability.forward(catalog.airconModeSet, to),
+      Capability.forward(catalog.airconTemperatureSet, to),
+      Capability.forward(catalog.airconFanSet, to),
+      Capability.forward(catalog.airconScheduleSet, to),
+      Capability.make({
+        ...catalog.airconStatusExport,
+        run: ({ path }) =>
+          Effect.gen(function* () {
+            const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
+            if ("kind" in status) return yield* new Session.CallFailed(status);
+            if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
+            return yield* written(path, status.value);
+          }),
+      }),
+      ...serving(() => app),
+    ],
+    events: [Event.forward(catalog.airconStatusChanged, to)],
+  });
+  return app;
+}
 ```
 
 - The session decodes the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
@@ -690,37 +706,41 @@ A program runs some capabilities itself, and [forwards](#forward-to-a-provider) 
 - To reach a server on a Unix socket, pass `NodeHttpClient.layerUndiciOptions({ connect: { socketPath } })` from `@effect/platform-node/NodeHttpClient`, with a base URL such as `http://localhost/api`. The URL gives the path and the `Host` header. A socket that does not exist gives `unavailable`. Serve with `NodeServer.serve(handler, { path })`. With `AIRCON_SOCKET` set, [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts) does this.
 - `Http.client` throws when `base` is not an `http` or `https` URL or a header is invalid. The message contains no header value.
 
-The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finishAfterCancel: true`, Ctrl+C cancels the call: `Session.cancelled` ends, the scope of the server closes, and the call ends with its value, so the process exits with 0. Give `interruptGraceMs` when the server can take more than one second to close. A capability that serves the application of the program gets it from a function, because the application holds the capability. `Http.handle` answers each request with the services of the call:
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finishAfterCancel: true`, Ctrl+C cancels the call: `Session.cancelled` ends, the scope of the server closes, and the call ends with its value, so the process exits with 0. Give `interruptGraceMs` when the server can take more than one second to close. A capability that serves the application of the program gets it from a function, because the application holds the capability. `Http.handle` answers each request with the services of the call. When the port is in use, `NodeServer.serve` fails with a `ServeError`, and the capability ends the call with the call failure `unavailable`, so the process exits with 4. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) serves the target `api`. The service `Network` gives `listen`, which [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts) implements with `NodeServer.serve`:
 
 ```ts
-import { App, Capability, Event, Http, Session } from "@acid-cat/core-effect";
-import { NodeCli } from "@acid-cat/core-effect/node";
-import * as NodeServer from "@acid-cat/core-effect/NodeServer";
-import { Effect, Layer } from "effect";
-
-import * as catalog from "./catalog.generated.ts";
+const inUse = (error: ServeError) =>
+  portInUse(error.cause) ? Effect.fail(new Session.CallFailed(callFailure("unavailable", `The port ${error.cause.port} is in use.`))) : Effect.die(error);
 
 const serving = <R>(app: () => App.App<R>) =>
-  Capability.make({
-    ...catalog.airconServerRun,
-    finishAfterCancel: true,
-    run: ({ port }) =>
-      Effect.gen(function* () {
-        const context = yield* Effect.context<R>();
-        const api = (request: Request) => Effect.runPromise(Effect.provideContext(Http.handle(app(), request, { allowedOrigins: [], target: "api", base: "/api" }), context));
-        yield* Effect.scoped(Effect.andThen(Effect.orDie(NodeServer.serve({ "/api": api }, { hostname: "0.0.0.0", port: port ?? 0 })), Session.cancelled));
-        return null;
-      }),
-  });
+  [
+    Capability.make({
+      ...catalog.airconServerRun,
+      finishAfterCancel: true,
+      run: ({ port }) =>
+        Effect.gen(function* () {
+          const network = yield* Effect.serviceOption(Network);
+          if (Option.isNone(network)) return yield* cannotServe;
+          const context = yield* Effect.context<R>();
+          const api = (request: Request) => Effect.runPromise(Effect.provideContext(Http.handle(app(), request, { allowedOrigins: [], target: "api", base: "/api" }), context));
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const { url } = yield* network.value.listen({ "/api": api }, port).pipe(Effect.catchTag("ServeError", inUse));
+              yield* Console.error(`${url}/api`);
+              yield* Session.cancelled;
+            }),
+          );
+          return null;
+        }),
+    }),
+```
 
-// The unit of a server: forward the capabilities and the event of the target that the server serves.
-const server = Effect.succeed(Http.client("http://pi.local:8080/api", { headers: { Authorization: `Bearer ${token}` } }));
-const app: App.App<never> = App.make({
-  ...catalog.application,
-  capabilities: [Capability.forward(catalog.airconStatusGet, server), Capability.forward(catalog.airconPowerSet, server), serving(() => app)],
-  events: [Event.forward(catalog.airconStatusChanged, server)],
-});
-NodeCli.main(app, Layer.empty, { name: "aircon", version: "0.1.0", interruptGraceMs: 5000 });
+With `AIRCON_URL` set, `cli.ts` runs the application that forwards to the client of that server:
+
+```ts
+const url = process.env.AIRCON_URL;
+if (url === undefined) NodeCli.main(aircon, layer, options);
+else NodeCli.main(forwardedTo(clientOf(url)), layer, options);
 ```
 
 The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it. A program can also wrap a forwarded call with logic of its own: in [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line. Other Effect code can also call a server with an `Http.Client`, as a [provider](#forward-to-a-provider).

@@ -512,18 +512,34 @@ node cli.ts aircon status get --json          # {"power":false,"mode":"cool",…
 
 A `Provider` has the three operations of a target: `capabilities({ signal })` gives the availability of each capability, `invoke(id, input, { signal })` calls one, and `subscribe(id, input, { signal, cursor, maxAgeMs })` subscribes to an event. No method rejects: each returns the call failure. The client of a server (`httpClient`) is a provider, and so is a session.
 
-`forwardCapability(declaration, provider)` and `forwardEvent(declaration, provider)` [forward](../../spec/invocation.md#forwarding) a declaration to a provider. The declaration needs no `run` or `subscribe`, so a generated declaration works. `provider` gets the context of the session, so each session can have its own provider. A program can run some capabilities itself and forward the others. Here `statusExport` runs in the program:
+`forwardCapability(declaration, provider)` and `forwardEvent(declaration, provider)` [forward](../../spec/invocation.md#forwarding) a declaration to a provider. The declaration needs no `run` or `subscribe`, so a generated declaration works. `provider` gets the context of the session, so each session can have its own provider. A program can run some capabilities itself and forward the others. The aliases of `catalog.application` refer to capabilities of the catalog, so the program gives each of these capabilities a handler, or forwards it. This excerpt of [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts) forwards the capabilities and the event of the unit, and runs `aircon.status.export` and the servers in the program:
 
 ```ts
-import { cliMain, defineApp, forwardCapability, forwardEvent, httpClient } from "@acid-cat/core-ts";
-import * as catalog from "./catalog.generated.ts";
-
-const server = httpClient("http://pi.local:8080/api");
-const app = defineApp({
-  ...catalog.application,
-  capabilities: [forwardCapability(catalog.airconPowerSet, () => server), statusExport],
-  events: [forwardEvent(catalog.airconStatusChanged, () => server)],
-});
+export function forwardedTo(provider: Provider): App<Context> {
+  const to = () => provider;
+  const app: App<Context> = defineApp<Context>({
+    ...catalog.application,
+    capabilities: [
+      forwardCapability(catalog.airconStatusGet, to),
+      forwardCapability(catalog.airconPowerSet, to),
+      forwardCapability(catalog.airconModeSet, to),
+      forwardCapability(catalog.airconTemperatureSet, to),
+      forwardCapability(catalog.airconFanSet, to),
+      forwardCapability(catalog.airconScheduleSet, to),
+      capability({
+        ...catalog.airconStatusExport,
+        run: async ({ path }, { context, signal }) => {
+          const status = await provider.invoke(catalog.airconStatusGet.id, {}, { signal });
+          if ("kind" in status) return status;
+          return status.ok ? written(context, path, status.value) : fail({ _tag: "Offline" });
+        },
+      }),
+      ...serving(() => app),
+    ],
+    events: [forwardEvent(catalog.airconStatusChanged, to)],
+  });
+  return app;
+}
 ```
 
 - The session validates the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
@@ -547,38 +563,41 @@ const quiet: Provider = {
 
 A program runs some capabilities itself, and [forwards](#forward-to-a-provider) the others to the HTTP surface of a server with `httpClient(url, { headers?, fetch? })`. The commands, the flags and the help come from the catalog of the target in the program, as [Server](../../spec/surfaces/cli.md#server) describes. `httpClient` throws if the URL is not `http` or `https`, or has credentials, a query or a fragment, or if a header is invalid; the error never contains a header value.
 
-The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finishAfterCancel: true`, Ctrl+C cancels the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `interruptGraceMs` when the server can take more than one second to close. A capability that serves the application of the program gets it from a function, because the application holds the capability:
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finishAfterCancel: true`, Ctrl+C cancels the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `interruptGraceMs` when the server can take more than one second to close. A capability that serves the application of the program gets it from a function, because the application holds the capability. When the port is in use, the capability ends the call with the call failure `unavailable`, so the process exits with 4. This excerpt of [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts) serves the target `api`:
 
 ```ts
-import { capabilitiesFor, cliMain, defineApp, forwardCapability, forwardEvent, httpClient, httpHandler, ok } from "@acid-cat/core-ts";
-import type { App } from "@acid-cat/core-ts";
-import { serve } from "@acid-cat/core-ts/node";
-
-import * as catalog from "./catalog.generated.ts";
-
-const capability = capabilitiesFor<Context>();
-
-const serving = (app: () => App<Context>) =>
+const serving = (app: () => App<Context>) => [
   capability({
     ...catalog.airconServerRun,
     finishAfterCancel: true,
     run: async ({ port }, { context, signal }) => {
-      const api = httpHandler(app(), { allowedOrigins: [], target: "api", base: "/api", context });
-      const server = await serve({ "/api": api }, { hostname: "0.0.0.0", port: port ?? 0 });
-      await new Promise((ended) => signal.addEventListener("abort", ended, { once: true }));
+      if (context.listen === undefined) return cannotServe();
+      const routes = { "/api": httpHandler(app(), { allowedOrigins: [], target: "api", base: "/api", context }) };
+      const server = await context.listen(routes, port).catch((error: unknown) => {
+        if (portInUse(error)) return callFailure("unavailable", `The port ${error.port} is in use.`);
+        throw error;
+      });
+      if ("kind" in server) return server;
+      console.error(`${server.url}/api`);
+      await cancelled(signal);
       await server.close();
       return ok(null);
     },
-  });
+  }),
+```
 
-// The unit of a server: forward the capabilities and the event of the target that the server serves.
-const server = httpClient("http://pi.local:8080/api", { headers: { Authorization: `Bearer ${token}` } });
-const app: App<Context> = defineApp<Context>({
-  ...catalog.application,
-  capabilities: [forwardCapability(catalog.airconStatusGet, () => server), forwardCapability(catalog.airconPowerSet, () => server), serving(() => app)],
-  events: [forwardEvent(catalog.airconStatusChanged, () => server)],
-});
-cliMain(app, { name: "aircon", version: "0.1.0", context, interruptGraceMs: 5000 });
+[`examples/aircon/core-ts/cli.ts`](../../examples/aircon/core-ts/cli.ts) chooses the application: with `AIRCON_URL` set, it forwards to the client of that server. The context gives `listen`, which calls `serve` from `@acid-cat/core-ts/node`:
+
+```ts
+const url = process.env.AIRCON_URL;
+const app: App<Context> = url === undefined ? aircon : forwardedTo(clientOf(url));
+const context: Context = {
+  unit: new Unit(),
+  writeFile,
+  listen: (routes, port) => serve(routes, socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }),
+  stdio: { input: process.stdin, write: (text) => process.stdout.write(text) },
+};
+cliMain(app, { name: "aircon", version: "0.1.0", context, output, interruptGraceMs: 5000 });
 ```
 
 The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it. A program can also wrap a forwarded call with logic of its own: in [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line. The client also works alone, as a [provider](#forward-to-a-provider).

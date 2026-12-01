@@ -335,16 +335,45 @@ The generic layout writes a string as it is and a number as JSON. An array of sc
 
 The trait `Provider` has the three operations of a target: `capabilities(cancel)` gives the availability of each capability, `invoke(id, input, cancel)` calls one, and `subscribe(id, input, options)` subscribes to an event with the cursor and `max_age_ms` of `SubscribeOptions`. No method fails in another way than with a call failure. `HttpClient` is a provider, and so is a `Session`.
 
-`Capability::forward(f)` and `Event::forward(f)` [forward](../../spec/invocation.md#forwarding) a declaration to the provider that `f(context)` gives, so each session can have its own. A generated declaration works, with no `run` or `subscribe`. `CapabilityDefinition::forward` and `EventDefinition::forward` do the same for a definition that already has its `run` or its `subscribe`, for example to serve a test application from a server and forward to it. A program can run some capabilities itself and forward the others. Here `status_export` runs in the program:
+`Capability::forward(f)` and `Event::forward(f)` [forward](../../spec/invocation.md#forwarding) a declaration to the provider that `f(context)` gives, so each session can have its own. A generated declaration works, with no `run` or `subscribe`. `CapabilityDefinition::forward` and `EventDefinition::forward` do the same for a definition that already has its `run` or its `subscribe`, for example to serve a test application from a server and forward to it. A program can run some capabilities itself and forward the others. The aliases of `catalog::application()` refer to capabilities of the catalog, so the program gives each of these capabilities a handler, or forwards it. This excerpt of [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs) forwards the capabilities and the event of the unit, and runs `aircon.status.export` and the servers in the program:
 
 ```rust,ignore
-let server: Arc<dyn Provider> = Arc::new(HttpClient::new("http://pi.local:8080/api")?);
-let to = move |_: &Unit| server.clone();
-let app = catalog::application()
-    .capability(catalog::aircon_power_set().forward(to.clone()))
-    .capability(status_export())
-    .event(catalog::aircon_status_changed().forward(to))
-    .build()?;
+fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
+    let to = {
+        let provider = provider.clone();
+        move |_: &Unit| provider.clone()
+    };
+    let program = {
+        let provider = provider.clone();
+        move || forwarded_to(provider.clone())
+    };
+    let app = catalog::application()
+        .capability(
+            catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe()).forward(to.clone()),
+        )
+        .capability(catalog::aircon_power_set().forward(to.clone()))
+        .capability(catalog::aircon_mode_set().forward(to.clone()))
+        .capability(catalog::aircon_temperature_set().forward(to.clone()))
+        .capability(catalog::aircon_fan_set().forward(to.clone()))
+        .capability(catalog::aircon_schedule_set().forward(to.clone()))
+        .capability(catalog::aircon_status_export::<Unit>().run(
+            move |AirconStatusExportInput { path }, call| {
+                let provider = provider.clone();
+                async move {
+                    let id = "aircon.status.get";
+                    match provider.invoke(id, json!({}), call.cancel_token()).await {
+                        Outcome::Value(status) => written(call.context(), path, &status),
+                        Outcome::Failure(_) => fail(OFFLINE.into()),
+                        Outcome::CallFailure(failure) => fail_call(failure),
+                    }
+                }
+            },
+        ))
+        .event(catalog::aircon_status_changed().forward(to));
+    serving(app, program)
+        .build()
+        .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"))
+}
 ```
 
 - The session validates the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
@@ -379,34 +408,73 @@ impl Provider for Quiet {
 
 Each command of the command line is the command of a capability, an alias, `watch` of an event, or `call` and `list`. A program needs no other command: a server or an MCP server through stdio is a capability of the target `cli`. The commands, the flags and the help come from the catalog of the target in the program, also for the capabilities that it [forwards](#forward-to-a-provider) to a [server's HTTP surface](../../spec/surfaces/cli.md#server).
 
-The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finish_after_cancel()`, Ctrl+C cancels the token of the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `CliOptions::interrupt_grace` when the server can take more than one second to close. The builder of an application takes the capability before the application exists, so a capability that serves the application builds it again with the same function. The unit lives in the context, so the two applications share it:
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finish_after_cancel()`, Ctrl+C cancels the token of the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `CliOptions::interrupt_grace` when the server can take more than one second to close. The builder of an application takes the capability before the application exists, so a capability that serves the application builds it again with the same function. The unit lives in the context, so the two applications share it. This excerpt of [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs) adds the two servers; `serve_api` serves the target `api` with `HttpSurface` and `remote::serve`:
 
 ```rust,ignore
-fn program(server: Arc<dyn Provider>) -> Arc<Application<Unit>> {
-    let to = { let server = server.clone(); move |_: &Unit| server.clone() };
-    catalog::application()
-        .capability(catalog::aircon_power_set().forward(to.clone()))
-        .capability(catalog::aircon_server_run::<Unit>().finish_after_cancel().run(move |AirconServerRunInput { port }, call| {
-            let app = program(server.clone());
-            async move {
-                let api = HttpSurface::new(app, call.context_arc(), HttpOptions { target: "api".into(), base: "/api".into(), ..HttpOptions::default() });
-                let served = remote::serve(([0, 0, 0, 0], u16::try_from(port.unwrap_or(0))?).into(), vec![("/api".into(), Arc::new(api))]).await?;
-                call.cancel_token().cancelled().await;
-                served.close().await;
-                Ok(())
-            }
-        }))
-        .event(catalog::aircon_status_changed().forward(to))
-        .build()
-        .expect("the application conforms")
+fn serving(
+    app: App<Unit>,
+    same_application_again: impl Fn() -> Arc<Application<Unit>> + Clone + Send + Sync + 'static,
+) -> App<Unit> {
+    let mcp = same_application_again.clone();
+    app.capability(
+        catalog::aircon_server_run::<Unit>()
+            .finish_after_cancel()
+            .run(move |AirconServerRunInput { port }, call| {
+                let app = same_application_again();
+                async move { serve_api(app, call, port).await }
+            }),
+    )
+    .capability(catalog::aircon_mcp_serve::<Unit>().run(move |(), call| {
+        let app = mcp();
+        async move {
+            use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
+            serve_stdio(
+                app,
+                call.context_arc(),
+                McpStdioOptions::new("aircon", "0.1.0"),
+            )
+            .await;
+            Ok(())
+        }
+    }))
 }
+```
 
-let client = HttpClient::new("http://pi.local:8080/api")?.header("Authorization", &format!("Bearer {token}"))?;
-cli_main(program(Arc::new(client)), context, CliOptions::new("aircon", "1.0.0").interrupt_grace(Duration::from_secs(5))).await;
+When the port is in use, `serve_api` ends the call with the call failure `unavailable`, so the process exits with 4:
+
+```rust,ignore
+let port = u16::try_from(port.unwrap_or(0)).map_err(Defect::from)?;
+let served = match serve(([0, 0, 0, 0], port).into(), routes).await {
+    Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+        let message = format!("The port {port} is in use.");
+        return fail_call(CallFailure::new(Kind::Unavailable, message));
+    }
+    served => served?,
+};
+```
+
+With `AIRCON_URL` set, `main` forwards to the client of that server:
+
+```rust,ignore
+let app = match std::env::var("AIRCON_URL") {
+    Ok(url) => {
+        let client = HttpClient::new(&url).unwrap_or_else(|problem| {
+            eprintln!("AIRCON_URL: {problem}");
+            std::process::exit(2);
+        });
+        let client = match std::env::var_os("AIRCON_SOCKET") {
+            Some(socket) => client.unix_socket(socket),
+            None => client,
+        };
+        forwarded_to(Arc::new(client))
+    }
+    Err(_) => local,
+};
 ```
 
 - The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it.
 - A program can wrap a forwarded call with logic of its own: in [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line.
+- `HttpClient::header(name, value)` adds a header to each request, for example `.header("Authorization", &format!("Bearer {token}"))?`. The command line never writes it to the output.
 - `HttpClient::trust_certificate(pem)` trusts a self-signed certificate for an `https` URL.
 - `HttpClient::unix_socket(path)` connects to a server on a Unix socket, with plain HTTP/1.1. The base URL still gives the path and the `Host` header of each request: `HttpClient::new("http://localhost/api")?.unix_socket("/var/lib/aircon/aircon.sock")`. A socket that does not exist gives the call failure `unavailable`, as a server that does not answer. The method exists on each system. On a system that is not Unix, each call gives `unavailable`.
 
