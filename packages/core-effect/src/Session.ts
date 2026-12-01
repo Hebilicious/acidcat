@@ -254,7 +254,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       Effect.gen(function* () {
         const admitted = yield* admit(capability.id, capability);
         if ("kind" in admitted) return admitted;
-        const program = yield* Effect.result(prepared);
+        const program = yield* Effect.interruptible(Effect.result(prepared));
         if (program._tag === "Failure") return callFailure("invalid-input", program.failure);
         return yield* call(program.success, admitted.finishAfterCancel);
       });

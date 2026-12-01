@@ -124,9 +124,7 @@ test("a handle gives the state as copies, and follows it only while it has liste
 test("an abort during input validation cancels the call, and the capability does not run", async () => {
   let runs = 0;
   let validationStarted = () => {};
-  const started = new Promise<void>((resolve) => (validationStarted = resolve));
-  let finishValidation = () => {};
-  const finished = new Promise<void>((resolve) => (finishValidation = resolve));
+  let finished = Promise.resolve();
   const decodeLater = SchemaGetter.transformOptionalEffect((value: Option.Option<string>) =>
     Effect.promise(async () => {
       validationStarted();
@@ -135,28 +133,57 @@ test("an abort during input validation cancels the call, and the capability does
     }),
   );
   const Slow = Schema.String.pipe(Schema.decodeTo(Schema.String, SchemaTransformation.makeTransformation({ decode: decodeLater, encode: SchemaGetter.passthrough() })));
-  const app = App.make({
-    targets: { app: { surfaces: ["typescript"] } },
-    capabilities: [
-      Capability.make({
-        id: "probe.slow",
-        description: "Validate the input slowly.",
-        audience: ["app"],
-        input: Schema.Struct({ text: Slow }),
-        run: () => Effect.sync(() => (runs += 1)).pipe(Effect.as(null)),
-      }),
-    ],
+  const slow = Capability.make({
+    id: "probe.slow",
+    description: "Validate the input slowly.",
+    audience: ["app"],
+    input: Schema.Struct({ text: Slow }),
+    run: () => Effect.sync(() => (runs += 1)).pipe(Effect.as(null)),
   });
-  const session = await Handles.open(app, Layer.empty, { target: "app" });
-  try {
+  const session = await Handles.open(App.make({ targets: { app: { surfaces: ["typescript"] } }, capabilities: [slow] }), Layer.empty, { target: "app" });
+  const abortedDuringValidation = async (call: (signal: AbortSignal) => Promise<unknown>) => {
+    const started = new Promise<void>((resolve) => (validationStarted = resolve));
+    let finishValidation = () => {};
+    finished = new Promise<void>((resolve) => (finishValidation = resolve));
     const controller = new AbortController();
-    const call = callFailure(handleOf(session.handles, "probe.slow").invokeExternal({ text: "x" }, { signal: controller.signal }));
+    const called = callFailure(call(controller.signal));
     await started;
     controller.abort();
     finishValidation();
-    assert.equal((await call).kind, "cancelled");
+    return (await called).kind;
+  };
+  try {
+    assert.equal(await abortedDuringValidation((signal) => handleOf(session.handles, slow.id).invokeExternal({ text: "x" }, { signal })), "cancelled");
+    assert.equal(await abortedDuringValidation((signal) => session.call(slow, { text: "x" }, { signal })), "cancelled");
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(runs, 0);
+  } finally {
+    await session.dispose();
+  }
+});
+
+test("a call of a capability that finishes after a cancellation, cancelled through a handle, ends with the outcome of the capability", async () => {
+  let serving = Deferred.makeUnsafe<void>();
+  const serve = Capability.make({
+    id: "probe.serve",
+    description: "Serve until the call is cancelled, then close.",
+    audience: ["app"],
+    finishAfterCancel: true,
+    output: Schema.Struct({ closed: Schema.Boolean }),
+    run: () => Effect.suspend(() => Deferred.succeed(serving, undefined)).pipe(Effect.andThen(Session.cancelled), Effect.as({ closed: true })),
+  });
+  const session = await Handles.open(App.make({ targets: { app: { surfaces: ["typescript"] } }, capabilities: [serve] }), Layer.empty, { target: "app" });
+  try {
+    const cancelled = async (call: (signal: AbortSignal) => Promise<Result<unknown, unknown>>) => {
+      serving = Deferred.makeUnsafe<void>();
+      const controller = new AbortController();
+      const result = call(controller.signal);
+      await Effect.runPromise(Deferred.await(serving));
+      controller.abort();
+      return result;
+    };
+    assert.deepEqual(await cancelled((signal) => session.handle(serve).execute({}, { signal })), { ok: true, value: { closed: true } });
+    assert.deepEqual(await cancelled((signal) => handleOf(session.handles, serve.id).invokeExternal({}, { signal })), { ok: true, value: { closed: true } });
   } finally {
     await session.dispose();
   }

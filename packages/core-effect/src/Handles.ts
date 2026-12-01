@@ -6,6 +6,7 @@ import type * as App from "./App.ts";
 import type * as Capability from "./Capability.ts";
 import type * as Event from "./Event.ts";
 import { changesAfter, readable } from "./internal/changes.ts";
+import { runner } from "./internal/cancel.ts";
 import { refsOf } from "./internal/served.ts";
 import * as Session from "./Session.ts";
 import * as WebMcp from "./WebMcp.ts";
@@ -327,17 +328,6 @@ async function iterate<P>(
 const resultOf = <Value, Failure>(outcome: Effect.Effect<Outcome<Value, Failure>>): Effect.Effect<Result<Value, Failure>> =>
   Effect.flatMap(outcome, (each) => ("kind" in each ? Effect.die(new CallFailureError(each)) : Effect.succeed(each)));
 
-const runner =
-  (lifetime: AbortSignal, context: Context.Context<never>) =>
-  <A>(effect: Effect.Effect<A, unknown>, options: CallOptions | undefined): Promise<A> => {
-    const signal = AbortSignal.any([lifetime, ...(options?.signal ? [options.signal] : [])]);
-    if (signal.aborted) return Promise.reject(new CallFailureError(callFailure("cancelled", "The call was cancelled.")));
-    return Effect.runPromiseExitWith(context)(effect, { signal }).then((exit) => {
-      if (Exit.isSuccess(exit)) return exit.value;
-      if (Cause.hasInterruptsOnly(exit.cause)) throw new CallFailureError(callFailure("cancelled", "The call was cancelled."));
-      throw Cause.squash(exit.cause);
-    });
-  };
 
 /** The tools of a session on a WebMCP host, while the session is open, or until `remove`. */
 export interface WebMcpRegistration {
