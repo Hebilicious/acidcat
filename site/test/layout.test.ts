@@ -34,6 +34,10 @@ const open = async (origin: string, path: string, viewport = { width: 1440, heig
   return { page, problems };
 };
 
+const packageManagerTabs = '.tabs[data-sync-key="package-manager"]';
+
+const selectedTabs = async (page: Page): Promise<string[]> => [...new Set(await page.locator(`${packageManagerTabs} [role="tab"][aria-selected="true"]`).allTextContents())];
+
 describe("the layout of the site", () => {
   test("hydrates each page with no error and no mismatch", async () => {
     assert.ok(site);
@@ -73,15 +77,40 @@ describe("the layout of the site", () => {
     await page.close();
   });
 
-  test("a tab responds before any module script runs", async () => {
+  test("before any module script runs, a click and the arrow keys select a tab in each group with the same sync key, and store the choice", async () => {
     assert.ok(site && browser);
     const page = await openPage(browser, { viewport: { width: 1440, height: 900 } });
     await page.route(/\/assets\/[^/]+\.js$/, (route) => route.abort());
     await page.goto(`${site.origin}/docs/quick-start/`, { waitUntil: "domcontentloaded" });
-    const tabs = page.locator('[role="tablist"]').first().locator('[role="tab"]');
+    const tabs = page.locator(packageManagerTabs).first().locator('[role="tab"]');
     await tabs.nth(1).click();
-    assert.equal(await tabs.nth(1).getAttribute("aria-selected"), "true");
+    assert.deepEqual(await selectedTabs(page), ["npm"]);
+    await page.keyboard.press("ArrowRight");
+    assert.deepEqual(await selectedTabs(page), ["yarn"]);
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "yarn");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    assert.deepEqual(await selectedTabs(page), ["bun"]);
+    assert.equal(await page.evaluate(() => localStorage.getItem("acidcat-tabs:package-manager")), "bun");
     assert.equal(await page.evaluate(() => document.querySelector("#app")?.hasAttribute("data-v-app")), false, "no module script ran");
+    await page.close();
+  });
+
+  test("restore the tab that the reader chose by its label, switch the groups with the same sync key together, and keep the choice from page to page", async () => {
+    assert.ok(site);
+    const { page, problems } = await open(site.origin, "/docs/quick-start/");
+    await page.evaluate(() => localStorage.setItem("acidcat-tabs:package-manager", "yarn"));
+    await page.reload();
+    await waitForHydration(page);
+    await page.waitForFunction((selector) => [...document.querySelectorAll(selector)].every((tab) => tab.textContent === "yarn"), `${packageManagerTabs} [aria-selected="true"]`);
+    await page.locator(packageManagerTabs).first().getByRole("tab", { name: "npm", exact: true }).click();
+    assert.deepEqual(await selectedTabs(page), ["npm"]);
+    assert.equal(await page.evaluate(() => localStorage.getItem("acidcat-tabs:package-manager")), "npm");
+    await page.click(".sidebar-pane a[href='/docs/guides/write-a-catalog/']");
+    await page.waitForFunction(() => document.title === "Write a catalog | AcidCat");
+    await page.waitForFunction((selector) => [...document.querySelectorAll(selector)].every((tab) => tab.textContent === "npm"), `${packageManagerTabs} [aria-selected="true"]`);
+    assert.deepEqual(problems, []);
     await page.close();
   });
 

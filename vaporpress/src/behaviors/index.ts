@@ -7,5 +7,3 @@ export type { DialogOpeners } from "./dialog.ts";
 export { onListboxKey } from "./listbox.ts";
 export type { Listbox } from "./listbox.ts";
 export { isSearchShortcut, isTextField } from "./search-shortcut.ts";
-export { listenToTabs, selectTab } from "./tabs.ts";
-export type { TabGroups } from "./tabs.ts";

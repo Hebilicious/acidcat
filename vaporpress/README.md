@@ -85,7 +85,7 @@ const page = usePage();
 | Components | Every `.vue` file compiles in Vapor mode, with or without the `vapor` attribute. Vite resolves one copy of `vue` and `vue-router` for the site and the framework. The router registers no global component: import `RouterView` from `vaporpress/client`, and write plain links. The `RouterLink` and `RouterView` of Vue Router render virtual DOM, so the framework removes their registration from `app.use(router)` |
 | Lazy layouts | `defineLazyLayout(loader, usedBy)` gives a layout in a chunk of its own, for the pages for which `usedBy(page)` is true. See [Lazy layouts](#lazy-layouts) |
 | Search | With `search: true`, the build indexes the content of each built page. A page marks its content with the attribute `data-search`, and an element inside it with `data-search-ignore` to leave it out. A page without `data-search`, such as the 404 page, is not in the index. See [Search](#search) |
-| Scripts on the content | `onPageUpdated(fn)` runs `fn` each time the content of a page is in the DOM: after hydration, and after each page change. Use it to start the behaviors of static HTML, such as tabs |
+| Scripts on the content | `onPageUpdated(fn)` runs `fn` each time the content of a page is in the DOM: after hydration, and after each page change. Use it to start the behaviors of static HTML, such as a code explorer |
 
 ### Markdown pages
 
@@ -231,12 +231,10 @@ const home = computed(() => page.value.path === "/");
 
 ## Behaviors
 
-`vaporpress/behaviors` gives the logic of the controls that most documentation sites have, with no markup and no styles: each site keeps its own HTML, CSS and policy, and calls these functions. They use only the DOM, so a site can also run them in an inline script before any module script, for example to make tabs respond at once. Each behavior is a module of its own, so the bundler puts each in the chunk of the page or the component that uses it.
+`vaporpress/behaviors` gives the logic of the controls that most documentation sites have, with no markup and no styles: each site keeps its own HTML, CSS and policy, and calls these functions. They use only the DOM, so a site can also run them in an inline script before any module script, for example to make a search button respond at once. Each behavior is a module of its own, so the bundler puts each in the chunk of the page or the component that uses it.
 
 | Export | Use |
 | --- | --- |
-| `listenToTabs({ tab, group, tabsOf, choose })` | One click listener and one keydown listener on the document for every tab group: a click chooses a tab, and ArrowRight, ArrowLeft, Home and End choose a tab and move the focus to it |
-| `selectTab(tabs, chosen, panelOf)` | Marks a tab as selected and shows its panel. The other tabs leave the tab order, and their panels hide |
 | `copyCodeOnClick({ button, code, copied })` | Copies the text of a code block when the reader clicks its copy button, and gives the button `data-copied` for two seconds |
 | `observeActiveHeading(headings, line, change)` | Calls `change` with the id of the last heading above a line under the top of the window, each time it changes. It reads no layout |
 | `isSearchShortcut(event)`, `isTextField(target)` | Control+K or Command+K anywhere, or `/` outside a text field |
@@ -244,16 +242,12 @@ const home = computed(() => page.value.path === "/");
 | `openDialogOnInput({ control, dialog, shortcut, opened })` | One click listener and one keydown listener on the document: a click on a control or the shortcut opens the dialog as a modal, and calls `opened`. A dialog that is open already stays as it is |
 
 ```ts
-import { listenToTabs, selectTab } from "vaporpress/behaviors";
+import { copyCodeOnClick } from "vaporpress/behaviors";
 
-const tabsOf = (group: HTMLElement) => [...group.querySelectorAll<HTMLElement>('[role="tab"]')];
-listenToTabs({
-  tab: '[role="tab"]',
-  group: ".tabs",
-  tabsOf,
-  choose: (group, tab) => selectTab(tabsOf(group), tab, (each) => document.getElementById(each.getAttribute("aria-controls") ?? "")),
-});
+copyCodeOnClick({ button: ".copy-code", code: (button) => button.parentElement?.querySelector("pre code") });
 ```
+
+vaporpress has no behavior for tabs. Use the components of a library of Vapor components, such as `JokiTabs` of joki-ui, and its inline script, such as `selectTabsOnInput` of `joki-ui/early`.
 
 ### A control that answers before hydration
 
@@ -261,7 +255,7 @@ On a slow phone, the app of a page hydrates some seconds after the first paint. 
 
 1. The server renders the control, closed, in the HTML of each page: for example, a component that always renders its `<dialog>`, such as the `JokiDialogContent` of [joki-ui](https://www.npmjs.com/package/joki-ui).
 2. `inlineScript(file)` of `vaporpress/vite` bundles a module into an inline `<script>`. Give it to `headHtml`, or add it to some pages with `transformHtml`. The script runs while the HTML parses, before any module script.
-3. The module calls a behavior, such as `listenToTabs` or `openDialogOnInput`. The behavior changes only the DOM, so the component reads its state from the DOM when it hydrates.
+3. The module calls a behavior, such as `openDialogOnInput`. The behavior changes only the DOM, so the component reads its state from the DOM when it hydrates.
 4. When the component hydrates, it takes what the reader did. `fieldValueBeforeHydration(selector)` of `vaporpress/client` gives the text of a field in the HTML, for the ref of its `v-model`, which writes the value of the ref into the field when it hydrates. A `JokiDialog` adopts a dialog that is open when it hydrates: its `v-model:open` becomes `true`, so the app takes the open dialog into its state, for example as an entry of the history, and the focus and the text stay as they are.
 
 ```ts
@@ -288,7 +282,7 @@ const searchScript = await inlineScript(fileURLToPath(new URL("src/search-input.
 export default defineConfig({ plugins: vaporpress({ app: "src/app.ts", search: true, headHtml: searchScript }) });
 ```
 
-The component of such a control hydrates with the page, so its code is in the scripts that the page loads at once, and not in a chunk that loads on the first click. The fixture app of the benchmark (`benchmarks/apps/framework/`) and the AcidCat site give their search dialog this behavior. On the AcidCat site, the dialog adds 0.6 kB to the HTML of a docs page with Brotli, its CSS 0.7 kB, and the inline script of the tabs and the search is 1.2 kB.
+The component of such a control hydrates with the page, so its code is in the scripts that the page loads at once, and not in a chunk that loads on the first click. The fixture app of the benchmark (`benchmarks/apps/framework/`) and the AcidCat site give their search dialog this behavior. On the AcidCat site, the dialog adds 0.6 kB to the HTML of a docs page with Brotli, its CSS 0.7 kB, and the inline script of the tabs and the search is 1.8 kB.
 
 ## Search
 
@@ -325,7 +319,7 @@ The search finds words by prefix, and with one wrong letter in five. A match in 
 | | `fieldValueBeforeHydration(selector)` | The text of a field that the reader typed before hydration, for the ref of its `v-model`. See [A control that answers before hydration](#a-control-that-answers-before-hydration) |
 | | `Router` | The type of the router of the site, from Vue Router |
 | `vaporpress/data` | `defineLoader({ load, watch })`, `LoadedData` | A module of data that the build reads once |
-| `vaporpress/behaviors` | `listenToTabs`, `selectTab`, `copyCodeOnClick`, `observeActiveHeading`, `isSearchShortcut`, `isTextField`, `onListboxKey`, `openDialogOnInput` | The logic of tabs, copy buttons, the table of contents and a search dialog, with no markup and no styles. See [Behaviors](#behaviors) |
+| `vaporpress/behaviors` | `copyCodeOnClick`, `observeActiveHeading`, `isSearchShortcut`, `isTextField`, `onListboxKey`, `openDialogOnInput` | The logic of copy buttons, the table of contents and a search dialog, with no markup and no styles. See [Behaviors](#behaviors) |
 | `vaporpress/search` | `loadSearch()`, `SiteSearch`, `SearchResult` | Loads the engine and the index of the site, once. `search(query, limit)` gives the sections that match, best first |
 | | `preloadSearchIndex()` | Starts the download of the index at a low priority, so that `loadSearch` takes it from the cache. It loads no script |
 | | `loadExcerpt(id)`, `sectionHtml(document, id)` | The HTML of the content of a section, with no `id` and no reference to an id, so it can show in another page |
@@ -426,7 +420,7 @@ The routes are the routes of `vue-router/unplugin`: each page is a dynamic impor
 `moon run vaporpress:test` runs `test/`:
 
 - `markdown.test.ts`: the page data, the heading ids and the table of contents, components and `<script setup>` in Markdown, code that Vue does not compile, the highlighter, `transformSource`, and the lean copy of a component, which empties the slots of a component of `alwaysRenderSlots` and keeps the templates that hydration may not meet.
-- `behaviors.test.ts`: in Chromium, the tabs with a click and with the arrow keys, the search shortcuts, the keys of a list box and the focus that comes back when a modal closes, a dialog that a control or a shortcut opens once, a copy button, and the active heading as the page scrolls.
+- `behaviors.test.ts`: in Chromium, the search shortcuts, the keys of a list box and the focus that comes back when a modal closes, a dialog that a control or a shortcut opens once, a copy button, and the active heading as the page scrolls.
 - `site-definition.test.ts`: the checks of a site definition and of a component, and that `defineLazyLayout` throws in the setup of a component.
 - `site.test.ts`: builds `test/fixture/` and serves `dist/`. It checks the HTML, the head and the lean chunk of each page, that the build checks each lazy layout once for each page, the data of a data module, and the search index: its name, its meta element, and the content that it leaves out. In Chromium, it checks that the search finds a section under its headings, marks the words that match, gives the excerpt of the section, and goes to a result with no new document. In Chromium, it checks that hydration changes no element of the DOM and logs no mismatch, that components respond, that a click changes the page with no new document and updates the head, that a lazy layout renders in the same task as the page that uses it and hydrates with the first page, that a page change loads a new document when the chunk of its page or of its layout does not load, that the first page keeps its HTML and its links when a chunk of the page does not load, that a prefetch link fetches the chunk of a link in view before the click and the page change takes it from the cache, that the chunk of a link under the pointer loads at once, that the scroll position comes back on Back and on Forward, that a hash goes to its heading, that the skip link moves the focus past the header, that the lean chunk leaves out the slot of a component of `alwaysRenderSlots` and a page change renders it, that a branch of `v-if`, `v-else` or `v-for`, or a slot, that the server did not render shows after hydration and after a page change, and that an unknown path shows the 404 page.
 - `dev.test.ts`: the dev server serves a page, a click changes the page, and the search finds a section and its excerpt.

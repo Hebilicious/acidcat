@@ -29,6 +29,12 @@ const fixtureChange = (sidebar: string, slash: string) => ({
   backTitle: "Installation",
 });
 
+const directChildTabs = (path: string) => ({
+  path,
+  tab: (n: number) => `.tabs [role="tab"]:nth-child(${n})`,
+  selected: (n: number) => `.tabs [role="tab"]:nth-child(${n})[aria-selected="true"]`,
+});
+
 const fixturePages = (slash: string) => ({ home: "/", installation: `/guide/installation${slash}`, routing: `/guide/routing${slash}` });
 
 export const fixtureSuite: Suite = {
@@ -40,7 +46,7 @@ export const fixtureSuite: Suite = {
       root: app("framework/dist"),
       immutable: ["/assets/"],
       pages: fixturePages("/"),
-      tabs: { path: "/guide/installation/", tab: (n) => `.tabs [role="tab"]:nth-child(${n})`, selected: (n) => `.tabs [role="tab"]:nth-child(${n})[aria-selected="true"]` },
+      tabs: directChildTabs("/guide/installation/"),
       search: { path: "/guide/installation/", button: "button.search-button", input: "dialog.search[open] input" },
       change: fixtureChange("nav.sidebar", "/"),
     },
@@ -102,7 +108,7 @@ export const siteSuite = (roots: { readonly framework: string; readonly vitepres
       root: roots.framework,
       immutable: ["/assets/"],
       pages: sitePages,
-      tabs: siteTabs("/docs/quick-start/", ".tabs"),
+      tabs: directChildTabs("/docs/quick-start/"),
       search: { path: "/docs/quick-start/", button: "button.search-button", input: "dialog.search-dialog[open] input" },
       change: siteChange,
     },
