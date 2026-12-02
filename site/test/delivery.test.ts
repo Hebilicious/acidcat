@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { chromium } from "playwright";
 import type { Browser } from "playwright";
 import { agentRules, axeViolations, checkRolesWithScriptsBlocked } from "./axe.ts";
@@ -46,6 +48,13 @@ test("every file that a page loads has a hash in its name, and the browser keeps
     }
   }
   assert.deepEqual([...offenders], []);
+});
+
+test("the inline script of each page bundles no module of Vue or XState", async () => {
+  const { metafile } = await build({ entryPoints: [fileURLToPath(new URL("../src/app/page-input.ts", import.meta.url))], bundle: true, write: false, metafile: true, logLevel: "silent" });
+  const modules = Object.keys(metafile.inputs);
+  assert.ok(modules.some((module) => module.includes("/joki-ui/dist/client/early/")), "the script answers the first input with joki-ui/early");
+  assert.deepEqual(modules.filter((module) => /\/node_modules\/(@vue|vue|@xstate|xstate)\//.test(module)), []);
 });
 
 test("the homepage loads no stylesheet, names each script that it loads before a figure comes near as a preload link of its head, and starts the scripts from one inline script", async () => {

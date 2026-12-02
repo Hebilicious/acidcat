@@ -1,4 +1,5 @@
-import { isSearchShortcut, openDialogOnInput } from "framework/behaviors";
+import { openDialogOnInput } from "joki-ui/early";
+import { isSearchShortcut } from "framework/behaviors";
 import { preloadSearchIndex } from "framework/search";
 
 openDialogOnInput({

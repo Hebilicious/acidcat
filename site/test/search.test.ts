@@ -185,6 +185,7 @@ for (const { opener, closer } of [
   { opener: "a click", closer: "Back" },
   { opener: "Control+K", closer: "Escape" },
   { opener: "a click", closer: "a click on the backdrop" },
+  { opener: "/", closer: "Escape" },
 ] as const) {
   test(`before the app hydrates, ${opener} opens the search field at once, the text typed in it stays and gives results after hydration, and ${closer} closes it`, async () => {
     if (browser === undefined) throw new Error("No browser.");
@@ -203,7 +204,7 @@ for (const { opener, closer } of [
     if (opener === "a click") await page.locator(".search-button").click();
     else {
       await page.focus(".search-button");
-      await page.keyboard.press("Control+k");
+      await page.keyboard.press(opener === "/" ? "/" : "Control+k");
     }
     const input = page.locator(".search-dialog[open] #search-input");
     await input.waitFor();
@@ -212,6 +213,8 @@ for (const { opener, closer } of [
     assert.ok(name, "the dialog has its name before hydration");
     assert.equal(await page.locator('.search-dialog label[for="search-input"]').getAttribute("id"), name);
     await page.keyboard.type("conformance");
+    await page.keyboard.press("Control+k");
+    assert.deepEqual(await input.evaluate((field: HTMLInputElement) => [field.value, field.selectionStart, field.selectionEnd]), ["conformance", 11, 11], "the shortcut leaves the open search as it is and types nothing");
     assert.equal(await page.evaluate(() => Reflect.has(document.getElementById("app") ?? {}, "__vue_app__")), false, "the app has not hydrated");
     release();
     await waitForHydration(page);
