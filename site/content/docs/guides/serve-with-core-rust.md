@@ -138,13 +138,13 @@ When the catalog file has another owner, such as a Pkl module, generate the decl
 | HTTP | `http::HttpSurface::new(app, context, HttpOptions::default())` |
 | CLI | `cli::cli_main(app, context, CliOptions::new(name, version))` |
 
-`McpSurface` and `HttpSurface` are handlers. `remote::serve(address, routes)` serves them by path prefix. The air conditioner serves the HTTP surface of its `api` target this way, in its capability `aircon.server.run`, until the call is cancelled. This excerpt is from `examples/aircon/core-rust/src/main.rs`:
+`McpSurface` and `HttpSurface` are handlers. `remote::serve(address, routes)` serves them by path prefix. The air conditioner serves the HTTP surface of its `api` target this way, in its capability `aircon.server.run`, until the call is cancelled. `call.application()` gives the application of the session, which each surface takes. This excerpt is from `examples/aircon/core-rust/src/main.rs`:
 
 ```rust title="main.rs"
 use acid_cat_core::http::{HttpOptions, HttpSurface};
 use acid_cat_core::remote::{Routes, serve, serve_unix};
 let api = HttpSurface::new(
-    app,
+    call.application(),
     call.context_arc(),
     HttpOptions {
         target: "api".into(),
@@ -200,10 +200,6 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
         let provider = provider.clone();
         move |_: &Unit| provider.clone()
     };
-    let program = {
-        let provider = provider.clone();
-        move || forwarded_to(provider.clone())
-    };
     let app = catalog::application()
         .capability(
             catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe()).forward(to.clone()),
@@ -227,7 +223,7 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
             },
         ))
         .event(catalog::aircon_status_changed().forward(to));
-    serving(app, program)
+    serving(app)
         .build()
         .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"))
 }

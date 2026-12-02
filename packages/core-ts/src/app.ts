@@ -19,11 +19,18 @@ export type FailureOf<Failures> = { [Tag in keyof Failures]: { readonly _tag: Ta
 /** The schema of a failure describes the object, without or with its `_tag`. */
 export type FailureSchemas<Failures> = { readonly [Tag in keyof Failures]: StandardSchemaV1<unknown, Failures[Tag]> };
 
+/** `use` gives the application and the context of the session to a function. */
+export interface Application {
+  readonly use: <Result>(serve: <Context>(app: App<Context>, context: Context) => Result) => Result;
+}
+
 export interface Call<Context> {
   readonly signal: AbortSignal;
   readonly context: Context;
   /** The target of the session, for example `"mcp"` or `"cli"`. */
   readonly target: string;
+  /** The application of the session. */
+  readonly application: Application;
 }
 
 /** How `run` ends: a result, or a call failure that reaches the client with its kind and its message unchanged. */
@@ -174,6 +181,8 @@ export interface Subscription<Context> {
   readonly context: Context;
   /** The target of the session, for example `"mcp"` or `"cli"`. */
   readonly target: string;
+  /** The application of the session. */
+  readonly application: Application;
   /** The cursor of the client. With none, the subscription starts now. */
   readonly cursor?: string | undefined;
   /** The client wants no occurrence that is older than this number of milliseconds. */

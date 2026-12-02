@@ -221,7 +221,7 @@ node cli.ts follow    # the same subscription as: node cli.ts watch aircon.statu
 node cli.ts           # the default alias: node cli.ts status
 ```
 
-Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-effect/). A server is a capability with `finishAfterCancel: true` that waits for `Session.cancelled`: after Ctrl+C, it closes its scope and ends the call with its value, so the program exits with 0.
+Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-effect/). A server is a capability with `finishAfterCancel: true` that waits for `Session.cancelled`: after Ctrl+C, it closes its scope and ends the call with its value, so the program exits with 0. It gives `yield* Session.Application`, the application of its session with its services, to `Http.handle` or `Mcp.serveStdio`.
 
 ## Forward to a server
 
@@ -230,7 +230,7 @@ A program can run some capabilities and events itself, and [forward](/spec/invoc
 ```ts
 export function forwardedTo(provider: Provider.Shape): App.App<never> {
   const to = Effect.succeed(provider);
-  const app: App.App<never> = App.make({
+  return App.make({
     ...catalog.application,
     capabilities: [
       Capability.forward(catalog.airconStatusGet, to),
@@ -249,11 +249,11 @@ export function forwardedTo(provider: Provider.Shape): App.App<never> {
             return yield* written(path, status.value);
           }),
       }),
-      ...serving(() => app),
+      serverRun,
+      mcpServe,
     ],
     events: [Event.forward(catalog.airconStatusChanged, to)],
   });
-  return app;
 }
 ```
 

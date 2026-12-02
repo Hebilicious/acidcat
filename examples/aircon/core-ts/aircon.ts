@@ -183,43 +183,43 @@ const cannotServe = () => callFailure("unavailable", "This program cannot serve 
 const portInUse = (error: unknown): error is Error & { readonly port: number } =>
   error instanceof Error && "code" in error && error.code === "EADDRINUSE" && "port" in error && typeof error.port === "number";
 
-const serving = (app: () => App<Context>) => [
-  capability({
-    ...catalog.airconServerRun,
-    finishAfterCancel: true,
-    run: async ({ port }, { context, signal }) => {
-      if (context.listen === undefined) return cannotServe();
-      const routes = { "/api": httpHandler(app(), { allowedOrigins: [], target: "api", base: "/api", context }) };
-      const server = await context.listen(routes, port).catch((error: unknown) => {
-        if (portInUse(error)) return callFailure("unavailable", `The port ${error.port} is in use.`);
-        throw error;
-      });
-      if ("kind" in server) return server;
-      console.error(`${server.url}/api`);
-      await cancelled(signal);
-      await server.close();
-      return ok(null);
-    },
-  }),
-  capability({
-    ...catalog.airconMcpServe,
-    run: async (_, { context }) => {
-      if (context.stdio === undefined) return cannotServe();
-      await runMcpStdio(app(), { name: "aircon", version: "0.1.0", context }, context.stdio);
-      return ok(null);
-    },
-  }),
-];
+const serverRun = capability({
+  ...catalog.airconServerRun,
+  finishAfterCancel: true,
+  run: async ({ port }, { context, signal, application }) => {
+    if (context.listen === undefined) return cannotServe();
+    const routes = { "/api": application.use((app, context) => httpHandler(app, { allowedOrigins: [], target: "api", base: "/api", context })) };
+    const server = await context.listen(routes, port).catch((error: unknown) => {
+      if (portInUse(error)) return callFailure("unavailable", `The port ${error.port} is in use.`);
+      throw error;
+    });
+    if ("kind" in server) return server;
+    console.error(`${server.url}/api`);
+    await cancelled(signal);
+    await server.close();
+    return ok(null);
+  },
+});
+
+const mcpServe = capability({
+  ...catalog.airconMcpServe,
+  run: async (_, { context, application }) => {
+    const { stdio } = context;
+    if (stdio === undefined) return cannotServe();
+    await application.use((app, context) => runMcpStdio(app, { name: "aircon", version: "0.1.0", context }, stdio));
+    return ok(null);
+  },
+});
 
 export const aircon: App<Context> = defineApp<Context>({
   ...catalog.application,
-  capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, statusExport, firmwareUpdate, ...serving(() => aircon)],
+  capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, statusExport, firmwareUpdate, serverRun, mcpServe],
   events: [statusChanged],
 });
 
 export function forwardedTo(provider: Provider): App<Context> {
   const to = () => provider;
-  const app: App<Context> = defineApp<Context>({
+  return defineApp<Context>({
     ...catalog.application,
     capabilities: [
       forwardCapability(catalog.airconStatusGet, to),
@@ -236,11 +236,11 @@ export function forwardedTo(provider: Provider): App<Context> {
           return status.ok ? written(context, path, status.value) : fail({ _tag: "Offline" });
         },
       }),
-      ...serving(() => app),
+      serverRun,
+      mcpServe,
     ],
     events: [forwardEvent(catalog.airconStatusChanged, to)],
   });
-  return app;
 }
 
 const statusText = ({ power, mode, fan, targetCelsius, roomCelsius }: Status, ui: CliUi): string =>

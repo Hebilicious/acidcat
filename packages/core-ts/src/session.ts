@@ -6,6 +6,7 @@ import type {
   AnyCapability,
   AnyEventDefinition,
   App,
+  Application,
   Call,
   Capability,
   CapabilityParts,
@@ -217,6 +218,7 @@ export function subscribeWithMaxAge(
 const always: Observable<Availability> = { getSnapshot: () => AVAILABLE, subscribe: () => ({ unsubscribe() {} }) };
 
 export function createSession<Context>(app: App<Context>, options: SessionOptions<Context>): Session<Context> {
+  const application: Application = { use: (serve) => serve(app, options.context) };
   const lifetime = new AbortController();
   const running = new Set<Promise<unknown>>();
   const listeners = new Set<() => void>();
@@ -257,7 +259,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
 
       const { start } = prepared;
       const work = Promise.resolve()
-        .then(() => start({ signal: controller.signal, context: options.context, target: options.target }))
+        .then(() => start({ signal: controller.signal, context: options.context, target: options.target, application }))
         .catch((cause: unknown) => {
           onDefect(id, cause);
           return callFailure("internal", "The capability failed.");
@@ -399,6 +401,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
         signal: AbortSignal.any([controller.signal, lifetime.signal, ...(signal === undefined ? [] : [signal])]),
         context: options.context,
         target: options.target,
+        application,
         ...(subscribeOptions.cursor === undefined ? {} : { cursor: subscribeOptions.cursor }),
         ...(subscribeOptions.maxAgeMs === undefined ? {} : { maxAgeMs: subscribeOptions.maxAgeMs }),
       });

@@ -115,6 +115,57 @@ test("the provider of an event reads the target of its session", async () => {
   assert.match(await stream.text(), /"target":"api"/);
 });
 
+test("a capability and the provider of an event serve another target of the application of their session, with the services of the session or other services", async () => {
+  const Answer = Schema.Struct({ ok: Schema.Literal(true), value: Who });
+  const askApi = (application: App.App) =>
+    Effect.suspend(() => {
+      const request = new Request(`${ORIGIN}/capabilities/who.get`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      return Effect.flatMap(Http.handle(application, request, { allowedOrigins: [ORIGIN] }), (answer) => Effect.promise(async () => (await decodeBody(Answer, answer)).value));
+    });
+  const where = Capability.make({ id: "where.get", description: "Give the target of the call.", audience: ["app"], output: Schema.String, run: () => Session.Target });
+  const relay = Capability.make({
+    id: "who.relay",
+    description: "Ask the HTTP surface of the application who calls, with the services of the session and with other services.",
+    audience: ["app"],
+    output: Schema.Struct({ own: Who, other: Who, declared: Schema.Struct({ target: Schema.String, followed: Schema.String }) }),
+    run: () =>
+      Effect.gen(function* () {
+        const application = yield* Session.Application;
+        const declared = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const session = yield* Session.make(application, { target: "app" });
+            const target = yield* session.execute(where, {});
+            const [occurrence] = yield* Stream.runCollect(yield* session.follow(targeted, {}));
+            return { target, followed: occurrence?.data.target ?? "" };
+          }),
+        );
+        return {
+          own: yield* askApi(application),
+          other: yield* askApi(application).pipe(Effect.provideService(Caller, { name: "grace" })),
+          declared,
+        };
+      }),
+  });
+  const relayed = Event.make({
+    id: "who.relayed",
+    description: "Give one occurrence with the answer of the HTTP surface of the application to who calls, then end.",
+    audience: ["app"],
+    payload: Who,
+    subscribe: () => Stream.fromEffect(Effect.map(Effect.flatMap(Session.Application, askApi), (data) => ({ data }))),
+  });
+  const relaying = App.make({ targets: { app: { surfaces: ["typescript"] }, api: { surfaces: ["http"] } }, capabilities: [who, where, relay], events: [targeted, relayed] });
+
+  const [called, followed] = await Effect.runPromise(
+    Effect.gen(function* () {
+      const session = yield* Session.make(relaying, { target: "app" });
+      const occurrences = yield* Stream.runCollect(yield* session.follow(relayed, {}));
+      return [yield* session.execute(relay, {}), Array.from(occurrences, (occurrence) => occurrence.data)] as const;
+    }).pipe(Effect.scoped, Effect.provideService(Caller, { name: "ada" })),
+  );
+  assert.deepEqual(called, { own: { caller: "ada", target: "api" }, other: { caller: "grace", target: "api" }, declared: { target: "app", followed: "app" } });
+  assert.deepEqual(followed, [{ caller: "ada", target: "api" }]);
+});
+
 test("only per-request services can read the request", () => {
   const shared = () =>
     // @ts-expect-error A layer that reads the request needs `services: "per-request"`.

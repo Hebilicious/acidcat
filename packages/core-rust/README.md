@@ -99,7 +99,7 @@ async fn main() {
 
 The work returns `Ok(value)`, or `fail(failure)` for a failure. `fail_call(CallFailure::new(Kind::Unavailable, "The pump is starting."))` ends the call with that call failure, and each surface gives the client its kind and its message. `?` on an error that is a `CallFailure` does the same. Any other error (through `?` or a `Defect`) or a panic becomes the call failure `internal`, with no internal data in its message. `App::on_defect` records the cause; by default it writes to standard error.
 
-On cancellation, the core drops the work's future and cancels `call.cancel_token()`. `call.context()` gives the services, and `call.target()` the session's target, such as `mcp` or `cli`. A subscription has the same two methods.
+On cancellation, the core drops the work's future and cancels `call.cancel_token()`. `call.context()` gives the services, `call.target()` the session's target, such as `mcp` or `cli`, and `call.application()` the session's application, for example to [serve another target](#run-some-capabilities-forward-the-others). A subscription has the same three methods.
 
 With `finish_after_cancel()`, the core does not drop the future. The work sees the cancellation on `call.cancel_token()`, stops cleanly, and its outcome is the outcome of the call ([Cancellation](../../spec/invocation.md#cancellation-and-concurrency)). The work runs in its own Tokio task, so it also goes on to its end when the session closes, or when the client goes away and its surface drops the call. `Session::close` does not wait for the work. Use it for work that runs until a client stops it, such as a server:
 
@@ -343,10 +343,6 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
         let provider = provider.clone();
         move |_: &Unit| provider.clone()
     };
-    let program = {
-        let provider = provider.clone();
-        move || forwarded_to(provider.clone())
-    };
     let app = catalog::application()
         .capability(
             catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe()).forward(to.clone()),
@@ -370,7 +366,7 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
             },
         ))
         .event(catalog::aircon_status_changed().forward(to));
-    serving(app, program)
+    serving(app)
         .build()
         .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"))
 }
@@ -408,35 +404,27 @@ impl Provider for Quiet {
 
 Each command of the command line is the command of a capability, an alias, `watch` of an event, or `call` and `list`. A program needs no other command: a server or an MCP server through stdio is a capability of the target `cli`. The commands, the flags and the help come from the catalog of the target in the program, also for the capabilities that it [forwards](#forward-to-a-provider) to a [server's HTTP surface](../../spec/surfaces/cli.md#server).
 
-The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finish_after_cancel()`, Ctrl+C cancels the token of the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `CliOptions::interrupt_grace` when the server can take more than one second to close. The builder of an application takes the capability before the application exists, so a capability that serves the application builds it again with the same function. The unit lives in the context, so the two applications share it. This excerpt of [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs) adds the two servers; `serve_api` serves the target `api` with `HttpSurface` and `remote::serve`:
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finish_after_cancel()`, Ctrl+C cancels the token of the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `CliOptions::interrupt_grace` when the server can take more than one second to close. `call.application()` gives the application of the session, which `HttpSurface`, `McpSurface`, `serve_stdio` and `Session::open` take, with `call.context_arc()` or another context. So the same capabilities serve the application that runs the capabilities and the application that forwards them. This excerpt of [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs) adds the two servers; `serve_api` serves the target `api` with `HttpSurface` and `remote::serve`:
 
 ```rust,ignore
-fn serving(
-    app: App<Unit>,
-    same_application_again: impl Fn() -> Arc<Application<Unit>> + Clone + Send + Sync + 'static,
-) -> App<Unit> {
-    let mcp = same_application_again.clone();
+fn serving(app: App<Unit>) -> App<Unit> {
     app.capability(
         catalog::aircon_server_run::<Unit>()
             .finish_after_cancel()
-            .run(move |AirconServerRunInput { port }, call| {
-                let app = same_application_again();
-                async move { serve_api(app, call, port).await }
-            }),
+            .run(|AirconServerRunInput { port }, call| serve_api(call, port)),
     )
-    .capability(catalog::aircon_mcp_serve::<Unit>().run(move |(), call| {
-        let app = mcp();
-        async move {
+    .capability(
+        catalog::aircon_mcp_serve::<Unit>().run(|(), call| async move {
             use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
             serve_stdio(
-                app,
+                call.application(),
                 call.context_arc(),
                 McpStdioOptions::new("aircon", "0.1.0"),
             )
             .await;
             Ok(())
-        }
-    }))
+        }),
+    )
 }
 ```
 

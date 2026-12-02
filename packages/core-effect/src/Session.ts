@@ -17,6 +17,14 @@ import { register } from "./internal/served.ts";
  */
 export const Target: Context.Reference<string> = Context.Reference<string>("@acid-cat/core-effect/Session/Target", { defaultValue: () => "" });
 
+/**
+ * The application of the session that runs the effect, with the services of the session. The services that the effect
+ * provides around it replace the services of the session. Outside a session, it is an application with no targets.
+ */
+export const Application: Context.Reference<App.App> = Context.Reference<App.App>("@acid-cat/core-effect/Session/Application", {
+  defaultValue: () => ({ targets: {}, capabilities: [] }),
+});
+
 const Cancellation = Context.Reference<Effect.Effect<void>>("@acid-cat/core-effect/Session/Cancellation", { defaultValue: () => Effect.never });
 
 /**
@@ -146,8 +154,16 @@ interface Served<R> {
 export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Session<R>, never, R | Scope.Scope> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<R>();
+    let application: App.App | undefined;
     const inSession = <A, E>(effect: Effect.Effect<A, E, R>) =>
-      effect.pipe(Effect.provideService(Target, options.target), Effect.provideContext(context));
+      effect.pipe(
+        Effect.provideService(Target, options.target),
+        Effect.provideServiceEffect(
+          Application,
+          Effect.sync(() => (application ??= withServices(app, context))),
+        ),
+        Effect.provideContext(context),
+      );
     const scope = yield* Effect.scope;
     const running = yield* FiberSet.make<unknown, unknown>();
     const closed = yield* Ref.make(false);
@@ -219,7 +235,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       Effect.gen(function* () {
         if (yield* Ref.get(closed)) return callFailure("cancelled", "The session is closed.");
         const entry = served.get(id);
-        if (entry === undefined || (object !== undefined && entry.capability !== object)) return unknown(id);
+        if (entry === undefined || (object !== undefined && !declares(entry.capability, object))) return unknown(id);
         const current = yield* availabilityOf(id);
         if (!current.available) return callFailure("unavailable", current.reason);
         return entry.capability;
@@ -272,7 +288,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       Effect.gen(function* () {
         if (yield* Ref.get(closed)) return yield* new CallFailed(callFailure("cancelled", "The session is closed."));
         const event = events.get(id);
-        if (event === undefined || (object !== undefined && event !== object)) {
+        if (event === undefined || (object !== undefined && !declares(event, object))) {
           return yield* new CallFailed(callFailure("unknown-capability", `There is no event ${id}.`));
         }
         const issue = resumeIssue(resume);
@@ -367,8 +383,8 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       availability: (id) => served.get(id)?.availability,
       state: (id) => served.get(id)?.state?.value,
       execute: (id, input) => throughPipeline(id, (pipeline) => pipeline.execute(input)),
-      serves: (capability) => served.get(capability.id)?.capability === capability,
-      servesEvent: (event) => events.get(event.id) === event,
+      serves: (capability) => declares(served.get(capability.id)?.capability, capability),
+      servesEvent: (event) => declares(events.get(event.id), event),
       perform,
     });
     return session;
@@ -401,6 +417,47 @@ const truncatingBuffer = <P>(capacity: number): Effect.Effect<TruncatingBuffer<P
       ),
     };
   });
+
+const declarations = new WeakMap<object, object>();
+
+const declares = (served: object | undefined, declaration: object): boolean =>
+  served !== undefined && (served === declaration || declarations.get(served) === declaration);
+
+const keeping = <T extends object>(declaration: object, copy: T): T => {
+  declarations.set(copy, declarations.get(declaration) ?? declaration);
+  return copy;
+};
+
+function withServices<R>(app: App.App<R>, services: Context.Context<R>): App.App {
+  const under = <A, E>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E> =>
+    Effect.updateContext(effect, (current: Context.Context<never>) => Context.merge(services, current));
+  const opened = <P>(open: Event.Opener<P, R>): Event.Opener<P, never> => (resume) => {
+    const started: Effect.Effect<Stream.Stream<Emitted<P>, Event.PayloadDisagrees | CallFailed>, CallFailed, R | Scope.Scope> = Effect.map(open(resume), (stream) =>
+      Stream.updateContext(stream, (current: Context.Context<never>) => Context.merge(services, current)),
+    );
+    return Effect.updateContext(started, (current: Context.Context<Scope.Scope>) => Context.merge(services, current));
+  };
+  return {
+    ...app,
+    capabilities: app.capabilities.map((declaration) => {
+      const { availability, forwardedTo, pipeline, ...capability } = declaration;
+      return keeping(declaration, {
+        ...capability,
+        ...(availability === undefined ? {} : { availability: under(availability) }),
+        ...(forwardedTo === undefined ? {} : { forwardedTo: under(forwardedTo) }),
+        pipeline: {
+          invoke: (input) => under(pipeline.invoke(input)),
+          execute: (input) => under(pipeline.execute(input)),
+          state: pipeline.state === undefined ? undefined : under(pipeline.state),
+        },
+      });
+    }),
+    events: app.events?.map((declaration) => {
+      const { pipeline, ...event } = declaration;
+      return keeping(declaration, { ...event, pipeline: { prepare: (input) => Effect.map(pipeline.prepare(input), opened) } });
+    }),
+  };
+}
 
 const newEventId = (): string => globalThis.crypto.randomUUID();
 

@@ -3,6 +3,7 @@ export type {
   AnyCapability,
   AnyEventDefinition,
   App,
+  Application,
   Call,
   Capability,
   CapabilityDeclaration,

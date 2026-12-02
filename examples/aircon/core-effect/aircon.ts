@@ -147,48 +147,46 @@ const portInUse = (error: unknown): error is Error & { readonly port: number } =
 const inUse = (error: ServeError) =>
   portInUse(error.cause) ? Effect.fail(new Session.CallFailed(callFailure("unavailable", `The port ${error.cause.port} is in use.`))) : Effect.die(error);
 
-const serving = <R>(app: () => App.App<R>) =>
-  [
-    Capability.make({
-      ...catalog.airconServerRun,
-      finishAfterCancel: true,
-      run: ({ port }) =>
+const serverRun = Capability.make({
+  ...catalog.airconServerRun,
+  finishAfterCancel: true,
+  run: ({ port }) =>
+    Effect.gen(function* () {
+      const network = yield* Effect.serviceOption(Network);
+      if (Option.isNone(network)) return yield* cannotServe;
+      const application = yield* Session.Application;
+      const api = (request: Request) => Effect.runPromise(Http.handle(application, request, { allowedOrigins: [], target: "api", base: "/api" }));
+      yield* Effect.scoped(
         Effect.gen(function* () {
-          const network = yield* Effect.serviceOption(Network);
-          if (Option.isNone(network)) return yield* cannotServe;
-          const context = yield* Effect.context<R>();
-          const api = (request: Request) => Effect.runPromise(Effect.provideContext(Http.handle(app(), request, { allowedOrigins: [], target: "api", base: "/api" }), context));
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              const { url } = yield* network.value.listen({ "/api": api }, port).pipe(Effect.catchTag("ServeError", inUse));
-              yield* Console.error(`${url}/api`);
-              yield* Session.cancelled;
-            }),
-          );
-          return null;
+          const { url } = yield* network.value.listen({ "/api": api }, port).pipe(Effect.catchTag("ServeError", inUse));
+          yield* Console.error(`${url}/api`);
+          yield* Session.cancelled;
         }),
+      );
+      return null;
     }),
-    Capability.make({
-      ...catalog.airconMcpServe,
-      run: () =>
-        Effect.gen(function* () {
-          const stdio = yield* Effect.serviceOption(Stdio.Stdio);
-          if (Option.isNone(stdio)) return yield* cannotServe;
-          yield* Mcp.serveStdio(app(), { name: "aircon", version: "0.1.0" }).pipe(Effect.provideService(Stdio.Stdio, stdio.value), Effect.orDie);
-          return null;
-        }),
+});
+
+const mcpServe = Capability.make({
+  ...catalog.airconMcpServe,
+  run: () =>
+    Effect.gen(function* () {
+      const stdio = yield* Effect.serviceOption(Stdio.Stdio);
+      if (Option.isNone(stdio)) return yield* cannotServe;
+      yield* Mcp.serveStdio(yield* Session.Application, { name: "aircon", version: "0.1.0" }).pipe(Effect.provideService(Stdio.Stdio, stdio.value), Effect.orDie);
+      return null;
     }),
-  ] as const;
+});
 
 export const aircon: App.App<Unit> = App.make({
   ...catalog.application,
-  capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, statusExport, firmwareUpdate, ...serving(() => aircon)],
+  capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, statusExport, firmwareUpdate, serverRun, mcpServe],
   events: [statusChanged],
 });
 
 export function forwardedTo(provider: Provider.Shape): App.App<never> {
   const to = Effect.succeed(provider);
-  const app: App.App<never> = App.make({
+  return App.make({
     ...catalog.application,
     capabilities: [
       Capability.forward(catalog.airconStatusGet, to),
@@ -207,9 +205,9 @@ export function forwardedTo(provider: Provider.Shape): App.App<never> {
             return yield* written(path, status.value);
           }),
       }),
-      ...serving(() => app),
+      serverRun,
+      mcpServe,
     ],
     events: [Event.forward(catalog.airconStatusChanged, to)],
   });
-  return app;
 }
