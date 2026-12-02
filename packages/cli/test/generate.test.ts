@@ -107,7 +107,7 @@ const KEYWORD_CASES = {
   maxProperties: { property: { maxProperties: 1 }, value: { a: 1, b: 2 } },
   propertyNames: { property: { propertyNames: { pattern: "^[a-z]+$" } }, value: { Up: 1 }, at: "propertyNames.Up" },
   patternProperties: { property: { patternProperties: { "^n_": { type: "number" } }, additionalProperties: false }, value: { n_a: "1" }, at: "patternProperties.n_a" },
-  prefixItems: { property: { prefixItems: [{ type: "string" }], items: { type: "integer" } }, value: ["a", "b"], at: "prefixItems.1" },
+  prefixItems: { property: { type: "array", prefixItems: [{ type: "string" }], items: { type: "integer" } }, value: ["a", "b"], at: "prefixItems.1" },
   contains: { property: { contains: { type: "string" } }, value: [1] },
   minContains: { property: { contains: { type: "string" }, minContains: 2 }, value: ["a", 1] },
   maxContains: { property: { contains: { type: "string" }, maxContains: 1 }, value: ["a", "b"] },
@@ -128,6 +128,10 @@ test("generate --core ts and --core effect write a check for each keyword that t
       description: "Save a value of each kind.",
       audience: ["app"],
       input: { type: "object", properties: { ...properties, since: { type: "string", format: "date-time" } } },
+    }, "store.round": {
+      description: "Save a price in tenths.",
+      audience: ["app"],
+      input: { type: "object", properties: { price: { type: "number", multipleOf: 0.1 } } },
     } },
   }));
   const written = generate(file, "ts", out);
@@ -136,6 +140,7 @@ test("generate --core ts and --core effect write a check for each keyword that t
   assert.equal(current.status, 0, current.stderr);
   const used = new Set(Object.values(KEYWORD_CASES).flatMap(({ property }) => (typeof property === "object" && property !== null ? Object.keys(property) : [])));
   assert.deepEqual([...KEYWORDS].filter((keyword) => !used.has(keyword)), []);
+  assert.match(readFileSync(out, "utf-8"), /readonly "prefixItems"\?: readonly \[string\?, \.\.\.number\[\]\];/u);
   const rust = generate(file, "rust", join(folder, "catalog.rs"));
   assert.equal(rust.status, 0, rust.stderr);
   const cases = JSON.stringify(Object.entries(KEYWORD_CASES).map(([keyword, { value, ...rest }]) => ({ keyword, value, at: "at" in rest ? rest.at : keyword })));
@@ -148,8 +153,11 @@ import assert from "node:assert/strict";
 import { App, Capability, Session } from "@acid-cat/core-effect";
 import { Effect } from "effect";
 const capability = Capability.make({ ...storeSave, run: () => Effect.succeed(null) });
+const round = Capability.make({ ...storeRound, run: () => Effect.succeed(null) });
 await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-  const session = yield* Session.make(App.make({ ...application, capabilities: [capability] }), { target: "app" });
+  const session = yield* Session.make(App.make({ ...application, capabilities: [capability, round] }), { target: "app" });
+  assert.deepEqual(yield* session.invoke(storeRound.id, { price: 0.5 }), { ok: true, value: null });
+  assert.equal((yield* session.invoke(storeRound.id, { price: 0.3 })).kind, "invalid-input");
   assert.deepEqual(yield* session.invoke(storeSave.id, { since: "not a date", properties: { on: true } }), { ok: true, value: null });
   for (const { keyword, value } of ${cases}) {
     assert.equal((yield* session.invoke(storeSave.id, { [keyword]: value })).kind, "invalid-input", keyword);
@@ -163,7 +171,11 @@ import assert from "node:assert/strict";
 import { createSession, defineApp, defineCapability, ok } from "@acid-cat/core-ts";
 const cases = ${cases};
 const capability = defineCapability({ ...storeSave, run: () => ok(null) });
-await using session = createSession(defineApp({ ...application, capabilities: [capability] }), { target: "app", context: {} });
+const round = defineCapability({ ...storeRound, run: () => ok(null) });
+await using session = createSession(defineApp({ ...application, capabilities: [capability, round] }), { target: "app", context: {} });
+assert.deepEqual(await session.invoke(storeRound.id, { price: 0.5 }), { ok: true, value: null });
+const fraction = await session.invoke(storeRound.id, { price: 0.3 });
+assert.equal("kind" in fraction && fraction.kind, "invalid-input");
 assert.deepEqual(await session.invoke(storeSave.id, { since: "not a date", properties: { on: true } }), { ok: true, value: null });
 const sparse = await session.invoke(storeSave.id, { const: Array(1) });
 assert.equal("kind" in sparse && sparse.kind, "invalid-input");
