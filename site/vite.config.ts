@@ -60,6 +60,7 @@ export default defineConfig({
       pages: "content",
       extraPages: () => specPages.map((page) => ({ path: `/${page.id}`, file: fileURLToPath(new URL(`../${page.source}`, import.meta.url)) })),
       search: true,
+      alwaysRenderSlots: ["DocTabs", "JokiTabsList", "JokiTabsTab", "JokiTabsPanel"],
       headHtml: `<meta name="theme-color" content="#0b0e14"><link rel="icon" type="image/svg+xml" href="${favicon.href}">`,
       markdown: {
         transformSource: (source, file) => expandComponents(specMarkdown(file) ?? source, { page: relative(repositoryRoot, file), repositoryRoot, content }),

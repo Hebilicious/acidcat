@@ -16,8 +16,8 @@ import { catalogFlowSvg } from "../spec-diagrams.ts";
 /**
  * The components of the docs that read the repository. Each one is written in a page like a Vue component,
  * for example `<CatalogExample capability="aircon.power.set" />`, and becomes Markdown before the page renders,
- * so a missing file fails the build. Each one renders static HTML. The theme gives the tabs and the code explorer their
- * behavior in the browser, so the content of a page stays static.
+ * so a missing file fails the build. Each one renders static HTML, except the tabs: they render `DocTabs` and the parts of
+ * `JokiTabs`, which the page imports. The theme gives the code explorer its behavior in the browser.
  */
 
 type Attributes = Readonly<Record<string, string | true>>;
@@ -26,8 +26,7 @@ export interface ComponentContext {
   readonly page: string;
   readonly repositoryRoot: string;
   readonly content: string;
-  /** Counts the tab groups of the page, so that each tab and each panel has its own id. */
-  readonly ids: { next: number };
+  readonly importsTabs: { value: boolean };
 }
 
 type Component = (attributes: Attributes, inner: string | undefined, context: ComponentContext) => string | Promise<string>;
@@ -60,22 +59,18 @@ interface Tab {
 }
 
 const tabs = (syncKey: string | undefined, panels: readonly Tab[], context: ComponentContext): string => {
-  const group = context.ids.next++;
-  const id = (kind: string, index: number) => `tabs-${group}-${kind}-${index}`;
-  const items = panels
-    .map(
-      (panel, index) =>
-        `<li class="tab" ${role("presentation")}><a ${role("tab")} href="#${id("panel", index)}" id="${id("tab", index)}" aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}">${escapeHtml(panel.label)}</a></li>`,
-    )
-    .join("");
+  context.importsTabs.value = true;
+  const items = panels.map((panel) => `<JokiTabsTab as="a" value="${escapeHtml(panel.label)}">${escapeHtml(panel.label)}</JokiTabsTab>`).join("");
   return [
-    `<div class="tabs"${syncKey === undefined ? "" : ` data-sync-key="${syncKey}"`}>`,
-    `<div class="tablist-wrapper"><ul ${role("tablist")}>${items}</ul></div>`,
+    `<DocTabs${syncKey === undefined ? "" : ` sync-key="${syncKey}"`}>`,
+    `<div class="tablist-wrapper"><JokiTabsList>${items}</JokiTabsList></div>`,
     "",
-    ...panels.map((panel, index) => `<div ${role("tabpanel")} id="${id("panel", index)}" aria-labelledby="${id("tab", index)}"${index === 0 ? "" : " hidden"}>\n\n${panel.body}\n\n</div>\n`),
-    "</div>",
+    ...panels.map((panel) => `<JokiTabsPanel value="${escapeHtml(panel.label)}">\n\n${panel.body}\n\n</JokiTabsPanel>\n`),
+    "</DocTabs>",
   ].join("\n");
 };
+
+const tabsImport = ["<script setup>", 'import DocTabs from "/src/components/DocTabs.vue";', 'import { JokiTabsList, JokiTabsPanel, JokiTabsTab } from "joki-ui";', "</script>"].join("\n");
 
 const tabItems = (inner: string | undefined, attribute: "label" | "for"): Map<string, string> =>
   new Map(Array.from((inner ?? "").matchAll(new RegExp(`<TabItem ${attribute}="([^"]+)">([\\s\\S]*?)</TabItem>`, "g")), (match) => [match[1] ?? "", (match[2] ?? "").trim()]));
@@ -419,9 +414,9 @@ const expandOnce = async (source: string, context: ComponentContext): Promise<st
 };
 
 /** Replaces each component of the docs in the Markdown of a page, and each aside container, with what it renders. */
-export const expandComponents = async (source: string, page: Omit<ComponentContext, "ids">): Promise<string> => {
-  const context = { ...page, ids: { next: 0 } };
+export const expandComponents = async (source: string, page: Omit<ComponentContext, "importsTabs">): Promise<string> => {
+  const context = { ...page, importsTabs: { value: false } };
   let current = asides(source);
   for (let next = await expandOnce(current, context); next !== undefined; next = await expandOnce(current, context)) current = next;
-  return current;
+  return context.importsTabs.value ? `${current}\n\n${tabsImport}\n` : current;
 };

@@ -14,18 +14,6 @@ let origin = "";
 let browser: Browser | undefined;
 let close: (() => void) | undefined;
 
-const tabs = `
-<div class="tabs">
-  <div role="tablist"><button role="tab" aria-controls="one">One</button><button role="tab" aria-controls="two">Two</button><button role="tab" aria-controls="three">Three</button></div>
-  <div id="one" role="tabpanel">First</div><div id="two" role="tabpanel" hidden>Second</div><div id="three" role="tabpanel" hidden>Third</div>
-</div>
-<script type="module">
-  import { listenToTabs, selectTab } from "/behaviors/index.js";
-  const tabsOf = (group) => [...group.querySelectorAll('[role="tab"]')];
-  listenToTabs({ tab: '[role="tab"]', group: ".tabs", tabsOf, choose: (group, tab) => selectTab(tabsOf(group), tab, (each) => document.getElementById(each.getAttribute("aria-controls"))) });
-  document.body.dataset.ready = "";
-</script>`;
-
 const listbox = `
 <button id="opener">Search</button>
 <dialog><input id="query"><ul id="options"></ul></dialog>
@@ -93,7 +81,7 @@ before(async () => {
     const code = stripTypeScriptTypes(await readFile(new URL(file, sources), "utf8")).replaceAll(/(from "\.\/[\w-]+)\.ts"/g, '$1.js"');
     await writeFile(join(root, "behaviors", file.replace(/\.ts$/, ".js")), code);
   }
-  for (const [name, body] of Object.entries({ tabs, listbox, dialog, copy, headings })) await writeFile(join(root, `${name}.html`), `<!doctype html><html><body>${body}</body></html>`);
+  for (const [name, body] of Object.entries({ listbox, dialog, copy, headings })) await writeFile(join(root, `${name}.html`), `<!doctype html><html><body>${body}</body></html>`);
   const served = await serve(root.replace(/\/$/, ""));
   origin = served.origin;
   close = () => served.server.close();
@@ -114,29 +102,6 @@ const open = async (name: string): Promise<Page> => {
   await page.waitForSelector("body[data-ready]");
   return page;
 };
-
-const selectedTab = (page: Page): Promise<string | null> => page.textContent('[role="tab"][aria-selected="true"]');
-
-test("a click and the arrow keys choose a tab, show its panel, and keep one tab in the tab order", async () => {
-  const page = await open("tabs");
-  await page.click("text=Two");
-  assert.equal(await selectedTab(page), "Two");
-  assert.equal(await page.isVisible("#two"), true);
-  assert.equal(await page.isVisible("#one"), false);
-  await page.keyboard.press("ArrowRight");
-  assert.equal(await selectedTab(page), "Three");
-  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Three");
-  await page.keyboard.press("ArrowRight");
-  assert.equal(await selectedTab(page), "One");
-  await page.keyboard.press("ArrowLeft");
-  assert.equal(await selectedTab(page), "Three");
-  await page.keyboard.press("Home");
-  assert.equal(await selectedTab(page), "One");
-  await page.keyboard.press("End");
-  assert.equal(await selectedTab(page), "Three");
-  assert.deepEqual(await page.$$eval('[role="tab"]', (all) => all.map((tab) => tab.tabIndex)), [-1, -1, 0]);
-  await page.close();
-});
 
 test("the search shortcuts open a modal, the arrow keys move around the list, Enter opens an option, and closing gives the focus back", async () => {
   const page = await open("listbox");

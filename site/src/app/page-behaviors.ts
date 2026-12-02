@@ -2,7 +2,6 @@ import { copyCodeOnClick } from "vaporpress/behaviors";
 import { onPageUpdated } from "vaporpress/client";
 import { onUnmounted } from "vue";
 import { openSearchOnInput } from "./search-input.ts";
-import { restoreTabChoices, selectTabsOnInput } from "./tabs.ts";
 
 let copying = false;
 
@@ -15,7 +14,6 @@ const copyCode = (): void => {
 
 export const usePageBehaviors = (): void => {
   if (!import.meta.env.SSR) {
-    selectTabsOnInput();
     openSearchOnInput();
     copyCode();
   }
@@ -25,7 +23,6 @@ export const usePageBehaviors = (): void => {
     page = new AbortController();
     const content = document.querySelector<HTMLElement>(".markdown-content");
     if (content === null) return;
-    restoreTabChoices(content);
     const explorers = content.querySelectorAll<HTMLElement>("[data-explorer]");
     if (explorers.length === 0) return;
     const { signal } = page;
