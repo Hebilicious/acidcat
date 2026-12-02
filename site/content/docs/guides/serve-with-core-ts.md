@@ -239,20 +239,6 @@ export function forwardedTo(provider: Provider): App<Context> {
 
 The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
 
-### Connect on the first call
-
-A provider that costs nothing to make needs no more work: the client of a server sends no request before the first call, and a session runs in the program. A provider can need work before its first call, for example to start a server in the background, to find its socket, or to check that the server answers. When `--help` and the capabilities that the program runs itself must not do that work, wrap the provider in a lazy provider. A lazy provider is not a different kind of provider: it runs its connect function on the first call that reaches it, one time, and gives each call to the provider that the function gives. When the function fails, each call that needs the provider ends with that call failure. `list` asks the provider for the availability, so it connects. `lazyProvider(connect)` takes a function that resolves to a provider or to a call failure. With `AIRCON_URL` set, [`examples/aircon/core-ts/cli.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/cli.ts) asks the server for its capabilities on the first forwarded call:
-
-```ts
-function connectedTo(url: string): Provider {
-  const client = clientOf(url);
-  return lazyProvider(async () => {
-    const capabilities = await client.capabilities();
-    return "kind" in capabilities ? capabilities : client;
-  });
-}
-```
-
 ## Read more
 
 - The full [`@acid-cat/core-ts` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md): every option, poll and webhook delivery, human output, and a server that is a capability of the command line.

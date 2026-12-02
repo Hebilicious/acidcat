@@ -383,17 +383,7 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
 
 An application that does not forward the rest has no capability for each declaration that it gives no work. Its catalog is then not the catalog file, so a test that compares the two byte for byte fails.
 
-Give a provider that costs nothing to make to `forward_rest` as it is: `HttpClient::new(url)` sends no request before the first call, and a `Session` runs in the program. A provider can need work before its first call, for example to start a server in the background, to find its socket, or to check that the server answers. When `--help` and the capabilities that the program runs itself must not do that work, use a lazy provider. A lazy provider is not a different kind of provider: it gives each call to the provider that `connect` gives, such as the HTTP client, a session or a provider that you write.
-
-`lazy_provider(connect)` gives a provider that runs `connect` on the first call that reaches it, and gives each call to the provider that `connect` gives. Give it to `forward_rest`: `--help` and the capabilities that the program runs itself do not run `connect`. `list` asks the provider for the availability, so it runs `connect`. `connect` runs at most one time, in its own Tokio task. A call that is cancelled while `connect` runs does not stop it, and the next call waits for the same result. When `connect` gives `Err`, each call that needs the provider ends with that call failure, and `list` shows each forwarded capability as unavailable with that message. With `AIRCON_URL` set, `main` of the example checks that the server answers before the first forwarded call: see [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others). A program that starts its own server in the background does it this way:
-
-```rust,ignore
-let server = lazy_provider(|| async {
-    let client: HttpClient = start_server().await?;
-    Ok::<Arc<dyn Provider>, CallFailure>(Arc::new(client))
-});
-let app = app.forward_rest(catalog::declarations(), move |_| server.clone());
-```
+To connect on the first call, for example to start a server in the background, give `lazy_provider(connect)` to `forward_rest`. `connect` gives a future of `Result<Arc<dyn Provider>, CallFailure>`, runs at most one time, and its `Err` ends each call that needs the provider.
 
 A provider that you write implements `Provider`. It can wrap a client, for example to choose who calls, or to change the input of one capability:
 
@@ -460,7 +450,7 @@ fn serving(app: App<Unit>) -> App<Unit> {
 }
 ```
 
-With `AIRCON_URL` set, `main` forwards to the client of that server, through a [lazy provider](#forward-to-a-provider) that checks that the server answers:
+With `AIRCON_URL` set, `main` forwards to the client of that server:
 
 ```rust,ignore
 let app = match std::env::var("AIRCON_URL") {
@@ -469,14 +459,11 @@ let app = match std::env::var("AIRCON_URL") {
             eprintln!("AIRCON_URL: {problem}");
             std::process::exit(2);
         });
-        let client = Arc::new(match std::env::var_os("AIRCON_SOCKET") {
+        let client = match std::env::var_os("AIRCON_SOCKET") {
             Some(socket) => client.unix_socket(socket),
             None => client,
-        });
-        forwarded_to(lazy_provider(move || async move {
-            client.capabilities().await?;
-            Ok::<Arc<dyn Provider>, CallFailure>(client)
-        }))
+        };
+        forwarded_to(Arc::new(client))
     }
     Err(_) => local,
 };

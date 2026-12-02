@@ -2,8 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use acid_cat_core::cli::{CliFormats, CliOutput, CliUi, OutputDefault, OutputForm};
 use acid_cat_core::{
-    App, Application, Availability, CallFailure, Emitted, Outcome, Provider, RunResult, fail,
-    fail_call, lazy_provider,
+    App, Application, Availability, Emitted, Outcome, Provider, RunResult, fail, fail_call,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -340,14 +339,11 @@ async fn main() {
                 eprintln!("AIRCON_URL: {problem}");
                 std::process::exit(2);
             });
-            let client = Arc::new(match std::env::var_os("AIRCON_SOCKET") {
+            let client = match std::env::var_os("AIRCON_SOCKET") {
                 Some(socket) => client.unix_socket(socket),
                 None => client,
-            });
-            forwarded_to(lazy_provider(move || async move {
-                client.capabilities().await?;
-                Ok::<Arc<dyn Provider>, CallFailure>(client)
-            }))
+            };
+            forwarded_to(Arc::new(client))
         }
         Err(_) => local,
     };

@@ -551,19 +551,7 @@ export function forwardedTo(provider: Provider): App<Context> {
 
 An application that does not forward the rest has no capability for each declaration that it gives no handler. Its catalog is then not the catalog file, so a test that compares the two byte for byte fails.
 
-Give a provider that costs nothing to make to `forwardRest` as it is: `httpClient(url)` sends no request before the first call, and a session runs in the program. A provider can need work before its first call, for example to start a server in the background, to find its socket, or to check that the server answers. When `--help` and the capabilities that the program runs itself must not do that work, use a lazy provider. A lazy provider is not a different kind of provider: it gives each call to the provider that `connect` gives, such as the HTTP client, a session or a provider that you write.
-
-`lazyProvider(connect)` gives a provider that calls `connect` on the first call that reaches it, and gives each call to the provider that `connect` gives. `connect` resolves to a provider or to a call failure, and does not reject. Give it to `forwardRest`: `--help` and the capabilities that the program runs itself do not call `connect`. `list` asks the provider for the availability, so it calls `connect`. `connect` runs at most one time. A call that is cancelled while `connect` runs does not stop it, and the next call waits for the same result. When `connect` gives a call failure, each call that needs the provider ends with it, and `list` shows each forwarded capability as unavailable with that message. With `AIRCON_URL` set, [`examples/aircon/core-ts/cli.ts`](../../examples/aircon/core-ts/cli.ts) checks that the server answers before the first forwarded call:
-
-```ts
-function connectedTo(url: string): Provider {
-  const client = clientOf(url);
-  return lazyProvider(async () => {
-    const capabilities = await client.capabilities();
-    return "kind" in capabilities ? capabilities : client;
-  });
-}
-```
+To connect on the first call, for example to start a server in the background, give `lazyProvider(connect)` to `forwardRest`. `connect` resolves to a provider or to a call failure, runs at most one time, and its call failure ends each call that needs the provider.
 
 A provider that you write is an object with the three methods. It can wrap a client, for example to choose who calls, or to change the input of one capability:
 
@@ -593,11 +581,11 @@ const serverRun = capability({
 });
 ```
 
-A web page imports [`examples/aircon/core-ts/unit.ts`](../../examples/aircon/core-ts/unit.ts): the unit, its capabilities and its event, with no module of Node.js. `aircon.ts` adds the capabilities that need Node.js, so the context has only the unit. [`examples/aircon/core-ts/cli.ts`](../../examples/aircon/core-ts/cli.ts) chooses the application: with `AIRCON_URL` set, it forwards to the client of that server, through a [lazy provider](#forward-to-a-provider):
+A web page imports [`examples/aircon/core-ts/unit.ts`](../../examples/aircon/core-ts/unit.ts): the unit, its capabilities and its event, with no module of Node.js. `aircon.ts` adds the capabilities that need Node.js, so the context has only the unit. [`examples/aircon/core-ts/cli.ts`](../../examples/aircon/core-ts/cli.ts) chooses the application: with `AIRCON_URL` set, it forwards to the client of that server:
 
 ```ts
 const url = process.env.AIRCON_URL;
-const app: App<Context> = url === undefined ? aircon : forwardedTo(connectedTo(url));
+const app: App<Context> = url === undefined ? aircon : forwardedTo(clientOf(url));
 cliMain(app, { name: "aircon", version: "0.1.0", context: { unit: new Unit() }, output, interruptGraceMs: 5000 });
 ```
 

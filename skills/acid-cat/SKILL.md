@@ -105,7 +105,7 @@ acid-cat conform --mcp http://127.0.0.1:3000/mcp --http http://127.0.0.1:3000/ap
 
 ## Forward to another program
 
-To run some capabilities and events in this program and the others in another program, such as a server, forward their declarations to a provider: the HTTP client of the core, or a provider that wraps it. A generated declaration works with no handler. Give a handler only to what the program runs itself, and forward the rest of the generated `declarations` with one call: `forwardRest` (core-ts), `App.forwardRest` (core-effect), `App::forward_rest` (core-rust). When the provider needs work before its first call, such as a server that the program starts in the background, wrap it in a lazy provider: `lazyProvider` (core-ts), `Provider.lazy` (core-effect), `lazy_provider` (core-rust). Do not keep a command outside the catalog for this. See "Forward to a provider" in [references/cores.md](references/cores.md).
+To run some capabilities and events in this program and the others in another program, such as a server, forward their declarations to a provider: the HTTP client of the core, or a provider that wraps it. A generated declaration works with no handler. Give a handler only to what the program runs itself, and forward the rest of the generated `declarations` with one call: `forwardRest` (core-ts), `App.forwardRest` (core-effect), `App::forward_rest` (core-rust). Do not keep a command outside the catalog for this. See "Forward to a provider" in [references/cores.md](references/cores.md).
 
 ## Common mistakes
 

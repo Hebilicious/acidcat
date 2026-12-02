@@ -232,36 +232,23 @@ Each command comes from the catalog. A server, or an MCP server through stdio, i
 A program can run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to a provider: the code that does the operations of a target. A session is a provider, and so is the client of a server, `Http.client(url)`. `Capability.forward(declaration)` and `Event.forward(declaration)` forward one declaration. `App.forwardRest(app, declarations)` forwards each declaration that the application does not have. Each one forwards to the service `Provider.Provider`, or to the provider that a last argument gives as an Effect. A program gives a `run` to each capability that it runs itself, and forwards the rest with one call. This excerpt of [`examples/aircon/core-effect/aircon.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-effect/aircon.ts) runs `aircon.status.export` and the servers in the program, and forwards each other declaration of the catalog:
 
 ```ts
-const statusExportOfServer = Capability.make({
-  ...catalog.airconStatusExport,
-  run: ({ path }) =>
-    Effect.gen(function* () {
-      const provider = yield* Provider.Provider;
-      const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
-      if ("kind" in status) return yield* new Session.CallFailed(status);
-      if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
-      return yield* written(path, status.value);
-    }),
-});
-
-export const forwardedTo: App.App<Provider.Provider> = App.forwardRest(
-  App.make({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe] }),
-  catalog.declarations,
-);
+export function forwardedTo(provider: Provider.Shape): App.App<never> {
+  const statusExportOfServer = Capability.make({
+    ...catalog.airconStatusExport,
+    run: ({ path }) =>
+      Effect.gen(function* () {
+        const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
+        if ("kind" in status) return yield* new Session.CallFailed(status);
+        if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
+        return yield* written(path, status.value);
+      }),
+  });
+  const app = App.make({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe] });
+  return App.forwardRest(app, catalog.declarations, Effect.succeed(provider));
+}
 ```
 
 The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
-
-### Connect on the first call
-
-A provider that costs nothing to make needs no more work: the client of a server sends no request before the first call, and a session runs in the program. A provider can need work before its first call, for example to start a server in the background, to find its socket, or to check that the server answers. When `--help` and the capabilities that the program runs itself must not do that work, wrap the provider in a lazy provider. A lazy provider is not a different kind of provider: it runs its connect function on the first call that reaches it, one time, and gives each call to the provider that the function gives. When the function fails, each call that needs the provider ends with that call failure. `list` asks the provider for the availability, so it connects. `Provider.lazy(connect)` takes an effect that gives a `Provider.Shape` or fails with `Session.CallFailed`. Give it with a layer. With `AIRCON_URL` set, [`examples/aircon/core-effect/cli.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-effect/cli.ts) asks the server for its capabilities on the first forwarded call:
-
-```ts
-function connectedTo(url: string): Layer.Layer<Provider.Provider> {
-  const client = clientOf(url);
-  return Layer.effect(Provider.Provider, Provider.lazy(Effect.as(client.capabilities, client)));
-}
-```
 
 ## Read more
 
