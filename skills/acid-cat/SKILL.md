@@ -32,6 +32,8 @@ The specification is at https://github.com/Hebilicious/acidcat/tree/main/spec. R
 
 When several implementations share one catalog, each implementation has a test that compares its own catalog with the shared catalog: the same targets, and for each capability the same audience, failure tags, `readOnly`, `destructive`, `idempotent` and `state`. `examples/aircon` in the repository does this for each core.
 
+A declaration can carry the schemas of the shared catalog. The core then writes each of these schemas unchanged, so its catalog can equal the shared catalog byte for byte. In core-ts, `withJsonSchema(schema, jsonSchema)`. In core-effect, `App.withJsonSchema(jsonSchema)` on an Effect schema. In both, put the types that the JSON Schema refers to in its `$defs`. In core-rust, `input_schema`, `output_schema`, `failure_schemas`, `state_schema` and `payload_schema`, with each type of `$defs` in `App::r#type`. The schema library still validates the values.
+
 Commit the source and the JSON together. Add a check to the build that writes the JSON again and fails when it differs.
 
 ## Choose a core

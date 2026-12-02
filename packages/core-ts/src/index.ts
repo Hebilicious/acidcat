@@ -1,4 +1,4 @@
-export { capabilitiesFor, catalogOf, cliAlias, cliAliasDefault, defineApp, defineCapability, defineEvent, eventsFor, renderCatalog } from "./app.ts";
+export { capabilitiesFor, catalogOf, cliAlias, cliAliasDefault, defineApp, defineCapability, defineEvent, eventsFor, renderCatalog, withJsonSchema } from "./app.ts";
 export type {
   AnyCapability,
   AnyEventDefinition,
@@ -7,6 +7,7 @@ export type {
   Capability,
   CapabilityDeclaration,
   CapabilityFactory,
+  CatalogOptions,
   CliAlias,
   EmptyInput,
   EventDeclaration,
@@ -45,6 +46,6 @@ export { httpClient } from "./http-client.ts";
 export type { HttpClient, HttpClientOptions, HttpSubscribeOptions } from "./http-client.ts";
 export { findHost, installWebMcp } from "./webmcp.ts";
 export type { Installation, ModelContext, ModelContextTool, Phase, Status } from "./webmcp.ts";
-export type { StandardSchemaV1 } from "./standard-schema.ts";
+export type { StandardJSONSchemaV1, StandardSchemaV1 } from "./standard-schema.ts";
 export { AVAILABLE, CallFailureError, fail, ok, unavailable } from "@acid-cat/spec-ts";
 export type { Availability, CallFailure, CallFailureKind, Emitted, McpServerCardSettings, Occurrence, Outcome, Result, WebhookSigningJwk } from "@acid-cat/spec-ts";

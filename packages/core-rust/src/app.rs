@@ -201,6 +201,15 @@ pub(crate) type ErasedSubscribe<C> = Arc<
         + Sync,
 >;
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Derived {
+    input: bool,
+    output: bool,
+    failures: bool,
+    state: bool,
+    payload: bool,
+}
+
 /// A capability that is being declared. `I`, `O` and `F` are the types of the input, the value and the failures. `X`
 /// is the type of a fixed input of an alias: `I`, or [`NoInput`] when the capability has no input. Finish it with
 /// [`Capability::run`].
@@ -218,6 +227,7 @@ pub struct Capability<C, I = (), O = (), F = NoFailure, X = NoInput> {
     problems: Vec<String>,
     availability: Option<AvailabilityFn<C>>,
     state: Option<(Value, StateFn<C>)>,
+    derived: Derived,
     marker: PhantomData<fn(I) -> (O, F)>,
     fixed_input: PhantomData<fn(X)>,
 }
@@ -238,6 +248,7 @@ impl<C> Capability<C> {
             problems: Vec::new(),
             availability: None,
             state: None,
+            derived: Derived::default(),
             marker: PhantomData,
             fixed_input: PhantomData,
         }
@@ -260,6 +271,7 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
             problems: self.problems,
             availability: self.availability,
             state: self.state,
+            derived: self.derived,
             marker: PhantomData,
             fixed_input: PhantomData,
         }
@@ -318,6 +330,26 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
     ) -> Self {
         let (schema, types) = schema_of::<T>();
         self.add_types(types);
+        self.derived.state = true;
+        self.set_state(schema, source)
+    }
+
+    /// The state of the capability, with a schema that you write. The schema can refer to the types of
+    /// [`App::r#type`].
+    pub fn state_schema<T: Serialize + Send + Sync + 'static>(
+        mut self,
+        schema: Value,
+        source: impl Fn(&C) -> watch::Receiver<T> + Send + Sync + 'static,
+    ) -> Self {
+        self.derived.state = false;
+        self.set_state(schema, source)
+    }
+
+    fn set_state<T: Serialize + Send + Sync + 'static>(
+        mut self,
+        schema: Value,
+        source: impl Fn(&C) -> watch::Receiver<T> + Send + Sync + 'static,
+    ) -> Self {
         let source: StateFn<C> = Arc::new(move |context: &C| Box::new(source(context)));
         self.state = Some((schema, source));
         self
@@ -327,13 +359,15 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
     pub fn input<T: JsonSchema + DeserializeOwned>(mut self) -> Capability<C, T, O, F, T> {
         let (schema, types) = schema_of::<T>();
         self.input = Some(schema);
+        self.derived.input = true;
         self.add_types(types);
         self.retype()
     }
 
-    /// The input type, with a schema that you write. The schema can refer to the types of [`App::types`].
+    /// The input type, with a schema that you write. The schema can refer to the types of [`App::r#type`].
     pub fn input_schema<T: DeserializeOwned>(mut self, schema: Value) -> Capability<C, T, O, F, T> {
         self.input = Some(schema);
+        self.derived.input = false;
         self.retype()
     }
 
@@ -341,12 +375,14 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
     pub fn output<T: JsonSchema + Serialize>(mut self) -> Capability<C, I, T, F, X> {
         let (schema, types) = schema_of::<T>();
         self.output = Some(schema);
+        self.derived.output = true;
         self.add_types(types);
         self.retype()
     }
 
     pub fn output_schema<T: Serialize>(mut self, schema: Value) -> Capability<C, I, T, F, X> {
         self.output = Some(schema);
+        self.derived.output = false;
         self.retype()
     }
 
@@ -354,6 +390,7 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
     pub fn failures<T: JsonSchema + Serialize>(mut self) -> Capability<C, I, O, T, X> {
         let (schema, types) = schema_of::<T>();
         self.add_types(types);
+        self.derived.failures = true;
         match failures_of(&schema) {
             Ok(failures) => self.failures = failures,
             Err(problem) => self
@@ -372,6 +409,7 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
             .into_iter()
             .map(|(tag, schema)| (tag.into(), schema))
             .collect();
+        self.derived.failures = false;
         self.retype()
     }
 }
@@ -419,6 +457,7 @@ where
             problems: self.problems,
             availability: self.availability,
             state: self.state,
+            derived: self.derived,
             run,
             fixed_input: PhantomData,
             outcome: PhantomData,
@@ -468,6 +507,7 @@ pub struct CapabilityDefinition<C, X = NoInput, O = (), F = NoFailure> {
     problems: Vec<String>,
     pub(crate) availability: Option<AvailabilityFn<C>>,
     pub(crate) state: Option<(Value, StateFn<C>)>,
+    derived: Derived,
     pub(crate) run: ErasedRun<C>,
     fixed_input: PhantomData<fn(X)>,
     outcome: PhantomData<fn() -> (O, F)>,
@@ -491,6 +531,7 @@ impl<C, X, O, F> CapabilityDefinition<C, X, O, F> {
             problems: self.problems,
             availability: self.availability,
             state: self.state,
+            derived: self.derived,
             run: self.run,
             fixed_input: PhantomData,
             outcome: PhantomData,
@@ -508,6 +549,7 @@ pub struct Event<C, I = (), P = NoPayload, X = NoInput> {
     payload: Option<Value>,
     types: Map<String, Value>,
     problems: Vec<String>,
+    derived: Derived,
     marker: PhantomData<fn(I, C) -> P>,
     fixed_input: PhantomData<fn(X)>,
 }
@@ -522,6 +564,7 @@ impl<C> Event<C> {
             payload: None,
             types: Map::new(),
             problems: Vec::new(),
+            derived: Derived::default(),
             marker: PhantomData,
             fixed_input: PhantomData,
         }
@@ -538,6 +581,7 @@ impl<C, I, P, X> Event<C, I, P, X> {
             payload: self.payload,
             types: self.types,
             problems: self.problems,
+            derived: self.derived,
             marker: PhantomData,
             fixed_input: PhantomData,
         }
@@ -565,12 +609,14 @@ impl<C, I, P, X> Event<C, I, P, X> {
     pub fn input<T: JsonSchema + DeserializeOwned>(mut self) -> Event<C, T, P, T> {
         let (schema, types) = schema_of::<T>();
         self.input = Some(schema);
+        self.derived.input = true;
         self.add_types(types);
         self.retype()
     }
 
     pub fn input_schema<T: DeserializeOwned>(mut self, schema: Value) -> Event<C, T, P, T> {
         self.input = Some(schema);
+        self.derived.input = false;
         self.retype()
     }
 
@@ -578,12 +624,14 @@ impl<C, I, P, X> Event<C, I, P, X> {
     pub fn payload<T: JsonSchema + Serialize>(mut self) -> Event<C, I, T, X> {
         let (schema, types) = schema_of::<T>();
         self.payload = Some(schema);
+        self.derived.payload = true;
         self.add_types(types);
         self.retype()
     }
 
     pub fn payload_schema<T: Serialize>(mut self, schema: Value) -> Event<C, I, T, X> {
         self.payload = Some(schema);
+        self.derived.payload = false;
         self.retype()
     }
 }
@@ -627,6 +675,7 @@ where
             payload: self.payload,
             types: self.types,
             problems: self.problems,
+            derived: self.derived,
             subscribe,
             fixed_input: PhantomData,
             payload_type: PhantomData,
@@ -644,6 +693,7 @@ pub struct EventDefinition<C, X = NoInput, P = NoPayload> {
     pub(crate) payload: Option<Value>,
     types: Map<String, Value>,
     problems: Vec<String>,
+    derived: Derived,
     pub(crate) subscribe: ErasedSubscribe<C>,
     fixed_input: PhantomData<fn(X)>,
     payload_type: PhantomData<fn() -> P>,
@@ -661,6 +711,7 @@ impl<C, X, P> EventDefinition<C, X, P> {
             payload: self.payload,
             types: self.types,
             problems: self.problems,
+            derived: self.derived,
             subscribe: self.subscribe,
             fixed_input: PhantomData,
             payload_type: PhantomData,
@@ -1017,6 +1068,59 @@ pub(crate) fn subscription<C>(
     }
 }
 
+struct DerivedSchema<'a> {
+    failure_tag: Option<&'a String>,
+    schema: &'a mut Value,
+}
+
+fn derived_schemas<'a, C>(
+    capabilities: &'a mut [CapabilityDefinition<C>],
+    events: &'a mut [EventDefinition<C>],
+) -> Vec<DerivedSchema<'a>> {
+    let mut schemas = Vec::new();
+    for capability in capabilities.iter_mut() {
+        let derived = capability.derived;
+        let state = capability.state.as_mut().map(|(schema, _)| schema);
+        [
+            (derived.input, capability.input.as_mut()),
+            (derived.output, capability.output.as_mut()),
+            (derived.state, state),
+        ]
+        .into_iter()
+        .filter_map(|(derived, schema)| schema.filter(|_| derived))
+        .for_each(|schema| {
+            schemas.push(DerivedSchema {
+                failure_tag: None,
+                schema,
+            })
+        });
+        if derived.failures {
+            for (tag, schema) in capability.failures.iter_mut() {
+                schemas.push(DerivedSchema {
+                    failure_tag: Some(&*tag),
+                    schema,
+                });
+            }
+        }
+    }
+    for event in events.iter_mut() {
+        let derived = event.derived;
+        [
+            (derived.input, event.input.as_mut()),
+            (derived.payload, event.payload.as_mut()),
+        ]
+        .into_iter()
+        .filter_map(|(derived, schema)| schema.filter(|_| derived))
+        .for_each(|schema| {
+            schemas.push(DerivedSchema {
+                failure_tag: None,
+                schema,
+            })
+        });
+    }
+    schemas
+}
+
 fn share_types<C>(
     capabilities: &mut [CapabilityDefinition<C>],
     events: &mut [EventDefinition<C>],
@@ -1039,23 +1143,15 @@ fn share_types<C>(
             None => candidates.push((name, schema, 1)),
         }
     };
-    for capability in capabilities.iter() {
-        [&capability.input, &capability.output]
-            .into_iter()
-            .flatten()
-            .for_each(|schema| note(named(schema)));
-        if let Some((schema, _)) = &capability.state {
-            note(named(schema));
-        }
-        for (tag, schema) in &capability.failures {
-            note(Some((tag.clone(), schema.clone())));
-        }
-    }
-    for event in events.iter() {
-        [&event.input, &event.payload]
-            .into_iter()
-            .flatten()
-            .for_each(|schema| note(named(schema)));
+    for DerivedSchema {
+        failure_tag,
+        schema,
+    } in derived_schemas(capabilities, events)
+    {
+        note(match failure_tag {
+            Some(tag) => Some((tag.clone(), schema.clone())),
+            None => named(schema),
+        });
     }
     let is_type_name = |name: &str| {
         name.chars()
@@ -1090,23 +1186,7 @@ fn share_types<C>(
         }
         types.insert(name.clone(), stored);
     }
-    for capability in capabilities.iter_mut() {
-        [&mut capability.input, &mut capability.output]
-            .into_iter()
-            .flatten()
-            .for_each(reference);
-        if let Some((schema, _)) = &mut capability.state {
-            reference(schema);
-        }
-        capability
-            .failures
-            .iter_mut()
-            .for_each(|(_, schema)| reference(schema));
-    }
-    for event in events.iter_mut() {
-        [&mut event.input, &mut event.payload]
-            .into_iter()
-            .flatten()
-            .for_each(reference);
+    for DerivedSchema { schema, .. } in derived_schemas(capabilities, events) {
+        reference(schema);
     }
 }

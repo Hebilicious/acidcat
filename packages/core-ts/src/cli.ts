@@ -39,7 +39,7 @@ export interface CliOptions<Context> {
   readonly name: string;
   readonly version: string;
   readonly context: Context;
-  readonly toJsonSchema: ToJsonSchema;
+  readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the command line serves. The default is `"cli"`. */
   readonly target?: string | undefined;
   /**

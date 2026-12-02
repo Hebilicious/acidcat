@@ -1407,6 +1407,24 @@ export function typesUsedBy(schema: unknown, types: { readonly [name: string]: J
 }
 
 /**
+ * Moves the `$defs` of a JSON Schema to `types`, the `$defs` of a catalog, and gives the schema without them. `where`
+ * names the declaration in the error. It throws when a type is not an object, or when `types` has a different type
+ * with the same name.
+ */
+export function moveDefinitions(schema: JsonObject, types: Record<string, JsonObject>, where: string): JsonObject {
+  const { $defs, ...rest } = schema;
+  for (const [name, definition] of Object.entries(objectOrEmpty($defs))) {
+    if (!isJsonObject(definition)) throw new Error(`${where}: the type ${name} is not an object. Give each type as an object.`);
+    const existing = ownMember(types, name);
+    if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(definition)) {
+      throw new Error(`${where}: two different schemas have the name ${name}. Give each one its own name.`);
+    }
+    types[name] = definition;
+  }
+  return rest;
+}
+
+/**
  * An input schema that is a union of object schemas, with `"type": "object"`, so that it is an object schema
  * (spec/catalog.md#capabilities). A union is `anyOf` or `oneOf`, directly or in the type that a `$ref` names. Each of
  * its schemas is an object, or a `$ref` to a type that is an object. Other schemas do not change.

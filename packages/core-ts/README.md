@@ -130,7 +130,24 @@ const toJsonSchema = (schema) => z.toJSONSchema(schema, { target: "draft-2020-12
 await writeFile("acidcat.catalog.json", renderCatalog(aircon, { toJsonSchema })); // canonical form
 ```
 
-Standard Schema has no JSON Schema conversion, so pass your schema library's converter as `toJsonSchema`.
+The catalog takes the JSON Schema of each schema from one of these, in this order:
+
+1. A schema that `withJsonSchema` made: its JSON Schema, unchanged.
+2. The option `toJsonSchema`, when you give it. Pass your schema library's converter.
+3. A schema that gives its own JSON Schema through [Standard JSON Schema](https://standardschema.dev/json-schema), for example a Zod schema: its output JSON Schema, draft 2020-12.
+
+A schema that none of these gives makes `catalogOf` and `renderCatalog` throw an error that tells you to give `toJsonSchema`. Each surface takes the same optional `toJsonSchema`. A surface writes the catalog the first time that it needs it, and gives the error then. For example, the HTTP surface gives it when a client asks for `GET /catalog`, not when the server starts. To find the error before you serve, call `renderCatalog` in a test.
+
+### Carry the schemas of a catalog file
+
+To make the catalog equal a catalog file, give each declaration the schema of the file. `withJsonSchema(schema, jsonSchema)` makes a schema that validates with `schema`, any Standard Schema, and gives `jsonSchema` to the catalog unchanged. Put the types that `jsonSchema` refers to in its `$defs`. The catalog moves them to its own `$defs`.
+
+```ts
+import { withJsonSchema } from "@acid-cat/core-ts";
+import catalog from "./aircon.acidcat.json" with { type: "json" };
+
+const input = withJsonSchema(z.object({ speed: FanSpeed }), { ...catalog.capabilities["aircon.fan.set"].input, $defs: catalog.$defs });
+```
 
 ## Serve capabilities and events
 

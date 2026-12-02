@@ -47,7 +47,7 @@ export interface McpSettings {
   readonly instructions?: string | undefined;
   /** The origins that can call the server. A request with no `Origin` header is accepted. */
   readonly allowedOrigins: readonly string[];
-  readonly toJsonSchema: ToJsonSchema;
+  readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
   readonly target?: string | undefined;
   /** The maximum size of a request body, in bytes. The default is 1 MiB. */

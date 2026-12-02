@@ -13,7 +13,7 @@ export type HttpOptions<Context> = HttpSettings & ContextOption<Context>;
 export interface HttpSettings {
   /** The origins that can call the API. A request with no `Origin` header is accepted. */
   readonly allowedOrigins: readonly string[];
-  readonly toJsonSchema: ToJsonSchema;
+  readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the API serves. The default is `"api"`. */
   readonly target?: string | undefined;
   /** The path before `/capabilities` and `/catalog`, for example `"/api"`. The default is `""`. */

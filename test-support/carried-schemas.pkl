@@ -1,0 +1,86 @@
+amends "../packages/catalog/pkl/Catalog.pkl"
+
+title = "Thermostat"
+description = "One thermostat, with schemas that no schema library writes in this form."
+
+targets {
+  ["agents"] {
+    surfaces { "mcp"; "http" }
+  }
+}
+
+types {
+  ["Mode"] { enum { "off"; "heat"; "cool" } }
+  ["Settings"] {
+    type = "object"
+    required { "mode"; "celsius" }
+    properties {
+      mode = module.ref("Mode")
+      celsius { type = "number"; minimum = 5; maximum = 35 }
+      owner { type = "string"; format = "email" }
+    }
+  }
+}
+
+local busy = new Dynamic {
+  type = "object"
+  description = "The thermostat is busy with another change."
+  required { "retryAfterSeconds" }
+  properties {
+    retryAfterSeconds { type = "integer"; minimum = 1 }
+  }
+}
+
+capabilities {
+  ["thermostat.settings.set"] {
+    description = "Set the mode and the target temperature."
+    audience { "agents" }
+    input {
+      type = "object"
+      required { "mode"; "celsius" }
+      properties {
+        mode = module.ref("Mode")
+        celsius { type = "number"; minimum = 5; maximum = 35 }
+        owner { type = "string"; format = "email" }
+      }
+    }
+    output = module.ref("Settings")
+    failures {
+      ["Busy"] = busy
+    }
+    idempotent = true
+    state = module.ref("Settings")
+  }
+
+  ["thermostat.settings.reset"] {
+    description = "Set the mode and the target temperature to the factory values."
+    audience { "agents" }
+    output = module.ref("Settings")
+    failures {
+      ["Busy"] = busy
+    }
+    destructive = true
+  }
+}
+
+events {
+  ["thermostat.mode.changed"] {
+    description = "The mode changed, from a capability or from the panel of the thermostat."
+    audience { "agents" }
+    input {
+      type = "object"
+      properties {
+        mode = module.ref("Mode")
+      }
+    }
+    payload {
+      ["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+      type = "object"
+      required { "mode" }
+      properties {
+        mode = module.ref("Mode")
+        at { type = "string"; format = "date-time" }
+      }
+    }
+  }
+}

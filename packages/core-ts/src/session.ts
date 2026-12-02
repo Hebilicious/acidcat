@@ -149,7 +149,7 @@ export interface Session<Context = unknown> {
 export interface SessionOptions<Context> {
   readonly target: string;
   readonly context: Context;
-  readonly toJsonSchema: ToJsonSchema;
+  readonly toJsonSchema?: ToJsonSchema | undefined;
   /** Record a defect. The default writes it to the console. */
   readonly onDefect?: ((id: string, cause: unknown) => void) | undefined;
   /**

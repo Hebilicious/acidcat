@@ -170,6 +170,16 @@ import { App } from "@acid-cat/core-effect";
 await writeFile("acidcat.catalog.json", App.render(aircon)); // canonical form
 ```
 
+The catalog has the JSON Schema that Effect derives from each schema. `App.withJsonSchema(jsonSchema)` gives a schema a JSON Schema that the catalog has in place of the derived one, unchanged. The schema still decodes and encodes the values. Use it to make the catalog equal a catalog file: give each declaration the schema of the file. Put the types that the JSON Schema refers to in its `$defs`. The catalog moves them to its own `$defs`. A failure is still a `Schema.TaggedStruct`, because its tag comes from the struct.
+
+```ts
+import catalog from "./aircon.acidcat.json" with { type: "json" };
+
+const input = Schema.Struct({ speed: FanSpeed }).pipe(
+  App.withJsonSchema({ ...catalog.capabilities["aircon.fan.set"].input, $defs: catalog.$defs }),
+);
+```
+
 ## Serve the capabilities
 
 | Module | Surface | Entry point |
