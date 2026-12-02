@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.22.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.21.0...@acid-cat/cli@0.22.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** make the three generators accept the same keywords ([#285](https://github.com/Hebilicious/acidcat/issues/285))
+
+### Features
+
+* **cli:** make the three generators accept the same keywords ([#285](https://github.com/Hebilicious/acidcat/issues/285)) ([8c6b527](https://github.com/Hebilicious/acidcat/commit/8c6b5271796e4eb97d8719d623e4b1489b027d25))
+
+
+### Bug Fixes
+
+* **cli:** give each empty failure type its own struct in --core rust ([#284](https://github.com/Hebilicious/acidcat/issues/284)) ([4f153c7](https://github.com/Hebilicious/acidcat/commit/4f153c74a1b0fbb76a651363280d43089eaed606))
+* **cli:** leave out the _tag property of a failure schema in --core rust ([#283](https://github.com/Hebilicious/acidcat/issues/283)) ([a71dc2d](https://github.com/Hebilicious/acidcat/commit/a71dc2d81eb936bba8b891017e781825836001d3))
+
 ## [0.21.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.20.0...@acid-cat/cli@0.21.0) (2026-12-02)
 
 

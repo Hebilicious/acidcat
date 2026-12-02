@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.21.0...@acid-cat/core-effect@0.22.0) (2026-12-02)
+
+
+### Features
+
+* **core:** serve the tools as text only with the option textOnly ([#281](https://github.com/Hebilicious/acidcat/issues/281)) ([3235bf0](https://github.com/Hebilicious/acidcat/commit/3235bf0737b95d1693da00bc04ed464f756ed282))
+
 ## [0.21.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.20.0...@acid-cat/core-effect@0.21.0) (2026-12-02)
 
 
