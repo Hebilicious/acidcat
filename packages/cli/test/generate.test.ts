@@ -215,6 +215,32 @@ test("generate --core ts and --core effect stop at a keyword that they cannot ch
   }
 });
 
+function runRust(folder: string, main: string) {
+  const core = fileURLToPath(new URL("../../core-rust/", import.meta.url));
+  copyFileSync(join(core, "Cargo.lock"), join(folder, "Cargo.lock"));
+  writeFileSync(join(folder, "Cargo.toml"), `[package]
+name = "generated"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+acid-cat-core = { path = ${JSON.stringify(core)} }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+tokio-util = "0.7"
+
+[workspace]
+`);
+  writeFileSync(join(folder, "src", "main.rs"), main);
+  return spawnSync("cargo", ["run", "--quiet"], {
+    cwd: folder,
+    env: { ...process.env, CARGO_TARGET_DIR: join(core, "target") },
+    encoding: "utf-8",
+  });
+}
+
 test("generate --core rust gives a schema with no Rust form the type serde_json::Value, and core-rust still rejects a value that breaks it", (t) => {
   const { folder, file } = folderOf(t);
   const out = join(folder, "src", "catalog.rs");
@@ -240,24 +266,7 @@ test("generate --core rust gives a schema with no Rust form the type serde_json:
   assert.match(readFileSync(out, "utf-8"), /pub value: serde_json::Value,/u);
   assert.match(readFileSync(out, "utf-8"), /pub page: Option<String>,/u);
 
-  const core = fileURLToPath(new URL("../../core-rust/", import.meta.url));
-  copyFileSync(join(core, "Cargo.lock"), join(folder, "Cargo.lock"));
-  writeFileSync(join(folder, "Cargo.toml"), `[package]
-name = "generated"
-version = "0.0.0"
-edition = "2024"
-publish = false
-
-[dependencies]
-acid-cat-core = { path = ${JSON.stringify(core)} }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
-tokio-util = "0.7"
-
-[workspace]
-`);
-  writeFileSync(join(folder, "src", "main.rs"), `mod catalog;
+  const program = runRust(folder, `mod catalog;
 
 use std::sync::Arc;
 
@@ -281,10 +290,59 @@ async fn main() {
     assert_eq!(failure.kind, Kind::InvalidInput);
 }
 `);
-  const program = spawnSync("cargo", ["run", "--quiet"], {
-    cwd: folder,
-    env: { ...process.env, CARGO_TARGET_DIR: join(core, "target") },
-    encoding: "utf-8",
-  });
+  assert.equal(program.status, 0, program.stderr);
+});
+
+test("generate --core rust leaves out the _tag property of a failure schema, inline and through $defs, and the failures keep their _tag", (t) => {
+  const { folder, file } = folderOf(t);
+  const out = join(folder, "src", "catalog.rs");
+  mkdirSync(join(folder, "src"));
+  const tagged = (tag: string, properties: object, required: readonly string[]) =>
+    ({ type: "object", properties: { _tag: { type: "string", const: tag }, ...properties }, required: ["_tag", ...required] });
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["rust"] } },
+    $defs: { HumanOnly: tagged("HumanOnly", { reason: { type: "string" } }, ["reason"]) },
+    capabilities: { "store.save": {
+      description: "Save a value, or tell why not.",
+      audience: ["app"],
+      input: { type: "object", properties: { busy: { type: "boolean" } }, required: ["busy"] },
+      failures: { Busy: tagged("Busy", { retryAfter: { type: "integer" } }, ["retryAfter"]), HumanOnly: { $ref: "#/$defs/HumanOnly" } },
+    } },
+  }));
+  const written = generate(file, "rust", out);
+  assert.equal(written.status, 0, written.stderr);
+
+  const program = runRust(folder, `mod catalog;
+
+use std::sync::Arc;
+
+use acid_cat_core::{Outcome, Session, fail};
+use catalog::{FailureBusyOrHumanOnly, HumanOnly};
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+#[tokio::main]
+async fn main() {
+    let save = catalog::store_save::<()>().run(|catalog::StoreSaveInput { busy }, _| async move {
+        if busy {
+            fail(FailureBusyOrHumanOnly::Busy { retry_after: 3 })
+        } else {
+            fail(HumanOnly { reason: "Ask a person.".into() }.into())
+        }
+    });
+    let app = catalog::application().capability(save).build().expect("the application conforms");
+    let session = Session::open(&app, "app", Arc::new(()));
+    let cancel = CancellationToken::new();
+    let busy = json!({ "_tag": "Busy", "retryAfter": 3 });
+    let human = json!({ "_tag": "HumanOnly", "reason": "Ask a person." });
+    assert_eq!(session.invoke("store.save", json!({ "busy": true }), &cancel).await, Outcome::Failure(busy.clone()));
+    assert_eq!(session.invoke("store.save", json!({ "busy": false }), &cancel).await, Outcome::Failure(human.clone()));
+    for failure in [busy, human] {
+        let read: FailureBusyOrHumanOnly = serde_json::from_value(failure.clone()).expect("the failure reads");
+        assert_eq!(serde_json::to_value(read).expect("the failure writes"), failure);
+    }
+}
+`);
   assert.equal(program.status, 0, program.stderr);
 });
