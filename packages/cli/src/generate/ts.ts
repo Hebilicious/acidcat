@@ -96,12 +96,12 @@ function typeWriter(definitionNames: ReadonlyMap<string, string>, needed: Set<st
 }
 
 export function generateTs(catalog: CatalogDocument): string {
-  const model = declarationsOf(catalog, ["$defs", "application", "declarations", ...HELPERS.map(([name]) => name), ...IMPORTS.map(([name]) => name)]);
+  const model = declarationsOf(catalog, "ts", ["$defs", "application", "declarations", ...HELPERS.map(([name]) => name), ...IMPORTS.map(([name]) => name)]);
   const definitionNames = definitionNamesOf(model);
   const whereOf = placesOf(model);
   const needed = new Set<string>();
   const typeOf = typeWriter(definitionNames, needed);
-  const checkFunction = checkWriter("ts", definitionNames, needed);
+  const checkFunction = checkWriter(definitionNames, needed);
   const blocks = [definitionsBlock(model)];
   for (const schema of model.schemas) {
     const own = ownSchema(model, schema);

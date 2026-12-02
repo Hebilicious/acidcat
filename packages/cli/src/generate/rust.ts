@@ -195,7 +195,7 @@ function metadataCalls(id: string, metadata: JsonObject): string[] {
 const chain = (head: string, calls: readonly string[]) => [`    ${head}`, ...calls.map((call) => `        ${call}`)].join("\n");
 
 export function generateRust(catalog: CatalogDocument): string {
-  const model = declarationsOf(catalog, ["Option", "String", "Vec"]);
+  const model = declarationsOf(catalog, "rust", ["Option", "String", "Vec"]);
   const { definitions, schemas, declarations, application } = model;
   for (const name of Object.keys(definitions)) {
     if (KEYWORDS.has(name)) throw new GenerateError(`type ${name}: the name is a Rust keyword; give the type another name`);

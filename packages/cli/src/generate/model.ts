@@ -1,6 +1,7 @@
 import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
 import { catalogSchemas } from "../catalog.ts";
+import { unknownKeyword } from "./keywords.ts";
 
 export interface NamedSchema {
   readonly name: string;
@@ -41,7 +42,19 @@ export function uniqueNames(reserved: readonly string[]) {
   };
 }
 
-export function declarationsOf(catalog: CatalogDocument, reserved: readonly string[]): Declarations {
+function refuseUnknownKeywords(catalog: CatalogDocument, core: string): void {
+  const schemas = [
+    ...Object.entries(catalog.$defs ?? {}).map(([name, schema]) => [`type ${name}`, schema] as const),
+    ...catalogSchemas(catalog).map(([id, member, schema]) => [`${id} ${member}`, schema] as const),
+  ];
+  for (const [where, schema] of schemas) {
+    const keyword = unknownKeyword(schema);
+    if (keyword !== undefined) throw new GenerateError(`${where}: acid-cat generate --core ${core} cannot check the keyword ${keyword}`);
+  }
+}
+
+export function declarationsOf(catalog: CatalogDocument, core: string, reserved: readonly string[]): Declarations {
+  refuseUnknownKeywords(catalog, core);
   const definitions = catalog.$defs ?? {};
   const unique = uniqueNames(reserved);
   const schemas = new Map<string, NamedSchema>();

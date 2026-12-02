@@ -65,14 +65,14 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
 }
 
 export function generateEffect(catalog: CatalogDocument): string {
-  const model = declarationsOf(catalog, ["$defs", "application", "declarations", "app", "Schema", ...HELPERS.map(([name]) => name)]);
+  const model = declarationsOf(catalog, "effect", ["$defs", "application", "declarations", "app", "Schema", ...HELPERS.map(([name]) => name)]);
   const { definitions, schemas } = model;
   const { document, fallback } = schemaCode(schemas, definitions);
   const needsCheck = (root: NamedSchema) => fallback.has(root) || closedObject(root, definitions);
   const definitionNames = definitionNamesOf(model);
   const whereOf = placesOf(model);
   const needed = new Set<string>();
-  const checkFunction = checkWriter("effect", definitionNames, needed);
+  const checkFunction = checkWriter(definitionNames, needed);
   const checks = new Map<string, string>();
   for (const root of schemas.filter(needsCheck)) {
     const own = ownSchema(model, root);

@@ -63,6 +63,9 @@ export const CHECK_HELPERS: readonly Helper[] = [
   ["equalsOneOf", `function equalsOneOf(value: unknown, values: readonly unknown[]): boolean {
   return values.some((each) => equalJson(value, each));
 }`, ["equalJson"]],
+  ["hasDuplicates", `function hasDuplicates(values: readonly unknown[]): boolean {
+  return values.some((value, index) => values.slice(index + 1).some((other) => equalJson(value, other)));
+}`, ["equalJson"]],
   ["withoutTag", `function withoutTag(value: unknown): unknown {
   if (!isJsonObject(value)) return value;
   const { _tag: _, ...data } = value;
@@ -82,12 +85,6 @@ export function helperCode(helpers: readonly Helper[], needed: ReadonlySet<strin
   return { used, code: code.length === 0 ? undefined : code.join("\n\n") };
 }
 
-/** JSON Schema 2020-12 treats `format` as an annotation by default. */
-const ANNOTATIONS = new Set([
-  "$comment", "$schema", "contentEncoding", "contentMediaType", "contentSchema", "default", "deprecated", "description", "examples", "format", "readOnly", "title",
-  "writeOnly",
-]);
-
 const TYPES: { readonly [type: string]: { readonly test: (value: string) => string; readonly noun: string } } = {
   string: { test: (value) => `typeof ${value} === "string"`, noun: "a string" },
   number: { test: (value) => `Number.isFinite(${value})`, noun: "a number" },
@@ -97,14 +94,6 @@ const TYPES: { readonly [type: string]: { readonly test: (value: string) => stri
   object: { test: (value) => `isJsonObject(${value})`, noun: "an object" },
   array: { test: (value) => `Array.isArray(${value})`, noun: "an array" },
 };
-
-const KEYWORDS = new Set([
-  "$ref", "type", "enum", "const", "allOf", "anyOf", "oneOf", "not",
-  "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
-  "minLength", "maxLength", "pattern",
-  "properties", "required", "additionalProperties",
-  "items", "minItems", "maxItems",
-]);
 
 export const checkName = (type: string) => `check${type}`;
 const mentions = (lines: readonly string[], name: string) => lines.some((line) => new RegExp(`\\b${name}\\b`, "u").test(line));
@@ -128,7 +117,7 @@ export function typeNames(type: unknown): readonly string[] {
   return Array.isArray(type) ? type.filter((each) => typeof each === "string") : typeof type === "string" ? [type] : [];
 }
 
-export function checkWriter(core: string, definitionNames: ReadonlyMap<string, string>, needed: Set<string>) {
+export function checkWriter(definitionNames: ReadonlyMap<string, string>, needed: Set<string>) {
   function checks(where: string, schema: unknown, value: string, path: readonly string[], issues: string, fresh: (prefix: string) => string): string[] {
     const pathText = path.length === 0 ? "path" : `[...path, ${path.join(", ")}]`;
     const reported = (message: string) => {
@@ -138,13 +127,17 @@ export function checkWriter(core: string, definitionNames: ReadonlyMap<string, s
     if (schema === true) return [];
     if (schema === false) return [reported("must not be present")];
     if (!isJsonObject(schema)) throw new GenerateError(`${where}: a schema is not an object or a boolean`);
-    for (const keyword of Object.keys(schema)) {
-      if (!KEYWORDS.has(keyword) && !ANNOTATIONS.has(keyword) && !keyword.startsWith("x-")) {
-        throw new GenerateError(`${where}: acid-cat generate --core ${core} cannot check the keyword ${keyword}`);
-      }
-    }
     const invalid = (keyword: string): never => {
       throw new GenerateError(`${where}: the value of the keyword ${keyword} is not valid`);
+    };
+    const validPattern = (keyword: string, pattern: unknown): string => {
+      if (typeof pattern !== "string") return invalid(keyword);
+      try {
+        new RegExp(pattern, "u");
+      } catch {
+        invalid(keyword);
+      }
+      return pattern;
     };
     const lines: string[] = [];
     const nested = (child: unknown, childValue: string, childPath: readonly string[], childIssues = issues) =>
@@ -187,6 +180,16 @@ export function checkWriter(core: string, definitionNames: ReadonlyMap<string, s
       const notIssues = fresh("issues");
       lines.push("{", `  const ${notIssues}: Issues = [];`, ...nested(schema.not, value, path, notIssues), `  if (${notIssues}.length === 0) ${reported("must not match the schema of not")}`, "}");
     }
+    if (schema.if !== undefined) {
+      const ifIssues = fresh("issues");
+      const branch = (child: unknown) => (child === undefined ? [] : nested(child, value, path).map((line) => `  ${line}`));
+      const then = branch(schema.then);
+      const otherwise = branch(schema.else);
+      lines.push("{", `  const ${ifIssues}: Issues = [];`, ...nested(schema.if, value, path, ifIssues));
+      if (then.length > 0) lines.push(`  if (${ifIssues}.length === 0) {`, ...then, "  }");
+      if (otherwise.length > 0) lines.push(`  if (${ifIssues}.length > 0) {`, ...otherwise, "  }");
+      lines.push("}");
+    }
 
     const numbers: string[] = [];
     const bound = (keyword: string, failsWhen: string, message: string) => {
@@ -199,6 +202,11 @@ export function checkWriter(core: string, definitionNames: ReadonlyMap<string, s
     bound("maximum", ">", "must be at most");
     bound("exclusiveMinimum", "<=", "must be more than");
     bound("exclusiveMaximum", ">=", "must be less than");
+    if (schema.multipleOf !== undefined) {
+      const { multipleOf } = schema;
+      if (!isNumber(multipleOf) || multipleOf <= 0) return invalid("multipleOf");
+      numbers.push(`  if (!Number.isInteger(${value} / ${multipleOf})) ${reported(`must be a multiple of ${multipleOf}`)}`);
+    }
     if (numbers.length > 0) lines.push(`if (typeof ${value} === "number") {`, ...numbers, "}");
 
     const strings: string[] = [];
@@ -211,19 +219,19 @@ export function checkWriter(core: string, definitionNames: ReadonlyMap<string, s
     length("minLength", "<", "must have at least");
     length("maxLength", ">", "must have at most");
     if (schema.pattern !== undefined) {
-      const { pattern } = schema;
-      if (typeof pattern !== "string") return invalid("pattern");
-      try {
-        new RegExp(pattern, "u");
-      } catch {
-        invalid("pattern");
-      }
+      const pattern = validPattern("pattern", schema.pattern);
       strings.push(`  if (!new RegExp(${literal(pattern)}, "u").test(${value})) ${reported(`must match the pattern ${pattern}`)}`);
     }
     if (strings.length > 0) lines.push(`if (typeof ${value} === "string") {`, ...strings, "}");
 
     const objects: string[] = [];
-    const properties = schema.properties === undefined ? {} : isJsonObject(schema.properties) ? schema.properties : invalid("properties");
+    const schemaMap = (keyword: string) => {
+      const map = schema[keyword];
+      return map === undefined ? {} : isJsonObject(map) ? map : invalid(keyword);
+    };
+    const properties = schemaMap("properties");
+    const patterns = schemaMap("patternProperties");
+    for (const pattern of Object.keys(patterns)) validPattern("patternProperties", pattern);
     const required = schema.required === undefined ? [] : Array.isArray(schema.required) ? schema.required : invalid("required");
     for (const name of required) {
       if (typeof name !== "string") return invalid("required");
@@ -235,15 +243,48 @@ export function checkWriter(core: string, definitionNames: ReadonlyMap<string, s
       const read = mentions(inner, child) ? [`    const ${child} = ${value}[${literal(name)}];`] : [];
       if (inner.length > 0) objects.push(`  if (Object.hasOwn(${value}, ${literal(name)})) {`, ...read, ...inner.map((line) => `  ${line}`), "  }");
     }
+    const eachMember = (key: string, child: string, inner: readonly string[], unless?: string) => {
+      if (inner.length === 0) return;
+      const entries = mentions(inner, child) ? `const [${key}, ${child}] of Object.entries(${value})` : `const ${key} of Object.keys(${value})`;
+      const body = unless === undefined ? inner.map((line) => `  ${line}`) : [`    if (!(${unless})) {`, ...inner.map((line) => `    ${line}`), "    }"];
+      objects.push(`  for (${entries}) {`, ...body, "  }");
+    };
+    for (const [pattern, property] of Object.entries(patterns)) {
+      const key = fresh("key");
+      const child = fresh("value");
+      eachMember(key, child, nested(property, child, [...path, key]), `!new RegExp(${literal(pattern)}, "u").test(${key})`);
+    }
     const additional = schema.additionalProperties;
     if (additional !== undefined && additional !== true) {
       const key = fresh("key");
       const child = fresh("value");
-      const inner = nested(additional, child, [...path, key]);
       const known = Object.keys(properties);
-      const entries = mentions(inner, child) ? `const [${key}, ${child}] of Object.entries(${value})` : `const ${key} of Object.keys(${value})`;
-      const body = known.length === 0 ? inner.map((line) => `  ${line}`) : [`    if (!${literal(known)}.includes(${key})) {`, ...inner.map((line) => `    ${line}`), "    }"];
-      if (inner.length > 0) objects.push(`  for (${entries}) {`, ...body, "  }");
+      const matched = [
+        ...(known.length === 0 ? [] : [`${literal(known)}.includes(${key})`]),
+        ...Object.keys(patterns).map((pattern) => `new RegExp(${literal(pattern)}, "u").test(${key})`),
+      ];
+      eachMember(key, child, nested(additional, child, [...path, key]), matched.length === 0 ? undefined : matched.join(" || "));
+    }
+    if (schema.propertyNames !== undefined) {
+      const key = fresh("key");
+      eachMember(key, fresh("value"), nested(schema.propertyNames, key, [...path, key]));
+    }
+    const count = (keyword: string, failsWhen: string, message: string) => {
+      const limit = schema[keyword];
+      if (limit === undefined) return;
+      if (!isCount(limit)) return invalid(keyword);
+      objects.push(`  if (Object.keys(${value}).length ${failsWhen} ${limit}) ${reported(`${message} ${limit} properties`)}`);
+    };
+    count("minProperties", "<", "must have at least");
+    count("maxProperties", ">", "must have at most");
+    for (const [name, needs] of Object.entries(schemaMap("dependentRequired"))) {
+      const names = Array.isArray(needs) && needs.every((each) => typeof each === "string") ? needs : invalid("dependentRequired");
+      const missing = names.map((each) => `  if (!Object.hasOwn(${value}, ${literal(each)})) ${reported(`must have the property ${JSON.stringify(each)} when it has ${JSON.stringify(name)}`)}`);
+      if (missing.length > 0) objects.push(`  if (Object.hasOwn(${value}, ${literal(name)})) {`, ...missing.map((line) => `  ${line}`), "  }");
+    }
+    for (const [name, dependent] of Object.entries(schemaMap("dependentSchemas"))) {
+      const inner = nested(dependent, value, path);
+      if (inner.length > 0) objects.push(`  if (Object.hasOwn(${value}, ${literal(name)})) {`, ...inner.map((line) => `  ${line}`), "  }");
     }
     if (objects.length > 0) {
       needed.add("isJsonObject");
@@ -259,12 +300,45 @@ export function checkWriter(core: string, definitionNames: ReadonlyMap<string, s
     };
     items("minItems", "<", "must have at least");
     items("maxItems", ">", "must have at most");
+    if (schema.uniqueItems === true) {
+      needed.add("hasDuplicates");
+      arrays.push(`  if (hasDuplicates(${value})) ${reported("must have unique items")}`);
+    } else if (schema.uniqueItems !== undefined && schema.uniqueItems !== false) {
+      invalid("uniqueItems");
+    }
+    const prefix = schema.prefixItems === undefined ? [] : Array.isArray(schema.prefixItems) ? schema.prefixItems : invalid("prefixItems");
+    for (const [position, member] of prefix.entries()) {
+      const child = fresh("item");
+      const inner = nested(member, child, [...path, String(position)]);
+      const read = mentions(inner, child) ? [`    const ${child} = ${value}[${position}];`] : [];
+      if (inner.length > 0) arrays.push(`  if (${value}.length > ${position}) {`, ...read, ...inner.map((line) => `  ${line}`), "  }");
+    }
     if (schema.items !== undefined) {
       const index = fresh("index");
       const child = fresh("item");
       const inner = nested(schema.items, child, [...path, index]);
       const entries = mentions(inner, child) ? `const [${index}, ${child}] of ${value}.entries()` : `const ${index} of ${value}.keys()`;
-      if (inner.length > 0) arrays.push(`  for (${entries}) {`, ...inner.map((line) => `  ${line}`), "  }");
+      const body = prefix.length === 0 ? inner.map((line) => `  ${line}`) : [`    if (${index} >= ${prefix.length}) {`, ...inner.map((line) => `    ${line}`), "    }"];
+      if (inner.length > 0) arrays.push(`  for (${entries}) {`, ...body, "  }");
+    }
+    if (schema.contains !== undefined) {
+      const least = schema.minContains ?? 1;
+      const most = schema.maxContains;
+      if (!isCount(least)) return invalid("minContains");
+      if (most !== undefined && !isCount(most)) return invalid("maxContains");
+      const child = fresh("item");
+      const containsIssues = fresh("issues");
+      const matched = fresh("matched");
+      arrays.push(
+        `  let ${matched} = 0;`,
+        `  for (const ${child} of ${value}) {`,
+        `    const ${containsIssues}: Issues = [];`,
+        ...nested(schema.contains, child, path, containsIssues).map((line) => `  ${line}`),
+        `    if (${containsIssues}.length === 0) ${matched} += 1;`,
+        "  }",
+      );
+      if (least > 0) arrays.push(`  if (${matched} < ${least}) ${reported(`must contain at least ${least} matching items`)}`);
+      if (most !== undefined) arrays.push(`  if (${matched} > ${most}) ${reported(`must contain at most ${most} matching items`)}`);
     }
     if (arrays.length > 0) lines.push(`if (Array.isArray(${value})) {`, ...arrays, "}");
     return lines;
