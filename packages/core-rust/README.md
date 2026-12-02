@@ -383,7 +383,7 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
 
 An application that does not forward the rest has no capability for each declaration that it gives no work. Its catalog is then not the catalog file, so a test that compares the two byte for byte fails.
 
-A provider can need work before its first call, for example to start a server in the background or to check that the server answers. `lazy_provider(connect)` gives a provider that runs `connect` on the first call that reaches it, and gives each call to the provider that `connect` gives. Give it to `forward_rest`: `--help` and the capabilities that the program runs itself do not run `connect`. `list` asks the provider for the availability, so it runs `connect`. `connect` runs at most one time. A call that is cancelled while `connect` runs does not stop it, and the next call waits for the same result. When `connect` gives `Err`, each call that needs the provider ends with that call failure, and `list` shows each forwarded capability as unavailable with that message. With `AIRCON_URL` set, `main` of the example checks that the server answers before the first forwarded call: see [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others). A program that starts its own server in the background does it this way:
+A provider can need work before its first call, for example to start a server in the background or to check that the server answers. `lazy_provider(connect)` gives a provider that runs `connect` on the first call that reaches it, and gives each call to the provider that `connect` gives. Give it to `forward_rest`: `--help` and the capabilities that the program runs itself do not run `connect`. `list` asks the provider for the availability, so it runs `connect`. `connect` runs at most one time, in its own Tokio task. A call that is cancelled while `connect` runs does not stop it, and the next call waits for the same result. When `connect` gives `Err`, each call that needs the provider ends with that call failure, and `list` shows each forwarded capability as unavailable with that message. With `AIRCON_URL` set, `main` of the example checks that the server answers before the first forwarded call: see [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others). A program that starts its own server in the background does it this way:
 
 ```rust,ignore
 let server = lazy_provider(|| async {
@@ -472,13 +472,8 @@ let app = match std::env::var("AIRCON_URL") {
             None => client,
         });
         forwarded_to(lazy_provider(move || async move {
-            match client.capabilities().await {
-                Ok(_) => Ok::<Arc<dyn Provider>, _>(client),
-                Err(_) => Err(CallFailure::new(
-                    Kind::Unavailable,
-                    format!("The server at {url} does not answer."),
-                )),
-            }
+            client.capabilities().await?;
+            Ok::<Arc<dyn Provider>, CallFailure>(client)
         }))
     }
     Err(_) => local,

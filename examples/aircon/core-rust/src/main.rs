@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use acid_cat_core::cli::{CliFormats, CliOutput, CliUi, OutputDefault, OutputForm};
 use acid_cat_core::{
-    App, Application, Availability, CallFailure, Emitted, Kind, Outcome, Provider, RunResult, fail,
+    App, Application, Availability, CallFailure, Emitted, Outcome, Provider, RunResult, fail,
     fail_call, lazy_provider,
 };
 use serde::Serialize;
@@ -345,13 +345,8 @@ async fn main() {
                 None => client,
             });
             forwarded_to(lazy_provider(move || async move {
-                match client.capabilities().await {
-                    Ok(_) => Ok::<Arc<dyn Provider>, _>(client),
-                    Err(_) => Err(CallFailure::new(
-                        Kind::Unavailable,
-                        format!("The server at {url} does not answer."),
-                    )),
-                }
+                client.capabilities().await?;
+                Ok::<Arc<dyn Provider>, CallFailure>(client)
             }))
         }
         Err(_) => local,

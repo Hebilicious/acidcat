@@ -692,11 +692,7 @@ A provider can need work before its first operation, for example to start a serv
 ```ts
 function connectedTo(url: string): Layer.Layer<Provider.Provider> {
   const client = clientOf(url);
-  const connect = client.capabilities.pipe(
-    Effect.as(client),
-    Effect.mapError(() => new Session.CallFailed({ kind: "unavailable", message: `The server at ${url} does not answer.` })),
-  );
-  return Layer.effect(Provider.Provider, Provider.lazy(connect));
+  return Layer.effect(Provider.Provider, Provider.lazy(Effect.as(client.capabilities, client)));
 }
 ```
 

@@ -556,7 +556,10 @@ A provider can need work before its first call, for example to start a server in
 ```ts
 function connectedTo(url: string): Provider {
   const client = clientOf(url);
-  return lazyProvider(async () => ("kind" in (await client.capabilities()) ? callFailure("unavailable", `The server at ${url} does not answer.`) : client));
+  return lazyProvider(async () => {
+    const capabilities = await client.capabilities();
+    return "kind" in capabilities ? capabilities : client;
+  });
 }
 ```
 

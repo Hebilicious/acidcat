@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { writeFile } from "node:fs/promises";
 
-import { Http, Provider, Session } from "@acid-cat/core-effect";
+import { Http, Provider } from "@acid-cat/core-effect";
 import { NodeCli } from "@acid-cat/core-effect/node";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import { Effect, Layer } from "effect";
@@ -22,11 +22,7 @@ function clientOf(url: string): Http.Client {
 
 function connectedTo(url: string): Layer.Layer<Provider.Provider> {
   const client = clientOf(url);
-  const connect = client.capabilities.pipe(
-    Effect.as(client),
-    Effect.mapError(() => new Session.CallFailed({ kind: "unavailable", message: `The server at ${url} does not answer.` })),
-  );
-  return Layer.effect(Provider.Provider, Provider.lazy(connect));
+  return Layer.effect(Provider.Provider, Provider.lazy(Effect.as(client.capabilities, client)));
 }
 
 const layer = Layer.merge(unitLayer, Layer.succeed(Files, { writeFile }));

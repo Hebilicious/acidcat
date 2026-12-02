@@ -56,8 +56,9 @@ struct LazyProvider {
 }
 
 /// A provider that runs `connect` on the first call that reaches it, and gives each call to the provider that `connect`
-/// gives. `connect` runs at most one time: a call that is cancelled while `connect` runs does not stop it, and the next
-/// call waits for the same result. When `connect` fails, each call that needs the provider ends with that call failure.
+/// gives. `connect` runs at most one time, in its own Tokio task: a call that is cancelled while `connect` runs does not
+/// stop it, and the next call waits for the same result. When `connect` fails, each call that needs the provider ends
+/// with that call failure.
 /// Give it to [`crate::App::forward_rest`], so that `--help` and the capabilities that the program runs itself do not
 /// connect.
 pub fn lazy_provider<F, Fut>(connect: F) -> Arc<dyn Provider>
@@ -65,7 +66,16 @@ where
     F: FnOnce() -> Fut + Send + 'static,
     Fut: Future<Output = Result<Arc<dyn Provider>, CallFailure>> + Send + 'static,
 {
-    let connection = async move { connect().await }.boxed().shared();
+    let connection = async move {
+        tokio::spawn(connect()).await.unwrap_or_else(|_| {
+            Err(CallFailure::new(
+                Kind::Internal,
+                "The connection to the provider panicked.",
+            ))
+        })
+    }
+    .boxed()
+    .shared();
     Arc::new(LazyProvider { connection })
 }
 

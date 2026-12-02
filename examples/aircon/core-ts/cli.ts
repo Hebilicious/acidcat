@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { callFailure, cliMain, httpClient, lazyProvider } from "@acid-cat/core-ts";
+import { cliMain, httpClient, lazyProvider } from "@acid-cat/core-ts";
 import type { App, HttpClient, Provider } from "@acid-cat/core-ts";
 import { unixSocketFetch } from "@acid-cat/core-ts/node";
 import { aircon, forwardedTo, output, Unit } from "./aircon.ts";
@@ -18,7 +18,10 @@ function clientOf(url: string): HttpClient {
 
 function connectedTo(url: string): Provider {
   const client = clientOf(url);
-  return lazyProvider(async () => ("kind" in (await client.capabilities()) ? callFailure("unavailable", `The server at ${url} does not answer.`) : client));
+  return lazyProvider(async () => {
+    const capabilities = await client.capabilities();
+    return "kind" in capabilities ? capabilities : client;
+  });
 }
 
 const url = process.env.AIRCON_URL;
