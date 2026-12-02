@@ -40,6 +40,7 @@ export interface VaporpressOptions extends DocumentOptions {
   readonly search?: boolean;
   /** Options for `@vitejs/plugin-vue`. The framework compiles every component in Vapor mode. */
   readonly vue?: VueOptions;
+  readonly alwaysRenderSlots?: readonly string[];
 }
 
 export interface ExtraPage {
@@ -89,6 +90,7 @@ export const vaporpress = (options: VaporpressOptions): PluginOption[] => {
   const siteRoot = resolve(options.root ?? process.cwd());
   const pagesDir = resolve(siteRoot, options.pages ?? "pages");
   const routeFiles = new Map<string, string>();
+  const slotComponents = new Set(options.alwaysRenderSlots);
   let markdownOptions: MarkdownOptions = { root: siteRoot, ...options.markdown };
   let extraPages: Promise<readonly ExtraPage[]> | undefined;
   const readExtraPages = (): Promise<readonly ExtraPage[]> => {
@@ -158,7 +160,7 @@ export const vaporpress = (options: VaporpressOptions): PluginOption[] => {
       handler(code, id) {
         const { file, query } = splitId(id);
         if (query !== leanQuery || !isPageFile(file)) return undefined;
-        return { code: leanTemplates(code), map: null };
+        return { code: leanTemplates(code, slotComponents), map: null };
       },
     },
     configureServer(server) {

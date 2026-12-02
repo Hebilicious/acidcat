@@ -70,8 +70,8 @@ test("the slug of a heading is the slug that GitHub writes", () => {
   assert.equal(githubSlug("Catalog & core"), "catalog--core");
 });
 
-const vaporModule = (template: string): string => {
-  const source = `<script setup vapor>\nimport { ref } from "vue";\nconst show = ref(false);\nconst items = ref([1]);\n</script>\n<template>${template}</template>`;
+const vaporModule = (template: string, counterModule = "./Counter.vue"): string => {
+  const source = `<script setup vapor>\nimport { ref } from "vue";\nconst show = ref(false);\nconst items = ref([1]);\nimport Counter from "${counterModule}";\nimport Other from "./Other.vue";\n</script>\n<template>${template}</template>`;
   const { descriptor } = parse(source, { filename: "page.vue" });
   return compileScript(descriptor, { id: "page", inlineTemplate: true, vapor: true }).content;
 };
@@ -104,6 +104,32 @@ test("the lean copy keeps each template that hydration may not meet", () => {
   for (const template of branches) {
     const code = vaporModule(template);
     assert.deepEqual(templatesOf(leanTemplates(code)), templatesOf(code), template);
+  }
+});
+
+const counter = new Set(["Counter"]);
+
+test("the lean copy empties the static templates of the slots of a component that always renders its slots", () => {
+  const code = vaporModule('<Counter :start="1"><p>Default</p><p>x</p><Counter><p>Nested</p><p>x</p></Counter></Counter><Counter><template #named><p>Named</p><p>x</p></template></Counter>');
+  assert.deepEqual(templatesOf(code).length, 4);
+  assert.deepEqual(templatesOf(leanTemplates(code, counter)), ["", "", "", ""]);
+  const fromScript = vaporModule("<Counter><p>From a script module</p><p>x</p></Counter>", "./counter.ts");
+  assert.match(fromScript, /_unref\(Counter\)/);
+  assert.deepEqual(templatesOf(leanTemplates(fromScript, counter)), templatesOf(fromScript).map(() => ""));
+});
+
+test("the lean copy keeps the template of a slot that hydration may not meet", () => {
+  const branches = [
+    "<Other><div><p>In the slot of another component</p><p>x</p></div></Other>",
+    "<Other><Counter><p>In a slot in the slot of another component</p><p>x</p></Counter></Other>",
+    '<Counter><p v-if="show">Under a condition</p></Counter>',
+    '<Counter><template #named v-if="show"><p>A slot under a condition</p><p>x</p></template></Counter>',
+    '<Counter v-for="item in items" :key="item"><p>In each item</p><p>x</p></Counter>',
+    '<div v-if="show"><Counter><p>In a branch</p><p>x</p></Counter></div>',
+  ];
+  for (const template of branches) {
+    const code = vaporModule(template);
+    assert.deepEqual(templatesOf(leanTemplates(code, counter)), templatesOf(code), template);
   }
 });
 

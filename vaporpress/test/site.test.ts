@@ -96,6 +96,9 @@ describe("the static build", () => {
     assert.doesNotMatch(leanLong, /Words to fill the page/);
     const full = [...files.values()].filter((code) => code.includes("Words to fill the page"));
     assert.equal(full.length, 1, "One chunk, the one that a page change loads, has the static HTML of the long page.");
+    const guide = await readDist("guide/index.html");
+    assert.match(guide, /The slot holds <strong>Markdown<\/strong>/);
+    assert.doesNotMatch(files.get(chunkOf(guide)) ?? "", /The slot holds/, "Counter renders each slot that it gets, so the lean chunk leaves out the HTML of its slot.");
     const leanHome = files.get(chunkOf(await readDist("index.html")));
     assert.ok(leanHome !== undefined);
     assert.doesNotMatch(leanHome, /lean chunk leaves out/);
@@ -213,6 +216,7 @@ describe("in the browser", () => {
     assert.equal(await page.locator("[data-page-head]").count(), 2);
     await page.click(".counter");
     assert.equal(await page.textContent(".counter"), "Count 6");
+    assert.equal(await page.textContent(".counter-slot"), "The slot holds Markdown.");
     await page.goBack();
     await page.waitForSelector(".home-title");
     assert.equal(await sameDocument(page), true);
@@ -420,6 +424,10 @@ describe("in the browser", () => {
     await page.click(".grow");
     await page.click(".grow");
     assert.deepEqual(await page.locator(".items li").allTextContents(), ["An item.Static text.", "An item.Static text.", "An item.Static text."]);
+    await page.click(".toggle");
+    assert.equal(await page.textContent(".slot-when-true"), "In a slot, after a click.");
+    await page.click(".disclose");
+    assert.equal(await page.textContent(".disclosure"), "In a slot that renders after a click.Static text.");
   };
 
   test("renders a branch of v-if, v-else and v-for that the server did not render, after hydration", async () => {

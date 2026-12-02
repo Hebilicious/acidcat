@@ -52,18 +52,42 @@ const staticTemplates = (program: AstNode): Map<string, StaticTemplate> => {
   return templates;
 };
 
-const alwaysRendered = (program: AstNode, templates: ReadonlyMap<string, StaticTemplate>): Set<string> => {
+const calleeOf = (node: AstNode | undefined): string | undefined => (node?.type === "CallExpression" ? nameOf(node["callee"])?.replace(/^_/, "") : undefined);
+
+const isRenderFunction = (ancestors: readonly AstNode[], index: number): boolean => {
+  const owner = ancestors[index - 1];
+  const key = owner?.type === "Property" ? nameOf(owner["key"]) : undefined;
+  return key === "setup" || key === "render";
+};
+
+/** Vapor passes the slots of a component as the third argument of `createComponent`: one function, or an object of functions, either in `extend`. */
+const isSlotOf = (ancestors: readonly AstNode[], index: number, components: ReadonlySet<string>): boolean => {
+  const extendedAt = (position: number): number => {
+    const parent = ancestors[position - 1];
+    return parent !== undefined && calleeOf(parent) === "extend" && nodeList(parent["arguments"])[0] === ancestors[position] ? position - 1 : position;
+  };
+  let at = extendedAt(index);
+  const property = ancestors[at - 1];
+  if (property?.type === "Property" && property["value"] === ancestors[at] && ancestors[at - 2]?.type === "ObjectExpression") at = extendedAt(at - 2);
+  const call = ancestors[at - 1];
+  if (call === undefined || calleeOf(call) !== "createComponent") return false;
+  const [component, , slots] = nodeList(call["arguments"]);
+  const name = nameOf(calleeOf(component) === "unref" && component !== undefined ? nodeList(component["arguments"])[0] : component);
+  return slots === ancestors[at] && name !== undefined && components.has(name);
+};
+
+const alwaysRendered = (program: AstNode, templates: ReadonlyMap<string, StaticTemplate>, slotComponents: ReadonlySet<string>): Set<string> => {
   const sure = new Set<string>();
   const unsure = new Set<string>();
   const visit = (node: AstNode, ancestors: readonly AstNode[]): void => {
     const name = node.type === "CallExpression" ? nameOf(node["callee"]) : undefined;
     if (name !== undefined && templates.has(name)) {
-      const functions = ancestors.filter((ancestor) => isFunction(ancestor));
-      const [body] = functions;
-      const owner = body === undefined ? undefined : ancestors[ancestors.indexOf(body) - 1];
-      const ownerKey = owner?.type === "Property" ? nameOf(owner["key"]) : undefined;
-      const inBranch = ancestors.slice(body === undefined ? 0 : ancestors.indexOf(body)).some((ancestor) => branching.has(ancestor.type));
-      if (functions.length === 1 && (ownerKey === "setup" || ownerKey === "render") && !inBranch) sure.add(name);
+      const first = ancestors.findIndex((ancestor) => isFunction(ancestor));
+      const rendered =
+        first !== -1 &&
+        isRenderFunction(ancestors, first) &&
+        ancestors.every((ancestor, index) => index < first || (!branching.has(ancestor.type) && (index === first || !isFunction(ancestor) || isSlotOf(ancestors, index, slotComponents))));
+      if (rendered) sure.add(name);
       else unsure.add(name);
     }
     for (const child of childrenOf(node)) visit(child, [...ancestors, node]);
@@ -73,11 +97,11 @@ const alwaysRendered = (program: AstNode, templates: ReadonlyMap<string, StaticT
 };
 
 /** While it hydrates, Vapor takes a static template from the DOM when its HTML is empty, and keeps a copy for the next render. */
-export const leanTemplates = (code: string): string => {
+export const leanTemplates = (code: string, slotComponents: ReadonlySet<string> = new Set()): string => {
   const program: unknown = parseAst(code);
   if (!isAstNode(program)) return code;
   const templates = staticTemplates(program);
-  const lean = [...alwaysRendered(program, templates)].map((name) => templates.get(name)?.html).filter((html) => html !== undefined);
+  const lean = [...alwaysRendered(program, templates, slotComponents)].map((name) => templates.get(name)?.html).filter((html) => html !== undefined);
   return lean
     .sort((a, b) => b.start - a.start)
     .reduce((result, html) => `${result.slice(0, html.start)}""${result.slice(html.end)}`, code);
