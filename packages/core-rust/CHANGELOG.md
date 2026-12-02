@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.13.0...crates-core/v0.14.0) (2026-12-02)
+
+
+### Features
+
+* **examples:** forward the aircon command line through a lazy provider ([#291](https://github.com/Hebilicious/acidcat/issues/291)) ([4686108](https://github.com/Hebilicious/acidcat/commit/46861084e58a9005018772f120e77ddbb535dd3e))
+
 ## [0.13.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.12.0...crates-core/v0.13.0) (2026-12-02)
 
 
