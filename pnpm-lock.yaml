@@ -282,8 +282,8 @@ catalogs:
       specifier: 10.1.2
       version: 10.1.2
     joki-ui:
-      specifier: 0.2.0
-      version: 0.2.0
+      specifier: 0.3.2
+      version: 0.3.2
     lighthouse:
       specifier: 13.6.0
       version: 13.6.0
@@ -770,7 +770,7 @@ importers:
         version: 10.1.2
       joki-ui:
         specifier: 'catalog:'
-        version: 0.2.0(@xstate/vue@6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61))(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61)
+        version: 0.3.2(@xstate/vue@6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61))(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61)
       mdast-util-gfm:
         specifier: 'catalog:'
         version: 3.1.0(supports-color@7.2.0)
@@ -6891,8 +6891,8 @@ packages:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
     hasBin: true
 
-  joki-ui@0.2.0:
-    resolution: {integrity: sha512-hGaMY85dTkmQhbeFxKyIIo2EV1Hfv4/EO6V0ZeEpjV+X8d9ItbDUXze3e0Vpb51/IKA3ZK+bctDKU3i5zaQsIg==}
+  joki-ui@0.3.2:
+    resolution: {integrity: sha512-bLGMrVyI04NR7sJwipmgWiAYExk74VCpf1ZShlo2gXHxAEW7WuVsWmbLeXlcbzpUiLSjY4b/5zqgcS1fx//YXQ==}
     peerDependencies:
       '@xstate/vue': ^6.0.0-alpha.3
       vue: ^3.6.0-rc.16
@@ -15983,7 +15983,7 @@ snapshots:
 
   jiti@2.7.0: {}
 
-  joki-ui@0.2.0(@xstate/vue@6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61))(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61):
+  joki-ui@0.3.2(@xstate/vue@6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61))(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61):
     dependencies:
       '@xstate/vue': 6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61)
       vue: 3.6.0-rc.17(typescript@7.0.2)
