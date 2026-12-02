@@ -1,23 +1,43 @@
 import { withJsonSchema } from "@acid-cat/core-ts";
 import type { StandardSchemaV1 } from "@acid-cat/core-ts";
-import { canonicalJson, isJsonObject } from "@acid-cat/spec-ts";
 import type { JsonObject } from "@acid-cat/spec-ts";
-
-type Issues = StandardSchemaV1.Issue[];
 
 type Path = readonly PropertyKey[];
 
-type Check<T> = (value: unknown, path: Path, issues: Issues) => value is T;
+type Issues = { readonly message: string; readonly path: Path }[];
 
 function report(issues: Issues, path: Path, message: string): void {
   issues.push({ message, path });
 }
 
-function equalsOneOf(value: unknown, values: readonly unknown[]): boolean {
-  if (typeof value !== "object" || value === null) return values.includes(value);
-  const text = canonicalJson(value);
-  return values.some((each) => typeof each === "object" && each !== null && canonicalJson(each) === text);
+function isJsonObject(value: unknown): value is { readonly [key: string]: unknown } {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+function equalJson(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index++) if (!equalJson(left[index], right[index])) return false;
+    return true;
+  }
+  if (!isJsonObject(left)) return left === right;
+  const prototype: unknown = Object.getPrototypeOf(left);
+  if (!isJsonObject(right) || (prototype !== null && !(isJsonObject(prototype) && prototype.constructor === Object))) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && equalJson(left[key], right[key]));
+}
+
+function equalsOneOf(value: unknown, values: readonly unknown[]): boolean {
+  return values.some((each) => equalJson(value, each));
+}
+
+function withoutTag(value: unknown): unknown {
+  if (!isJsonObject(value)) return value;
+  const { _tag: _, ...data } = value;
+  return data;
+}
+
+type Check<T> = (value: unknown, path: Path, issues: Issues) => value is T;
 
 function standard<T>(check: Check<T>, jsonSchema: JsonObject) {
   const schema: StandardSchemaV1<T> = {
@@ -31,12 +51,6 @@ function standard<T>(check: Check<T>, jsonSchema: JsonObject) {
     },
   };
   return withJsonSchema(schema, jsonSchema);
-}
-
-function withoutTag(value: unknown): unknown {
-  if (!isJsonObject(value)) return value;
-  const { _tag: _, ...data } = value;
-  return data;
 }
 
 function failure<T>(check: Check<T>, jsonSchema: JsonObject) {

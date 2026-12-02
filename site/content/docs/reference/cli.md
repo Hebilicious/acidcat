@@ -70,7 +70,7 @@ acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 
 | Flag | What it does |
 | --- | --- |
-| `--core effect` | Write the module for `@acid-cat/core-effect`. Each schema is an Effect schema |
+| `--core effect` | Write the module for `@acid-cat/core-effect`. Each schema is an Effect schema. A schema that Effect cannot express, or that has an object with `additionalProperties: false`, also gets its check as code, as with `--core ts` |
 | `--core ts` | Write the module for `@acid-cat/core-ts`. The module holds the check of each schema as code |
 | `--core rust` | Write the module for `acid-cat-core`. Each schema is a Rust type with `serde`, or `serde_json::Value` when it has no Rust form. The core checks each value against the JSON Schema |
 | `--out <file>` | The file to write |

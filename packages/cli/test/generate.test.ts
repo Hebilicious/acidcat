@@ -24,6 +24,7 @@ const runInExample = (source: string) =>
 
 test("generate checks its output without writing and validates a JSON value that Effect cannot represent", (t) => {
   const { file, out } = folderOf(t);
+  const closed = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false };
   writeFileSync(file, JSON.stringify({
     acidcat: "0.1",
     targets: { app: { surfaces: ["typescript"] } },
@@ -31,7 +32,13 @@ test("generate checks its output without writing and validates a JSON value that
       description: "Save an object with exactly one of the two keys.",
       audience: ["app"],
       input: { type: "object", oneOf: [{ required: ["a"] }, { required: ["b"] }], not: { required: ["reserved"] } },
+    }, "store.ask": {
+      description: "Give an answer.",
+      audience: ["app"],
+      output: closed,
+      state: closed,
     } },
+    events: { "store.asked": { description: "An answer was given.", audience: ["app"], payload: closed } },
   }));
   const written = generate(file, "effect", out);
   assert.equal(written.status, 0, written.stderr);
@@ -44,15 +51,21 @@ test("generate checks its output without writing and validates a JSON value that
   assert.match(source, /checked\(\s*Schema\.Json\b/u);
   const program = runInExample(source + `
 import assert from "node:assert/strict";
-import { App, Capability, Session } from "@acid-cat/core-effect";
-import { Effect } from "effect";
+import { App, Capability, Event, Session } from "@acid-cat/core-effect";
+import { Effect, Exit, Stream, SubscriptionRef } from "effect";
 const capability = Capability.make({ ...storeSave, run: () => Effect.succeed(null) });
+const extra = { answer: "Yes.", extra: true };
+const ask = Capability.make({ ...storeAsk, state: { schema: storeAsk.state.schema, value: SubscriptionRef.make(extra) }, run: () => Effect.succeed(extra) });
+const asked = Event.make({ ...storeAsked, subscribe: () => Stream.make({ data: extra }) });
 await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
-  const session = yield* Session.make(App.make({ ...application, capabilities: [capability] }), { target: "app" });
+  const session = yield* Session.make(App.make({ ...application, capabilities: [capability, ask], events: [asked] }), { target: "app" });
   assert.deepEqual(yield* session.invoke(storeSave.id, { b: 1 }), { ok: true, value: null });
   for (const input of [{ a: 1, b: 2 }, { a: 1, reserved: false }]) {
     assert.equal((yield* session.invoke(storeSave.id, input)).kind, "invalid-input");
   }
+  assert.equal((yield* session.invoke(storeAsk.id, {})).kind, "internal");
+  assert.ok(Exit.isFailure(yield* Effect.exit(Stream.runHead(session.state(storeAsk.id)))));
+  assert.equal((yield* Effect.flip(Stream.runDrain(yield* session.subscribe(storeAsked.id, {})))).kind, "internal");
 })));
 `);
   assert.equal(program.status, 0, program.stderr);
@@ -66,7 +79,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
 const KEYWORD_CASES = {
   type: { property: { type: "string" }, value: 1 },
   enum: { property: { enum: ["a", { b: [1] }] }, value: { b: [2] } },
-  const: { property: { const: 1 }, value: 2 },
+  const: { property: { const: [1] }, value: [2] },
   minimum: { property: { minimum: 0 }, value: -1 },
   maximum: { property: { maximum: 9 }, value: 10 },
   exclusiveMinimum: { property: { exclusiveMinimum: 0 }, value: 0 },
@@ -112,6 +125,8 @@ const cases = ${JSON.stringify(Object.entries(KEYWORD_CASES).map(([keyword, { va
 const capability = defineCapability({ ...storeSave, run: () => ok(null) });
 await using session = createSession(defineApp({ ...application, capabilities: [capability] }), { target: "app", context: {} });
 assert.deepEqual(await session.invoke(storeSave.id, { since: "not a date", properties: { on: true } }), { ok: true, value: null });
+const sparse = await session.invoke(storeSave.id, { const: Array(1) });
+assert.equal("kind" in sparse && sparse.kind, "invalid-input");
 for (const { keyword, value, at } of cases) {
   const outcome = await session.invoke(storeSave.id, { [keyword]: value });
   assert.equal("kind" in outcome && outcome.kind, "invalid-input", keyword);
@@ -121,7 +136,7 @@ for (const { keyword, value, at } of cases) {
   assert.equal(program.status, 0, program.stderr);
 });
 
-test("generate --core ts stops at a keyword that it cannot check, and writes no file", (t) => {
+test("generate --core ts and --core effect stop at a keyword that they cannot check, and write no file", (t) => {
   const { file, out } = folderOf(t);
   writeFileSync(file, JSON.stringify({
     acidcat: "0.1",
@@ -129,13 +144,15 @@ test("generate --core ts stops at a keyword that it cannot check, and writes no 
     capabilities: { "store.save": {
       description: "Save a list of different values.",
       audience: ["app"],
-      input: { type: "object", properties: { values: { type: "array", uniqueItems: true } } },
+      input: { type: "object", properties: { values: { type: "array", uniqueItems: true } }, additionalProperties: false },
     } },
   }));
-  const result = generate(file, "ts", out);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /store\.save input: .*uniqueItems/u);
-  assert.equal(existsSync(out), false);
+  for (const core of ["ts", "effect"]) {
+    const result = generate(file, core, out);
+    assert.equal(result.status, 1, core);
+    assert.match(result.stderr, new RegExp(`store\\.save input: acid-cat generate --core ${core} cannot check the keyword uniqueItems`, "u"));
+    assert.equal(existsSync(out), false, core);
+  }
 });
 
 test("generate --core rust gives a schema with no Rust form the type serde_json::Value, and core-rust still rejects a value that breaks it", (t) => {
