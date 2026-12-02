@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.10.0...crates-core/v0.11.0) (2026-12-02)
+
+
+### Features
+
+* **core:** add a lazy provider that connects on its first call ([#282](https://github.com/Hebilicious/acidcat/issues/282)) ([f7d21d2](https://github.com/Hebilicious/acidcat/commit/f7d21d2c4f3cc38dcae0a20e583545e87f6061fe))
+
 ## [0.10.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.9.1...crates-core/v0.10.0) (2026-12-02)
 
 
