@@ -1,0 +1,90 @@
+import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
+
+import { catalogSchemas } from "../catalog.ts";
+
+export interface NamedSchema {
+  readonly name: string;
+  readonly schema: JsonObject;
+  readonly definition?: string;
+  readonly tag?: string;
+}
+
+export interface Declaration {
+  readonly id: string;
+  readonly name: string;
+  readonly metadata: JsonObject;
+  readonly members: readonly (readonly [member: string, schema: string])[];
+  readonly failures: readonly (readonly [tag: string, schema: string])[];
+}
+
+export interface Declarations {
+  readonly definitions: { readonly [name: string]: JsonObject };
+  readonly schemas: readonly NamedSchema[];
+  readonly declarations: readonly Declaration[];
+  readonly application: JsonObject;
+}
+
+export class GenerateError extends Error {}
+
+const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const words = (text: string) => text.split(/[^A-Za-z0-9]+/u).map(upperFirst).join("");
+const camelCase = (id: string) => id.replace(/[.-]([a-z0-9])/gu, (_, next: string) => next.toUpperCase());
+
+function uniqueNames(reserved: readonly string[]) {
+  const used = new Set(reserved);
+  return (base: string) => {
+    let name = base;
+    for (let index = 2; used.has(name); index++) name = base + index;
+    used.add(name);
+    return name;
+  };
+}
+
+export function declarationsOf(catalog: CatalogDocument, reserved: readonly string[]): Declarations {
+  const definitions = catalog.$defs ?? {};
+  const unique = uniqueNames(reserved);
+  const schemas = new Map<string, NamedSchema>();
+  const register = (name: string, schema: JsonObject, extra: { readonly definition?: string; readonly tag?: string }) => {
+    const key = JSON.stringify([schema, extra.tag]);
+    const known = schemas.get(key);
+    if (known !== undefined) return known.name;
+    const named = { name: extra.definition ?? unique(name), schema, ...extra };
+    schemas.set(key, named);
+    return named.name;
+  };
+  for (const name of Object.keys(definitions)) {
+    if (unique(name) !== name) throw new GenerateError(`type ${name}: the generated file uses this name for its own code; give the type another name`);
+  }
+  for (const name of Object.keys(definitions)) register(name, { $ref: `#/$defs/${name}` }, { definition: name });
+
+  const members = new Map<string, [string, string][]>();
+  const failures = new Map<string, [string, string][]>();
+  for (const [id, member, schema] of catalogSchemas(catalog)) {
+    const tag = member.startsWith("failure ") ? member.slice("failure ".length) : undefined;
+    if (tag === undefined) {
+      const name = register(words(id) + upperFirst(member), schema, {});
+      members.set(id, [...(members.get(id) ?? []), [member, name]]);
+    } else {
+      const name = register(`Failure${words(tag)}`, schema, { tag });
+      failures.set(id, [...(failures.get(id) ?? []), [tag, name]]);
+    }
+  }
+
+  const declaration = (id: string, metadata: JsonObject): Declaration => ({
+    id,
+    name: unique(camelCase(id)),
+    metadata,
+    members: members.get(id) ?? [],
+    failures: failures.get(id) ?? [],
+  });
+  const declarations = [
+    ...Object.entries(catalog.capabilities).map(([id, { input: _input, output: _output, failures: _failures, state: _state, audience = [], ...metadata }]) =>
+      declaration(id, { ...metadata, audience }),
+    ),
+    ...Object.entries(catalog.events ?? {}).map(([id, { input: _input, payload: _payload, audience = [], ...metadata }]) =>
+      declaration(id, { ...metadata, audience }),
+    ),
+  ];
+  const { title, description, targets } = catalog;
+  return { definitions, schemas: [...schemas.values()], declarations, application: { title, description, targets } };
+}

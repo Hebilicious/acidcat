@@ -5,7 +5,7 @@ The AcidCat command line, published on npm as `@acid-cat/cli`. It gives the `aci
 ```sh
 acid-cat check [--strict] [--output json] <catalog.json ...>  # check catalogs
 acid-cat format [--write] <catalog.json ...>  # write catalogs in canonical form
-acid-cat generate <catalog.json> --core effect --out <file.ts> [--check]
+acid-cat generate <catalog.json> --core effect|ts --out <file.ts> [--check]  # write the declarations of a catalog
 acid-cat target <catalog.json> <target>       # write the catalog of one target
 acid-cat conform --mcp <url> [--mcp-handshake] --mcp-stdio "<command>" --http <url> --cli "<command>" --webmcp <url> [--deadline <ms>] [--max-bytes <n>] [--output json]  # test an implementation
   [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>]
@@ -50,9 +50,23 @@ The exit code is 1 with errors, and 0 otherwise. With `--strict`, warnings also 
 
 ## generate
 
-Use a catalog file as the build input for an Effect application. The command writes one TypeScript module. It exports the named schemas and their types, a declaration for each capability and event, and the application title, description and targets. The targets include the command-line aliases. Each schema carries its original JSON Schema. If Effect cannot express a schema, the program accepts a JSON value and checks it against that schema. The generated file then imports `@acid-cat/core-effect/JsonSchema`, and the program needs the package `ajv`.
+Use a catalog file as the build input of a program. The command writes one TypeScript module for the core that `--core` names: `effect` for `@acid-cat/core-effect`, `ts` for `@acid-cat/core-ts`. The module exports the types of the catalog (`$defs`), a schema and a type for each type and each other schema, a declaration for each capability and event, and the application title, description and targets. The targets include the command-line aliases. A declaration has every member of a capability or an event except its handler: spread it into the function that makes the capability or the event, and add the handler, the state source and the availability. Each schema carries its JSON Schema from the catalog, so the core writes the catalog again byte for byte.
 
-Commit the generated file beside the program. Run the same command with `--check` in CI. It writes nothing and exits with 0 for the current file or 1 for a stale or missing file. See the [Effect example](../../examples/aircon/core-effect/aircon.ts) for the handlers.
+With `--core effect`, each schema is an Effect schema. If Effect cannot express a schema, the program accepts a JSON value and checks it against that schema. The generated file then imports `@acid-cat/core-effect/JsonSchema`, and the program needs the package `ajv`.
+
+With `--core ts`, the module holds the check of each schema as code: a function that checks a JSON value and gives each issue with a message and a path. Each schema is a [Standard Schema](https://standardschema.dev) that calls this function. The module imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. A failure schema checks the failure without its `_tag`. The back end checks these keywords:
+
+| Kind | Keywords |
+| --- | --- |
+| Any value | `type`, `enum`, `const`, `$ref`, `allOf`, `anyOf`, `oneOf`, `not` |
+| Number | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` |
+| String | `minLength`, `maxLength` (in code points), `pattern` (a regular expression with the `u` flag) |
+| Object | `properties`, `required`, `additionalProperties` |
+| Array | `items`, `minItems`, `maxItems` |
+
+The annotations `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `$schema` and each member that starts with `x-` need no check. `format` is an annotation, as JSON Schema 2020-12 defines it by default: the check accepts a string in any format. The other cores also accept it. For any other keyword, the command writes no file, names the keyword and the place in the catalog, and exits with 1.
+
+Commit the generated file beside the program. Run the same command with `--check` in CI. It writes nothing and exits with 0 for the current file or 1 for a stale or missing file. See the [Effect example](../../examples/aircon/core-effect/aircon.ts) and the [TypeScript example](../../examples/aircon/core-ts/aircon.ts) for the handlers.
 
 ## target
 

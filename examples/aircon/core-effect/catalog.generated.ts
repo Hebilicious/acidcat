@@ -1,7 +1,7 @@
 import * as app from "@acid-cat/core-effect/App";
 import { Schema } from "effect";
 
-const $defs = {
+export const $defs = {
   "Day": {
     "enum": [
       "mon",

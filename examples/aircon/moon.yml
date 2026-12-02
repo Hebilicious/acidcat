@@ -10,21 +10,20 @@ toolchains:
 
 tasks:
   generate:
-    description: "Write the Effect declarations from the catalog."
-    command: "acid-cat"
-    args: ["generate", "catalog/aircon.acidcat.json", "--core", "effect", "--out", "core-effect/catalog.generated.ts"]
+    description: "Write the declarations and types of each TypeScript core from the catalog."
+    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts"
     deps: ["acid-cat:render-catalogs"]
     options:
       runInCI: false
       cache: false
 
   check-generated:
-    command: "acid-cat"
-    description: "Check that the Effect declarations match the catalog."
-    args: ["generate", "catalog/aircon.acidcat.json", "--core", "effect", "--out", "core-effect/catalog.generated.ts", "--check"]
+    description: "Check that the declarations of each TypeScript core match the catalog."
+    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts --check"
     inputs:
       - "catalog/aircon.acidcat.json"
       - "core-effect/catalog.generated.ts"
+      - "core-ts/catalog.generated.ts"
       - "/packages/cli/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/pnpm-lock.yaml"

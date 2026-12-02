@@ -8,28 +8,28 @@ import type { Readable } from "node:stream";
 import { test } from "node:test";
 
 import { check } from "@acid-cat/cli";
-import type { z } from "zod";
 
-import { aircon, fanSet, powerSet, Status, output, statusChanged, statusGet, toJsonSchema, Unit } from "../core-ts/aircon.ts";
-import { catalogOf, createSession, renderCatalog, runCli } from "@acid-cat/core-ts";
+import { aircon, fanSet, powerSet, output, statusChanged, statusGet, Unit } from "../core-ts/aircon.ts";
+import type { Status } from "../core-ts/catalog.generated.ts";
+import { createSession, renderCatalog, runCli } from "@acid-cat/core-ts";
 import { OFFLINE, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
 import { assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
-import { shape, writtenText } from "./shape.ts";
+import { writtenText } from "./shape.ts";
 
-const OFF: z.infer<typeof Status> = { power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 };
+const OFF: Status = { power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 };
 
 test("the code writes a catalog that conforms and agrees with the Pkl catalog", () => {
-  const text = renderCatalog(aircon, { toJsonSchema });
+  const text = renderCatalog(aircon);
   assert.deepEqual(check(JSON.parse(text), text), { errors: [], warnings: [] });
-  assert.deepEqual(shape(catalogOf(aircon, { toJsonSchema })), shape(JSON.parse(writtenText)));
+  assert.equal(text, writtenText);
 });
 
 test("aircon.status.changed gives the new status after each change, and nothing for a change to the same status", async () => {
   const unit = new Unit();
-  await using session = createSession(aircon, { target: "app", context: { unit }, toJsonSchema });
+  await using session = createSession(aircon, { target: "app", context: { unit } });
   const before = unit.statusListeners;
   const occurrences = await session.eventHandle(statusChanged).subscribe({});
   await session.call(powerSet, { on: true });
@@ -47,16 +47,17 @@ test("aircon.status.changed gives the new status after each change, and nothing 
 
 test("the unit works through a session, and a handle gives the state as copies, and each change", async () => {
   const unit = new Unit();
-  await using session = createSession(aircon, { target: "mcp", context: { unit }, toJsonSchema });
+  await using session = createSession(aircon, { target: "mcp", context: { unit } });
   const { snapshot } = session.handle(statusGet);
   assert.ok(snapshot, "aircon.status.get has state");
   assert.deepEqual(snapshot.getSnapshot(), OFF);
-  const seen: z.infer<typeof Status>[] = [];
+  const seen: Status[] = [];
   snapshot.subscribe((value) => seen.push(value));
   assert.deepEqual(await session.invoke("aircon.mode.set", { mode: "heat" }), { ok: false, error: { _tag: "PoweredOff" } });
   assert.deepEqual(await session.invoke("aircon.power.set", { on: true }), { ok: true, value: null });
   assert.deepEqual(seen, [{ ...OFF, power: true }]);
-  snapshot.getSnapshot().power = false;
+  const copy: { power: boolean } = snapshot.getSnapshot();
+  copy.power = false;
   assert.equal(unit.state.power, true);
   assert.equal(session.handle(powerSet).snapshot, undefined);
   const invalid = await session.invoke("aircon.temperature.set", { celsius: 40 });
@@ -71,7 +72,7 @@ test("the unit works through a session, and a handle gives the state as copies, 
 
 async function cli(unit: Unit, ...args: string[]): Promise<{ readonly code: number; readonly stdout: string }> {
   const out: string[] = [];
-  const code = await runCli(aircon, { name: "aircon", version: "0.1.0", context: { unit }, toJsonSchema }, args, { stdout: (text) => out.push(text), stderr: () => undefined });
+  const code = await runCli(aircon, { name: "aircon", version: "0.1.0", context: { unit } }, args, { stdout: (text) => out.push(text), stderr: () => undefined });
   return { code, stdout: out.join("\n") };
 }
 
@@ -98,7 +99,7 @@ test("the alias follow of the command line writes each change of the status", as
   const before = unit.statusListeners;
   const interrupt = new AbortController();
   const lines: string[] = [];
-  const followed = runCli(aircon, { name: "aircon", version: "0.1.0", context: { unit }, toJsonSchema }, ["follow"], {
+  const followed = runCli(aircon, { name: "aircon", version: "0.1.0", context: { unit } }, ["follow"], {
     stdout: (text) => {
       lines.push(text);
       interrupt.abort();
@@ -107,7 +108,7 @@ test("the alias follow of the command line writes each change of the status", as
     signal: interrupt.signal,
   });
   while (unit.statusListeners === before) await new Promise(setImmediate);
-  await using session = createSession(aircon, { target: "cli", context: { unit }, toJsonSchema });
+  await using session = createSession(aircon, { target: "cli", context: { unit } });
   await session.invoke("aircon.power.set", { on: true });
   assert.equal(await followed, 130);
   const [first = ""] = lines;
@@ -141,7 +142,7 @@ test("the command line writes the human form with its output flags, and on a ter
 
   const onTerminal = async (unit: Unit, ...args: string[]) => {
     const out: string[] = [];
-    const code = await runCli(aircon, { name: "aircon", version: "0.1.0", context: { unit }, toJsonSchema, output }, args, {
+    const code = await runCli(aircon, { name: "aircon", version: "0.1.0", context: { unit }, output }, args, {
       stdout: (text) => out.push(text),
       stderr: () => undefined,
       output: "human",

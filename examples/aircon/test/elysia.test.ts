@@ -8,9 +8,11 @@ import { node } from "@elysiajs/node";
 import { WebSocket } from "ws";
 import { z } from "zod";
 
-import { Status, Unit } from "../core-ts/aircon.ts";
+import { Unit } from "../core-ts/aircon.ts";
 import { elysiaApi } from "../apis/elysia.ts";
 import { until } from "../../../test-support/until.ts";
+
+const StatusData = z.looseObject({ power: z.boolean(), fan: z.string() });
 
 const request = (path: string, init: { method?: string; body?: unknown; origin?: string } = {}) =>
   new Request(`http://localhost${path}`, {
@@ -84,7 +86,7 @@ test("GET /status/changes streams each new status as a server-sent event, and a 
   await app.handle(request("/status", { method: "PATCH", body: { power: true, fan: "high" } }));
   const changes = [await next(), await next()];
   assert.deepEqual(changes.map((event) => event.get("event")), ["aircon.status.changed", "aircon.status.changed"]);
-  const last = Status.parse(JSON.parse(changes[1]?.get("data") ?? "null"));
+  const last = StatusData.parse(JSON.parse(changes[1]?.get("data") ?? "null"));
   assert.deepEqual({ power: last.power, fan: last.fan }, { power: true, fan: "high" });
   disconnect.abort();
   await until(t, () => unit.statusListeners === before, Boolean, { what: "the subscription stops listening to the unit" });
@@ -142,7 +144,7 @@ const isStoppable = (server: unknown): server is { stop(): unknown } =>
 const textOf = (data: Buffer | ArrayBuffer | Buffer[]): string =>
   Array.isArray(data) ? Buffer.concat(data).toString("utf8") : data instanceof ArrayBuffer ? Buffer.from(data).toString("utf8") : data.toString("utf8");
 
-const Message = z.object({ event: z.string(), data: Status.optional() });
+const Message = z.object({ event: z.string(), data: StatusData.optional() });
 
 test("the WebSocket /status/follow, on the Node.js adapter of Elysia, gets each change, and closing it ends the subscription", async (t) => {
   const unit = new Unit();

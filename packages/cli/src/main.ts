@@ -8,6 +8,8 @@ import packageJson from "../package.json" with { type: "json" };
 import { check, isCatalog, targetCatalog } from "./catalog.ts";
 import { conform, DEADLINE } from "./conform/index.ts";
 import { generateEffect } from "./generate/effect.ts";
+import { GenerateError } from "./generate/model.ts";
+import { generateTs } from "./generate/ts.ts";
 import { parseJson } from "./json.ts";
 
 class UnreadableFile extends Data.TaggedError("UnreadableFile")<{ readonly file: string; readonly reason: string }> {}
@@ -97,13 +99,13 @@ const formatCommand = Command.make(
   }, Effect.catchTag("UnreadableFile", reportUnreadable)),
 ).pipe(Command.withDescription("Write catalogs in canonical form."));
 
-const generators = { effect: generateEffect };
+const generators = { effect: generateEffect, ts: generateTs };
 
 const generateCommand = Command.make(
   "generate",
   {
     file: Argument.String("catalog"),
-    core: Flag.Literals("core", ["effect"]),
+    core: Flag.Literals("core", ["effect", "ts"]),
     out: Flag.String("out"),
     checkOnly: Flag.Boolean("check").pipe(Flag.withDescription("Check the generated file without writing it"), Flag.withDefault(false)),
   },
@@ -114,7 +116,14 @@ const generateCommand = Command.make(
       yield* Console.error(`${file}: ${errors.join("\n")}`);
       return yield* fail;
     }
-    const source = generators[core](document);
+    let source: string;
+    try {
+      source = generators[core](document);
+    } catch (error) {
+      if (!(error instanceof GenerateError)) throw error;
+      yield* Console.error(`${file}: ${error.message}`);
+      return yield* fail;
+    }
     if (checkOnly) {
       if ((yield* readText(out)) === source) return;
       yield* Console.error(`${out}: stale; run acid-cat generate without --check`);

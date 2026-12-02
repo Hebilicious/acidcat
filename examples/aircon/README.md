@@ -7,7 +7,7 @@ The same application exists on all three cores, so you can compare them:
 | Directory | Contents |
 | --- | --- |
 | [`catalog/`](catalog) | The catalog, written in Pkl, TypeScript, Python, Go and Rust. Each language writes the same bytes. |
-| [`core-ts/`](core-ts) | The application on [`@acid-cat/core-ts`](../../packages/core-ts), with Zod: command line (`cli.ts`), MCP server through stdio (`mcp-stdio.ts`), remote command-line server (`serve.ts`), and web page with WebMCP tools (`page.ts`, `serve-page.ts`). |
+| [`core-ts/`](core-ts) | The application on [`@acid-cat/core-ts`](../../packages/core-ts), with declarations generated from the catalog: command line (`cli.ts`), MCP server through stdio (`mcp-stdio.ts`), remote command-line server (`serve.ts`), and web page with WebMCP tools (`page.ts`, `serve-page.ts`). |
 | [`core-effect/`](core-effect) | The same files on [`@acid-cat/core-effect`](../../packages/core-effect), written entirely in Effect. |
 | [`core-rust/`](core-rust) | The application on [`acid-cat-core`](../../packages/core-rust), as one program: `aircon cli`, `aircon mcp-stdio` and `aircon serve`. |
 | [`web/`](web) | The page markup and controls that both TypeScript cores use. |
@@ -26,10 +26,16 @@ Run the commands below from `examples/aircon` unless a section says otherwise. B
 
 [`typescript.ts`](catalog/typescript.ts), [`python.py`](catalog/python.py), [`go/main.go`](catalog/go/main.go) and [`rust/src/main.rs`](catalog/rust/src/main.rs) write the same catalog with each catalog library. The tests compare each catalog library's output with the Pkl catalog byte for byte.
 
-The Effect program gets its declarations, types and CLI aliases from [catalog.generated.ts](core-effect/catalog.generated.ts). The program adds its handlers, state, availability and layers in [aircon.ts](core-effect/aircon.ts). Its test compares the catalog from `App.render` with the Pkl catalog byte for byte.
+The programs of the two TypeScript cores get their declarations, types and CLI aliases from a generated file:
+
+- The Effect program uses [core-effect/catalog.generated.ts](core-effect/catalog.generated.ts). It adds its handlers, state, availability and layers in [core-effect/aircon.ts](core-effect/aircon.ts).
+- The core-ts program uses [core-ts/catalog.generated.ts](core-ts/catalog.generated.ts). Its schemas check each value with code in that file, so the program has no schema library. It adds its handlers, state and availability in [core-ts/aircon.ts](core-ts/aircon.ts).
+
+The test of each program compares its catalog (`App.render(aircon)`, `renderCatalog(aircon)`) with the Pkl catalog byte for byte.
 
 ```sh
 pnpm exec acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts
+pnpm exec acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts
 ```
 
 `moon run examples` runs the generator after it writes the catalog. `moon run verify` runs the generator with `--check`.

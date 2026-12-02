@@ -1,23 +1,25 @@
 import { CallFailureError, ok } from "@acid-cat/core-ts";
-import type { Result, Session } from "@acid-cat/core-ts";
+import type { FailureOf, Result, Session } from "@acid-cat/core-ts";
 import { HTTP_STATUS } from "@acid-cat/spec-ts";
 import { Elysia, sse } from "elysia";
 import type { ElysiaConfig } from "elysia";
 import { z } from "zod";
 
-import { fanSet, FanSpeed, Mode, modeSet, powerSet, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
-import type { Context, Offline, PoweredOff } from "../core-ts/aircon.ts";
+import { fanSet, modeSet, powerSet, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
+import type { Context } from "../core-ts/aircon.ts";
+import { $defs } from "../core-ts/catalog.generated.ts";
+import type { FailureOffline, FailurePoweredOff } from "../core-ts/catalog.generated.ts";
 import { forbidden, foreignOrigin, httpSurface, openSession } from "./shared.ts";
 import type { ApiOptions } from "./shared.ts";
 
 const Settings = z.object({
   power: z.boolean().optional(),
-  mode: Mode.optional(),
-  fan: FanSpeed.optional(),
+  mode: z.enum($defs.Mode.enum).optional(),
+  fan: z.enum($defs.FanSpeed.enum).optional(),
   targetCelsius: z.number().optional(),
 });
 
-type ChangeFailure = z.infer<typeof Offline> | z.infer<typeof PoweredOff>;
+type ChangeFailure = FailureOf<{ Offline: FailureOffline; PoweredOff: FailurePoweredOff }>;
 
 async function change(session: Session<Context>, { power, mode, fan, targetCelsius }: z.infer<typeof Settings>) {
   let result: Result<null, ChangeFailure> = ok(null);
