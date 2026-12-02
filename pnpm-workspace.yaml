@@ -84,7 +84,7 @@ catalog:
   "@vue/compiler-sfc": 3.6.0-rc.17
   satteri: 0.11.7
   vue-router: 5.5.1
-  joki-ui: 0.2.0
+  joki-ui: 0.3.2
   xstate: 6.0.0-alpha.61
   "@xstate/vue": 6.0.0-alpha.3
 
@@ -106,4 +106,4 @@ overrides:
 minimumReleaseAgeExclude:
   - zod@4.6.7
   - cf@1.0.0-rc.4
-  - joki-ui@0.2.0
+  - joki-ui@0.3.2
