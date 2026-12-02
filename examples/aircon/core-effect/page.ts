@@ -4,7 +4,8 @@ import { Effect, FiberSet, Option, Schema, Stream, SubscriptionRef } from "effec
 import { Session, WebMcp } from "@acid-cat/core-effect";
 
 import { bindPage } from "../web/controls.ts";
-import { aircon, fanSet, firmwareUpdate, modeSet, powerSet, Status, statusGet, temperatureSet, Unit, unitLayer } from "./aircon.ts";
+import { aircon, fanSet, firmwareUpdate, modeSet, powerSet, statusGet, temperatureSet, Unit, unitLayer } from "./aircon.ts";
+import { Status } from "./catalog.generated.ts";
 
 const program = Effect.gen(function* () {
   const unit = yield* Unit;

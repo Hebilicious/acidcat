@@ -9,6 +9,26 @@ toolchains:
   default: ["javascript", "node", "pnpm"]
 
 tasks:
+  generate:
+    description: "Write the Effect declarations from the catalog."
+    command: "acid-cat"
+    args: ["generate", "catalog/aircon.acidcat.json", "--core", "effect", "--out", "core-effect/catalog.generated.ts"]
+    deps: ["acid-cat:render-catalogs"]
+    options:
+      runInCI: false
+      cache: false
+
+  check-generated:
+    command: "acid-cat"
+    description: "Check that the Effect declarations match the catalog."
+    args: ["generate", "catalog/aircon.acidcat.json", "--core", "effect", "--out", "core-effect/catalog.generated.ts", "--check"]
+    inputs:
+      - "catalog/aircon.acidcat.json"
+      - "core-effect/catalog.generated.ts"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/pnpm-lock.yaml"
+
   schema:
     description: "Write the schema of the GraphQL API to apis/schema.graphql."
     command: "node"

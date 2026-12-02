@@ -170,6 +170,25 @@ import { App } from "@acid-cat/core-effect";
 await writeFile("acidcat.catalog.json", App.render(aircon)); // canonical form
 ```
 
+For a shared catalog, run the generator at build time:
+
+```sh
+acid-cat generate aircon.acidcat.json --core effect --out catalog.generated.ts
+```
+
+Import the generated declarations and add the operations of the program. For example:
+
+```ts
+import { Capability } from "@acid-cat/core-effect";
+import { airconFanSet } from "./catalog.generated.ts";
+
+const fanSet = Capability.make({ ...airconFanSet, run: ({ speed }) => unit.setFan(speed) });
+```
+
+Use `Event.make` with the event declaration and its `subscribe` function. For a capability with state, add `value` to the generated `state`. Pass the generated `application`, the capabilities and the events to `App.make`. Compare `App.render(app)` with the catalog file in a test. Run the generator with `--check` to check the committed declarations.
+
+The generated file imports `@acid-cat/core-effect/JsonSchema` only when Effect cannot express a schema of the catalog, for example an object with `additionalProperties: false`. That module checks each value against the JSON Schema with `ajv`. `ajv` is an optional peer dependency of `@acid-cat/core-effect`: add it to the dependencies of a program whose generated file has this import.
+
 The catalog has the JSON Schema that Effect derives from each schema. `App.withJsonSchema(jsonSchema)` gives a schema a JSON Schema that the catalog has in place of the derived one, unchanged. The schema still decodes and encodes the values. Use it to make the catalog equal a catalog file: give each declaration the schema of the file. Put the types that the JSON Schema refers to in its `$defs`. The catalog moves them to its own `$defs`. A failure is still a `Schema.TaggedStruct`, because its tag comes from the struct.
 
 ```ts

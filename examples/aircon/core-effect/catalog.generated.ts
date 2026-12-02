@@ -1,0 +1,361 @@
+import * as app from "@acid-cat/core-effect/App";
+import { Schema } from "effect";
+
+const $defs = {
+  "Day": {
+    "enum": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat",
+      "sun"
+    ]
+  },
+  "FanSpeed": {
+    "enum": [
+      "auto",
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  "Mode": {
+    "enum": [
+      "cool",
+      "heat",
+      "dry",
+      "fan",
+      "auto"
+    ]
+  },
+  "Offline": {
+    "properties": {
+      "since": {
+        "format": "date-time",
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "Schedule": {
+    "properties": {
+      "days": {
+        "items": {
+          "$ref": "#/$defs/Day"
+        },
+        "type": "array"
+      },
+      "hours": {
+        "items": {
+          "maximum": 23,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "days",
+      "hours"
+    ],
+    "type": "object"
+  },
+  "Status": {
+    "properties": {
+      "fan": {
+        "$ref": "#/$defs/FanSpeed"
+      },
+      "mode": {
+        "$ref": "#/$defs/Mode"
+      },
+      "power": {
+        "type": "boolean"
+      },
+      "roomCelsius": {
+        "type": "number"
+      },
+      "targetCelsius": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "power",
+      "mode",
+      "fan",
+      "targetCelsius",
+      "roomCelsius"
+    ],
+    "type": "object"
+  }
+} as const;
+
+export type Day = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+export const Day = app.withJsonSchema(
+  Schema.Literals(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]).annotate({ "identifier": "Day" }),
+  { "$ref":"#/$defs/Day", $defs },
+);
+
+export type FanSpeed = "auto" | "low" | "medium" | "high";
+export const FanSpeed = app.withJsonSchema(
+  Schema.Literals(["auto", "low", "medium", "high"]).annotate({ "identifier": "FanSpeed" }),
+  { "$ref":"#/$defs/FanSpeed", $defs },
+);
+
+export type Mode = "cool" | "heat" | "dry" | "fan" | "auto";
+export const Mode = app.withJsonSchema(
+  Schema.Literals(["cool", "heat", "dry", "fan", "auto"]).annotate({ "identifier": "Mode" }),
+  { "$ref":"#/$defs/Mode", $defs },
+);
+
+export type Offline = { readonly "since"?: string } & { readonly [x: string]: Schema.Json };
+export const Offline = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "since": Schema.optionalKey(Schema.String.annotate({ "format": "date-time" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "identifier": "Offline" }),
+  { "$ref":"#/$defs/Offline", $defs },
+);
+
+export type Schedule = { readonly "days": ReadonlyArray<Day>, readonly "hours": ReadonlyArray<number> } & { readonly [x: string]: Schema.Json };
+export const Schedule = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "days": Schema.Array(Day), "hours": Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0).annotate({ "expected": "a value greater than or equal to 0" })).check(Schema.isLessThanOrEqualTo(23).annotate({ "expected": "a value less than or equal to 23" }))) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "identifier": "Schedule" }),
+  { "$ref":"#/$defs/Schedule", $defs },
+);
+
+export type Status = { readonly "fan": FanSpeed, readonly "mode": Mode, readonly "power": boolean, readonly "roomCelsius": number, readonly "targetCelsius": number } & { readonly [x: string]: Schema.Json };
+export const Status = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "fan": FanSpeed, "mode": Mode, "power": Schema.Boolean, "roomCelsius": Schema.Finite, "targetCelsius": Schema.Finite }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "identifier": "Status" }),
+  { "$ref":"#/$defs/Status", $defs },
+);
+
+export const AirconFanSetInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "speed": FanSpeed }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"speed":{"$ref":"#/$defs/FanSpeed"}},"required":["speed"],"type":"object", $defs },
+);
+export type AirconFanSetInput = typeof AirconFanSetInput.Type;
+
+export const FailureOffline = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "since": Schema.optionalKey(Schema.String.annotate({ "format": "date-time" })), "_tag": Schema.Literal("Offline") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "$ref":"#/$defs/Offline", $defs },
+);
+export type FailureOffline = typeof FailureOffline.Type;
+
+export const FailureUpToDate = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "version": Schema.String, "_tag": Schema.Literal("UpToDate") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"version":{"type":"string"}},"required":["version"],"type":"object", $defs },
+);
+export type FailureUpToDate = typeof FailureUpToDate.Type;
+
+export const AirconModeSetInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "mode": Mode }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"mode":{"$ref":"#/$defs/Mode"}},"required":["mode"],"type":"object", $defs },
+);
+export type AirconModeSetInput = typeof AirconModeSetInput.Type;
+
+export const FailurePoweredOff = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "_tag": Schema.Literal("PoweredOff") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "description": "The unit must be on before its mode can change." }),
+  { "description":"The unit must be on before its mode can change.","type":"object", $defs },
+);
+export type FailurePoweredOff = typeof FailurePoweredOff.Type;
+
+export const AirconPowerSetInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "on": Schema.Boolean }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"on":{"type":"boolean","x-mcp-header":"On"}},"required":["on"],"type":"object", $defs },
+);
+export type AirconPowerSetInput = typeof AirconPowerSetInput.Type;
+
+export const AirconScheduleSetInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "days": Schema.Array(Day), "hours": Schema.optionalKey(Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0).annotate({ "expected": "a value greater than or equal to 0" })).check(Schema.isLessThanOrEqualTo(23).annotate({ "expected": "a value less than or equal to 23" })))) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"days":{"items":{"$ref":"#/$defs/Day"},"type":"array"},"hours":{"items":{"maximum":23,"minimum":0,"type":"integer"},"type":"array"}},"required":["days"],"type":"object", $defs },
+);
+export type AirconScheduleSetInput = typeof AirconScheduleSetInput.Type;
+
+export const AirconStatusExportInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "path": Schema.String }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"path":{"type":"string"}},"required":["path"],"type":"object", $defs },
+);
+export type AirconStatusExportInput = typeof AirconStatusExportInput.Type;
+
+export const FailureWriteFailed = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "_tag": Schema.Literal("WriteFailed") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "type":"object", $defs },
+);
+export type FailureWriteFailed = typeof FailureWriteFailed.Type;
+
+export const AirconTemperatureSetInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "celsius": Schema.Finite.check(Schema.isGreaterThanOrEqualTo(16).annotate({ "expected": "a value greater than or equal to 16" })).check(Schema.isLessThanOrEqualTo(31).annotate({ "expected": "a value less than or equal to 31" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"celsius":{"maximum":31,"minimum":16,"type":"number"}},"required":["celsius"],"type":"object", $defs },
+);
+export type AirconTemperatureSetInput = typeof AirconTemperatureSetInput.Type;
+
+export const AirconStatusChangedInput = app.withJsonSchema(
+  Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" })),
+  { "properties":{},"type":"object", $defs },
+);
+export type AirconStatusChangedInput = typeof AirconStatusChangedInput.Type;
+
+export const airconFanSet = {
+  id: "aircon.fan.set",
+  "description": "Set the fan speed.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconFanSetInput,
+  failures: [FailureOffline],
+} as const;
+
+export const airconFirmwareUpdate = {
+  id: "aircon.firmware.update",
+  "description": "Install the latest firmware. The unit restarts and is offline for about a minute.",
+  "audience": ["app"],
+  failures: [FailureOffline, FailureUpToDate],
+} as const;
+
+export const airconModeSet = {
+  id: "aircon.mode.set",
+  "description": "Choose how the unit runs.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconModeSetInput,
+  failures: [FailureOffline, FailurePoweredOff],
+} as const;
+
+export const airconPowerSet = {
+  id: "aircon.power.set",
+  "description": "Turn the unit on or off.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["app","taskbar","cli","mcp","api"],
+  input: AirconPowerSetInput,
+  failures: [FailureOffline],
+} as const;
+
+export const airconScheduleSet = {
+  id: "aircon.schedule.set",
+  "description": "Turn the unit on at each given hour, on each given day. The default hour is 7.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconScheduleSetInput,
+  output: Schedule,
+  failures: [FailureOffline],
+} as const;
+
+export const airconStatusExport = {
+  id: "aircon.status.export",
+  "description": "Write the status to a JSON file. A cancelled call can still write the file.",
+  "audience": ["cli"],
+  input: AirconStatusExportInput,
+  failures: [FailureOffline, FailureWriteFailed],
+} as const;
+
+export const airconStatusGet = {
+  id: "aircon.status.get",
+  "description": "Read the unit's power, mode, fan speed, target temperature and room temperature.",
+  "readOnly": true,
+  "audience": ["app","taskbar","cli","mcp","api"],
+  output: Status,
+  state: { schema: Status },
+  failures: [FailureOffline],
+} as const;
+
+export const airconTemperatureSet = {
+  id: "aircon.temperature.set",
+  "description": "Set the target temperature in degrees Celsius.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconTemperatureSetInput,
+  failures: [FailureOffline],
+} as const;
+
+export const airconStatusChanged = {
+  id: "aircon.status.changed",
+  "description": "The status of the unit changed.",
+  "audience": ["app","taskbar","cli","mcp","api"],
+  input: AirconStatusChangedInput,
+  payload: Status,
+} as const;
+
+export const application = {
+  "title": "Living-room air conditioner",
+  "description": "Control and monitor one split-unit air conditioner on the home network.",
+  "targets": {
+    "api": {
+      "surfaces": [
+        "http"
+      ],
+      "description": "Home-automation systems and scripts."
+    },
+    "app": {
+      "surfaces": [
+        "typescript",
+        "rust",
+        "webmcp",
+        "acme:swift",
+        "acme:kotlin"
+      ],
+      "description": "The phone, desktop and web apps that people use."
+    },
+    "cli": {
+      "surfaces": [
+        "cli"
+      ],
+      "options": {
+        "cli": {
+          "aliases": {
+            "--off": {
+              "capability": "aircon.power.set",
+              "input": {
+                "on": false
+              }
+            },
+            "--on": {
+              "capability": "aircon.power.set",
+              "input": {
+                "on": true
+              }
+            },
+            "aircon power": {
+              "capability": "aircon.power.set"
+            },
+            "fan": {
+              "capability": "aircon.fan.set"
+            },
+            "fan auto": {
+              "capability": "aircon.fan.set",
+              "input": {
+                "speed": "auto"
+              }
+            },
+            "fan high": {
+              "capability": "aircon.fan.set",
+              "input": {
+                "speed": "high"
+              }
+            },
+            "follow": {
+              "event": "aircon.status.changed"
+            },
+            "status": {
+              "capability": "aircon.status.get"
+            }
+          },
+          "default": "status"
+        }
+      }
+    },
+    "mcp": {
+      "surfaces": [
+        "mcp"
+      ],
+      "description": "Agents, through an MCP server."
+    },
+    "taskbar": {
+      "surfaces": [
+        "typescript"
+      ],
+      "description": "A desktop taskbar widget showing the status and a power toggle."
+    }
+  }
+} as const;

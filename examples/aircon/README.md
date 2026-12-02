@@ -24,7 +24,15 @@ Run the commands below from `examples/aircon` unless a section says otherwise. B
 
 [`catalog/aircon.pkl`](catalog/aircon.pkl) is the source. `moon run examples` writes it in canonical form to [`catalog/aircon.acidcat.json`](catalog/aircon.acidcat.json).
 
-[`typescript.ts`](catalog/typescript.ts), [`python.py`](catalog/python.py), [`go/main.go`](catalog/go/main.go) and [`rust/src/main.rs`](catalog/rust/src/main.rs) write the same catalog with each catalog library. The tests check that each output, and the catalog each application serves, is exactly `aircon.acidcat.json`.
+[`typescript.ts`](catalog/typescript.ts), [`python.py`](catalog/python.py), [`go/main.go`](catalog/go/main.go) and [`rust/src/main.rs`](catalog/rust/src/main.rs) write the same catalog with each catalog library. The tests compare each catalog library's output with the Pkl catalog byte for byte.
+
+The Effect program gets its declarations, types and CLI aliases from [catalog.generated.ts](core-effect/catalog.generated.ts). The program adds its handlers, state, availability and layers in [aircon.ts](core-effect/aircon.ts). Its test compares the catalog from `App.render` with the Pkl catalog byte for byte.
+
+```sh
+pnpm exec acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts
+```
+
+`moon run examples` runs the generator after it writes the catalog. `moon run verify` runs the generator with `--check`.
 
 ## The command line
 

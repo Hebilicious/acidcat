@@ -5,6 +5,7 @@ The AcidCat command line, published on npm as `@acid-cat/cli`. It gives the `aci
 ```sh
 acid-cat check [--strict] [--output json] <catalog.json ...>  # check catalogs
 acid-cat format [--write] <catalog.json ...>  # write catalogs in canonical form
+acid-cat generate <catalog.json> --core effect --out <file.ts> [--check]
 acid-cat target <catalog.json> <target>       # write the catalog of one target
 acid-cat conform --mcp <url> [--mcp-handshake] --mcp-stdio "<command>" --http <url> --cli "<command>" --webmcp <url> [--deadline <ms>] [--max-bytes <n>] [--output json]  # test an implementation
   [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>]
@@ -46,6 +47,12 @@ The exit code is 1 with errors, and 0 otherwise. With `--strict`, warnings also 
 ## format
 
 `format` writes a catalog in [canonical form](../../spec/catalog.md#canonical-form). Use it for catalogs that no catalog library wrote: Pkl output, generated files, or files you edit by hand. `--write` changes the files in place.
+
+## generate
+
+Use a catalog file as the build input for an Effect application. The command writes one TypeScript module. It exports the named schemas and their types, a declaration for each capability and event, and the application title, description and targets. The targets include the command-line aliases. Each schema carries its original JSON Schema. If Effect cannot express a schema, the program accepts a JSON value and checks it against that schema. The generated file then imports `@acid-cat/core-effect/JsonSchema`, and the program needs the package `ajv`.
+
+Commit the generated file beside the program. Run the same command with `--check` in CI. It writes nothing and exits with 0 for the current file or 1 for a stale or missing file. See the [Effect example](../../examples/aircon/core-effect/aircon.ts) for the handlers.
 
 ## target
 

@@ -7,6 +7,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import packageJson from "../package.json" with { type: "json" };
 import { check, isCatalog, targetCatalog } from "./catalog.ts";
 import { conform, DEADLINE } from "./conform/index.ts";
+import { generateEffect } from "./generate/effect.ts";
 import { parseJson } from "./json.ts";
 
 class UnreadableFile extends Data.TaggedError("UnreadableFile")<{ readonly file: string; readonly reason: string }> {}
@@ -95,6 +96,34 @@ const formatCommand = Command.make(
     }
   }, Effect.catchTag("UnreadableFile", reportUnreadable)),
 ).pipe(Command.withDescription("Write catalogs in canonical form."));
+
+const generators = { effect: generateEffect };
+
+const generateCommand = Command.make(
+  "generate",
+  {
+    file: Argument.String("catalog"),
+    core: Flag.Literals("core", ["effect"]),
+    out: Flag.String("out"),
+    checkOnly: Flag.Boolean("check").pipe(Flag.withDescription("Check the generated file without writing it"), Flag.withDefault(false)),
+  },
+  Effect.fn(function* ({ file, core, out, checkOnly }) {
+    const { document } = yield* readCatalog(file);
+    const { errors } = check(document);
+    if (errors.length > 0 || !isCatalog(document)) {
+      yield* Console.error(`${file}: ${errors.join("\n")}`);
+      return yield* fail;
+    }
+    const source = generators[core](document);
+    if (checkOnly) {
+      if ((yield* readText(out)) === source) return;
+      yield* Console.error(`${out}: stale; run acid-cat generate without --check`);
+      return yield* fail;
+    }
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.writeFileString(out, source);
+  }, Effect.catchTag("UnreadableFile", reportUnreadable)),
+).pipe(Command.withDescription("Write the declarations and types of a catalog for a core."));
 
 const targetCommand = Command.make(
   "target",
@@ -227,7 +256,7 @@ const conformCommand = Command.make(
 
 const acidCat = Command.make("acid-cat").pipe(
   Command.withDescription("Check and format AcidCat catalogs, print the catalog of a target, and test implementations."),
-  Command.withSubcommands([checkCommand, formatCommand, targetCommand, conformCommand]),
+  Command.withSubcommands([checkCommand, formatCommand, generateCommand, targetCommand, conformCommand]),
 );
 
 // Package runners, such as `pnpm` and `npx`, pass a `--` before the arguments of the program.

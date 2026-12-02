@@ -21,16 +21,16 @@ import { OFFLINE, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { endsWith, run } from "./run.ts";
 import { assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import type { Run } from "./run.ts";
-import { shape, writtenText } from "./shape.ts";
+import { writtenText } from "./shape.ts";
 
 const cliPath = bundledProgram("core-effect/cli.ts");
 
-const OFF = { power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 };
+const OFF = { fan: "auto", mode: "cool", power: false, roomCelsius: 25, targetCelsius: 22 };
 
 test("the code writes a catalog that conforms and agrees with the Pkl catalog", () => {
   const text = App.render(aircon);
   assert.deepEqual(check(JSON.parse(text), text), { errors: [], warnings: [] });
-  assert.deepEqual(shape(App.document(aircon)), shape(JSON.parse(writtenText)));
+  assert.equal(text, writtenText);
 });
 
 test("the unit works through a session", () =>
