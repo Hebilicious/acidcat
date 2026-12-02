@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.20.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.19.0...@acid-cat/cli@0.20.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** make the three cores agree on --help after --, an event outside the target and --cursor as a flag value ([#272](https://github.com/Hebilicious/acidcat/issues/272))
+* **cli:** read the value - of a document or of JSON text from standard input ([#271](https://github.com/Hebilicious/acidcat/issues/271))
+* **cli:** write the value of a document output as it is ([#270](https://github.com/Hebilicious/acidcat/issues/270))
+* **cli:** write nothing for a capability that has no output schema ([#259](https://github.com/Hebilicious/acidcat/issues/259))
+
+### Features
+
+* **cli:** check a schema that Effect cannot express with generated code ([#265](https://github.com/Hebilicious/acidcat/issues/265)) ([2628be3](https://github.com/Hebilicious/acidcat/commit/2628be3807c2d21b3cb063f9d55a8bc792628a20))
+* **cli:** generate the declarations of a catalog for core-effect ([#252](https://github.com/Hebilicious/acidcat/issues/252)) ([b85b923](https://github.com/Hebilicious/acidcat/commit/b85b9231dfca76ed3f0cf5994192758807cac6ae))
+* **cli:** generate the declarations of a catalog for core-rust ([#255](https://github.com/Hebilicious/acidcat/issues/255)) ([13db9bd](https://github.com/Hebilicious/acidcat/commit/13db9bdbd2f01c14c5a808d9e90f7521ae1d8f2a))
+* **cli:** generate the declarations of a catalog for core-ts ([#254](https://github.com/Hebilicious/acidcat/issues/254)) ([44b97f3](https://github.com/Hebilicious/acidcat/commit/44b97f3367bad42d80d843e86f705e2c70602500))
+* **cli:** let an alias take positional arguments that the catalog declares ([#269](https://github.com/Hebilicious/acidcat/issues/269)) ([f4e7d36](https://github.com/Hebilicious/acidcat/commit/f4e7d3661e3ebe3a362c5644b0fa61ce11353f54))
+* **cli:** read the value - of a document or of JSON text from standard input ([#271](https://github.com/Hebilicious/acidcat/issues/271)) ([590176e](https://github.com/Hebilicious/acidcat/commit/590176e7058b8b0a1d73ba6b59b7c8ddb430e37f))
+* **cli:** write nothing for a capability that has no output schema ([#259](https://github.com/Hebilicious/acidcat/issues/259)) ([097c98d](https://github.com/Hebilicious/acidcat/commit/097c98d63f82079abca3840fbd78a38007ee44be))
+* **cli:** write the value of a document output as it is ([#270](https://github.com/Hebilicious/acidcat/issues/270)) ([b230e65](https://github.com/Hebilicious/acidcat/commit/b230e65ac218f78bc71c3eb38de8036fd6765731))
+* **core:** forward the rest, serve until cancelled, and serve the application directly ([#264](https://github.com/Hebilicious/acidcat/issues/264)) ([b7904f0](https://github.com/Hebilicious/acidcat/commit/b7904f055a54f9d8f57ad2520ec793669ce99def))
+
+
+### Bug Fixes
+
+* **cli:** make the three cores agree on --help after --, an event outside the target and --cursor as a flag value ([#272](https://github.com/Hebilicious/acidcat/issues/272)) ([cf4f69e](https://github.com/Hebilicious/acidcat/commit/cf4f69ef0856b3889c4a7afe5de20df33707b83a))
+
 ## [0.19.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.18.0...@acid-cat/cli@0.19.0) (2026-11-25)
 
 

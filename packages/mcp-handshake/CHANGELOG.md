@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.20.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/mcp-handshake@0.19.0...@acid-cat/mcp-handshake@0.20.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cores:** share run-time code of the TypeScript cores in a bundled private package ([#266](https://github.com/Hebilicious/acidcat/issues/266))
+
+### Code Refactoring
+
+* **cores:** share run-time code of the TypeScript cores in a bundled private package ([#266](https://github.com/Hebilicious/acidcat/issues/266)) ([5e2d0d9](https://github.com/Hebilicious/acidcat/commit/5e2d0d9c6d24fb4e45e9cb15ebed7e5165b4c31f))
+
 ## [0.19.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/mcp-handshake@0.18.0...@acid-cat/mcp-handshake@0.19.0) (2026-11-25)
 
 

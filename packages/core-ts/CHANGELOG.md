@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.20.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.19.0...@acid-cat/core-ts@0.20.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** make the three cores agree on --help after --, an event outside the target and --cursor as a flag value ([#272](https://github.com/Hebilicious/acidcat/issues/272))
+* **cli:** read the value - of a document or of JSON text from standard input ([#271](https://github.com/Hebilicious/acidcat/issues/271))
+* **cli:** write the value of a document output as it is ([#270](https://github.com/Hebilicious/acidcat/issues/270))
+* **cores:** share run-time code of the TypeScript cores in a bundled private package ([#266](https://github.com/Hebilicious/acidcat/issues/266))
+* **core:** remove the commands of the application and the option remote of the command line ([#260](https://github.com/Hebilicious/acidcat/issues/260))
+* **cli:** write nothing for a capability that has no output schema ([#259](https://github.com/Hebilicious/acidcat/issues/259))
+
+### Features
+
+* **cli:** generate the declarations of a catalog for core-rust ([#255](https://github.com/Hebilicious/acidcat/issues/255)) ([13db9bd](https://github.com/Hebilicious/acidcat/commit/13db9bdbd2f01c14c5a808d9e90f7521ae1d8f2a))
+* **cli:** generate the declarations of a catalog for core-ts ([#254](https://github.com/Hebilicious/acidcat/issues/254)) ([44b97f3](https://github.com/Hebilicious/acidcat/commit/44b97f3367bad42d80d843e86f705e2c70602500))
+* **cli:** let an alias take positional arguments that the catalog declares ([#269](https://github.com/Hebilicious/acidcat/issues/269)) ([f4e7d36](https://github.com/Hebilicious/acidcat/commit/f4e7d3661e3ebe3a362c5644b0fa61ce11353f54))
+* **cli:** read the value - of a document or of JSON text from standard input ([#271](https://github.com/Hebilicious/acidcat/issues/271)) ([590176e](https://github.com/Hebilicious/acidcat/commit/590176e7058b8b0a1d73ba6b59b7c8ddb430e37f))
+* **cli:** write nothing for a capability that has no output schema ([#259](https://github.com/Hebilicious/acidcat/issues/259)) ([097c98d](https://github.com/Hebilicious/acidcat/commit/097c98d63f82079abca3840fbd78a38007ee44be))
+* **cli:** write the value of a document output as it is ([#270](https://github.com/Hebilicious/acidcat/issues/270)) ([b230e65](https://github.com/Hebilicious/acidcat/commit/b230e65ac218f78bc71c3eb38de8036fd6765731))
+* **core:** end a call with a call failure, and forward a declaration to a provider ([#257](https://github.com/Hebilicious/acidcat/issues/257)) ([b713938](https://github.com/Hebilicious/acidcat/commit/b713938eeea5bef10a7d2ef856d768796f6cbcf3))
+* **core:** forward the rest, serve until cancelled, and serve the application directly ([#264](https://github.com/Hebilicious/acidcat/issues/264)) ([b7904f0](https://github.com/Hebilicious/acidcat/commit/b7904f055a54f9d8f57ad2520ec793669ce99def))
+* **core:** give a handler the application of its session ([#262](https://github.com/Hebilicious/acidcat/issues/262)) ([490ce77](https://github.com/Hebilicious/acidcat/commit/490ce77c6611ad2d3524706dc87e453594dde620))
+* **core:** let a capability end its own call after a cancellation ([#258](https://github.com/Hebilicious/acidcat/issues/258)) ([a0fad54](https://github.com/Hebilicious/acidcat/commit/a0fad542a925165b27d37062078a7ce4d927d155))
+* **core:** remove the commands of the application and the option remote of the command line ([#260](https://github.com/Hebilicious/acidcat/issues/260)) ([4b8900c](https://github.com/Hebilicious/acidcat/commit/4b8900c02ea331fe0ae33f339895b4df56e49b5c))
+* **core:** write back the schema that a declaration carries ([#251](https://github.com/Hebilicious/acidcat/issues/251)) ([098a1a5](https://github.com/Hebilicious/acidcat/commit/098a1a5c6f6a866b101d356c9b81614aa75a8fae))
+
+
+### Bug Fixes
+
+* **cli:** make the three cores agree on --help after --, an event outside the target and --cursor as a flag value ([#272](https://github.com/Hebilicious/acidcat/issues/272)) ([cf4f69e](https://github.com/Hebilicious/acidcat/commit/cf4f69ef0856b3889c4a7afe5de20df33707b83a))
+* **core:** end the open subscriptions of a server that closes ([#261](https://github.com/Hebilicious/acidcat/issues/261)) ([fb189f6](https://github.com/Hebilicious/acidcat/commit/fb189f690b2a2a847be12d4e0248ef4b4053267f))
+
+
+### Code Refactoring
+
+* **cores:** share run-time code of the TypeScript cores in a bundled private package ([#266](https://github.com/Hebilicious/acidcat/issues/266)) ([5e2d0d9](https://github.com/Hebilicious/acidcat/commit/5e2d0d9c6d24fb4e45e9cb15ebed7e5165b4c31f))
+
 ## [0.19.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.18.0...@acid-cat/core-ts@0.19.0) (2026-11-25)
 
 

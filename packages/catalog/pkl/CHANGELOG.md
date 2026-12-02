@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.4.0...acid-cat-catalog@0.5.0) (2026-12-02)
+
+
+### Features
+
+* **cli:** let an alias take positional arguments that the catalog declares ([#269](https://github.com/Hebilicious/acidcat/issues/269)) ([f4e7d36](https://github.com/Hebilicious/acidcat/commit/f4e7d3661e3ebe3a362c5644b0fa61ce11353f54))
+
 ## [0.4.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.3.1...acid-cat-catalog@0.4.0) (2026-11-24)
 
 
