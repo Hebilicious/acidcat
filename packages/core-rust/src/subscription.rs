@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use crate::app::ErasedEmitted;
+use crate::app::EventSource;
 use crate::outcome::{CallFailure, Defect, Kind};
 
 /// One thing that happened, in its JSON form (spec/events.md#occurrences).
@@ -163,7 +163,7 @@ pub(crate) type PayloadCheck = Box<dyn Fn(&Value) -> Option<String> + Send + Syn
 
 pub(crate) struct Parts {
     pub(crate) name: String,
-    pub(crate) source: BoxStream<'static, Result<ErasedEmitted, Defect>>,
+    pub(crate) source: EventSource,
     pub(crate) check: PayloadCheck,
     pub(crate) limit: usize,
     pub(crate) closing: CancellationToken,
@@ -199,7 +199,7 @@ async fn pump(shared: Arc<Shared>, parts: Parts) {
 async fn produce(shared: Arc<Shared>, parts: Parts) {
     let Parts {
         name,
-        mut source,
+        source,
         check,
         limit,
         closing,
@@ -212,6 +212,22 @@ async fn produce(shared: Arc<Shared>, parts: Parts) {
             INTERNAL_MESSAGE,
         )));
     };
+    let mut source = match source {
+        EventSource::Ready(stream) => stream,
+        EventSource::Forwarded(open) => {
+            let opened = tokio::select! {
+                biased;
+                () = shared.stop.cancelled() => return,
+                () = closing.cancelled() => return shared.end(Ending::Failed(CallFailure::cancelled())),
+                opened = AssertUnwindSafe(open).catch_unwind() => opened,
+            };
+            match opened {
+                Err(panic) => return fail(Defect::from_panic(panic)),
+                Ok(Err(refusal)) => return shared.end(Ending::Failed(refusal)),
+                Ok(Ok(stream)) => stream,
+            }
+        }
+    };
     loop {
         let item = tokio::select! {
             biased;
@@ -222,7 +238,15 @@ async fn produce(shared: Arc<Shared>, parts: Parts) {
         let emitted = match item {
             Err(panic) => return fail(Defect::from_panic(panic)),
             Ok(None) => return shared.end(Ending::Complete),
-            Ok(Some(Err(defect))) => return fail(defect),
+            Ok(Some(Err(defect))) => match defect.call_failure() {
+                Some(failure) => {
+                    return shared.end(Ending::Failed(CallFailure::new(
+                        Kind::Internal,
+                        failure.message.clone(),
+                    )));
+                }
+                None => return fail(defect),
+            },
             Ok(Some(Ok(emitted))) => emitted,
         };
         if emitted.event_id.as_deref() == Some("") {

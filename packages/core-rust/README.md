@@ -94,8 +94,9 @@ async fn main() {
 | `state(f)` | The [state](../../spec/invocation.md#state): returns a `watch::Receiver<T>` for each session. `T` gives the state schema. Read it with `Session::state(id)` |
 | `input_schema`, `output_schema`, `failure_schemas`, `state_schema` | Set a schema that you write yourself, for example with `serde_json::json!` or from a catalog file. The catalog has this schema unchanged |
 | `run(f)` | The work: `f(input, call)` returns a future of `Result<value, RunError<failure>>` |
+| `forward(f)` | In place of `run`: [forward](#forward-to-a-provider) each call to the provider that `f(context)` gives |
 
-The work returns `Ok(value)`, or `fail(failure)` for a failure. An error (through `?` or a `Defect`) or a panic becomes the call failure `internal`, with no internal data in its message. `App::on_defect` records the cause; by default it writes to standard error.
+The work returns `Ok(value)`, or `fail(failure)` for a failure. `fail_call(CallFailure::new(Kind::Unavailable, "The pump is starting."))` ends the call with that call failure, and each surface gives the client its kind and its message. `?` on an error that is a `CallFailure` does the same. Any other error (through `?` or a `Defect`) or a panic becomes the call failure `internal`, with no internal data in its message. `App::on_defect` records the cause; by default it writes to standard error.
 
 On cancellation, the core drops the work's future and cancels `call.cancel_token()`. `call.context()` gives the services, and `call.target()` the session's target, such as `mcp` or `cli`. A subscription has the same two methods.
 
@@ -107,6 +108,8 @@ An optional `Option` field takes the value of its type, not `null`, so add `#[se
 
 - `Emitted::new(data)` is one occurrence. `event_id`, `timestamp`, `cursor` and `truncated` set its other members.
 - The end of the stream completes the subscription. An `Err` item or a panic ends it with `internal`. The core drops the stream when the subscription is cancelled or the session closes. See [Ending](../../spec/events.md#ending).
+- An `Err` item whose cause is a `CallFailure` (`Defect::from(failure)`) ends the subscription with `internal` and the message of that call failure, also before the first occurrence. `try_subscribe(f)` is `subscribe` for a provider that can refuse the subscription before it starts: `f` returns `Result<stream, CallFailure>`, and the client gets the `Err` call failure with its kind.
+- `forward(f)`, in place of `subscribe`, [forwards](#forward-to-a-provider) each subscription to the provider that `f(context)` gives.
 - `subscription.cursor()` and `subscription.max_age_ms()` tell the provider where to [resume](../../spec/events.md#resuming).
 
 ## The application
@@ -309,9 +312,53 @@ cli_main(app, context, CliOptions::new("aircon", "1.0.0").output(output)).await;
 
 The generic layout writes a string as it is and a number as JSON. An array of scalars is joined with `, ` (`(none)` when empty), an array of flat objects is a table, and any other array is a `- ` list. An object is one aligned `key  value` line per scalar member, and `key:` with an indented layout for other members. An empty object is `(empty)`.
 
+### Forward to a provider
+
+The trait `Provider` has the three operations of a target: `capabilities(cancel)` gives the availability of each capability, `invoke(id, input, cancel)` calls one, and `subscribe(id, input, options)` subscribes to an event with the cursor and `max_age_ms` of `SubscribeOptions`. No method fails in another way than with a call failure. `HttpClient` is a provider, and so is a `Session`.
+
+`Capability::forward(f)` and `Event::forward(f)` [forward](../../spec/invocation.md#forwarding) a declaration to the provider that `f(context)` gives, so each session can have its own. A generated declaration works, with no `run` or `subscribe`. A program can run some capabilities itself and forward the others. Here `status_export` runs in the program:
+
+```rust,ignore
+let server: Arc<dyn Provider> = Arc::new(HttpClient::new("http://pi.local:8080/cli")?);
+let to = move |_: &Unit| server.clone();
+let app = catalog::application()
+    .capability(catalog::aircon_power_set().forward(to.clone()))
+    .capability(status_export())
+    .event(catalog::aircon_status_changed().forward(to))
+    .build()?;
+```
+
+- The session validates the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
+- The outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas of the declaration.
+- A forwarded event gives the occurrences of the provider, with their cursors. The session does not check them against the payload schema. The cursor and `max_age_ms` of the client go to the provider. If the provider refuses the subscription (its `subscribe` gives `Err`), the client gets that call failure with its kind. If its stream gives an `Err` call failure, the client gets `internal` with its message. `Session::open_subscription`, which the surfaces use, waits until the provider accepts the subscription, so a refusal is the answer to the subscription. `Session::subscribe` gives the occurrences at once, and a refusal ends them with its call failure.
+- The cancellation token of the call or the subscription goes to the provider.
+- `Session::capabilities(cancel)` and `list` of the command line show the availability that the provider gives. A capability that the provider does not serve is unavailable in `list`. MCP and HTTP show a forwarded capability as available; if the provider refuses a call as `unavailable`, the call fails as `unavailable`.
+- A forwarded capability keeps its state schema in the catalog, and has no state in a session: `Session::state(id)` gives `None`. It has no availability of its own: `forward` drops an `availability` of the declaration.
+
+A provider that you write implements `Provider`. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
+
+```rust,ignore
+struct Quiet(HttpClient);
+
+impl Provider for Quiet {
+    fn capabilities<'a>(&'a self, cancel: &'a CancellationToken) -> BoxFuture<'a, Result<Vec<(String, Availability)>, CallFailure>> {
+        Provider::capabilities(&self.0, cancel)
+    }
+
+    fn invoke<'a>(&'a self, id: &'a str, input: Value, cancel: &'a CancellationToken) -> BoxFuture<'a, Outcome> {
+        let input = if id == "aircon.fan.set" { json!({ "speed": "low" }) } else { input };
+        Provider::invoke(&self.0, id, input, cancel)
+    }
+
+    fn subscribe<'a>(&'a self, id: &'a str, input: Value, options: SubscribeOptions) -> BoxFuture<'a, Result<OccurrenceStream, CallFailure>> {
+        Provider::subscribe(&self.0, id, input, options)
+    }
+}
+```
+
 ### A command line for a server
 
-`CliOptions::remote(client)` makes the command line a [client of a server's HTTP surface](../../spec/surfaces/cli.md#server):
+`CliOptions::remote(client)` makes the command line send every call and subscription to a [server's HTTP surface](../../spec/surfaces/cli.md#server). To send only some of them, [forward](#forward-to-a-provider) them instead:
 
 ```rust,ignore
 let client = HttpClient::new("http://pi.local:8080/cli")?.header("Authorization", &format!("Bearer {token}"))?;

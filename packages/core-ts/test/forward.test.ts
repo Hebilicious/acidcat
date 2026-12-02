@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import { isJsonObject } from "@acid-cat/spec-ts";
+import { z } from "zod";
+
+import {
+  CallFailureError,
+  callFailure,
+  defineApp,
+  defineCapability,
+  defineEvent,
+  forwardCapability,
+  forwardEvent,
+  httpClient,
+  httpHandler,
+  mcpHandler,
+  runCli,
+  runMcpStdio,
+  unavailable,
+} from "../src/index.ts";
+import type { AnyCapability, AnyEventDefinition, App, Provider } from "../src/index.ts";
+import { serve } from "../src/node.ts";
+import { fixture, options, toJsonSchema } from "./fixture.ts";
+import { mcpHeaders } from "./mcp-headers.ts";
+
+const parse = (text: string): unknown => JSON.parse(text);
+
+const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28" };
+
+async function cli(app: App, args: readonly string[]) {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const code = await runCli(app, { name: "program", version: "0.0.0", context: {}, toJsonSchema }, args, { stdout: (text) => stdout.push(text), stderr: (text) => stderr.push(text) });
+  return { code, stdout, stderr };
+}
+
+async function mcpStdioCall(app: App, name: string, args: object): Promise<unknown> {
+  const { promise: answer, resolve } = Promise.withResolvers<unknown>();
+  async function* input() {
+    yield `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: META } })}\n`;
+    await answer;
+  }
+  await runMcpStdio(app, { name: "program", version: "0.0.0", target: "cli", context: {}, toJsonSchema }, { input: input(), write: (text) => resolve(JSON.parse(text)) });
+  return answer;
+}
+
+const pump = defineApp({
+  targets: { cli: { surfaces: ["cli", "mcp", "http"] } },
+  capabilities: [defineCapability({ id: "pump.start", description: "Start the pump.", audience: ["cli"], run: () => callFailure("unavailable", "The pump is starting.") })],
+  events: [
+    defineEvent({
+      id: "pump.levels",
+      description: "The level of the pump changed.",
+      audience: ["cli"],
+      input: z.object({ refuse: z.boolean().optional() }),
+      payload: z.object({ level: z.number() }),
+      subscribe({ refuse }) {
+        if (refuse === true) return callFailure("unavailable", "The pump is off.");
+        return (async function* () {
+          yield* [];
+          throw new CallFailureError(callFailure("unavailable", "The pump is off."));
+        })();
+      },
+    }),
+  ],
+});
+
+describe("a handler that ends with a call failure", () => {
+  test("gives its kind and its message to the command line, MCP and HTTP", async () => {
+    const run = await cli(pump, ["pump", "start"]);
+    assert.equal(run.code, 4);
+    assert.deepEqual(run.stderr.map(parse), [{ kind: "unavailable", message: "The pump is starting." }]);
+
+    const mcp = mcpHandler(pump, { name: "pump", version: "0.0.0", allowedOrigins: [], target: "cli", context: {}, toJsonSchema });
+    const params = { name: "pump.start", arguments: {}, _meta: META };
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
+    const answer = await mcp(new Request("https://pump.example/mcp", { method: "POST", headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28", ...mcpHeaders("tools/call", params) }, body }));
+    assert.partialDeepStrictEqual(await answer.json(), { result: { isError: true, content: [{ type: "text", text: JSON.stringify({ kind: "unavailable", message: "The pump is starting." }) }] } });
+
+    const http = httpHandler(pump, { allowedOrigins: [], target: "cli", context: {}, toJsonSchema });
+    const called = await http(new Request("https://pump.example/capabilities/pump.start", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
+    assert.equal(called.status, 503);
+    assert.deepEqual(await called.json(), { kind: "unavailable", message: "The pump is starting." });
+  });
+
+  test("refuses a subscription at its start with its kind, and ends a stream that fails with internal", async () => {
+    const http = httpHandler(pump, { allowedOrigins: [], target: "cli", context: {}, toJsonSchema });
+    const watch = async (input: { readonly refuse?: true }) => {
+      const run = await cli(pump, ["watch", "pump.levels", ...(input.refuse === true ? ["--refuse"] : [])]);
+      const answer = await http(new Request("https://pump.example/events/pump.levels", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }));
+      return [run.code, run.stderr, answer.status, await answer.text()];
+    };
+    const refused = JSON.stringify({ kind: "unavailable", message: "The pump is off." });
+    const failed = JSON.stringify({ kind: "internal", message: "The pump is off." });
+    assert.deepEqual(await watch({ refuse: true }), [4, [refused], 503, refused]);
+    assert.deepEqual(await watch({}), [5, [failed], 200, `event: error\ndata: ${failed}\n\n`]);
+
+    const mcp = mcpHandler(pump, { name: "pump", version: "0.0.0", allowedOrigins: [], target: "cli", context: {}, toJsonSchema });
+    const params = { name: "pump.levels", arguments: { refuse: true }, _meta: META };
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/stream", params });
+    const answer = await mcp(new Request("https://pump.example/mcp", { method: "POST", headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28", ...mcpHeaders("events/stream", params) }, body }));
+    assert.deepEqual(await answer.json(), { jsonrpc: "2.0", id: 1, error: { code: -32603, message: "The pump is off.", data: { kind: "unavailable" } } });
+  });
+});
+
+const declared = ({ id, description, audience, input, output, failures }: AnyCapability<never>) => ({ id, description, audience, input, output, failures });
+
+const fixtureCapability = (id: string): AnyCapability<never> => {
+  const found = fixture.capabilities.find((capability) => capability.id === id);
+  if (found === undefined) throw new Error(`The fixture has no capability ${id}.`);
+  return found;
+};
+
+const ticks = (): AnyEventDefinition<never> => {
+  const found = fixture.events?.find((event) => event.id === "fixture.ticks");
+  if (found === undefined) throw new Error("The fixture has no event fixture.ticks.");
+  return found;
+};
+
+const localGate = () => ({ getSnapshot: () => unavailable("local gate"), subscribe: () => ({ unsubscribe: () => undefined }) });
+
+function forwarding(provider: Provider): App {
+  const to = () => provider;
+  const { id, description, audience, input } = ticks();
+  return defineApp({
+    targets: { cli: { surfaces: ["cli", "mcp"] } },
+    capabilities: [
+      forwardCapability({ ...declared(fixtureCapability("fixture.echo")), availability: localGate }, to),
+      forwardCapability(declared(fixtureCapability("fixture.refuse")), to),
+      forwardCapability(declared(fixtureCapability("fixture.crash")), to),
+      forwardCapability(declared(fixtureCapability("fixture.toggle")), to),
+      forwardCapability({ ...declared(fixtureCapability("fixture.switch.set")), input: z.record(z.string(), z.unknown()) }, to),
+      forwardCapability({ ...declared(fixtureCapability("fixture.hidden")), audience: ["cli"] }, to),
+    ],
+    events: [forwardEvent({ id, description, audience, input, payload: z.object({ n: z.string() }) }, to)],
+  });
+}
+
+async function server(context: { after: (fn: () => Promise<void>) => void }): Promise<string> {
+  const served = await serve(httpHandler(fixture, { allowedOrigins: [], target: "cli", ...options() }), { port: 0 });
+  context.after(() => served.close());
+  return served.url;
+}
+
+describe("a forwarded declaration", () => {
+  test("gives the outcome of the server unchanged, and list shows the availability that the server gives", async (context) => {
+    const app = forwarding(httpClient(await server(context)));
+    const outcome = async (args: readonly string[]) => {
+      const run = await cli(app, args);
+      return { code: run.code, out: run.stdout.map(parse), err: run.stderr.map(parse) };
+    };
+    assert.deepEqual(await outcome(["fixture", "echo", "--text", "hi"]), { code: 0, out: [{ text: "hi" }], err: [] });
+    assert.deepEqual(await outcome(["fixture", "refuse"]), { code: 1, out: [{ _tag: "Refused", reason: "No." }], err: [] });
+    assert.deepEqual(await outcome(["fixture", "crash"]), { code: 5, out: [], err: [{ kind: "internal", message: "The capability failed." }] });
+    assert.deepEqual(await outcome(["fixture", "hidden"]), { code: 2, out: [], err: [{ kind: "unknown-capability", message: "There is no capability fixture.hidden." }] });
+    const invalid = await outcome(["call", "fixture.switch.set", '{"on":"yes"}']);
+    assert.partialDeepStrictEqual(invalid, { code: 3, out: [], err: [{ kind: "invalid-input" }] });
+    assert.deepEqual(await outcome(["call", "fixture.switch.set", '{"on":false}']), { code: 0, out: [null], err: [] });
+    assert.deepEqual(await outcome(["fixture", "toggle"]), { code: 4, out: [], err: [{ kind: "unavailable", message: "The switch is off." }] });
+
+    const [listed] = (await outcome(["list"])).out;
+    assert.ok(Array.isArray(listed));
+    const entry = (id: string): unknown => listed.find((item: unknown) => isJsonObject(item) && item.id === id);
+    assert.partialDeepStrictEqual(entry("fixture.echo"), { available: true });
+    assert.partialDeepStrictEqual(entry("fixture.toggle"), { available: false, reason: "The switch is off." });
+    assert.partialDeepStrictEqual(entry("fixture.hidden"), { available: false, reason: "The server does not serve this capability." });
+  });
+
+  test("gives the occurrences of the server with their cursors, and resumes after a cursor", async (context) => {
+    const app = forwarding(httpClient(await server(context)));
+    const all = await cli(app, ["watch", "fixture.ticks", "--count", "3"]);
+    assert.equal(all.code, 0);
+    assert.partialDeepStrictEqual(
+      all.stdout.map(parse),
+      [1, 2, 3].map((n) => ({ eventId: String(n), name: "fixture.ticks", data: { n }, cursor: String(n) })),
+    );
+    const resumed = await cli(app, ["watch", "fixture.ticks", "--count", "3", "--cursor", "1"]);
+    assert.deepEqual(
+      resumed.stdout.map(parse).map((item) => isJsonObject(item) ? item.cursor : undefined),
+      ["2", "3"],
+    );
+  });
+
+  test("goes to a provider of the program that changes the input of one capability, through the command line and MCP through stdio", async (context) => {
+    const client = httpClient(await server(context));
+    const inputs: unknown[] = [];
+    const shouting: Provider = {
+      capabilities: (callOptions) => client.capabilities(callOptions),
+      invoke: (id, input, callOptions) => {
+        inputs.push(input);
+        return client.invoke(id, id === "fixture.echo" && isJsonObject(input) && typeof input.text === "string" ? { ...input, text: input.text.toUpperCase() } : input, callOptions);
+      },
+      subscribe: (id, input, subscribeOptions) => client.subscribe(id, input, subscribeOptions),
+    };
+    const app = forwarding(shouting);
+    const run = await cli(app, ["fixture", "echo", "--text", "hi"]);
+    assert.deepEqual([run.code, run.stdout], [0, [JSON.stringify({ text: "HI" })]]);
+    await cli(app, ["call", "fixture.refuse", '{"x":42}']);
+    assert.deepEqual(inputs.at(-1), {});
+    assert.partialDeepStrictEqual(await mcpStdioCall(app, "fixture.echo", { text: "hi" }), { id: 1, result: { structuredContent: { text: "HI" } } });
+  });
+});

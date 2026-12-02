@@ -1,36 +1,27 @@
 import { CALL_FAILURE_KINDS, callFailure, isOccurrence, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
-import { Context, Effect, Layer, Option, Result, Schema, Scope, Stream } from "effect";
+import type { CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
+import { Context, Effect, Layer, Option, Result, Schema, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { HttpClientResponse } from "effect/http";
 
+import type { Listed, Shape } from "../Provider.ts";
 import { CallFailed } from "../Session.ts";
 
 const MAXIMUM_ANSWER = 64 * 1024 * 1024;
 
-export type Listed = { readonly id: string } & Availability;
+export type { Listed } from "../Provider.ts";
 
-export interface Client {
+/**
+ * A client of the HTTP surface of a server. It is a provider of the target of the server: `capabilities` is
+ * `GET {base}/capabilities`, `invoke` is `POST {base}/capabilities/{id}`, and `subscribe` is `POST {base}/events/{id}`,
+ * with the cursor in `Last-Event-ID` and `maxAgeMs` in the query. A server that does not answer is the call failure
+ * `unavailable`, and an answer that the HTTP surface does not give is `internal`. A cursor that is not a header value
+ * fails with `invalid-input`, and the client sends no request. An interrupt closes the request, and the server then
+ * cancels the call or the subscription.
+ */
+export interface Client extends Shape {
   /** The base URL, with no `/` at the end, for example `http://pi.local:8080/cli`. */
   readonly base: string;
-  /**
-   * The capabilities of the target of the server, with their availability: `GET {base}/capabilities`. It fails with
-   * `unavailable` when the server does not answer, and with `internal` when the answer is not of the HTTP surface.
-   */
-  readonly capabilities: Effect.Effect<ReadonlyArray<Listed>, CallFailed>;
-  /**
-   * Call a capability: `POST {base}/capabilities/{id}`. The outcome is in its JSON form, and the effect never fails.
-   * Interrupt the effect to cancel the call: the client closes the request, and the server cancels the call.
-   */
-  readonly invoke: (id: string, input: unknown) => Effect.Effect<Outcome<unknown, unknown>>;
-  /**
-   * Subscribe to an event: `POST {base}/events/{id}`, with the cursor in `Last-Event-ID` and `maxAgeMs` in the query.
-   * The effect succeeds when the server sends the stream of server-sent events. It fails with the call failure of the
-   * server before the first occurrence. The stream ends at `complete`, and fails at `error` with its call failure, or
-   * with `internal` when the connection breaks. Close the scope, or interrupt the stream, to cancel the subscription.
-   * A cursor that is not a header value fails with `invalid-input`, and the client sends no request.
-   */
-  readonly subscribe: (id: string, input: unknown, options?: Resume) => Effect.Effect<Stream.Stream<Occurrence, CallFailed>, CallFailed, Scope.Scope>;
 }
 
 export interface ClientOptions {

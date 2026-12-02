@@ -1,11 +1,12 @@
-import { AVAILABLE, callFailure, occurrenceOf, targetCatalog } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogDocument, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
+import { AVAILABLE, callFailure, occurrenceOf, targetCatalog, unavailable } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CatalogDocument, Emitted, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Cause, Context, Data, Effect, Exit, Fiber, FiberSet, Queue, Ref, Schema, Scope, Stream, SubscriptionRef } from "effect";
 
 import * as App from "./App.ts";
 import type * as Capability from "./Capability.ts";
 import type * as Event from "./Event.ts";
 import { changesAfter, readable } from "./internal/changes.ts";
+import type { Listed, Shape } from "./Provider.ts";
 import { resumeIssue } from "./internal/resume.ts";
 import { register } from "./internal/served.ts";
 
@@ -20,12 +21,12 @@ export class CallFailed extends Data.TaggedError("CallFailed")<CallFailure> {}
 
 export interface Executable<Input, Value, Failure, R> {
   readonly id: string;
-  readonly run: (input: Input) => Effect.Effect<Value, Failure, R>;
+  readonly run: (input: Input) => Effect.Effect<Value, Failure | CallFailed, R>;
 }
 
 export interface Preparable<Value, Failure, R> {
   readonly id: string;
-  readonly prepare: (input: unknown) => Effect.Effect<Effect.Effect<Value, Failure, R>, string>;
+  readonly prepare: (input: unknown) => Effect.Effect<Effect.Effect<Value, Failure | CallFailed, R>, string>;
 }
 
 export interface Followable<Input, Payload, R> {
@@ -55,7 +56,7 @@ export interface Options {
 
 export const DEFAULT_EVENT_BUFFER = 1024;
 
-export interface Session<R = never> {
+export interface Session<R = never> extends Shape {
   readonly target: string;
   /**
    * The catalog of the target (spec/catalog.md#the-catalog-of-a-target). Surfaces take names, descriptions and schemas from it. The
@@ -63,6 +64,12 @@ export interface Session<R = never> {
    */
   readonly catalog: CatalogDocument;
   readonly availability: (id: string) => Effect.Effect<Availability>;
+  /**
+   * The availability of each capability of the target. A forwarded capability has the availability that its provider
+   * gives: a capability that the provider does not serve is not in the list, and a call failure of the provider makes
+   * each capability that the session forwards to it unavailable, with the message of the call failure.
+   */
+  readonly capabilities: Effect.Effect<ReadonlyArray<Listed>>;
   /**
    * An event each time the availability of a capability changes, after the stream starts. The stream follows the
    * availability refs only while it runs.
@@ -166,11 +173,15 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       return entry.availability === undefined ? Effect.succeed(AVAILABLE) : SubscriptionRef.get(entry.availability);
     };
 
-    const call = <A, E>(program: Effect.Effect<A, E, R>) =>
+    const call = <A, E>(program: Effect.Effect<A, E | CallFailed, R>) =>
       Effect.gen(function* () {
-        const fiber = yield* FiberSet.run(running, inSession(program));
+        const settled = program.pipe(
+          Effect.map((value): Outcome<A, E> => ({ ok: true, value })),
+          Effect.catchIf(isCallFailed, (failed) => Effect.succeed<Outcome<A, E>>(callFailure(failed.kind, failed.message))),
+        );
+        const fiber = yield* FiberSet.run(running, inSession(settled));
         const exit = yield* Fiber.await(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
-        if (Exit.isSuccess(exit)) return { ok: true as const, value: exit.value };
+        if (Exit.isSuccess(exit)) return exit.value;
         const failure = Cause.findErrorOption(exit.cause);
         if (failure._tag === "Some") return { ok: false as const, error: failure.value };
         if (Cause.hasInterruptsOnly(exit.cause)) return callFailure("cancelled", "The call was cancelled.");
@@ -203,6 +214,8 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
             return callFailure("invalid-input", outcome.error.message);
           case "Failure":
             return { ok: false as const, error: outcome.error.error };
+          case "CallFailed":
+            return outcome.error.failure;
           case "Disagrees":
             return callFailure("internal", "The capability returned a value that does not agree with its schema.");
         }
@@ -211,7 +224,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
     const invoke = (id: string, input: unknown): Effect.Effect<Outcome<unknown, unknown>> =>
       throughPipeline(id, (pipeline) => pipeline.invoke(input));
 
-    const perform = <A, E>(capability: { readonly id: string }, prepared: Effect.Effect<Effect.Effect<A, E, R>, string>) =>
+    const perform = <A, E>(capability: { readonly id: string }, prepared: Effect.Effect<Effect.Effect<A, E | CallFailed, R>, string>) =>
       Effect.gen(function* () {
         const admitted = yield* admit(capability.id, capability);
         if ("kind" in admitted) return admitted;
@@ -244,12 +257,26 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
           ...(resume.maxAgeMs === undefined ? {} : { maxAgeMs: resume.maxAgeMs }),
         };
         const buffer = yield* truncatingBuffer<P>(capacity);
-        const provider = Stream.suspend(() => opener(where)).pipe(
+        const subscriptionScope = yield* Effect.scope;
+        const opening = yield* FiberSet.run(running, inSession(Scope.provide(Effect.suspend(() => opener(where)), subscriptionScope)));
+        const opened = yield* Fiber.await(opening).pipe(Effect.onInterrupt(() => Fiber.interrupt(opening)));
+        if (Exit.isFailure(opened) && Cause.hasInterruptsOnly(opened.cause)) {
+          return yield* new CallFailed(callFailure("cancelled", "The subscription was cancelled."));
+        }
+        const stream: Stream.Stream<Emitted<P>, Event.PayloadDisagrees | CallFailed, R> = yield* Exit.match(opened, {
+          onSuccess: Effect.succeed,
+          onFailure: (cause) => Effect.catchDefect(Effect.failCause(cause), (defect) => Effect.succeed(Stream.die(defect))),
+        });
+        const provider = stream.pipe(
           Stream.runForEach((emitted) => Effect.sync(() => buffer.offer(occurrenceOf(id, emitted, newEventId, () => new Date())))),
           Effect.exit,
           Effect.flatMap((exit) => {
             if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) return buffer.end;
-            const disagrees = Cause.findErrorOption(exit.cause)._tag === "Some";
+            const error = Cause.findErrorOption(exit.cause);
+            if (error._tag === "Some" && error.value instanceof CallFailed) {
+              return buffer.fail(new CallFailed(callFailure("internal", error.value.message)));
+            }
+            const disagrees = error._tag === "Some";
             return Effect.logError(disagrees ? "An event gave a payload that does not agree with its schema" : "An event failed with a defect", Cause.pretty(exit.cause)).pipe(
               Effect.andThen(buffer.fail(new CallFailed(callFailure("internal", disagrees ? "The event gave a payload that does not agree with its schema." : "The event failed.")))),
             );
@@ -262,6 +289,26 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       });
 
     const subscribe: Session<R>["subscribe"] = (id, input, resume) => start(id, undefined, (event) => event.pipeline.prepare(input), resume);
+
+    const capabilities: Effect.Effect<ReadonlyArray<Listed>> = Effect.gen(function* () {
+      const asked = new Map<Shape, Effect.Effect<ReadonlyArray<Listed>, CallFailed>>();
+      const listed: Listed[] = [];
+      for (const [id, { capability }] of served) {
+        if (capability.forwardedTo === undefined) {
+          listed.push({ id, ...(yield* availabilityOf(id)) });
+          continue;
+        }
+        const provider = yield* inSession(capability.forwardedTo);
+        const answer = asked.get(provider) ?? (yield* Effect.cached(provider.capabilities));
+        asked.set(provider, answer);
+        const forwarded = yield* Effect.match(answer, {
+          onFailure: (failure): Availability | undefined => unavailable(failure.message),
+          onSuccess: (served) => served.find((each) => each.id === id),
+        });
+        if (forwarded !== undefined) listed.push({ ...forwarded, id });
+      }
+      return listed;
+    });
     const follow: Session<R>["follow"] = (event, input, resume) => start(event.id, event, () => event.open(input), resume);
 
     const availabilityRefs = [...served.values()].flatMap(({ availability }) => (availability === undefined ? [] : [readable(availability)]));
@@ -280,6 +327,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         return (catalog ??= targetCatalog(App.document(app), options.target));
       },
       availability: availabilityOf,
+      capabilities,
       changes,
       state: stateOf,
       invoke,
@@ -329,6 +377,8 @@ const truncatingBuffer = <P>(capacity: number): Effect.Effect<TruncatingBuffer<P
   });
 
 const newEventId = (): string => globalThis.crypto.randomUUID();
+
+const isCallFailed = (error: unknown): error is CallFailed => error instanceof CallFailed;
 
 const lift = <Value, Failure>(outcome: Effect.Effect<Outcome<Value, Failure>>): Effect.Effect<Value, Failure | CallFailed> =>
   Effect.gen(function* () {

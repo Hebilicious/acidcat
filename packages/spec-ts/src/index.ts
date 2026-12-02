@@ -51,6 +51,7 @@ export {
   MCP_SERVER_CARD_SCHEMA,
   MCP_SUBSCRIPTION_ID,
   MCP_UNKNOWN_TOOL,
+  MISSING_CAPABILITY_MESSAGE,
   SSE_MEDIA_TYPE,
 } from "./facts.generated.ts";
 
@@ -526,9 +527,9 @@ export async function readBounded(
 
 export const MCP_REJECTIONS: { readonly [R in Rejection]: { readonly status: number; readonly code?: number } } = REJECTIONS;
 
-/** The JSON-RPC error for a call failure of a subscription before its first occurrence. */
 export function mcpSubscribeError(failure: CallFailure): { readonly code: number; readonly message: string; readonly data?: JsonObject } {
   if (failure.kind === "unknown-capability") return { code: MCP_EVENT_ERRORS.notFound, message: failure.message, data: { kind: "event" } };
+  if (failure.kind === "unavailable") return { code: MCP_EVENT_ERRORS.internal, message: failure.message, data: { kind: "unavailable" } };
   if (failure.kind === "invalid-input") return { code: MCP_EVENT_ERRORS.invalidParams, message: failure.message };
   return { code: MCP_EVENT_ERRORS.internal, message: failure.message };
 }

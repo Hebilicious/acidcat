@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { writeFile } from "node:fs/promises";
 
-import { cliMain, httpClient } from "@acid-cat/core-ts";
+import { cliMain, defineApp, forwardCapability, forwardEvent, httpClient } from "@acid-cat/core-ts";
 import type { HttpClient } from "@acid-cat/core-ts";
 import { unixSocketFetch } from "@acid-cat/core-ts/node";
 import { aircon, output, Unit } from "./aircon.ts";
+
+import * as catalog from "./catalog.generated.ts";
 
 let remote: HttpClient | undefined;
 const url = process.env.AIRCON_URL;
@@ -17,4 +19,19 @@ if (url !== undefined) {
     process.exit(2);
   }
 }
-cliMain(aircon, { name: "aircon", version: "0.1.0", context: { unit: new Unit(), writeFile }, remote, output });
+const provider = remote;
+const app = provider === undefined ? aircon : defineApp({
+  ...catalog.application,
+  capabilities: [
+    forwardCapability(catalog.airconFanSet, () => provider),
+    forwardCapability(catalog.airconFirmwareUpdate, () => provider),
+    forwardCapability(catalog.airconModeSet, () => provider),
+    forwardCapability(catalog.airconPowerSet, () => provider),
+    forwardCapability(catalog.airconScheduleSet, () => provider),
+    forwardCapability(catalog.airconStatusExport, () => provider),
+    forwardCapability(catalog.airconStatusGet, () => provider),
+    forwardCapability(catalog.airconTemperatureSet, () => provider),
+  ],
+  events: [forwardEvent(catalog.airconStatusChanged, () => provider)],
+});
+cliMain(app, { name: "aircon", version: "0.1.0", context: { unit: new Unit(), writeFile }, output });

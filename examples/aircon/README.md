@@ -100,7 +100,7 @@ cargo run --manifest-path core-rust/Cargo.toml -- cli --off
 
 ### Control a unit in another process
 
-Each core can serve the [HTTP surface](../../spec/surfaces/cli.md#server) of the `cli` target and prints its URL. With `AIRCON_URL` set, the command line sends every call and subscription to that server. Start each server in its own terminal:
+Each core can serve the [HTTP surface](../../spec/surfaces/cli.md#server) of the `cli` target and prints its URL. With `AIRCON_URL` set, the command line [forwards](../../spec/invocation.md#forwarding) the capabilities and the event of the unit to the HTTP client of that server. It builds them from the generated declarations (`catalog.generated.*`) with no handler: `forwardCapability` and `forwardEvent` in core-ts, `Capability.forward` and `Event.forward` with the service `Provider.Provider` in core-effect, and `.forward(...)` in core-rust. `list` then shows the availability that the server gives. Start each server in its own terminal:
 
 ```sh
 node core-ts/serve.ts 0.0.0.0:8080
@@ -130,7 +130,7 @@ AIRCON_SOCKET=aircon-rust.sock AIRCON_URL=http://localhost/cli core-rust/target/
 node core-ts/cli.ts aircon status export --path status.json
 ```
 
-The MCP servers, WebMCP and the APIs fail with `unknown-capability`. The remote command-line server serves the `cli` target, so it has the capability and fails with `WriteFailed`.
+The MCP servers, WebMCP and the APIs fail with `unknown-capability`. The server of the command line serves the `cli` target, so it has the capability and fails with `WriteFailed`.
 
 ## MCP server through stdio
 

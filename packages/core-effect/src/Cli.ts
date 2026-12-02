@@ -20,9 +20,10 @@ import {
   commandPath,
   isCallFailure,
   isJsonObject,
+  MISSING_CAPABILITY_MESSAGE,
   ownMember,
+  unavailable,
 } from "@acid-cat/spec-ts";
-import { unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogDocument, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Console, Context, Effect, Exit, Logger, Option, Predicate, Schema, Scope, Stdio, Stream } from "effect";
 import { Argument, CliConfig, CliError, CliOutput, Command, CommandSpec, Flag, Primitive } from "effect/cli";
@@ -34,6 +35,7 @@ import type * as Http from "./Http.ts";
 import { filled, formOf, hasColor, layout, outputErrors, outputFlagHelp, outputRun, programArguments, ui } from "./internal/human.ts";
 import type { Environment, Form, OutputFlag, Ui } from "./internal/human.ts";
 import { MESSAGES, PROGRAM_FLAGS, RESERVED_FLAGS } from "./internal/output.generated.ts";
+import type * as Provider from "./Provider.ts";
 import * as Session from "./Session.ts";
 
 export { formOf, layout } from "./internal/human.ts";
@@ -78,8 +80,9 @@ export interface Options<Commands extends ReadonlyArray<Command.Command.Any> = r
   /**
    * The HTTP surface of the application on a server (spec/surfaces/cli.md#server), from `Http.client`. With it, the
    * command line sends each call, the availability of `list` and each subscription of `watch` to that server, and opens
-   * no session in this process. The commands still come from the catalog of the target `target` in this program. Serve the HTTP
-   * surface with the same target, so that both have the same target catalog.
+   * no session in this process. The commands still come from the catalog of the target `target` in this program. Serve
+   * the HTTP surface with the same target, so that both have the same target catalog. To send only some capabilities
+   * and events to a server, forward them with `Capability.forward` and `Event.forward` instead.
    */
   readonly remote?: Http.Client | undefined;
   /**
@@ -171,34 +174,14 @@ const withoutAliasMarksIn = (error: CliError.CliError): CliError.CliError =>
     ? new CliError.UnrecognizedOption({ option: error.option, suggestions: error.suggestions, command: error.command.map(withoutAliasMarks) })
     : error;
 
-interface Provider {
-  readonly invoke: (id: string, input: unknown) => Effect.Effect<Outcome<unknown, unknown>>;
-  readonly availability: (ids: readonly string[]) => Effect.Effect<ReadonlyArray<Availability>, Session.CallFailed>;
-  readonly subscribe: (id: string, input: unknown, resume: Resume) => Effect.Effect<Stream.Stream<Occurrence, Session.CallFailed>, Session.CallFailed, Scope.Scope>;
-}
-
-const local = <R>(app: App.App<R>, target: string): Effect.Effect<Provider, never, R | Scope.Scope> =>
-  Effect.map(
-    Session.make(app, { target }),
-    (session): Provider => ({
-      invoke: session.invoke,
-      availability: (ids) => Effect.forEach(ids, session.availability),
-      subscribe: session.subscribe,
+const availabilityOf = (provider: Provider.Shape, ids: readonly string[]): Effect.Effect<ReadonlyArray<Availability>, Session.CallFailed> =>
+  Effect.map(provider.capabilities, (listed) =>
+    ids.map((id): Availability => {
+      const entry = listed.find((each) => each.id === id);
+      if (entry === undefined) return unavailable(MISSING_CAPABILITY_MESSAGE);
+      return entry.available ? { available: true } : { available: false, reason: entry.reason };
     }),
   );
-
-const remote = (client: Http.Client): Provider => ({
-  invoke: client.invoke,
-  availability: (ids) =>
-    Effect.map(client.capabilities, (listed) =>
-      ids.map((id): Availability => {
-        const entry = listed.find((each) => each.id === id);
-        if (entry === undefined) return unavailable("The server does not serve this capability.");
-        return entry.available ? { available: true } : { available: false, reason: entry.reason };
-      }),
-    ),
-  subscribe: client.subscribe,
-});
 
 /**
  * The command line as an Effect. Exit codes follow spec/surfaces/cli.md. To run it as the main program of a Node.js
@@ -428,7 +411,7 @@ export function command<R, const Commands extends ReadonlyArray<Command.Command.
 ): AppCommand<R | Command.Services<Commands[number]>, Command.Error<Commands[number]>> {
   const target = options.target ?? "cli";
   const client = options.remote;
-  const openProvider: Effect.Effect<Provider, never, R | Scope.Scope> = client === undefined ? local(app, target) : Effect.succeed(remote(client));
+  const openProvider: Effect.Effect<Provider.Shape, never, R | Scope.Scope> = client === undefined ? Session.make(app, { target }) : Effect.succeed(client);
   const document = App.document(app);
   const catalog: CatalogDocument = {
     ...document,
@@ -500,7 +483,7 @@ export function command<R, const Commands extends ReadonlyArray<Command.Command.
           Effect.gen(function* () {
             if (ownMember(catalog.capabilities, id) === undefined) return yield* print(id, { kind: "unknown-capability", message: `There is no capability ${id}.` });
             const provider = yield* openProvider;
-            const availability = yield* Effect.result(provider.availability([id]));
+            const availability = yield* Effect.result(availabilityOf(provider, [id]));
             if (availability._tag === "Failure") return yield* print(id, availability.failure);
             const [state] = availability.success;
             if (state !== undefined && !state.available) return yield* print(id, { kind: "unavailable", message: state.reason });
@@ -530,7 +513,7 @@ export function command<R, const Commands extends ReadonlyArray<Command.Command.
       Effect.gen(function* () {
         const provider = yield* openProvider;
         const capabilities = Object.entries(catalog.capabilities);
-        const availability = yield* Effect.result(provider.availability(capabilities.map(([id]) => id)));
+        const availability = yield* Effect.result(availabilityOf(provider, capabilities.map(([id]) => id)));
         if (availability._tag === "Failure") return yield* print("", availability.failure);
         if ((yield* Presentation).form === "human") {
           const listed = capabilities.map(([id, capability], index) => {
@@ -575,7 +558,7 @@ export function command<R, const Commands extends ReadonlyArray<Command.Command.
             ? Console.log(JSON.stringify(occurrence))
             : writeText([...(occurrence.truncated === true ? [LOST] : []), humanValue(formats.get(id), occurrence.data, ui)].join("\n"));
         const ended = yield* Effect.result(Stream.runForEach(started.success, write));
-        if (ended._tag === "Failure") return yield* printFailure(ended.failure, CLI_WATCH_EXIT_CODES.internal);
+        if (ended._tag === "Failure") return yield* printFailure(ended.failure, CLI_EXIT_CODES[ended.failure.kind]);
         process.exitCode = CLI_WATCH_EXIT_CODES.complete;
       }),
     ).pipe(Effect.onInterrupt(() => Effect.sync(() => (process.exitCode = CLI_WATCH_EXIT_CODES.cancelled))));

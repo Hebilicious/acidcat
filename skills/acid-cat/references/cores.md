@@ -36,7 +36,7 @@ const toJsonSchema = (schema) => z.toJSONSchema(schema, { target: "draft-2020-12
 await writeFile("acidcat.catalog.json", renderCatalog(aircon, { toJsonSchema }));
 ```
 
-- `run` gets the decoded input, the `AbortSignal` of the call and the context. It returns `ok(value)` or `fail(failure)`.
+- `run` gets the decoded input, the `AbortSignal` of the call and the context. It returns `ok(value)` or `fail(failure)`, or a call failure, `callFailure("unavailable", "The pump is starting.")`, which each surface gives to the client with its kind and its message.
 - `availability: (context) => observable` makes the capability available or not. `state: { schema, source }` gives a value that clients observe.
 - `toJsonSchema` is optional. A schema that `withJsonSchema` made gives its JSON Schema unchanged, also when you give `toJsonSchema`. With no `toJsonSchema`, a schema that implements Standard JSON Schema, for example a Zod schema, gives its own.
 
@@ -60,7 +60,7 @@ export const statusChanged = event({
 export const aircon = defineApp<{ unit: Unit }>({ targets, capabilities: [powerSet], events: [statusChanged] });
 ```
 
-- `subscribe` gets the decoded input and `{ signal, context, cursor, maxAgeMs }`. The session rejects a `maxAgeMs` that is not an integer of 0 or more as `invalid-input`, so the source gets only a valid one. It gives an async iterable of `{ data, eventId?, timestamp?, cursor?, truncated? }`. The signal aborts when the subscription ends: stop the work then.
+- `subscribe` gets the decoded input and `{ signal, context, cursor, maxAgeMs }`. The session rejects a `maxAgeMs` that is not an integer of 0 or more as `invalid-input`, so the source gets only a valid one. It gives an async iterable of `{ data, eventId?, timestamp?, cursor?, truncated? }`, or `callFailure(kind, message)` to refuse the subscription. The iterable can throw a `CallFailureError`: the client gets `internal` with its message, also before the first occurrence. The signal aborts when the subscription ends: stop the work then.
 - The session checks each `data` against the payload schema. Data that does not agree, or an iterable that throws, ends the subscription with `internal`. When the iterable ends, the subscription is complete.
 - When the source can replay, give each occurrence a `cursor`, and start after `cursor` when it is given. Poll leases, webhook subscriptions and `watch --cursor` resume with it. With no cursor, a client that comes back gets only new occurrences: for example, the first poll after a lease ended gets `truncated: true`.
 - A poll lease or a webhook subscription holds its subscription in a session of its own, with the context of the request that started it. With `createContext`, that context lives as long as the lease or the subscription.
@@ -93,6 +93,7 @@ export const aircon = App.make({
 await writeFile("acidcat.catalog.json", App.render(aircon));
 ```
 
+- `run` can fail with `new Session.CallFailed({ kind, message })`: each surface gives the client that call failure. `subscribe` can give an Effect of the stream that fails with it to refuse the subscription with its kind. The stream can fail with it: the client gets `internal` with its message, also before the first occurrence.
 - A failure is a `Schema.TaggedStruct`. Use `Schema.Finite` or `Schema.Int` for numbers, because `Schema.Number` accepts `Infinity` and `NaN`.
 - Services are layers. Make each `SubscriptionRef` of availability or state in a layer, so that all sessions share it.
 - Give a shared type an `identifier` annotation. It becomes a named type in `$defs`.
@@ -178,7 +179,8 @@ let aircon = App::new()
     .build()?;
 ```
 
-- `run` gives `Ok(value)`, `fail(failure)`, or an error with `?`, which is a defect: the call failure `internal`. A panic is a defect too.
+- `run` gives `Ok(value)`, `fail(failure)`, `fail_call(CallFailure::new(Kind::Unavailable, "…"))` (each surface gives the client that call failure), or an error with `?`, which is a defect: the call failure `internal`. `?` on a `CallFailure` ends the call with that call failure. A panic is a defect too.
+- In `subscribe`, an `Err` item whose cause is a `CallFailure` ends the subscription with `internal` and its message, also before the first occurrence. `try_subscribe` can refuse the subscription before it starts, with the kind of its call failure.
 - With no `input`, the work gets `()`. With no `output`, it gives `()`, and the value is `null`.
 - An `Option` field is an optional property. Add `#[serde(skip_serializing_if = "Option::is_none")]` to the fields of a value, because a value must agree with the output schema.
 - When a call is cancelled, the core drops the future of the work. Release resources in `Drop`, not after an `await`.
@@ -187,3 +189,16 @@ let aircon = App::new()
 - `state(|unit| unit.status.subscribe())` gives the state of a capability from a `tokio::sync::watch::Receiver`. Use a `broadcast` channel, not a `watch`, for an event that must give each change: a `watch` keeps only the last value.
 - `build()` checks the application and gives `Arc<Application<C>>`. `render_catalog()` gives the catalog in canonical form. A type with a `title` used in two or more places becomes a shared type in `$defs`.
 - Surfaces: `mcp::McpSurface` (MCP through HTTP, with the handshake, poll, and webhooks with `McpOptions::webhooks` and `principal`), `mcp::serve_stdio`, `http::HttpSurface`, `cli::cli_main` (with `CliOptions::remote(HttpClient)`, the command line calls the HTTP surface of a server). `remote::serve(address, routes)` serves the remote surfaces with hyper, and `remote::serve_unix(path, routes)` serves them on a Unix socket. `serve_unix` and `HttpClient::unix_socket` exist on each system: on a system that is not Unix, `serve_unix` fails with an error of kind `Unsupported`, and the client gives `unavailable`. The core has no WebMCP surface. Rust code in the same process uses the [Rust surface](https://github.com/Hebilicious/acidcat/blob/main/spec/surfaces/rust.md): `Session::open`, then `invoke` (an `Outcome`), `subscribe` (`Occurrences`), `availability`, `availability_changes`, `state` and `close`.
+
+## Forward to a provider
+
+A program can run some capabilities and events itself, and [forward](https://github.com/Hebilicious/acidcat/blob/main/spec/invocation.md#forwarding) the others to a provider, for example to the HTTP surface of the application on a server. A provider has three operations: the capabilities of a target with their availability, a call, and a subscription with a cursor and `maxAgeMs`. The HTTP client of each core is a provider, and so is a session. A forwarded declaration needs no handler, so a generated declaration works.
+
+- core-ts: `forwardCapability(declaration, (context) => provider)` and `forwardEvent(declaration, (context) => provider)`. A provider is an object with `capabilities`, `invoke` and `subscribe` (the type `Provider`); `httpClient(url)` is one.
+- core-effect: `Capability.forward(declaration)` and `Event.forward(declaration)` use the service `Provider.Provider`: give it with `Layer.succeed(Provider.Provider, Http.client(url))`, or a per-request layer. A second argument gives the provider from other services. A provider is a `Provider.Shape`.
+- core-rust: `.forward(|context| provider)` in place of `.run(…)` or `.subscribe(…)`, with an `Arc<dyn Provider>`. `HttpClient` and `Session` implement the trait `Provider`.
+- The session validates the input, and the provider gets it without change, or `{}` when the declaration has no input schema. The client gets the outcome of the provider without change: the value, the failure, or the call failure. The session does not check the value or the failure against the schemas of the declaration. A cancellation of the call or the subscription reaches the provider.
+- A forwarded event gives the occurrences of the provider with their cursors, and does not check them against the payload schema. It gives the provider the cursor and `maxAgeMs` of the client. A refusal of the provider keeps its kind. A call failure of its stream ends the subscription with `internal`.
+- `list` of the command line shows the availability that the provider gives. Handles, MCP and HTTP show a forwarded capability as available; a call that the provider refuses as `unavailable` fails as `unavailable`. A forwarded capability keeps its state schema in the catalog, has no state in a session, and has no availability of its own.
+- A provider that you write wraps a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability. It needs no hook: it implements the provider.
+- Each capability and event that a program forwards must be in the target that the server serves.

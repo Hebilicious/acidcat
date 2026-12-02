@@ -75,6 +75,7 @@ export const aircon = App.make({
 - `input`: a `Schema.Struct`, or a `Schema.Union` of structs (written as an object schema). With no `input`, `run` gets the raw object as a `Capability.NoInput`.
 - For numbers, use `Schema.Finite` or `Schema.Int`. `Schema.Number` accepts `Infinity` and `NaN`, which JSON cannot hold.
 - `failures`: `Schema.TaggedStruct`s. The tag is the catalog's failure tag.
+- `run` can also fail with a `Session.CallFailed`, for example `new Session.CallFailed({ kind: "unavailable", message: "The pump is starting." })`. Each surface gives the client that call failure, with its kind and its message.
 - `readOnly`, `destructive`, `idempotent`: optional [hints](../../spec/catalog.md#capabilities).
 - `availability`: an optional Effect that gives a `SubscriptionRef` of availability values. Without it, the capability is always available.
 - `state`: an optional `{ schema, value }`, the [state](../../spec/invocation.md#state) schema and an Effect that gives a `SubscriptionRef`. The schema must encode synchronously, because a handle's `getSnapshot` is synchronous; otherwise `Handles.make` fails and names the capability.
@@ -156,7 +157,8 @@ export const aircon = App.make({ targets, capabilities: [powerSet], events: [sta
 - `input`: a `Schema.Struct`, as for capabilities. `subscribe` gets the decoded input and `resume` (the client's `cursor` and `maxAgeMs`, see [Resuming](../../spec/events.md#resuming)).
 - `payload`: an object schema. With none, each occurrence's data is `{}`.
 - Each stream value is an `Emitted`: `data`, and optionally `eventId`, `timestamp`, `cursor` and `truncated`. Pass the source's `eventId` when it has one; the session fills in the rest.
-- The stream has no error channel. Put source problems in the payload (for example a union with a `_tag`). A defect or a payload that does not match ends the subscription with `internal`; details go to the log.
+- Put source problems in the payload (for example a union with a `_tag`). A defect or a payload that does not match ends the subscription with `internal`; details go to the log.
+- `subscribe` can also give an Effect of the stream, which fails with a `Session.CallFailed` to refuse the subscription before it starts. The client gets that call failure with its kind. The stream can fail with a `Session.CallFailed` to end a subscription that started: the client gets `internal` with its message, also before the first occurrence ([Ending](../../spec/events.md#ending)).
 - Release resources with `Stream.ensuring` or a scoped resource. The stream ends on completion, cancellation (fiber interrupted) or session close ([Ending](../../spec/events.md#ending)).
 - The stream starts in a session fiber before `subscribe` returns and runs until it first waits. A stream that subscribes to a `PubSub` without waiting gets every value published after `subscribe` returns; one that waits first can miss values.
 - Capabilities and events share one id space. `App.document` throws on a duplicate id or a non-object payload.
@@ -209,7 +211,8 @@ const input = Schema.Struct({ speed: FanSpeed }).pipe(
 | `Session` | [Invocation](../../spec/invocation.md), [Events](../../spec/events.md) | `Session.make(app, { target })` gives a `Session<R>`, where `R` is the application's services. It has `invoke` for untrusted input by id, [typed calls](#typed-calls) and [subscriptions](#follow-events) |
 | `Handles` | [TypeScript](../../spec/surfaces/typescript.md), which maps the [programmatic surface](../../spec/surfaces/programmatic.md) | For code that does not use Effect, such as a user interface. `Handles.make(app, session)` gives handles with promises and observables. `Handles.makeEvents(app, session)` gives event handles with async iterables. `Handles.open(app, layer, { target, webmcp })` opens a session (see [Handles](#handles-for-code-without-effect)) |
 | `Mcp` | [MCP](../../spec/surfaces/mcp.md) | Through HTTP: `Mcp.toWebHandler(app, layer, options)`, or `Mcp.makeHandle(app, options)` for a host that builds the services itself. `Mcp.withHandshake(handler)` also serves the [`initialize` handshake of earlier revisions](../../spec/surfaces/mcp.md#earlier-revisions-through-http), from [`@acid-cat/mcp-handshake`](../mcp-handshake). Through stdio: `Mcp.serveStdio(app, options)`, and `NodeMcp.main(app, layer, options)` from `@acid-cat/core-effect/node` (see [MCP through stdio](#mcp-through-stdio)). Both run on `effect/ai/McpServer` |
-| `Http` | [HTTP](../../spec/surfaces/http.md) | `Http.toWebHandler(app, layer, options)`. `Http.client(base, options)` is a client of the surface, for a [command line that calls a server](#command-line-that-calls-a-server) |
+| `Http` | [HTTP](../../spec/surfaces/http.md) | `Http.toWebHandler(app, layer, options)`. `Http.client(base, options)` is a client of the surface, and a [provider](#forward-to-a-provider) |
+| `Provider` | [Forwarding](../../spec/invocation.md#forwarding) | `Provider.Shape`, the three operations of a target, and the service `Provider.Provider`. See [Forward to a provider](#forward-to-a-provider) |
 | `Remote` | [Remote surfaces](../../spec/surfaces/README.md#remote-surfaces) | `Remote.IncomingRequest` (the request head, for per-request services) and `Remote.refuse(status, message, headers)`. See [Services for each request](#services-for-each-request) |
 | `Cli` | [CLI](../../spec/surfaces/cli.md) | `Cli.run(app, options)`, on `effect/cli`. `NodeCli.main(app, layer, options, args?)` from `@acid-cat/core-effect/node` runs it as a Node.js process's main program. `args` defaults to `process.argv.slice(2)` |
 | `WebMcp` | [WebMCP](../../spec/surfaces/webmcp.md) | `WebMcp.install(session)`. WebMCP serves no events |
@@ -625,9 +628,47 @@ node cli.ts status --json           # {"power": false, "mode": "cool", …}
 - A `null` value writes nothing. If decoding or the formatter fails, the generic layout is written, with the same exit code.
 - `Cli.command` throws at startup on two formats for one id, or a format for an id outside the target.
 
+#### Forward to a provider
+
+A `Provider.Shape` has the three operations of a target: `capabilities` gives the availability of each capability, `invoke(id, input)` calls one, and `subscribe(id, input, resume)` subscribes to an event in a scope. The client of a server (`Http.client`) is a provider, and so is a session.
+
+`Capability.forward(declaration)` and `Event.forward(declaration)` [forward](../../spec/invocation.md#forwarding) a declaration to the service `Provider.Provider`. The declaration needs no `run` or `subscribe`, so a generated declaration works. Give the provider with a layer: a per-request layer gives each session its own. `Capability.forward(declaration, provider)` takes an Effect that gives the provider from other services. A program can run some capabilities itself and forward the others. Here `statusExport` runs in the program:
+
+```ts
+import { App, Capability, Event, Http, Provider } from "@acid-cat/core-effect";
+import { NodeCli } from "@acid-cat/core-effect/node";
+import { Layer } from "effect";
+import * as catalog from "./catalog.generated.ts";
+
+const app = App.make({
+  ...catalog.application,
+  capabilities: [Capability.forward(catalog.airconPowerSet), statusExport],
+  events: [Event.forward(catalog.airconStatusChanged)],
+});
+NodeCli.main(app, Layer.merge(filesLayer, Layer.succeed(Provider.Provider, Http.client("http://pi.local:8080/cli"))), { name: "aircon", version: "0.1.0" });
+```
+
+- The session decodes the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
+- The outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas of the declaration.
+- A forwarded event gives the occurrences of the provider, with their cursors. The session does not check them against the payload schema. The cursor and `maxAgeMs` of the client go to the provider. If the provider refuses the subscription (its `subscribe` effect fails), the client gets that call failure with its kind. If its stream fails with a call failure, the client gets `internal` with its message. If the session closes while the provider opens the subscription, the subscription fails as `cancelled`.
+- An interrupt of the call, or the end of the scope of the subscription, reaches the provider.
+- `session.capabilities` and `list` of the command line show the availability that the provider gives. A capability that the provider does not serve is unavailable in `list`. Handles, MCP and HTTP show a forwarded capability as available; if the provider refuses a call as `unavailable`, the call fails as `unavailable`.
+- A forwarded capability keeps its state schema in the catalog, and has no state in a session. It has no availability of its own: `Capability.forward` drops an `availability` of the declaration.
+
+A provider that you write is a `Provider.Shape`. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
+
+```ts
+const client = Http.client("http://pi.local:8080/cli");
+const quiet: Provider.Shape = {
+  capabilities: client.capabilities,
+  invoke: (id, input) => client.invoke(id, id === "aircon.fan.set" ? { speed: "low" } : input),
+  subscribe: client.subscribe,
+};
+```
+
 #### Command line that calls a server
 
-With the `remote` option, the command line is a client of a server's HTTP surface, as [Server](../../spec/surfaces/cli.md#server) defines. `Http.client(base, options)` makes the client:
+With the `remote` option, the command line sends every call and subscription to a server's HTTP surface, as [Server](../../spec/surfaces/cli.md#server) defines. To send only some of them, [forward](#forward-to-a-provider) them instead. `Http.client(base, options)` makes the client:
 
 ```ts
 import { Http } from "@acid-cat/core-effect";
@@ -653,7 +694,7 @@ const cli = Http.toWebHandler(aircon, unitLayer, { allowedOrigins: [], base: "/c
 yield* NodeServer.serve({ "/cli": cli }, { hostname: "0.0.0.0", port: 8080 });
 ```
 
-[`examples/aircon/core-effect/serve.ts`](../../examples/aircon/core-effect/serve.ts) serves the air conditioner this way, and [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts) calls it when `AIRCON_URL` is set. Other Effect code can also call a server with an `Http.Client`: `client.invoke(id, input)`, `client.capabilities` and `client.subscribe(id, input, resume)`.
+[`examples/aircon/core-effect/serve.ts`](../../examples/aircon/core-effect/serve.ts) serves the air conditioner this way, and [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts) forwards the declarations of the unit to it when `AIRCON_URL` is set. Other Effect code can also call a server with an `Http.Client`, as a [provider](#forward-to-a-provider).
 
 #### Application flags
 

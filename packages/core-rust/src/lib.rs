@@ -5,6 +5,7 @@ mod client;
 mod facts_generated;
 mod http_client;
 mod outcome;
+mod provider;
 mod schema;
 mod session;
 mod subscription;
@@ -15,7 +16,9 @@ pub use app::{
 };
 pub use outcome::{
     Availability, CallFailure, Defect, Kind, NoFailure, Outcome, RunError, RunResult, fail,
+    fail_call,
 };
+pub use provider::{OccurrenceStream, Provider};
 pub use session::{DEFAULT_BUFFER_LIMIT, Session, SubscribeOptions};
 pub use subscription::{Occurrence, Occurrences};
 

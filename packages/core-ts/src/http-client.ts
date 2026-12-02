@@ -1,5 +1,7 @@
 import { AVAILABLE, CALL_FAILURE_KINDS, CallFailureError, callFailure, isJsonObject, isOccurrence, SSE_MEDIA_TYPE, unavailable } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CallFailureKind, Occurrence, Outcome } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CallFailureKind, Occurrence } from "@acid-cat/spec-ts";
+
+import type { Provider, SubscribeOptions } from "./provider.ts";
 
 const MAXIMUM_ANSWER = 64 * 1024 * 1024;
 
@@ -13,32 +15,22 @@ export interface HttpClientOptions {
   readonly fetch?: typeof fetch | undefined;
 }
 
-export interface HttpSubscribeOptions {
-  /** Abort to close the request. The server then cancels the subscription, and the occurrences end. */
-  readonly signal?: AbortSignal | undefined;
-  /** The cursor to resume after, sent as `Last-Event-ID`. */
-  readonly cursor?: string | undefined;
-  /** The oldest occurrence to replay, in milliseconds, sent as the query parameter `maxAgeMs`. */
-  readonly maxAgeMs?: number | undefined;
-}
+/**
+ * The options of a subscription through HTTP. Abort the signal to close the request: the server then cancels the
+ * subscription. The cursor goes in `Last-Event-ID`, and `maxAgeMs` in the query.
+ */
+export type HttpSubscribeOptions = SubscribeOptions;
 
 /**
- * A client of an HTTP surface at a base URL. No method rejects: a server that does not answer is the call failure
- * `unavailable`, an answer that the HTTP surface does not give is `internal`, and an abort is `cancelled`.
+ * A client of an HTTP surface at a base URL. It is a provider of the target of the server: `capabilities` is
+ * `GET {base}/capabilities`, `invoke` is `POST {base}/capabilities/{id}`, and `subscribe` is `POST {base}/events/{id}`.
+ * No method rejects: a server that does not answer is the call failure `unavailable`, an answer that the HTTP surface
+ * does not give is `internal`, and an abort is `cancelled`. An abort closes the request, and the server then cancels
+ * the call or the subscription.
  */
-export interface HttpClient {
+export interface HttpClient extends Provider {
   /** The base URL, without its last `/`. */
   readonly base: string;
-  /** The capabilities of the target of the server, by id, with their availability: `GET {base}/capabilities`. */
-  capabilities(options?: { readonly signal?: AbortSignal | undefined }): Promise<ReadonlyMap<string, Availability> | CallFailure>;
-  /** Call a capability: `POST {base}/capabilities/{id}`. Abort the signal to close the request: the server then cancels the call. */
-  invoke(id: string, input: unknown, options?: { readonly signal?: AbortSignal | undefined }): Promise<Outcome<unknown, unknown>>;
-  /**
-   * Subscribe to an event: `POST {base}/events/{id}`. The result is the occurrences, or the call failure before the first
-   * occurrence. The occurrences reject with a `CallFailureError` when the subscription ends with a call failure, and end
-   * with no error when the signal aborts.
-   */
-  subscribe(id: string, input: unknown, options?: HttpSubscribeOptions): Promise<AsyncIterable<Occurrence> | CallFailure>;
 }
 
 /**

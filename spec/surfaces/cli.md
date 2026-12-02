@@ -138,7 +138,7 @@ If an alias breaks a rule of this section, the program MUST stop with an error w
 | Cancelled | Nothing | 130 |
 | `internal` | `{ "kind", "message" }` | 5 |
 
-A call failure before the first occurrence has the exit code of the table in [Outcomes](#outcomes), and goes to standard error. An interrupt is always the end Cancelled, also before the first occurrence and before the subscription starts: nothing goes to standard error.
+A call failure before the subscription starts has the exit code of the table in [Outcomes](#outcomes), and goes to standard error. An interrupt is always the end Cancelled, also before the first occurrence and before the subscription starts: nothing goes to standard error.
 
 ## Outcomes
 
@@ -160,16 +160,16 @@ When standard output is not a terminal, the program SHOULD write a result, a fai
 
 ## Server
 
-The command line can serve the catalog of a target of an application that runs in another process, for example on a server. It is then a client of the [HTTP surface](http.md) of that application, at a base URL that the deployment gives.
+The command line can run some capabilities and events in its own process, and [forward](../invocation.md#forwarding) the others to the application on a server. For the capabilities and events that it forwards, the command line is a client of the [HTTP surface](http.md) of the server, at a base URL that the deployment gives.
 
 - The commands, the flags and the usage come from the catalog of the target in the program, as in [Commands](#commands). The program does not read the catalog of the server at run time.
-- A call is `POST {base}/capabilities/{id}`. `list` gets the availability of each capability from `GET {base}/capabilities`. A capability that the server does not list is unavailable.
-- `watch` is `POST {base}/events/{id}`, with the cursor in `Last-Event-ID` and `maxAgeMs` in the query. Each `next` message is one occurrence on standard output. `complete` is the end with exit code 0, and `error` is the end with its call failure.
+- A forwarded call is `POST {base}/capabilities/{id}`. `list` gets the availability of each forwarded capability from `GET {base}/capabilities`. A forwarded capability that the server does not list is unavailable.
+- `watch` of a forwarded event is `POST {base}/events/{id}`, with the cursor in `Last-Event-ID` and `maxAgeMs` in the query. Each `next` message is one occurrence on standard output. `complete` is the end with exit code 0, and `error` is the end with its call failure.
 - The program writes the outcomes of the server as [Outcomes](#outcomes) tells. A call failure from the server has its kind.
 - If the server does not answer, the call failure is `unavailable`. If the server gives an answer that the HTTP surface does not give, the call failure is `internal`.
 - An interrupt (`SIGINT`) closes the request. The server then cancels the call or the subscription.
 - The deployment MAY add headers to each request, for example a token in `Authorization`. The program MUST NOT write these headers to standard output or standard error.
-- Serve the HTTP surface with the target of the command line, so that both have the same target catalog.
+- Each capability and event that the command line forwards MUST be in the target that the server serves.
 
 ## Design notes
 

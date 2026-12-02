@@ -103,6 +103,14 @@ fn application() -> Arc<Application<Services>> {
 }
 
 async fn cli(args: &[&str]) -> (i32, String) {
+    cli_for(&application(), Arc::new(Services::default()), args).await
+}
+
+async fn cli_for<C: Send + Sync + 'static>(
+    app: &Arc<Application<C>>,
+    context: Arc<C>,
+    args: &[&str],
+) -> (i32, String) {
     let written = Arc::new(Mutex::new(String::new()));
     let (stdout, stderr) = (written.clone(), written.clone());
     let mut io = CliIo {
@@ -113,8 +121,8 @@ async fn cli(args: &[&str]) -> (i32, String) {
     };
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let code = run_cli(
-        &application(),
-        Arc::new(Services::default()),
+        app,
+        context,
         &CliOptions::new("test", "0.0.0"),
         &args,
         &mut io,
@@ -148,6 +156,14 @@ struct Client {
 
 impl Client {
     fn start(context: Arc<Services>, output_bytes: usize) -> Client {
+        Self::with_app(application(), context, output_bytes)
+    }
+
+    fn with_app<C: Send + Sync + 'static>(
+        app: Arc<Application<C>>,
+        context: Arc<C>,
+        output_bytes: usize,
+    ) -> Client {
         let (input, server_input) = tokio::io::duplex(64 * 1024);
         let (server_output, output) = tokio::io::duplex(output_bytes);
         let options = McpStdioOptions {
@@ -155,7 +171,7 @@ impl Client {
             ..McpStdioOptions::new("test", "0.0.0")
         };
         let server = tokio::spawn(run_stdio(
-            application(),
+            app,
             context,
             options,
             server_input,
@@ -484,4 +500,336 @@ async fn a_client_reaches_a_server_on_a_unix_socket_and_a_missing_socket_is_unav
     served.close().await;
     assert!(!socket.exists(), "close removes the socket file");
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+struct Loud(acid_cat_core::http::HttpClient, Mutex<Vec<Value>>);
+
+impl acid_cat_core::Provider for Loud {
+    fn capabilities<'a>(
+        &'a self,
+        cancel: &'a CancellationToken,
+    ) -> futures::future::BoxFuture<
+        'a,
+        Result<Vec<(String, Availability)>, acid_cat_core::CallFailure>,
+    > {
+        acid_cat_core::Provider::capabilities(&self.0, cancel)
+    }
+
+    fn invoke<'a>(
+        &'a self,
+        id: &'a str,
+        mut input: Value,
+        cancel: &'a CancellationToken,
+    ) -> futures::future::BoxFuture<'a, Outcome> {
+        if id == "test.echo"
+            && let Some(text) = input["text"].as_str()
+        {
+            input["text"] = json!(text.to_uppercase());
+        }
+        self.1.lock().unwrap().push(input.clone());
+        acid_cat_core::Provider::invoke(&self.0, id, input, cancel)
+    }
+
+    fn subscribe<'a>(
+        &'a self,
+        id: &'a str,
+        input: Value,
+        options: SubscribeOptions,
+    ) -> futures::future::BoxFuture<
+        'a,
+        Result<acid_cat_core::OccurrenceStream, acid_cat_core::CallFailure>,
+    > {
+        acid_cat_core::Provider::subscribe(&self.0, id, input, options)
+    }
+}
+
+#[tokio::test]
+async fn a_program_forwards_calls_and_events_through_its_own_provider() {
+    use acid_cat_core::http::{HttpClient, HttpOptions, HttpSurface};
+    use acid_cat_core::{CallFailure, Provider, fail_call};
+
+    let echo = || {
+        Capability::new("test.echo", "Return the input.")
+            .audience(["cli"])
+            .input::<Text>()
+            .output::<Text>()
+            .failure_schemas::<Value, _>([("Refused", json!({"type":"object"}))])
+    };
+    let server_app = App::new()
+        .target("cli", ["http"])
+        .capability(echo().run(|input, _| async move {
+            match input.text.as_str() {
+                "OFF" => fail_call(CallFailure::new(Kind::Unavailable, "The pump is off.")),
+                "INVALID" => fail_call(CallFailure::new(Kind::InvalidInput, "Invalid request.")),
+                "INTERNAL" => fail_call(CallFailure::new(Kind::Internal, "The pump failed.")),
+                "REFUSE" => acid_cat_core::fail(json!({"_tag":"Refused"})),
+                _ => Ok(input),
+            }
+        }))
+        .capability(
+            Capability::new("test.off", "An offline pump.")
+                .audience(["cli"])
+                .availability(|ctx: &Services| ctx.switch.subscribe())
+                .run(|(), _| async { Ok(()) }),
+        )
+        .event(
+            Event::new("test.ticks", "A tick occurs.")
+                .audience(["cli"])
+                .payload::<Tick>()
+                .try_subscribe(|(), sub| {
+                    match sub.cursor() {
+                        Some("bad") => {
+                            return Err(CallFailure::new(Kind::InvalidInput, "Bad cursor."));
+                        }
+                        Some("late") => {
+                            return Ok(futures::stream::iter([
+                                Ok(Emitted::new(Tick { n: 1 })),
+                                Err(Defect::from(CallFailure::new(
+                                    Kind::Unavailable,
+                                    "The pump stopped.",
+                                ))),
+                            ])
+                            .boxed());
+                        }
+                        _ => {}
+                    }
+                    let from = sub
+                        .cursor()
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .unwrap_or(0)
+                        + 1;
+                    Ok(futures::stream::iter(
+                        (from..=3).map(|n| Ok(Emitted::new(Tick { n }).cursor(n.to_string()))),
+                    )
+                    .boxed())
+                }),
+        )
+        .build()
+        .unwrap();
+    let surface = HttpSurface::new(
+        server_app,
+        Arc::new(Services::default()),
+        HttpOptions {
+            target: "cli".into(),
+            base: "/api".into(),
+            ..HttpOptions::default()
+        },
+    );
+    let server = acid_cat_core::remote::serve(
+        "127.0.0.1:0".parse().unwrap(),
+        vec![("/api".into(), Arc::new(surface))],
+    )
+    .await
+    .unwrap();
+    let client = HttpClient::new(&format!("{}/api", server.url())).unwrap();
+    let loud = Arc::new(Loud(client, Mutex::new(Vec::new())));
+    let provider: Arc<dyn Provider> = loud.clone();
+    let to = |context: &Arc<dyn Provider>| context.clone();
+    let app = App::new()
+        .target("cli", ["cli"])
+        .target("mcp", ["mcp"])
+        .capability(
+            acid_cat_core::Capability::new("test.echo", "Return the input.")
+                .audience(["cli", "mcp"])
+                .input::<Text>()
+                .output::<Text>()
+                .failure_schemas::<Value, _>([("Refused", json!({"type":"object"}))])
+                .forward(to),
+        )
+        .capability(
+            acid_cat_core::Capability::new("test.off", "An offline pump.")
+                .audience(["cli"])
+                .forward(to),
+        )
+        .capability(
+            acid_cat_core::Capability::new("test.missing", "A missing pump.")
+                .audience(["cli"])
+                .forward(to),
+        )
+        .event(
+            acid_cat_core::Event::new("test.ticks", "A tick occurs.")
+                .audience(["cli"])
+                .payload::<Text>()
+                .forward(to),
+        )
+        .build()
+        .unwrap();
+    let context = Arc::new(provider);
+    let (code, text) = cli_for(&app, context.clone(), &["test", "echo", "--text", "hi"]).await;
+    assert_eq!(
+        (code, serde_json::from_str::<Value>(&text).unwrap()),
+        (0, json!({"text":"HI"}))
+    );
+    let (code, text) = cli_for(&app, context.clone(), &["test", "echo", "--text", "off"]).await;
+    let failure = json!({"kind":"unavailable","message":"The pump is off."});
+    assert_eq!(
+        (code, serde_json::from_str::<Value>(&text).unwrap()),
+        (4, failure.clone())
+    );
+
+    for (text, code, outcome) in [
+        (
+            "invalid",
+            3,
+            json!({"kind":"invalid-input","message":"Invalid request."}),
+        ),
+        (
+            "internal",
+            5,
+            json!({"kind":"internal","message":"The pump failed."}),
+        ),
+        ("refuse", 1, json!({"_tag":"Refused"})),
+    ] {
+        let (actual, body) =
+            cli_for(&app, context.clone(), &["test", "echo", "--text", text]).await;
+        assert_eq!(
+            (actual, serde_json::from_str::<Value>(&body).unwrap()),
+            (code, outcome)
+        );
+    }
+    let (code, body) = cli_for(&app, context.clone(), &["test", "missing"]).await;
+    assert_eq!(
+        (code, serde_json::from_str::<Value>(&body).unwrap()),
+        (
+            2,
+            json!({"kind":"unknown-capability","message":"There is no capability test.missing."})
+        )
+    );
+    let (code, _) = cli_for(&app, context.clone(), &["call", "test.off", r#"{"x":42}"#]).await;
+    assert_eq!(
+        (code, loud.1.lock().unwrap().last().cloned()),
+        (4, Some(json!({})))
+    );
+    let (code, body) = cli_for(&app, context.clone(), &["list"]).await;
+    assert_eq!(code, 0);
+    let list: Vec<Value> = serde_json::from_str(&body).unwrap();
+    let off = list.iter().find(|item| item["id"] == "test.off").unwrap();
+    assert_eq!(off["available"], false);
+    assert_eq!(off["reason"], "The switch is off.");
+
+    let mut mcp = Client::with_app(app.clone(), context.clone(), 65536);
+    for (input, expected) in [("hi", json!({"text":"HI"})), ("off", failure)] {
+        mcp.write(&[request(
+            1,
+            "tools/call",
+            json!({"name":"test.echo","arguments":{"text":input}}),
+        )])
+        .await;
+        let answer = mcp.read().await;
+        let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(text).unwrap(), expected);
+    }
+    mcp.close().await;
+    let (code, text) = cli_for(
+        &app,
+        context.clone(),
+        &["watch", "test.ticks", "--cursor", "2"],
+    )
+    .await;
+    assert_eq!(code, 0);
+    let occurrence: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(occurrence["cursor"], "3");
+    assert_eq!(occurrence["data"], json!({"n":3}));
+    let (code, text) = cli_for(
+        &app,
+        context.clone(),
+        &["watch", "test.ticks", "--cursor", "bad"],
+    )
+    .await;
+    assert_eq!(code, 3);
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap(),
+        json!({"kind":"invalid-input","message":"Bad cursor."})
+    );
+    let (code, text) = cli_for(&app, context, &["watch", "test.ticks", "--cursor", "late"]).await;
+    let lines: Vec<Value> = serde_json::Deserializer::from_str(&text)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(code, 5);
+    assert_eq!(lines[0]["data"], json!({"n":1}));
+    assert_eq!(
+        lines[1],
+        json!({"kind":"internal","message":"The pump stopped."})
+    );
+    server.close().await;
+}
+
+#[tokio::test]
+async fn a_refusal_at_the_start_keeps_its_kind_and_a_failure_of_the_stream_is_internal() {
+    use acid_cat_core::CallFailure;
+    use acid_cat_core::http::{HttpOptions, HttpSurface};
+    use acid_cat_core::remote::request_body;
+    use http_body_util::{BodyExt, Full};
+
+    let app = App::new()
+        .target("cli", ["cli", "http"])
+        .target("mcp", ["mcp"])
+        .event(
+            Event::new("test.pump", "The pump changed.")
+                .audience(["cli", "mcp"])
+                .input::<Text>()
+                .payload::<Tick>()
+                .try_subscribe(|input, _| {
+                    let failure = CallFailure::new(Kind::Unavailable, "The pump is off.");
+                    match input.text.as_str() {
+                        "refuse" => Err(failure),
+                        _ => Ok(futures::stream::iter([Err::<Emitted<Tick>, _>(
+                            Defect::from(failure),
+                        )])),
+                    }
+                }),
+        )
+        .build()
+        .unwrap();
+    let context = Arc::new(Services::default());
+    let options = HttpOptions {
+        target: "cli".into(),
+        ..HttpOptions::default()
+    };
+    let surface = HttpSurface::new(app.clone(), context.clone(), options);
+    for (text, code, status, body) in [
+        (
+            "refuse",
+            4,
+            503,
+            r#"{"kind":"unavailable","message":"The pump is off."}"#,
+        ),
+        (
+            "fail",
+            5,
+            200,
+            "event: error\ndata: {\"kind\":\"internal\",\"message\":\"The pump is off.\"}\n\n",
+        ),
+    ] {
+        let (exit, _) = cli_for(
+            &app,
+            context.clone(),
+            &["watch", "test.pump", "--text", text],
+        )
+        .await;
+        let request = http::Request::post("/events/test.pump")
+            .header("content-type", "application/json")
+            .body(Full::new(json!({ "text": text }).to_string().into()))
+            .unwrap();
+        let answer = surface.handle(request_body(request)).await;
+        let answered = answer.status().as_u16();
+        let bytes = answer.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            (exit, answered, String::from_utf8_lossy(&bytes).into_owned()),
+            (code, status, body.to_owned())
+        );
+    }
+    let mut mcp = Client::with_app(app, context, 65536);
+    mcp.write(&[request(
+        1,
+        "events/stream",
+        json!({"name":"test.pump","arguments":{"text":"refuse"}}),
+    )])
+    .await;
+    assert_eq!(
+        mcp.read().await["error"],
+        json!({"code":-32603,"message":"The pump is off.","data":{"kind":"unavailable"}})
+    );
+    mcp.close().await;
 }

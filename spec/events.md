@@ -15,13 +15,15 @@ The client gives the id of the event and an input. It can also give a cursor (se
   | --- | --- |
   | `cancelled` | The client, the session or the provider stopped the subscription before it started |
   | `unknown-capability` | The id is not an event in the catalog of the target |
+  | `unavailable` | The provider cannot start the subscription now. The message gives the reason |
   | `invalid-input` | The input does not agree with the input schema of the event, or `maxAgeMs` is not valid |
   | `internal` | All other problems |
 
   If more than one kind applies, use the first kind in the table. The rules for the messages of call failures apply.
 
+- The provider can refuse to start a subscription with a call failure. The client gets that call failure with its kind and its message.
 - An `unknown-capability` failure MUST NOT show if the event exists for a different target.
-- Events have no availability. An event in the target can always start a subscription.
+- Events have no availability. A client can always subscribe to an event in the target. Only the provider can refuse the subscription, when it starts.
 
 ## Occurrences
 
@@ -50,6 +52,7 @@ A subscription ends exactly one time, in one of these ways:
 | Cancelled | The client stops the subscription | Nothing more. The surface does not have to tell the client |
 | Call failure | The provider fails during the subscription, or it gives an occurrence that does not agree with the payload schema | The call failure `internal`, after the occurrences before it |
 
+- After the subscription starts, a call failure of the provider ends it as `internal`, with the message of that call failure. This is also true before the first occurrence.
 - When a subscription ends, the provider stops its work for that subscription, and releases the resources.
 - The message of an `internal` failure MUST NOT show internal data.
 

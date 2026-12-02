@@ -43,7 +43,9 @@ Each call ends one time, with one of three outcomes:
 
 A **failure** is data that the client can act on. Its `_tag` member gives its tag, for example `{ "_tag": "Offline" }`. A **call failure** is a problem with the call itself. Its kind is `cancelled`, `unknown-capability`, `unavailable`, `invalid-input` or `internal`.
 
-An unexpected error in your code becomes the call failure `internal`. Its details stay on the server.
+An unexpected error in your code becomes the call failure `internal`. Its details stay on the server. Your code can also end a call with a call failure of its own, for example `unavailable` with the reason, and each surface gives the client that kind and that message.
+
+A program can [forward](/spec/invocation/#forwarding) a capability to another provider, for example to the HTTP surface of a server. The client gets the outcome of that provider without change.
 
 ## Hints
 

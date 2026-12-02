@@ -3,9 +3,9 @@
 use std::io::{IsTerminal, Write};
 use std::sync::Arc;
 
-use futures::FutureExt;
+use crate::Provider;
 use futures::future::BoxFuture;
-use futures::stream::{BoxStream, StreamExt};
+use futures::stream::StreamExt;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
@@ -345,92 +345,6 @@ impl<C> CliOptions<C> {
     }
 }
 
-enum Provider<C> {
-    Local(Session<C>),
-    Remote(HttpClient),
-}
-
-impl<C: Send + Sync + 'static> Provider<C> {
-    async fn invoke(&self, id: &str, input: Value, cancel: &CancellationToken) -> Outcome {
-        match self {
-            Provider::Local(session) => session.invoke(id, input, cancel).await,
-            Provider::Remote(client) => tokio::select! {
-                biased;
-                () = cancel.cancelled() => Outcome::CallFailure(CallFailure::cancelled()),
-                outcome = client.invoke(id, &input) => outcome,
-            },
-        }
-    }
-
-    async fn availability(
-        &self,
-        ids: &[String],
-        cancel: &CancellationToken,
-    ) -> Result<Vec<Availability>, CallFailure> {
-        match self {
-            Provider::Local(session) => Ok(ids
-                .iter()
-                .map(|id| session.availability(id).unwrap_or(Availability::Available))
-                .collect()),
-            Provider::Remote(client) => {
-                let served = tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => return Err(CallFailure::cancelled()),
-                    served = client.capabilities() => served?,
-                };
-                Ok(ids
-                    .iter()
-                    .map(|id| {
-                        served.iter().find(|(each, _)| each == id).map_or_else(
-                            || {
-                                Availability::unavailable(
-                                    "The server does not serve this capability.",
-                                )
-                            },
-                            |(_, availability)| availability.clone(),
-                        )
-                    })
-                    .collect())
-            }
-        }
-    }
-
-    async fn subscribe(
-        &self,
-        id: &str,
-        input: Value,
-        options: SubscribeOptions,
-    ) -> Result<Watching, CallFailure> {
-        match self {
-            Provider::Local(session) => {
-                session
-                    .subscribe(id, input, options)
-                    .map(|occurrences| Watching {
-                        ended: occurrences.ended().boxed(),
-                        occurrences: occurrences.into_stream(),
-                    })
-            }
-            Provider::Remote(client) => {
-                let max_age_ms = match options.max_age_ms {
-                    Some(value) if !crate::session::is_max_age_ms(value) => {
-                        return Err(CallFailure::new(
-                            Kind::InvalidInput,
-                            "maxAgeMs must be an integer that is 0 or more.",
-                        ));
-                    }
-                    other => other.map(|value| value as u64),
-                };
-                tokio::select! {
-                    biased;
-                    () = options.cancel.cancelled() => Err(CallFailure::new(Kind::Cancelled, "The subscription was cancelled.")),
-                    stream = client.subscribe(id, &input, options.cursor.as_deref(), max_age_ms) => stream,
-                }
-                .map(|occurrences| Watching { occurrences, ended: futures::future::ready(()).boxed() })
-            }
-        }
-    }
-}
-
 /// Run the command line as the main program, with the arguments of the process, and exit with its exit code. An
 /// interrupt (`SIGINT`) cancels the call or the subscription. If the process has not exited [`INTERRUPT_GRACE`]
 /// after the interrupt, or at a second interrupt, it exits with code 130.
@@ -629,19 +543,15 @@ pub async fn run_cli<C: Send + Sync + 'static>(
     io: &mut CliIo,
 ) -> Result<i32, String> {
     let catalog = app.target_catalog(&options.target);
-    let provider = match &options.remote {
-        None => Provider::Local(Session::open(app, &options.target, context.clone())),
-        Some(client) => Provider::Remote(client.clone()),
+    let local;
+    let _close;
+    let provider: &dyn Provider = if let Some(remote) = &options.remote {
+        remote
+    } else {
+        local = Session::open(app, &options.target, context.clone());
+        _close = crate::remote::OnDrop(|| local.close());
+        &local
     };
-    let local = match &provider {
-        Provider::Local(session) => Some(session.clone()),
-        Provider::Remote(_) => None,
-    };
-    let _close = crate::remote::OnDrop(move || {
-        if let Some(session) = &local {
-            session.close();
-        }
-    });
     let ids_of = |member: &str| -> Vec<String> {
         catalog
             .get(member)
@@ -844,14 +754,15 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 Ok(exit::VALUE)
             }
             Some("list") => {
-                let availability = match provider.availability(&capability_ids, &io.cancel).await {
+                let availability = match provider.capabilities(&io.cancel).await {
                     Ok(availability) => availability,
                     Err(failure) => return Ok(printer.call_failure(io, &failure)),
                 };
                 let mut entries = Vec::new();
                 let mut capability_rows = Vec::new();
                 let mut event_rows = Vec::new();
-                for (id, available) in capability_ids.iter().zip(availability) {
+                for id in &capability_ids {
+                    let available = availability_of(&availability, id);
                     let entry = capability(id);
                     let description = entry
                         .get("description")
@@ -935,18 +846,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                             format!("There is no capability {id}."),
                         )
                     } else {
-                        match provider
-                            .availability(std::slice::from_ref(id), &io.cancel)
-                            .await
-                        {
-                            Err(failure) => failure,
-                            Ok(availability) => match availability.into_iter().next() {
-                                Some(Availability::Unavailable { reason }) => {
-                                    CallFailure::new(Kind::Unavailable, reason)
-                                }
-                                _ => CallFailure::new(Kind::InvalidInput, "The input is not JSON."),
-                            },
-                        }
+                        invalid_json(provider, id, &io.cancel).await
                     };
                     return Ok(printer.call_failure(io, &failure));
                 };
@@ -955,7 +855,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
             }
             Some("watch") => {
                 watch(
-                    &provider,
+                    provider,
                     printer,
                     &catalog,
                     &types,
@@ -979,7 +879,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     alias_of_args(args, &aliases, &paths) =>
             {
                 run_alias(
-                    &provider,
+                    provider,
                     printer,
                     &catalog,
                     alias,
@@ -1059,8 +959,31 @@ pub async fn run_cli<C: Send + Sync + 'static>(
     }))
 }
 
-async fn run_alias<C: Send + Sync + 'static>(
-    provider: &Provider<C>,
+fn availability_of(served: &[(String, Availability)], id: &str) -> Availability {
+    served.iter().find(|(each, _)| each == id).map_or_else(
+        || Availability::unavailable(crate::facts_generated::MISSING_CAPABILITY_MESSAGE),
+        |(_, availability)| availability.clone(),
+    )
+}
+
+async fn invalid_json(
+    provider: &dyn Provider,
+    id: &str,
+    cancel: &CancellationToken,
+) -> CallFailure {
+    match provider.capabilities(cancel).await {
+        Err(failure) => failure,
+        Ok(served) => match availability_of(&served, id) {
+            Availability::Unavailable { reason } => CallFailure::new(Kind::Unavailable, reason),
+            Availability::Available => {
+                CallFailure::new(Kind::InvalidInput, "The input is not JSON.")
+            }
+        },
+    }
+}
+
+async fn run_alias(
+    provider: &dyn Provider,
     printer: &Printer<'_>,
     catalog: &Value,
     alias: &Alias,
@@ -1114,18 +1037,7 @@ async fn run_alias<C: Send + Sync + 'static>(
             } else if io.cancel.is_cancelled() {
                 CallFailure::cancelled()
             } else {
-                match provider
-                    .availability(std::slice::from_ref(&alias.id), &io.cancel)
-                    .await
-                {
-                    Err(failure) => failure,
-                    Ok(availability) => match availability.into_iter().next() {
-                        Some(Availability::Unavailable { reason }) => {
-                            CallFailure::new(Kind::Unavailable, reason)
-                        }
-                        _ => CallFailure::new(Kind::InvalidInput, "The input is not JSON."),
-                    },
-                }
+                invalid_json(provider, &alias.id, &io.cancel).await
             };
             return Ok(printer.call_failure(io, &failure));
         };
@@ -1142,8 +1054,8 @@ async fn run_alias<C: Send + Sync + 'static>(
     }
 }
 
-async fn watch<C: Send + Sync + 'static>(
-    provider: &Provider<C>,
+async fn watch(
+    provider: &dyn Provider,
     printer: &Printer<'_>,
     catalog: &Value,
     types: &Map<String, Value>,
@@ -1196,8 +1108,8 @@ async fn watch<C: Send + Sync + 'static>(
     Ok(follow(provider, printer, id, input, cursor, max_age_ms, io).await)
 }
 
-async fn follow<C: Send + Sync + 'static>(
-    provider: &Provider<C>,
+async fn follow(
+    provider: &dyn Provider,
     printer: &Printer<'_>,
     id: &str,
     input: Value,
@@ -1210,24 +1122,16 @@ async fn follow<C: Send + Sync + 'static>(
         max_age_ms,
         cancel: io.cancel.clone(),
     };
-    let Watching {
-        mut occurrences,
-        ended,
-    } = match provider.subscribe(id, input, options).await {
+    let mut occurrences = match provider.subscribe(id, input, options).await {
         Ok(watching) => watching,
         Err(_) if io.cancel.is_cancelled() => return exit::CANCELLED,
         Err(failure) => return printer.call_failure(io, &failure),
     };
     loop {
-        let next = tokio::select! {
-            biased;
-            () = io.cancel.cancelled() => None,
-            next = occurrences.next() => next,
-        };
+        let next = occurrences.next().await;
         match next {
             None if io.cancel.is_cancelled() => {
                 drop(occurrences);
-                ended.await;
                 return exit::CANCELLED;
             }
             None => return exit::VALUE,
@@ -1238,13 +1142,6 @@ async fn follow<C: Send + Sync + 'static>(
             Some(Ok(occurrence)) => printer.occurrence(io, &occurrence),
         }
     }
-}
-
-/// The process can exit as soon as the watch returns, before a task of the runtime ends the subscription, so the
-/// watch waits for `ended` after an interrupt.
-struct Watching {
-    occurrences: BoxStream<'static, Result<Occurrence, CallFailure>>,
-    ended: BoxFuture<'static, ()>,
 }
 
 struct Printer<'a> {

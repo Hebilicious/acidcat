@@ -392,7 +392,9 @@ impl<C: Send + Sync + 'static> Server<C> {
                 }
                 "events/poll" => {
                     let answer = self.leases.poll(None, &params, &self.open);
-                    let answer = answer.map(|result| complete(Value::Object(result), false));
+                    let answer = answer
+                        .await
+                        .map(|result| complete(Value::Object(result), false));
                     return self.answer(&id, answer).await;
                 }
                 "events/subscribe" | "events/unsubscribe" => {
@@ -427,7 +429,8 @@ impl<C: Send + Sync + 'static> Server<C> {
             params,
             meta,
             self.options.heartbeat,
-        );
+        )
+        .await;
         let mut stream = match started {
             Ok(stream) => stream,
             Err(error) => return self.answer(&id, Err(error)).await,

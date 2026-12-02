@@ -22,10 +22,11 @@ import {
   isCallFailure,
   isJsonObject,
   ownMember,
+  MISSING_CAPABILITY_MESSAGE,
   unavailable,
   targetCatalog,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, JsonObject, Occurrence, Outcome } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, JsonObject, Outcome } from "@acid-cat/spec-ts";
 
 import { catalogOf } from "./app.ts";
 import { cliFormatErrors, filled, cliLayout, cliListText, cliOutputErrors, cliOutputFlagHelp, cliOutputRun, cliUi, defaultCliOutput } from "./cli-human.ts";
@@ -33,6 +34,7 @@ import type { CliForm, CliFormat, CliOutput, CliOutputFlag, CliOutputRun, CliRen
 import { MESSAGES, PROGRAM_FLAGS, RESERVED_FLAGS } from "./cli-output.generated.ts";
 import type { App, ToJsonSchema } from "./app.ts";
 import type { HttpClient } from "./http-client.ts";
+import type { Provider } from "./provider.ts";
 import { createSession } from "./session.ts";
 
 export interface CliOptions<Context> {
@@ -54,9 +56,11 @@ export interface CliOptions<Context> {
   readonly commands?: readonly CliCommand<Context>[] | undefined;
   /**
    * The HTTP surface of the application in another process or on another machine (spec/surfaces/cli.md#server). With
-   * it, the command line sends each call, the availability of `list` and each subscription of `watch` to that server.
-   * The commands still come from the catalog of the target `target` in this program. Serve the HTTP surface with the same target, for
-   * example `httpHandler(app, { target: "cli", … })`. The commands of the application still get `context`.
+   * it, the command line sends each call, the availability of `list` and each subscription of `watch` to that server,
+   * and opens no session. The commands still come from the catalog of the target `target` in this program. Serve the
+   * HTTP surface with the same target, for example `httpHandler(app, { target: "cli", … })`. The commands of the
+   * application still get `context`. To send only some capabilities and events to a server, forward them with
+   * `forwardCapability` and `forwardEvent` instead.
    */
   readonly remote?: HttpClient | undefined;
   /**
@@ -66,42 +70,6 @@ export interface CliOptions<Context> {
    * of the input of a capability or an event of the target.
    */
   readonly output?: CliOutput | undefined;
-}
-
-interface Provider {
-  readonly catalog: CatalogDocument;
-  readonly availability: (signal: AbortSignal | undefined) => Promise<ReadonlyMap<string, Availability> | CallFailure>;
-  readonly invoke: (id: string, input: unknown, signal: AbortSignal | undefined) => Promise<Outcome<unknown, unknown>>;
-  readonly subscribe: (id: string, input: unknown, options: { readonly signal?: AbortSignal | undefined; readonly cursor?: string; readonly maxAgeMs?: number }) => Promise<AsyncIterable<Occurrence> | CallFailure>;
-  readonly dispose: () => Promise<void>;
-}
-
-function localProvider<Context>(app: App<Context>, options: CliOptions<Context>): Provider {
-  const session = createSession(app, { target: options.target ?? "cli", context: options.context, toJsonSchema: options.toJsonSchema });
-  return {
-    get catalog() {
-      return session.catalog;
-    },
-    availability: async () => new Map([...session.handles.values()].map((handle) => [handle.id, handle.availability.getSnapshot()])),
-    invoke: (id, input, signal) => session.invoke(id, input, { signal }),
-    subscribe: (id, input, subscribeOptions) => session.subscribe(id, input, subscribeOptions),
-    dispose: () => session.dispose(),
-  };
-}
-
-function remoteProvider<Context>(app: App<Context>, options: CliOptions<Context>, client: HttpClient): Provider {
-  const catalog = targetCatalog(catalogOf(app, { toJsonSchema: options.toJsonSchema }), options.target ?? "cli");
-  return {
-    catalog,
-    availability: async (signal) => {
-      const served = await client.capabilities({ signal });
-      if ("kind" in served) return served;
-      return new Map(Object.keys(catalog.capabilities).map((id) => [id, served.get(id) ?? unavailable("The server does not serve this capability.")]));
-    },
-    invoke: (id, input, signal) => client.invoke(id, input, { signal }),
-    subscribe: (id, input, subscribeOptions) => client.subscribe(id, input, subscribeOptions),
-    dispose: async () => undefined,
-  };
 }
 
 export interface CliIo {
@@ -182,10 +150,18 @@ export function main<Context>(app: App<Context>, options: CliOptions<Context>, a
     });
 }
 
+const listedAvailability = (served: ReadonlyMap<string, Availability>, id: string): Availability => served.get(id) ?? unavailable(MISSING_CAPABILITY_MESSAGE);
+
 /** Run the command line with arguments. The result is the exit code (spec/surfaces/cli.md#outcomes). */
 export async function runCli<Context>(app: App<Context>, options: CliOptions<Context>, argv: readonly string[], io: CliIo): Promise<number> {
-  const provider = options.remote === undefined ? localProvider(app, options) : remoteProvider(app, options, options.remote);
-  const catalog = provider.catalog;
+  const target = options.target ?? "cli";
+  const opened = options.remote === undefined ? { session: createSession(app, { target, context: options.context, toJsonSchema: options.toJsonSchema }) } : { remote: options.remote };
+  const provider: Provider = "session" in opened ? opened.session : opened.remote;
+  const catalog = "session" in opened ? opened.session.catalog : targetCatalog(catalogOf(app, { toJsonSchema: options.toJsonSchema }), target);
+  const availabilityOf = async (id: string): Promise<Availability | CallFailure> => {
+    const served = await provider.capabilities({ signal: io.signal });
+    return "kind" in served ? served : listedAvailability(served, id);
+  };
   const types = catalog.$defs ?? {};
   const commands = Object.keys(catalog.capabilities).map((id) => ({ id, path: commandPath(id) }));
   for (const { path } of commands) {
@@ -204,7 +180,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const taken = CLI_RESUME_FLAGS.find((flag) => isJsonObject(properties) && flag in properties);
     if (taken !== undefined) throw new Error(filled(MESSAGES.resumeProperty, { id, flag: taken }));
   }
-  const { aliases, default: defaultAlias, errors: aliasErrors } = cliAliases(catalog, options.target ?? "cli");
+  const { aliases, default: defaultAlias, errors: aliasErrors } = cliAliases(catalog, target);
   if (aliasErrors.length > 0) throw new Error(aliasErrors.join("\n"));
   const usageOf = (id: string): string => {
     const input = capabilityIn(catalog, id).input;
@@ -264,7 +240,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     else io.stdout(jsonText(outcome.ok ? outcome.value : outcome.error));
     return cliExitCode(outcome);
   };
-  const invoke = async (id: string, input: unknown): Promise<number> => await print(await provider.invoke(id, input, io.signal), id);
+  const invoke = async (id: string, input: unknown): Promise<number> => await print(await provider.invoke(id, input, { signal: io.signal }), id);
 
   const printUnlessInterrupted = async (failure: CallFailure): Promise<number> => (io.signal?.aborted === true ? CLI_WATCH_EXIT_CODES.cancelled : await print(failure));
 
@@ -309,8 +285,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       }
     } catch (error) {
       if (io.signal?.aborted === true) return CLI_WATCH_EXIT_CODES.cancelled;
-      printFailure(error instanceof CallFailureError ? { kind: error.kind, message: error.message } : { kind: "internal", message: "The event failed." });
-      return CLI_WATCH_EXIT_CODES.internal;
+      return await print(error instanceof CallFailureError ? { kind: error.kind, message: error.message } : { kind: "internal", message: "The event failed." });
     }
     return io.signal?.aborted === true ? CLI_WATCH_EXIT_CODES.cancelled : CLI_WATCH_EXIT_CODES.complete;
   };
@@ -335,10 +310,9 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     } catch {
       // unavailable comes before invalid-input (spec/invocation.md#call-failures).
       if (alias.kind === "capability") {
-        const availability = await provider.availability(io.signal);
-        if ("kind" in availability) return print(availability);
-        const state = availability.get(alias.id);
-        if (state !== undefined && !state.available) return print({ kind: "unavailable", message: state.reason });
+        const state = await availabilityOf(alias.id);
+        if ("kind" in state) return print(state);
+        if (!state.available) return print({ kind: "unavailable", message: state.reason });
       }
       return print({ kind: "invalid-input", message: "The input is not JSON." });
     }
@@ -371,13 +345,13 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       return CLI_EXIT_CODES.value;
     }
     if (first === "list") {
-      const availability = await provider.availability(io.signal);
+      const availability = await provider.capabilities({ signal: io.signal });
       if ("kind" in availability) return print(availability);
       if (output === "human") {
         io.stdout(
           cliListText(
             Object.entries(catalog.capabilities).map(([id, capability]) => {
-              const state = availability.get(id) ?? unavailable("There is no such capability.");
+              const state = listedAvailability(availability, id);
               return { id, description: capability.description, unavailable: state.available ? undefined : state.reason };
             }),
             Object.entries(catalog.events ?? {}).map(([id, event]) => ({ id, description: event.description })),
@@ -393,7 +367,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
               kind: "capability",
               id,
               description: capability.description,
-              ...(availability.get(id) ?? unavailable("There is no such capability.")),
+              ...listedAvailability(availability, id),
               usage: usageOf(id),
               ...(usages.length > 0 ? { aliases: usages } : {}),
             };
@@ -420,11 +394,10 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
         input = JSON.parse(text);
       } catch {
         // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
-        if (ownMember(provider.catalog.capabilities, id) === undefined) return print({ kind: "unknown-capability", message: `There is no capability ${id}.` });
-        const availability = await provider.availability(io.signal);
-        if ("kind" in availability) return print(availability);
-        const state = availability.get(id);
-        if (state !== undefined && !state.available) return print({ kind: "unavailable", message: state.reason });
+        if (ownMember(catalog.capabilities, id) === undefined) return print({ kind: "unknown-capability", message: `There is no capability ${id}.` });
+        const state = await availabilityOf(id);
+        if ("kind" in state) return print(state);
+        if (!state.available) return print({ kind: "unavailable", message: state.reason });
         return print({ kind: "invalid-input", message: "The input is not JSON." });
       }
       return await invoke(id, input);
@@ -468,7 +441,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     io.stderr(error.message);
     return error.exitCode;
   } finally {
-    await provider.dispose();
+    if ("session" in opened) await opened.session.dispose();
   }
 }
 

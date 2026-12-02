@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use acid_cat_catalog as catalog;
 pub use acid_cat_catalog::Target;
+use futures::TryStreamExt;
 use futures::future::BoxFuture;
 use futures::stream::{BoxStream, Stream, StreamExt};
 use schemars::JsonSchema;
@@ -15,8 +16,10 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::cli::CliAliases;
-use crate::outcome::{Availability, Defect, NoFailure, RunError, RunResult};
+use crate::outcome::{Availability, CallFailure, Defect, Kind, NoFailure, RunError, RunResult};
+use crate::provider::{Provider, ProviderOf};
 use crate::schema::{Validator, schema_of, target_catalog};
+use crate::session::SubscribeOptions;
 
 /// What a capability gets for one call: the services of the application, the target of the session, and the signal of
 /// the call.
@@ -190,16 +193,21 @@ pub(crate) type ErasedRun<C> = Arc<
         + Sync,
 >;
 
+pub(crate) enum Dispatch<C> {
+    Local(ErasedRun<C>),
+    Forward(ProviderOf<C>),
+}
+
 pub(crate) type ErasedEmitted = Emitted<Value>;
 
-pub(crate) type ErasedSubscribe<C> = Arc<
-    dyn Fn(
-            Value,
-            Subscription<C>,
-        ) -> Result<BoxStream<'static, Result<ErasedEmitted, Defect>>, String>
-        + Send
-        + Sync,
->;
+pub(crate) type EventItems = BoxStream<'static, Result<ErasedEmitted, Defect>>;
+pub(crate) enum EventSource {
+    Ready(EventItems),
+    Forwarded(BoxFuture<'static, Result<EventItems, CallFailure>>),
+}
+
+pub(crate) type ErasedSubscribe<C> =
+    Arc<dyn Fn(Value, Subscription<C>) -> Result<EventSource, CallFailure> + Send + Sync>;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Derived {
@@ -421,8 +429,8 @@ where
     O: Serialize + Send + 'static,
     F: Serialize + Send + 'static,
 {
-    /// The work of the capability. The future gives the value, a failure (with [`crate::fail`]) or a defect. When
-    /// the call is cancelled, the core drops the future.
+    /// The work of the capability. The future gives the value, a failure (with [`crate::fail`]), a call failure (with
+    /// [`crate::fail_call`]) or a defect. When the call is cancelled, the core drops the future.
     pub fn run<Run, Work>(self, run: Run) -> CapabilityDefinition<C, X, O, F>
     where
         Run: Fn(I, Call<C>) -> Work + Send + Sync + 'static,
@@ -439,10 +447,28 @@ where
                     Ok(value) if has_output => Ok(Ok(serde_json::to_value(value)?)),
                     Ok(_) => Ok(Ok(Value::Null)),
                     Err(RunError::Failure(failure)) => Ok(Err(serde_json::to_value(failure)?)),
+                    Err(RunError::CallFailure(failure)) => Err(failure.into()),
                     Err(RunError::Defect(defect)) => Err(defect),
                 }
             }) as BoxFuture<'static, _>)
         });
+        self.finish(Dispatch::Local(run))
+    }
+
+    /// Forward each call to the provider that `provider` gives for the context of the session, for example an
+    /// [`crate::http::HttpClient`]. The session validates the input, and the provider gets it unchanged, or `{}` when
+    /// the capability has no input schema. The outcome of the provider is the outcome of the call, and the schemas do not
+    /// check it. The availability of the capability is the one that the provider gives.
+    /// The capability keeps its state schema in the catalog, and has no state in a session.
+    pub fn forward(
+        mut self,
+        provider: impl Fn(&C) -> Arc<dyn Provider> + Send + Sync + 'static,
+    ) -> CapabilityDefinition<C, X, O, F> {
+        self.availability = None;
+        self.finish(Dispatch::Forward(Arc::new(provider)))
+    }
+
+    fn finish(self, run: Dispatch<C>) -> CapabilityDefinition<C, X, O, F> {
         CapabilityDefinition {
             id: self.id,
             description: self.description,
@@ -508,7 +534,7 @@ pub struct CapabilityDefinition<C, X = NoInput, O = (), F = NoFailure> {
     pub(crate) availability: Option<AvailabilityFn<C>>,
     pub(crate) state: Option<(Value, StateFn<C>)>,
     derived: Derived,
-    pub(crate) run: ErasedRun<C>,
+    pub(crate) run: Dispatch<C>,
     fixed_input: PhantomData<fn(X)>,
     outcome: PhantomData<fn() -> (O, F)>,
 }
@@ -643,19 +669,33 @@ where
     P: Serialize + Send + 'static,
 {
     /// The provider of the event: a stream of occurrences for each subscription. An `Err` item, or a panic, ends the
-    /// subscription with the call failure `internal`. The end of the stream ends the subscription as complete. When
-    /// the subscription ends in another way, the core drops the stream.
+    /// subscription with the call failure `internal`. An `Err` item whose cause is a [`CallFailure`] ends it with
+    /// `internal` and the message of that call failure. To refuse the subscription with its kind, use
+    /// [`Self::try_subscribe`]. The end of the stream ends the subscription as complete. When the subscription ends in
+    /// another way, the core drops the stream.
     pub fn subscribe<Provider, Occurrences>(self, provider: Provider) -> EventDefinition<C, X, P>
     where
         Provider: Fn(I, Subscription<C>) -> Occurrences + Send + Sync + 'static,
         Occurrences: Stream<Item = Result<Emitted<P>, Defect>> + Send + 'static,
     {
+        self.try_subscribe(move |input, subscription| Ok(provider(input, subscription)))
+    }
+
+    /// As [`Self::subscribe`], but the provider can refuse the subscription before it starts with a call failure. The
+    /// client gets that call failure with its kind and its message.
+    pub fn try_subscribe<S>(
+        self,
+        provider: impl Fn(I, Subscription<C>) -> Result<S, CallFailure> + Send + Sync + 'static,
+    ) -> EventDefinition<C, X, P>
+    where
+        S: Stream<Item = Result<Emitted<P>, Defect>> + Send + 'static,
+    {
         let has_input = self.input.is_some();
         let subscribe: ErasedSubscribe<C> =
             Arc::new(move |input: Value, subscription: Subscription<C>| {
                 let input: I = serde_json::from_value(if has_input { input } else { Value::Null })
-                    .map_err(|error| error.to_string())?;
-                let stream = provider(input, subscription).map(|item| {
+                    .map_err(|error| CallFailure::new(Kind::InvalidInput, error.to_string()))?;
+                let stream = provider(input, subscription)?.map(|item| {
                     let emitted = item?;
                     Ok(Emitted {
                         data: serde_json::to_value(emitted.data)?,
@@ -665,8 +705,51 @@ where
                         truncated: emitted.truncated,
                     })
                 });
-                Ok(stream.boxed())
+                Ok(EventSource::Ready(stream.boxed()))
             });
+        self.finish(subscribe)
+    }
+
+    /// Forward each subscription to the provider that `provider` gives for the context of the session, with the input,
+    /// the cursor and `maxAgeMs`. The occurrences of the provider, with their cursors, are the occurrences of the event,
+    /// and the payload schema does not check them. A refusal of the provider refuses the subscription with its kind, and
+    /// a call failure of its stream ends the subscription with `internal`.
+    pub fn forward(
+        self,
+        provider: impl Fn(&C) -> Arc<dyn Provider> + Send + Sync + 'static,
+    ) -> EventDefinition<C, X, P> {
+        let id = Arc::<str>::from(self.id.as_str());
+        let has_input = self.input.is_some();
+        self.finish(Arc::new(move |input, subscription| {
+            let input = if has_input {
+                input
+            } else {
+                Value::Object(serde_json::Map::new())
+            };
+            let provider = provider(subscription.context());
+            let id = id.clone();
+            let options = SubscribeOptions {
+                cancel: subscription.cancel,
+                cursor: subscription.cursor,
+                max_age_ms: subscription.max_age_ms.map(|ms| ms as f64),
+            };
+            Ok(EventSource::Forwarded(Box::pin(async move {
+                let stream = provider.subscribe(&id, input, options).await?;
+                Ok(stream
+                    .map_ok(|item| Emitted {
+                        data: item.data,
+                        event_id: Some(item.event_id),
+                        timestamp: Some(item.timestamp),
+                        truncated: item.truncated,
+                        cursor: item.cursor,
+                    })
+                    .map_err(Defect::from)
+                    .boxed())
+            })))
+        }))
+    }
+
+    fn finish(self, subscribe: ErasedSubscribe<C>) -> EventDefinition<C, X, P> {
         EventDefinition {
             id: self.id,
             description: self.description,

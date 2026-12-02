@@ -102,7 +102,9 @@ impl Availability {
 }
 
 /// A problem in the provider, for example a bug. A call that ends with a defect gives the call failure `internal`,
-/// whose message shows no internal data. The application records the full cause with `App::on_defect`.
+/// whose message shows no internal data. The application records the full cause with `App::on_defect`. A defect whose
+/// cause is a [`CallFailure`] is not a problem: the call or the subscription ends with that call failure, with the same
+/// kind and message. So `?` on a `Result` whose error is a `CallFailure` ends the call with it.
 #[derive(Debug)]
 pub struct Defect(Box<dyn std::error::Error + Send + Sync>);
 
@@ -118,6 +120,12 @@ impl Defect {
             .or_else(|| panic.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "a panic with no message".to_owned());
         Defect::new(format!("panic: {message}"))
+    }
+}
+
+impl Defect {
+    pub fn call_failure(&self) -> Option<&CallFailure> {
+        self.0.downcast_ref::<CallFailure>()
     }
 }
 
@@ -141,6 +149,9 @@ pub enum RunError<F> {
     Failure(F),
     /// A problem in the provider. The call ends with the call failure `internal`.
     Defect(Defect),
+    /// The call ends with this call failure, with the same kind and message, for example `unavailable` when the
+    /// operation cannot run now.
+    CallFailure(CallFailure),
 }
 
 /// Each error is a defect, so that `?` works in a capability. Return a failure with [`fail`].
@@ -157,6 +168,11 @@ impl<F> From<Defect> for RunError<F> {
 }
 
 pub type RunResult<O, F> = Result<O, RunError<F>>;
+
+/// End a capability with a call failure: `return fail_call(CallFailure::new(Kind::Unavailable, "The pump is starting."))`.
+pub fn fail_call<O, F>(failure: CallFailure) -> RunResult<O, F> {
+    Err(RunError::CallFailure(failure))
+}
 
 /// End a capability with a failure: `return fail(Failures::Offline {})`.
 pub fn fail<O, F>(failure: F) -> RunResult<O, F> {
