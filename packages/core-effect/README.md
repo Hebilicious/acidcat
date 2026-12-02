@@ -685,7 +685,9 @@ export function forwardedTo(provider: Provider.Shape): App.App<never> {
 
 An application that does not forward the rest has no capability for each declaration that it gives no `run`. Its catalog is then not the catalog file, so a test that compares the two byte for byte fails.
 
-A provider that you write is a `Provider.Shape`. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
+To connect on the first operation, for example to start a server in the background, give `Layer.effect(Provider.Provider, Provider.lazy(connect))`. `connect` gives a `Provider.Shape` or fails with `Session.CallFailed`, runs at most one time, and its failure ends each operation that needs the provider.
+
+A provider that you write is a `Provider.Shape`. It can wrap a client, for example to choose who calls, or to change the input of one capability:
 
 ```ts
 const client = Http.client("http://pi.local:8080/api");

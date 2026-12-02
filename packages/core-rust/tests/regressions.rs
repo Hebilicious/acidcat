@@ -1020,3 +1020,111 @@ async fn serve_until_cancelled_tells_a_port_in_use_serves_until_the_cancellation
     let refused = std::net::TcpStream::connect(url.trim_start_matches("http://")).unwrap_err();
     assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
 }
+
+fn counted_lazy_provider(
+    connected: Result<(), acid_cat_core::CallFailure>,
+) -> (
+    Arc<dyn acid_cat_core::Provider>,
+    Arc<AtomicUsize>,
+    Arc<tokio::sync::Notify>,
+    watch::Sender<bool>,
+) {
+    let connects = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let (open, mut opened) = watch::channel(false);
+    let (counted, starting) = (connects.clone(), started.clone());
+    let provider = acid_cat_core::lazy_provider(move || async move {
+        counted.fetch_add(1, Ordering::SeqCst);
+        starting.notify_one();
+        let _ = opened.wait_for(|open| *open).await;
+        connected?;
+        let session: Arc<dyn acid_cat_core::Provider> = Arc::new(Session::open(
+            &application(),
+            "mcp",
+            Arc::new(Services::default()),
+        ));
+        Ok(session)
+    });
+    (provider, connects, started, open)
+}
+
+#[tokio::test]
+async fn a_lazy_provider_connects_one_time_on_the_first_call_that_reaches_it() {
+    use acid_cat_core::Declarations;
+
+    let (provider, connects, started, open) = counted_lazy_provider(Ok(()));
+    let to = provider.clone();
+    let app = App::new()
+        .target("cli", ["cli"])
+        .target("mcp", ["mcp"])
+        .capability(echo().run(|input, _| async move { Ok(input) }))
+        .forward_rest(
+            Declarations::new().capability(echo()).event(slow()),
+            move |_: &Services| to.clone(),
+        )
+        .build()
+        .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"));
+    let context = Arc::new(Services::default());
+    assert_eq!(cli_for(&app, context.clone(), &["--help"]).await.0, 0);
+    assert_eq!(
+        cli_for(&app, context, &["test", "echo", "--text", "hi"])
+            .await
+            .0,
+        0
+    );
+    assert_eq!(connects.load(Ordering::SeqCst), 0);
+
+    let cancel = CancellationToken::new();
+    let (cancelled, ()) = tokio::join!(
+        provider.invoke("test.echo", json!({ "text": "first" }), &cancel),
+        async {
+            started.notified().await;
+            cancel.cancel();
+        }
+    );
+    assert_eq!(
+        cancelled,
+        Outcome::CallFailure(acid_cat_core::CallFailure::new(
+            Kind::Cancelled,
+            "The call was cancelled."
+        ))
+    );
+
+    let cancel = CancellationToken::new();
+    let (second, third, ()) = tokio::join!(
+        provider.invoke("test.echo", json!({ "text": "second" }), &cancel),
+        provider.invoke("test.echo", json!({ "text": "third" }), &cancel),
+        async {
+            open.send_replace(true);
+        }
+    );
+    let later = provider
+        .invoke("test.echo", json!({ "text": "later" }), &cancel)
+        .await;
+    assert_eq!(
+        [second, third, later],
+        ["second", "third", "later"].map(|text| Outcome::Value(json!({ "text": text })))
+    );
+    assert_eq!(connects.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_lazy_provider_that_fails_to_connect_ends_each_call_with_that_call_failure() {
+    let failure = acid_cat_core::CallFailure::new(Kind::Unavailable, "The server does not answer.");
+    let (provider, connects, _, open) = counted_lazy_provider(Err(failure.clone()));
+    open.send_replace(true);
+    let cancel = CancellationToken::new();
+    assert_eq!(
+        provider.invoke("test.echo", json!({}), &cancel).await,
+        Outcome::CallFailure(failure.clone())
+    );
+    assert_eq!(provider.capabilities(&cancel).await, Err(failure.clone()));
+    let Err(refused) = provider
+        .subscribe("test.slow", json!({}), SubscribeOptions::default())
+        .await
+    else {
+        panic!("the subscription is refused");
+    };
+    assert_eq!(refused, failure);
+    assert_eq!(connects.load(Ordering::SeqCst), 1);
+}

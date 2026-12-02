@@ -551,7 +551,9 @@ export function forwardedTo(provider: Provider): App<Context> {
 
 An application that does not forward the rest has no capability for each declaration that it gives no handler. Its catalog is then not the catalog file, so a test that compares the two byte for byte fails.
 
-A provider that you write is an object with the three methods. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
+To connect on the first call, for example to start a server in the background, give `lazyProvider(connect)` to `forwardRest`. `connect` resolves to a provider or to a call failure, runs at most one time, and its call failure ends each call that needs the provider.
+
+A provider that you write is an object with the three methods. It can wrap a client, for example to choose who calls, or to change the input of one capability:
 
 ```ts
 const quiet: Provider = {

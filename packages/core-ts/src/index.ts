@@ -23,7 +23,7 @@ export type {
   Target,
   ToJsonSchema,
 } from "./app.ts";
-export { forwardCapability, forwardEvent, forwardRest } from "./provider.ts";
+export { forwardCapability, forwardEvent, forwardRest, lazyProvider } from "./provider.ts";
 export type { Declarations, ForwardedCapability, ForwardedEvent, Provider } from "./provider.ts";
 export { createSession } from "./session.ts";
 export type { EventHandle, EventHandleOf, Handle, HandleOf, Session, SessionOptions, SubscribeOptions } from "./session.ts";

@@ -383,7 +383,9 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
 
 An application that does not forward the rest has no capability for each declaration that it gives no work. Its catalog is then not the catalog file, so a test that compares the two byte for byte fails.
 
-A provider that you write implements `Provider`. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
+To connect on the first call, for example to start a server in the background, give `lazy_provider(connect)` to `forward_rest`. `connect` gives a future of `Result<Arc<dyn Provider>, CallFailure>`, runs at most one time, and its `Err` ends each call that needs the provider.
+
+A provider that you write implements `Provider`. It can wrap a client, for example to choose who calls, or to change the input of one capability:
 
 ```rust,ignore
 struct Quiet(HttpClient);
