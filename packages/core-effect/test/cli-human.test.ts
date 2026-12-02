@@ -28,9 +28,11 @@ const fill = Capability.make({
   run: ({ litres }) => (litres > 0 ? Effect.succeed(null) : Effect.fail(Empty.make({}))),
 });
 
+const last = Capability.make({ id: "probe.last", description: "Give the last level, or null.", audience: ["cli"], output: Schema.NullOr(Level), run: () => Effect.succeed(null) });
+
 const tick = Event.make({ id: "probe.tick", description: "Give one tick, then end.", audience: ["cli"], subscribe: () => Stream.make({ data: {} }) });
 
-const probe = App.make({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { "--now": App.alias(level) } } } }, capabilities: [level, fill], events: [tick] });
+const probe = App.make({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { "--now": App.alias(level) } } } }, capabilities: [level, fill, last], events: [tick] });
 
 const runWith = <const Commands extends ReadonlyArray<Command.Command.Any> = readonly []>(
   output: Cli.Output | undefined,
@@ -236,4 +238,14 @@ test("the command line stops when it starts if an output flag has the name of a 
   fails(["--cursor"], "The output flag --cursor has the same name as the flag --cursor of watch.");
   fails(["--now"], "The output flag --now has the same name as the flag alias --now.");
   fails(["--litres"], "The output flag --litres has the same name as a flag of the capability probe.fill.");
+});
+
+test("a capability with no output schema writes nothing in each form, and one whose output schema allows null writes null", async () => {
+  const human: Cli.Output = { flags: [{ names: ["-h"], form: "human" }] };
+  const [json, text, nullable] = await Effect.runPromise(
+    Effect.all([runWith(human, ["probe", "fill", "--litres", "1"]), runWith(human, ["-h", "probe", "fill", "--litres", "1"]), runWith(undefined, ["probe", "last"])]),
+  );
+  assert.deepEqual(json, { code: 0, stdout: "", stderr: "" });
+  assert.deepEqual(text, { code: 0, stdout: "", stderr: "" });
+  assert.deepEqual(nullable, { code: 0, stdout: "null", stderr: "" });
 });

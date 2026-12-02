@@ -162,6 +162,9 @@ export const commandPath = (id: string): readonly string[] => id.split(".");
 export const cliExitCode = (outcome: Outcome<unknown, unknown>): number =>
   isCallFailure(outcome) ? CLI_EXIT_CODES[outcome.kind] : outcome.ok ? CLI_EXIT_CODES.value : CLI_EXIT_CODES.failure;
 
+export const cliWritesResult = (outcome: Outcome<unknown, unknown>, hasOutputSchema: boolean): boolean =>
+  isCallFailure(outcome) || !outcome.ok || hasOutputSchema;
+
 /**
  * The flags of a command, as `usage` writes them (spec/surfaces/cli.md#commands): required flags first, each group in
  * code point order of the names. `input` is from `cliInputSchema`.

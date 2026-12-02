@@ -640,6 +640,7 @@ node cli.ts status --json           # {"power": false, "mode": "cool", …}
 
 - `App.format(capability, { value, failures })` takes optional formatters for the value and each failure tag; `App.format(capability, value)` and `App.format(event, payload)` take one. TypeScript checks the tags and types.
 - A `null` value writes nothing. If decoding or the formatter fails, the generic layout is written, with the same exit code.
+- In each form, a capability with no output schema writes nothing for its value, also through an alias, `call` or `Capability.forward`. A capability whose output schema allows `null` writes `null` in the JSON form.
 - `Cli.command` throws at startup on two formats for one id, or a format for an id outside the target.
 
 #### Forward to a provider

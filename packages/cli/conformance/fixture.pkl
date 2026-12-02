@@ -15,6 +15,7 @@ targets {
         ["quick"] { capability = "fixture.flags"; input { mode = "fast" } }
         ["fixture"] { capability = "fixture.flags"; input { mode = "slow" } }
         ["raw"] { capability = "fixture.raw" }
+        ["release"] { capability = "fixture.release" }
         ["held-keys"] { capability = "fixture.held" }
         ["fixed-note"] { capability = "fixture.note"; input { text = "fixed" } }
         ["ticks"] { event = "fixture.ticks"; input { count = 2 } }

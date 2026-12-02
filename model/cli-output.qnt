@@ -246,6 +246,14 @@ module cliOutput {
       }
     }
 
+  type CallEnd = EndsWithValue | EndsWithFailure | EndsWithCallFailure
+
+  pure def writesResult(hasOutputSchema: bool, end: CallEnd): bool = match end {
+    | EndsWithValue => hasOutputSchema
+    | EndsWithFailure => true
+    | EndsWithCallFailure => true
+  }
+
   pure val LIST_SEPARATOR: Text = [", "]
   pure val OR_WORD: Text = ["or"]
   pure val AND_WORD: Text = ["and"]
@@ -420,6 +428,13 @@ module cliOutput {
     assert(decide(JsonDefault, true, Map(), outputChoice(FLAGS, [], [])) == Proceeds({ form: Json, rest: [] })),
     assert(decide(AutoDefault, true, Map(), outputChoice(FLAGS, [], [])) == Proceeds({ form: Human, rest: [] })),
     assert(decide(AutoDefault, true, Map(), outputChoice(FLAGS, [F_FLAG], [])) == Stops({ exitCode: 3, flag: F_FLAG, values: [TEXT, JSON] })),
+  }
+
+  run writesResultTest = all {
+    assert(not(writesResult(false, EndsWithValue))),
+    assert(writesResult(true, EndsWithValue)),
+    assert(writesResult(false, EndsWithFailure)),
+    assert(writesResult(false, EndsWithCallFailure)),
   }
 
   run reservedFlagsTest = assert(RESERVED_FLAGS.foldl([], (names, flag) => names.append(flag._1)) == PROGRAM_FLAGS.concat(RESUME_FLAGS))

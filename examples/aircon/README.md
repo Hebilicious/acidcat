@@ -58,6 +58,8 @@ node core-ts/cli.ts aircon power set --help
 node core-effect/cli.ts aircon status --help
 ```
 
+When a capability with no output schema, such as `aircon.power.set`, ends with a value, the command line writes nothing on standard output, also through an alias such as `--on`, and also when the command line forwards it to a server. A failure, such as `PoweredOff`, still goes to standard output.
+
 What to look at:
 
 - `--mode` takes a shared type, so it accepts only that type's values.

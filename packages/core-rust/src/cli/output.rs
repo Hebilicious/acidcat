@@ -5,6 +5,12 @@ use super::output_generated::{
     NO_VALUES_MESSAGE, OR_WORD, SAME_AS_OTHER_MESSAGE, SAME_AS_OUTPUT_FLAG_MESSAGE,
     SWITCH_HELP_MESSAGE, VALUE_SEPARATOR, VALUES_HELP_MESSAGE,
 };
+use crate::outcome::Outcome;
+
+/// A capability with no output schema writes nothing when it ends with a value (spec/surfaces/cli.md#outcomes).
+pub fn writes_result(outcome: &Outcome, has_output_schema: bool) -> bool {
+    !matches!(outcome, Outcome::Value(_)) || has_output_schema
+}
 
 /// The form of the output when the arguments give no output flag.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

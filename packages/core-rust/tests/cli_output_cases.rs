@@ -1,5 +1,6 @@
-use acid_cat_core::cli::{CliOutput, OutputDefault, OutputForm, output_form};
-use serde_json::Value;
+use acid_cat_core::cli::{CliOutput, OutputDefault, OutputForm, output_form, writes_result};
+use acid_cat_core::{CallFailure, Kind, Outcome};
+use serde_json::{Value, json};
 
 const CASES: &str = include_str!("fixtures/cli_output_cases.json");
 
@@ -147,6 +148,26 @@ fn the_help_of_each_output_flag_is_the_line_of_the_model() {
         assert_eq!(
             output.help_lines(),
             vec![case["line"].as_str().expect("a line").to_owned()],
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn the_result_of_each_end_of_a_call_is_written_or_not_as_in_the_model() {
+    for case in cases()["results"].as_array().expect("a list of cases") {
+        let outcome = match case["end"].as_str() {
+            Some("value") => Outcome::Value(Value::Null),
+            Some("failure") => Outcome::Failure(json!({ "_tag": "Busy" })),
+            Some("call-failure") => {
+                Outcome::CallFailure(CallFailure::new(Kind::Internal, "The call failed."))
+            }
+            _ => panic!("{case} has no end"),
+        };
+        let has_output_schema = case["hasOutputSchema"] == Value::Bool(true);
+        assert_eq!(
+            writes_result(&outcome, has_output_schema),
+            case["writes"] == Value::Bool(true),
             "{case}"
         );
     }

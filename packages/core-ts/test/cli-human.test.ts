@@ -21,6 +21,10 @@ const read = defineCapability({
 
 const clock = defineCapability({ id: "probe.clock", description: "Read the clock of the probe.", audience: ["cli"], output: z.date(), run: () => ok(new Date(0)) });
 
+const reset = defineCapability({ id: "probe.reset", description: "Reset the probe.", audience: ["cli"], run: () => ok(null) });
+
+const last = defineCapability({ id: "probe.last", description: "Give the last reading, or null.", audience: ["cli"], output: Probe.nullable(), run: () => ok(null) });
+
 const tick = defineEvent({
   id: "probe.tick",
   description: "A tick of the probe occurred.",
@@ -30,7 +34,7 @@ const tick = defineEvent({
   },
 });
 
-const app = defineApp({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { "--now": cliAlias(clock) } } } }, capabilities: [read, clock], events: [tick] });
+const app = defineApp({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { "--now": cliAlias(clock) } } } }, capabilities: [read, clock, reset, last], events: [tick] });
 
 const toJsonSchema: ToJsonSchema = (schema) => {
   if (!(schema instanceof z.ZodType)) throw new Error("The probe has only Zod schemas.");
@@ -217,4 +221,11 @@ test("the command line stops when it starts if an output flag has the name of a 
   await fails(["--cursor"], "The output flag --cursor has the same name as the flag --cursor of watch.");
   await fails(["--now"], "The output flag --now has the same name as the flag alias --now.");
   await fails(["--broken"], "The output flag --broken has the same name as a flag of the capability probe.read.");
+});
+
+test("a capability with no output schema writes nothing in each form, and one whose output schema allows null writes null", async () => {
+  const human: CliOutput = { flags: [{ names: ["-h"], form: "human" }] };
+  assert.deepEqual(await runWith(human, ["probe", "reset"]), { code: 0, out: [], err: [] });
+  assert.deepEqual(await runWith(human, ["-h", "probe", "reset"]), { code: 0, out: [], err: [] });
+  assert.deepEqual(await runWith(undefined, ["probe", "last"]), { code: 0, out: ["null"], err: [] });
 });

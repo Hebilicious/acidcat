@@ -317,7 +317,6 @@ cliMain(aircon, { name: "home", version: "0.1.0", context: {}, toJsonSchema });
 
 ```sh
 $ node cli.ts aircon power set --on
-null
 $ node cli.ts aircon power set --help
 Usage: home aircon power set --on
 
@@ -339,7 +338,6 @@ The capability needs no services, so the layer is `Layer.empty`.
 
 ```sh
 $ node cli.ts aircon power set --on
-null
 $ node cli.ts aircon power set --help
 Usage: home aircon power set --on
 
@@ -361,7 +359,6 @@ Some("cli") => {
 
 ```sh
 $ cargo run -q -- cli aircon power set --on
-null
 $ cargo run -q -- cli aircon power set --help
 Usage: home aircon power set --on
 
@@ -371,7 +368,7 @@ Turn the unit on or off.
 </TabItem>
 </EcosystemTabs>
 
-The command line has one command for each capability in the target of the `cli` target. The segments of the id give the path of the command. The capability has no output schema, so its value is `null`. The command `list` lists every command.
+The command line has one command for each capability in the target of the `cli` target. The segments of the id give the path of the command. The capability has no output schema, so its value is `null`, and the command line writes nothing for it. The command `list` lists every command.
 
 ### MCP server through stdio
 

@@ -44,6 +44,7 @@ const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
   "fixture.held": ["held-keys"],
   "fixture.note": ["fixed-note [--loud]", "notes add --text <string> [--loud]", "notes loud --text <string>"],
   "fixture.raw": ["notes '<json>'", "raw '<json>'"],
+  "fixture.release": ["release --key <string>"],
 };
 
 const EVENT_ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
@@ -118,6 +119,13 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const result = await run(signal, "fixture", "echo", "--text", "hello");
       expectEqual(result.code, 0, "exit code");
       expectEqual(parseJson(result.stdout), { text: "hello" }, "standard output");
+    });
+    check("a value of a capability with no output schema writes nothing, with exit code 0", `${RULE}#outcomes`, async (signal) => {
+      const calls = [["fixture", "release", "--key", "no-output"], ["call", "fixture.release", '{"key":"no-output"}'], ["release", "--key", "no-output"]];
+      for (const result of await Promise.all(calls.map((args) => run(signal, ...args)))) {
+        expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
+        expectEqual(result.stdout, "", "standard output");
+      }
     });
     check("a failure goes to standard output with exit code 1", `${RULE}#outcomes`, async (signal) => {
       const result = await run(signal, "fixture", "refuse");

@@ -152,7 +152,8 @@ test("the command line controls the unit of a server, and watch and follow write
     spawn(process.execPath, [cliPath, ...args], { env: { ...process.env, AIRCON_URL: target }, stdio: ["ignore", "pipe", "pipe"] , ...endsWith(context) });
   const remote = client(url);
 
-  assert.equal((await finish(remote("aircon", "power", "set", "--on"))).code, 0);
+  const powered = await finish(remote("aircon", "power", "set", "--on"));
+  assert.deepEqual([powered.code, powered.stdout], [0, ""]);
   const status = await finish(remote("aircon", "status", "get"));
   assert.equal(status.code, 0);
   assert.partialDeepStrictEqual(JSON.parse(status.stdout), { power: true });
