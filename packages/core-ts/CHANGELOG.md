@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.22.0...@acid-cat/core-ts@0.23.0) (2026-12-02)
+
+
+### Features
+
+* **core:** let a lazy provider shape the connection failure for each call ([#292](https://github.com/Hebilicious/acidcat/issues/292)) ([dda8bf2](https://github.com/Hebilicious/acidcat/commit/dda8bf23f0b2f4ceb934ad77b5b0e1de207e88cb))
+
 ## [0.22.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.21.0...@acid-cat/core-ts@0.22.0) (2026-12-02)
 
 
