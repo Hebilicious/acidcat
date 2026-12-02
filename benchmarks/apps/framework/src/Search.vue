@@ -1,8 +1,7 @@
 <script setup lang="ts" vapor>
 import { nextTick, ref, useTemplateRef, watch } from "vue";
 import { useRouter } from "vue-router";
-import { JokiDialog, JokiDialogContent } from "joki-ui";
-import { onListboxKey } from "framework/behaviors";
+import { JokiCommand, JokiCommandEmpty, JokiCommandInput, JokiCommandItem, JokiCommandList, JokiDialog, JokiDialogContent } from "joki-ui";
 import { fieldValueBeforeHydration } from "framework/client";
 import { loadExcerpt, loadSearch, markText } from "framework/search";
 import type { SearchResult, SiteSearch } from "framework/search";
@@ -12,18 +11,19 @@ const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ open: []; close: [] }>();
 
 interface ShownResult extends SearchResult {
+  readonly label: string;
   readonly titleHtml: string;
   readonly section: string;
   readonly excerpt: string;
 }
 
 const router = useRouter();
-const input = useTemplateRef<HTMLInputElement>("input");
+const panel = useTemplateRef<HTMLElement>("panel");
+const input = (): HTMLInputElement | null | undefined => panel.value?.querySelector("input");
 const query = ref(fieldValueBeforeHydration(".search[open] input") ?? "");
 const engine = ref<SiteSearch>();
 const results = ref<readonly ShownResult[]>([]);
 const searched = ref(false);
-const selected = ref(-1);
 
 let run = 0;
 const search = async (): Promise<void> => {
@@ -34,28 +34,19 @@ const search = async (): Promise<void> => {
   if (current !== run) return;
   results.value = found.map((result, index) => ({
     ...result,
+    label: result.title,
     titleHtml: markText(result.title, result.terms),
     section: result.titles.join(" › "),
     excerpt: excerptAround(excerpts[index] ?? "", result.terms),
   }));
   searched.value = engine.value !== undefined;
-  selected.value = results.value.length > 0 ? 0 : -1;
 };
 watch(query, () => void search());
 
-const go = (result: ShownResult | undefined): void => {
-  if (result === undefined) return;
+const go = (result: ShownResult): void => {
   emit("close");
   void router.push(result.id);
 };
-
-const select = async (index: number): Promise<void> => {
-  selected.value = index;
-  await nextTick();
-  input.value?.closest("dialog")?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-};
-
-const keydown = (event: KeyboardEvent): void => onListboxKey(event, { count: results.value.length, selected: selected.value, select: (index) => void select(index), open: (index) => go(results.value[index]) });
 
 const setOpen = (open: boolean): void => (open ? emit("open") : emit("close"));
 
@@ -67,10 +58,10 @@ watch(
       engine.value = loaded;
       void search();
     });
-    if (input.value?.closest("dialog")?.open === true) return;
+    if (panel.value?.closest("dialog")?.open === true) return;
     await nextTick();
-    input.value?.focus();
-    input.value?.select();
+    input()?.focus();
+    input()?.select();
   },
 );
 </script>
@@ -78,40 +69,20 @@ watch(
 <template>
   <JokiDialog :open="props.open" @update:open="setOpen">
     <JokiDialogContent class="search" aria-label="Search">
-      <div class="search-panel">
-        <input
-          ref="input"
-          v-model="query"
-          type="search"
-          role="combobox"
-          placeholder="Search the docs"
-          aria-label="Search"
-          autocomplete="off"
-          spellcheck="false"
-          aria-autocomplete="list"
-          :aria-expanded="results.length > 0 ? 'true' : 'false'"
-          :aria-controls="results.length > 0 ? 'search-results' : undefined"
-          :aria-activedescendant="selected > -1 ? `search-result-${selected}` : undefined"
-          @keydown="keydown"
-        />
-        <ul v-if="results.length > 0" id="search-results" role="listbox" aria-label="Results">
-          <li
-            v-for="(result, index) in results"
-            :id="`search-result-${index}`"
-            :key="result.id"
-            role="option"
-            :aria-selected="selected === index ? 'true' : 'false'"
-            @pointerenter="selected = index"
-            @click="go(result)"
-          >
-            <span v-if="result.section !== ''" class="result-section">{{ result.section }}</span>
-            <span class="result-title" v-html="result.titleHtml" />
-            <span v-if="result.excerpt !== ''" class="result-excerpt" v-html="result.excerpt" />
-          </li>
-        </ul>
-        <p v-if="query.trim() !== '' && results.length === 0 && searched" class="no-results">No results for “{{ query }}”</p>
-        <p class="search-keys"><kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>Enter</kbd> to open, <kbd>Esc</kbd> to close</p>
-      </div>
+      <JokiCommand :items="results" @select="go">
+        <div ref="panel" class="search-panel">
+          <JokiCommandInput v-model="query" type="search" placeholder="Search the docs" aria-label="Search" />
+          <JokiCommandList as="ul" aria-label="Results">
+            <JokiCommandItem v-for="(result, index) in results" :key="result.id" as="li" :index="index">
+              <span v-if="result.section !== ''" class="result-section">{{ result.section }}</span>
+              <span class="result-title" v-html="result.titleHtml" />
+              <span v-if="result.excerpt !== ''" class="result-excerpt" v-html="result.excerpt" />
+            </JokiCommandItem>
+          </JokiCommandList>
+          <JokiCommandEmpty v-if="query.trim() !== '' && searched" as="p" class="no-results">No results for “{{ query }}”</JokiCommandEmpty>
+          <p class="search-keys"><kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>Enter</kbd> to open, <kbd>Esc</kbd> to close</p>
+        </div>
+      </JokiCommand>
     </JokiDialogContent>
   </JokiDialog>
 </template>

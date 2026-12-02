@@ -73,6 +73,7 @@ th, td { padding: 0.4rem 0.75rem; border: 1px solid var(--border); text-align: l
 .search-panel { display: flex; flex-direction: column; gap: 0.5rem; padding: 1rem; }
 .search input { box-sizing: border-box; width: 100%; padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-radius: 0.4rem; background: var(--surface); color: var(--text); font: inherit; }
 .search ul { margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.search ul:empty { display: none; }
 .search li { display: flex; flex-direction: column; padding: 0.5rem 0.75rem; border-radius: 0.4rem; cursor: pointer; }
 .search li[aria-selected="true"] { background: var(--surface); outline: 1px solid var(--accent); }
 .result-section { font-size: 0.8rem; color: var(--muted); }

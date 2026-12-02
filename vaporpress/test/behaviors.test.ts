@@ -14,32 +14,18 @@ let origin = "";
 let browser: Browser | undefined;
 let close: (() => void) | undefined;
 
-const listbox = `
+const shortcut = `
 <button id="opener">Search</button>
-<dialog><input id="query"><ul id="options"></ul></dialog>
+<dialog><input id="query"></dialog>
 <script type="module">
-  import { isSearchShortcut, onListboxKey } from "/behaviors/index.js";
+  import { isSearchShortcut } from "/behaviors/index.js";
   const dialog = document.querySelector("dialog");
-  const options = ["Alpha", "Beta", "Gamma"];
-  let selected = 0;
-  const render = () => {
-    document.querySelector("#options").innerHTML = options.map((option, index) => '<li aria-selected="' + (index === selected) + '">' + option + "</li>").join("");
-  };
   addEventListener("keydown", (event) => {
     if (!dialog.open && isSearchShortcut(event)) {
       event.preventDefault();
       dialog.showModal();
       document.querySelector("#query").focus();
-      render();
     }
-  });
-  dialog.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      dialog.close();
-      return;
-    }
-    onListboxKey(event, { count: options.length, selected, select: (index) => { selected = index; render(); }, open: (index) => { document.body.dataset.opened = options[index]; } });
   });
   document.body.dataset.ready = "";
 </script>`;
@@ -81,7 +67,7 @@ before(async () => {
     const code = stripTypeScriptTypes(await readFile(new URL(file, sources), "utf8")).replaceAll(/(from "\.\/[\w-]+)\.ts"/g, '$1.js"');
     await writeFile(join(root, "behaviors", file.replace(/\.ts$/, ".js")), code);
   }
-  for (const [name, body] of Object.entries({ listbox, dialog, copy, headings })) await writeFile(join(root, `${name}.html`), `<!doctype html><html><body>${body}</body></html>`);
+  for (const [name, body] of Object.entries({ shortcut, dialog, copy, headings })) await writeFile(join(root, `${name}.html`), `<!doctype html><html><body>${body}</body></html>`);
   const served = await serve(root.replace(/\/$/, ""));
   origin = served.origin;
   close = () => served.server.close();
@@ -103,22 +89,13 @@ const open = async (name: string): Promise<Page> => {
   return page;
 };
 
-test("the search shortcuts open a modal, the arrow keys move around the list, Enter opens an option, and closing gives the focus back", async () => {
-  const page = await open("listbox");
+test("the search shortcuts open a modal, a slash in its field is text, and closing gives the focus back", async () => {
+  const page = await open("shortcut");
   await page.focus("#opener");
   await page.keyboard.press("Control+k");
   assert.equal(await page.evaluate(() => document.querySelector("dialog")?.open), true);
-  const selected = (): Promise<string | null> => page.textContent('[aria-selected="true"]');
-  assert.equal(await selected(), "Alpha");
-  await page.keyboard.press("ArrowUp");
-  assert.equal(await selected(), "Gamma");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  assert.equal(await selected(), "Beta");
   await page.keyboard.press("/");
   assert.equal(await page.inputValue("#query"), "/", "A slash in a text field is text.");
-  await page.keyboard.press("Enter");
-  assert.equal(await page.evaluate(() => document.body.dataset["opened"]), "Beta");
   await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => document.querySelector("dialog")?.open), false);
   assert.equal(await page.evaluate(() => document.activeElement?.id), "opener");

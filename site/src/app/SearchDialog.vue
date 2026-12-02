@@ -1,7 +1,6 @@
 <script setup lang="ts" vapor>
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
-import { JokiDialog, JokiDialogClose, JokiDialogContent, JokiDialogTitle } from "joki-ui";
-import { onListboxKey } from "vaporpress/behaviors";
+import { JokiCommand, JokiCommandEmpty, JokiCommandInput, JokiCommandItem, JokiCommandList, JokiDialog, JokiDialogClose, JokiDialogContent, JokiDialogTitle } from "joki-ui";
 import { fieldValueBeforeHydration } from "vaporpress/client";
 import type * as Search from "vaporpress/search";
 import type { SearchResult, SiteSearch } from "vaporpress/search";
@@ -11,6 +10,7 @@ const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ open: []; close: []; go: [path: string] }>();
 
 interface ShownResult extends SearchResult {
+  readonly label: string;
   readonly titlesHtml: readonly string[];
   readonly titleHtml: string;
   readonly excerpt: string;
@@ -26,8 +26,9 @@ const writeStorage = (storage: () => Storage, key: string, value: string): void 
 
 const detailedKey = "acidcat:search-detailed";
 
-const input = useTemplateRef<HTMLInputElement>("input");
-const list = useTemplateRef<HTMLElement>("list");
+const bar = useTemplateRef<HTMLFormElement>("bar");
+const input = (): HTMLInputElement | null | undefined => bar.value?.querySelector("input");
+const list = (): Element | null | undefined => bar.value?.closest("dialog")?.querySelector(".search-results");
 
 const typedBeforeHydration = fieldValueBeforeHydration(".search-dialog[open] input");
 const stored = (storage: () => Storage, key: string): string | null => (import.meta.env.SSR ? null : readStorage(storage, key));
@@ -37,8 +38,6 @@ const engine = shallowRef<{ readonly sections: SiteSearch; readonly tools: typeo
 const failed = ref(false);
 const results = ref<readonly ShownResult[]>([]);
 const searched = ref(false);
-const selected = ref(-1);
-const pointerMoved = ref(false);
 const loading = computed(() => engine.value === undefined && !failed.value);
 
 let run = 0;
@@ -52,15 +51,15 @@ const search = async (): Promise<void> => {
   if (current !== run) return;
   results.value = found.map((result, index) => ({
     ...result,
+    label: result.title,
     titlesHtml: result.titles.map((title) => tools.markText(title, result.terms)),
     titleHtml: tools.markText(result.title, result.terms),
     excerpt: tools.markTerms(excerpts[index] ?? "", result.terms),
   }));
   searched.value = true;
-  selected.value = results.value.length > 0 ? 0 : -1;
   await nextTick();
-  for (const mark of list.value?.querySelectorAll(".excerpt mark:first-of-type") ?? []) mark.scrollIntoView({ block: "center" });
-  list.value?.scrollTo({ top: 0 });
+  for (const mark of list()?.querySelectorAll(".excerpt mark:first-of-type") ?? []) mark.scrollIntoView({ block: "center" });
+  list()?.scrollTo({ top: 0 });
 };
 
 watch(query, () => {
@@ -73,35 +72,13 @@ watch(detailed, () => {
   void search();
 });
 
-const showSelected = async (): Promise<void> => {
-  await nextTick();
-  list.value?.querySelector(".result.selected")?.scrollIntoView({ block: "nearest" });
-};
-const select = (index: number): void => {
-  selected.value = index;
-  pointerMoved.value = false;
-  void showSelected();
-};
-
-const go = (result: ShownResult | undefined): void => {
-  if (result !== undefined) emit("go", result.id);
-};
+const go = (result: ShownResult): void => emit("go", result.id);
 
 const setOpen = (open: boolean): void => (open ? emit("open") : emit("close"));
 
-const keydown = (event: KeyboardEvent): void => {
-  if (event.key !== "Enter" || event.target instanceof HTMLInputElement) {
-    onListboxKey(event, { count: results.value.length, selected: selected.value, select, open: (index) => go(results.value[index]) });
-  }
-};
-
-const hover = (index: number): void => {
-  if (pointerMoved.value) selected.value = index;
-};
-
 const clear = (): void => {
   query.value = "";
-  input.value?.focus();
+  input()?.focus();
 };
 
 const toggleDetails = (): void => {
@@ -128,90 +105,65 @@ watch(
   async (open) => {
     if (!open) return;
     loadSearch();
-    if (input.value?.closest("dialog")?.open === true) return;
+    if (bar.value?.closest("dialog")?.open === true) return;
     await nextTick();
-    input.value?.focus();
-    input.value?.select();
+    input()?.focus();
+    input()?.select();
   },
 );
 </script>
 
 <template>
   <JokiDialog :open="props.open" @update:open="setOpen">
-    <JokiDialogContent class="search-dialog" has-title @keydown="keydown">
-      <form class="search-bar" @submit.prevent>
-        <JokiDialogTitle as="label" for="search-input" title="Search">
-          <svg class="search-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>
-          <span class="sr-only">Search</span>
-        </JokiDialogTitle>
-        <JokiDialogClose class="search-action search-back" aria-label="Close search" title="Close search">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
-        </JokiDialogClose>
-        <input
-          id="search-input"
-          ref="input"
-          v-model="query"
-          class="search-input"
-          type="search"
-          role="combobox"
-          placeholder="Search"
-          autocapitalize="off"
-          autocomplete="off"
-          spellcheck="false"
-          enterkeyhint="go"
-          maxlength="64"
-          aria-autocomplete="list"
-          :aria-expanded="results.length > 0 ? 'true' : 'false'"
-          :aria-controls="results.length > 0 ? 'search-results' : undefined"
-          :aria-activedescendant="selected > -1 ? `search-result-${selected}` : undefined"
-        />
-        <span class="search-loading" :class="{ active: loading }" :role="loading ? 'status' : undefined" :aria-label="loading ? 'Loading the search' : undefined" />
-        <button type="button" class="search-action" :class="{ on: detailed }" aria-label="Display detailed list" title="Display detailed list" :aria-pressed="detailed" @click="toggleDetails">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h4M3 12h4M3 19h4M11 5h10M11 12h10M11 19h10" /></svg>
-        </button>
-        <button type="button" class="search-action" aria-label="Reset search" title="Reset search" :disabled="query === ''" @click="clear">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2ZM18 9l-6 6M12 9l6 6" /></svg>
-        </button>
-      </form>
+    <JokiDialogContent class="search-dialog" has-title>
+      <JokiCommand :items="results" @select="go">
+        <form ref="bar" class="search-bar" @submit.prevent>
+          <JokiDialogTitle as="label" for="search-input" title="Search">
+            <svg class="search-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>
+            <span class="sr-only">Search</span>
+          </JokiDialogTitle>
+          <JokiDialogClose class="search-action search-back" aria-label="Close search" title="Close search">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
+          </JokiDialogClose>
+          <JokiCommandInput id="search-input" v-model="query" class="search-input" type="search" placeholder="Search" enterkeyhint="go" maxlength="64" />
+          <span class="search-loading" :class="{ active: loading }" :role="loading ? 'status' : undefined" :aria-label="loading ? 'Loading the search' : undefined" />
+          <button type="button" class="search-action" :class="{ on: detailed }" aria-label="Display detailed list" title="Display detailed list" :aria-pressed="detailed" @click="toggleDetails">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h4M3 12h4M3 19h4M11 5h10M11 12h10M11 19h10" /></svg>
+          </button>
+          <button type="button" class="search-action" aria-label="Reset search" title="Reset search" :disabled="query === ''" @click="clear">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2ZM18 9l-6 6M12 9l6 6" /></svg>
+          </button>
+        </form>
 
-      <ul v-if="results.length > 0" id="search-results" ref="list" class="search-results" role="listbox" aria-label="Results" @pointermove="pointerMoved = true">
-        <li
-          v-for="(result, index) in results"
-          :id="`search-result-${index}`"
-          :key="result.id"
-          class="result"
-          :class="{ selected: selected === index }"
-          role="option"
-          :aria-selected="selected === index ? 'true' : 'false'"
-          @pointerenter="hover(index)"
-          @click="go(result)"
-        >
-          <span class="result-titles">
-            <span class="result-mark" aria-hidden="true">#</span>
-            <span v-for="(title, part) in result.titlesHtml" :key="part" class="result-title">
-              <span v-html="title" />
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></svg>
+        <JokiCommandList as="ul" class="search-results" aria-label="Results">
+          <JokiCommandItem v-for="(result, index) in results" :key="result.id" as="li" class="result" :index="index">
+            <span class="result-titles">
+              <span class="result-mark" aria-hidden="true">#</span>
+              <span v-for="(title, part) in result.titlesHtml" :key="part" class="result-title">
+                <span v-html="title" />
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></svg>
+              </span>
+              <span class="result-title main" v-html="result.titleHtml" />
             </span>
-            <span class="result-title main" v-html="result.titleHtml" />
-          </span>
-          <span v-if="detailed && result.excerpt !== ''" class="excerpt markdown-content" inert v-html="result.excerpt" />
-        </li>
-      </ul>
-      <p v-if="failed" class="no-results">The search did not load. Close it and try again.</p>
-      <p v-else-if="query.trim() !== '' && results.length === 0 && searched" class="no-results">No results for "<strong>{{ query }}</strong>"</p>
+            <span v-if="detailed && result.excerpt !== ''" class="excerpt markdown-content" inert v-html="result.excerpt" />
+          </JokiCommandItem>
+        </JokiCommandList>
+        <p v-if="failed" class="no-results">The search did not load. Close it and try again.</p>
+        <JokiCommandEmpty v-else-if="query.trim() !== '' && searched" as="p" class="no-results">No results for "<strong>{{ query }}</strong>"</JokiCommandEmpty>
 
-      <div class="search-keys">
-        <span>
-          <kbd><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" /></svg><span class="sr-only">Up arrow</span></kbd>
-          <kbd><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7" /></svg><span class="sr-only">Down arrow</span></kbd>
-          to navigate
-        </span>
-        <span>
-          <kbd><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v7a4 4 0 0 1-4 4H4M9 10l-5 5 5 5" /></svg><span class="sr-only">Enter</span></kbd>
-          to select
-        </span>
-        <span><kbd>esc</kbd> to close</span>
-      </div>
+        <div class="search-keys">
+          <span>
+            <kbd><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" /></svg><span class="sr-only">Up arrow</span></kbd>
+            <kbd><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7" /></svg><span class="sr-only">Down arrow</span></kbd>
+            to navigate
+          </span>
+          <span>
+            <kbd><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v7a4 4 0 0 1-4 4H4M9 10l-5 5 5 5" /></svg><span class="sr-only">Enter</span></kbd>
+            to select
+          </span>
+          <span><kbd>esc</kbd> to close</span>
+        </div>
+      </JokiCommand>
     </JokiDialogContent>
   </JokiDialog>
 </template>
@@ -371,6 +323,10 @@ watch(
     list-style: none;
   }
 
+  .search-results:empty {
+    display: none;
+  }
+
   .result {
     display: flex;
     cursor: pointer;
@@ -385,7 +341,7 @@ watch(
     line-height: 1;
   }
 
-  .result.selected {
+  .result[data-highlighted] {
     border-color: var(--palette-acid-400);
     background: color-mix(in oklch, var(--palette-acid-400) 8%, var(--palette-ink-800));
     box-shadow: 0 0 var(--spacing_fluid-space-xs) color-mix(in oklch, var(--palette-acid-400) 20%, transparent);
@@ -398,7 +354,7 @@ watch(
     padding-block: var(--spacing_fluid-space-3xs);
   }
 
-  .result.selected .result-titles {
+  .result[data-highlighted] .result-titles {
     color: var(--palette-acid-400);
   }
 
@@ -421,7 +377,7 @@ watch(
     color: var(--palette-brass-400);
   }
 
-  .result.selected .result-mark {
+  .result[data-highlighted] .result-mark {
     color: var(--palette-acid-400);
   }
 
@@ -445,7 +401,7 @@ watch(
     font-size: inherit;
   }
 
-  .result.selected .excerpt {
+  .result[data-highlighted] .excerpt {
     opacity: 1;
   }
 
