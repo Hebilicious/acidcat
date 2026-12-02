@@ -130,6 +130,8 @@ mcpStdioMain(aircon, { name: "aircon", version: "1.0.0", context: { unit }, toJs
 
 The process is one session with one context. Defects go to standard error. Never write to standard output from a capability.
 
+With `textOnly: true`, the options of `mcpHandler` and `mcpStdioMain` serve the tools as [text only](/spec/surfaces/mcp/#tools): no tool has `outputSchema`, and a tool result gives its value once, as JSON text, with no `structuredContent`. This costs an agent fewer tokens. The option is off by default.
+
 ### Typed calls in code
 
 ```ts

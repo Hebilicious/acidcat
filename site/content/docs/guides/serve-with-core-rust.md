@@ -138,6 +138,8 @@ When the catalog file has another owner, such as a Pkl module, generate the decl
 | HTTP | `http::HttpSurface::new(app, context, HttpOptions::default())` |
 | CLI | `cli::cli_main(app, context, CliOptions::new(name, version))` |
 
+The field `text_only` of `McpOptions` and of `McpStdioOptions` serves the tools as [text only](/spec/surfaces/mcp/#tools): no tool has `outputSchema`, and a tool result gives its value once, as JSON text, with no `structuredContent`. This costs an agent fewer tokens. It is `false` by default.
+
 `McpSurface` and `HttpSurface` are handlers. `remote::serve(address, routes)` serves them by path prefix. A capability that serves until its call is cancelled has `remote::serve_until_cancelled(listen, routes, cancel, listening)` as its work: it listens on an address or a Unix socket, calls `listening` with the base URL, waits for the token of the call, and closes the server. A port in use ends the call with the call failure `unavailable`, so the program exits with 4. The air conditioner serves the HTTP surface of its `api` target this way, in its capability `aircon.server.run`. `call.application()` gives the application of the session, which each surface takes. This excerpt is from `examples/aircon/core-rust/src/main.rs`:
 
 ```rust title="main.rs"
