@@ -1,8 +1,7 @@
 <script setup lang="ts">
+import { JokiTabs, JokiTabsList, JokiTabsPanel, JokiTabsTab } from "joki-ui";
 import { onMounted, onUnmounted, ref } from "vue";
-import { onNear } from "../lib/gpu/support.ts";
 import { revealSections } from "../lib/home-page.ts";
-import { mountSurfaceTabs } from "../lib/surface-tabs.ts";
 import { surfaceSlot } from "../lib/home-slots.ts";
 import { vCodeHtml } from "./code-html.ts";
 import { data } from "./home.data.ts";
@@ -20,9 +19,10 @@ onMounted(() => {
   const element = root.value;
   if (element === undefined) return;
   revealSections(element, lifetime.signal);
-  onNear(element, lifetime.signal, () => mountSurfaceTabs(element, lifetime.signal));
 });
 onUnmounted(() => lifetime.abort());
+
+const highlightSurfaceInHero = (surface: string | null) => document.dispatchEvent(new CustomEvent("acidcat:surface", { detail: surface }));
 </script>
 
 <template>
@@ -32,35 +32,37 @@ onUnmounted(() => lifetime.abort());
       <h2 id="surfaces-title">The five surfaces</h2>
       <p class="lede">Each surface exposes <code>aircon.power.set</code> with the same input and the same failures.</p>
     </header>
-    <div class="surface-tabs" role="tablist" aria-labelledby="surfaces-title" hidden>
-      <button
-        v-for="(surface, index) in data.surfaces"
-        :id="`tab-${surface.id}`"
-        :key="surface.id"
-        type="button"
-        role="tab"
-        :aria-controls="`surface-${surface.id}`"
-        :aria-selected="String(index === 0)"
-        :data-surface="surface.id"
-      >
-        <span class="gauge" aria-hidden="true"><span class="fluid"><i></i><i></i></span></span>
-        {{ surface.name }}
-      </button>
-    </div>
-    <div class="panels">
-      <section v-for="surface in data.surfaces" :id="`surface-${surface.id}`" :key="surface.id" class="surface-panel" :aria-labelledby="`name-${surface.id}`">
-        <div class="specimen"><img :src="render(surface.id)" alt="" width="384" height="384" loading="lazy" /></div>
-        <div class="surface-copy">
-          <header class="surface-heading">
-            <p class="audience">{{ surface.who }}</p>
-            <h3 :id="`name-${surface.id}`">{{ surface.name }}</h3>
-          </header>
-          <p class="description">{{ surface.text }}</p>
-          <div v-code-html="surfaceSlot(surface.id)" class="sample"></div>
-          <a :href="`/${surface.spec.replace(/\.md$/, '')}/`">Read the specification <span aria-hidden="true">→</span></a>
-        </div>
-      </section>
-    </div>
+    <JokiTabs>
+      <JokiTabsList class="surface-tabs" aria-labelledby="surfaces-title">
+        <JokiTabsTab
+          v-for="surface in data.surfaces"
+          :key="surface.id"
+          :value="surface.id"
+          :data-surface="surface.id"
+          @pointerenter="highlightSurfaceInHero(surface.id)"
+          @pointerleave="highlightSurfaceInHero(null)"
+          @focus="highlightSurfaceInHero(surface.id)"
+          @blur="highlightSurfaceInHero(null)"
+        >
+          <span class="gauge" aria-hidden="true"><span class="fluid"><i></i><i></i></span></span>
+          {{ surface.name }}
+        </JokiTabsTab>
+      </JokiTabsList>
+      <div class="panels">
+        <JokiTabsPanel v-for="surface in data.surfaces" :key="surface.id" :value="surface.id" as="section" class="surface-panel">
+          <div class="specimen"><img :src="render(surface.id)" alt="" width="384" height="384" loading="lazy" /></div>
+          <div class="surface-copy">
+            <header class="surface-heading">
+              <p class="audience">{{ surface.who }}</p>
+              <h3>{{ surface.name }}</h3>
+            </header>
+            <p class="description">{{ surface.text }}</p>
+            <div v-code-html="surfaceSlot(surface.id)" class="sample"></div>
+            <a :href="`/${surface.spec.replace(/\.md$/, '')}/`">Read the specification <span aria-hidden="true">→</span></a>
+          </div>
+        </JokiTabsPanel>
+      </div>
+    </JokiTabs>
   </section>
 </template>
 
@@ -139,9 +141,8 @@ onUnmounted(() => lifetime.abort());
     to { transform: translateY(-1.6rem); opacity: 0; }
   }
   .panels { display: grid; }
-  .surface-panel[role="tabpanel"] { grid-area: 1 / 1; }
-  .surface-panel[inert] { visibility: hidden; }
   .surface-panel {
+    grid-area: 1 / 1;
     display: grid;
     grid-template-columns: 10rem minmax(0, 1fr);
     align-items: start;
@@ -150,7 +151,7 @@ onUnmounted(() => lifetime.abort());
     border: 1px solid var(--palette-brass-800);
     background: var(--palette-ink-925);
   }
-  .surface-tabs[hidden] { display: none; }
+  .surface-panel[hidden] { visibility: hidden; }
   .specimen {
     position: relative;
     width: 100%;
@@ -171,7 +172,7 @@ onUnmounted(() => lifetime.abort());
     height: 100%;
     object-fit: contain;
   }
-  .surface-panel[role="tabpanel"]:not([inert]) .specimen img {
+  .surface-panel:not([hidden]) .specimen img {
     translate: 0 -3%;
     filter: brightness(1.08);
     animation: specimen-float 6s ease-in-out infinite;
@@ -215,7 +216,7 @@ onUnmounted(() => lifetime.abort());
   }
   @media (prefers-reduced-motion: reduce) {
     .fluid { transition: none; }
-    .surface-panel[role="tabpanel"]:not([inert]) .specimen img { animation: none; translate: none; }
+    .surface-panel:not([hidden]) .specimen img { animation: none; translate: none; }
     button:is(:hover, [aria-selected="true"]) i { animation: none; }
   }
 </style>
