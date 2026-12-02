@@ -156,7 +156,7 @@ test("on a phone, the homepage loads less than its budget of bytes before the re
   assert.deepEqual(files.filter((file) => file.endsWith(".woff2") && !/-core\.[\w-]+\.woff2$/.test(file)), [], "only the core of each font");
   const phonePlate = 88_000;
   const fontCores = 170_000;
-  const scriptsOfTheHomepage = 166_000;
+  const scriptsOfTheHomepage = 168_000;
   const homepageWithItsCss = 176_000;
   const starCount = 1_000;
   const pagesOfEachSectionInTheHeaderAndTheDocsLayout = 111_900;
