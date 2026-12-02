@@ -28,7 +28,10 @@
     "zod": "catalog:",
     "vue": "catalog:",
     "vaporpress": "workspace:*",
-    "vue-router": "catalog:"
+    "vue-router": "catalog:",
+    "joki-ui": "catalog:",
+    "xstate": "catalog:",
+    "@xstate/vue": "catalog:"
   },
   "devDependencies": {
     "@acid-cat/cli": "workspace:*",
