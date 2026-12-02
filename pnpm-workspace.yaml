@@ -107,3 +107,6 @@ minimumReleaseAgeExclude:
   - zod@4.6.7
   - cf@1.0.0-rc.4
   - joki-ui@0.3.2
+
+patchedDependencies:
+  "@vue/runtime-vapor@3.6.0-rc.17": patches/@vue__runtime-vapor@3.6.0-rc.17.patch

@@ -463,6 +463,21 @@ describe("in the browser", () => {
     await page.close();
   });
 
+  test("keeps the ids of the server in async components whose loaders resolve in the reverse order", async () => {
+    const html = await readDist("ids/index.html");
+    const serverIds = [...html.matchAll(/<p class="id-card" id="([^"]+)">\1<\/p>/g)].map(([, id]) => id);
+    assert.equal(serverIds.length, 2);
+    const { page, problems } = await open("/ids/");
+    await page.evaluate(() => document.dispatchEvent(new Event("release-second")));
+    await page.waitForSelector(".id-card:nth-of-type(2)[data-hydrated]");
+    await page.evaluate(() => document.dispatchEvent(new Event("release-first")));
+    await page.waitForSelector(".id-card:nth-of-type(1)[data-hydrated]");
+    const cards = await page.locator(".id-card").evaluateAll((elements) => elements.map((element) => [element.id, element.textContent]));
+    assert.deepEqual(cards, serverIds.map((id) => [id, id]));
+    assert.deepEqual(problems, []);
+    await page.close();
+  });
+
   test("finds the sections of the pages, gives the excerpt of a section, and goes to a result with no new document", async () => {
     const { page, problems } = await open("/");
     await markDocument(page);
