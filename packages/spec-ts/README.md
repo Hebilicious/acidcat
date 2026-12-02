@@ -43,7 +43,7 @@ The remaining exports give each [surface](../../spec/surfaces/README.md)'s names
 - A command alias has one or two words. Its name can be a shared prefix, but not a command's path.
 - `cliAliasOfArgs` takes the command paths. Arguments that start with a command's path name no alias.
 - `cliAliasOfArgs` returns `{ unknownCommand }` for a word that names no command and no alias, when the word follows a prefix default or the one-word alias of a group.
-- `cliReadArguments` returns `{ args }`, which the flag parser of a core then reads, or `{ missingValue }` for a last argument that is a flag that takes a value. A positional value that has no position stays in `args` as it is, so the flag parser finds the first argument that is not valid, in order: `--nope x` is the unknown flag `--nope`. A core writes `missingValue` as a flag that is not valid, with exit code 3.
+- `cliReadArguments` returns `{ args }`, which the flag parser of a core then reads, or `{ missingValue }` for a last argument that is a flag that takes a value. A positional value that has no position stays in `args` as it is, and the flag parser of the core reports it as an argument that is not valid, with exit code 3. core-ts and core-rust report the first argument that is not valid, from left to right. core-effect writes the message that its command line library chooses. A core writes `missingValue` as a flag that is not valid, with exit code 3.
 
 ## Generated facts
 
