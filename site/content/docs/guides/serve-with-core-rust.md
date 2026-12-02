@@ -205,6 +205,17 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
 
 The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
 
+### Connect on the first call
+
+A provider that costs nothing to make needs no more work: the client of a server sends no request before the first call, and a session runs in the program. A provider can need work before its first call, for example to start a server in the background, to find its socket, or to check that the server answers. When `--help` and the capabilities that the program runs itself must not do that work, wrap the provider in a lazy provider. A lazy provider is not a different kind of provider: it runs its connect function on the first call that reaches it, one time, and gives each call to the provider that the function gives. When the function fails, each call that needs the provider ends with that call failure. `list` asks the provider for the availability, so it connects. `lazy_provider(connect)` takes a function that gives a future of `Result<Arc<dyn Provider>, CallFailure>`, and runs it in its own Tokio task. With `AIRCON_URL` set, `main` of [`examples/aircon/core-rust/src/main.rs`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-rust/src/main.rs) asks the server for its capabilities on the first forwarded call:
+
+```rust
+forwarded_to(lazy_provider(move || async move {
+    client.capabilities().await?;
+    Ok::<Arc<dyn Provider>, CallFailure>(client)
+}))
+```
+
 Run the air conditioner on the Rust core from `examples/aircon`:
 
 ```sh
