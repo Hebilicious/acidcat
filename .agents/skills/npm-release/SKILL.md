@@ -7,6 +7,8 @@ description: |
 
 The six npm packages are `@acid-cat/spec-ts`, `mcp-handshake`, `catalog`, `cli`, `core-effect` and `core-ts`. They have one version, and they are released together (the `linked-versions` plugin in `release-please-config.json`). The workflow `release-npm.yml` publishes them, with trusted publishing and provenance. It has no npm token, and it needs none.
 
+The private package `@acid-cat/cores-internal` is in the same `linked-versions` group, so that a change to it alone releases the cores that bundle it. It is not an npm package: it is not in `npmPackages`, it has no trusted publisher, and no workflow publishes it.
+
 ## Rules
 
 - Only `release-npm.yml` publishes a version. Never publish a version from a computer. Such a version has no provenance, and npm never accepts its version number again, also after an unpublish. The only publish from a computer is the empty placeholder that reserves the name of a new package (see [Add an npm package](#add-an-npm-package)).

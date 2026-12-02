@@ -1,10 +1,9 @@
-import { createServer, request as httpRequest } from "node:http";
+import { request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { callFailure, ok } from "@acid-cat/spec-ts";
+import { baseUrl, nodeServer, outgoingHeaders, portInUse, requestOf, router } from "@acid-cat/cores-internal/node-server";
+import { ok } from "@acid-cat/spec-ts";
 import type { CallFailure, Result } from "@acid-cat/spec-ts";
-
-import { servedUntil } from "./server-closing.ts";
 
 export { webhookDelivery } from "./webhook.ts";
 export type { WebhookOptions } from "./webhook.ts";
@@ -80,15 +79,7 @@ export function serve(handler: WebHandler | Routes, options?: ServeOptions | Uni
 export function serve(handler: WebHandler | Routes, options: ServeOptions | UnixServeOptions = {}): Promise<Served | UnixServed> {
   const route = router(handler);
   const closing = new AbortController();
-  // With `keepAliveTimeout: 0`, Node.js closes no idle connection and sends no `Keep-Alive` header, so a client never
-  // sends a request on a connection at the moment when the server closes it. `close` ends only the connections that are
-  // idle at that moment, so each other connection ends when both its request and its response are complete.
-  const server = createServer({ keepAliveTimeout: 0 }, (incoming, outgoing) => {
-    const closeIfIdle = () => server.listening || server.closeIdleConnections();
-    incoming.on("end", closeIfIdle);
-    outgoing.on("finish", closeIfIdle);
-    void answer(incoming, outgoing, route, closing.signal);
-  });
+  const server = nodeServer((incoming, outgoing) => void answer(incoming, outgoing, route, closing.signal));
   const close = () =>
     new Promise<void>((done) => {
       closing.abort();
@@ -109,7 +100,7 @@ export function serve(handler: WebHandler | Routes, options: ServeOptions | Unix
     server.listen(options.port ?? 3000, hostname, () => {
       const address = server.address();
       const port = typeof address === "object" && address !== null ? address.port : 0;
-      listening({ url: `http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${port}`, port, close, [Symbol.asyncDispose]: close });
+      listening({ url: baseUrl(hostname, port), port, close, [Symbol.asyncDispose]: close });
     });
   });
 }
@@ -133,10 +124,9 @@ export async function serveUntilCancelled(
   options: (ServeOptions | UnixServeOptions) & UntilCancelled,
 ): Promise<Result<null, never> | CallFailure> {
   const served = await serve(handler, options).catch((error: unknown) => {
-    if (error instanceof Error && "code" in error && error.code === "EADDRINUSE" && "port" in error && typeof error.port === "number") {
-      return callFailure("unavailable", `The port ${error.port} is in use.`);
-    }
-    throw error;
+    const failure = portInUse(error);
+    if (failure === undefined) throw error;
+    return failure;
   });
   if ("kind" in served) return served;
   try {
@@ -180,17 +170,6 @@ function headersOf(raw: readonly string[]): Headers {
   return headers;
 }
 
-function router(handler: WebHandler | Routes): (path: string) => WebHandler | undefined {
-  if (typeof handler === "function") return () => handler;
-  const prefixes = Object.keys(handler).sort((a, b) => b.length - a.length);
-  const matches = (path: string, prefix: string) =>
-    prefix.endsWith("/") ? path.startsWith(prefix) || path === prefix.slice(0, -1) : path === prefix || path.startsWith(`${prefix}/`);
-  return (path) => {
-    const prefix = prefixes.find((candidate) => matches(path, candidate));
-    return prefix === undefined ? undefined : handler[prefix];
-  };
-}
-
 async function answer(incoming: IncomingMessage, outgoing: ServerResponse, route: (path: string) => WebHandler | undefined, closing: AbortSignal): Promise<void> {
   const abort = new AbortController();
   outgoing.on("close", () => {
@@ -198,7 +177,7 @@ async function answer(incoming: IncomingMessage, outgoing: ServerResponse, route
   });
   let request: Request;
   try {
-    request = servedUntil(requestOf(incoming, abort.signal), closing);
+    request = requestOf(incoming, abort.signal, closing, () => bodyOf(incoming, () => incoming.resume()));
   } catch {
     outgoing.writeHead(400).end();
     return;
@@ -217,27 +196,8 @@ async function answer(incoming: IncomingMessage, outgoing: ServerResponse, route
   }
 }
 
-function requestOf(incoming: IncomingMessage, signal: AbortSignal): Request {
-  const url = new URL(incoming.url ?? "/", `http://${incoming.headers.host ?? "localhost"}`);
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(incoming.headers)) {
-    if (Array.isArray(value)) value.forEach((item) => headers.append(name, item));
-    else if (value !== undefined) headers.set(name, value);
-  }
-  const method = incoming.method ?? "GET";
-  const init: RequestInit = { method, headers, signal };
-  if (method === "GET" || method === "HEAD") return new Request(url, init);
-  // A request with a stream body must have `duplex: "half"`. The type RequestInit of the DOM library does not declare it.
-  const withBody: RequestInit & { readonly duplex: "half" } = { ...init, body: bodyOf(incoming, () => incoming.resume()), duplex: "half" };
-  return new Request(url, withBody);
-}
-
 async function send(response: Response, outgoing: ServerResponse): Promise<void> {
-  const headers: Record<string, string | string[]> = {};
-  for (const [name, value] of response.headers) if (name !== "set-cookie") headers[name] = value;
-  const cookies = response.headers.getSetCookie();
-  if (cookies.length > 0) headers["set-cookie"] = cookies;
-  outgoing.writeHead(response.status, response.statusText, headers);
+  outgoing.writeHead(response.status, response.statusText, outgoingHeaders(response));
   if (response.body === null) {
     outgoing.end();
     return;

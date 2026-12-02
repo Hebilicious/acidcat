@@ -46,6 +46,7 @@ tasks:
       - "/examples/**/*"
       - "/skills/**/*"
       - "/packages/core-ts/src/**/*.ts"
+      - "/packages/cores-internal/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/mcp-handshake/src/**/*.ts"
       - "/packages/catalog/typescript/src/**/*.ts"

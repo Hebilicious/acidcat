@@ -1,13 +1,11 @@
-import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { ListenOptions } from "node:net";
 
 import { Data, Effect, Exit, FiberSet, Layer } from "effect";
 import type { Scope } from "effect";
 
-import { callFailure } from "@acid-cat/spec-ts";
+import { baseUrl, nodeServer, outgoingHeaders, portInUse, requestOf, router } from "@acid-cat/cores-internal/node-server";
 
-import { servedUntil } from "./internal/web.ts";
 import * as Session from "./Session.ts";
 
 export type WebHandler = (request: Request) => Promise<Response> | Response;
@@ -81,15 +79,7 @@ const serveOn = Effect.fnUntraced(function* (handler: WebHandler | Routes, optio
   // The scope closes the server first, which waits for the open requests. Then the set interrupts the fibers that are left.
   const run = yield* FiberSet.makeRuntime();
   const closing = new AbortController();
-  // With `keepAliveTimeout: 0`, Node.js closes no idle connection and sends no `Keep-Alive` header, so a client never
-  // sends a request on a connection at the moment when the server closes it. `close` ends only the connections that are
-  // idle at that moment, so each other connection ends when both its request and its response are complete.
-  const server = createServer({ keepAliveTimeout: 0 }, (incoming, outgoing) => {
-    const closeIfIdle = () => server.listening || server.closeIdleConnections();
-    incoming.on("end", closeIfIdle);
-    outgoing.on("finish", closeIfIdle);
-    run(answer(incoming, outgoing, route, closing.signal));
-  });
+  const server = nodeServer((incoming, outgoing) => run(answer(incoming, outgoing, route, closing.signal)));
   const listenOn = "path" in options ? { path: options.path } : { port: options.port ?? 3000, host: options.hostname ?? "127.0.0.1" };
   yield* Effect.acquireRelease(listen(server, listenOn), () => Effect.andThen(Effect.sync(() => closing.abort()), close(server)));
   if ("path" in listenOn) {
@@ -99,7 +89,7 @@ const serveOn = Effect.fnUntraced(function* (handler: WebHandler | Routes, optio
   const { host } = listenOn;
   const listened = server.address();
   const port = typeof listened === "object" && listened !== null ? listened.port : 0;
-  const address: Address = { url: `http://${host.includes(":") ? `[${host}]` : host}:${port}`, port };
+  const address: Address = { url: baseUrl(host, port), port };
   return address;
 });
 
@@ -124,10 +114,10 @@ export const serveUntilCancelled = (handler: WebHandler | Routes, options: (Serv
     }),
   );
 
-const inUse = ({ cause }: ServeError) =>
-  cause instanceof Error && "code" in cause && cause.code === "EADDRINUSE" && "port" in cause && typeof cause.port === "number"
-    ? Effect.fail(new Session.CallFailed(callFailure("unavailable", `The port ${cause.port} is in use.`)))
-    : Effect.die(cause);
+const inUse = ({ cause }: ServeError) => {
+  const failure = portInUse(cause);
+  return failure === undefined ? Effect.die(cause) : Effect.fail(new Session.CallFailed(failure));
+};
 
 /**
  * A layer that serves the handlers while it is built. Run it as a program with `Layer.launch`, which serves until the
@@ -151,17 +141,6 @@ const close = (server: Server) =>
     server.close(() => resume(Effect.void));
   });
 
-function router(handler: WebHandler | Routes): (path: string) => WebHandler | undefined {
-  if (typeof handler === "function") return () => handler;
-  const prefixes = Object.keys(handler).sort((a, b) => b.length - a.length);
-  const matches = (path: string, prefix: string) =>
-    prefix.endsWith("/") ? path.startsWith(prefix) || path === prefix.slice(0, -1) : path === prefix || path.startsWith(`${prefix}/`);
-  return (path) => {
-    const prefix = prefixes.find((candidate) => matches(path, candidate));
-    return prefix === undefined ? undefined : handler[prefix];
-  };
-}
-
 class BadRequest extends Data.TaggedError("BadRequest")<{ readonly cause: unknown }> {}
 
 class HandlerError extends Data.TaggedError("HandlerError")<{ readonly cause: unknown }> {}
@@ -172,7 +151,7 @@ const answer = (incoming: IncomingMessage, outgoing: ServerResponse, route: (pat
     outgoing.on("close", () => {
       if (!outgoing.writableFinished) abort.abort();
     });
-    const request = yield* Effect.try({ try: () => servedUntil(requestOf(incoming, abort.signal), closing), catch: (cause) => new BadRequest({ cause }) });
+    const request = yield* Effect.try({ try: () => requestOf(incoming, abort.signal, closing, () => bodyOf(incoming)), catch: (cause) => new BadRequest({ cause }) });
     const handler = route(new URL(request.url).pathname);
     if (handler === undefined) {
       outgoing.writeHead(404).end();
@@ -190,29 +169,10 @@ const answer = (incoming: IncomingMessage, outgoing: ServerResponse, route: (pat
     ),
   );
 
-function requestOf(incoming: IncomingMessage, signal: AbortSignal): Request {
-  const url = new URL(incoming.url ?? "/", `http://${incoming.headers.host ?? "localhost"}`);
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(incoming.headers)) {
-    if (Array.isArray(value)) value.forEach((item) => headers.append(name, item));
-    else if (value !== undefined) headers.set(name, value);
-  }
-  const method = incoming.method ?? "GET";
-  const init: RequestInit = { method, headers, signal };
-  if (method === "GET" || method === "HEAD") return new Request(url, init);
-  // A request with a stream body must have `duplex: "half"`. The type RequestInit of the DOM library does not declare it.
-  const withBody: RequestInit & { readonly duplex: "half" } = { ...init, body: bodyOf(incoming), duplex: "half" };
-  return new Request(url, withBody);
-}
-
 const send = (response: Response, outgoing: ServerResponse) =>
   Effect.gen(function* () {
-    const headers: Record<string, string | string[]> = {};
-    for (const [name, value] of response.headers) if (name !== "set-cookie") headers[name] = value;
-    const cookies = response.headers.getSetCookie();
-    if (cookies.length > 0) headers["set-cookie"] = cookies;
     yield* Effect.try({
-      try: () => outgoing.writeHead(response.status, response.statusText, headers),
+      try: () => outgoing.writeHead(response.status, response.statusText, outgoingHeaders(response)),
       catch: (cause) => new HandlerError({ cause }),
     });
     const body = response.body;

@@ -1,6 +1,8 @@
+import { checkCommandPaths, takenFlags } from "@acid-cat/cores-internal/cli-commands";
+import { filled, outputErrors, outputFlagHelp, outputRun, programArguments, ui } from "@acid-cat/cores-internal/cli-output";
+import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/cores-internal/cli-output.generated";
 import {
   CLI_EXIT_CODES,
-  CLI_GENERIC_COMMANDS,
   CLI_RESUME_FLAGS,
   CLI_WATCH_EXIT_CODES,
   cliAliases,
@@ -33,9 +35,8 @@ import type { HelpDoc } from "effect/cli";
 import * as App from "./App.ts";
 import type { AnySchema } from "./Capability.ts";
 import { KeepWrittenExitCode } from "./internal/exitCode.ts";
-import { filled, formOf, hasColor, layout, outputErrors, outputFlagHelp, outputRun, programArguments, ui } from "./internal/human.ts";
+import { formOf, hasColor, layout } from "./internal/human.ts";
 import type { Environment, Form, OutputFlag, Ui } from "./internal/human.ts";
-import { MESSAGES, PROGRAM_FLAGS, RESERVED_FLAGS } from "./internal/output.generated.ts";
 import type * as Provider from "./Provider.ts";
 import * as Session from "./Session.ts";
 
@@ -612,19 +613,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     return { kind: alias.kind, id: alias.id, entry, subcommand };
   });
 
-  const reserved = new Set<string>(CLI_GENERIC_COMMANDS);
-  for (const { path } of leaves) {
-    const [first] = path;
-    if (first !== undefined && reserved.has(first)) throw new Error(filled(MESSAGES.genericCommand, { command: path.join(" ") }));
-  }
-  // A shared prefix is a command that only contains other commands (`spec/surfaces/cli.md`), so the path of a capability
-  // must not be the start of the path of another capability.
-  for (const { path } of leaves) {
-    const longer = leaves.find((other) => other.path.length > path.length && path.every((word, index) => other.path[index] === word));
-    if (longer !== undefined) {
-      throw new Error(filled(MESSAGES.sharedPrefix, { command: path.join(" "), longer: longer.path.join(" ") }));
-    }
-  }
+  checkCommandPaths(leaves.map(({ path }) => path));
   const errors = outputErrors(options.output?.flags ?? [], takenFlags(catalog, aliases));
   if (errors.length > 0) throw new Error(errors.join("\n"));
 
@@ -642,25 +631,6 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     ),
     Command.annotate(OutputSettings, options.output),
   );
-}
-
-function takenFlags(catalog: CatalogDocument, aliases: ReadonlyArray<{ readonly name: string }>): ReadonlyMap<string, string> {
-  const taken = new Map<string, string>();
-  const take = (name: string, what: string) => {
-    if (!taken.has(name)) taken.set(name, what);
-  };
-  for (const [name, what] of RESERVED_FLAGS) take(name, what);
-  for (const { name } of aliases) if (name.startsWith("--")) take(name, `the flag alias ${name}`);
-  const types = catalog.$defs ?? {};
-  const members = [
-    ...Object.entries(catalog.capabilities).map(([id, { input }]) => ({ member: "capability", id, input })),
-    ...Object.entries(catalog.events ?? {}).map(([id, { input }]) => ({ member: "event", id, input })),
-  ];
-  for (const { member, id, input } of members) {
-    const properties = input === undefined ? {} : schemasIn(cliInputSchema(input, types).properties);
-    for (const property of Object.keys(properties)) take(`--${property}`, `a flag of the ${member} ${id}`);
-  }
-  return taken;
 }
 
 interface Leaf<R> {

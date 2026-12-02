@@ -1,3 +1,4 @@
+import { admitted, mcpRejection, refusalResponse } from "@acid-cat/cores-internal/remote";
 import {
   bundle,
   isJsonObject,
@@ -5,7 +6,6 @@ import {
   MCP_HEADER_MISMATCH,
   MCP_PROTOCOL_VERSION,
   MCP_PROTOCOL_VERSION_KEY,
-  MCP_REJECTIONS,
   MCP_UNKNOWN_TOOL,
   mcpHeaderMismatch,
   mcpServerCard,
@@ -15,15 +15,13 @@ import {
   mcpServerUrlOfCardRequest,
   mcpToolAnnotations,
   mcpToolResult,
-  readBounded,
-  screenRequest,
   SSE_MEDIA_TYPE,
   sseMessage,
 } from "@acid-cat/spec-ts";
-import type { JsonObject, McpServerCardSettings, Rejection } from "@acid-cat/spec-ts";
+import type { JsonObject, McpServerCardSettings } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
-import { openContext, refusalResponse } from "./context.ts";
+import { openContext } from "./context.ts";
 import type { ContextOption } from "./context.ts";
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
@@ -128,7 +126,6 @@ export function mcpHandler<Context>(app: App<Context>, options: McpOptions<Conte
 export function mcpHandler<Context>(app: App<Context> | Application, options: McpOptions<Context> | McpSettings): McpHandler {
   if (isApplication(app)) return app.use((served, context) => mcpHandler(served, { ...options, context, createContext: undefined }));
   if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
-  const maximumBytes = options.maximumBytes ?? 1_048_576;
   const leases = new PollLeases(options.poll, options.clock);
   const closeAll = async () => {
     await Promise.allSettled([leases.close(), options.webhooks?.close()]);
@@ -140,20 +137,13 @@ export function mcpHandler<Context>(app: App<Context> | Application, options: Mc
     const serverUrl = mcpServerUrlOfCardRequest(request);
     if (serverUrl !== undefined && identity !== undefined) return mcpServerCardResponse(request, mcpServerCard(identity, serverUrl, await options.webhooks?.cardInfo?.()));
     if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
-    const screened = screenRequest(request, {
-      methods: ["POST"],
-      allowedOrigins: options.allowedOrigins ?? [],
-      mediaType: "application/json",
-      maximumBytes,
-    });
-    if (screened !== undefined) return rejection(screened);
-    const body = await readBounded(request, maximumBytes);
-    if ("rejection" in body) return rejection(body.rejection);
+    const body = await admitted("mcp", request, options);
+    if (body instanceof Response) return body;
     let message: JsonRpcRequest;
     try {
       message = readRequest(JSON.parse(body.text));
     } catch {
-      return rejection("not-utf8");
+      return mcpRejection("not-utf8");
     }
 
     const opened = await openContext<Context>(options, request);
@@ -350,19 +340,3 @@ function error(status: number, id: string | number | null, code: number, message
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-function rejection(reason: Rejection): Response {
-  const { status, code } = MCP_REJECTIONS[reason];
-  const headers = new Headers({ "Cache-Control": "no-store" });
-  if (reason === "method") headers.set("Allow", "POST");
-  if (code === undefined) return new Response(null, { status, headers });
-  headers.set("Content-Type", "application/json");
-  return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code, message: messages[reason] } }), { status, headers });
-}
-
-const messages: { readonly [R in Rejection]: string } = {
-  method: "Use POST.",
-  origin: "This origin is not allowed.",
-  "media-type": "Use application/json.",
-  "too-large": "The request body is too large.",
-  "not-utf8": "The request body is not UTF-8 JSON.",
-};

@@ -1,3 +1,4 @@
+import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/cores-internal/http-client";
 import { CALL_FAILURE_KINDS, callFailure, isOccurrence, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import type { CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Context, Effect, Layer, Option, Result, Schema, Stream } from "effect";
@@ -6,8 +7,6 @@ import type { HttpClientResponse } from "effect/http";
 
 import type { Listed, Shape } from "../Provider.ts";
 import { CallFailed } from "../Session.ts";
-
-const MAXIMUM_ANSWER = 64 * 1024 * 1024;
 
 export type { Listed } from "../Provider.ts";
 
@@ -40,12 +39,7 @@ export interface ClientOptions {
 }
 
 export function make(base: string, options: ClientOptions = {}): Client {
-  if (!URL.canParse(base)) throw new Error("The URL of the server is not a URL.");
-  const url = new URL(base);
-  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.hostname === "") throw new Error("The URL of the server is not an http or https URL.");
-  if (url.search !== "" || url.hash !== "") throw new Error("The URL of the server must not have a query or a fragment.");
-  if (url.username !== "" || url.password !== "") throw new Error("The URL of the server must not have a user name or a password. Give them in a header.");
-  const root = `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+  const root = serverBase(base);
   const headers = new Headers();
   for (const [name, value] of Object.entries(options.headers ?? {})) {
     try {
@@ -117,11 +111,7 @@ const CapabilityList = Schema.Array(
 
 const isHeaderValue = (text: string): boolean => /^[\t\x20-\x7e]*$/.test(text);
 
-export const notAnAnswer = callFailure("internal", "The server gave an answer that the HTTP surface does not give.");
-
 const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
-
-const broken = callFailure("internal", "The connection to the server broke.");
 
 function failureOf(body: unknown): CallFailure {
   return Option.getOrElse(Schema.decodeUnknownOption(CallFailureSchema)(body), () => notAnAnswer);
@@ -134,7 +124,7 @@ const readJson = (answer: HttpClientResponse.HttpClientResponse): Effect.Effect<
       () => ({ chunks: new Array<Uint8Array>(), size: 0 }),
       (read, chunk) => {
         const size = read.size + chunk.length;
-        if (size > MAXIMUM_ANSWER) return Effect.fail(new CallFailed(notAnAnswer));
+        if (size > MAXIMUM_ANSWER_BYTES) return Effect.fail(new CallFailed(notAnAnswer));
         read.chunks.push(chunk);
         return Effect.succeed({ chunks: read.chunks, size });
       },

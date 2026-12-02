@@ -50,12 +50,6 @@ export function isRefusal(value: unknown): value is Refusal {
   );
 }
 
-export function refusalResponse(refusal: Refusal): Response {
-  const headers = new Headers(refusal.headers);
-  headers.set("Content-Type", "application/json");
-  return new Response(JSON.stringify({ message: refusal.message }), { status: refusal.status, headers });
-}
-
 export interface OpenedContext<Context> {
   readonly context: Context;
   readonly release: () => Promise<void>;

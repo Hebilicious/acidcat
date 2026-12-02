@@ -1,7 +1,6 @@
 import {
   CallFailureError,
   CLI_EXIT_CODES,
-  CLI_GENERIC_COMMANDS,
   CLI_RESUME_FLAGS,
   CLI_WATCH_EXIT_CODES,
   cliAliases,
@@ -28,9 +27,13 @@ import {
 } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, JsonObject, Outcome } from "@acid-cat/spec-ts";
 
-import { cliFormatErrors, filled, cliLayout, cliListText, cliOutputErrors, cliOutputFlagHelp, cliOutputRun, cliUi, defaultCliOutput } from "./cli-human.ts";
-import type { CliForm, CliFormat, CliOutput, CliOutputFlag, CliOutputRun, CliRender } from "./cli-human.ts";
-import { MESSAGES, PROGRAM_FLAGS, RESERVED_FLAGS } from "./cli-output.generated.ts";
+import { checkCommandPaths, takenFlags } from "@acid-cat/cores-internal/cli-commands";
+import { autoForm, filled, outputErrors, outputFlagHelp, outputRun, ui as cliUi } from "@acid-cat/cores-internal/cli-output";
+import type { OutputRun } from "@acid-cat/cores-internal/cli-output";
+import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/cores-internal/cli-output.generated";
+
+import { cliFormatErrors, cliLayout, cliListText } from "./cli-human.ts";
+import type { CliForm, CliFormat, CliOutput, CliOutputFlag, CliRender } from "./cli-human.ts";
 import type { App, ToJsonSchema } from "./app.ts";
 import { createSession } from "./session.ts";
 
@@ -74,8 +77,6 @@ export interface CliIo {
   readonly pretty?: boolean | undefined;
 }
 
-const isGenericCommand = (word: string): boolean => CLI_GENERIC_COMMANDS.some((command) => command === word);
-
 const isHelp = (args: readonly string[]): boolean => args.includes("--help") || args.includes("-h");
 
 const NO_FLAGS: JsonObject = { type: "object", properties: {} };
@@ -108,7 +109,7 @@ export function main<Context>(app: App<Context>, options: CliOptions<Context>, a
     stdout: (text) => process.stdout.write(`${text}\n`),
     stderr: (text) => process.stderr.write(`${text}\n`),
     signal: interrupt.signal,
-    output: defaultCliOutput(process.stdout.isTTY, process.env),
+    output: autoForm(process.stdout.isTTY, process.env),
     color: process.stdout.isTTY && (process.env.NO_COLOR ?? "") === "",
     pretty: process.stdout.isTTY,
   })
@@ -136,17 +137,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   const availabilityOf = async (id: string): Promise<Availability> => listedAvailability(await session.capabilities({ signal: io.signal }), id);
   const types = catalog.$defs ?? {};
   const commands = Object.keys(catalog.capabilities).map((id) => ({ id, path: commandPath(id) }));
-  for (const { path } of commands) {
-    if (path[0] !== undefined && isGenericCommand(path[0])) throw new Error(filled(MESSAGES.genericCommand, { command: path.join(" ") }));
-  }
-  // A shared prefix is a command that only contains other commands (`spec/surfaces/cli.md`), so the path of a capability
-  // must not be the start of the path of another capability.
-  for (const { path } of commands) {
-    const longer = commands.find((other) => other.path.length > path.length && path.every((word, index) => other.path[index] === word));
-    if (longer !== undefined) {
-      throw new Error(filled(MESSAGES.sharedPrefix, { command: path.join(" "), longer: longer.path.join(" ") }));
-    }
-  }
+  checkCommandPaths(commands.map(({ path }) => path));
   for (const [id, event] of Object.entries(catalog.events ?? {})) {
     const properties = event.input === undefined ? undefined : cliInputSchema(event.input, types).properties;
     const taken = CLI_RESUME_FLAGS.find((flag) => isJsonObject(properties) && flag in properties);
@@ -166,9 +157,9 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   const formatErrors = cliFormatErrors(formats, Object.keys(catalog.capabilities), Object.keys(catalog.events ?? {}));
   if (formatErrors.length > 0) throw new Error(formatErrors.join("\n"));
   const outputFlags = options.output?.flags ?? [];
-  const outputErrors = cliOutputErrors(outputFlags, takenFlags(catalog, aliases));
-  if (outputErrors.length > 0) throw new Error(outputErrors.join("\n"));
-  const chosen: CliOutputRun = cliOutputRun(outputFlags, argv, options.output?.default, () => io.output ?? "json");
+  const flagErrors = outputErrors(outputFlags, takenFlags(catalog, aliases));
+  if (flagErrors.length > 0) throw new Error(flagErrors.join("\n"));
+  const chosen: OutputRun = outputRun(outputFlags, argv, options.output?.default, () => io.output ?? "json");
   const args = chosen.exitCode === undefined ? chosen.args : [];
   const output: CliForm = chosen.exitCode === undefined ? chosen.form : "json";
   const formatOf = (id: string): CliFormat | undefined => formats.find((format) => format.id === id);
@@ -408,25 +399,6 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   }
 }
 
-function takenFlags(catalog: CatalogDocument, aliases: readonly CliAlias[]): ReadonlyMap<string, string> {
-  const taken = new Map<string, string>();
-  const take = (name: string, what: string) => {
-    if (!taken.has(name)) taken.set(name, what);
-  };
-  for (const [name, what] of RESERVED_FLAGS) take(name, what);
-  for (const { name } of aliases) if (name.startsWith("--")) take(name, `the flag alias ${name}`);
-  const types = catalog.$defs ?? {};
-  const members = [
-    ...Object.entries(catalog.capabilities).map(([id, { input }]) => ({ member: "capability", id, input })),
-    ...Object.entries(catalog.events ?? {}).map(([id, { input }]) => ({ member: "event", id, input })),
-  ];
-  for (const { member, id, input } of members) {
-    const properties = input === undefined ? undefined : cliInputSchema(input, types).properties;
-    for (const property of Object.keys(objectOrEmpty(properties))) take(`--${property}`, `a flag of the ${member} ${id}`);
-  }
-  return taken;
-}
-
 const jsonOf = (value: unknown): unknown => {
   const text = JSON.stringify(value);
   return text === undefined ? null : JSON.parse(text);
@@ -542,6 +514,6 @@ function help(
     "  list",
     ...(hasEvents ? ["  watch <id> [flags] [--cursor <string>] [--max-age-ms <integer>]"] : []),
     ...(aliases.length > 0 ? ["", "Aliases:", ...aliases.map((alias) => `  ${alias}`)] : []),
-    ...(outputFlags.length > 0 ? ["", "Output:", ...outputFlags.map((flag) => `  ${cliOutputFlagHelp(flag)}`)] : []),
+    ...(outputFlags.length > 0 ? ["", "Output:", ...outputFlags.map((flag) => `  ${outputFlagHelp(flag)}`)] : []),
   ].join("\n");
 }

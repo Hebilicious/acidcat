@@ -1,3 +1,4 @@
+import { refusalResponse as sharedRefusalResponse } from "@acid-cat/cores-internal/remote";
 import { Context, Data, Effect } from "effect";
 
 export interface RequestHead {
@@ -31,8 +32,4 @@ export const refuse = (status: number, message: string, headers: Readonly<Record
   return Effect.fail(new Refusal({ status, message, headers }));
 };
 
-export function refusalResponse(refusal: Refusal): Response {
-  const headers = new Headers(refusal.headers);
-  headers.set("Content-Type", "application/json");
-  return new Response(JSON.stringify({ message: refusal.message }), { status: refusal.status, headers });
-}
+export const refusalResponse: (refusal: Refusal) => Response = sharedRefusalResponse;

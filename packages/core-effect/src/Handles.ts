@@ -1,3 +1,4 @@
+import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/cores-internal/handles";
 import { AVAILABLE, CallFailureError, callFailure } from "@acid-cat/spec-ts";
 import type { Availability, Occurrence, Outcome, Result } from "@acid-cat/spec-ts";
 import { Cause, Context, Effect, Exit, Fiber, FiberSet, Layer, Option, Pull, Schema, Scope, Stream } from "effect";
@@ -110,26 +111,6 @@ function checked<T>(source: Observable<unknown>, is: (value: unknown) => value i
   };
 }
 
-function outsideTarget(capability: Capability.Any): Handle<never, never, never, never> {
-  const failure = callFailure("unknown-capability", `There is no capability ${capability.id}.`);
-  const reject = () => Promise.reject(new CallFailureError(failure));
-  return {
-    id: capability.id,
-    description: capability.description,
-    audience: [],
-    availability: constant({ available: false, reason: failure.message }),
-    execute: reject,
-    invokeExternal: reject,
-  };
-}
-
-function eventOutsideTarget(event: { readonly id: string; readonly description: string }): EventHandle<never, never> {
-  const reject = () => Promise.reject(new CallFailureError(callFailure("unknown-capability", `There is no event ${event.id}.`)));
-  return { id: event.id, description: event.description, audience: [], subscribe: reject, subscribeExternal: reject };
-}
-
-const constant = <T>(value: T): Observable<T> => ({ getSnapshot: () => value, subscribe: () => ({ unsubscribe() {} }) });
-
 function observe<A, T>(
   ref: Capability.Readable<A>,
   read: (value: A) => T,
@@ -172,11 +153,6 @@ function synchronousEncoder(id: string, schema: Capability.AnySchema, current: u
   }
   return encode;
 }
-
-const detached = <T>(source: Observable<T>): Observable<T> => ({
-  getSnapshot: () => structuredClone(source.getSnapshot()),
-  subscribe: (listener) => source.subscribe((value) => listener(structuredClone(value))),
-});
 
 /**
  * The handles of a session, by id. The handles work while the scope is open. When it closes, the observables stop
@@ -449,7 +425,7 @@ export async function open<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, opti
     handles,
     handle: (capability) => {
       const handle = handles.get(capability.id);
-      if (handle === undefined || !refs.serves(capability)) return outsideTarget(capability);
+      if (handle === undefined || !refs.serves(capability)) return capabilityOutsideTarget(capability);
       return typedHandle(capability, handle, (input, callOptions) => run(resultOf(session.outcome(capability, input)), callOptions));
     },
     call: (capability, input, callOptions) =>

@@ -5,6 +5,7 @@
   "packages/cli": "0.19.0",
   "packages/core-effect": "0.19.0",
   "packages/core-ts": "0.19.0",
+  "packages/cores-internal": "0.19.0",
   "packages/catalog/python": "0.5.0",
   "packages/catalog/rust": "0.4.0",
   "packages/core-rust": "0.9.1",

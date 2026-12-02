@@ -63,10 +63,10 @@ tasks:
     inputs: ["scripts/commit-message.ts", "scripts/commit-message.test.ts"]
 
   npm-packages:
-    description: "Check that the npm packages are in publishing order: each package after the workspace packages that it depends on."
+    description: "Check that the npm packages are in publishing order: each package after the workspace packages that it depends on. A private workspace package that a package bundles is a devDependency and is in the npm group of release-please."
     command: "node"
     args: ["scripts/check-npm-packages.ts"]
-    inputs: ["scripts/npm-packages.ts", "scripts/check-npm-packages.ts", "packages/**/package.json"]
+    inputs: ["scripts/npm-packages.ts", "scripts/check-npm-packages.ts", "packages/**/package.json", "release-please-config.json"]
 
   typecheck:
     description: "Type-check the scripts and the shared test support."
@@ -77,4 +77,4 @@ tasks:
   verify:
     description: "Every check: the catalogs, the lint, the toolchain, every catalog library, and every core."
     command: "noop"
-    deps: ["check", "lint", "commit-message", "npm-packages", "typecheck", "model:check", "model:typecheck", "spec-ts:build", "mcp-handshake:build", "catalog-typescript:build", "cli:build", "core-effect:build", "core-ts:build", "spec-ts:test", "spec-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-effect:test", "core-effect:typecheck", "core-ts:test", "core-ts:typecheck", "example-aircon:test", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:package", "catalog-pkl:test", "site:test", "site:typecheck", "vaporpress:test", "vaporpress:typecheck"]
+    deps: ["check", "lint", "commit-message", "npm-packages", "typecheck", "model:check", "model:typecheck", "spec-ts:build", "mcp-handshake:build", "catalog-typescript:build", "cli:build", "core-effect:build", "core-ts:build", "spec-ts:test", "spec-ts:typecheck", "cores-internal:test", "cores-internal:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-effect:test", "core-effect:typecheck", "core-ts:test", "core-ts:typecheck", "example-aircon:test", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:package", "catalog-pkl:test", "site:test", "site:typecheck", "vaporpress:test", "vaporpress:typecheck"]

@@ -46,6 +46,7 @@
   },
   "devDependencies": {
     "@acid-cat/cli": "workspace:*",
+    "@acid-cat/cores-internal": "workspace:*",
     "@types/node": "catalog:",
     "esbuild": "catalog:",
     "graphql": "catalog:",

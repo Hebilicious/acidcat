@@ -1,4 +1,4 @@
-import { bundle, CallFailureError, isCallFailure } from "@acid-cat/spec-ts";
+import { registerTools, registrationFailure, webMcpTool } from "@acid-cat/cores-internal/webmcp";
 import { Effect, Fiber, Option, Predicate, Queue, Scope, Stream, SubscriptionRef } from "effect";
 
 import { runner } from "./internal/cancel.ts";
@@ -70,54 +70,16 @@ export const install = (session: Session.Session, options: { readonly host?: Mod
     const calls = new Set<Promise<unknown>>();
     const run = runner(lifetime.signal, context);
     const requests = yield* Queue.sliding<void>(1);
-    const types = session.catalog.$defs ?? {};
 
-    const toolFor = (id: string): ModelContextTool => {
-      const capability = session.catalog.capabilities[id];
-      if (capability === undefined) throw new Error(`The catalog of the session has no capability ${id}.`);
-      return {
-        name: id,
-        description: capability.description,
-        inputSchema: bundle(capability.input ?? { type: "object" }, types),
-        execute: (input, callOptions) => {
-          const call = run(session.invoke(id, input), callOptions).then((outcome) => {
-            if (isCallFailure(outcome)) throw new CallFailureError(outcome);
-            return outcome;
-          });
-          calls.add(call);
-          void call.finally(() => calls.delete(call)).catch(() => undefined);
-          return call;
-        },
-      };
-    };
+    const toolFor = (id: string): ModelContextTool => webMcpTool(session.catalog, id, (input, callOptions) => run(session.invoke(id, input), callOptions), calls);
 
     const pass = Effect.gen(function* () {
       const wanted = new Set<string>();
       for (const id of Object.keys(session.catalog.capabilities)) {
         if ((yield* session.availability(id)).available) wanted.add(id);
       }
-      const added = new Map<string, AbortController>();
-      const registrations = [...wanted].filter((id) => !registered.has(id));
-      const result = yield* Effect.tryPromise(async () => {
-        for (const id of registrations) {
-          if (withdrawal.signal.aborted) return;
-          const controller = new AbortController();
-          added.set(id, controller);
-          await host.registerTool(toolFor(id), { signal: AbortSignal.any([controller.signal, withdrawal.signal, lifetime.signal]) });
-        }
-      }).pipe(Effect.result);
-      if (result._tag === "Failure") {
-        for (const controller of added.values()) controller.abort();
-        const cause = result.failure.cause;
-        return yield* Effect.fail(cause instanceof Error ? cause.message : "A tool could not be registered.");
-      }
-      for (const [id, controller] of added) registered.set(id, controller);
-      for (const [id, controller] of registered) {
-        if (!wanted.has(id)) {
-          controller.abort();
-          registered.delete(id);
-        }
-      }
+      const result = yield* Effect.tryPromise(() => registerTools(host, wanted, registered, toolFor, { signals: [withdrawal.signal, lifetime.signal], noMoreRegistrations: withdrawal.signal })).pipe(Effect.result);
+      if (result._tag === "Failure") return yield* Effect.fail(registrationFailure(result.failure.cause));
     });
 
     const updates = yield* Effect.forever(
