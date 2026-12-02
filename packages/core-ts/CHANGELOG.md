@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.20.0...@acid-cat/core-ts@0.21.0) (2026-12-02)
+
+
+### Features
+
+* **core:** add a lazy provider that connects on its first call ([#282](https://github.com/Hebilicious/acidcat/issues/282)) ([f7d21d2](https://github.com/Hebilicious/acidcat/commit/f7d21d2c4f3cc38dcae0a20e583545e87f6061fe))
+
 ## [0.20.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.19.0...@acid-cat/core-ts@0.20.0) (2026-12-02)
 
 
