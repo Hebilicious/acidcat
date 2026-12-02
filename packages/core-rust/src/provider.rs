@@ -49,10 +49,28 @@ fn cancelled_subscription() -> CallFailure {
     CallFailure::new(Kind::Cancelled, "The subscription was cancelled.")
 }
 
-type Connection = Shared<BoxFuture<'static, Result<Arc<dyn Provider>, CallFailure>>>;
+/// The operation of a provider that a call of a [`lazy_provider_with`] makes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ProviderCall<'a> {
+    /// A call of [`Provider::capabilities`].
+    Capabilities,
+    /// A call of [`Provider::invoke`] for the capability `id`.
+    Invoke { id: &'a str, input: &'a Value },
+    /// A call of [`Provider::subscribe`] for the event `id`.
+    Subscribe { id: &'a str, input: &'a Value },
+}
 
-struct LazyProvider {
-    connection: Connection,
+enum Refused<E> {
+    Failed(E),
+    Panicked,
+}
+
+type Connection<E> = Shared<BoxFuture<'static, Result<Arc<dyn Provider>, Arc<Refused<E>>>>>;
+type Refuse<E> = Box<dyn Fn(&E, ProviderCall<'_>) -> CallFailure + Send + Sync>;
+
+struct LazyProvider<E> {
+    connection: Connection<E>,
+    refuse: Refuse<E>,
 }
 
 /// A provider that runs `connect` on the first call that reaches it, and gives each call to the provider that `connect`
@@ -66,39 +84,59 @@ where
     F: FnOnce() -> Fut + Send + 'static,
     Fut: Future<Output = Result<Arc<dyn Provider>, CallFailure>> + Send + 'static,
 {
+    lazy_provider_with(connect, |failure, _| failure.clone())
+}
+
+/// A [`lazy_provider`] whose `connect` fails with an error of the program, and `refuse` gives each call that needs the
+/// provider its call failure from that error and the call. `connect` still runs at most one time.
+pub fn lazy_provider_with<F, Fut, E, R>(connect: F, refuse: R) -> Arc<dyn Provider>
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = Result<Arc<dyn Provider>, E>> + Send + 'static,
+    E: Send + Sync + 'static,
+    R: Fn(&E, ProviderCall<'_>) -> CallFailure + Send + Sync + 'static,
+{
     let connection = async move {
-        tokio::spawn(connect()).await.unwrap_or_else(|_| {
-            Err(CallFailure::new(
-                Kind::Internal,
-                "The connection to the provider panicked.",
-            ))
-        })
+        match tokio::spawn(connect()).await {
+            Ok(connected) => connected.map_err(|error| Arc::new(Refused::Failed(error))),
+            Err(_) => Err(Arc::new(Refused::Panicked)),
+        }
     }
     .boxed()
     .shared();
-    Arc::new(LazyProvider { connection })
+    Arc::new(LazyProvider {
+        connection,
+        refuse: Box::new(refuse),
+    })
 }
 
-impl LazyProvider {
+impl<E: Send + Sync + 'static> LazyProvider<E> {
     async fn connected(
         &self,
+        call: ProviderCall<'_>,
         cancel: &CancellationToken,
     ) -> Option<Result<Arc<dyn Provider>, CallFailure>> {
-        tokio::select! {
+        let connected = tokio::select! {
             biased;
-            () = cancel.cancelled() => None,
-            connected = self.connection.clone() => Some(connected),
-        }
+            () = cancel.cancelled() => return None,
+            connected = self.connection.clone() => connected,
+        };
+        Some(connected.map_err(|refused| match refused.as_ref() {
+            Refused::Failed(error) => (self.refuse)(error, call),
+            Refused::Panicked => {
+                CallFailure::new(Kind::Internal, "The connection to the provider panicked.")
+            }
+        }))
     }
 }
 
-impl Provider for LazyProvider {
+impl<E: Send + Sync + 'static> Provider for LazyProvider<E> {
     fn capabilities<'a>(
         &'a self,
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<(String, Availability)>, CallFailure>> {
         async move {
-            match self.connected(cancel).await {
+            match self.connected(ProviderCall::Capabilities, cancel).await {
                 None => Err(CallFailure::cancelled()),
                 Some(Err(failure)) => Err(failure),
                 Some(Ok(provider)) => provider.capabilities(cancel).await,
@@ -114,7 +152,8 @@ impl Provider for LazyProvider {
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Outcome> {
         async move {
-            match self.connected(cancel).await {
+            let call = ProviderCall::Invoke { id, input: &input };
+            match self.connected(call, cancel).await {
                 None => Outcome::CallFailure(CallFailure::cancelled()),
                 Some(Err(failure)) => Outcome::CallFailure(failure),
                 Some(Ok(provider)) => provider.invoke(id, input, cancel).await,
@@ -130,7 +169,8 @@ impl Provider for LazyProvider {
         options: SubscribeOptions,
     ) -> BoxFuture<'a, Result<OccurrenceStream, CallFailure>> {
         async move {
-            match self.connected(&options.cancel).await {
+            let call = ProviderCall::Subscribe { id, input: &input };
+            match self.connected(call, &options.cancel).await {
                 None => Err(cancelled_subscription()),
                 Some(Err(failure)) => Err(failure),
                 Some(Ok(provider)) => provider.subscribe(id, input, options).await,

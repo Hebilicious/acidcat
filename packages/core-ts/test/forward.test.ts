@@ -16,13 +16,14 @@ import {
   httpClient,
   httpHandler,
   lazyProvider,
+  lazyProviderWith,
   mcpHandler,
   ok,
   runCli,
   runMcpStdio,
   unavailable,
 } from "../src/index.ts";
-import type { AnyCapability, AnyEventDefinition, App, CallFailure, Provider } from "../src/index.ts";
+import type { AnyCapability, AnyEventDefinition, App, CallFailure, Provider, ProviderCall } from "../src/index.ts";
 import { serve } from "../src/node.ts";
 import { fixture, options, toJsonSchema } from "./fixture.ts";
 import { mcpHeaders } from "./mcp-headers.ts";
@@ -269,5 +270,22 @@ describe("a lazy provider", () => {
     open();
     assert.deepEqual([await provider.invoke("fixture.echo", {}), await provider.capabilities(), await provider.subscribe("fixture.ticks", {})], [failure, failure, failure]);
     assert.equal(connects(), 1);
+  });
+
+  test("with refuse gives each call the call failure for that call", async () => {
+    let connects = 0;
+    const instead = (call: ProviderCall) => (call.operation === "capabilities" ? "list" : call.operation === "invoke" ? `call ${call.id} with ${JSON.stringify(call.input)}` : `watch ${call.id}`);
+    const provider = lazyProviderWith(
+      async () => {
+        connects += 1;
+        return { ok: false, error: "the server does not answer" };
+      },
+      (reason, call) => callFailure("unavailable", `${reason}: ${instead(call)}`),
+    );
+    assert.deepEqual(
+      [...(await Promise.all([provider.invoke("fixture.echo", { text: "hi" }), provider.invoke("fixture.refuse", {})])), await provider.capabilities(), await provider.subscribe("fixture.ticks", {})],
+      ['call fixture.echo with {"text":"hi"}', "call fixture.refuse with {}", "list", "watch fixture.ticks"].map((what) => callFailure("unavailable", `the server does not answer: ${what}`)),
+    );
+    assert.equal(connects, 1);
   });
 });

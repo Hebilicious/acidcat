@@ -317,4 +317,28 @@ describe("Provider.lazy", () => {
     );
     assert.deepEqual([invoked, { kind: listed.kind, message: listed.message }, { kind: refused.kind, message: refused.message }, connects], [failure, failure, failure, 1]);
   });
+
+  test("with refuse gives each operation the call failure for that operation", async () => {
+    const instead = (call: Provider.Call) => (call.operation === "capabilities" ? "list" : call.operation === "invoke" ? `call ${call.id} with ${JSON.stringify(call.input)}` : `watch ${call.id}`);
+    const failures = await Effect.runPromise(
+      Effect.gen(function* () {
+        const counter = { connects: 0 };
+        const provider = yield* Provider.lazyWith(
+          Effect.suspend(() => {
+            counter.connects += 1;
+            return Effect.fail("the server does not answer");
+          }),
+          (reason, call) => new Session.CallFailed({ kind: "unavailable", message: `${reason}: ${instead(call)}` }),
+        );
+        const invoked = yield* Effect.all([provider.invoke("fixture.echo", { text: "hi" }), provider.invoke("fixture.refuse", {})], { concurrency: "unbounded" });
+        const listed = yield* Effect.flip(provider.capabilities);
+        const refused = yield* Effect.flip(Effect.scoped(provider.subscribe("fixture.ticks", {})));
+        return [...invoked, { kind: listed.kind, message: listed.message }, { kind: refused.kind, message: refused.message }, counter.connects];
+      }),
+    );
+    assert.deepEqual(failures, [
+      ...['call fixture.echo with {"text":"hi"}', "call fixture.refuse with {}", "list", "watch fixture.ticks"].map((what) => ({ kind: "unavailable", message: `the server does not answer: ${what}` })),
+      1,
+    ]);
+  });
 });

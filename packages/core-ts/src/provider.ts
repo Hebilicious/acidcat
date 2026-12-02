@@ -1,6 +1,6 @@
 import { undeclared } from "@acid-cat/shared-ts/forward";
 import { callFailure } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, Occurrence, Outcome } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, Occurrence, Outcome, Result } from "@acid-cat/spec-ts";
 
 import type { AnyCapability, AnyEventDefinition, App } from "./app.ts";
 import type { StandardSchemaV1 } from "./standard-schema.ts";
@@ -30,6 +30,12 @@ export interface Provider {
   subscribe(id: string, input: unknown, options?: SubscribeOptions): Promise<AsyncIterable<Occurrence> | CallFailure>;
 }
 
+/** The operation of a provider that a call of a `lazyProviderWith` makes. */
+export type ProviderCall =
+  | { readonly operation: "capabilities" }
+  | { readonly operation: "invoke"; readonly id: string; readonly input: unknown }
+  | { readonly operation: "subscribe"; readonly id: string; readonly input: unknown };
+
 /**
  * A provider that calls `connect` on the first call that reaches it, and gives each call to the provider that `connect`
  * gives. `connect` runs at most one time: a call that is cancelled while `connect` runs does not stop it, and the next
@@ -38,23 +44,37 @@ export interface Provider {
  * capabilities that the program runs itself do not connect.
  */
 export function lazyProvider(connect: () => Promise<Provider | CallFailure>): Provider {
-  let connection: Promise<Provider | CallFailure> | undefined;
+  return lazyProviderWith(
+    async () => {
+      const connected = await connect();
+      return "kind" in connected ? { ok: false, error: connected } : { ok: true, value: connected };
+    },
+    (failure) => failure,
+  );
+}
+
+/**
+ * A `lazyProvider` whose `connect` resolves to a result: the provider, or an error of the program. `refuse` gives each
+ * call that needs the provider its call failure from that error and the call. `connect` still runs at most one time.
+ */
+export function lazyProviderWith<Failure>(connect: () => Promise<Result<Provider, Failure>>, refuse: (error: Failure, call: ProviderCall) => CallFailure): Provider {
+  let connection: Promise<Result<Provider, Failure>> | undefined;
   const connected = (signal: AbortSignal | undefined) => untilAborted((connection ??= connect()), signal);
   return {
     capabilities: async (options) => {
       const provider = await connected(options?.signal);
       if (provider === undefined) return callFailure("cancelled", "The call was cancelled.");
-      return "kind" in provider ? provider : provider.capabilities(options);
+      return provider.ok ? provider.value.capabilities(options) : refuse(provider.error, { operation: "capabilities" });
     },
     invoke: async (id, input, options) => {
       const provider = await connected(options?.signal);
       if (provider === undefined) return callFailure("cancelled", "The call was cancelled.");
-      return "kind" in provider ? provider : provider.invoke(id, input, options);
+      return provider.ok ? provider.value.invoke(id, input, options) : refuse(provider.error, { operation: "invoke", id, input });
     },
     subscribe: async (id, input, options) => {
       const provider = await connected(options?.signal);
       if (provider === undefined) return callFailure("cancelled", "The subscription was cancelled.");
-      return "kind" in provider ? provider : provider.subscribe(id, input, options);
+      return provider.ok ? provider.value.subscribe(id, input, options) : refuse(provider.error, { operation: "subscribe", id, input });
     },
   };
 }

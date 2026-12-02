@@ -1128,3 +1128,54 @@ async fn a_lazy_provider_that_fails_to_connect_ends_each_call_with_that_call_fai
     assert_eq!(refused, failure);
     assert_eq!(connects.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn a_lazy_provider_with_refuse_gives_each_call_the_call_failure_for_that_call() {
+    use acid_cat_core::{CallFailure, ProviderCall};
+
+    let connects = Arc::new(AtomicUsize::new(0));
+    let counted = connects.clone();
+    let provider = acid_cat_core::lazy_provider_with(
+        move || async move {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Err("the server does not answer")
+        },
+        |reason: &&str, call| {
+            let instead = match call {
+                ProviderCall::Invoke { id, input } => format!("call {id} with {input}"),
+                ProviderCall::Subscribe { id, .. } => format!("watch {id}"),
+                ProviderCall::Capabilities => "list".to_owned(),
+            };
+            CallFailure::new(Kind::Unavailable, format!("{reason}: {instead}"))
+        },
+    );
+    let cancel = CancellationToken::new();
+    let (echo, refuse) = tokio::join!(
+        provider.invoke("test.echo", json!({ "text": "hi" }), &cancel),
+        provider.invoke("test.refuse", json!({}), &cancel),
+    );
+    let refused = |message: &str| CallFailure::new(Kind::Unavailable, message);
+    assert_eq!(
+        [echo, refuse],
+        [
+            r#"the server does not answer: call test.echo with {"text":"hi"}"#,
+            "the server does not answer: call test.refuse with {}",
+        ]
+        .map(|message| Outcome::CallFailure(refused(message)))
+    );
+    assert_eq!(
+        provider.capabilities(&cancel).await,
+        Err(refused("the server does not answer: list"))
+    );
+    let Err(watched) = provider
+        .subscribe("test.slow", json!({}), SubscribeOptions::default())
+        .await
+    else {
+        panic!("the subscription is refused");
+    };
+    assert_eq!(
+        watched,
+        refused("the server does not answer: watch test.slow")
+    );
+    assert_eq!(connects.load(Ordering::SeqCst), 1);
+}

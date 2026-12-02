@@ -555,6 +555,18 @@ An application that does not forward the rest has no capability for each declara
 
 To connect on the first call, for example to start a server in the background, give `lazyProvider(connect)` to `forwardRest`. `connect` resolves to a provider or to a call failure, runs at most one time, and its call failure ends each call that needs the provider.
 
+To give each call its own call failure, use `lazyProviderWith(connect, refuse)`. `connect` resolves to a result: `ok(provider)`, or `{ ok: false, error }` with an error of the program. `refuse` makes the call failure of each call from that error and the call: a `ProviderCall`, which is `{ operation: "capabilities" }`, or `{ operation: "invoke" | "subscribe", id, input }`. `connect` still runs at most one time. For example, the refusal can tell an agent which tool to call instead:
+
+```ts
+const provider = lazyProviderWith(
+  async () => {
+    const started = await startServer();
+    return started.ok ? ok(httpClient(started.url)) : { ok: false, error: started.reason };
+  },
+  (reason, call) => callFailure("unavailable", `Cannot reach the server: ${reason}.${call.operation === "invoke" ? ` Call the MCP tool \`${call.id}\` instead.` : ""}`),
+);
+```
+
 A provider that you write is an object with the three methods. It can wrap a client, for example to choose who calls, or to change the input of one capability:
 
 ```ts
