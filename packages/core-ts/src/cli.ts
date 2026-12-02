@@ -448,7 +448,6 @@ function flagsAndValues(command: Pick<CliAlias, "kind" | "arguments">, schema: J
   if (!readsFlags) return args;
   const read = cliReadArguments(args, cliPositions(command, schema), cliValueFlags(command, schema));
   if ("missingValue" in read) throw new UsageError(`The flag ${read.missingValue} needs a value.`, CLI_EXIT_CODES["invalid-input"]);
-  if ("unexpected" in read) throw new UsageError(`Unexpected argument ${read.unexpected}.`, CLI_EXIT_CODES["invalid-input"]);
   return read.args;
 }
 

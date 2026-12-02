@@ -541,16 +541,17 @@ export function cliValueFlags(command: Pick<CliAlias, "kind">, input: JsonObject
 /**
  * The arguments after the name of an alias or the id of an event, with each positional value, and each flag in
  * `valueFlags` with its value, in the flag form `--name=value` (spec/surfaces/cli.md#positional-arguments). A flag in
- * `valueFlags` with no `=` takes the next argument as its value, also when that argument starts with `-`. Each other argument that starts with `-` is a flag. The positional
- * values fill, in order, the positions whose properties are not given as flags. A repeated last position takes each
- * remaining value. The result is the last argument if it is a flag with no value, or else the first positional value
- * with no position, or else the arguments.
+ * `valueFlags` with no `=` takes the next argument as its value, also when that argument starts with `-`. Each other
+ * argument that starts with `-` is a flag. The positional values fill, in order, the positions whose properties are not
+ * given as flags. A repeated last position takes each remaining value. A positional value with no position stays as it
+ * is, so the reading of the flags finds the first argument that is not valid, in order. The result is the last argument
+ * if it is a flag with no value, or else the arguments.
  */
 export function cliReadArguments(
   args: readonly string[],
   positions: readonly CliPosition[],
   valueFlags: readonly string[],
-): { readonly args: readonly string[] } | { readonly unexpected: string } | { readonly missingValue: string } {
+): { readonly args: readonly string[] } | { readonly missingValue: string } {
   const roles: ("flag" | "value of a flag" | "positional")[] = [];
   const takesValue = (index: number) => {
     const arg = args[index];
@@ -566,8 +567,7 @@ export function cliReadArguments(
   for (const [index, arg] of args.entries()) {
     const position = open[next];
     if (roles[index] === "value of a flag") read.push(`${read.pop() ?? ""}=${arg}`);
-    else if (roles[index] === "flag") read.push(arg);
-    else if (position === undefined) return { unexpected: arg };
+    else if (roles[index] === "flag" || position === undefined) read.push(arg);
     else {
       read.push(`--${position.name}=${arg}`);
       if (!position.repeated) next += 1;

@@ -2114,10 +2114,6 @@ fn flags_and_values(
         &value_flags(kind, schema),
     ) {
         ArgumentsRead::Read(args) => Ok(args),
-        ArgumentsRead::Unexpected(arg) => Err(usage_error(
-            format!("Unexpected argument {arg}."),
-            exit::INVALID_INPUT,
-        )),
         ArgumentsRead::MissingValue(flag) => Err(usage_error(
             format!("The flag {flag} needs a value."),
             exit::INVALID_INPUT,
@@ -2128,7 +2124,6 @@ fn flags_and_values(
 #[derive(Debug, PartialEq, Eq)]
 enum ArgumentsRead {
     Read(Vec<String>),
-    Unexpected(String),
     MissingValue(String),
 }
 
@@ -2183,15 +2178,15 @@ fn read_arguments(
                     *flag = format!("{flag}={arg}");
                 }
             }
-            Role::Positional => {
-                let Some(position) = open.get(next) else {
-                    return ArgumentsRead::Unexpected(arg.clone());
-                };
-                read.push(format!("--{}={arg}", position.name));
-                if !position.repeated {
-                    next += 1;
+            Role::Positional => match open.get(next) {
+                Some(position) => {
+                    read.push(format!("--{}={arg}", position.name));
+                    if !position.repeated {
+                        next += 1;
+                    }
                 }
-            }
+                None => read.push(arg.clone()),
+            },
         }
     }
     ArgumentsRead::Read(read)
