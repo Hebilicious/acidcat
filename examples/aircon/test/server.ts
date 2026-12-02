@@ -100,6 +100,16 @@ export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(contex
   assert.equal(await followed, 0);
 }
 
+export async function assertTheFirstForwardedCallChecksTheServer(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
+  const server = await startServer(context, program);
+  const proxy = await subscriptionProxy(context, server.url);
+  const aircon = (...args: string[]) => runCommand(context, program[0], [...program.slice(1), ...args], { ...process.env, AIRCON_URL: proxy.url });
+  assert.equal((await aircon("--help")).code, 0);
+  assert.deepEqual(proxy.requests, []);
+  assert.equal((await aircon("aircon", "power", "set", "--on")).code, 0);
+  assert.deepEqual(proxy.requests, ["GET /api/capabilities", "POST /api/capabilities/aircon.power.set"]);
+}
+
 export function firstLine(child: ChildProcess, output: Readable, context: TestContext): Promise<string> {
   context.after(() => child.kill());
   return new Promise((resolve, reject) => {
@@ -114,14 +124,19 @@ export function firstLine(child: ChildProcess, output: Readable, context: TestCo
 }
 
 /**
- * A proxy in front of the server at `url`, which counts the subscriptions that have started. The HTTP surface answers a
+ * A proxy in front of the server at `url`, which records each request and counts the subscriptions that have started. The HTTP surface answers a
  * subscription with the status 200 only when it has started (spec/surfaces/http.md).
  */
-export async function subscriptionProxy(context: TestContext, url: string): Promise<{ readonly url: string; readonly started: (count: number) => Promise<void> }> {
+export async function subscriptionProxy(
+  context: TestContext,
+  url: string,
+): Promise<{ readonly url: string; readonly requests: readonly string[]; readonly started: (count: number) => Promise<void> }> {
   const target = new URL(url);
+  const requests: string[] = [];
   let started = 0;
   const waiting = new Set<() => void>();
   const proxy = createServer((incoming, outgoing) => {
+    requests.push(`${incoming.method} ${incoming.url}`);
     const forwarded = request(
       { host: target.hostname, port: target.port, method: incoming.method, path: incoming.url, headers: { ...incoming.headers, host: target.host } },
       (answer) => {
@@ -149,6 +164,7 @@ export async function subscriptionProxy(context: TestContext, url: string): Prom
   if (address === null || typeof address === "string") throw new Error("The proxy has no port.");
   return {
     url: `http://127.0.0.1:${address.port}${target.pathname}`,
+    requests,
     started: (count) =>
       new Promise((resolve) => {
         const check = () => {

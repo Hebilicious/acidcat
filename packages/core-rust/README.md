@@ -465,7 +465,7 @@ fn serving(app: App<Unit>) -> App<Unit> {
 }
 ```
 
-With `AIRCON_URL` set, `main` forwards to the client of that server:
+With `AIRCON_URL` set, `main` forwards to the client of that server, through a lazy provider that asks the server for its capabilities on the first forwarded call:
 
 ```rust,ignore
 let app = match std::env::var("AIRCON_URL") {
@@ -474,11 +474,14 @@ let app = match std::env::var("AIRCON_URL") {
             eprintln!("AIRCON_URL: {problem}");
             std::process::exit(2);
         });
-        let client = match std::env::var_os("AIRCON_SOCKET") {
+        let client = Arc::new(match std::env::var_os("AIRCON_SOCKET") {
             Some(socket) => client.unix_socket(socket),
             None => client,
-        };
-        forwarded_to(Arc::new(client))
+        });
+        forwarded_to(lazy_provider(move || async move {
+            client.capabilities().await?;
+            Ok::<Arc<dyn Provider>, CallFailure>(client)
+        }))
     }
     Err(_) => local,
 };
