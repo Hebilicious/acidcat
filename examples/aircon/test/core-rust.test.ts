@@ -11,7 +11,7 @@ import { assertHelp } from "./help.ts";
 import type { Run } from "./run.ts";
 import { endsWith } from "./run.ts";
 import type { Stoppable } from "./run.ts";
-import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertForwardingConnectsOnTheFirstForwardedCall, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 
 const aircon = new URL("target/debug/aircon", new URL("../core-rust/", import.meta.url)).pathname;
 
@@ -107,6 +107,10 @@ test("the Rust command line writes the command list of a shared prefix", async (
 
 test("aircon serve and aircon mcp are capabilities of the Rust command line, and run in the program with AIRCON_URL", async (context) => {
   await assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context, [aircon]);
+});
+
+test("with AIRCON_URL, the Rust command line connects to the server on the first forwarded call, not for --help", async (context) => {
+  await assertForwardingConnectsOnTheFirstForwardedCall(context, [aircon]);
 });
 
 test("the command line of a server restores the status that it reads from standard input", async (context) => {

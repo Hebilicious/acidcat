@@ -1,6 +1,7 @@
+import { callFailure } from "@acid-cat/spec-ts";
 import type { Availability, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
-import { Context } from "effect";
-import type { Effect, Scope, Stream } from "effect";
+import { Context, Effect, Fiber } from "effect";
+import type { Scope, Stream } from "effect";
 
 import type { CallFailed } from "./Session.ts";
 
@@ -27,3 +28,26 @@ export interface Shape {
  * example `Layer.succeed(Provider.Provider, Http.client(url))`, or a per-request layer to give each session its own.
  */
 export class Provider extends Context.Service<Provider, Shape>()("@acid-cat/core-effect/Provider") {}
+
+/**
+ * A provider that runs `connect` on the first operation that reaches it, and gives each operation to the provider that
+ * `connect` gives. `connect` runs at most one time: an operation that is interrupted while `connect` runs does not stop
+ * it, and the next operation waits for the same result. When `connect` fails, each operation that needs the provider
+ * ends with that call failure. Give it with a layer, `Layer.effect(Provider.Provider, Provider.lazy(connect))`, to
+ * `App.forwardRest`, so that `--help` and the capabilities that the program runs itself do not connect.
+ */
+export const lazy = <R>(connect: Effect.Effect<Shape, CallFailed, R>): Effect.Effect<Shape, never, R> =>
+  Effect.gen(function* () {
+    const context = yield* Effect.context<R>();
+    const connection = yield* Effect.cached(Effect.forkDetach(Effect.provideContext(connect, context)));
+    const connected = Effect.flatMap(connection, Fiber.join);
+    return {
+      capabilities: Effect.flatMap(connected, (provider) => provider.capabilities),
+      invoke: (id, input) =>
+        connected.pipe(
+          Effect.flatMap((provider) => provider.invoke(id, input)),
+          Effect.catchTag("CallFailed", (failed) => Effect.succeed(callFailure(failed.kind, failed.message))),
+        ),
+      subscribe: (id, input, options) => Effect.flatMap(connected, (provider) => provider.subscribe(id, input, options)),
+    };
+  });

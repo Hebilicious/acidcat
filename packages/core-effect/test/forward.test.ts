@@ -262,3 +262,59 @@ test("App.forwardRest forwards each declaration that has no handler, and keeps t
   assert.deepEqual((await cli(app, layer, ["fixture", "refuse"])).stdout.map(parse), [{ _tag: "Refused", reason: "No." }]);
   assert.partialDeepStrictEqual((await cli(app, layer, ["watch", "fixture.ticks", "--count", "1"])).stdout.map(parse), [{ name: "fixture.ticks", cursor: "1" }]);
 });
+
+const countedLazyProvider = (connected: Session.CallFailed | undefined) =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const gate = yield* Deferred.make<void>();
+    const echoing: Provider.Shape = { capabilities: Effect.succeed([]), invoke: (_, input) => Effect.succeed({ ok: true, value: input }), subscribe: () => Effect.succeed(Stream.empty) };
+    const counter = { connects: 0 };
+    const connect = Effect.gen(function* () {
+      counter.connects += 1;
+      yield* Deferred.succeed(started, undefined);
+      yield* Deferred.await(gate);
+      return connected === undefined ? echoing : yield* connected;
+    });
+    const provider = yield* Provider.lazy(connect);
+    return { provider, counter, started, open: Deferred.succeed(gate, undefined) };
+  });
+
+describe("Provider.lazy", () => {
+  test("connects one time, on the first call that reaches it, and an interrupted first call does not connect again", async () => {
+    const { provider, counter, started, open } = await Effect.runPromise(countedLazyProvider(undefined));
+    const text = Schema.Struct({ text: Schema.String });
+    const echo = Capability.make({ id: "fixture.echo", description: "Answer here.", audience: ["cli"], input: text, output: text, run: Effect.succeed });
+    const app = App.forwardRest(App.make({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [echo] }), { capabilities: [capabilityOf("fixture.echo"), capabilityOf("fixture.refuse")] });
+    assert.equal((await cli(app, through(provider), ["--help"])).code, 0);
+    assert.equal((await cli(app, through(provider), ["fixture", "echo", "--text", "hi"])).code, 0);
+    assert.equal(counter.connects, 0);
+
+    const outcomes = await Effect.runPromise(
+      Effect.gen(function* () {
+        const first = yield* Effect.forkChild(provider.invoke("fixture.echo", { text: "first" }), { startImmediately: true });
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(first);
+        const concurrent = yield* Effect.forkChild(Effect.all([provider.invoke("fixture.echo", { text: "second" }), provider.invoke("fixture.echo", { text: "third" })], { concurrency: "unbounded" }), { startImmediately: true });
+        yield* open;
+        return [...(yield* Fiber.join(concurrent)), yield* provider.invoke("fixture.echo", { text: "later" })];
+      }),
+    );
+    assert.deepEqual(outcomes, ["second", "third", "later"].map((text) => ({ ok: true, value: { text } })));
+    assert.equal(counter.connects, 1);
+  });
+
+  test("that fails to connect ends each call with that call failure", async () => {
+    const failure = { kind: "unavailable", message: "The server does not answer." } as const;
+    const [invoked, listed, refused, connects] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const { provider, counter, open } = yield* countedLazyProvider(new Session.CallFailed(failure));
+        yield* open;
+        const invoked = yield* provider.invoke("fixture.echo", {});
+        const listed = yield* Effect.flip(provider.capabilities);
+        const refused = yield* Effect.flip(Effect.scoped(provider.subscribe("fixture.ticks", {})));
+        return [invoked, listed, refused, counter.connects] as const;
+      }),
+    );
+    assert.deepEqual([invoked, { kind: listed.kind, message: listed.message }, { kind: refused.kind, message: refused.message }, connects], [failure, failure, failure, 1]);
+  });
+});

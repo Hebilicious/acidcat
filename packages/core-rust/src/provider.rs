@@ -1,7 +1,8 @@
+use std::future::Future;
 use std::sync::Arc;
 
 use futures::FutureExt;
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, Shared};
 use futures::stream::{BoxStream, StreamExt};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -46,6 +47,87 @@ pub(crate) type ProviderOf<C> = Arc<dyn Fn(&C) -> Arc<dyn Provider> + Send + Syn
 
 fn cancelled_subscription() -> CallFailure {
     CallFailure::new(Kind::Cancelled, "The subscription was cancelled.")
+}
+
+type Connection = Shared<BoxFuture<'static, Result<Arc<dyn Provider>, CallFailure>>>;
+
+struct LazyProvider {
+    connection: Connection,
+}
+
+/// A provider that runs `connect` on the first call that reaches it, and gives each call to the provider that `connect`
+/// gives. `connect` runs at most one time: a call that is cancelled while `connect` runs does not stop it, and the next
+/// call waits for the same result. When `connect` fails, each call that needs the provider ends with that call failure.
+/// Give it to [`crate::App::forward_rest`], so that `--help` and the capabilities that the program runs itself do not
+/// connect.
+pub fn lazy_provider<F, Fut>(connect: F) -> Arc<dyn Provider>
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = Result<Arc<dyn Provider>, CallFailure>> + Send + 'static,
+{
+    let connection = async move { connect().await }.boxed().shared();
+    Arc::new(LazyProvider { connection })
+}
+
+impl LazyProvider {
+    async fn connected(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Option<Result<Arc<dyn Provider>, CallFailure>> {
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => None,
+            connected = self.connection.clone() => Some(connected),
+        }
+    }
+}
+
+impl Provider for LazyProvider {
+    fn capabilities<'a>(
+        &'a self,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Vec<(String, Availability)>, CallFailure>> {
+        async move {
+            match self.connected(cancel).await {
+                None => Err(CallFailure::cancelled()),
+                Some(Err(failure)) => Err(failure),
+                Some(Ok(provider)) => provider.capabilities(cancel).await,
+            }
+        }
+        .boxed()
+    }
+
+    fn invoke<'a>(
+        &'a self,
+        id: &'a str,
+        input: Value,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Outcome> {
+        async move {
+            match self.connected(cancel).await {
+                None => Outcome::CallFailure(CallFailure::cancelled()),
+                Some(Err(failure)) => Outcome::CallFailure(failure),
+                Some(Ok(provider)) => provider.invoke(id, input, cancel).await,
+            }
+        }
+        .boxed()
+    }
+
+    fn subscribe<'a>(
+        &'a self,
+        id: &'a str,
+        input: Value,
+        options: SubscribeOptions,
+    ) -> BoxFuture<'a, Result<OccurrenceStream, CallFailure>> {
+        async move {
+            match self.connected(&options.cancel).await {
+                None => Err(cancelled_subscription()),
+                Some(Err(failure)) => Err(failure),
+                Some(Ok(provider)) => provider.subscribe(id, input, options).await,
+            }
+        }
+        .boxed()
+    }
 }
 
 impl Provider for HttpClient {

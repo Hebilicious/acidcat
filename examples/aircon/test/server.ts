@@ -53,6 +53,27 @@ export async function assertStatusRestoredFromStandardInput(context: TestContext
   assert.deepEqual([status.code, JSON.parse(status.stdout)], [0, { ...saved, roomCelsius: 25 }]);
 }
 
+async function closedPort(): Promise<number> {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  server.close();
+  await once(server, "close");
+  if (address === null || typeof address === "string") throw new Error("The server has no port.");
+  return address.port;
+}
+
+export async function assertForwardingConnectsOnTheFirstForwardedCall(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
+  const url = `http://127.0.0.1:${await closedPort()}/api`;
+  const aircon = (...args: string[]) => runCommand(context, program[0], [...program.slice(1), ...args], { ...process.env, AIRCON_URL: url });
+  assert.equal((await aircon("--help")).code, 0);
+  assert.deepEqual(await aircon("aircon", "power", "set", "--on"), {
+    code: 4,
+    stdout: "",
+    stderr: `${JSON.stringify({ kind: "unavailable", message: `The server at ${url} does not answer.` })}\n`,
+  });
+}
+
 const SERVE_HELP = "Usage: aircon serve [--port <integer>]\n\nServe the unit to the command lines of other machines, until the program stops.\n";
 
 export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {

@@ -1,5 +1,4 @@
-import { App, Capability, Http, Mcp, Session } from "@acid-cat/core-effect";
-import type { Provider } from "@acid-cat/core-effect";
+import { App, Capability, Http, Mcp, Provider, Session } from "@acid-cat/core-effect";
 import * as NodeServer from "@acid-cat/core-effect/NodeServer";
 import * as NodeStdio from "@effect/platform-node/NodeStdio";
 import { Console, Context, Effect, Option, SubscriptionRef } from "effect";
@@ -49,17 +48,19 @@ const mcpServe = Capability.make({
 
 export const aircon: App.App<Unit> = { ...unitApp, capabilities: [...unitApp.capabilities, statusExport, serverRun, mcpServe] };
 
-export function forwardedTo(provider: Provider.Shape): App.App<never> {
-  const statusExportOfServer = Capability.make({
-    ...catalog.airconStatusExport,
-    run: ({ path }) =>
-      Effect.gen(function* () {
-        const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
-        if ("kind" in status) return yield* new Session.CallFailed(status);
-        if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
-        return yield* written(path, status.value);
-      }),
-  });
-  const app = App.make({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe] });
-  return App.forwardRest(app, catalog.declarations, Effect.succeed(provider));
-}
+const statusExportOfServer = Capability.make({
+  ...catalog.airconStatusExport,
+  run: ({ path }) =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Provider;
+      const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
+      if ("kind" in status) return yield* new Session.CallFailed(status);
+      if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
+      return yield* written(path, status.value);
+    }),
+});
+
+export const forwardedTo: App.App<Provider.Provider> = App.forwardRest(
+  App.make({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe] }),
+  catalog.declarations,
+);

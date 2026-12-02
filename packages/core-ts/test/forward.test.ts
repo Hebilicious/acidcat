@@ -15,12 +15,14 @@ import {
   forwardRest,
   httpClient,
   httpHandler,
+  lazyProvider,
   mcpHandler,
+  ok,
   runCli,
   runMcpStdio,
   unavailable,
 } from "../src/index.ts";
-import type { AnyCapability, AnyEventDefinition, App, Provider } from "../src/index.ts";
+import type { AnyCapability, AnyEventDefinition, App, CallFailure, Provider } from "../src/index.ts";
 import { serve } from "../src/node.ts";
 import { fixture, options, toJsonSchema } from "./fixture.ts";
 import { mcpHeaders } from "./mcp-headers.ts";
@@ -219,4 +221,53 @@ test("forwardRest forwards each declaration that has no handler, and keeps the h
   assert.deepEqual((await cli(app, ["fixture", "echo", "--text", "hi"])).stderr.map(parse), [{ kind: "unavailable", message: "local" }]);
   assert.deepEqual((await cli(app, ["fixture", "refuse"])).stdout.map(parse), [{ _tag: "Refused", reason: "No." }]);
   assert.partialDeepStrictEqual((await cli(app, ["watch", "fixture.ticks", "--count", "1"])).stdout.map(parse), [{ name: "fixture.ticks", cursor: "1" }]);
+});
+
+function countedLazyProvider(connected: CallFailure | undefined) {
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const echoing: Provider = {
+    capabilities: async () => new Map(),
+    invoke: async (_, input) => ok(input),
+    subscribe: async () => (async function* () {})(),
+  };
+  let connects = 0;
+  const provider = lazyProvider(async () => {
+    connects += 1;
+    started.resolve();
+    await gate.promise;
+    return connected ?? echoing;
+  });
+  return { provider, connects: () => connects, started: started.promise, open: gate.resolve };
+}
+
+describe("a lazy provider", () => {
+  test("connects one time, on the first call that reaches it, and a cancelled first call does not connect again", async () => {
+    const { provider, connects, started, open } = countedLazyProvider(undefined);
+    const text = z.object({ text: z.string() });
+    const echo = defineCapability({ id: "fixture.echo", description: "Answer here.", audience: ["cli"], input: text, output: text, run: ok });
+    const app = forwardRest(defineApp({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [echo] }), { capabilities: ["fixture.echo", "fixture.refuse"].map((each) => declared(fixtureCapability(each))) }, () => provider);
+    assert.equal((await cli(app, ["--help"])).code, 0);
+    assert.equal((await cli(app, ["fixture", "echo", "--text", "hi"])).code, 0);
+    assert.equal(connects(), 0);
+
+    const cancel = new AbortController();
+    const first = provider.invoke("fixture.echo", { text: "first" }, { signal: cancel.signal });
+    await started;
+    cancel.abort();
+    assert.deepEqual(await first, callFailure("cancelled", "The call was cancelled."));
+
+    const concurrent = Promise.all([provider.invoke("fixture.echo", { text: "second" }), provider.invoke("fixture.echo", { text: "third" })]);
+    open();
+    assert.deepEqual([...(await concurrent), await provider.invoke("fixture.echo", { text: "later" })], ["second", "third", "later"].map((text) => ok({ text })));
+    assert.equal(connects(), 1);
+  });
+
+  test("that fails to connect ends each call with that call failure", async () => {
+    const failure = callFailure("unavailable", "The server does not answer.");
+    const { provider, connects, open } = countedLazyProvider(failure);
+    open();
+    assert.deepEqual([await provider.invoke("fixture.echo", {}), await provider.capabilities(), await provider.subscribe("fixture.ticks", {})], [failure, failure, failure]);
+    assert.equal(connects(), 1);
+  });
 });

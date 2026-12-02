@@ -1,4 +1,5 @@
 import { undeclared } from "@acid-cat/shared-ts/forward";
+import { callFailure } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, Occurrence, Outcome } from "@acid-cat/spec-ts";
 
 import type { AnyCapability, AnyEventDefinition, App } from "./app.ts";
@@ -27,6 +28,47 @@ export interface Provider {
    * occurrences reject with a `CallFailureError` when the subscription ends with a call failure.
    */
   subscribe(id: string, input: unknown, options?: SubscribeOptions): Promise<AsyncIterable<Occurrence> | CallFailure>;
+}
+
+/**
+ * A provider that calls `connect` on the first call that reaches it, and gives each call to the provider that `connect`
+ * gives. `connect` runs at most one time: a call that is cancelled while `connect` runs does not stop it, and the next
+ * call waits for the same result. When `connect` gives a call failure, each call that needs the provider ends with it.
+ * Like a method of a provider, `connect` does not reject. Give it to `forwardRest`, so that `--help` and the
+ * capabilities that the program runs itself do not connect.
+ */
+export function lazyProvider(connect: () => Promise<Provider | CallFailure>): Provider {
+  let connection: Promise<Provider | CallFailure> | undefined;
+  const connected = (signal: AbortSignal | undefined) => untilAborted((connection ??= connect()), signal);
+  return {
+    capabilities: async (options) => {
+      const provider = await connected(options?.signal);
+      if (provider === undefined) return callFailure("cancelled", "The call was cancelled.");
+      return "kind" in provider ? provider : provider.capabilities(options);
+    },
+    invoke: async (id, input, options) => {
+      const provider = await connected(options?.signal);
+      if (provider === undefined) return callFailure("cancelled", "The call was cancelled.");
+      return "kind" in provider ? provider : provider.invoke(id, input, options);
+    },
+    subscribe: async (id, input, options) => {
+      const provider = await connected(options?.signal);
+      if (provider === undefined) return callFailure("cancelled", "The subscription was cancelled.");
+      return "kind" in provider ? provider : provider.subscribe(id, input, options);
+    },
+  };
+}
+
+async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
+  if (signal === undefined) return promise;
+  if (signal.aborted) return undefined;
+  const settled = new AbortController();
+  const aborted = new Promise<undefined>((resolve) => signal.addEventListener("abort", () => resolve(undefined), { once: true, signal: settled.signal }));
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    settled.abort();
+  }
 }
 
 export type ForwardedCapability<Context> = Omit<AnyCapability<Context>, "decode" | "forwardedTo" | "availability" | "state"> & {

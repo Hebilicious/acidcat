@@ -228,7 +228,7 @@ const input = Schema.Struct({ speed: FanSpeed }).pipe(
 | `Handles` | [TypeScript](../../spec/surfaces/typescript.md), which maps the [programmatic surface](../../spec/surfaces/programmatic.md) | For code that does not use Effect, such as a user interface. `Handles.make(app, session)` gives handles with promises and observables. `Handles.makeEvents(app, session)` gives event handles with async iterables. `Handles.open(app, layer, { target, webmcp })` opens a session (see [Handles](#handles-for-code-without-effect)) |
 | `Mcp` | [MCP](../../spec/surfaces/mcp.md) | Through HTTP: `Mcp.toWebHandler(app, layer, options)`, or `Mcp.makeHandle(app, options)` for a host that builds the services itself. `Mcp.withHandshake(handler)` also serves the [`initialize` handshake of earlier revisions](../../spec/surfaces/mcp.md#earlier-revisions-through-http), from [`@acid-cat/mcp-handshake`](../mcp-handshake). Through stdio: `Mcp.serveStdio(app, options)`, and `NodeMcp.main(app, layer, options)` from `@acid-cat/core-effect/node` (see [MCP through stdio](#mcp-through-stdio)). Both run on `effect/ai/McpServer` |
 | `Http` | [HTTP](../../spec/surfaces/http.md) | `Http.toWebHandler(app, layer, options)`, or `Http.toWebHandler(app, options)` for an application that needs no services. `Http.client(base, options)` is a client of the surface, and a [provider](#forward-to-a-provider) |
-| `Provider` | [Forwarding](../../spec/invocation.md#forwarding) | `Provider.Shape`, the three operations of a target, and the service `Provider.Provider`. See [Forward to a provider](#forward-to-a-provider) |
+| `Provider` | [Forwarding](../../spec/invocation.md#forwarding) | `Provider.Shape`, the three operations of a target, the service `Provider.Provider`, and `Provider.lazy`, a provider that connects on its first operation. See [Forward to a provider](#forward-to-a-provider) |
 | `Remote` | [Remote surfaces](../../spec/surfaces/README.md#remote-surfaces) | `Remote.IncomingRequest` (the request head, for per-request services) and `Remote.refuse(status, message, headers)`. See [Services for each request](#services-for-each-request) |
 | `Cli` | [CLI](../../spec/surfaces/cli.md) | `Cli.run(app, options)`, on `effect/cli`. `NodeCli.main(app, layer, options, args?)` from `@acid-cat/core-effect/node` runs it as a Node.js process's main program. `args` defaults to `process.argv.slice(2)` |
 | `WebMcp` | [WebMCP](../../spec/surfaces/webmcp.md) | `WebMcp.install(session)`. WebMCP serves no events |
@@ -664,28 +664,43 @@ To [forward](../../spec/invocation.md#forwarding) a capability or an event is to
 
 `Capability.forward(declaration)` and `Event.forward(declaration)` forward one declaration. `App.forwardRest(app, declarations)` gives the application with each capability and event of `declarations` that the application does not have, forwarded. Each one forwards to the service `Provider.Provider`: give it with a layer, and a per-request layer gives each session its own provider. An Effect that gives the provider replaces the service: the second argument of `Capability.forward` and `Event.forward`, and the third argument of `App.forwardRest`. A declaration needs no `run` or `subscribe`: [`acid-cat generate`](#write-the-catalog) writes each declaration, and all of them in `declarations`.
 
-A program gives a `run` or a `subscribe` to each capability and event that it runs itself, and forwards the rest with one call. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) runs `aircon.status.export` and the servers in the program, and forwards each other declaration of the catalog to the provider that it gets:
+A program gives a `run` or a `subscribe` to each capability and event that it runs itself, and forwards the rest with one call. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) runs `aircon.status.export` and the servers in the program, and forwards each other declaration of the catalog to the service `Provider.Provider`:
 
 ```ts
-export function forwardedTo(provider: Provider.Shape): App.App<never> {
-  const statusExportOfServer = Capability.make({
-    ...catalog.airconStatusExport,
-    run: ({ path }) =>
-      Effect.gen(function* () {
-        const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
-        if ("kind" in status) return yield* new Session.CallFailed(status);
-        if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
-        return yield* written(path, status.value);
-      }),
-  });
-  const app = App.make({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe] });
-  return App.forwardRest(app, catalog.declarations, Effect.succeed(provider));
-}
+const statusExportOfServer = Capability.make({
+  ...catalog.airconStatusExport,
+  run: ({ path }) =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Provider;
+      const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
+      if ("kind" in status) return yield* new Session.CallFailed(status);
+      if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
+      return yield* written(path, status.value);
+    }),
+});
+
+export const forwardedTo: App.App<Provider.Provider> = App.forwardRest(
+  App.make({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe] }),
+  catalog.declarations,
+);
 ```
 
 An application that does not forward the rest has no capability for each declaration that it gives no `run`. Its catalog is then not the catalog file, so a test that compares the two byte for byte fails.
 
-A provider that you write is a `Provider.Shape`. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
+A provider can need work before its first operation, for example to start a server in the background or to check that the server answers. `Provider.lazy(connect)` gives a provider that runs the effect `connect` on the first operation that reaches it, and gives each operation to the provider that `connect` gives. Give it with `Layer.effect(Provider.Provider, Provider.lazy(connect))` to the application of `App.forwardRest`: `--help` and the capabilities that the program runs itself do not run `connect`. `list` asks the provider for the availability, so it runs `connect`. `connect` runs at most one time, with the services of the layer. An interrupt of an operation while `connect` runs does not stop it, and the next operation waits for the same result. When `connect` fails with a `Session.CallFailed`, each operation that needs the provider ends with that call failure, and `list` shows each forwarded capability as unavailable with that message. With `AIRCON_URL` set, [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts) checks that the server answers before the first forwarded call:
+
+```ts
+function connectedTo(url: string): Layer.Layer<Provider.Provider> {
+  const client = clientOf(url);
+  const connect = client.capabilities.pipe(
+    Effect.as(client),
+    Effect.mapError(() => new Session.CallFailed({ kind: "unavailable", message: `The server at ${url} does not answer.` })),
+  );
+  return Layer.effect(Provider.Provider, Provider.lazy(connect));
+}
+```
+
+A provider that you write is a `Provider.Shape`. It can wrap a client, for example to choose who calls, or to change the input of one capability:
 
 ```ts
 const client = Http.client("http://pi.local:8080/api");
@@ -721,12 +736,12 @@ const serverRun = Capability.make({
 });
 ```
 
-A web page imports [`examples/aircon/core-effect/unit.ts`](../../examples/aircon/core-effect/unit.ts): the unit, its capabilities and its event, with no module of Node.js. `aircon.ts` adds the capabilities that need Node.js, so the application needs no service for a server. With `AIRCON_URL` set, `cli.ts` runs the application that forwards to the client of that server:
+A web page imports [`examples/aircon/core-effect/unit.ts`](../../examples/aircon/core-effect/unit.ts): the unit, its capabilities and its event, with no module of Node.js. `aircon.ts` adds the capabilities that need Node.js, so the application needs no service for a server. With `AIRCON_URL` set, `cli.ts` runs the application that forwards to the client of that server, through a [lazy provider](#forward-to-a-provider):
 
 ```ts
 const url = process.env.AIRCON_URL;
 if (url === undefined) NodeCli.main(aircon, layer, options);
-else NodeCli.main(forwardedTo(clientOf(url)), layer, options);
+else NodeCli.main(forwardedTo, Layer.merge(layer, connectedTo(url)), options);
 ```
 
 The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it. A program can also wrap a forwarded call with logic of its own: in [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line. Other Effect code can also call a server with an `Http.Client`, as a [provider](#forward-to-a-provider).

@@ -15,7 +15,7 @@ import { createSession, renderCatalog, runCli } from "@acid-cat/core-ts";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
-import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertForwardingConnectsOnTheFirstForwardedCall, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -218,6 +218,10 @@ test("the command line writes the command list of a shared prefix", async (t) =>
 
 test("aircon serve and aircon mcp are capabilities of the TypeScript command line, and run in the program with AIRCON_URL", async (context) => {
   await assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context, [process.execPath, program]);
+});
+
+test("with AIRCON_URL, the TypeScript command line connects to the server on the first forwarded call, not for --help", async (context) => {
+  await assertForwardingConnectsOnTheFirstForwardedCall(context, [process.execPath, program]);
 });
 
 test("the command line of a server restores the status that it reads from standard input", async (context) => {
