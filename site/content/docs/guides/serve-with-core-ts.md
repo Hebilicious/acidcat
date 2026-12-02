@@ -40,6 +40,7 @@ export const aircon = defineApp<{ unit: Unit }>({
 ```
 
 - `run(input, { signal, context, target })` gets the decoded input, an `AbortSignal`, the context and the target of the session.
+- A cancellation aborts the signal, and the call ends as `cancelled`. With `finishAfterCancel: true`, the session waits for `run`, and the call ends with its outcome, for example the value of a server that closed its connections.
 - `run` returns `ok(value)` or `fail(failure)`. If `run` throws, the call fails as `internal`.
 - `run` can also return a call failure, for example `callFailure("unavailable", "The pump is starting.")`. Each surface gives the client that kind and that message.
 - The context comes from the `context` option of `cliMain`, `httpHandler` and the other entry points.

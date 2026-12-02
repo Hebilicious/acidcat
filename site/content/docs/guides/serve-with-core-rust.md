@@ -105,7 +105,7 @@ async fn main() {
 
 The work returns `Ok(value)`, or `fail(failure)` for a failure. `fail_call(CallFailure::new(Kind::Unavailable, "The pump is starting."))` ends the call with that call failure, and each surface gives the client its kind and its message. Any other error or a panic becomes the call failure `internal`, with no internal data in its message.
 
-On cancellation, the core drops the future of the work and cancels `call.cancel_token()`. Release resources in `Drop`.
+On cancellation, the core drops the future of the work and cancels `call.cancel_token()`. Release resources in `Drop`. With `finish_after_cancel()`, the core waits for the work instead: it stops on `call.cancel_token()`, and its outcome is the outcome of the call.
 
 ## Events
 

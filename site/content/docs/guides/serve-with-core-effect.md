@@ -75,6 +75,7 @@ export const aircon = App.make({
 - `input` is a `Schema.Struct`, or a `Schema.Union` of structs.
 - `failures` are `Schema.TaggedStruct`s. The tag is the failure tag of the catalog.
 - `run` can also fail with `new Session.CallFailed({ kind: "unavailable", message: "The pump is starting." })`. Each surface gives the client that kind and that message.
+- A cancellation interrupts `run`, its finalizers run, and the call ends as `cancelled`. With `finishAfterCancel: true`, `run` is not interrupted: it waits for `Session.cancelled`, stops its work, and ends the call with its own outcome.
 - For numbers, use `Schema.Finite` or `Schema.Int`. `Schema.Number` accepts `Infinity` and `NaN`, which JSON cannot hold.
 - An `identifier` annotation on a shared type makes it a named type in `$defs`.
 - `availability` and `state` take a `SubscriptionRef`. Make each ref in a layer, so all sessions share it.

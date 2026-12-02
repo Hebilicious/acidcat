@@ -103,6 +103,33 @@ test("availability, cancellation and closing", async () => {
   assert.equal(kindOf(await session.invoke("fixture.echo", { text: "x" })), "cancelled");
 });
 
+test("a call of a capability that finishes after a cancellation, cancelled through a handle, ends with the outcome of the capability", async () => {
+  let serving = () => {};
+  const serve = defineCapability({
+    id: "probe.serve",
+    description: "Serve until the call is cancelled, then close.",
+    audience: ["typescript"],
+    finishAfterCancel: true,
+    output: z.object({ closed: z.boolean() }),
+    run: async (_input, { signal }) => {
+      serving();
+      if (!signal.aborted) await new Promise((resolve) => signal.addEventListener("abort", resolve));
+      return ok({ closed: true });
+    },
+  });
+  await using session = createSession(defineApp({ targets: { typescript: { surfaces: ["typescript"] } }, capabilities: [serve] }), { target: "typescript", toJsonSchema, context: {} });
+  const cancelled = async (call: (signal: AbortSignal) => Promise<unknown>) => {
+    const started = new Promise<void>((resolve) => (serving = resolve));
+    const controller = new AbortController();
+    const result = call(controller.signal);
+    await started;
+    controller.abort();
+    return result;
+  };
+  assert.deepEqual(await cancelled((signal) => session.handle(serve).execute({}, { signal })), { ok: true, value: { closed: true } });
+  assert.deepEqual(await cancelled((signal) => session.handles.get(serve.id)?.invokeExternal({}, { signal }) ?? assert.fail("there is a handle")), { ok: true, value: { closed: true } });
+});
+
 test("an input schema that throws is internal, with no internal data, and the call does not reject", async () => {
   const defects: string[] = [];
   const app = defineApp({

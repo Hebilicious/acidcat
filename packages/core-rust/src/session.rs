@@ -300,7 +300,9 @@ impl<C: Send + Sync + 'static> Session<C> {
     }
 
     /// A call with an input that is not trusted. The outcome is in its JSON form. `cancel` cancels the call. When
-    /// the future is dropped, the call is cancelled too.
+    /// the future is dropped, the call is cancelled too. A capability with [`crate::Capability::finish_after_cancel`]
+    /// runs in its own task: after a cancellation, the call ends with the outcome of its work, and a drop of the future
+    /// does not stop the work.
     pub async fn invoke(&self, id: &str, input: Value, cancel: &CancellationToken) -> Outcome {
         let inner = &self.inner;
         if inner.closing.is_cancelled() || cancel.is_cancelled() {
@@ -337,7 +339,10 @@ impl<C: Send + Sync + 'static> Session<C> {
                     } else {
                         Value::Object(serde_json::Map::new())
                     };
-                    return Ok(async move { Ok(provider.invoke(id, input, &cancel).await) }.boxed());
+                    let id = id.to_owned();
+                    return Ok(
+                        async move { Ok(provider.invoke(&id, input, &cancel).await) }.boxed(),
+                    );
                 }
             };
             run(
@@ -368,11 +373,19 @@ impl<C: Send + Sync + 'static> Session<C> {
                 ));
             }
         };
-        let ended = tokio::select! {
-            biased;
-            () = token.cancelled() => return Outcome::CallFailure(CallFailure::cancelled()),
-            () = cancel.cancelled() => return Outcome::CallFailure(CallFailure::cancelled()),
-            ended = AssertUnwindSafe(work).catch_unwind() => ended,
+        let work = AssertUnwindSafe(work).catch_unwind();
+        let ended = if capability.definition.finish_after_cancel {
+            match tokio::spawn(work).await {
+                Ok(ended) => ended,
+                Err(_) => return Outcome::CallFailure(CallFailure::cancelled()),
+            }
+        } else {
+            tokio::select! {
+                biased;
+                () = token.cancelled() => return Outcome::CallFailure(CallFailure::cancelled()),
+                () = cancel.cancelled() => return Outcome::CallFailure(CallFailure::cancelled()),
+                ended = work => ended,
+            }
         };
         let checked = match ended {
             Err(panic) => Err(Defect::from_panic(panic)),

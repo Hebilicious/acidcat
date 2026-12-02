@@ -262,7 +262,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
           onDefect(id, cause);
           return callFailure("internal", "The capability failed.");
         });
-      const outcome = Promise.race([work, cancelled]);
+      const outcome = entry.capability.finishAfterCancel === true ? work : Promise.race([work, cancelled]);
       running.add(outcome);
       try {
         return await outcome;

@@ -833,3 +833,43 @@ async fn a_refusal_at_the_start_keeps_its_kind_and_a_failure_of_the_stream_is_in
     );
     mcp.close().await;
 }
+
+#[tokio::test]
+async fn a_call_of_a_capability_that_finishes_after_a_cancellation_ends_with_the_outcome_of_its_work()
+ {
+    let serving = Arc::new(tokio::sync::Notify::new());
+    let started = serving.clone();
+    let app = App::new()
+        .title("Test")
+        .target("app", ["rust"])
+        .capability(
+            Capability::new(
+                "test.serve",
+                "Serve until the call is cancelled, then close.",
+            )
+            .audience(["app"])
+            .output::<Text>()
+            .finish_after_cancel()
+            .run(move |(), call| {
+                let started = started.clone();
+                async move {
+                    started.notify_one();
+                    call.cancel_token().cancelled().await;
+                    Ok(Text {
+                        text: "closed".to_owned(),
+                    })
+                }
+            }),
+        )
+        .build()
+        .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"));
+    let session = Session::open(&app, "app", Arc::new(Services::default()));
+    let cancel = CancellationToken::new();
+    let call = session.invoke("test.serve", json!({}), &cancel);
+    let cancel_when_serving = async {
+        serving.notified().await;
+        cancel.cancel();
+    };
+    let (outcome, ()) = tokio::join!(call, cancel_when_serving);
+    assert_eq!(outcome, Outcome::Value(json!({ "text": "closed" })));
+}

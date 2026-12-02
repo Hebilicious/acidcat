@@ -1,6 +1,7 @@
-import { callFailure } from "@acid-cat/spec-ts";
+import { CallFailureError, callFailure } from "@acid-cat/spec-ts";
 import type { CallFailure } from "@acid-cat/spec-ts";
-import { Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
+import type { Context } from "effect";
 
 const cancelled = callFailure("cancelled", "The call was cancelled.");
 
@@ -16,3 +17,18 @@ const aborted = (signal: AbortSignal) =>
     signal.addEventListener("abort", cancel, { once: true });
     return Effect.sync(() => signal.removeEventListener("abort", cancel));
   });
+
+// Effect ends an interrupted fiber as interrupted, also when its effect finished after the interrupt.
+export const runner =
+  (lifetime: AbortSignal, context: Context.Context<never>) =>
+  <A>(effect: Effect.Effect<A, unknown>, options: { readonly signal?: AbortSignal | undefined } | undefined): Promise<A> => {
+    const signal = AbortSignal.any([lifetime, ...(options?.signal ? [options.signal] : [])]);
+    if (signal.aborted) return Promise.reject(new CallFailureError(cancelled));
+    return new Promise<A>((resolve, reject) => {
+      const settle = (exit: Exit.Exit<A, unknown>) => {
+        if (Exit.isSuccess(exit)) resolve(exit.value);
+        else reject(Cause.hasInterruptsOnly(exit.cause) ? new CallFailureError(cancelled) : Cause.squash(exit.cause));
+      };
+      Effect.runForkWith(context)(Effect.uninterruptible(Effect.flatMap(Effect.exit(effect), (exit) => Effect.sync(() => settle(exit)))), { signal });
+    });
+  };

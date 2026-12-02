@@ -101,15 +101,34 @@ fn assert_conforms(args: &[&str], minimum: usize) -> Value {
     report
 }
 
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let directory =
+            std::env::temp_dir().join(format!("acid-cat-core-rust-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("the directory is made");
+        Scratch(directory)
+    }
+
+    fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 struct Certificate {
-    directory: PathBuf,
+    directory: Scratch,
 }
 
 impl Certificate {
     fn new() -> Certificate {
-        let directory =
-            std::env::temp_dir().join(format!("acid-cat-core-rust-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("the directory of the certificate");
+        let directory = Scratch::new("certificate");
         let status = Command::new("openssl")
             .args([
                 "req",
@@ -142,12 +161,6 @@ impl Certificate {
 
     fn file(&self, name: &str) -> String {
         self.directory.join(name).to_string_lossy().into_owned()
-    }
-}
-
-impl Drop for Certificate {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
 
@@ -223,47 +236,36 @@ fn wait_for(path: &Path, what: &str) {
 }
 
 #[cfg(unix)]
-fn interrupted_blocking(args: &[&str], interrupts: usize) -> Interrupted {
-    let directory = std::env::temp_dir().join(format!(
-        "acid-cat-core-rust-interrupt-{}-{}-{interrupts}",
-        std::process::id(),
-        args[0]
-    ));
-    std::fs::create_dir_all(&directory).expect("the directory is made");
-    let marker = directory.join("held");
-    let record = directory.join("exit");
-    let mut fixture = Command::new(fixture());
-    fixture
-        .arg("cli-blocking")
-        .args(args)
-        .arg("--marker")
-        .arg(&marker)
-        .env("FIXTURE_EXIT_RECORD", &record)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    if interrupts == 2 {
-        fixture.env("FIXTURE_HOLD_FIRST_INTERRUPT_UNTIL_SECOND", "1");
-    }
-    let mut child = fixture.spawn().expect("the fixture starts");
-    wait_for(&marker, "did not write its marker file");
-    let interrupt = || {
-        Command::new("kill")
-            .args(["-INT", &child.id().to_string()])
-            .status()
-            .expect("kill runs");
-    };
-    let mut interrupted = Instant::now();
-    interrupt();
-    if interrupts == 2 {
-        // The fixture holds the cancellation of the first interrupt until the second interrupt reaches the process, so
-        // the grace period cannot start before the second interrupt, however slow the computer.
-        wait_for(
-            &directory.join("held.cancelled"),
-            "did not write its marker file when it was cancelled",
-        );
-        interrupted = Instant::now();
-        interrupt();
-    }
+fn start_the_clock_and_interrupt(child: &Child) -> Instant {
+    let sent = Instant::now();
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    sent
+}
+
+#[cfg(unix)]
+struct Exited {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    after_interrupt: Duration,
+}
+
+#[cfg(unix)]
+fn interrupted_after_marker(
+    fixture: &mut Command,
+    marker: &Path,
+    start_the_clock_and_interrupt: impl FnOnce(&Child) -> Instant,
+) -> Exited {
+    let mut child = fixture
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the fixture starts");
+    wait_for(marker, "did not write its marker file");
+    let interrupted = start_the_clock_and_interrupt(&child);
     let status = loop {
         if let Some(status) = child.try_wait().expect("the status of the fixture") {
             break Some(status);
@@ -274,23 +276,126 @@ fn interrupted_blocking(args: &[&str], interrupts: usize) -> Interrupted {
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    let elapsed = interrupted.elapsed();
-    let mut stderr = String::new();
+    let after_interrupt = interrupted.elapsed();
+    let (mut stdout, mut stderr) = (String::new(), String::new());
     if status.is_some() {
-        std::io::Read::read_to_string(
-            &mut child.stderr.take().expect("standard error"),
-            &mut stderr,
-        )
-        .expect("standard error is text");
+        use std::io::Read;
+        let mut out = child.stdout.take().expect("standard output");
+        out.read_to_string(&mut stdout)
+            .expect("standard output is text");
+        let mut err = child.stderr.take().expect("standard error");
+        err.read_to_string(&mut stderr)
+            .expect("standard error is text");
     }
-    let exited_on = std::fs::read_to_string(&record).unwrap_or_default();
-    let _ = std::fs::remove_dir_all(&directory);
-    Interrupted {
+    Exited {
         code: status.and_then(|status| status.code()),
+        stdout,
         stderr,
-        after_interrupt: elapsed,
-        exited_on,
+        after_interrupt,
     }
+}
+
+#[cfg(unix)]
+fn interrupted_blocking(args: &[&str], interrupts: usize) -> Interrupted {
+    let directory = Scratch::new(&format!("interrupt-{}-{interrupts}", args[0]));
+    let marker = directory.join("held");
+    let record = directory.join("exit");
+    let mut fixture = Command::new(fixture());
+    fixture
+        .arg("cli-blocking")
+        .args(args)
+        .arg("--marker")
+        .arg(&marker)
+        .env("FIXTURE_EXIT_RECORD", &record);
+    if interrupts == 2 {
+        fixture.env("FIXTURE_HOLD_FIRST_INTERRUPT_UNTIL_SECOND", "1");
+    }
+    let exited = interrupted_after_marker(&mut fixture, &marker, |child| {
+        let first = start_the_clock_and_interrupt(child);
+        if interrupts == 1 {
+            return first;
+        }
+        // The fixture holds the cancellation of the first interrupt until the second interrupt reaches the process, so
+        // the grace period cannot start before the second interrupt, however slow the computer.
+        wait_for(
+            &directory.join("held.cancelled"),
+            "did not write its marker file when it was cancelled",
+        );
+        start_the_clock_and_interrupt(child)
+    });
+    Interrupted {
+        code: exited.code,
+        stderr: exited.stderr,
+        after_interrupt: exited.after_interrupt,
+        exited_on: std::fs::read_to_string(&record).unwrap_or_default(),
+    }
+}
+
+#[cfg(unix)]
+#[derive(Debug, PartialEq)]
+struct Served {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    closed: bool,
+}
+
+#[cfg(unix)]
+fn interrupted_while_serving(grace: Duration, stuck: bool) -> (Served, Duration) {
+    let directory = Scratch::new(&format!("serving-{stuck}"));
+    let marker = directory.join("serving");
+    let mut fixture = Command::new(fixture());
+    fixture
+        .args(["cli-finishing", "fixture", "serve", "--marker"])
+        .arg(&marker)
+        .env("FIXTURE_INTERRUPT_GRACE_MS", grace.as_millis().to_string());
+    if stuck {
+        fixture.arg("--stuck");
+    }
+    let exited = interrupted_after_marker(&mut fixture, &marker, start_the_clock_and_interrupt);
+    let served = Served {
+        code: exited.code,
+        stdout: exited.stdout,
+        stderr: exited.stderr,
+        closed: directory.join("serving.closed").exists(),
+    };
+    (served, exited.after_interrupt)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_capability_that_finishes_after_a_cancellation_closes_and_exits_with_the_code_of_its_value() {
+    let (served, _) = interrupted_while_serving(Duration::from_secs(60), false);
+    assert_eq!(
+        served,
+        Served {
+            code: Some(exit::VALUE),
+            stdout: "{\"closed\":true}\n".to_owned(),
+            stderr: String::new(),
+            closed: true,
+        }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_capability_that_never_finishes_after_a_cancellation_exits_with_130_at_the_end_of_the_grace_period_of_the_program()
+ {
+    let grace = Duration::from_millis(200);
+    let (served, elapsed) = interrupted_while_serving(grace, true);
+    assert_eq!(
+        served,
+        Served {
+            code: Some(exit::CANCELLED),
+            stdout: String::new(),
+            stderr: String::new(),
+            closed: false,
+        }
+    );
+    assert!(
+        elapsed >= grace,
+        "exited {elapsed:?} after the interrupt, before the grace period"
+    );
 }
 
 #[cfg(unix)]

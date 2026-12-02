@@ -93,12 +93,29 @@ async fn main() {
 | `availability(f)` | Returns a `watch::Receiver<Availability>` for each session, from the services |
 | `state(f)` | The [state](../../spec/invocation.md#state): returns a `watch::Receiver<T>` for each session. `T` gives the state schema. Read it with `Session::state(id)` |
 | `input_schema`, `output_schema`, `failure_schemas`, `state_schema` | Set a schema that you write yourself, for example with `serde_json::json!` or from a catalog file. The catalog has this schema unchanged |
+| `finish_after_cancel()` | After a cancellation, wait for the work, and end the call with its outcome. See below |
 | `run(f)` | The work: `f(input, call)` returns a future of `Result<value, RunError<failure>>` |
 | `forward(f)` | In place of `run`: [forward](#forward-to-a-provider) each call to the provider that `f(context)` gives |
 
 The work returns `Ok(value)`, or `fail(failure)` for a failure. `fail_call(CallFailure::new(Kind::Unavailable, "The pump is starting."))` ends the call with that call failure, and each surface gives the client its kind and its message. `?` on an error that is a `CallFailure` does the same. Any other error (through `?` or a `Defect`) or a panic becomes the call failure `internal`, with no internal data in its message. `App::on_defect` records the cause; by default it writes to standard error.
 
 On cancellation, the core drops the work's future and cancels `call.cancel_token()`. `call.context()` gives the services, and `call.target()` the session's target, such as `mcp` or `cli`. A subscription has the same two methods.
+
+With `finish_after_cancel()`, the core does not drop the future. The work sees the cancellation on `call.cancel_token()`, stops cleanly, and its outcome is the outcome of the call ([Cancellation](../../spec/invocation.md#cancellation-and-concurrency)). The work runs in its own Tokio task, so it also goes on to its end when the session closes, or when the client goes away and its surface drops the call. `Session::close` does not wait for the work. Use it for work that runs until a client stops it, such as a server:
+
+```rust,ignore
+Capability::new("app.serve", "Serve the API until the call is cancelled.")
+    .audience(["cli"])
+    .finish_after_cancel()
+    .run(|(), call| async move {
+        let server = start_server(call.context()).await?;
+        call.cancel_token().cancelled().await;
+        server.drain(Duration::from_secs(2)).await;
+        Ok(())
+    })
+```
+
+Through the command line, an interrupt then ends the call with the value of the work, with exit code 0. Give the command line enough time with `CliOptions::interrupt_grace`.
 
 An optional `Option` field takes the value of its type, not `null`, so add `#[serde(skip_serializing_if = "Option::is_none")]` to such fields on value types. Integers and numbers have no `format` in the catalog.
 
@@ -232,7 +249,7 @@ let surface = HttpSurface::with_request_context(app, move |parts: &http::request
 
 ## Command line
 
-`cli_main` runs the command line and exits the process. `cli::run_cli_process` returns the exit code instead. Commands, help, exit codes and interrupts follow the [CLI surface](../../spec/surfaces/cli.md). The grace period after an interrupt is `cli::INTERRUPT_GRACE` (one second). The command line listens for interrupts on its own thread, so a call or a subscription that blocks every thread of the runtime cannot hold back an interrupt. A second interrupt exits at once, also when it comes while the cancellation of the first runs. When `run_cli_process` returns with no interrupt, the command line no longer listens for interrupts, and an interrupt acts on the program as it did before the call: a program with no handler of its own ends, and a handler of the program gets the interrupt. On Unix, while the command line listens, it takes the place of the default action of `SIGINT` with its own handler, and adds to a handler that the program has through `signal-hook-registry`, which Tokio also uses. When the application breaks a rule of the surface, for example two commands with the same path, both functions write the message to standard error. `run_cli_process` returns 5, and `cli_main` exits with 5.
+`cli_main` runs the command line and exits the process. `cli::run_cli_process` returns the exit code instead. Commands, help, exit codes and interrupts follow the [CLI surface](../../spec/surfaces/cli.md). The grace period after an interrupt is `cli::INTERRUPT_GRACE` (one second). `CliOptions::interrupt_grace(duration)` gives a different one. A call that ends in the grace period writes its outcome, and the process exits with the exit code of that outcome. The command line listens for interrupts on its own thread, so a call or a subscription that blocks every thread of the runtime cannot hold back an interrupt. A second interrupt exits at once, also when it comes while the cancellation of the first runs. When `run_cli_process` returns with no interrupt, the command line no longer listens for interrupts, and an interrupt acts on the program as it did before the call: a program with no handler of its own ends, and a handler of the program gets the interrupt. On Unix, while the command line listens, it takes the place of the default action of `SIGINT` with its own handler, and adds to a handler that the program has through `signal-hook-registry`, which Tokio also uses. When the application breaks a rule of the surface, for example two commands with the same path, both functions write the message to standard error. `run_cli_process` returns 5, and `cli_main` exits with 5.
 
 ### Aliases
 

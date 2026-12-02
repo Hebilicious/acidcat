@@ -1,6 +1,7 @@
-import { bundle, callFailure, CallFailureError, isCallFailure } from "@acid-cat/spec-ts";
+import { bundle, CallFailureError, isCallFailure } from "@acid-cat/spec-ts";
 import { Effect, Fiber, Option, Predicate, Queue, Scope, Stream, SubscriptionRef } from "effect";
 
+import { runner } from "./internal/cancel.ts";
 import type * as Session from "./Session.ts";
 
 export interface ModelContextTool {
@@ -67,6 +68,7 @@ export const install = (session: Session.Session, options: { readonly host?: Mod
     const withdrawal = new AbortController();
     const registered = new Map<string, AbortController>();
     const calls = new Set<Promise<unknown>>();
+    const run = runner(lifetime.signal, context);
     const requests = yield* Queue.sliding<void>(1);
     const types = session.catalog.$defs ?? {};
 
@@ -78,17 +80,10 @@ export const install = (session: Session.Session, options: { readonly host?: Mod
         description: capability.description,
         inputSchema: bundle(capability.input ?? { type: "object" }, types),
         execute: (input, callOptions) => {
-          const signal = AbortSignal.any([lifetime.signal, ...(callOptions?.signal ? [callOptions.signal] : [])]);
-          const call = Effect.runPromiseWith(context)(session.invoke(id, input), { signal }).then(
-            (outcome) => {
-              if (isCallFailure(outcome)) throw new CallFailureError(outcome);
-              return outcome;
-            },
-            (error: unknown) => {
-              if (signal.aborted) throw new CallFailureError(callFailure("cancelled", "The call was cancelled."));
-              throw error;
-            },
-          );
+          const call = run(session.invoke(id, input), callOptions).then((outcome) => {
+            if (isCallFailure(outcome)) throw new CallFailureError(outcome);
+            return outcome;
+          });
           calls.add(call);
           void call.finally(() => calls.delete(call)).catch(() => undefined);
           return call;

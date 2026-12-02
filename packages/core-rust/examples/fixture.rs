@@ -559,6 +559,44 @@ pub fn fixture() -> Arc<Application<Fixture>> {
         .unwrap_or_else(|problems| panic!("the fixture does not conform: {problems:?}"))
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct Serve {
+    marker: String,
+    #[serde(default)]
+    stuck: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Closed {
+    closed: bool,
+}
+
+fn serving_until_cancelled() -> Arc<Application<()>> {
+    App::new()
+        .target("cli", ["cli"])
+        .capability(
+            acid_cat_core::Capability::new(
+                "fixture.serve",
+                "Write a file at the marker path, and serve until the call is cancelled. Then write a file at the marker path with .closed after it, and return closed. With stuck, never end.",
+            )
+            .audience(["cli"])
+            .finish_after_cancel()
+            .input::<Serve>()
+            .output::<Closed>()
+            .run(|Serve { marker, stuck }, call| async move {
+                let _ = std::fs::write(&marker, "");
+                call.cancel_token().cancelled().await;
+                if stuck {
+                    std::future::pending::<()>().await;
+                }
+                let _ = std::fs::write(format!("{marker}.closed"), "");
+                Ok(Closed { closed: true })
+            }),
+        )
+        .build()
+        .unwrap_or_else(|problems| panic!("the fixture does not conform: {problems:?}"))
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -724,9 +762,25 @@ async fn main() {
             .await;
             std::process::exit(code);
         }
+        Some("cli-finishing") => {
+            use acid_cat_core::cli::{CliOptions, run_cli_process};
+            let grace = std::env::var("FIXTURE_INTERRUPT_GRACE_MS")
+                .expect("the grace period in FIXTURE_INTERRUPT_GRACE_MS")
+                .parse()
+                .expect("a number of milliseconds");
+            let code = run_cli_process(
+                serving_until_cancelled(),
+                Arc::new(()),
+                CliOptions::new("fixture", "0.0.0")
+                    .interrupt_grace(std::time::Duration::from_millis(grace)),
+                args[1..].to_vec(),
+            )
+            .await;
+            std::process::exit(code);
+        }
         _ => {
             eprintln!(
-                "Usage: fixture <catalog|serve|mcp-stdio|cli|cli-blocking|cli-then-host|cli-remote> [args]"
+                "Usage: fixture <catalog|serve|mcp-stdio|cli|cli-blocking|cli-finishing|cli-then-host|cli-remote> [args]"
             );
             std::process::exit(2);
         }

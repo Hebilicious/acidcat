@@ -65,6 +65,8 @@ A **session** is one period in which one client calls the capabilities of one ta
 
 - Each call ends exactly one time. A call never gets the outcome of a different call.
 - When a client cancels a call, only that call stops. Work that other calls wait for continues.
+- A cancellation asks the work of the call to stop. The provider can end the call as `cancelled` at once. It can also let the work stop cleanly, for example a server that closes its connections. Then the call ends when the work ends, with the outcome of the work: a value, a failure or a call failure. A client that cancels a call can thus get an outcome other than `cancelled`.
+- When a session closes, it cancels its calls in the same way. When the client of a call goes away, for example when it closes an HTTP request, the call is cancelled, and no client gets the outcome. In both cases, the provider can still let the work stop cleanly.
 - When a call arrives during other work, the provider decides what to do. It can run the two at the same time, join them, reject the new call, replace the old work, or stop the old work.
 - If the provider uses a failure to reject or replace a call, that failure MUST be in `failures`.
 - A `cancelled` outcome does not tell if the work had an effect. If the effects of a capability can stay after a cancellation, its description MUST say so.
@@ -86,4 +88,5 @@ A capability with `state` has a value that a client can read and follow. A discr
 *This section is not normative.*
 
 - **Why three outcomes.** A client must know the difference between "the capability said no" and "the call did not run". Failures are data that the client can act on. Call failures are problems with the call.
+- **Why a cancelled call can end with a value.** Some work runs until a client stops it, for example a server. A cancellation is the normal end of this work. When the work stops cleanly, the client must know that it did, so the call ends with the value of the work, not with `cancelled`.
 - **Why the provider controls concurrency.** Different operations need different rules. The specification gives guarantees to each caller, and lets the provider choose the rules.

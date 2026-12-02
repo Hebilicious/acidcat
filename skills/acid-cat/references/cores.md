@@ -37,6 +37,7 @@ await writeFile("acidcat.catalog.json", renderCatalog(aircon, { toJsonSchema }))
 ```
 
 - `run` gets the decoded input, the `AbortSignal` of the call and the context. It returns `ok(value)` or `fail(failure)`, or a call failure, `callFailure("unavailable", "The pump is starting.")`, which each surface gives to the client with its kind and its message.
+- A cancellation aborts the signal, and the call ends as `cancelled` at once. With `finishAfterCancel: true`, the session waits for `run`, and the call ends with its outcome. Use it for work that runs until a client stops it, such as a server that closes its connections when the signal aborts.
 - `availability: (context) => observable` makes the capability available or not. `state: { schema, source }` gives a value that clients observe.
 - `toJsonSchema` is optional. A schema that `withJsonSchema` made gives its JSON Schema unchanged, also when you give `toJsonSchema`. With no `toJsonSchema`, a schema that implements Standard JSON Schema, for example a Zod schema, gives its own.
 
@@ -93,6 +94,7 @@ export const aircon = App.make({
 await writeFile("acidcat.catalog.json", App.render(aircon));
 ```
 
+- A cancellation interrupts `run`: its finalizers run, and the call ends as `cancelled`. With `finishAfterCancel: true`, the session does not interrupt `run`. `run` waits for `Session.cancelled`, stops its work, and ends the call with its own outcome, for example a server that closes its scope.
 - `run` can fail with `new Session.CallFailed({ kind, message })`: each surface gives the client that call failure. `subscribe` can give an Effect of the stream that fails with it to refuse the subscription with its kind. The stream can fail with it: the client gets `internal` with its message, also before the first occurrence.
 - A failure is a `Schema.TaggedStruct`. Use `Schema.Finite` or `Schema.Int` for numbers, because `Schema.Number` accepts `Infinity` and `NaN`.
 - Services are layers. Make each `SubscriptionRef` of availability or state in a layer, so that all sessions share it.
@@ -183,7 +185,7 @@ let aircon = App::new()
 - In `subscribe`, an `Err` item whose cause is a `CallFailure` ends the subscription with `internal` and its message, also before the first occurrence. `try_subscribe` can refuse the subscription before it starts, with the kind of its call failure.
 - With no `input`, the work gets `()`. With no `output`, it gives `()`, and the value is `null`.
 - An `Option` field is an optional property. Add `#[serde(skip_serializing_if = "Option::is_none")]` to the fields of a value, because a value must agree with the output schema.
-- When a call is cancelled, the core drops the future of the work. Release resources in `Drop`, not after an `await`.
+- When a call is cancelled, the core drops the future of the work. Release resources in `Drop`, not after an `await`. With `.finish_after_cancel()`, the core does not drop it: the work waits for `call.cancel_token().cancelled()`, stops cleanly, and its outcome is the outcome of the call.
 - `call.target()` and `subscription.target()` give the target of the session. For the caller, make a context for each request: `HttpSurface::with_request_context` and `McpSurface::with_request_context` take a function of the head of the request that gives the context, or a `Refusal` (for example `401`) that answers the request. It is the place to authenticate. The context is dropped when the session of the request ends; a poll lease or a webhook subscription keeps it until it ends.
 - The provider of an event gives a `Stream` of `Result<Emitted<P>, Defect>`. The end of the stream is complete. An `Err` is `internal`. When the client cancels, the core drops the stream.
 - `state(|unit| unit.status.subscribe())` gives the state of a capability from a `tokio::sync::watch::Receiver`. Use a `broadcast` channel, not a `watch`, for an event that must give each change: a `watch` keeps only the last value.

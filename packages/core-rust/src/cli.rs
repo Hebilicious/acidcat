@@ -2,6 +2,7 @@
 
 use std::io::{IsTerminal, Write};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::Provider;
 use futures::future::BoxFuture;
@@ -45,11 +46,11 @@ use crate::facts_generated::{
     UNKNOWN_MEMBER_MESSAGE,
 };
 
-/// The time after the first interrupt at which [`cli_main`] and [`run_cli_process`] exit with code 130.
+/// The default time after the first interrupt at which [`cli_main`] and [`run_cli_process`] exit with code 130.
 pub const INTERRUPT_GRACE: std::time::Duration =
     std::time::Duration::from_millis(INTERRUPT_GRACE_MS);
 
-/// The name of the thread that exits the process [`INTERRUPT_GRACE`] after an interrupt. The exit at a second
+/// The name of the thread that exits the process at the end of the grace period after an interrupt. The exit at a second
 /// interrupt runs on another thread.
 const INTERRUPT_GRACE_THREAD: &str = "acid-cat-interrupt-grace";
 
@@ -314,6 +315,9 @@ pub struct CliOptions<C> {
     /// one line. With `None`, [`run_cli`] writes one line, and [`cli_main`] and [`run_cli_process`] write many lines
     /// when standard output is a terminal.
     pub pretty: Option<bool>,
+    /// The time after the first interrupt at which [`cli_main`] and [`run_cli_process`] exit with code 130, if the
+    /// call or the subscription has not ended. The default is [`INTERRUPT_GRACE`].
+    pub interrupt_grace: Duration,
 }
 
 impl<C> CliOptions<C> {
@@ -329,12 +333,19 @@ impl<C> CliOptions<C> {
             auto_form: None,
             color: None,
             pretty: None,
+            interrupt_grace: INTERRUPT_GRACE,
         }
     }
 
     /// Turn on the human form of the output.
     pub fn output(mut self, output: CliOutput) -> Self {
         self.output = Some(output);
+        self
+    }
+
+    /// Give the call or the subscription this time to end after an interrupt, in place of [`INTERRUPT_GRACE`].
+    pub fn interrupt_grace(mut self, grace: Duration) -> Self {
+        self.interrupt_grace = grace;
         self
     }
 
@@ -346,8 +357,9 @@ impl<C> CliOptions<C> {
 }
 
 /// Run the command line as the main program, with the arguments of the process, and exit with its exit code. An
-/// interrupt (`SIGINT`) cancels the call or the subscription. If the process has not exited [`INTERRUPT_GRACE`]
-/// after the interrupt, or at a second interrupt, it exits with code 130.
+/// interrupt (`SIGINT`) cancels the call or the subscription. If the process has not exited
+/// [`CliOptions::interrupt_grace`] after the interrupt, or at a second interrupt, it exits with code 130. A call that
+/// ends after the interrupt exits with the code of its outcome.
 pub async fn cli_main<C: Send + Sync + 'static>(
     app: Arc<Application<C>>,
     context: Arc<C>,
@@ -359,8 +371,8 @@ pub async fn cli_main<C: Send + Sync + 'static>(
 }
 
 /// Run the command line with arguments, on standard output and standard error. An interrupt (`SIGINT`) cancels the
-/// call or the subscription. If the process has not exited [`INTERRUPT_GRACE`] after the interrupt, or at a second
-/// interrupt, it exits with code 130. When the function returns with no interrupt, it no longer listens for interrupts,
+/// call or the subscription. If the process has not exited [`CliOptions::interrupt_grace`] after the interrupt, or at a
+/// second interrupt, it exits with code 130. When the function returns with no interrupt, it no longer listens for interrupts,
 /// and an interrupt acts on the process as it did before the call. The result is the exit code.
 pub async fn run_cli_process<C: Send + Sync + 'static>(
     app: Arc<Application<C>>,
@@ -378,7 +390,7 @@ pub async fn run_cli_process<C: Send + Sync + 'static>(
         .get_or_insert_with(|| output_color(is_terminal, env));
     options.pretty.get_or_insert(is_terminal);
     let cancel = CancellationToken::new();
-    let _listener = listen_for_interrupt(cancel.clone());
+    let _listener = listen_for_interrupt(cancel.clone(), options.interrupt_grace);
     let mut io = CliIo::standard(cancel);
     match run_cli(&app, context, &options, &args, &mut io).await {
         Ok(code) => code,
@@ -434,7 +446,7 @@ impl Drop for InterruptListener {
 }
 
 #[cfg(unix)]
-fn interrupt_thread(cancel: CancellationToken) -> Option<InterruptThread> {
+fn interrupt_thread(cancel: CancellationToken, grace: Duration) -> Option<InterruptThread> {
     use std::io::Read;
     let (mut reader, writer) = std::os::unix::net::UnixStream::pair().ok()?;
     let stop = reader.try_clone().ok()?;
@@ -448,7 +460,7 @@ fn interrupt_thread(cancel: CancellationToken) -> Option<InterruptThread> {
             }
             cancel.cancel();
             if !a_second_interrupt_came_during_the_cancellation(&mut reader) {
-                start_grace_period();
+                start_grace_period(grace);
                 if !matches!(reader.read(&mut interrupt), Ok(1)) {
                     return;
                 }
@@ -476,10 +488,10 @@ fn a_second_interrupt_came_during_the_cancellation(
     came
 }
 
-fn listen_for_interrupt(cancel: CancellationToken) -> InterruptListener {
+fn listen_for_interrupt(cancel: CancellationToken, grace: Duration) -> InterruptListener {
     let stop = CancellationToken::new();
     #[cfg(unix)]
-    if let Some(thread) = interrupt_thread(cancel.clone()) {
+    if let Some(thread) = interrupt_thread(cancel.clone(), grace) {
         return InterruptListener {
             interrupted: cancel,
             stop,
@@ -496,7 +508,7 @@ fn listen_for_interrupt(cancel: CancellationToken) -> InterruptListener {
     tokio::spawn(stop.clone().run_until_cancelled_owned(async move {
         if interrupt.await.is_ok() {
             cancel.cancel();
-            start_grace_period();
+            start_grace_period(grace);
             if tokio::signal::ctrl_c().await.is_ok() {
                 std::process::exit(exit::CANCELLED);
             }
@@ -510,13 +522,13 @@ fn listen_for_interrupt(cancel: CancellationToken) -> InterruptListener {
     }
 }
 
-fn start_grace_period() {
+fn start_grace_period(grace: Duration) {
     // A thread, not a task: the runtime drops its tasks when it shuts down, and a capability can block the threads
     // of the runtime. Its name tells a test which of the two exits ran.
     let _ = std::thread::Builder::new()
         .name(INTERRUPT_GRACE_THREAD.to_owned())
-        .spawn(|| {
-            std::thread::sleep(INTERRUPT_GRACE);
+        .spawn(move || {
+            std::thread::sleep(grace);
             std::process::exit(exit::CANCELLED);
         });
 }
