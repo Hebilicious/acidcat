@@ -1,5 +1,5 @@
 import { canonicalText } from "@acid-cat/catalog";
-import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/cores-internal/catalog";
+import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/shared-ts/catalog";
 import { isJsonObject, objectInput } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CatalogEvent, Emitted, JsonObject, Result } from "@acid-cat/spec-ts";
 

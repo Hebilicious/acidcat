@@ -1,5 +1,6 @@
 language: "typescript"
 layer: "library"
+tags: ["npm-package"]
 
 project:
   title: "@acid-cat/mcp-handshake"
@@ -10,20 +11,16 @@ toolchains:
 
 tasks:
   build:
-    description: "Bundle the package and write its declarations into dist/, for npm."
-    command: "node"
-    args: ["../../scripts/build-package.ts"]
-    inputs: ["src/**/*", "package.json", "tsconfig.json", "tsconfig.build.json", "/tsconfig.base.json", "/scripts/build-package.ts", "/packages/cores-internal/src/**/*.ts"]
-    outputs: ["dist/**/*"]
+    inputs: ["/packages/shared-ts/src/**/*.ts"]
 
   test:
     description: "Test the handshake in front of an MCP server."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "/packages/cores-internal/src/**/*.ts"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "/packages/shared-ts/src/**/*.ts"]
 
   typecheck:
     description: "Type-check the sources and tests."
     command: "tsc"
     args: ["-p", "."]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "/packages/cores-internal/src/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "/packages/shared-ts/src/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]

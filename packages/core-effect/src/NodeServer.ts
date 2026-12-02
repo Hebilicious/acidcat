@@ -4,7 +4,7 @@ import type { ListenOptions } from "node:net";
 import { Data, Effect, Exit, FiberSet, Layer } from "effect";
 import type { Scope } from "effect";
 
-import { baseUrl, nodeServer, outgoingHeaders, portInUse, requestOf, router } from "@acid-cat/cores-internal/node-server";
+import { baseUrl, nodeServer, outgoingHeaders, portInUse, requestOf, router } from "@acid-cat/shared-ts/node-server";
 
 import * as Session from "./Session.ts";
 

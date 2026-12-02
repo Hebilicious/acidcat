@@ -1,4 +1,4 @@
-import { refusalResponse as sharedRefusalResponse } from "@acid-cat/cores-internal/remote";
+import { refusalResponse as sharedRefusalResponse } from "@acid-cat/shared-ts/remote";
 import { Context, Data, Effect } from "effect";
 
 export interface RequestHead {

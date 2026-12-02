@@ -1,5 +1,6 @@
 language: "typescript"
 layer: "library"
+tags: ["npm-package"]
 
 project:
   title: "@acid-cat/cli"
@@ -10,11 +11,7 @@ toolchains:
 
 tasks:
   build:
-    description: "Bundle the package and write its declarations into dist/, for npm."
-    command: "node"
-    args: ["../../scripts/build-package.ts"]
-    inputs: ["src/**/*", "conformance/*.acidcat.json", "package.json", "tsconfig.json", "tsconfig.build.json", "/tsconfig.base.json", "/scripts/build-package.ts", "/schemas/catalog.schema.json"]
-    outputs: ["dist/**/*"]
+    inputs: ["conformance/*.json", "/schemas/catalog.schema.json"]
 
   test-programs:
     description: "Bundle each TypeScript program that the tests start as a process into .out/programs/. A bundle starts in less time than its source modules."

@@ -1,4 +1,4 @@
-import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/cores-internal/handles";
+import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/shared-ts/handles";
 import { AVAILABLE, CallFailureError, callFailure } from "@acid-cat/spec-ts";
 import type { Availability, Occurrence, Outcome, Result } from "@acid-cat/spec-ts";
 import { Cause, Context, Effect, Exit, Fiber, FiberSet, Layer, Option, Pull, Schema, Scope, Stream } from "effect";

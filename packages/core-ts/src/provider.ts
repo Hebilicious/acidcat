@@ -1,4 +1,4 @@
-import { undeclared } from "@acid-cat/cores-internal/forward";
+import { undeclared } from "@acid-cat/shared-ts/forward";
 import type { Availability, CallFailure, Occurrence, Outcome } from "@acid-cat/spec-ts";
 
 import type { AnyCapability, AnyEventDefinition, App } from "./app.ts";

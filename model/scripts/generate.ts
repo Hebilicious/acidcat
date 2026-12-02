@@ -603,11 +603,11 @@ const rustFacts = [
 ].join("\n");
 
 const outputs: readonly (readonly [string, string])[] = [
-  ["packages/cores-internal/src/cli-output.generated.ts", typescript],
+  ["packages/shared-ts/src/cli-output.generated.ts", typescript],
   ["packages/core-rust/src/cli/output_generated.rs", rust],
   ["packages/spec-ts/src/facts.generated.ts", specFacts],
   ["packages/core-rust/src/facts_generated.rs", rustFacts],
-  ["packages/cores-internal/test/fixtures/cli-output-cases.json", casesJson],
+  ["packages/shared-ts/test/fixtures/cli-output-cases.json", casesJson],
   ["packages/core-rust/tests/fixtures/cli_output_cases.json", casesJson],
   ["packages/spec-ts/test/fixtures/cli-alias-cases.json", aliasCasesJson],
   ["packages/core-rust/tests/fixtures/cli_alias_cases.json", aliasCasesJson],

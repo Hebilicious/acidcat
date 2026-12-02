@@ -42,6 +42,28 @@ export function stringRecord(value: unknown, what: string): Record<string, strin
   return record;
 }
 
+export function stringArrayRecord(text: string, what: string): Record<string, string[]> {
+  const record: Record<string, string[]> = {};
+  for (const [key, member] of Object.entries(parseObject(text, what))) {
+    if (!Array.isArray(member) || !member.every((each) => typeof each === "string")) throw new Error(`${what}: "${key}" is not an array of strings.`);
+    record[key] = member;
+  }
+  return record;
+}
+
+export function manifestPaths(manifest: JsonObject, member: "exports" | "bin", what: string): Record<string, string> {
+  const value = manifest[member];
+  if (value === undefined) return {};
+  return typeof value === "string" ? { ".": value } : stringRecord(value, `${what}: ${member}`);
+}
+
+export const publishedDependencies = ["dependencies", "peerDependencies", "optionalDependencies"] as const;
+
+export function dependencies(manifest: JsonObject, member: (typeof publishedDependencies)[number] | "devDependencies", what: string): Record<string, string> {
+  const value = manifest[member];
+  return value === undefined ? {} : stringRecord(value, `${what}: ${member}`);
+}
+
 export const npmPackages = [
   { name: "@acid-cat/spec-ts", directory: "packages/spec-ts" },
   { name: "@acid-cat/mcp-handshake", directory: "packages/mcp-handshake" },
@@ -52,6 +74,9 @@ export const npmPackages = [
 ] as const;
 
 export type NpmPackage = (typeof npmPackages)[number];
+
+export const sharedPackage = "@acid-cat/shared-ts";
+export const sharedDirectory = "packages/shared-ts";
 
 export interface Packed {
   readonly name: string;
@@ -76,5 +101,3 @@ export const pack = (npmPackage: NpmPackage, destination: string): Packed => {
   };
 };
 
-export const packedManifest = (tarball: string): JsonObject =>
-  parseObject(execFileSync("tar", ["-xzOf", tarball, "package/package.json"], { encoding: "utf-8" }), `The manifest in ${tarball}`);

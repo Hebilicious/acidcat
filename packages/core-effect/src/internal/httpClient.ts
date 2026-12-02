@@ -1,4 +1,4 @@
-import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/cores-internal/http-client";
+import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
 import { CALL_FAILURE_KINDS, callFailure, isOccurrence, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import type { CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Context, Effect, Layer, Option, Result, Schema, Stream } from "effect";

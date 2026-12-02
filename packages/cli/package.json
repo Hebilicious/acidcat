@@ -65,6 +65,7 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "playwright": "catalog:",
+    "tsdown": "catalog:",
     "typescript": "catalog:"
   }
 }

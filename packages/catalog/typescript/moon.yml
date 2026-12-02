@@ -1,5 +1,6 @@
 language: "typescript"
 layer: "library"
+tags: ["npm-package"]
 
 project:
   title: "@acid-cat/catalog"
@@ -9,13 +10,6 @@ toolchains:
   default: ["javascript", "node", "pnpm"]
 
 tasks:
-  build:
-    description: "Bundle the package and write its declarations into dist/, for npm."
-    command: "node"
-    args: ["../../../scripts/build-package.ts"]
-    inputs: ["src/**/*", "package.json", "tsconfig.json", "tsconfig.build.json", "/tsconfig.base.json", "/scripts/build-package.ts"]
-    outputs: ["dist/**/*"]
-
   test:
     description: "Rebuild the example catalogs and the shared test catalogs, byte for byte."
     command: "node"

@@ -57,7 +57,7 @@ tasks:
     description: "Bundle each TypeScript program that the tests start as a process into .out/programs/. A bundle starts in less time than its source modules."
     command: "node"
     args: ["../../scripts/bundle-programs.ts", "core-ts/cli.ts", "core-effect/cli.ts"]
-    inputs: ["core-ts/**/*.ts", "core-effect/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-effect/src/**/*.ts", "/packages/cores-internal/src/**/*.ts", "/scripts/bundle-programs.ts", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts"]
+    inputs: ["core-ts/**/*.ts", "core-effect/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-effect/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/scripts/bundle-programs.ts", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts"]
     outputs: [".out/programs/**/*"]
 
   test:
@@ -86,7 +86,7 @@ tasks:
       - "/packages/core-rust/src/**/*.rs"
       - "/packages/core-ts/src/**/*.ts"
       - "/packages/core-effect/src/**/*.ts"
-      - "/packages/cores-internal/src/**/*.ts"
+      - "/packages/shared-ts/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/cli/src/**/*.ts"
 
@@ -107,5 +107,5 @@ tasks:
       - "/packages/catalog/typescript/src/**/*.ts"
       - "/packages/core-ts/src/**/*.ts"
       - "/packages/core-effect/src/**/*.ts"
-      - "/packages/cores-internal/src/**/*.ts"
+      - "/packages/shared-ts/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"

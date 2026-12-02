@@ -1,6 +1,6 @@
 import { canonicalText } from "@acid-cat/catalog";
-import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/cores-internal/catalog";
-import { undeclared } from "@acid-cat/cores-internal/forward";
+import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/shared-ts/catalog";
+import { undeclared } from "@acid-cat/shared-ts/forward";
 import { isJsonObject, objectInput, REFERENCE } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument, CatalogEvent, JsonObject } from "@acid-cat/spec-ts";
 import { Predicate, Schema } from "effect";

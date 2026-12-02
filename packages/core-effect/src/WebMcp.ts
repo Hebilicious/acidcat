@@ -1,4 +1,4 @@
-import { registerTools, registrationFailure, webMcpTool } from "@acid-cat/cores-internal/webmcp";
+import { registerTools, registrationFailure, webMcpTool } from "@acid-cat/shared-ts/webmcp";
 import { Effect, Fiber, Option, Predicate, Queue, Scope, Stream, SubscriptionRef } from "effect";
 
 import { runner } from "./internal/cancel.ts";

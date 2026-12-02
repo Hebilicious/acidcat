@@ -1,6 +1,6 @@
-import { checkCommandPaths, takenFlags } from "@acid-cat/cores-internal/cli-commands";
-import { filled, outputErrors, outputFlagHelp, outputRun, programArguments, ui } from "@acid-cat/cores-internal/cli-output";
-import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/cores-internal/cli-output.generated";
+import { checkCommandPaths, takenFlags } from "@acid-cat/shared-ts/cli-commands";
+import { filled, outputErrors, outputFlagHelp, outputRun, programArguments, ui } from "@acid-cat/shared-ts/cli-output";
+import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/shared-ts/cli-output.generated";
 import {
   CLI_EXIT_CODES,
   CLI_RESUME_FLAGS,
