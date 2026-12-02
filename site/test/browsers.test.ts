@@ -62,13 +62,48 @@ for (const engine of [chromium, firefox, webkit] satisfies BrowserType[]) {
       return page;
     };
 
-    test("the homepage hydrates, its Fig. 3 tabs respond, and a docs link changes the page with no new document", async (t) => {
+    test("the homepage hydrates, the tabs of Fig. 3 and Fig. 4 respond, and a docs link changes the page with no new document", async (t) => {
       const home = await open(t, "/");
       if (home === undefined) return;
+      await home.evaluate(() => {
+        const surfaces: string[] = [];
+        Reflect.set(window, "surfaces", surfaces);
+        document.addEventListener("acidcat:surface", (event) => surfaces.push(event instanceof CustomEvent ? String(event.detail) : ""));
+      });
+      const announced = () => home.evaluate(() => [Reflect.get(window, "surfaces")].flat().map(String));
+      const selects = (list: string, value: string | null) => home.locator(`${list} [role="tab"][data-value="${value ?? ""}"][aria-selected="true"]`).waitFor();
+      // Vue keeps the listeners of an element in its own property `$vei`.
+      const hydrated = (list: string) => home.waitForFunction((selector) => Object.hasOwn(document.querySelector(`${selector} [role="tab"]`) ?? {}, "$vei"), list);
+      // Fig. 4 comes first, so it hydrates before the figures above it have loaded.
+      await home.locator("#cores-title").evaluate((title) => title.scrollIntoView({ block: "center", behavior: "instant" }));
+      await hydrated(".console-tabs");
+      const cores = home.locator('.console-tabs [role="tab"]');
+      await cores.nth(1).click();
+      const [second, third] = [await cores.nth(1).getAttribute("data-value"), await cores.nth(2).getAttribute("data-value")];
+      await selects(".console-tabs", second);
+      assert.equal(await home.locator(".console-panel:not([hidden])").count(), 1, "one panel of Fig. 4 shows");
+      await home.keyboard.press("ArrowDown");
+      await selects(".console-tabs", third);
+      await home.keyboard.press("ArrowUp");
+      await selects(".console-tabs", second);
+
       await home.locator("#surfaces-title").evaluate((title) => title.scrollIntoView({ block: "center", behavior: "instant" }));
-      const tab = home.locator('.surface-tabs [role="tab"][data-surface="mcp"]');
-      await tab.click();
-      await home.waitForFunction(() => document.querySelector('.surface-tabs [data-surface="mcp"]')?.getAttribute("aria-selected") === "true");
+      await hydrated(".surface-tabs");
+      const mcp = home.locator('.surface-tabs [role="tab"][data-surface="mcp"]');
+      await mcp.hover();
+      await mcp.click();
+      await selects(".surface-tabs", "mcp");
+      assert.ok((await announced()).includes("mcp"), "a hover tells the hero its surface");
+      const float = await home.locator(".surface-panel:not([hidden]) .specimen img").evaluate((image) => getComputedStyle(image).animationName);
+      assert.match(float, /specimen-float/, "the render of the selected surface floats");
+      const tops = await home.locator(".surface-panel").evaluateAll((panels) => new Set(panels.map((panel) => panel.getBoundingClientRect().top)).size);
+      assert.equal(tops, 1, "the panels stack in one cell, so the figure keeps its height when the tab changes");
+      await home.keyboard.press("ArrowRight");
+      await selects(".surface-tabs", "webmcp");
+      assert.equal((await announced()).at(-1), "webmcp", "the focus tells the hero its surface");
+      await home.keyboard.press("ArrowLeft");
+      await selects(".surface-tabs", "mcp");
+
       await home.evaluate(() => Reflect.set(window, "sameDocument", true));
       await home.locator('a.button-acid[href="/docs/"]').first().click();
       await home.waitForURL(`${origin}/docs/`);

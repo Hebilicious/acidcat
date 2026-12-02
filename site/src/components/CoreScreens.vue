@@ -1,19 +1,24 @@
 <script setup lang="ts">
+import { JokiTabs, JokiTabsList, JokiTabsPanel, JokiTabsTab } from "joki-ui";
 import { onMounted, onUnmounted, ref } from "vue";
 import { onNear } from "../lib/gpu/support.ts";
 import { revealSections } from "../lib/home-page.ts";
-import { mountCoreConsole } from "../lib/core-console.ts";
+import { drawCoreConsole, type CoreConsole } from "../lib/core-console.ts";
 import { coreSlot } from "../lib/home-slots.ts";
 import { vCodeHtml } from "./code-html.ts";
 import { data } from "./home.data.ts";
 
 const root = ref<HTMLElement>();
+const screen = ref<HTMLElement>();
 const lifetime = new AbortController();
+let coreConsole: CoreConsole | undefined;
 onMounted(() => {
   const element = root.value;
   if (element === undefined) return;
   revealSections(element, lifetime.signal);
-  onNear(element, lifetime.signal, () => mountCoreConsole(element, lifetime.signal));
+  onNear(element, lifetime.signal, () => {
+    if (screen.value !== undefined) coreConsole = drawCoreConsole(screen.value, lifetime.signal);
+  });
 });
 onUnmounted(() => lifetime.abort());
 </script>
@@ -26,33 +31,25 @@ onUnmounted(() => lifetime.abort());
         <h2 id="cores-title">Run it <em>with a core</em></h2>
         <p class="lede">A core runs the capabilities and serves the surfaces. Each core has the same features in its own style, and each one passes <code>acid-cat conform</code>.</p>
       </header>
-      <div class="console">
-        <div class="console-tabs" role="tablist" aria-label="Core" aria-orientation="vertical">
-          <button
-            v-for="(core, index) in data.cores"
-            :id="`tab-${core.id}`"
-            :key="core.id"
-            type="button"
-            role="tab"
-            :aria-controls="`panel-${core.id}`"
-            :aria-selected="index === 0 ? 'true' : 'false'"
-            :tabindex="index === 0 ? 0 : -1"
-            :data-core-tab="core.id"
-          >
-            <span class="tab-label">{{ core.label }}</span>
-            <span class="tab-package">{{ core.packageName }}</span>
-          </button>
-        </div>
-        <div class="console-frame">
-          <div class="console-screen" data-console-screen>
-            <div v-for="(core, index) in data.cores" :id="`panel-${core.id}`" :key="core.id" class="console-panel" role="tabpanel" :aria-labelledby="`tab-${core.id}`" :hidden="index !== 0">
-              <p class="console-note">{{ core.note }}</p>
-              <div v-code-html="coreSlot(core.id)" class="console-code"></div>
-              <a class="console-source" :href="core.source" target="_blank" rel="noopener noreferrer">Open GitHub example <span aria-hidden="true">↗</span></a>
+      <JokiTabs orientation="vertical" @update:model-value="coreConsole?.replayReveal()">
+        <div class="console">
+          <JokiTabsList class="console-tabs" aria-label="Core">
+            <JokiTabsTab v-for="core in data.cores" :key="core.id" :value="core.id">
+              <span class="tab-label">{{ core.label }}</span>
+              <span class="tab-package">{{ core.packageName }}</span>
+            </JokiTabsTab>
+          </JokiTabsList>
+          <div class="console-frame">
+            <div ref="screen" class="console-screen">
+              <JokiTabsPanel v-for="core in data.cores" :key="core.id" :value="core.id" class="console-panel">
+                <p class="console-note">{{ core.note }}</p>
+                <div v-code-html="coreSlot(core.id)" class="console-code"></div>
+                <a class="console-source" :href="core.source" target="_blank" rel="noopener noreferrer">Open GitHub example <span aria-hidden="true">↗</span></a>
+              </JokiTabsPanel>
             </div>
           </div>
         </div>
-      </div>
+      </JokiTabs>
     </div>
   </section>
 </template>
