@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.23.0...@acid-cat/core-effect@0.24.0) (2026-12-02)
+
+
+### Features
+
+* **examples:** forward the aircon command line through a lazy provider ([#291](https://github.com/Hebilicious/acidcat/issues/291)) ([4686108](https://github.com/Hebilicious/acidcat/commit/46861084e58a9005018772f120e77ddbb535dd3e))
+
 ## [0.23.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.22.0...@acid-cat/core-effect@0.23.0) (2026-12-02)
 
 
