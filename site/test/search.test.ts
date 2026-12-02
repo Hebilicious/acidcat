@@ -290,3 +290,46 @@ for (const viewport of [
     await page.close();
   });
 }
+
+test("the arrow keys move the highlight around the ends, Home and End go to the first and the last result, the pointer highlights, and Enter goes to the highlighted result, but not when it ends a composition", async () => {
+  const { page, problems } = await openDocsPage();
+  await page.evaluate(() => document.documentElement.setAttribute("data-same-document", ""));
+  await page.keyboard.press("Control+k");
+  const input = page.locator("#search-input");
+  await input.fill("catalog");
+  const results = page.locator(".search-dialog .result");
+  await results.nth(2).waitFor();
+  const last = (await results.count()) - 1;
+  const highlighted = (): Promise<number> =>
+    page.evaluate(() => {
+      const options = [...document.querySelectorAll(".search-dialog .result")];
+      const active = options.findIndex((option) => option.hasAttribute("data-highlighted"));
+      const named = options.findIndex((option) => option.id === document.querySelector("#search-input")?.getAttribute("aria-activedescendant"));
+      return active === named ? active : -2;
+    });
+  assert.equal(await highlighted(), 0, "the first result is highlighted");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await highlighted(), last, "ArrowUp on the first result goes to the last");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await highlighted(), 0, "ArrowDown on the last result goes to the first");
+  await page.keyboard.press("End");
+  assert.equal(await highlighted(), last);
+  await page.keyboard.press("Home");
+  assert.equal(await highlighted(), 0);
+  await results.nth(1).hover();
+  assert.equal(await highlighted(), 1, "the pointer highlights the result under it");
+
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
+  await afterTwoFrames(page);
+  assert.equal(await page.evaluate(() => location.pathname), "/docs/quick-start/", "an Enter that ends a composition does nothing");
+  assert.equal(await page.locator(".search-dialog[open]").count(), 1);
+
+  const title = (await results.nth(1).locator(".result-title.main").textContent()) ?? "";
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => location.pathname !== "/docs/quick-start/");
+  const heading = await page.evaluate(() => (location.hash === "" ? document.querySelector("h1") : document.getElementById(decodeURIComponent(location.hash.slice(1))))?.textContent ?? "");
+  assert.ok(heading.includes(title), `Enter goes to the highlighted result "${title}", not to "${heading}"`);
+  assert.equal(await page.evaluate(() => document.documentElement.hasAttribute("data-same-document")), true, "with no new document");
+  assert.deepEqual(problems, []);
+  await page.close();
+});
