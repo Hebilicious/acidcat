@@ -96,6 +96,8 @@ test("the search marks the words that match, Enter goes to the selected result w
   await page.keyboard.press("Control+k");
   await input.waitFor();
   await page.keyboard.press("Escape");
+  assert.equal(await input.inputValue(), "", "the first Escape empties the field that kept the last search");
+  await page.keyboard.press("Escape");
   await input.waitFor({ state: "hidden" });
   assert.deepEqual(problems, []);
   await page.close();
@@ -147,10 +149,12 @@ test("the open search is an entry of the history: Back closes only the search an
   await page.goBack();
   await page.waitForFunction(() => location.pathname === "/docs/quick-start/");
   assert.equal(await page.evaluate(() => location.search), "", "the result replaced the entry of the open search");
-  assert.equal(await page.locator("#search-dialog[open]").count(), 0);
+  assert.equal(await page.locator(".search-dialog[open]").count(), 0);
 
   await page.keyboard.press("Control+k");
   await input.waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await input.inputValue(), "", "the first Escape empties the field that kept the last search");
   await page.keyboard.press("Escape");
   await input.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => location.pathname + location.search), "/docs/quick-start/", "Escape closes the search and leaves its entry");
@@ -168,7 +172,7 @@ test("/ opens the search, but not in a text field", async () => {
   await page.focus("#text-field");
   await page.keyboard.press("/");
   assert.equal(await page.inputValue("#text-field"), "/");
-  assert.equal(await page.locator("#search-dialog[open]").count(), 0);
+  assert.equal(await page.locator(".search-dialog[open]").count(), 0);
   await page.evaluate(() => document.querySelector<HTMLElement>("#text-field")?.blur());
   await page.keyboard.press("/");
   await page.locator("#search-input").waitFor();
@@ -177,38 +181,59 @@ test("/ opens the search, but not in a text field", async () => {
   await page.close();
 });
 
-test("before the app hydrates, a click opens the search field at once, and the text typed in it stays and gives results after hydration", async () => {
-  if (browser === undefined) throw new Error("No browser.");
-  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } });
-  const problems: string[] = [];
-  page.on("pageerror", (error) => problems.push(error.message));
-  let release = (): void => undefined;
-  const scripts = new Promise<void>((resolve) => {
-    release = resolve;
+for (const { opener, closer } of [
+  { opener: "a click", closer: "Back" },
+  { opener: "Control+K", closer: "Escape" },
+  { opener: "a click", closer: "a click on the backdrop" },
+] as const) {
+  test(`before the app hydrates, ${opener} opens the search field at once, the text typed in it stays and gives results after hydration, and ${closer} closes it`, async () => {
+    if (browser === undefined) throw new Error("No browser.");
+    const page = await openPage(browser, { viewport: { width: 1440, height: 900 } });
+    const problems: string[] = [];
+    page.on("pageerror", (error) => problems.push(error.message));
+    let release = (): void => undefined;
+    const scripts = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(/\/assets\/[^/]+\.js$/, async (route) => {
+      await scripts;
+      await route.continue();
+    });
+    await page.goto(`${origin}/docs/quick-start/`, { waitUntil: "domcontentloaded" });
+    if (opener === "a click") await page.locator(".search-button").click();
+    else {
+      await page.focus(".search-button");
+      await page.keyboard.press("Control+k");
+    }
+    const input = page.locator(".search-dialog[open] #search-input");
+    await input.waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "search-input");
+    const name = await page.locator(".search-dialog[open]").getAttribute("aria-labelledby");
+    assert.ok(name, "the dialog has its name before hydration");
+    assert.equal(await page.locator('.search-dialog label[for="search-input"]').getAttribute("id"), name);
+    await page.keyboard.type("conformance");
+    assert.equal(await page.evaluate(() => Reflect.has(document.getElementById("app") ?? {}, "__vue_app__")), false, "the app has not hydrated");
+    release();
+    await waitForHydration(page);
+    await page.locator(".search-dialog .result").first().waitFor();
+    assert.equal(await input.inputValue(), "conformance");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "search-input", "the field keeps the focus through hydration");
+    assert.equal(await page.evaluate(() => location.search), "?search", "the app takes the open search into the history");
+    if (closer === "Back") await page.goBack();
+    else if (closer === "Escape") {
+      await page.keyboard.press("Escape");
+      assert.equal(await input.inputValue(), "", "the first Escape empties the field");
+      assert.equal(await page.locator(".search-dialog[open]").count(), 1, "the first Escape leaves the search open");
+      await page.keyboard.press("Escape");
+    } else await page.mouse.click(8, 8);
+    await input.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => location.search === "");
+    assert.equal(await page.evaluate(() => location.pathname + location.search), "/docs/quick-start/", `${closer} closes only the search`);
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("search-button")), true, "the focus comes back to the search button");
+    assert.deepEqual(problems, []);
+    await page.close();
   });
-  await page.route(/\/assets\/[^/]+\.js$/, async (route) => {
-    await scripts;
-    await route.continue();
-  });
-  await page.goto(`${origin}/docs/quick-start/`, { waitUntil: "domcontentloaded" });
-  await page.locator(".search-button").click();
-  const input = page.locator("#search-dialog[open] #search-input");
-  await input.waitFor();
-  assert.equal(await page.evaluate(() => document.activeElement?.id), "search-input");
-  await page.keyboard.type("conformance");
-  assert.equal(await page.evaluate(() => Reflect.has(document.getElementById("app") ?? {}, "__vue_app__")), false, "the app has not hydrated");
-  release();
-  await waitForHydration(page);
-  await page.locator(".search-dialog .result").first().waitFor();
-  assert.equal(await input.inputValue(), "conformance");
-  assert.equal(await page.evaluate(() => location.search), "?search", "the app takes the open search into the history");
-  await page.goBack();
-  await input.waitFor({ state: "hidden" });
-  assert.equal(await page.evaluate(() => location.pathname + location.search), "/docs/quick-start/", "Back closes only the search");
-  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("search-button")), true, "the focus comes back to the search button");
-  assert.deepEqual(problems, []);
-  await page.close();
-});
+}
 
 test("with scripts blocked, the search button does nothing", async () => {
   if (browser === undefined) throw new Error("No browser.");
@@ -216,7 +241,7 @@ test("with scripts blocked, the search button does nothing", async () => {
   await page.goto(`${origin}/docs/quick-start/`);
   await page.locator(".search-button").click();
   await page.keyboard.press("Control+k");
-  assert.equal(await page.locator("#search-dialog[open]").count(), 0);
+  assert.equal(await page.locator(".search-dialog[open]").count(), 0);
   assert.equal(await page.locator("#search-input").isVisible(), false);
   assert.equal(page.url(), `${origin}/docs/quick-start/`);
   await page.close();

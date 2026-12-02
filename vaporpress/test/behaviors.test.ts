@@ -30,18 +30,17 @@ const listbox = `
 <button id="opener">Search</button>
 <dialog><input id="query"><ul id="options"></ul></dialog>
 <script type="module">
-  import { isSearchShortcut, onListboxKey, openModal } from "/behaviors/index.js";
+  import { isSearchShortcut, onListboxKey } from "/behaviors/index.js";
   const dialog = document.querySelector("dialog");
   const options = ["Alpha", "Beta", "Gamma"];
   let selected = 0;
-  let closeModal;
   const render = () => {
     document.querySelector("#options").innerHTML = options.map((option, index) => '<li aria-selected="' + (index === selected) + '">' + option + "</li>").join("");
   };
   addEventListener("keydown", (event) => {
-    if (closeModal === undefined && isSearchShortcut(event)) {
+    if (!dialog.open && isSearchShortcut(event)) {
       event.preventDefault();
-      closeModal = openModal(dialog);
+      dialog.showModal();
       document.querySelector("#query").focus();
       render();
     }
@@ -49,8 +48,7 @@ const listbox = `
   dialog.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      closeModal();
-      closeModal = undefined;
+      dialog.close();
       return;
     }
     onListboxKey(event, { count: options.length, selected, select: (index) => { selected = index; render(); }, open: (index) => { document.body.dataset.opened = options[index]; } });
@@ -62,10 +60,10 @@ const dialog = `
 <button id="before">Before</button><button class="opener">Search</button>
 <dialog id="search"><input id="field"><button id="done">Done</button></dialog>
 <script type="module">
-  import { isSearchShortcut, openDialogOnInput, openModal } from "/behaviors/index.js";
+  import { isSearchShortcut, openDialogOnInput } from "/behaviors/index.js";
   let opened = 0;
   openDialogOnInput({ control: ".opener", dialog: "#search", shortcut: isSearchShortcut, opened: (element) => { opened += 1; document.body.dataset.opened = String(opened); element.querySelector("input").focus(); } });
-  document.querySelector("#done").addEventListener("click", () => openModal(document.querySelector("#search"))());
+  document.querySelector("#done").addEventListener("click", () => document.querySelector("#search").close());
   document.body.dataset.ready = "";
 </script>`;
 
@@ -164,7 +162,7 @@ test("the search shortcuts open a modal, the arrow keys move around the list, En
   await page.close();
 });
 
-test("a click on a control or a shortcut opens the dialog once, and a modal that is open already keeps its focus and closes", async () => {
+test("a click on a control or a shortcut opens the dialog once, and a dialog that is open already keeps its focus", async () => {
   const page = await open("dialog");
   const state = () => page.evaluate(() => ({ open: document.querySelector("dialog")?.open, focus: document.activeElement?.id || document.activeElement?.className, opened: document.body.dataset["opened"] }));
   await page.focus("#before");

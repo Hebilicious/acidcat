@@ -1,8 +1,9 @@
 <script setup lang="ts" vapor>
 import { nextTick, ref, useTemplateRef, watch } from "vue";
 import { useRouter } from "vue-router";
+import { JokiDialog, JokiDialogContent } from "joki-ui";
 import { onListboxKey } from "framework/behaviors";
-import { fieldValueBeforeHydration, useModalDialog } from "framework/client";
+import { fieldValueBeforeHydration } from "framework/client";
 import { loadExcerpt, loadSearch, markText } from "framework/search";
 import type { SearchResult, SiteSearch } from "framework/search";
 import { excerptAround } from "./excerpt.ts";
@@ -17,9 +18,8 @@ interface ShownResult extends SearchResult {
 }
 
 const router = useRouter();
-const dialog = useTemplateRef<HTMLDialogElement>("dialog");
 const input = useTemplateRef<HTMLInputElement>("input");
-const query = ref(fieldValueBeforeHydration("#search[open] input") ?? "");
+const query = ref(fieldValueBeforeHydration(".search[open] input") ?? "");
 const engine = ref<SiteSearch>();
 const results = ref<readonly ShownResult[]>([]);
 const searched = ref(false);
@@ -52,63 +52,66 @@ const go = (result: ShownResult | undefined): void => {
 const select = async (index: number): Promise<void> => {
   selected.value = index;
   await nextTick();
-  dialog.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  input.value?.closest("dialog")?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
 };
 
 const keydown = (event: KeyboardEvent): void => onListboxKey(event, { count: results.value.length, selected: selected.value, select: (index) => void select(index), open: (index) => go(results.value[index]) });
 
-const closeOnBackdrop = (event: MouseEvent): void => {
-  if (event.target === dialog.value) emit("close");
-};
+const setOpen = (open: boolean): void => (open ? emit("open") : emit("close"));
 
-const shown = (typing: boolean): void => {
-  if (!typing) {
+watch(
+  () => props.open,
+  async (open) => {
+    if (!open) return;
+    void loadSearch().then((loaded) => {
+      engine.value = loaded;
+      void search();
+    });
+    if (input.value?.closest("dialog")?.open === true) return;
+    await nextTick();
     input.value?.focus();
     input.value?.select();
-  }
-  void loadSearch().then((loaded) => {
-    engine.value = loaded;
-    void search();
-  });
-};
-useModalDialog(dialog, { open: () => props.open, shown, openBeforeMount: () => emit("open") });
+  },
+);
 </script>
 
 <template>
-  <dialog id="search" ref="dialog" class="search" aria-label="Search" @close="emit('close')" @click="closeOnBackdrop">
-    <div class="search-panel">
-      <input
-        ref="input"
-        v-model="query"
-        type="search"
-        role="combobox"
-        placeholder="Search the docs"
-        aria-label="Search"
-        autocomplete="off"
-        spellcheck="false"
-        aria-autocomplete="list"
-        :aria-expanded="results.length > 0 ? 'true' : 'false'"
-        :aria-controls="results.length > 0 ? 'search-results' : undefined"
-        :aria-activedescendant="selected > -1 ? `search-result-${selected}` : undefined"
-        @keydown="keydown"
-      />
-      <ul v-if="results.length > 0" id="search-results" role="listbox" aria-label="Results">
-        <li
-          v-for="(result, index) in results"
-          :id="`search-result-${index}`"
-          :key="result.id"
-          role="option"
-          :aria-selected="selected === index ? 'true' : 'false'"
-          @pointerenter="selected = index"
-          @click="go(result)"
-        >
-          <span v-if="result.section !== ''" class="result-section">{{ result.section }}</span>
-          <span class="result-title" v-html="result.titleHtml" />
-          <span v-if="result.excerpt !== ''" class="result-excerpt" v-html="result.excerpt" />
-        </li>
-      </ul>
-      <p v-if="query.trim() !== '' && results.length === 0 && searched" class="no-results">No results for “{{ query }}”</p>
-      <p class="search-keys"><kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>Enter</kbd> to open, <kbd>Esc</kbd> to close</p>
-    </div>
-  </dialog>
+  <JokiDialog :open="props.open" @update:open="setOpen">
+    <JokiDialogContent class="search" aria-label="Search">
+      <div class="search-panel">
+        <input
+          ref="input"
+          v-model="query"
+          type="search"
+          role="combobox"
+          placeholder="Search the docs"
+          aria-label="Search"
+          autocomplete="off"
+          spellcheck="false"
+          aria-autocomplete="list"
+          :aria-expanded="results.length > 0 ? 'true' : 'false'"
+          :aria-controls="results.length > 0 ? 'search-results' : undefined"
+          :aria-activedescendant="selected > -1 ? `search-result-${selected}` : undefined"
+          @keydown="keydown"
+        />
+        <ul v-if="results.length > 0" id="search-results" role="listbox" aria-label="Results">
+          <li
+            v-for="(result, index) in results"
+            :id="`search-result-${index}`"
+            :key="result.id"
+            role="option"
+            :aria-selected="selected === index ? 'true' : 'false'"
+            @pointerenter="selected = index"
+            @click="go(result)"
+          >
+            <span v-if="result.section !== ''" class="result-section">{{ result.section }}</span>
+            <span class="result-title" v-html="result.titleHtml" />
+            <span v-if="result.excerpt !== ''" class="result-excerpt" v-html="result.excerpt" />
+          </li>
+        </ul>
+        <p v-if="query.trim() !== '' && results.length === 0 && searched" class="no-results">No results for “{{ query }}”</p>
+        <p class="search-keys"><kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>Enter</kbd> to open, <kbd>Esc</kbd> to close</p>
+      </div>
+    </JokiDialogContent>
+  </JokiDialog>
 </template>

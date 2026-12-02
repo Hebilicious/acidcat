@@ -426,9 +426,15 @@ importers:
 
   benchmarks/apps/framework:
     dependencies:
+      '@xstate/vue':
+        specifier: 'catalog:'
+        version: 6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61)
       framework:
         specifier: workspace:vaporpress@*
         version: link:../../../vaporpress
+      joki-ui:
+        specifier: 'catalog:'
+        version: 0.3.2(@xstate/vue@6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61))(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61)
       shiki:
         specifier: 'catalog:'
         version: 4.6.0
@@ -441,6 +447,9 @@ importers:
       vue-router:
         specifier: 'catalog:'
         version: 5.5.1(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.68.8)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
+      xstate:
+        specifier: 'catalog:'
+        version: 6.0.0-alpha.61
 
   benchmarks/apps/nuxt:
     dependencies:
