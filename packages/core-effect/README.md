@@ -560,7 +560,7 @@ node cli.ts watch aircon.status.changed --cursor "$(tail -n 1 status.jsonl | jq 
 
 #### Aliases
 
-The `cli` target's `cli` member declares [aliases](../../spec/surfaces/cli.md#aliases). `App.alias(capabilityOrEvent, fixedInput?)` makes one; the fixed input has the encoded type of the input schema. `App.aliasDefault` also makes it the default alias. The catalog writes them in `options.cli`:
+The `cli` target's `cli` member declares [aliases](../../spec/surfaces/cli.md#aliases). `App.alias(capabilityOrEvent, fixedInput?)` makes one; the fixed input has the encoded type of the input schema. `App.aliasDefault` also makes it the default alias. `App.aliasArguments(capabilityOrEvent, ["path"], fixedInput?)` makes an alias that takes properties of the input as [positional arguments](../../spec/surfaces/cli.md#positional-arguments), in order; each name is a property of the encoded input. The catalog writes them in `options.cli`:
 
 ```ts
 targets: {
@@ -575,6 +575,7 @@ targets: {
         follow: App.alias(statusChanged),
         fan: App.alias(fanSet),
         "fan high": App.alias(fanSet, { speed: "high" }),
+        export: App.aliasArguments(statusExport, ["path"]),
       },
     },
   },
@@ -589,9 +590,10 @@ node cli.ts           # the default alias: node cli.ts status
 node cli.ts fan high  # the same call as: node cli.ts aircon fan set --speed high
 node cli.ts fan --speed low
 node cli.ts aircon power --on  # a prefix default: aircon power set --on
+node cli.ts export status.json # the same call as: node cli.ts aircon status export --path status.json
 ```
 
-The specification gives the naming, group, prefix default and dispatch rules. An alias that breaks one makes `Cli.command` throw at startup. `Cli.runCommand` stops with a defect at startup when a flag of the default alias has the name of an `effect/cli` or application global flag.
+The specification gives the naming, group, prefix default, dispatch and positional argument rules. An alias that breaks one makes `Cli.command` throw at startup. Before `effect/cli` parses the arguments of an alias with positional arguments, the command line puts each positional value in the flag form `--name=value`, so `effect/cli` reads the values as the flags of the alias. `effect/cli` reads each argument that starts with `-` as a flag, so for each command, alias and `watch <id>`, the command line also joins a flag that takes a value and the next argument into `--name=value`: `--text -x` gives the value `-x`, as the specification tells. `Cli.runCommand` stops with a defect at startup when a flag of the default alias has the name of an `effect/cli` or application global flag.
 
 #### Output for a person
 

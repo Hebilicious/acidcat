@@ -194,7 +194,7 @@ const handler = Mcp.toWebHandler(app, makeLayer(env), { ...options, services: "p
 
 ## The command line
 
-`NodeCli.main` serves the catalog of the `cli` target. `App.alias(capabilityOrEvent, fixedInput?)` makes an alias, and `App.aliasDefault` makes the default alias:
+`NodeCli.main` serves the catalog of the `cli` target. `App.alias(capabilityOrEvent, fixedInput?)` makes an alias, `App.aliasDefault` makes the default alias, and `App.aliasArguments(capabilityOrEvent, ["path"])` makes an alias that takes properties of the input as positional arguments:
 
 ```ts
 targets: {
@@ -209,6 +209,7 @@ targets: {
         follow: App.alias(statusChanged),
         fan: App.alias(fanSet),
         "fan high": App.alias(fanSet, { speed: "high" }),
+        export: App.aliasArguments(statusExport, ["path"]),
       },
     },
   },
@@ -219,6 +220,7 @@ targets: {
 node cli.ts --on      # the same call as: node cli.ts aircon power set --on
 node cli.ts follow    # the same subscription as: node cli.ts watch aircon.status.changed
 node cli.ts           # the default alias: node cli.ts status
+node cli.ts export status.json  # the same call as: node cli.ts aircon status export --path status.json
 ```
 
 Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-effect/). A server is a capability with `finishAfterCancel: true`, and `NodeServer.serveUntilCancelled` is its work: it waits for `Session.cancelled`, and after Ctrl+C, it closes and ends the call with its value, so the program exits with 0. A port in use ends the call as `unavailable`. The capability gives `yield* Session.Application`, the application of its session with its services, to `Http.toWebHandler` or `Mcp.serveStdio`.

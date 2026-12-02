@@ -259,11 +259,32 @@ const filledAlias = (key: string, parts: readonly (readonly [string, string])[])
 const aliasProblem = (value: unknown): string =>
   filledAlias(string(field(value, "key")), list(field(value, "parts")).map(pair).map(([name, part]) => [string(name), text(part)] as const));
 
-const schema = (value: unknown): { readonly type: "object"; readonly properties?: { readonly [name: string]: { readonly type: "string" } } } | null => {
-  const { tag, value: names } = variant(value, ["NoSchema", "NoProperties", "Properties"]);
+type PropertySchema = { readonly type: "string" | "boolean" | "object" } | { readonly type: "array"; readonly items: { readonly type: "string" } };
+
+const PROPERTY_SCHEMAS: { readonly [kind: string]: PropertySchema } = {
+  SimpleValue: { type: "string" },
+  SwitchValue: { type: "boolean" },
+  RepeatedValue: { type: "array", items: { type: "string" } },
+  JsonText: { type: "object" },
+};
+
+const propertySchema = (value: unknown): PropertySchema => {
+  const { tag } = variant(value, Object.keys(PROPERTY_SCHEMAS));
+  const property = PROPERTY_SCHEMAS[tag];
+  if (property === undefined) throw new Error(`${tag} is not a kind of property.`);
+  return property;
+};
+
+const schema = (value: unknown): { readonly type: "object"; readonly properties?: { readonly [name: string]: PropertySchema }; readonly required?: readonly string[] } | null => {
+  const { tag, value: properties } = variant(value, ["NoSchema", "NoProperties", "Properties"]);
   if (tag === "NoSchema") return null;
   if (tag === "NoProperties") return { type: "object" };
-  return { type: "object", properties: Object.fromEntries(list(names).map((name) => [text(name), { type: "string" }])) };
+  const required = list(properties).filter((property) => boolean(field(property, "required"))).map((property) => text(field(property, "name")));
+  return {
+    type: "object",
+    properties: Object.fromEntries(list(properties).map((property) => [text(field(property, "name")), propertySchema(field(property, "kind"))])),
+    ...(required.length > 0 ? { required } : {}),
+  };
 };
 
 const entries = (value: unknown) =>
@@ -284,6 +305,13 @@ const fixedInput = (value: unknown): { readonly [name: string]: true } | readonl
   return Object.fromEntries(list(names).map((name) => [text(name), true] as const));
 };
 
+const argumentsMember = (value: unknown): readonly string[] | string | undefined => {
+  const { tag, value: names } = variant(value, ["NoArguments", "ArgumentsNotList", "ArgumentNames"]);
+  if (tag === "NoArguments") return undefined;
+  if (tag === "ArgumentsNotList") return "from";
+  return list(names).map(text);
+};
+
 const aliasValue = (value: unknown): unknown => {
   const { tag, value: alias } = variant(value, ["NotObject", "AliasObject"]);
   if (tag === "NotObject") return "probe.read";
@@ -291,6 +319,7 @@ const aliasValue = (value: unknown): unknown => {
     ["capability", member(field(alias, "capability"))],
     ["event", member(field(alias, "event"))],
     ["input", fixedInput(field(alias, "input"))],
+    ["arguments", argumentsMember(field(alias, "arguments"))],
     ...list(field(alias, "others")).map((name) => [text(name), true] as const),
   ];
   return Object.fromEntries(members.filter(([, each]) => each !== undefined));
@@ -320,12 +349,23 @@ const aliasSettings = (value: unknown): unknown => {
 
 const acceptedAlias = (value: unknown) => {
   const input = fixedInput(field(value, "input"));
+  const positional = list(field(value, "arguments")).map(text);
   return {
     name: text(field(value, "name")),
     kind: variant(field(value, "kind"), ["CapabilityAlias", "EventAlias"]).tag === "EventAlias" ? "event" : "capability",
     id: text(field(value, "id")),
     ...(input === undefined ? {} : { input }),
+    ...(positional.length > 0 ? { arguments: positional } : {}),
   };
+};
+
+const readingCases = list(field(aliasState, "readingCases"));
+const [firstReading] = readingCases;
+
+const reading = (value: unknown): { readonly read: readonly string[] } | { readonly unexpected: string } | { readonly missingValue: string } => {
+  const { tag, value: read } = variant(value, ["ReadAsFlags", "Unexpected", "MissingValue"]);
+  if (tag === "ReadAsFlags") return { read: list(read).map(text) };
+  return tag === "Unexpected" ? { unexpected: text(read) } : { missingValue: text(read) };
 };
 
 const aliasCatalog = field(aliasState, "catalog");
@@ -346,6 +386,14 @@ const aliasCases = {
       default: fallback.tag === "DefaultAlias" ? text(fallback.value) : null,
     };
   }),
+  readings: {
+    valueFlags: list(field(firstReading, "valueFlags")).map(text),
+    cases: readingCases.map((each) => ({
+      positions: list(field(each, "positions")).map((position) => ({ name: text(field(position, "name")), repeated: boolean(field(position, "repeated")) })),
+      args: list(field(each, "args")).map(text),
+      ...reading(field(each, "read")),
+    })),
+  },
 };
 
 const asciiJson = (value: unknown): string =>

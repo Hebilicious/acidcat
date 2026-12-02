@@ -293,6 +293,7 @@ export interface CliAlias {
   readonly member: "capability" | "event";
   readonly id: string;
   readonly input?: JsonObject | undefined;
+  readonly arguments?: readonly string[] | undefined;
   readonly isDefault: boolean;
 }
 
@@ -300,6 +301,16 @@ type Aliased<Encoded> = { readonly id: string; readonly input?: StandardSchemaV1
 
 /** An alias of a capability or an event. The fixed input has some properties of the input, in the form that the input schema accepts. */
 export const cliAlias = <Encoded>(of: Aliased<Encoded>, input?: NoInfer<Partial<Encoded>>): CliAlias => aliasOf(of, input, false);
+
+/**
+ * An alias of a capability or an event that takes properties of the input as positional arguments, in order
+ * (spec/surfaces/cli.md#positional-arguments). The fixed input is as in `cliAlias`.
+ */
+export const cliAliasArguments = <Encoded>(
+  of: Aliased<Encoded>,
+  positional: readonly (keyof NoInfer<Encoded> & string)[],
+  input?: NoInfer<Partial<Encoded>>,
+): CliAlias => aliasOf(of, input, false, positional);
 
 /** The alias that runs when the program gets no arguments. It must be a command alias, and a target has one at most. */
 export const cliAliasDefault = <Encoded>(of: Aliased<Encoded>, input?: NoInfer<Partial<Encoded>>): CliAlias => aliasOf(of, input, true);

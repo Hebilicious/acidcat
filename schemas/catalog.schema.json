@@ -127,7 +127,7 @@
       }
     },
     "cliAlias": {
-      "description": "A short name for a capability or an event: its id in capability or event, and an optional fixed input. Other members start with x-; acid-cat check rejects other members, and an alias with both or neither of capability and event.",
+      "description": "A short name for a capability or an event: its id in capability or event, an optional fixed input, and optional positional arguments. Other members start with x-; acid-cat check rejects other members, and an alias with both or neither of capability and event.",
       "type": "object",
       "properties": {
         "capability": {
@@ -138,6 +138,13 @@
         },
         "input": {
           "type": "object"
+        },
+        "arguments": {
+          "description": "The names of the properties of the input that the alias takes as positional arguments, in order. See spec/surfaces/cli.md#positional-arguments.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

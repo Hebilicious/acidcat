@@ -36,6 +36,7 @@ func airconCatalog() *catalog.Catalog {
 				"fan high":     schema{"capability": "aircon.fan.set", "input": schema{"speed": "high"}},
 				"serve":        schema{"capability": "aircon.server.run"},
 				"mcp":          schema{"capability": "aircon.mcp.serve"},
+				"export":       schema{"capability": "aircon.status.export", "arguments": []string{"path"}},
 			}, "default": "status"},
 		}}).
 		Target("mcp", catalog.Target{Description: "Agents, through an MCP server.", Surfaces: []string{"mcp"}}).

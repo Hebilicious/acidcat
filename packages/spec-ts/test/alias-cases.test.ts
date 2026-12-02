@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { cliAliases, isJsonObject } from "../src/index.ts";
+import { cliAliases, cliReadArguments, isJsonObject } from "../src/index.ts";
 import type { CatalogDocument, JsonObject } from "../src/index.ts";
 
 const member = (value: unknown, key: string): unknown => {
@@ -50,5 +50,24 @@ test("cliAliases gives the errors, the aliases and the default alias of the mode
     const actual = { errors: result.errors, aliases: result.aliases, default: result.default?.name ?? null };
     const expected = { errors: member(testCase, "errors"), aliases: member(testCase, "aliases"), default: member(testCase, "default") };
     assert.deepEqual(actual, expected, JSON.stringify(testCase));
+  }
+});
+
+test("cliReadArguments gives the arguments, the unexpected value or the flag with no value of the model in each case", () => {
+  const readings = member(fixture, "readings");
+  const valueFlags = items(member(readings, "valueFlags")).map(text);
+  const cases = items(member(readings, "cases"));
+  assert.ok(cases.length > 0);
+  for (const testCase of cases) {
+    const positions = items(member(testCase, "positions")).map((position) => ({ name: text(member(position, "name")), repeated: member(position, "repeated") === true }));
+    const args = items(member(testCase, "args")).map(text);
+    const expected = !isJsonObject(testCase)
+      ? undefined
+      : Object.hasOwn(testCase, "read")
+        ? { args: testCase.read }
+        : Object.hasOwn(testCase, "unexpected")
+          ? { unexpected: testCase.unexpected }
+          : { missingValue: member(testCase, "missingValue") };
+    assert.deepEqual(cliReadArguments(args, positions, valueFlags), expected, JSON.stringify(testCase));
   }
 });

@@ -180,12 +180,14 @@ test("the command line reaches a server on a Unix socket", async (context) => {
   await assertUnixSocketCli(context, [process.execPath, cliPath]);
 });
 
-test("aircon.status.export writes a file through the command line", async (context) => {
+test("aircon.status.export writes a file through the command line, and through its alias export with the path as a positional argument", async (context) => {
   const folder = await mkdtemp(join(tmpdir(), "aircon-"));
   context.after(() => rm(folder, { recursive: true, force: true }));
-  const file = join(folder, "status.json");
+  const [file, aliased] = [join(folder, "status.json"), join(folder, "aliased.json")];
   assert.equal((await run(context, cliPath, "aircon", "status", "export", "--path", file)).code, 0);
   assert.partialDeepStrictEqual(JSON.parse(await readFile(file, "utf-8")), { power: false });
+  assert.equal((await run(context, cliPath, "export", aliased)).code, 0);
+  assert.partialDeepStrictEqual(JSON.parse(await readFile(aliased, "utf-8")), { power: false });
 });
 
 const offline = Layer.effectDiscard(Effect.flatMap(Effect.service(Unit), (unit) => SubscriptionRef.set(unit.connection, unavailable("The unit is offline."))));

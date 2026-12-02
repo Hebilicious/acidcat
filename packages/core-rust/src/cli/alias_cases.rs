@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use super::{AliasKind, cli_aliases};
+use super::{AliasKind, ArgumentsRead, Position, cli_aliases, read_arguments};
 
 const CASES: &str = include_str!("../../tests/fixtures/cli_alias_cases.json");
 
@@ -57,6 +57,9 @@ fn the_aliases_give_the_errors_the_aliases_and_the_default_of_the_model_in_each_
                 if let Some(input) = &alias.fixed_input {
                     each["input"] = Value::Object(input.clone());
                 }
+                if !alias.arguments.is_empty() {
+                    each["arguments"] = json!(alias.arguments);
+                }
                 each
             })
             .collect();
@@ -71,5 +74,49 @@ fn the_aliases_give_the_errors_the_aliases_and_the_default_of_the_model_in_each_
             "default": case["default"],
         });
         assert_eq!(actual, expected, "{case}");
+    }
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|item| item.as_str().expect("a string").to_owned())
+        .collect()
+}
+
+#[test]
+fn reading_the_arguments_gives_the_arguments_the_unexpected_value_or_the_flag_with_no_value_of_the_model_in_each_case()
+ {
+    let fixture: Value = serde_json::from_str(CASES).expect("the cases of the model are JSON");
+    let readings = &fixture["readings"];
+    let value_flags = strings(&readings["valueFlags"]);
+    let cases = readings["cases"].as_array().expect("a list of cases");
+    assert!(!cases.is_empty());
+    for case in cases {
+        let positions: Vec<Position> = case["positions"]
+            .as_array()
+            .expect("a list of positions")
+            .iter()
+            .map(|position| Position {
+                name: position["name"].as_str().expect("a name").to_owned(),
+                repeated: position["repeated"] == Value::Bool(true),
+            })
+            .collect();
+        let expected = match (case.get("read"), case.get("unexpected")) {
+            (Some(read), _) => ArgumentsRead::Read(strings(read)),
+            (None, Some(unexpected)) => {
+                ArgumentsRead::Unexpected(unexpected.as_str().expect("an argument").to_owned())
+            }
+            (None, None) => ArgumentsRead::MissingValue(
+                case["missingValue"].as_str().expect("a flag").to_owned(),
+            ),
+        };
+        assert_eq!(
+            read_arguments(&strings(&case["args"]), &positions, &value_flags),
+            expected,
+            "{case}"
+        );
     }
 }

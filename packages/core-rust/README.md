@@ -264,12 +264,15 @@ let surface = HttpSurface::with_request_context(app, move |parts: &http::request
 | `.alias_with(name, &definition, fixed)` | An alias with a fixed input |
 | `.alias_default(name, &definition)` | The default alias |
 | `.alias_default_with(name, &definition, fixed)` | The default alias with a fixed input |
+| `.alias_arguments(name, &definition, ["path"])` | An alias that takes properties of the input as [positional arguments](../../spec/surfaces/cli.md#positional-arguments), in order |
+| `.alias_arguments_with(name, &definition, ["path"], fixed)` | An alias with positional arguments and a fixed input |
 
 ```rust,ignore
 .alias("fan", &fan_set)
 .alias_with("fan high", &fan_set, Fan { speed: FanSpeed::High })
 .alias_with("--on", &power_set, Power { on: true })
 .alias("aircon power", &power_set) // the prefix default of `aircon power`
+.alias_arguments("export", &status_export, ["path"]) // `aircon export status.json`
 ```
 
 - Each method takes a `CapabilityDefinition<C, X>` or an `EventDefinition<C, X>`, where `X` is the input type. Bind the definition to a variable before you pass it to `App::capability` or `App::event`.

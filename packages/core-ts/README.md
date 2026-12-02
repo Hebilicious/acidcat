@@ -431,7 +431,7 @@ Each command of the command line is the command of a capability, an alias, `watc
 
 #### Aliases
 
-Declare [aliases](../../spec/surfaces/cli.md#aliases) in the `cli` member of the `cli` target. `cliAlias(capabilityOrEvent, fixedInput?)` types the fixed input from the input schema, and `cliAliasDefault(…)` makes the default alias. The catalog writes them in `options.cli`.
+Declare [aliases](../../spec/surfaces/cli.md#aliases) in the `cli` member of the `cli` target. `cliAlias(capabilityOrEvent, fixedInput?)` types the fixed input from the input schema, and `cliAliasDefault(…)` makes the default alias. `cliAliasArguments(capabilityOrEvent, ["path"], fixedInput?)` makes an alias that takes properties of the input as [positional arguments](../../spec/surfaces/cli.md#positional-arguments), in order. Each name is a property of the input. The catalog writes them in `options.cli`.
 
 ```ts
 targets: {
@@ -444,6 +444,7 @@ targets: {
         "--off": cliAlias(powerSet, { on: false }),
         fan: cliAlias(fanSet),
         "fan high": cliAlias(fanSet, { speed: "high" }),
+        export: cliAliasArguments(statusExport, ["path"]),
       },
     },
   },
@@ -454,6 +455,7 @@ targets: {
 node cli.ts --on      # same as: node cli.ts aircon power set --on
 node cli.ts status    # same as: node cli.ts aircon status get
 node cli.ts fan high  # same as: node cli.ts aircon fan set --speed high
+node cli.ts export status.json  # same as: node cli.ts aircon status export --path status.json
 ```
 
 #### Human output

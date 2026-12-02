@@ -586,6 +586,12 @@ export const application = {
             "aircon power": {
               "capability": "aircon.power.set"
             },
+            "export": {
+              "arguments": [
+                "path"
+              ],
+              "capability": "aircon.status.export"
+            },
             "fan": {
               "capability": "aircon.fan.set"
             },

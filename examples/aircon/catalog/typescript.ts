@@ -30,6 +30,7 @@ export function airconCatalog(): Catalog {
             "fan high": { capability: "aircon.fan.set", input: { speed: "high" } },
             serve: { capability: "aircon.server.run" },
             mcp: { capability: "aircon.mcp.serve" },
+            export: { capability: "aircon.status.export", arguments: ["path"] },
           },
           default: "status",
         },

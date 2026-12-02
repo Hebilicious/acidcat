@@ -36,10 +36,14 @@ pub use output::{CliOutput, OutputDefault, writes_result};
 
 pub use crate::facts_generated::exit;
 use crate::facts_generated::{
-    ALIASES_NOT_OBJECT_MESSAGE, BAD_DEFAULT_MESSAGE, BAD_NAME_MESSAGE, BAD_TARGET_MESSAGE,
-    COMMAND_PATH_MESSAGE, DEFAULT_HAS_RESERVED_FLAG_MESSAGE, FLAG_OF_DEFAULT_MESSAGE,
-    GENERIC_COMMANDS, INPUT_NOT_OBJECT_MESSAGE, INTERRUPT_GRACE_MS, NO_CLI_SURFACE_MESSAGE,
+    ALIASES_NOT_OBJECT_MESSAGE, ARGUMENT_FIXED_MESSAGE, ARGUMENT_KIND_MESSAGE,
+    ARGUMENT_NOT_A_PROPERTY_MESSAGE, ARGUMENT_TWICE_MESSAGE, ARGUMENTS_NO_PROPERTIES_MESSAGE,
+    ARGUMENTS_NOT_LIST_MESSAGE, BAD_DEFAULT_MESSAGE, BAD_NAME_MESSAGE, BAD_TARGET_MESSAGE,
+    COMMAND_PATH_MESSAGE, DEFAULT_ARGUMENTS_MESSAGE, DEFAULT_HAS_RESERVED_FLAG_MESSAGE,
+    FLAG_ALIAS_ARGUMENTS_MESSAGE, FLAG_OF_DEFAULT_MESSAGE, GENERIC_COMMANDS,
+    GROUP_ARGUMENTS_MESSAGE, INPUT_NOT_OBJECT_MESSAGE, INTERRUPT_GRACE_MS, NO_CLI_SURFACE_MESSAGE,
     NO_PROPERTIES_MESSAGE, NOT_A_PROPERTY_MESSAGE, NOT_IN_TARGET_MESSAGE,
+    OPTIONAL_BEFORE_REQUIRED_MESSAGE, PREFIX_DEFAULT_ARGUMENTS_MESSAGE, REPEATED_NOT_LAST_MESSAGE,
     RESERVED_FIRST_WORD_MESSAGE, RESERVED_NAME_MESSAGE, SETTINGS_NOT_OBJECT_MESSAGE,
     UNKNOWN_MEMBER_MESSAGE,
 };
@@ -158,6 +162,45 @@ impl CliAliases {
         self
     }
 
+    /// An alias of a capability or an event that takes properties of the input as positional arguments, in order
+    /// (spec/surfaces/cli.md#positional-arguments).
+    pub fn alias_arguments<Argument: Into<String>>(
+        self,
+        name: impl Into<String>,
+        of: &impl Aliased,
+        arguments: impl IntoIterator<Item = Argument>,
+    ) -> Self {
+        let name = name.into();
+        self.alias(name.clone(), of)
+            .with_arguments(&name, arguments)
+    }
+
+    /// An alias with positional arguments as in [`CliAliases::alias_arguments`], and a fixed input as in
+    /// [`CliAliases::alias_with`].
+    pub fn alias_arguments_with<Of: Aliased<Input: Serialize>, Argument: Into<String>>(
+        self,
+        name: impl Into<String>,
+        of: &Of,
+        arguments: impl IntoIterator<Item = Argument>,
+        fixed: Of::Input,
+    ) -> Self {
+        let name = name.into();
+        self.alias_with(name.clone(), of, fixed)
+            .with_arguments(&name, arguments)
+    }
+
+    fn with_arguments<Argument: Into<String>>(
+        mut self,
+        name: &str,
+        arguments: impl IntoIterator<Item = Argument>,
+    ) -> Self {
+        let arguments: Vec<String> = arguments.into_iter().map(Into::into).collect();
+        if let Some(Value::Object(alias)) = self.aliases.get_mut(name) {
+            alias.insert("arguments".into(), json!(arguments));
+        }
+        self
+    }
+
     /// The alias that runs when the program gets no arguments. It must be a command alias, and a target has one at most.
     pub fn alias_default(self, name: impl Into<String>, of: &impl Aliased) -> Self {
         let name = name.into();
@@ -229,6 +272,7 @@ struct Alias {
     kind: AliasKind,
     id: String,
     fixed_input: Option<Map<String, Value>>,
+    arguments: Vec<String>,
 }
 
 struct Aliases {
@@ -930,15 +974,35 @@ async fn run_alias(
     }
     let schema = schema.unwrap_or_else(no_flags);
     let is_event = alias.kind == AliasKind::Event;
+    let args = match read_arguments(
+        args,
+        &positions(alias, &schema),
+        &value_flags(alias, &schema),
+    ) {
+        _ if alias.arguments.is_empty() => args.to_vec(),
+        ArgumentsRead::Read(args) => args,
+        ArgumentsRead::Unexpected(arg) => {
+            return Err(usage_error(
+                format!("Unexpected argument {arg}."),
+                exit::INVALID_INPUT,
+            ));
+        }
+        ArgumentsRead::MissingValue(flag) => {
+            return Err(usage_error(
+                format!("The flag {flag} needs a value."),
+                exit::INVALID_INPUT,
+            ));
+        }
+    };
     let Resume {
         flags: args,
         cursor,
         max_age_ms,
     } = if is_event {
-        resume_flags(args)?
+        resume_flags(&args)?
     } else {
         Resume {
-            flags: args.to_vec(),
+            flags: args,
             cursor: None,
             max_age_ms: None,
         }
@@ -993,7 +1057,15 @@ async fn watch(
         flags,
         cursor,
         max_age_ms,
-    } = resume_flags(args)?;
+    } = if is_help(args) {
+        Resume {
+            flags: args.to_vec(),
+            cursor: None,
+            max_age_ms: None,
+        }
+    } else {
+        resume_flags(args)?
+    };
     let Some((id, flags)) = flags.split_first() else {
         return Err(usage_error("Give the id of an event.", exit::INVALID_INPUT));
     };
@@ -1514,7 +1586,10 @@ fn cli_aliases(catalog: &Value, target: &str) -> Aliases {
             .into_iter()
             .flat_map(Map::keys)
             .map(String::as_str)
-            .filter(|key| !["capability", "event", "input"].contains(key) && !key.starts_with("x-"))
+            .filter(|key| {
+                !["capability", "event", "input", "arguments"].contains(key)
+                    && !key.starts_with("x-")
+            })
             .collect();
         if !unknown.is_empty() {
             problem(UNKNOWN_MEMBER_MESSAGE, &[("members", &unknown.join(", "))]);
@@ -1529,45 +1604,77 @@ fn cli_aliases(catalog: &Value, target: &str) -> Aliases {
             problem(NOT_IN_TARGET_MESSAGE, &[("id", id), ("kind", what)]);
             continue;
         };
-        let Some(fixed) = value.get("input") else {
-            aliases.push(Alias {
-                name: name.clone(),
-                kind,
-                id: id.to_owned(),
-                fixed_input: None,
-            });
-            continue;
-        };
-        let Some(fixed) = fixed.as_object() else {
-            problem(INPUT_NOT_OBJECT_MESSAGE, &[]);
-            continue;
-        };
-        let properties = entry
-            .get("input")
-            .and_then(|input| resolve(input, types).get("properties"))
+        let schema = entry.get("input").map(|input| resolve(input, types));
+        let properties = schema
+            .and_then(|schema| schema.get("properties"))
             .and_then(Value::as_object);
-        let Some(properties) = properties else {
-            problem(NO_PROPERTIES_MESSAGE, &[("id", id)]);
-            continue;
+        let fixed = match value.get("input") {
+            None => None,
+            Some(fixed) => {
+                let Some(fixed) = fixed.as_object() else {
+                    problem(INPUT_NOT_OBJECT_MESSAGE, &[]);
+                    continue;
+                };
+                let Some(properties) = properties else {
+                    problem(NO_PROPERTIES_MESSAGE, &[("id", id)]);
+                    continue;
+                };
+                let extra: Vec<&str> = fixed
+                    .keys()
+                    .filter(|key| !properties.contains_key(*key))
+                    .map(String::as_str)
+                    .collect();
+                if !extra.is_empty() {
+                    problem(
+                        NOT_A_PROPERTY_MESSAGE,
+                        &[("members", &extra.join(", ")), ("id", id)],
+                    );
+                    continue;
+                }
+                Some(fixed.clone())
+            }
         };
-        let extra: Vec<&str> = fixed
-            .keys()
-            .filter(|key| !properties.contains_key(*key))
-            .map(String::as_str)
+        let required: Vec<&str> = schema
+            .and_then(|schema| schema.get("required"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
             .collect();
-        if !extra.is_empty() {
-            problem(
-                NOT_A_PROPERTY_MESSAGE,
-                &[("members", &extra.join(", ")), ("id", id)],
-            );
-            continue;
-        }
+        let input_properties = properties.map(|properties| InputProperties {
+            properties,
+            required: &required,
+            fixed: fixed.as_ref(),
+            types,
+        });
+        let arguments = match arguments_of(name, value.get("arguments"), &paths, input_properties) {
+            Ok(arguments) => arguments,
+            Err((template, argument)) => {
+                problem(template, &[("argument", &argument), ("id", id)]);
+                continue;
+            }
+        };
         aliases.push(Alias {
             name: name.clone(),
             kind,
             id: id.to_owned(),
-            fixed_input: Some(fixed.clone()),
+            fixed_input: fixed,
+            arguments,
         });
+    }
+    for alias in &result.aliases {
+        let grouped = !alias.name.starts_with("--")
+            && !alias.name.contains(' ')
+            && result
+                .aliases
+                .iter()
+                .any(|other| other.name.starts_with(&format!("{} ", alias.name)));
+        if grouped && !alias.arguments.is_empty() {
+            result.errors.push(filled(
+                GROUP_ARGUMENTS_MESSAGE,
+                &[("where", &place), ("name", &alias.name)],
+            ));
+        }
     }
 
     let Some(named) = settings.get("default") else {
@@ -1589,6 +1696,12 @@ fn cli_aliases(catalog: &Value, target: &str) -> Aliases {
     let Some(fallback) = fallback else {
         return result;
     };
+    if !fallback.arguments.is_empty() {
+        result.errors.push(filled(
+            DEFAULT_ARGUMENTS_MESSAGE,
+            &[("where", &place), ("name", &fallback.name)],
+        ));
+    }
     let flags = alias_flag_names(catalog, &fallback);
     for reserved in PROGRAM_FLAGS {
         if flags.iter().any(|flag| *flag == reserved[2..]) {
@@ -1620,6 +1733,81 @@ fn cli_aliases(catalog: &Value, target: &str) -> Aliases {
     }
     result.default = Some(fallback);
     result
+}
+
+struct InputProperties<'a> {
+    properties: &'a Map<String, Value>,
+    required: &'a [&'a str],
+    fixed: Option<&'a Map<String, Value>>,
+    types: &'a Map<String, Value>,
+}
+
+fn arguments_of(
+    name: &str,
+    member: Option<&Value>,
+    paths: &[String],
+    input: Option<InputProperties>,
+) -> Result<Vec<String>, (&'static str, String)> {
+    let Some(member) = member else {
+        return Ok(Vec::new());
+    };
+    let arguments: Option<Vec<String>> = member.as_array().and_then(|items| {
+        items
+            .iter()
+            .map(|item| item.as_str().map(str::to_owned))
+            .collect()
+    });
+    let Some(arguments) = arguments else {
+        return Err((ARGUMENTS_NOT_LIST_MESSAGE, String::new()));
+    };
+    if arguments.is_empty() {
+        return Ok(arguments);
+    }
+    if name.starts_with("--") {
+        return Err((FLAG_ALIAS_ARGUMENTS_MESSAGE, String::new()));
+    }
+    if paths
+        .iter()
+        .any(|path| path.starts_with(&format!("{name} ")))
+    {
+        return Err((PREFIX_DEFAULT_ARGUMENTS_MESSAGE, String::new()));
+    }
+    let Some(input) = input else {
+        return Err((ARGUMENTS_NO_PROPERTIES_MESSAGE, String::new()));
+    };
+    for (index, argument) in arguments.iter().enumerate() {
+        let problem = |template| Err((template, argument.clone()));
+        let Some(declared) = input.properties.get(argument) else {
+            return problem(ARGUMENT_NOT_A_PROPERTY_MESSAGE);
+        };
+        if input
+            .fixed
+            .is_some_and(|fixed| fixed.contains_key(argument))
+        {
+            return problem(ARGUMENT_FIXED_MESSAGE);
+        }
+        if arguments[..index].contains(argument) {
+            return problem(ARGUMENT_TWICE_MESSAGE);
+        }
+        let property = resolve(declared, input.types);
+        let repeated = repeated_items(property, input.types).is_some();
+        let simple = is_string_enum(property).is_some()
+            || matches!(
+                property.get("type").and_then(Value::as_str),
+                Some("integer" | "number" | "string")
+            );
+        if !repeated && !simple {
+            return problem(ARGUMENT_KIND_MESSAGE);
+        }
+        if repeated && index + 1 < arguments.len() {
+            return problem(REPEATED_NOT_LAST_MESSAGE);
+        }
+        let required = |name: &String| input.required.contains(&name.as_str());
+        if !required(argument) && arguments[index + 1..].iter().any(required) {
+            return problem(OPTIONAL_BEFORE_REQUIRED_MESSAGE);
+        }
+    }
+    Ok(arguments)
 }
 
 fn alias_input(catalog: &Value, alias: &Alias) -> Option<Value> {
@@ -1731,14 +1919,23 @@ fn no_flags() -> Value {
 }
 
 fn alias_schema(input: &Value, fixed: Option<&Map<String, Value>>) -> Value {
-    let (Some(fixed), Some(properties)) =
-        (fixed, input.get("properties").and_then(Value::as_object))
+    match fixed {
+        Some(fixed) => without_properties(input, &fixed.keys().cloned().collect::<Vec<_>>()),
+        None => input.clone(),
+    }
+}
+
+fn without_properties(input: &Value, names: &[String]) -> Value {
+    let Some(properties) = input
+        .get("properties")
+        .and_then(Value::as_object)
+        .filter(|_| !names.is_empty())
     else {
         return input.clone();
     };
     let kept: Map<String, Value> = properties
         .iter()
-        .filter(|(name, _)| !fixed.contains_key(*name))
+        .filter(|(name, _)| !names.contains(name))
         .map(|(name, property)| (name.clone(), property.clone()))
         .collect();
     let required: Vec<Value> = input
@@ -1746,7 +1943,10 @@ fn alias_schema(input: &Value, fixed: Option<&Map<String, Value>>) -> Value {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|name| name.as_str().is_some_and(|name| !fixed.contains_key(name)))
+        .filter(|name| {
+            name.as_str()
+                .is_some_and(|name| !names.iter().any(|each| each == name))
+        })
         .cloned()
         .collect();
     let mut schema = input.as_object().cloned().unwrap_or_default();
@@ -1762,7 +1962,10 @@ fn alias_usage(program: &str, alias: &Alias, input: Option<&Value>) -> String {
     let flags = match input {
         None => Vec::new(),
         Some(input) if input.get("properties").is_none() => vec!["'<json>'".to_owned()],
-        Some(input) => cli_flags(input),
+        Some(input) => positional_usage(input, &alias.arguments)
+            .into_iter()
+            .chain(cli_flags(&without_properties(input, &alias.arguments)))
+            .collect(),
     };
     let resume = match alias.kind {
         AliasKind::Event => Some("[--cursor <string>] [--max-age-ms <integer>]".to_owned()),
@@ -1774,6 +1977,136 @@ fn alias_usage(program: &str, alias: &Alias, input: Option<&Value>) -> String {
         .chain(resume)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn positional_usage(input: &Value, names: &[String]) -> Vec<String> {
+    let required = input.get("required").and_then(Value::as_array);
+    positional_properties(input, names)
+        .map(|(name, property, items)| {
+            let values = is_string_enum(items.as_ref().unwrap_or(property));
+            let part = format!(
+                "<{}>{}",
+                values.map_or_else(|| name.clone(), |values| values.join("|")),
+                if items.is_some() { "..." } else { "" }
+            );
+            if required.is_some_and(|required| required.iter().any(|each| each == name)) {
+                part
+            } else {
+                format!("[{part}]")
+            }
+        })
+        .collect()
+}
+
+fn positional_properties<'a>(
+    input: &'a Value,
+    names: &'a [String],
+) -> impl Iterator<Item = (&'a String, &'a Value, Option<Value>)> {
+    let properties = object_at(input, "properties");
+    let definitions = object_at(input, "$defs");
+    names.iter().map(move |name| {
+        let property = resolve(properties.get(name).unwrap_or(&Value::Null), definitions);
+        (name, property, repeated_items(property, definitions))
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Position {
+    name: String,
+    repeated: bool,
+}
+
+fn positions(alias: &Alias, input: &Value) -> Vec<Position> {
+    positional_properties(input, &alias.arguments)
+        .map(|(name, _, items)| Position {
+            name: name.clone(),
+            repeated: items.is_some(),
+        })
+        .collect()
+}
+
+fn value_flags(alias: &Alias, input: &Value) -> Vec<String> {
+    let properties = object_at(input, "properties");
+    let definitions = object_at(input, "$defs");
+    let resume = if alias.kind == AliasKind::Event {
+        RESUME_FLAGS.as_slice()
+    } else {
+        &[]
+    };
+    properties
+        .iter()
+        .filter(|(_, property)| {
+            resolve(property, definitions).get("type") != Some(&json!("boolean"))
+        })
+        .map(|(name, _)| format!("--{name}"))
+        .chain(resume.iter().map(|flag| (*flag).to_owned()))
+        .collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ArgumentsRead {
+    Read(Vec<String>),
+    Unexpected(String),
+    MissingValue(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Flag,
+    FlagValue,
+    Positional,
+}
+
+fn read_arguments(
+    args: &[String],
+    positions: &[Position],
+    value_flags: &[String],
+) -> ArgumentsRead {
+    let takes_value = |arg: &String, role: Role| {
+        role == Role::Flag && !arg.contains('=') && value_flags.contains(arg)
+    };
+    let mut roles: Vec<Role> = Vec::new();
+    for (index, arg) in args.iter().enumerate() {
+        let is_value = index > 0 && takes_value(&args[index - 1], roles[index - 1]);
+        roles.push(if is_value {
+            Role::FlagValue
+        } else if arg.starts_with('-') {
+            Role::Flag
+        } else {
+            Role::Positional
+        });
+    }
+    if let (Some(last), Some(role)) = (args.last(), roles.last())
+        && takes_value(last, *role)
+    {
+        return ArgumentsRead::MissingValue(last.clone());
+    }
+    let given: Vec<&str> = args
+        .iter()
+        .zip(&roles)
+        .filter(|(_, role)| **role == Role::Flag)
+        .filter_map(|(arg, _)| split_flag(arg).map(|(name, _)| name))
+        .collect();
+    let open: Vec<&Position> = positions
+        .iter()
+        .filter(|position| !given.contains(&position.name.as_str()))
+        .collect();
+    let mut read = Vec::new();
+    let mut next = 0;
+    for (arg, role) in args.iter().zip(&roles) {
+        if *role != Role::Positional {
+            read.push(arg.clone());
+            continue;
+        }
+        let Some(position) = open.get(next) else {
+            return ArgumentsRead::Unexpected(arg.clone());
+        };
+        read.push(format!("--{}={arg}", position.name));
+        if !position.repeated {
+            next += 1;
+        }
+    }
+    ArgumentsRead::Read(read)
 }
 
 fn parse_flags(args: &[String], schema: &Value) -> Result<Map<String, Value>, UsageError> {

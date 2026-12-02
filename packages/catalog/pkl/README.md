@@ -47,9 +47,9 @@ The full example, a greenhouse, is [`examples/greenhouse.pkl`](examples/greenhou
 
 - `readOnly`, `destructive` and `idempotent` on a capability are its [hints](../../../spec/catalog.md#capabilities) for clients.
 - `events` declares the [events](../../../spec/events.md) that clients can subscribe to. The module checks that each audience names a target, that each input and payload is an object or a reference, and that no event id is also a capability id.
-- `cli` on a target gives the options of the [command line](../../../spec/surfaces/cli.md#aliases) and renders as `options.cli`. The classes `CliOptions` and `CliAlias` reject a misspelled member name. `acid-cat check` checks the alias rules.
+- `cli` on a target gives the options of the [command line](../../../spec/surfaces/cli.md#aliases) and renders as `options.cli`. The classes `CliOptions` and `CliAlias` reject a misspelled member name. `arguments` of an alias lists the properties that it takes as [positional arguments](../../../spec/surfaces/cli.md#positional-arguments), in order. `acid-cat check` checks the alias rules.
 
-A target with two aliases and a default:
+A target with three aliases and a default:
 
 ```pkl
 ["cli"] {
@@ -58,6 +58,7 @@ A target with two aliases and a default:
     aliases {
       ["vents"] { capability = "greenhouse.vents.set" }
       ["--open"] { capability = "greenhouse.vents.set"; input { percent = 100 } }
+      ["open"] { capability = "greenhouse.vents.set"; arguments { "percent" } }
     }
     default = "vents"
   }

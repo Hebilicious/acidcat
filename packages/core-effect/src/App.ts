@@ -19,6 +19,7 @@ export interface Alias {
   readonly member: "capability" | "event";
   readonly id: string;
   readonly input?: JsonObject | undefined;
+  readonly arguments?: readonly string[] | undefined;
   readonly isDefault: boolean;
 }
 
@@ -26,6 +27,16 @@ type Aliased<Input extends AnySchema> = { readonly id: string; readonly input?: 
 
 /** An alias of a capability or an event. The fixed input has some properties of the input, in the encoded form of the input schema. */
 export const alias = <Input extends AnySchema>(of: Aliased<Input>, input?: NoInfer<Partial<Input["Encoded"]>>): Alias => aliasOf(of, input, false);
+
+/**
+ * An alias of a capability or an event that takes properties of the input as positional arguments, in order
+ * (spec/surfaces/cli.md#positional-arguments). The fixed input is as in `alias`.
+ */
+export const aliasArguments = <Input extends AnySchema>(
+  of: Aliased<Input>,
+  positional: readonly (keyof NoInfer<Input["Encoded"]> & string)[],
+  input?: NoInfer<Partial<Input["Encoded"]>>,
+): Alias => aliasOf(of, input, false, positional);
 
 /** The alias that runs when the program gets no arguments. It must be a command alias, and a target has one at most. */
 export const aliasDefault = <Input extends AnySchema>(of: Aliased<Input>, input?: NoInfer<Partial<Input["Encoded"]>>): Alias => aliasOf(of, input, true);

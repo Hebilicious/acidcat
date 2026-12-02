@@ -60,6 +60,13 @@
                 "loud": true
               }
             },
+            "pick": {
+              "arguments": [
+                "mode",
+                "label"
+              ],
+              "capability": "fixture.flags"
+            },
             "quick": {
               "capability": "fixture.flags",
               "input": {
@@ -81,11 +88,26 @@
                 "text": "HELLO"
               }
             },
+            "steps": {
+              "arguments": [
+                "steps"
+              ],
+              "capability": "fixture.flags",
+              "input": {
+                "mode": "fast"
+              }
+            },
             "ticks": {
               "event": "fixture.ticks",
               "input": {
                 "count": 2
               }
+            },
+            "ticks-to": {
+              "arguments": [
+                "count"
+              ],
+              "event": "fixture.ticks"
             }
           },
           "default": "quick"

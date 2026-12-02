@@ -14,9 +14,12 @@ import {
   cliHelp,
   cliInputSchema,
   cliJsonArray,
+  cliPositions,
+  cliReadArguments,
   cliRepeatedItems,
   cliResolve,
   cliUsage,
+  cliValueFlags,
   commandPath,
   INTERRUPT_GRACE_MS,
   isCallFailure,
@@ -204,7 +207,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
 
   const watch = async (rest: readonly string[]): Promise<number> => {
     const [id, ...args] = rest;
-    const { flagArgs, resume } = resumeFlags(args);
+    const { flagArgs, resume } = isHelp(args) ? { flagArgs: args, resume: {} } : resumeFlags(args);
     if (id === undefined) throw new UsageError("Give the id of an event.", CLI_EXIT_CODES["invalid-input"]);
     const event = catalog.events === undefined ? undefined : ownMember(catalog.events, id);
     let input: unknown = {};
@@ -255,10 +258,11 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       io.stdout(cliHelp(aliasUsage(alias), entry.description));
       return CLI_EXIT_CODES.value;
     }
-    const { flagArgs, resume } = alias.kind === "event" ? resumeFlags(rest) : { flagArgs: rest, resume: {} };
+    const schema = cliAliasInput(catalog, alias) ?? NO_FLAGS;
+    const read = positionalAsFlags(alias, schema, rest);
+    const { flagArgs, resume } = alias.kind === "event" ? resumeFlags(read) : { flagArgs: read, resume: {} };
     const run = async (input: unknown): Promise<number> =>
       alias.kind === "event" ? await follow(alias.id, input, resume) : await invoke(alias.id, input);
-    const schema = cliAliasInput(catalog, alias) ?? NO_FLAGS;
     if (schema.properties !== undefined) return await run({ ...alias.input, ...parseFlags(flagArgs, schema) });
     const [text = "{}", extra] = flagArgs;
     if (extra !== undefined) throw new UsageError(`Unexpected argument ${extra}.`, CLI_EXIT_CODES["invalid-input"]);
@@ -405,6 +409,14 @@ const jsonOf = (value: unknown): unknown => {
 };
 
 type Resume = { cursor?: string; maxAgeMs?: number };
+
+function positionalAsFlags(alias: CliAlias, schema: JsonObject, args: readonly string[]): readonly string[] {
+  if (alias.arguments === undefined) return args;
+  const read = cliReadArguments(args, cliPositions(alias, schema), cliValueFlags(alias, schema));
+  if ("missingValue" in read) throw new UsageError(`The flag ${read.missingValue} needs a value.`, CLI_EXIT_CODES["invalid-input"]);
+  if ("unexpected" in read) throw new UsageError(`Unexpected argument ${read.unexpected}.`, CLI_EXIT_CODES["invalid-input"]);
+  return read.args;
+}
 
 function resumeFlags(args: readonly string[]): { readonly flagArgs: string[]; readonly resume: Resume } {
   const flagArgs: string[] = [];

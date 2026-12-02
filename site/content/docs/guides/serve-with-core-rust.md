@@ -173,6 +173,7 @@ Each request gets its own session. `HttpSurface::with_request_context` and `McpS
 .alias_with("fan high", &fan_set, Fan { speed: FanSpeed::High })
 .alias_with("--on", &power_set, Power { on: true })
 .alias("aircon power", &power_set) // the prefix default of `aircon power`
+.alias_arguments("export", &status_export, ["path"]) // `aircon export status.json`
 ```
 
 `CliOptions::output(CliOutput::new()...)` adds a human form. Each command comes from the catalog: a server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-rust/). The server above has `finish_after_cancel()`, so after Ctrl+C it closes and ends the call with its value, and the program exits with 0.

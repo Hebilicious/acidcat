@@ -30,7 +30,7 @@ acid-cat conform --mcp <url> [--mcp-handshake] --mcp-stdio "<command>" --http <u
 
 ## check
 
-Tests catalogs against the JSON Schema of catalogs, and against the [catalog rules](/spec/conformance/#catalog) that the schema cannot express. It also checks each alias in `options.cli` against the [alias rules](/spec/surfaces/cli/#aliases).
+Tests catalogs against the JSON Schema of catalogs, and against the [catalog rules](/spec/conformance/#catalog) that the schema cannot express. It also checks each alias in `options.cli` against the [alias rules](/spec/surfaces/cli/#aliases), its [positional arguments](/spec/surfaces/cli/#positional-arguments) included.
 
 ```sh
 acid-cat check --strict aircon.acidcat.json

@@ -17,9 +17,12 @@ import {
   cliHelp,
   cliInputSchema,
   cliJsonArray,
+  cliPositions,
+  cliReadArguments,
   cliRepeatedItems,
   cliResolve,
   cliUsage,
+  cliValueFlags,
   commandPath,
   isCallFailure,
   isJsonObject,
@@ -27,7 +30,7 @@ import {
   ownMember,
   unavailable,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogDocument, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CatalogDocument, CliPosition, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Console, Context, Effect, Exit, Logger, Option, Predicate, Schema, Scope, Stdio, Stream } from "effect";
 import { Argument, CliConfig, CliError, CliOutput, Command, CommandSpec, Flag, Primitive } from "effect/cli";
 import type { HelpDoc } from "effect/cli";
@@ -122,6 +125,8 @@ interface AliasEntry {
   readonly description: string;
   readonly default: boolean;
   readonly flags: readonly string[];
+  readonly positions: readonly CliPosition[];
+  readonly valueFlags: readonly string[];
 }
 
 /**
@@ -137,6 +142,13 @@ const pathKey = (words: readonly string[]): string => words.join(" ");
 const SharedPrefixes = Context.Reference<ReadonlySet<string>>("@acid-cat/core-effect/Cli/SharedPrefixes", { defaultValue: () => new Set() });
 
 const CommandPaths = Context.Reference<ReadonlyArray<ReadonlyArray<string>>>("@acid-cat/core-effect/Cli/CommandPaths", { defaultValue: () => [] });
+
+interface ValueFlagsOfCommand {
+  readonly path: readonly string[];
+  readonly valueFlags: readonly string[];
+}
+
+const ValueFlagsOfCommands = Context.Reference<ReadonlyArray<ValueFlagsOfCommand>>("@acid-cat/core-effect/Cli/ValueFlagsOfCommands", { defaultValue: () => [] });
 
 /**
  * `effect/cli` reads a flag alias such as `--on` as a flag, never as a command, and the arguments of a process cannot
@@ -223,6 +235,11 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
 ): Effect.Effect<void | number, Exclude<E, CliError.CliError>, R | Command.Environment> => {
   const aliases = Context.get(command.annotations, Aliases);
   const paths = Context.get(command.annotations, CommandPaths);
+  const valueFlagsOfCommands = Context.get(command.annotations, ValueFlagsOfCommands);
+  const withValuesOfTheCommand = (args: readonly string[]) => {
+    const found = valueFlagsOfCommands.find(({ path }) => path.every((word, index) => args[index] === word));
+    return found === undefined || isHelp(args) ? args : withFlagValuesJoined(args, found.valueFlags);
+  };
   const settings = Context.get(command.annotations, OutputSettings);
   const claimed = new Set(settings?.flags?.flatMap(({ names }) => names) ?? []);
   const sharedPrefixes = Context.get(command.annotations, SharedPrefixes);
@@ -233,7 +250,7 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
     const runWith = Command.runWith(command, { version: options.version });
     const { builtIns } = yield* CliConfig.CliConfig;
     const args = dashesAsArguments(given);
-    if (aliases.length === 0) return yield* runWith(args);
+    if (aliases.length === 0) return yield* runWith(withValuesOfTheCommand(args));
     const taken = new Set(globalFlagsOfEveryCommand(command, builtIns).flatMap(flagNames));
     const clash = aliases.find(({ name }) => name.startsWith("--") && taken.has(name.slice(2)));
     if (clash !== undefined) return yield* Effect.die(new Error(`The alias ${clash.name} has the name of a flag of the command line.`));
@@ -243,7 +260,18 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
       return yield* Effect.die(new Error(`The default alias ${fallback.name} has the flag --${shadowed}, which is a flag of the command line.`));
     }
     const runAlias = (alias: AliasEntry, rest: readonly string[]) =>
-      rest.includes("--help") || rest.includes("-h") ? Console.log(cliHelp(alias.usage, alias.description)) : runWith([aliasSubcommandName(alias.name), ...rest]);
+      Effect.gen(function* () {
+        if (isHelp(rest)) return yield* Console.log(cliHelp(alias.usage, alias.description));
+        const subcommand = aliasSubcommandName(alias.name);
+        if (alias.positions.length === 0) return yield* runWith([subcommand, ...withFlagValuesJoined(rest, alias.valueFlags)]);
+        const read = cliReadArguments(rest, alias.positions, alias.valueFlags);
+        if (!("args" in read)) {
+          yield* Console.error("missingValue" in read ? `The flag ${read.missingValue} needs a value.` : `Unexpected argument ${read.unexpected}.`);
+          process.exitCode = CLI_EXIT_CODES["invalid-input"];
+          return;
+        }
+        return yield* runWith([subcommand, ...withFlagValuesJoined(read.args, alias.valueFlags)]);
+      });
     const named = cliAliasOfArgs(aliases, paths, args);
     if (named !== undefined && "unknownCommand" in named) {
       yield* Console.error(`There is no command ${named.unknownCommand.join(" ")}.`);
@@ -254,7 +282,7 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
     const [first] = args;
     const startsDefault = first === undefined || (first.startsWith("--") && !taken.has(longFlagName(first)));
     if (fallback !== undefined && startsDefault) return yield* runAlias(fallback, args);
-    return yield* runWith(args);
+    return yield* runWith(withValuesOfTheCommand(args));
   });
   const program = Effect.gen(function* () {
     const args = yield* (yield* Stdio.Stdio).args;
@@ -310,6 +338,8 @@ function globalFlagsOfEveryCommand(command: Command.Command.Any, builtIns: Built
   return flags;
 }
 
+const isHelp = (args: readonly string[]): boolean => args.includes("--help") || args.includes("-h");
+
 const flagNames = (flag: CommandSpec.Flag): readonly string[] => [flag.name, ...flag.aliases, ...(flag.negation === undefined ? [] : [flag.negation])];
 
 const longFlagName = (arg: string): string => arg.slice(2).split("=", 1)[0] ?? "";
@@ -326,6 +356,24 @@ function dashesAsArguments(args: readonly string[]): readonly string[] {
     if (arg !== "--") result.push(arg);
     else if (previous !== undefined && previous.startsWith("--") && previous.length > 2 && !previous.includes("=")) result[result.length - 1] = `${previous}=--`;
     else return [...result, "--", ...args.slice(index)];
+  }
+  return result;
+}
+
+/**
+ * `effect/cli` reads each argument that starts with `-`, other than a negative number, as a flag, so it never takes it
+ * as the value of the flag before it (spec/surfaces/cli.md#commands).
+ */
+function withFlagValuesJoined(args: readonly string[], valueFlags: readonly string[]): readonly string[] {
+  const result: string[] = [];
+  let pending: string | undefined;
+  for (const [index, arg] of args.entries()) {
+    if (pending !== undefined) {
+      result.push(`${pending}=${arg}`);
+      pending = undefined;
+    } else if (arg === "--") return [...result, ...args.slice(index)];
+    else if (valueFlags.includes(arg) && index + 1 < args.length) pending = arg;
+    else result.push(arg);
   }
   return result;
 }
@@ -442,7 +490,8 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
       Command.withDescription(capability.description),
       Command.annotate(HelpText, cliHelp(usageOf(id, capability.input), capability.description)),
     );
-    return { path, leaf };
+    const valueFlags = cliValueFlags({ kind: "capability" }, capability.input === undefined ? undefined : cliInputSchema(capability.input, types));
+    return { path, leaf, valueFlags };
   });
 
   const invokeJson = (id: string, text: string) =>
@@ -578,7 +627,8 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
       if (name in properties) throw new Error(filled(MESSAGES.resumeProperty, { id, flag: name }));
     }
     const help = cliHelp(cliEventUsage(options.name, id, schema), event.description);
-    return followCommand(id, id, schema, undefined, (made) => made.pipe(Command.withDescription(event.description), Command.annotate(HelpText, help)));
+    const watcher = followCommand(id, id, schema, undefined, (made) => made.pipe(Command.withDescription(event.description), Command.annotate(HelpText, help)));
+    return { watcher, path: ["watch", id], valueFlags: cliValueFlags({ kind: "event" }, schema) };
   });
   const watch = Command.make("watch").pipe(
     Command.withDescription(
@@ -586,7 +636,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
         ? "Follow an event by its id. Each occurrence goes to standard output as one line of JSON."
         : "Follow an event by its id. Each occurrence goes to standard output, as one line of JSON or in the human form.",
     ),
-    Command.withSubcommands(watchers),
+    Command.withSubcommands(watchers.map(({ watcher }) => watcher)),
   );
 
   const { aliases, default: defaultAlias, errors: aliasErrors } = cliAliases(catalog, target);
@@ -601,6 +651,8 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
       description: described.description,
       default: alias.name === defaultAlias?.name,
       flags: cliAliasFlagNames(catalog, alias),
+      positions: cliPositions(alias, schema),
+      valueFlags: cliValueFlags(alias, schema),
     };
     const finish: Finish = (made) => made.pipe(Command.withDescription(described.description), Command.unlisted);
     const name = aliasSubcommandName(alias.name);
@@ -628,6 +680,10 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     Command.annotate(
       CommandPaths,
       leaves.map(({ path }) => path),
+    ),
+    Command.annotate(
+      ValueFlagsOfCommands,
+      [...leaves, ...watchers].map(({ path, valueFlags }) => ({ path, valueFlags })),
     ),
     Command.annotate(OutputSettings, options.output),
   );

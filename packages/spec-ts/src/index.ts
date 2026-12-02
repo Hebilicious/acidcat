@@ -299,6 +299,8 @@ export interface CliAlias {
   readonly kind: "capability" | "event";
   readonly id: string;
   readonly input?: JsonObject;
+  /** The names of the properties that the alias takes as positional arguments, in order. Absent when there are none. */
+  readonly arguments?: readonly string[];
 }
 
 export interface CliAliases {
@@ -352,7 +354,7 @@ export function cliAliases(catalog: CatalogDocument, target: string): CliAliases
       problem(ALIAS_MESSAGES.badTarget);
       continue;
     }
-    const unknown = Object.keys(value).filter((key) => key !== "capability" && key !== "event" && key !== "input" && !key.startsWith("x-"));
+    const unknown = Object.keys(value).filter((key) => !ALIAS_MEMBERS.has(key) && !key.startsWith("x-"));
     if (unknown.length > 0) {
       problem(ALIAS_MESSAGES.unknownMember, { members: unknown.join(", ") });
       continue;
@@ -364,26 +366,40 @@ export function cliAliases(catalog: CatalogDocument, target: string): CliAliases
       problem(ALIAS_MESSAGES.notInTarget, { id, kind: kind === "event" ? "an event" : "a capability" });
       continue;
     }
-    if (value.input === undefined) {
-      aliases.push({ name, kind, id });
-      continue;
-    }
-    if (!isJsonObject(value.input)) {
+    const input = entries.get(id);
+    const schema = input === undefined ? undefined : resolveType(input, types);
+    const properties = isJsonObject(schema?.properties) ? schema.properties : undefined;
+    const fixed = value.input;
+    if (fixed !== undefined && !isJsonObject(fixed)) {
       problem(ALIAS_MESSAGES.inputNotObject);
       continue;
     }
-    const input = entries.get(id);
-    const properties = input === undefined ? undefined : resolveType(input, types).properties;
-    if (!isJsonObject(properties)) {
+    if (fixed !== undefined && properties === undefined) {
       problem(ALIAS_MESSAGES.noProperties, { id });
       continue;
     }
-    const extra = Object.keys(value.input).filter((key) => !Object.hasOwn(properties, key));
+    const extra = fixed === undefined ? [] : Object.keys(fixed).filter((key) => properties !== undefined && !Object.hasOwn(properties, key));
     if (extra.length > 0) {
       problem(ALIAS_MESSAGES.notAProperty, { members: extra.join(", "), id });
       continue;
     }
-    aliases.push({ name, kind, id, input: value.input });
+    const positional = value.arguments;
+    const found = argumentsProblem(name, id, positional, [...paths], properties === undefined ? undefined : { properties, required: stringsOf(schema?.required), fixed, types });
+    if (found !== undefined) {
+      problem(found.template, found.parts);
+      continue;
+    }
+    aliases.push({
+      name,
+      kind,
+      id,
+      ...(fixed === undefined ? {} : { input: fixed }),
+      ...(isStrings(positional) && positional.length > 0 ? { arguments: positional } : {}),
+    });
+  }
+  for (const alias of aliases) {
+    const grouped = !alias.name.startsWith("--") && !alias.name.includes(" ") && aliases.some((other) => other.name.startsWith(`${alias.name} `));
+    if (grouped && (alias.arguments ?? []).length > 0) errors.push(filled(ALIAS_MESSAGES.groupArguments, { where, name: alias.name }));
   }
 
   const named = settings.default;
@@ -394,6 +410,7 @@ export function cliAliases(catalog: CatalogDocument, target: string): CliAliases
     return { aliases, default: undefined, errors };
   }
   if (fallback === undefined) return { aliases, default: undefined, errors };
+  if ((fallback.arguments ?? []).length > 0) errors.push(filled(ALIAS_MESSAGES.defaultArguments, { where, name: fallback.name }));
   const flags = cliAliasFlagNames(catalog, fallback);
   for (const reserved of CLI_RESERVED_FLAGS) {
     if (flags.includes(reserved.slice(2))) errors.push(filled(ALIAS_MESSAGES.defaultHasReservedFlag, { where, name: fallback.name, flag: reserved }));
@@ -427,21 +444,149 @@ export function cliAliasFlagNames(catalog: CatalogDocument, alias: CliAlias): re
  * (spec/surfaces/cli.md#aliases).
  */
 export function cliAliasSchema(input: JsonObject, fixed: JsonObject | undefined): JsonObject {
-  if (fixed === undefined || !isJsonObject(input.properties)) return input;
-  const properties = Object.fromEntries(Object.entries(input.properties).filter(([name]) => !Object.hasOwn(fixed, name)));
-  const required = stringsOf(input.required).filter((name) => !Object.hasOwn(fixed, name));
+  return fixed === undefined ? input : withoutProperties(input, Object.keys(fixed));
+}
+
+function withoutProperties(input: JsonObject, names: readonly string[]): JsonObject {
+  if (names.length === 0 || !isJsonObject(input.properties)) return input;
+  const properties = Object.fromEntries(Object.entries(input.properties).filter(([name]) => !names.includes(name)));
+  const required = stringsOf(input.required).filter((name) => !names.includes(name));
   const { required: _, ...rest } = input;
   return { ...rest, properties, ...(required.length > 0 ? { required } : {}) };
 }
 
 /**
  * The `usage` of an alias in `list` (spec/surfaces/cli.md#aliases). `input` is the input schema of the alias, from
- * `cliAliasInput`, or `undefined` when it has no input. The usage of an alias of an event ends with the cursor flags.
+ * `cliAliasInput`, or `undefined` when it has no input. The positional arguments come after the name, then the flags of
+ * the other properties. The usage of an alias of an event ends with the cursor flags.
  */
-export function cliAliasUsage(program: string, alias: Pick<CliAlias, "name" | "kind">, input: JsonObject | undefined): string {
-  const flags = input === undefined ? [] : input.properties === undefined ? ["'<json>'"] : cliFlags(input);
+export function cliAliasUsage(program: string, alias: Pick<CliAlias, "name" | "kind" | "arguments">, input: JsonObject | undefined): string {
+  const positional = alias.arguments ?? [];
+  const flags =
+    input === undefined ? [] : input.properties === undefined ? ["'<json>'"] : [...cliPositionalUsage(input, positional), ...cliFlags(withoutProperties(input, positional))];
   const resume = alias.kind === "event" ? ["[--cursor <string>] [--max-age-ms <integer>]"] : [];
   return [program, alias.name, ...flags, ...resume].join(" ");
+}
+
+function cliPositionalUsage(input: JsonObject, names: readonly string[]): string[] {
+  const required = stringsOf(input.required);
+  return positionalProperties(input, names).map(({ name, property, items }) => {
+    const values = (items ?? property).enum;
+    const part = `<${isStringEnum(values) ? values.join("|") : name}>${items === undefined ? "" : "..."}`;
+    return required.includes(name) ? part : `[${part}]`;
+  });
+}
+
+function positionalProperties(input: JsonObject | undefined, names: readonly string[]) {
+  const properties = objectOrEmpty(input?.properties);
+  const definitions = objectOrEmpty(input?.$defs);
+  return names.map((name) => {
+    const property = cliResolve(objectOrEmpty(properties[name]), definitions);
+    return { name, property, items: cliRepeatedItems(property, definitions) };
+  });
+}
+
+/** A positional argument of an alias (spec/surfaces/cli.md#aliases). Only the last one can be repeated. */
+export interface CliPosition {
+  readonly name: string;
+  readonly repeated: boolean;
+}
+
+/** The positional arguments of an alias. `input` is the input schema of the alias, from `cliAliasInput`. */
+export function cliPositions(alias: Pick<CliAlias, "arguments">, input: JsonObject | undefined): readonly CliPosition[] {
+  return positionalProperties(input, alias.arguments ?? []).map(({ name, items }) => ({ name, repeated: items !== undefined }));
+}
+
+/**
+ * The flags that take a value of the command of a capability or an event, or of an alias, with `--`: each property of
+ * `input` that is not a boolean, and the cursor flags of an event. `input` is the input schema from `cliInputSchema`,
+ * or from `cliAliasInput` for an alias.
+ */
+export function cliValueFlags(command: Pick<CliAlias, "kind">, input: JsonObject | undefined): readonly string[] {
+  const properties = objectOrEmpty(input?.properties);
+  const definitions = objectOrEmpty(input?.$defs);
+  const flags = Object.keys(properties).filter((name) => cliResolve(objectOrEmpty(properties[name]), definitions).type !== "boolean");
+  return [...flags, ...(command.kind === "event" ? CLI_RESUME_FLAGS : [])].map((name) => `--${name}`);
+}
+
+/**
+ * The arguments after the name of an alias, with each positional value in the flag form `--name=value`
+ * (spec/surfaces/cli.md#positional-arguments). A flag in `valueFlags` with no `=` takes the next argument as its
+ * value, also when that argument starts with `-`. Each other argument that starts with `-` is a flag. The positional
+ * values fill, in order, the positions whose properties are not given as flags. A repeated last position takes each
+ * remaining value. The result is the last argument if it is a flag with no value, or else the first positional value
+ * with no position, or else the arguments.
+ */
+export function cliReadArguments(
+  args: readonly string[],
+  positions: readonly CliPosition[],
+  valueFlags: readonly string[],
+): { readonly args: readonly string[] } | { readonly unexpected: string } | { readonly missingValue: string } {
+  const roles: ("flag" | "value of a flag" | "positional")[] = [];
+  const takesValue = (index: number) => {
+    const arg = args[index];
+    return roles[index] === "flag" && arg !== undefined && !arg.includes("=") && valueFlags.includes(arg);
+  };
+  for (const [index, arg] of args.entries()) roles.push(takesValue(index - 1) ? "value of a flag" : arg.startsWith("-") ? "flag" : "positional");
+  const last = args.at(-1);
+  if (last !== undefined && takesValue(args.length - 1)) return { missingValue: last };
+  const given = args.filter((arg, index) => roles[index] === "flag" && arg.startsWith("--")).map((arg) => arg.slice(2).split("=", 1)[0]);
+  const open = positions.filter(({ name }) => !given.includes(name));
+  const read: string[] = [];
+  let next = 0;
+  for (const [index, arg] of args.entries()) {
+    const position = open[next];
+    if (roles[index] !== "positional") read.push(arg);
+    else if (position === undefined) return { unexpected: arg };
+    else {
+      read.push(`--${position.name}=${arg}`);
+      if (!position.repeated) next += 1;
+    }
+  }
+  return { args: read };
+}
+
+const ALIAS_MEMBERS = new Set(["capability", "event", "input", "arguments"]);
+
+const isStrings = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
+
+interface InputProperties {
+  readonly properties: JsonObject;
+  readonly required: readonly string[];
+  readonly fixed: JsonObject | undefined;
+  readonly types: { readonly [name: string]: JsonObject };
+}
+
+function argumentsProblem(
+  name: string,
+  id: string,
+  positional: unknown,
+  paths: readonly string[],
+  input: InputProperties | undefined,
+): { readonly template: string; readonly parts?: { readonly [part: string]: string } } | undefined {
+  if (positional === undefined) return undefined;
+  if (!isStrings(positional)) return { template: ALIAS_MESSAGES.argumentsNotList };
+  if (positional.length === 0) return undefined;
+  if (name.startsWith("--")) return { template: ALIAS_MESSAGES.flagAliasArguments };
+  if (paths.some((path) => path.startsWith(`${name} `))) return { template: ALIAS_MESSAGES.prefixDefaultArguments };
+  if (input === undefined) return { template: ALIAS_MESSAGES.argumentsNoProperties, parts: { id } };
+  for (const [index, argument] of positional.entries()) {
+    const parts = { argument };
+    const declared = ownMember(input.properties, argument);
+    if (declared === undefined) return { template: ALIAS_MESSAGES.argumentNotAProperty, parts: { argument, id } };
+    if (input.fixed !== undefined && Object.hasOwn(input.fixed, argument)) return { template: ALIAS_MESSAGES.argumentFixed, parts };
+    if (positional.slice(0, index).includes(argument)) return { template: ALIAS_MESSAGES.argumentTwice, parts };
+    const property = cliResolve(objectOrEmpty(declared), input.types);
+    const repeated = cliRepeatedItems(property, input.types) !== undefined;
+    if (!repeated && !isStringEnum(property.enum) && property.type !== "integer" && property.type !== "number" && property.type !== "string") {
+      return { template: ALIAS_MESSAGES.argumentKind, parts };
+    }
+    if (repeated && index + 1 < positional.length) return { template: ALIAS_MESSAGES.repeatedNotLast, parts };
+    if (!input.required.includes(argument) && positional.slice(index + 1).some((later) => input.required.includes(later))) {
+      return { template: ALIAS_MESSAGES.optionalBeforeRequired, parts };
+    }
+  }
+  return undefined;
 }
 
 const isOneOf = (names: readonly string[], name: string): boolean => names.includes(name);

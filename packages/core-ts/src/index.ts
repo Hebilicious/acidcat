@@ -1,4 +1,4 @@
-export { capabilitiesFor, catalogOf, cliAlias, cliAliasDefault, defineApp, defineCapability, defineEvent, eventsFor, renderCatalog, withJsonSchema } from "./app.ts";
+export { capabilitiesFor, catalogOf, cliAlias, cliAliasArguments, cliAliasDefault, defineApp, defineCapability, defineEvent, eventsFor, renderCatalog, withJsonSchema } from "./app.ts";
 export type {
   AnyCapability,
   AnyEventDefinition,

@@ -453,6 +453,12 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                             "aircon power": {
                                 "capability": "aircon.power.set"
                             },
+                            "export": {
+                                "arguments": [
+                                    "path"
+                                ],
+                                "capability": "aircon.status.export"
+                            },
                             "fan": {
                                 "capability": "aircon.fan.set"
                             },
