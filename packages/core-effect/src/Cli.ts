@@ -516,27 +516,28 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     return { path, leaf, valueFlags };
   });
 
+  // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
   const invokeJson = (id: string, given: string) =>
-    withJsonText(given, (text) => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
-        return Effect.scoped(
-          Effect.gen(function* () {
-            if (ownMember(catalog.capabilities, id) === undefined) return yield* print(id, { kind: "unknown-capability", message: `There is no capability ${id}.` });
-            const provider = yield* openProvider;
-            const availability = yield* Effect.result(availabilityOf(provider, [id]));
-            if (availability._tag === "Failure") return yield* print(id, availability.failure);
-            const [state] = availability.success;
-            if (state !== undefined && !state.available) return yield* print(id, { kind: "unavailable", message: state.reason });
-            return yield* print(id, { kind: "invalid-input", message: "The input is not JSON." });
-          }),
-        );
-      }
-      return invoke(id, parsed);
-    });
+    ownMember(catalog.capabilities, id) === undefined
+      ? print(id, { kind: "unknown-capability", message: `There is no capability ${id}.` })
+      : withJsonText(given, (text) => {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            return Effect.scoped(
+              Effect.gen(function* () {
+                const provider = yield* openProvider;
+                const availability = yield* Effect.result(availabilityOf(provider, [id]));
+                if (availability._tag === "Failure") return yield* print(id, availability.failure);
+                const [state] = availability.success;
+                if (state !== undefined && !state.available) return yield* print(id, { kind: "unavailable", message: state.reason });
+                return yield* print(id, { kind: "invalid-input", message: "The input is not JSON." });
+              }),
+            );
+          }
+          return invoke(id, parsed);
+        });
 
   const jsonInput = { input: Argument.String("input").pipe(Argument.withDescription("The input as JSON"), Argument.withDefault("{}")) };
 
@@ -856,8 +857,8 @@ const orInvalidInput = <A, B, E, R>(read: Effect.Effect<A, string>, run: (value:
 const withJsonText = <A, E, R>(given: string, run: (text: string) => Effect.Effect<A, E, R>) =>
   given === STANDARD_INPUT ? orInvalidInput(standardInputText, run) : Effect.suspend(() => run(given));
 
-const valueFromStandardInput = (from: FromStandardInput, text: string) =>
-  from.reads === "document" || isJsonText(text) ? Effect.succeed(from.reads === "document" ? text : JSON.parse(text)) : Effect.fail(`The flag --${from.name} must be JSON.`);
+const valueFromStandardInput = (from: FromStandardInput, text: string): Effect.Effect<unknown, string> =>
+  from.reads === "document" ? Effect.succeed(text) : Effect.mapError(decodeJson(text), () => `The flag --${from.name} must be JSON.`);
 
 const withStandardInput = <A, E, R>(input: Record<string, unknown>, run: (input: Record<string, unknown>) => Effect.Effect<A, E, R>) => {
   const reading = Object.values(input).filter((value) => value instanceof FromStandardInput);

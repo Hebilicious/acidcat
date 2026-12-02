@@ -314,8 +314,27 @@ function checkStandardInput(check: Define, command: readonly string[]): void {
       expectEqual(occurrencesIn(result.stdout, "fixture.echoes").map((occurrence) => occurrence.data), [JSON.parse(json)], `the data of the occurrences of ${args.join(" ")} -`);
     }
   });
+  check("a command line with an error beside the value - has the outcome of a valid value in place of -, and does not wait for standard input", STANDARD_INPUT, async (signal) => {
+    const lines = [
+      [["call", "no.such.id"], ["-"], ["{}"]],
+      [["fixture", "read", "--data"], ["-"], ["{}"]],
+      [["fixture", "read", "--bogus", "x", "--text"], ["-"], ["t"]],
+      [["fixture", "flags", "--mode", "bad", "--extra"], ["-"], ["{}"]],
+      [["read", "--data"], ["-"], ["{}"]],
+      [["raw"], ["-", "extra"], ["{}", "extra"]],
+      [["watch", "fixture.echoes"], ["-", "extra"], ["{}", "extra"]],
+      [["echoes"], ["-", "--max-age-ms", "x"], ["{}", "--max-age-ms", "x"]],
+    ] as const;
+    await Promise.all(
+      lines.map(async ([start, reading, valid]) => {
+        const [result, inline] = await Promise.all([run(signal, "open", ...start, ...reading), run(signal, "empty", ...start, ...valid)]);
+        expectSame(result, inline, [...start, ...reading].join(" "));
+        expectEqual(result.stderr, inline.stderr, `standard error of ${[...start, ...reading].join(" ")}`);
+      }),
+    );
+  });
   check("two values - in one call are invalid input, and the program does not call the capability", STANDARD_INPUT, async (signal) => {
-    const result = await run(signal, bytes(json), "fixture", "read", "--text", "-", "--data", "-");
+    const result = await run(signal, "open", "fixture", "read", "--text", "-", "--data", "-");
     await expectUsageError(Promise.resolve(result), 3);
     expect(result.stderr !== "", "standard error must tell why the input is not valid");
   });

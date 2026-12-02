@@ -837,17 +837,19 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 let id = args.get(1).ok_or_else(|| {
                     usage_error("Give the id of a capability.", exit::INVALID_INPUT)
                 })?;
+                // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
+                if !capability_ids.contains(id) {
+                    let failure = CallFailure::new(
+                        Kind::UnknownCapability,
+                        format!("There is no capability {id}."),
+                    );
+                    return Ok(printer.call_failure(io, &failure));
+                }
                 let text = json_text(args.get(2), io)?;
                 let Ok(input) = serde_json::from_str::<Value>(&text) else {
-                    // Text that is not JSON is invalid input, but the kinds before it in spec/invocation.md#call-failures
-                    // come first: cancelled, unknown-capability and unavailable.
+                    // Text that is not JSON is invalid input, but cancelled and unavailable come first.
                     let failure = if io.cancel.is_cancelled() {
                         CallFailure::cancelled()
-                    } else if !capability_ids.contains(id) {
-                        CallFailure::new(
-                            Kind::UnknownCapability,
-                            format!("There is no capability {id}."),
-                        )
                     } else {
                         invalid_json(provider, id, &io.cancel).await
                     };
@@ -2270,12 +2272,7 @@ fn parse_flags(
         };
         input.insert(name, value);
     }
-    if let Some((name, property)) = from_standard_input
-        && !input.contains_key(name)
-    {
-        let text = standard_input_text(io)?;
-        input.insert(name.to_owned(), value_of(name, &text, property)?);
-    }
+    let from_standard_input = from_standard_input.filter(|(name, _)| !input.contains_key(*name));
     for name in schema
         .get("required")
         .and_then(Value::as_array)
@@ -2283,12 +2280,16 @@ fn parse_flags(
         .flatten()
         .filter_map(Value::as_str)
     {
-        if !input.contains_key(name) {
+        if !input.contains_key(name) && from_standard_input.is_none_or(|(read, _)| read != name) {
             return Err(usage_error(
                 format!("The flag --{name} is required."),
                 exit::INVALID_INPUT,
             ));
         }
+    }
+    if let Some((name, property)) = from_standard_input {
+        let text = standard_input_text(io)?;
+        input.insert(name.to_owned(), value_of(name, &text, property)?);
     }
     Ok(input)
 }

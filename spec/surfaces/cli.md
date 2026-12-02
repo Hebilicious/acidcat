@@ -72,7 +72,12 @@ cat findings.json | review submit --findings -
 review call review.submit - < input.json
 ```
 
-- **Document input.** A **document input** is a top-level property of an input schema with the two rules of a [document output](#documents), **String** and **Media type**, for the property schema and the type that its `$ref` refers to. For example, `{ "type": "string", "contentMediaType": "text/plain" }`.
+- **Document input.** A **document input** is a top-level property of an input schema with these two rules:
+
+  1. Its flag value is the text: the row `string` of the table in [Commands](#commands).
+  2. It has the two rules of a [document output](#documents), **String** and **Media type**, for the property schema and the type that its `$ref` refers to.
+
+  For example, `{ "type": "string", "contentMediaType": "text/plain" }`, or a `$ref` to a type with `type: "string"` and `contentMediaType`. A property schema with `type: "string"` and `contentMediaType` beside a `$ref` to a type with no `type` is not a document input: the flag uses the type that the `$ref` refers to, so the row is "Other", and the flag takes JSON text.
 - **Values.** The value `-` reads standard input when it is one of these:
 
   1. The value of a flag that takes JSON text: a property schema of the row "Other" of the table in [Commands](#commands), or an `array` that takes JSON text.
@@ -83,6 +88,13 @@ review call review.submit - < input.json
 - **Other values.** For each other value, `-` is the text `-`, and the program does not read standard input: for example `--path -` for a `string` with no `contentMediaType`, and an item of a repeated flag.
 - **Text.** The program reads the bytes of standard input up to its end, as UTF-8. For a document input, the value is that text exactly: the program adds and removes no line feed, and an empty standard input gives the empty string. For JSON text, the program reads the text as it reads the same text in an argument. Thus standard input that is not JSON has the outcome of the same text in an argument.
 - **Errors.** One value at most in each call can read standard input. With two values that read standard input, the input is not valid. Standard input that is not UTF-8 is not valid. In each case, the program writes the error to standard error and does not call the capability or subscribe, and the exit code is 3, as [Outcomes](#outcomes) tells.
+- **Order.** The program reads standard input last. First, it makes each check that does not need the text of standard input:
+
+  1. The capability, the event or the alias is in the target.
+  2. Each other argument is valid: no unknown flag, no missing required flag, no value that is not valid, and no argument too many.
+  3. One value at most reads standard input.
+
+  If a check fails, the program does not read standard input. For the first two checks, the outcome is the outcome of the same command line with a valid value in place of `-`. For example, `call no.such.id -` exits with code 2 at once, as `call no.such.id '{}'` does, also when standard input never ends.
 - **No wait.** The program reads standard input only for a value `-` that reads it. A command with no such value does not read standard input, and does not wait for its end.
 - **Usage.** The usage of a document input is `<document>`, as [Commands](#commands) tells. Thus `list` and `--help` tell which values accept `-`: each value shown as `<json>` or `<document>`, and `'<json>'`.
 

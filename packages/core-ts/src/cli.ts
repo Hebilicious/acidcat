@@ -386,13 +386,13 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     if (first === "call") {
       const [id, text = "{}"] = rest;
       if (id === undefined) throw new UsageError("Give the id of a capability.", CLI_EXIT_CODES["invalid-input"]);
+      // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
+      if (ownMember(catalog.capabilities, id) === undefined) return print({ kind: "unknown-capability", message: `There is no capability ${id}.` });
       const json = await jsonInput(text);
       let input: unknown;
       try {
         input = JSON.parse(json);
       } catch {
-        // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
-        if (ownMember(catalog.capabilities, id) === undefined) return print({ kind: "unknown-capability", message: `There is no capability ${id}.` });
         const state = await availabilityOf(id);
         if (!state.available) return print({ kind: "unavailable", message: state.reason });
         return print({ kind: "invalid-input", message: "The input is not JSON." });
