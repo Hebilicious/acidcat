@@ -168,6 +168,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.mcp.serve", catalog.Capability{
 			Description: "Serve the unit to one agent through standard input and output.",
 			Audience:    []string{"cli"},
+			Input:       schema{"type": "object", "properties": schema{"textOnly": schema{"type": "boolean"}}},
 		}).
 		Capability("aircon.firmware.update", catalog.Capability{
 			Description: "Install the latest firmware. The unit restarts and is offline for about a minute.",

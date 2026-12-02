@@ -6,7 +6,7 @@ import conformanceFixture from "@acid-cat/cli/conformance/fixture.acidcat.json" 
 import { isJsonObject } from "@acid-cat/spec-ts";
 import { z } from "zod";
 
-import { AVAILABLE, CallFailureError, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli } from "../src/index.ts";
+import { AVAILABLE, CallFailureError, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli, runMcpStdio } from "../src/index.ts";
 import type { App, CliAlias, CliOptions, ModelContextTool, Outcome } from "../src/index.ts";
 import { fixture, Holds, options, readJson, Switch, toJsonSchema, Watchers } from "./fixture.ts";
 import type { Context } from "./fixture.ts";
@@ -504,3 +504,38 @@ test("WebMCP: a failed update keeps the last tools, and retry registers them aga
   assert.equal(installWebMcp(session), undefined);
 });
 
+
+test("with textOnly, the MCP surface through HTTP and stdio lists no outputSchema, and gives each value only as JSON text", async () => {
+  const app = defineApp({
+    targets: { mcp: { surfaces: ["mcp"] } },
+    capabilities: [defineCapability({ id: "probe.echo", description: "Echo the text.", audience: ["mcp"], input: z.object({ text: z.string() }), output: z.object({ text: z.string() }), run: (input) => ok(input) })],
+  });
+  const meta = { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } };
+  const list = { jsonrpc: "2.0", id: 1, method: "tools/list", params: meta };
+  const call = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "probe.echo", arguments: { text: "hi" }, ...meta } };
+  const answerSchema = z.object({ result: z.record(z.string(), z.unknown()) });
+
+  const handler = mcpHandler(app, { name: "probe", version: "0.0.0", context: {}, toJsonSchema, textOnly: true });
+  const post = async (message: typeof list | typeof call) => {
+    const headers = { "Content-Type": "application/json", "mcp-method": message.method, "mcp-protocol-version": "2026-07-28", ...("name" in message.params ? { "mcp-name": message.params.name } : {}) };
+    return (await readJson(await handler(new Request("https://probe.example/mcp", { method: "POST", headers, body: JSON.stringify(message) })), answerSchema)).result;
+  };
+  const viaHttp = [await post(list), await post(call)];
+
+  const written: unknown[] = [];
+  const { promise: answered, resolve } = Promise.withResolvers<void>();
+  async function* input() {
+    yield `${JSON.stringify(list)}\n${JSON.stringify(call)}\n`;
+    await answered;
+  }
+  await runMcpStdio(app, { name: "probe", version: "0.0.0", context: {}, toJsonSchema, textOnly: true }, { input: input(), write: (text) => (written.push(JSON.parse(text)), written.length === 2 && resolve()) });
+  const viaStdio = written.map((each) => answerSchema.parse(each).result);
+
+  const toolsSchema = z.object({ tools: z.array(z.record(z.string(), z.unknown())) });
+  for (const [listed, result] of [viaHttp, viaStdio]) {
+    const { tools } = toolsSchema.parse(listed);
+    assert.deepEqual(tools.map((tool) => [tool["name"], "outputSchema" in tool]), [["probe.echo", false]]);
+    assert.equal(result !== undefined && "structuredContent" in result, false);
+    assert.deepEqual(result?.["content"], [{ type: "text", text: '{"text":"hi"}' }]);
+  }
+});

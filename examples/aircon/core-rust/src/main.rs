@@ -13,11 +13,11 @@ use tokio::sync::{broadcast, watch};
 mod catalog;
 
 use catalog::{
-    AirconFanSetInput, AirconModeSetInput, AirconPowerSetInput, AirconScheduleSetInput,
-    AirconServerRunInput, AirconStatusExportInput, AirconStatusRestoreInput,
-    AirconTemperatureSetInput, FailureOffline, FailureOfflineOrPoweredOff,
-    FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed, Mode, Offline, Schedule,
-    Status,
+    AirconFanSetInput, AirconMcpServeInput, AirconModeSetInput, AirconPowerSetInput,
+    AirconScheduleSetInput, AirconServerRunInput, AirconStatusExportInput,
+    AirconStatusRestoreInput, AirconTemperatureSetInput, FailureOffline,
+    FailureOfflineOrPoweredOff, FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed,
+    Mode, Offline, Schedule, Status,
 };
 
 pub struct Unit {
@@ -124,13 +124,16 @@ fn serving(app: App<Unit>) -> App<Unit> {
                 .await
             }),
     )
-    .capability(
-        catalog::aircon_mcp_serve::<Unit>().run(|(), call| async move {
-            let options = McpStdioOptions::new("aircon", "0.1.0");
+    .capability(catalog::aircon_mcp_serve::<Unit>().run(
+        |AirconMcpServeInput { text_only }, call| async move {
+            let options = McpStdioOptions {
+                text_only: text_only.unwrap_or(false),
+                ..McpStdioOptions::new("aircon", "0.1.0")
+            };
             serve_stdio(call.application(), call.context_arc(), options).await;
             Ok(())
-        }),
-    )
+        },
+    ))
 }
 
 fn word(value: impl Serialize) -> String {

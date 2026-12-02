@@ -241,7 +241,15 @@
       "description": "Serve the unit to one agent through standard input and output.",
       "audience": [
         "cli"
-      ]
+      ],
+      "input": {
+        "properties": {
+          "textOnly": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
     },
     "aircon.mode.set": {
       "description": "Choose how the unit runs.",

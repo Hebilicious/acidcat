@@ -44,6 +44,11 @@ export interface McpSettings {
    * description of the application.
    */
   readonly instructions?: string | undefined;
+  /**
+   * Serve the tools as text only (spec/surfaces/mcp.md#tools): no tool has `outputSchema`, and a tool result gives a
+   * value only as its text content, with no `structuredContent`. The default is `false`.
+   */
+  readonly textOnly?: boolean | undefined;
   /** The origins that can call the server. A request with no `Origin` header is accepted. The default is no origin. */
   readonly allowedOrigins?: readonly string[] | undefined;
   readonly toJsonSchema?: ToJsonSchema | undefined;
@@ -279,7 +284,7 @@ async function answer(session: Session, message: JsonRpcRequest, options: McpSet
         true,
       );
     case "tools/list":
-      return complete({ tools: listTools(session) }, true);
+      return complete({ tools: listTools(session, options.textOnly === true) }, true);
     case "tools/call": {
       const name = message.name ?? "";
       const handle = session.handles.get(name);
@@ -287,7 +292,7 @@ async function answer(session: Session, message: JsonRpcRequest, options: McpSet
         return error(200, id, MCP_UNKNOWN_TOOL, `Tool '${name}' not found`);
       }
       const outcome = await session.invoke(name, message.arguments ?? {}, { signal });
-      return complete(mcpToolResult(outcome, hasObjectOutput(session, name)));
+      return complete(mcpToolResult(outcome, options.textOnly !== true && hasObjectOutput(session, name)));
     }
     case "events/list":
       if (!servesEvents(session)) break;
@@ -308,7 +313,7 @@ function inputSchemaOf(session: Session, message: JsonRpcRequest): JsonObject | 
 
 const toolInputSchema = (session: Session, input: JsonObject | undefined): JsonObject => bundle(input ?? { type: "object" }, session.catalog.$defs ?? {});
 
-export function listTools(session: Session) {
+export function listTools(session: Session, textOnly: boolean) {
   const types = session.catalog.$defs ?? {};
   return [...session.handles.values()]
     .filter((handle) => handle.availability.getSnapshot().available)
@@ -320,7 +325,7 @@ export function listTools(session: Session) {
         name: handle.id,
         description: capability.description,
         inputSchema: toolInputSchema(session, capability.input),
-        ...(output?.type === "object" ? { outputSchema: output } : {}),
+        ...(!textOnly && output?.type === "object" ? { outputSchema: output } : {}),
         annotations: mcpToolAnnotations(capability),
       };
     });

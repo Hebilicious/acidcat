@@ -19,6 +19,11 @@ export interface McpStdioSettings {
   readonly version: string;
   /** Guidance for a model about the whole server. The default is the description of the application. */
   readonly instructions?: string | undefined;
+  /**
+   * Serve the tools as text only (spec/surfaces/mcp.md#tools): no tool has `outputSchema`, and a tool result gives a
+   * value only as its text content, with no `structuredContent`. The default is `false`.
+   */
+  readonly textOnly?: boolean | undefined;
   readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
   readonly target?: string | undefined;
@@ -98,7 +103,7 @@ export async function runMcpStdio<Context>(app: App<Context> | Application, opti
     return Promise.resolve({ session: own, close: own.dispose });
   };
   const leases = new PollLeases(options.poll, options.clock);
-  const server = new StdioServer(session, { name: options.name, version: options.version, instructions, heartbeatMs: options.heartbeatMs ?? KEEPALIVE_MS, clock: options.clock ?? systemClock }, io.write, { leases, open });
+  const server = new StdioServer(session, { name: options.name, version: options.version, instructions, textOnly: options.textOnly === true, heartbeatMs: options.heartbeatMs ?? KEEPALIVE_MS, clock: options.clock ?? systemClock }, io.write, { leases, open });
   try {
     for await (const line of lines(io.input)) server.receive(line);
   } finally {
@@ -133,6 +138,7 @@ interface ServerInfo {
   readonly name: string;
   readonly version: string;
   readonly instructions: string | undefined;
+  readonly textOnly: boolean;
   readonly heartbeatMs: number;
   readonly clock: Clock;
 }
@@ -231,7 +237,7 @@ class StdioServer {
       case "subscriptions/listen":
         return this.#listen(id, message.params);
       case "tools/list":
-        return complete({ tools: listTools(this.#session) }, true);
+        return complete({ tools: listTools(this.#session, this.#options.textOnly) }, true);
       case "tools/call":
         return this.#call(id, message.params, complete);
     }
@@ -317,7 +323,7 @@ class StdioServer {
       const outcome = await this.#session.invoke(name, params["arguments"] ?? {}, { signal: controller.signal });
       // The server does not answer a cancelled request.
       if (controller.signal.aborted) return;
-      complete({ ...mcpToolResult(outcome, hasObjectOutput(this.#session, name)) });
+      complete({ ...mcpToolResult(outcome, !this.#options.textOnly && hasObjectOutput(this.#session, name)) });
     } finally {
       if (id !== null && this.#calls.get(id) === controller) this.#calls.delete(id);
     }

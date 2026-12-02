@@ -145,6 +145,12 @@ export const FailureUpToDate = app.withJsonSchema(
 );
 export type FailureUpToDate = typeof FailureUpToDate.Type;
 
+export const AirconMcpServeInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "textOnly": Schema.optionalKey(Schema.Boolean) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"textOnly":{"type":"boolean"}},"type":"object", $defs },
+);
+export type AirconMcpServeInput = typeof AirconMcpServeInput.Type;
+
 export const AirconModeSetInput = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "mode": Mode }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
   { "properties":{"mode":{"$ref":"#/$defs/Mode"}},"required":["mode"],"type":"object", $defs },
@@ -232,6 +238,7 @@ export const airconMcpServe = {
   id: "aircon.mcp.serve",
   "description": "Serve the unit to one agent through standard input and output.",
   "audience": ["cli"],
+  input: AirconMcpServeInput,
 } as const;
 
 export const airconModeSet = {

@@ -220,6 +220,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.mcp.serve", Capability {
             description: "Serve the unit to one agent through standard input and output.".into(),
             audience: strings(&["cli"]),
+            input: Some(json!({ "type": "object", "properties": { "textOnly": { "type": "boolean" } } })),
             ..Capability::default()
         })
         .capability("aircon.firmware.update", Capability {

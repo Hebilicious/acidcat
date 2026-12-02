@@ -71,6 +71,13 @@ pub struct AirconFanSetInput {
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconMcpServeInput {
+    #[serde(rename = "textOnly")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_only: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AirconModeSetInput {
     pub mode: Mode,
 }
@@ -210,9 +217,17 @@ pub fn aircon_firmware_update<C>() -> acid_cat_core::Capability<C, (), (), Failu
         ])
 }
 
-pub fn aircon_mcp_serve<C>() -> acid_cat_core::Capability<C, (), (), acid_cat_core::NoFailure, acid_cat_core::NoInput> {
+pub fn aircon_mcp_serve<C>() -> acid_cat_core::Capability<C, AirconMcpServeInput, (), acid_cat_core::NoFailure, AirconMcpServeInput> {
     acid_cat_core::Capability::new("aircon.mcp.serve", "Serve the unit to one agent through standard input and output.")
         .audience(["cli"])
+        .input_schema::<AirconMcpServeInput>(serde_json::json!({
+            "properties": {
+                "textOnly": {
+                    "type": "boolean"
+                }
+            },
+            "type": "object"
+        }))
 }
 
 pub fn aircon_mode_set<C>() -> acid_cat_core::Capability<C, AirconModeSetInput, (), FailureOfflineOrPoweredOff, AirconModeSetInput> {

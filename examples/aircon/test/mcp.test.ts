@@ -91,6 +91,22 @@ test("the MCP surface gives the x-mcp-header annotation of aircon.power.set, and
   assert.equal((await call({ "Mcp-Param-On": "false" })).status, 200);
 });
 
+test("the text-only MCP surface lists no outputSchema, and gives each value only as JSON text", async () => {
+  const surface = await connect("/capabilities/mcp");
+  const textOnly = await connect("/capabilities/mcp-text");
+  const outputSchemas = async (client: Client) => (await client.listTools()).tools.flatMap((tool) => (tool.outputSchema === undefined ? [] : [tool.name]));
+  assert.ok((await outputSchemas(surface)).includes("aircon.status.get"));
+  assert.deepEqual(await outputSchemas(textOnly), []);
+  const status = await surface.callTool({ name: "aircon.status.get", arguments: {} });
+  const text = await textOnly.callTool({ name: "aircon.status.get", arguments: {} });
+  assert.equal("structuredContent" in text, false);
+  const [part, ...others] = text.content;
+  assert.ok(part?.type === "text" && others.length === 0);
+  assert.deepEqual(JSON.parse(part.text), status.structuredContent);
+  await surface.close();
+  await textOnly.close();
+});
+
 test("the MCP surface serves revision 2026-07-28 only, and the wrapped surface serves the initialize handshake too", async () => {
   // The default of the official client is the initialize handshake of revision 2025-11-25. When this default becomes
   // revision 2026-07-28, this test fails: see the roadmap of spec/surfaces/mcp.md.

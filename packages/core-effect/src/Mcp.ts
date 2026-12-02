@@ -61,6 +61,11 @@ export interface Options {
    * description of the application.
    */
   readonly instructions?: string | undefined;
+  /**
+   * Serve the tools as text only (spec/surfaces/mcp.md#tools): no tool has `outputSchema`, and a tool result gives a
+   * value only as its text content, with no `structuredContent`. The default is `false`.
+   */
+  readonly textOnly?: boolean | undefined;
   /** The origins that can call the server. A request with no `Origin` header is accepted. The default is no origin. */
   readonly allowedOrigins?: readonly string[] | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
@@ -249,7 +254,7 @@ const respond = <R>(app: App.App<R>, admitted: Admitted, options: Options, scope
       allowedOrigins: [...(options.allowedOrigins ?? [])],
       ...(hasEvents ? { extensions: McpEvents.EXTENSIONS } : {}),
     });
-    const routes = Layer.effectDiscard(registerTools(session, request.signal)).pipe(Layer.provideMerge(server));
+    const routes = Layer.effectDiscard(registerTools(session, request.signal, options.textOnly === true)).pipe(Layer.provideMerge(server));
     const answer = yield* HttpRouter.toHttpEffect(routes).pipe(Scope.provide(scope));
     // `toHandled` applies the pre-response handlers of `effect/ai`, which set the status 400 of a HeaderMismatch.
     let sent: HttpServerResponse.HttpServerResponse | undefined;
@@ -430,20 +435,21 @@ const respondToEvents = <R>(
 
 /**
  * Register one tool for each available capability in the catalog of the session. The abort of `signal` cancels the calls
- * of the tools.
+ * of the tools. With `textOnly`, the tools are text only, as with the option `textOnly`.
  */
-export const registerTools = (session: Session.Session, signal: AbortSignal = new AbortController().signal) =>
+export const registerTools = (session: Session.Session, signal: AbortSignal = new AbortController().signal, textOnly = false) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     for (const id of Object.keys(session.catalog.capabilities)) {
       if (!(yield* session.availability(id)).available) continue;
-      yield* server.addTool(yield* toolFor(session, id, Context.empty(), cancelOnAbort(signal)));
+      yield* server.addTool(yield* toolFor(session, id, textOnly, Context.empty(), cancelOnAbort(signal)));
     }
   });
 
 const toolFor = (
   session: Session.Session,
   id: string,
+  textOnly: boolean,
   annotations: Context.Context<never>,
   around: (call: Effect.Effect<Outcome<unknown, unknown>>) => Effect.Effect<Outcome<unknown, unknown>> = (call) => call,
 ) =>
@@ -452,7 +458,7 @@ const toolFor = (
     if (capability === undefined) return yield* Effect.die(new Error(`The catalog of the session has no capability ${id}.`));
     const types = session.catalog.$defs ?? {};
     const output = capability.output === undefined ? undefined : bundle(capability.output, types);
-    const hasOutputSchema = output?.type === "object";
+    const hasOutputSchema = !textOnly && output?.type === "object";
     const inputSchema = yield* decodeToolInput(bundle(capability.input ?? { type: "object" }, types));
     const outputSchema = hasOutputSchema ? yield* decodeToolOutput(output) : undefined;
     return {
@@ -475,6 +481,11 @@ export interface StdioOptions {
   readonly version: string;
   /** Guidance for a model about the whole server. The default is the description of the application. */
   readonly instructions?: string | undefined;
+  /**
+   * Serve the tools as text only (spec/surfaces/mcp.md#tools): no tool has `outputSchema`, and a tool result gives a
+   * value only as its text content, with no `structuredContent`. The default is `false`.
+   */
+  readonly textOnly?: boolean | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
   readonly target?: string | undefined;
   /**
@@ -514,7 +525,7 @@ export const layerStdio = <R>(app: App.App<R>, options: StdioOptions) =>
         Effect.gen(function* () {
           const sessionOptions = { target, eventBuffer: options.eventBuffer };
           const session = yield* Session.make(app, sessionOptions);
-          yield* serveTools(session);
+          yield* serveTools(session, options.textOnly === true);
           if (events === undefined) return;
           const context = yield* Effect.context<R>();
           const answerOptions: McpEvents.AnswerOptions<R> = {
@@ -642,7 +653,7 @@ export const serveStdio = <R>(app: App.App<R>, options: StdioOptions) =>
     if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.failCause(exit.cause);
   });
 
-const serveTools = (session: Session.Session) =>
+const serveTools = (session: Session.Session, textOnly: boolean) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const refs = refsOf(session);
@@ -670,7 +681,7 @@ const serveTools = (session: Session.Session) =>
       ),
       Effect.forkScoped({ startImmediately: true }),
     );
-    for (const id of ids) yield* server.addTool(yield* toolFor(session, id, Context.make(McpSchema.EnabledWhen, () => isAvailable(id))));
+    for (const id of ids) yield* server.addTool(yield* toolFor(session, id, textOnly, Context.make(McpSchema.EnabledWhen, () => isAvailable(id))));
   });
 
 const decodeToolInput = (schema: JsonObject) => Effect.orDie(Schema.decodeUnknownEffect(McpSchema.ToolJson)(schema));
