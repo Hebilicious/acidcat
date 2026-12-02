@@ -60,6 +60,12 @@
                 "loud": true
               }
             },
+            "page": {
+              "arguments": [
+                "text"
+              ],
+              "capability": "fixture.document"
+            },
             "pick": {
               "arguments": [
                 "mode",
@@ -145,6 +151,28 @@
         "cli",
         "api"
       ]
+    },
+    "fixture.document": {
+      "description": "Return the input text as a plain-text document.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "contentMediaType": "text/plain",
+        "type": "string"
+      },
+      "readOnly": true
     },
     "fixture.echo": {
       "description": "Return the input text.",

@@ -419,7 +419,8 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                             "shout hello": { "capability": "fixture.echo", "input": { "text": "HELLO" } },
                             "pick": { "capability": "fixture.flags", "arguments": ["mode", "label"] },
                             "steps": { "capability": "fixture.flags", "input": { "mode": "fast" }, "arguments": ["steps"] },
-                            "ticks-to": { "event": "fixture.ticks", "arguments": ["count"] }
+                            "ticks-to": { "event": "fixture.ticks", "arguments": ["count"] },
+                            "page": { "capability": "fixture.document", "arguments": ["text"] }
                         },
                         "default": "quick"
                     }
@@ -491,6 +492,15 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                 .input_schema::<Map<String, Value>>(json!({ "type": "object" }))
                 .output_schema::<Map<String, Value>>(json!({ "type": "object" }))
                 .run(|input, _| async move { Ok(input) }),
+        )
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new("fixture.document", "Return the input text as a plain-text document.")
+                .audience(["cli"])
+                .read_only()
+                .input::<Text>()
+                .output_schema::<String>(json!({ "type": "string", "contentMediaType": "text/plain" }))
+                .run(|Text { text }, _| async move { Ok(text) }),
         )
         .capability_forwarded_when_given(
             &provider,

@@ -162,8 +162,25 @@ export const commandPath = (id: string): readonly string[] => id.split(".");
 export const cliExitCode = (outcome: Outcome<unknown, unknown>): number =>
   isCallFailure(outcome) ? CLI_EXIT_CODES[outcome.kind] : outcome.ok ? CLI_EXIT_CODES.value : CLI_EXIT_CODES.failure;
 
-export const cliWritesResult = (outcome: Outcome<unknown, unknown>, hasOutputSchema: boolean): boolean =>
-  isCallFailure(outcome) || !outcome.ok || hasOutputSchema;
+export type CliOutputKind = { readonly kind: "none" } | { readonly kind: "document"; readonly mediaType: string } | { readonly kind: "other" };
+
+/** What the output schema of a capability gives the command line (spec/surfaces/cli.md#documents). */
+export function cliOutputKind(output: JsonObject | undefined, types: { readonly [name: string]: JsonObject }): CliOutputKind {
+  if (output === undefined) return { kind: "none" };
+  const name = referenceName(output);
+  const referred = name === undefined ? undefined : ownMember(types, name);
+  const schemas = referred === undefined ? [output] : [output, referred];
+  const declared = schemas.flatMap((schema) => (schema.type === undefined ? [] : [schema.type]));
+  const mediaType = schemas.map((schema) => schema.contentMediaType).find((each) => each !== undefined);
+  const isString = declared.length > 0 && declared.every((type) => type === "string");
+  return typeof mediaType === "string" && isString ? { kind: "document", mediaType } : { kind: "other" };
+}
+
+/** What the command line writes for the outcome of a call (spec/surfaces/cli.md#outcomes). */
+export type CliWritten = "nothing" | "form" | "document";
+
+export const cliWritten = (outcome: Outcome<unknown, unknown>, output: CliOutputKind): CliWritten =>
+  isCallFailure(outcome) || !outcome.ok ? "form" : output.kind === "none" ? "nothing" : output.kind === "document" ? "document" : "form";
 
 /**
  * The flags of a command, as `usage` writes them (spec/surfaces/cli.md#commands): required flags first, each group in

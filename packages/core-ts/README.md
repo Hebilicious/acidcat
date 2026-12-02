@@ -474,6 +474,8 @@ An output flag name must be valid, unique, and not collide with `--help`, `--ver
 
 In each form, a capability with no output schema prints nothing for its value, also through an alias, `call` or `forwardCapability`. A capability whose output schema allows `null` prints `null` in the JSON form.
 
+A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form: no quotes, no escapes and no line feed after it. A formatter of the human form does not apply to it, and `list` gives its `mediaType`. With Zod, give the keyword with `meta`: `output: z.string().meta({ contentMediaType: "text/csv" })`. `main` writes the string with `process.stdout.write`; `runCli` writes it with `write` of `CliIo`, or with `stdout` when `write` is not given. `cliOutputKind` and `cliWritten` of `@acid-cat/spec-ts` make these choices.
+
 The human form changes only how output looks; exit codes, streams, help and `--version` stay the same:
 
 - A value or a failure goes through its formatter, or the generic layout. A `null` value prints nothing.

@@ -49,6 +49,14 @@ export const statusGet = Capability.make({
   run: () => Effect.flatMap(onlineStatus, SubscriptionRef.get),
 });
 
+const report = ({ power, mode, fan, targetCelsius, roomCelsius }: Status): string =>
+  `power: ${power ? "on" : "off"}\nmode: ${mode}\nfan: ${fan}\ntarget: ${targetCelsius}°C\nroom: ${roomCelsius}°C\n`;
+
+export const statusReport = Capability.make({
+  ...catalog.airconStatusReport,
+  run: () => Effect.map(Effect.flatMap(onlineStatus, SubscriptionRef.get), report),
+});
+
 export const powerSet = Capability.make({
   ...catalog.airconPowerSet,
   run: ({ on }) => change((state) => ({ ...state, power: on })),
@@ -112,6 +120,6 @@ export const statusChanged = Event.make({
 
 export const unitApp: App.App<Unit> = App.make({
   ...catalog.application,
-  capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  capabilities: [statusGet, statusReport, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

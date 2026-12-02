@@ -41,6 +41,7 @@ def aircon_catalog() -> Catalog:
                     "serve": {"capability": "aircon.server.run"},
                     "mcp": {"capability": "aircon.mcp.serve"},
                     "export": {"capability": "aircon.status.export", "arguments": ["path"]},
+                    "report": {"capability": "aircon.status.report"},
                 },
                 "default": "status",
             }
@@ -154,6 +155,14 @@ def aircon_catalog() -> Catalog:
         audience=["cli"],
         input={"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}},
         failures={"Offline": offline, "WriteFailed": {"type": "object"}},
+    )
+    catalog.capability(
+        "aircon.status.report",
+        description="Give the status as plain text, one setting on each line.",
+        audience=["cli", "api"],
+        read_only=True,
+        output={"type": "string", "contentMediaType": "text/plain"},
+        failures={"Offline": offline},
     )
     catalog.capability(
         "aircon.server.run",

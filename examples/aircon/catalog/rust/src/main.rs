@@ -42,7 +42,8 @@ fn aircon_catalog() -> Catalog {
                         "fan high": { "capability": "aircon.fan.set", "input": { "speed": "high" } },
                         "serve": { "capability": "aircon.server.run" },
                         "mcp": { "capability": "aircon.mcp.serve" },
-                        "export": { "capability": "aircon.status.export", "arguments": ["path"] }
+                        "export": { "capability": "aircon.status.export", "arguments": ["path"] },
+                        "report": { "capability": "aircon.status.report" }
                     }, "default": "status" }
                 })),
                 ..Target::default()
@@ -190,6 +191,14 @@ fn aircon_catalog() -> Catalog {
             audience: strings(&["cli"]),
             input: Some(json!({ "type": "object", "required": ["path"], "properties": { "path": { "type": "string" } } })),
             failures: vec![("Offline".into(), offline.clone()), ("WriteFailed".into(), json!({ "type": "object" }))],
+            ..Capability::default()
+        })
+        .capability("aircon.status.report", Capability {
+            description: "Give the status as plain text, one setting on each line.".into(),
+            audience: strings(&["cli", "api"]),
+            read_only: true,
+            output: Some(json!({ "type": "string", "contentMediaType": "text/plain" })),
+            failures: vec![("Offline".into(), offline.clone())],
             ..Capability::default()
         })
         .capability("aircon.server.run", Capability {

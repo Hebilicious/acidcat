@@ -139,6 +139,17 @@ fn word(value: impl Serialize) -> String {
     }
 }
 
+fn report(status: &Status) -> String {
+    format!(
+        "power: {}\nmode: {}\nfan: {}\ntarget: {}°C\nroom: {}°C\n",
+        if status.power { "on" } else { "off" },
+        word(status.mode),
+        word(status.fan),
+        status.target_celsius,
+        status.room_celsius
+    )
+}
+
 fn status_text(status: &Status, ui: &CliUi) -> String {
     format!(
         "{} · {} · fan {} · target {}°C · room {}°C",
@@ -206,6 +217,15 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
 
     let app = catalog::application()
         .capability(status_get)
+        .capability(
+            catalog::aircon_status_report::<Unit>().run(|(), call| async move {
+                let unit = call.context();
+                if !unit.is_online() {
+                    return fail(OFFLINE.into());
+                }
+                Ok(report(&unit.status.borrow()))
+            }),
+        )
         .capability(catalog::aircon_power_set::<Unit>().run(
             |AirconPowerSetInput { on }, call| async move {
                 call.context()
@@ -478,10 +498,11 @@ mod tests {
 
         let (app, output) = aircon();
         let written = Arc::new(Mutex::new(String::new()));
-        let stdout = written.clone();
+        let (stdout, document) = (written.clone(), written.clone());
         let mut io = CliIo {
             stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
             stderr: Box::new(|text| panic!("no text on standard error: {text}")),
+            write: Box::new(move |text| document.lock().unwrap().push_str(text)),
             cancel: CancellationToken::new(),
         };
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();

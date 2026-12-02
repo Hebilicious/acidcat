@@ -415,6 +415,14 @@ function checkFailureWriteFailed(value: unknown, path: Path, issues: Issues): va
 }
 export const FailureWriteFailed = failure(checkFailureWriteFailed, { "type":"object", $defs });
 
+export type AirconStatusReportOutput = string;
+function checkAirconStatusReportOutput(value: unknown, path: Path, issues: Issues): value is AirconStatusReportOutput {
+  const count = issues.length;
+  if (!(typeof value === "string")) report(issues, path, "must be a string");
+  return issues.length === count;
+}
+export const AirconStatusReportOutput = standard(checkAirconStatusReportOutput, { "contentMediaType":"text/plain","type":"string", $defs });
+
 export type AirconTemperatureSetInput = { readonly "celsius": number };
 function checkAirconTemperatureSetInput(value: unknown, path: Path, issues: Issues): value is AirconTemperatureSetInput {
   const count = issues.length;
@@ -521,6 +529,15 @@ export const airconStatusGet = {
   failures: { "Offline": FailureOffline },
 } as const;
 
+export const airconStatusReport = {
+  id: "aircon.status.report",
+  "description": "Give the status as plain text, one setting on each line.",
+  "readOnly": true,
+  "audience": ["cli","api"],
+  output: AirconStatusReportOutput,
+  failures: { "Offline": FailureOffline },
+} as const;
+
 export const airconTemperatureSet = {
   id: "aircon.temperature.set",
   "description": "Set the target temperature in degrees Celsius.",
@@ -540,7 +557,7 @@ export const airconStatusChanged = {
 } as const;
 
 export const declarations = {
-  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconTemperatureSet],
+  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconTemperatureSet],
   events: [airconStatusChanged],
 } as const;
 
@@ -612,6 +629,9 @@ export const application = {
             },
             "mcp": {
               "capability": "aircon.mcp.serve"
+            },
+            "report": {
+              "capability": "aircon.status.report"
             },
             "serve": {
               "capability": "aircon.server.run"

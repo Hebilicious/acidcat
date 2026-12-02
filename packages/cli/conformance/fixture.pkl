@@ -28,6 +28,7 @@ targets {
         ["pick"] { capability = "fixture.flags"; arguments { "mode"; "label" } }
         ["steps"] { capability = "fixture.flags"; input { mode = "fast" }; arguments { "steps" } }
         ["ticks-to"] { event = "fixture.ticks"; arguments { "count" } }
+        ["page"] { capability = "fixture.document"; arguments { "text" } }
       }
       default = "quick"
     }
@@ -177,6 +178,16 @@ capabilities {
     audience { "cli" }
     input { type = "object" }
     output { type = "object" }
+  }
+  ["fixture.document"] {
+    description = "Return the input text as a plain-text document."
+    audience { "cli" }
+    readOnly = true
+    input = text
+    output {
+      type = "string"
+      contentMediaType = "text/plain"
+    }
   }
   ["fixture.signal"] {
     description = "Give an occurrence of fixture.watch to each subscription that watches the key. Return the number of these subscriptions."

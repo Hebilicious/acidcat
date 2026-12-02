@@ -187,6 +187,12 @@ export const FailureWriteFailed = app.withJsonSchema(
 );
 export type FailureWriteFailed = typeof FailureWriteFailed.Type;
 
+export const AirconStatusReportOutput = app.withJsonSchema(
+  Schema.String.annotate({ "contentMediaType": "text/plain" }),
+  { "contentMediaType":"text/plain","type":"string", $defs },
+);
+export type AirconStatusReportOutput = typeof AirconStatusReportOutput.Type;
+
 export const AirconTemperatureSetInput = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "celsius": Schema.Finite.check(Schema.isGreaterThanOrEqualTo(16).annotate({ "expected": "a value greater than or equal to 16" })).check(Schema.isLessThanOrEqualTo(31).annotate({ "expected": "a value less than or equal to 31" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
   { "properties":{"celsius":{"maximum":31,"minimum":16,"type":"number"}},"required":["celsius"],"type":"object", $defs },
@@ -278,6 +284,15 @@ export const airconStatusGet = {
   failures: [FailureOffline],
 } as const;
 
+export const airconStatusReport = {
+  id: "aircon.status.report",
+  "description": "Give the status as plain text, one setting on each line.",
+  "readOnly": true,
+  "audience": ["cli","api"],
+  output: AirconStatusReportOutput,
+  failures: [FailureOffline],
+} as const;
+
 export const airconTemperatureSet = {
   id: "aircon.temperature.set",
   "description": "Set the target temperature in degrees Celsius.",
@@ -297,7 +312,7 @@ export const airconStatusChanged = {
 } as const;
 
 export const declarations = {
-  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconTemperatureSet],
+  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconTemperatureSet],
   events: [airconStatusChanged],
 } as const;
 
@@ -369,6 +384,9 @@ export const application = {
             },
             "mcp": {
               "capability": "aircon.mcp.serve"
+            },
+            "report": {
+              "capability": "aircon.status.report"
             },
             "serve": {
               "capability": "aircon.server.run"

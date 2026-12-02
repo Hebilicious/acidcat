@@ -6,10 +6,55 @@ use super::output_generated::{
     SWITCH_HELP_MESSAGE, VALUE_SEPARATOR, VALUES_HELP_MESSAGE,
 };
 use crate::outcome::Outcome;
+use crate::schema::reference_name;
+use serde_json::{Map, Value};
 
-/// A capability with no output schema writes nothing when it ends with a value (spec/surfaces/cli.md#outcomes).
-pub fn writes_result(outcome: &Outcome, has_output_schema: bool) -> bool {
-    !matches!(outcome, Outcome::Value(_)) || has_output_schema
+/// What the output schema of a capability gives the command line (spec/surfaces/cli.md#documents).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutputKind {
+    /// The capability has no output schema.
+    None,
+    /// The output schema is a document, with this media type.
+    Document(String),
+    Other,
+}
+
+pub fn output_kind(output: Option<&Value>, types: &Map<String, Value>) -> OutputKind {
+    let Some(output) = output else {
+        return OutputKind::None;
+    };
+    let referred = reference_name(output).and_then(|name| types.get(name));
+    let schemas: Vec<&Value> = std::iter::once(output).chain(referred).collect();
+    let declared: Vec<&Value> = schemas
+        .iter()
+        .filter_map(|schema| schema.get("type"))
+        .collect();
+    let is_string = !declared.is_empty() && declared.iter().all(|kind| *kind == "string");
+    let media_type = schemas
+        .iter()
+        .find_map(|schema| schema.get("contentMediaType"));
+    match media_type.and_then(Value::as_str) {
+        Some(media_type) if is_string => OutputKind::Document(media_type.to_owned()),
+        _ => OutputKind::Other,
+    }
+}
+
+/// What the command line writes for the outcome of a call (spec/surfaces/cli.md#outcomes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Written {
+    Nothing,
+    /// The value or the failure in the form of the output.
+    Form,
+    /// The string of the value, as it is.
+    Document,
+}
+
+pub fn written(outcome: &Outcome, output: &OutputKind) -> Written {
+    match (outcome, output) {
+        (Outcome::Value(_), OutputKind::None) => Written::Nothing,
+        (Outcome::Value(_), OutputKind::Document(_)) => Written::Document,
+        _ => Written::Form,
+    }
 }
 
 /// The form of the output when the arguments give no output flag.

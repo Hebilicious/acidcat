@@ -32,7 +32,7 @@ use output_generated::{
 
 pub use human::{CliFormats, CliUi, OutputForm, output_form};
 use human::{Formatted, aligned, output_color};
-pub use output::{CliOutput, OutputDefault, writes_result};
+pub use output::{CliOutput, OutputDefault, OutputKind, Written, output_kind, written};
 
 pub use crate::facts_generated::exit;
 use crate::facts_generated::{
@@ -286,12 +286,15 @@ struct Aliases {
 pub struct CliIo {
     pub stdout: Box<dyn FnMut(&str) + Send>,
     pub stderr: Box<dyn FnMut(&str) + Send>,
+    /// Writes a document to standard output as it is, with no line feed after it (spec/surfaces/cli.md#documents).
+    pub write: Box<dyn FnMut(&str) + Send>,
     /// Cancelled by an interrupt. It cancels the call or the subscription.
     pub cancel: CancellationToken,
 }
 
 impl CliIo {
-    /// Standard output and standard error of the process. Each text is one line, written at once.
+    /// Standard output and standard error of the process. Each text of `stdout` and `stderr` is one line, written at
+    /// once. `write` writes its text as it is, at once.
     pub fn standard(cancel: CancellationToken) -> Self {
         CliIo {
             stdout: Box::new(|text| {
@@ -303,6 +306,11 @@ impl CliIo {
                 let mut stderr = std::io::stderr().lock();
                 let _ = writeln!(stderr, "{text}");
                 let _ = stderr.flush();
+            }),
+            write: Box::new(|text| {
+                let mut stdout = std::io::stdout().lock();
+                let _ = stdout.write_all(text.as_bytes());
+                let _ = stdout.flush();
             }),
             cancel,
         }
@@ -770,6 +778,9 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     );
                     item.extend(available.members());
                     item.insert("usage".into(), json!(usage_of(id)));
+                    if let OutputKind::Document(media_type) = printer.output_kind(id) {
+                        item.insert("mediaType".into(), json!(media_type));
+                    }
                     let usages = alias_usages(AliasKind::Capability, id);
                     if !usages.is_empty() {
                         item.insert("aliases".into(), json!(usages));
@@ -1166,10 +1177,20 @@ impl Printer<'_> {
         }
     }
 
+    fn output_kind(&self, id: &str) -> OutputKind {
+        let empty = Map::new();
+        let types = self.catalog["$defs"].as_object().unwrap_or(&empty);
+        output_kind(self.catalog["capabilities"][id].get("output"), types)
+    }
+
     fn outcome(&self, io: &mut CliIo, id: &str, outcome: &Outcome) -> i32 {
-        let has_output_schema = self.catalog["capabilities"][id].get("output").is_some();
-        if !writes_result(outcome, has_output_schema) {
-            return exit::VALUE;
+        match (written(outcome, &self.output_kind(id)), outcome) {
+            (Written::Nothing, _) => return exit::VALUE,
+            (Written::Document, Outcome::Value(Value::String(text))) => {
+                (io.write)(text);
+                return exit::VALUE;
+            }
+            _ => {}
         }
         match (outcome, self.form) {
             (Outcome::Value(Value::Null), OutputForm::Human) => exit::VALUE,

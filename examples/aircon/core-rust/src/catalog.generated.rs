@@ -98,6 +98,8 @@ pub struct AirconStatusExportInput {
     pub path: String,
 }
 
+pub type AirconStatusReportOutput = String;
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AirconTemperatureSetInput {
     pub celsius: f64,
@@ -358,6 +360,21 @@ fn aircon_status_get_declared<C>() -> acid_cat_core::Capability<C, (), Status, F
         }))
 }
 
+pub fn aircon_status_report<C>() -> acid_cat_core::Capability<C, (), AirconStatusReportOutput, FailureOffline, acid_cat_core::NoInput> {
+    acid_cat_core::Capability::new("aircon.status.report", "Give the status as plain text, one setting on each line.")
+        .read_only()
+        .audience(["cli", "api"])
+        .output_schema::<AirconStatusReportOutput>(serde_json::json!({
+            "contentMediaType": "text/plain",
+            "type": "string"
+        }))
+        .failure_schemas::<FailureOffline, &str>([
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+        ])
+}
+
 pub fn aircon_temperature_set<C>() -> acid_cat_core::Capability<C, AirconTemperatureSetInput, (), FailureOffline, AirconTemperatureSetInput> {
     acid_cat_core::Capability::new("aircon.temperature.set", "Set the target temperature in degrees Celsius.")
         .destructive(true)
@@ -406,6 +423,7 @@ pub fn declarations<C>() -> acid_cat_core::Declarations<C> {
         .capability(aircon_server_run())
         .capability(aircon_status_export())
         .capability(aircon_status_get_declared())
+        .capability(aircon_status_report())
         .capability(aircon_temperature_set())
         .event(aircon_status_changed())
 }
@@ -479,6 +497,9 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                             },
                             "mcp": {
                                 "capability": "aircon.mcp.serve"
+                            },
+                            "report": {
+                                "capability": "aircon.status.report"
                             },
                             "serve": {
                                 "capability": "aircon.server.run"

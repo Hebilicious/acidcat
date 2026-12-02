@@ -299,7 +299,9 @@ With `OutputDefault::Auto`, the form is human when standard output is a terminal
 
 The human form uses color only on a terminal with `NO_COLOR` unset or empty. Exit codes and streams do not change.
 
-In each form, a capability with no output schema writes nothing for its value, also through an alias, `call` or `Capability::forward`. A capability whose output schema allows `null` writes `null` in the JSON form. `cli::writes_result` makes this choice.
+In each form, a capability with no output schema writes nothing for its value, also through an alias, `call` or `Capability::forward`. A capability whose output schema allows `null` writes `null` in the JSON form.
+
+A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form, through `write` of `CliIo`: no quotes, no escapes and no line feed after it. A format of the human form does not apply to it, and `list` gives its `mediaType`. Give the keyword in the output schema: `.output_schema::<String>(json!({ "type": "string", "contentMediaType": "text/csv" }))`. `cli::output_kind` and `cli::written` make these choices.
 
 | Outcome | Human form |
 | --- | --- |
