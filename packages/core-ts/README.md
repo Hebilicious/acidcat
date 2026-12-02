@@ -179,7 +179,7 @@ export const powerSet = capability({
 export const aircon = defineApp<Context>({ ...catalog.application, capabilities: [powerSet] });
 ```
 
-`renderCatalog(aircon)` then gives the catalog file byte for byte. Commit the generated file, and run the command with `--check` in CI. See [`acid-cat generate`](../cli/README.md#generate) for the keywords that the checks support, and the [air conditioner](../../examples/aircon/core-ts/aircon.ts) for a full program.
+`renderCatalog(aircon)` then gives the catalog file byte for byte. Compare the two in a test. Commit the generated file, and run the command with `--check` in CI. See [`acid-cat generate`](../cli/README.md#generate) for the keywords that the checks support, and the [air conditioner](../../examples/aircon/core-ts/aircon.ts) for a full program.
 
 ## Serve capabilities and events
 

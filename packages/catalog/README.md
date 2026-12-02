@@ -2,7 +2,7 @@
 
 Write a catalog in the language you already use. Each library builds a catalog, checks the catalog rules, and writes the catalog in [canonical form](../../spec/catalog.md#canonical-form), so the same catalog gives the same bytes in every language.
 
-Use these libraries at build time to write `acidcat.catalog.json`. An application does not use them at run time (see [Build time and run time](../../spec/catalog.md#build-time-and-run-time)).
+Use these libraries at build time to write `acidcat.catalog.json`. An application does not use them at run time (see [Build time and run time](../../spec/catalog.md#build-time-and-run-time)). A program on a core takes its declarations from the catalog file with `acid-cat generate`, and does not declare the capabilities again ([the catalog file and the build](../../README.md#-the-catalog-file-and-the-build)).
 
 | Language | Directory | Registry name | Test |
 | --- | --- | --- | --- |
