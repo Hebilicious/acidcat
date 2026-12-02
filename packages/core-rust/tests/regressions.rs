@@ -884,3 +884,133 @@ async fn a_call_of_a_capability_that_finishes_after_a_cancellation_ends_with_the
     let (outcome, ()) = tokio::join!(call, cancel_when_serving);
     assert_eq!(outcome, Outcome::Value(json!({ "text": "closed" })));
 }
+
+#[tokio::test]
+async fn forward_rest_forwards_each_declaration_that_has_no_work_and_keeps_its_state_schema() {
+    use acid_cat_core::{Declarations, Provider};
+
+    let level = || {
+        Capability::new("test.level", "Read the level.")
+            .audience(["mcp"])
+            .declared_state(json!({ "type": "integer" }))
+    };
+    let declarations = Declarations::new()
+        .capability(echo())
+        .capability(level())
+        .event(slow());
+    let server: Arc<dyn Provider> = Arc::new(Session::open(
+        &application(),
+        "mcp",
+        Arc::new(Services::default()),
+    ));
+    let app = App::new()
+        .target("cli", ["cli"])
+        .target("mcp", ["mcp"])
+        .capability(echo().run(|_, _| async move {
+            Ok(Text {
+                text: "local".into(),
+            })
+        }))
+        .forward_rest(declarations, move |_: &Services| server.clone())
+        .build()
+        .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"));
+    assert_eq!(
+        app.catalog()["capabilities"]["test.level"]["state"],
+        json!({ "type": "integer" })
+    );
+    let session = Session::open(&app, "mcp", Arc::new(Services::default()));
+    let cancel = CancellationToken::new();
+    assert_eq!(
+        session
+            .invoke("test.echo", json!({ "text": "hi" }), &cancel)
+            .await,
+        Outcome::Value(json!({ "text": "local" }))
+    );
+    let Outcome::CallFailure(missing) = session.invoke("test.level", json!({}), &cancel).await
+    else {
+        panic!("the server has no test.level");
+    };
+    assert_eq!(missing.kind, Kind::UnknownCapability);
+    assert!(session.state("test.level").is_none());
+    let first = session
+        .subscribe("test.slow", json!({}), SubscribeOptions::default())
+        .expect("the subscription starts")
+        .next()
+        .await
+        .expect("an occurrence")
+        .expect("no call failure");
+    assert_eq!(first.name, "test.slow");
+}
+
+#[tokio::test]
+async fn serve_until_cancelled_tells_a_port_in_use_serves_until_the_cancellation_then_closes() {
+    use acid_cat_core::http::{HttpClient, HttpOptions, HttpSurface};
+    use acid_cat_core::remote::{Listen, Routes, serve_until_cancelled};
+    use acid_cat_core::{NoFailure, RunError};
+
+    let routes = || -> Routes {
+        let surface = HttpSurface::new(
+            application(),
+            Arc::new(Services::default()),
+            HttpOptions {
+                target: "mcp".into(),
+                ..HttpOptions::default()
+            },
+        );
+        vec![("/".into(), Arc::new(surface))]
+    };
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = taken.local_addr().unwrap();
+    let cancel = CancellationToken::new();
+    let in_use = serve_until_cancelled::<NoFailure>(address.into(), routes(), &cancel, |_| {
+        panic!("a server on a port in use does not listen")
+    })
+    .await;
+    let Err(RunError::CallFailure(failure)) = in_use else {
+        panic!("a port in use is a call failure: {in_use:?}");
+    };
+    assert_eq!(
+        (failure.kind, failure.message),
+        (
+            Kind::Unavailable,
+            format!("The port {} is in use.", address.port())
+        )
+    );
+
+    let (listened, url) = tokio::sync::oneshot::channel();
+    let free = Listen::Address("127.0.0.1:0".parse().unwrap());
+    let serving = serve_until_cancelled::<NoFailure>(free, routes(), &cancel, move |url| {
+        let _ = listened.send(url.to_owned());
+    });
+    let client = async {
+        let client = HttpClient::new(&url.await.expect("the server listens")).unwrap();
+        assert!(client.capabilities().await.is_ok());
+        cancel.cancel();
+        client
+    };
+    let (served, client) = tokio::join!(serving, client);
+    assert!(served.is_ok(), "{served:?}");
+    assert_eq!(
+        client.capabilities().await.unwrap_err().kind,
+        Kind::Unavailable,
+        "the server is closed"
+    );
+
+    let listened = Arc::new(std::sync::Mutex::new(None));
+    let failing = {
+        let listened = listened.clone();
+        let free = Listen::Address("127.0.0.1:0".parse().unwrap());
+        let cancel = CancellationToken::new();
+        tokio::spawn(async move {
+            serve_until_cancelled::<NoFailure>(free, routes(), &cancel, |url| {
+                *listened.lock().unwrap() = Some(url.to_owned());
+                panic!("listening failed")
+            })
+            .await
+        })
+    };
+    assert!(failing.await.unwrap_err().is_panic());
+    let url = listened.lock().unwrap().take().expect("the server listens");
+    let refused = std::net::TcpStream::connect(url.trim_start_matches("http://")).unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+}

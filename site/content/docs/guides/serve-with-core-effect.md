@@ -221,43 +221,30 @@ node cli.ts follow    # the same subscription as: node cli.ts watch aircon.statu
 node cli.ts           # the default alias: node cli.ts status
 ```
 
-Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-effect/). A server is a capability with `finishAfterCancel: true` that waits for `Session.cancelled`: after Ctrl+C, it closes its scope and ends the call with its value, so the program exits with 0. It gives `yield* Session.Application`, the application of its session with its services, to `Http.handle` or `Mcp.serveStdio`.
+Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-effect/). A server is a capability with `finishAfterCancel: true`, and `NodeServer.serveUntilCancelled` is its work: it waits for `Session.cancelled`, and after Ctrl+C, it closes and ends the call with its value, so the program exits with 0. A port in use ends the call as `unavailable`. The capability gives `yield* Session.Application`, the application of its session with its services, to `Http.toWebHandler` or `Mcp.serveStdio`.
 
 ## Forward to a server
 
-A program can run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to the service `Provider.Provider`. The client of a server, `Http.client(url)`, is a provider. `Capability.forward(declaration)` and `Event.forward(declaration)` take a declaration with no `run` or `subscribe`, so a generated declaration works. A second argument gives the provider as an Effect. The aliases of `catalog.application` refer to capabilities of the catalog, so the program gives each of these capabilities a handler, or forwards it. This excerpt of [`examples/aircon/core-effect/aircon.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-effect/aircon.ts) forwards the capabilities and the event of the unit, and runs `aircon.status.export` and the servers in the program:
+A program can run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to a provider: the code that does the operations of a target. A session is a provider, and so is the client of a server, `Http.client(url)`. `Capability.forward(declaration)` and `Event.forward(declaration)` forward one declaration. `App.forwardRest(app, declarations)` forwards each declaration that the application does not have. Each one forwards to the service `Provider.Provider`, or to the provider that a last argument gives as an Effect. A program gives a `run` to each capability that it runs itself, and forwards the rest with one call. This excerpt of [`examples/aircon/core-effect/aircon.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-effect/aircon.ts) runs `aircon.status.export` and the servers in the program, and forwards each other declaration of the catalog:
 
 ```ts
 export function forwardedTo(provider: Provider.Shape): App.App<never> {
-  const to = Effect.succeed(provider);
-  return App.make({
-    ...catalog.application,
-    capabilities: [
-      Capability.forward(catalog.airconStatusGet, to),
-      Capability.forward(catalog.airconPowerSet, to),
-      Capability.forward(catalog.airconModeSet, to),
-      Capability.forward(catalog.airconTemperatureSet, to),
-      Capability.forward(catalog.airconFanSet, to),
-      Capability.forward(catalog.airconScheduleSet, to),
-      Capability.make({
-        ...catalog.airconStatusExport,
-        run: ({ path }) =>
-          Effect.gen(function* () {
-            const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
-            if ("kind" in status) return yield* new Session.CallFailed(status);
-            if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
-            return yield* written(path, status.value);
-          }),
+  const statusExportOfServer = Capability.make({
+    ...catalog.airconStatusExport,
+    run: ({ path }) =>
+      Effect.gen(function* () {
+        const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
+        if ("kind" in status) return yield* new Session.CallFailed(status);
+        if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
+        return yield* written(path, status.value);
       }),
-      serverRun,
-      mcpServe,
-    ],
-    events: [Event.forward(catalog.airconStatusChanged, to)],
   });
+  const app = App.make({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe] });
+  return App.forwardRest(app, catalog.declarations, Effect.succeed(provider));
 }
 ```
 
-The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. A provider that you write is a `Provider.Shape`: it can wrap the client, for example to change the input of one capability.
+The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
 
 ## Read more
 

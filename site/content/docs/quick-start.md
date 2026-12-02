@@ -633,12 +633,14 @@ Each other program takes its declarations and its types from the catalog file at
 
 <PackageRun command="acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts" />
 
-Use `--core effect` for core-effect, and `--core rust --out src/catalog.generated.rs` for core-rust. The program spreads each generated declaration, and adds its handler. This excerpt of [`examples/aircon/core-ts/aircon.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/aircon.ts) shows one capability:
+Use `--core effect` for core-effect, and `--core rust --out src/catalog.generated.rs` for core-rust. The program spreads each generated declaration, and adds its handler. This excerpt of [`examples/aircon/core-ts/unit.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/unit.ts) shows one capability:
 
 ```ts
 import * as catalog from "./catalog.generated.ts";
+// …
 
 const capability = capabilitiesFor<Context>();
+// …
 
 export const powerSet = capability({
   ...catalog.airconPowerSet,

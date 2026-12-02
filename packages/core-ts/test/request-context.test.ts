@@ -93,6 +93,10 @@ test("through HTTP, a capability reads the caller from the context of the reques
   assert.equal(refused.headers.get("Content-Type"), "application/json");
   assert.deepEqual(await readJson(refused, Message), { message: "Give a valid token." });
   assert.deepEqual(counts, { created: 1, released: 1 });
+
+  const appWithUse = { ...app, use: null };
+  const served = await askCaller(httpHandler(appWithUse, { toJsonSchema, context: { caller: "use" } }));
+  assert.deepEqual(await readJson(served, z.object({ ok: z.literal(true), value: Who })), { ok: true, value: { caller: "use", target: "api" } });
 });
 
 test("through HTTP, the provider of an event reads the caller and the target, and the stream releases the context when it ends", async (t) => {
@@ -160,7 +164,7 @@ test("the provider of an event receives the target of the session", async () => 
 
 test("a capability and the provider of an event serve another target of the application of their session, with the context of the session", async () => {
   const askApi = async (application: Application) => {
-    const answer = await askCaller(application.use((served, context) => httpHandler(served, { allowedOrigins: [], toJsonSchema, context })));
+    const answer = await askCaller(httpHandler(application, { toJsonSchema }));
     return (await readJson(answer, z.object({ ok: z.literal(true), value: Who }))).value;
   };
   const relaying = defineApp({

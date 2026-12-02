@@ -127,7 +127,7 @@ fn the_program_writes_the_catalog_of_the_pkl_module_byte_for_byte() {
 }
 ```
 
-When the catalog file has another owner, such as a Pkl module, generate the declarations from the file with `acid-cat generate catalog.acidcat.json --core rust --out src/catalog.generated.rs`. The generated module has a type for each schema, a function for each capability and each event, and `application()`, which returns the `App` with its targets and types. The program adds the handlers, the state sources and the availability, then adds each capability and event to the `App`. The air conditioner does this: its catalog equals the Pkl catalog byte for byte. See the [README of acid-cat-core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/README.md#declarations-from-a-catalog-file).
+When the catalog file has another owner, such as a Pkl module, generate the declarations from the file with `acid-cat generate catalog.acidcat.json --core rust --out src/catalog.generated.rs`. The generated module has a type for each schema, a function for each capability and each event, and `declarations()`, and `application()`, which returns the `App` with its targets and types. The program adds the handlers, the state sources and the availability, then adds each capability and event to the `App`. The air conditioner does this: its catalog equals the Pkl catalog byte for byte. See the [README of acid-cat-core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/README.md#declarations-from-a-catalog-file).
 
 ## Serve each surface
 
@@ -138,44 +138,29 @@ When the catalog file has another owner, such as a Pkl module, generate the decl
 | HTTP | `http::HttpSurface::new(app, context, HttpOptions::default())` |
 | CLI | `cli::cli_main(app, context, CliOptions::new(name, version))` |
 
-`McpSurface` and `HttpSurface` are handlers. `remote::serve(address, routes)` serves them by path prefix. The air conditioner serves the HTTP surface of its `api` target this way, in its capability `aircon.server.run`, until the call is cancelled. `call.application()` gives the application of the session, which each surface takes. This excerpt is from `examples/aircon/core-rust/src/main.rs`:
+`McpSurface` and `HttpSurface` are handlers. `remote::serve(address, routes)` serves them by path prefix. A capability that serves until its call is cancelled has `remote::serve_until_cancelled(listen, routes, cancel, listening)` as its work: it listens on an address or a Unix socket, calls `listening` with the base URL, waits for the token of the call, and closes the server. A port in use ends the call with the call failure `unavailable`, so the program exits with 4. The air conditioner serves the HTTP surface of its `api` target this way, in its capability `aircon.server.run`. `call.application()` gives the application of the session, which each surface takes. This excerpt is from `examples/aircon/core-rust/src/main.rs`:
 
 ```rust title="main.rs"
-use acid_cat_core::http::{HttpOptions, HttpSurface};
-use acid_cat_core::remote::{Routes, serve, serve_unix};
-let api = HttpSurface::new(
-    call.application(),
-    call.context_arc(),
-    HttpOptions {
-        target: "api".into(),
-        base: "/api".into(),
-        ..HttpOptions::default()
-    },
-);
-let routes: Routes = vec![("/api".into(), Arc::new(api))];
-let (url, close): (String, BoxFuture<'static, ()>) = match std::env::var_os("AIRCON_SOCKET") {
-    Some(socket) => {
-        let served = serve_unix(socket, routes).await?;
-        (served.url(), Box::pin(served.close()))
-    }
+let options = HttpOptions {
+    target: "api".into(),
+    base: "/api".into(),
+    ..HttpOptions::default()
+};
+let api = HttpSurface::new(call.application(), call.context_arc(), options);
+let listen = match std::env::var_os("AIRCON_SOCKET") {
+    Some(socket) => Listen::UnixSocket(socket.into()),
     None => {
-        let port = u16::try_from(port.unwrap_or(0)).map_err(Defect::from)?;
-        let served = match serve(([0, 0, 0, 0], port).into(), routes).await {
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                let message = format!("The port {port} is in use.");
-                return fail_call(CallFailure::new(Kind::Unavailable, message));
-            }
-            served => served?,
-        };
-        (served.url(), Box::pin(served.close()))
+        Listen::Address(([0, 0, 0, 0], u16::try_from(port.unwrap_or(0))?).into())
     }
 };
-eprintln!("{url}/api");
-call.cancel_token().cancelled().await;
-close.await;
+let routes = vec![("/api".into(), Arc::new(api) as _)];
+serve_until_cancelled(listen, routes, call.cancel_token(), |url| {
+    eprintln!("{url}/api")
+})
+.await
 ```
 
-With `AIRCON_SOCKET` set, the capability serves on a Unix socket with `remote::serve_unix`. When the port is in use, it ends the call with the call failure `unavailable`, so the program exits with 4. `close` ends each open subscription as complete, and answers each call in progress before it returns.
+The close ends each open subscription as complete, and answers each call in progress before it returns.
 
 Each request gets its own session. `HttpSurface::with_request_context` and `McpSurface::with_request_context` build a context for each request, and can refuse a request with a `Refusal`, for example to authenticate callers.
 
@@ -192,44 +177,32 @@ Each request gets its own session. `HttpSurface::with_request_context` and `McpS
 
 `CliOptions::output(CliOutput::new()...)` adds a human form. Each command comes from the catalog: a server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-rust/). The server above has `finish_after_cancel()`, so after Ctrl+C it closes and ends the call with its value, and the program exits with 0.
 
-A program can also run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to a provider. `HttpClient` implements the trait `Provider`, and so does a `Session`. `forward(f)` takes the provider for the context of each session, and works on a generated declaration. The aliases of `catalog::application()` refer to capabilities of the catalog, so the program gives each of these capabilities a handler, or forwards it. This excerpt of [`examples/aircon/core-rust/src/main.rs`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-rust/src/main.rs) forwards the capabilities and the event of the unit, and runs `aircon.status.export` and the servers in the program:
+A program can also run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to a provider: the code that does the operations of a target. A `Session` implements the trait `Provider`, and so does the client of a server, `HttpClient`. `.forward(f)` in place of `.run(…)` forwards one declaration to the provider that `f` gives for the context of each session. `App::forward_rest(declarations, f)` forwards each declaration that the application does not have yet. A program gives work to each capability that it runs itself, and forwards the rest with one call. This excerpt of [`examples/aircon/core-rust/src/main.rs`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-rust/src/main.rs) runs `aircon.status.export` and the servers in the program, and forwards each other declaration of the catalog:
 
 ```rust
 fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
-    let to = {
-        let provider = provider.clone();
-        move |_: &Unit| provider.clone()
-    };
-    let app = catalog::application()
-        .capability(
-            catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe()).forward(to.clone()),
-        )
-        .capability(catalog::aircon_power_set().forward(to.clone()))
-        .capability(catalog::aircon_mode_set().forward(to.clone()))
-        .capability(catalog::aircon_temperature_set().forward(to.clone()))
-        .capability(catalog::aircon_fan_set().forward(to.clone()))
-        .capability(catalog::aircon_schedule_set().forward(to.clone()))
-        .capability(catalog::aircon_status_export::<Unit>().run(
-            move |AirconStatusExportInput { path }, call| {
-                let provider = provider.clone();
-                async move {
-                    let id = "aircon.status.get";
-                    match provider.invoke(id, json!({}), call.cancel_token()).await {
-                        Outcome::Value(status) => written(call.context(), path, &status),
-                        Outcome::Failure(_) => fail(OFFLINE.into()),
-                        Outcome::CallFailure(failure) => fail_call(failure),
-                    }
+    let to = provider.clone();
+    let app = catalog::application().capability(catalog::aircon_status_export::<Unit>().run(
+        move |AirconStatusExportInput { path }, call| {
+            let provider = provider.clone();
+            async move {
+                let id = "aircon.status.get";
+                match provider.invoke(id, json!({}), call.cancel_token()).await {
+                    Outcome::Value(status) => written(call.context(), path, &status),
+                    Outcome::Failure(_) => fail(OFFLINE.into()),
+                    Outcome::CallFailure(failure) => fail_call(failure),
                 }
-            },
-        ))
-        .event(catalog::aircon_status_changed().forward(to));
+            }
+        },
+    ));
     serving(app)
+        .forward_rest(catalog::declarations(), move |_| to.clone())
         .build()
         .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"))
 }
 ```
 
-The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. A provider that you write implements `Provider`: it can wrap the client, for example to change the input of one capability.
+The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
 
 Run the air conditioner on the Rust core from `examples/aircon`:
 

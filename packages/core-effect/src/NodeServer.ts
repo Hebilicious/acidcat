@@ -5,7 +5,10 @@ import type { ListenOptions } from "node:net";
 import { Data, Effect, Exit, FiberSet, Layer } from "effect";
 import type { Scope } from "effect";
 
+import { callFailure } from "@acid-cat/spec-ts";
+
 import { servedUntil } from "./internal/web.ts";
+import * as Session from "./Session.ts";
 
 export type WebHandler = (request: Request) => Promise<Response> | Response;
 
@@ -99,6 +102,32 @@ const serveOn = Effect.fnUntraced(function* (handler: WebHandler | Routes, optio
   const address: Address = { url: `http://${host.includes(":") ? `[${host}]` : host}:${port}`, port };
   return address;
 });
+
+export interface UntilCancelled {
+  /** Called with the address when the server listens, for example to write its URL. */
+  readonly listening?: ((address: { readonly url: string }) => Effect.Effect<void>) | undefined;
+}
+
+/**
+ * The work of a capability that serves handlers until its call is cancelled, for example `aircon serve`. It listens as
+ * `serve` does, runs `listening`, waits for `Session.cancelled`, closes the server, and succeeds with `null`. A port in
+ * use fails with the call failure `unavailable` and the message "The port <port> is in use.". Each other `ServeError`
+ * is a defect. Give the capability `finishAfterCancel: true`, so that the call ends when the server is closed.
+ */
+export const serveUntilCancelled = (handler: WebHandler | Routes, options: (ServeOptions | UnixServeOptions) & UntilCancelled): Effect.Effect<null, Session.CallFailed> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const address = yield* serveOn(handler, options).pipe(Effect.catchTag("ServeError", inUse));
+      if (options.listening !== undefined) yield* options.listening(address);
+      yield* Session.cancelled;
+      return null;
+    }),
+  );
+
+const inUse = ({ cause }: ServeError) =>
+  cause instanceof Error && "code" in cause && cause.code === "EADDRINUSE" && "port" in cause && typeof cause.port === "number"
+    ? Effect.fail(new Session.CallFailed(callFailure("unavailable", `The port ${cause.port} is in use.`)))
+    : Effect.die(cause);
 
 /**
  * A layer that serves the handlers while it is built. Run it as a program with `Layer.launch`, which serves until the

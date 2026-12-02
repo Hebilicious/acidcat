@@ -214,41 +214,28 @@ node cli.ts fan high  # same as: node cli.ts aircon fan set --speed high
 
 By default, the command line writes JSON only. The `output` option adds a human form, with output flags such as `--json` and formatters made by `cliFormat`. With `default: "auto"`, the human form is used on a terminal, and JSON in a pipe, in CI or under a coding agent.
 
-Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-ts/). A server is a capability with `finishAfterCancel: true`: after Ctrl+C, it closes and ends the call with its value, so the program exits with 0. With `call.application.use`, it gives the application and the context of its session to `httpHandler` or `runMcpStdio`.
+Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-ts/). A server is a capability with `finishAfterCancel: true`, and `serveUntilCancelled` from `@acid-cat/core-ts/node` is its work: after Ctrl+C, it closes and ends the call with its value, so the program exits with 0. A port in use ends the call as `unavailable`. `httpHandler(application, settings)` and `runMcpStdio(application, settings)` serve the application of the session with the context of the session.
 
 ## Forward to a server
 
-A program can run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to a provider. The client of a server, `httpClient(url)`, is a provider. `forwardCapability(declaration, provider)` and `forwardEvent(declaration, provider)` take a declaration with no `run` or `subscribe`, so a generated declaration works. The aliases of `catalog.application` refer to capabilities of the catalog, so the program gives each of these capabilities a handler, or forwards it. This excerpt of [`examples/aircon/core-ts/aircon.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/aircon.ts) forwards the capabilities and the event of the unit, and runs `aircon.status.export` and the servers in the program:
+A program can run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to a provider: the code that does the operations of a target. A session is a provider, and so is the client of a server, `httpClient(url)`. `forwardCapability(declaration, provider)` and `forwardEvent(declaration, provider)` forward one declaration. `forwardRest(app, declarations, provider)` forwards each declaration that the application does not have. A program gives a handler to each capability that it runs itself, and forwards the rest with one call. This excerpt of [`examples/aircon/core-ts/aircon.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/aircon.ts) runs `aircon.status.export` and the servers in the program, and forwards each other declaration of the catalog:
 
 ```ts
 export function forwardedTo(provider: Provider): App<Context> {
-  const to = () => provider;
-  return defineApp<Context>({
-    ...catalog.application,
-    capabilities: [
-      forwardCapability(catalog.airconStatusGet, to),
-      forwardCapability(catalog.airconPowerSet, to),
-      forwardCapability(catalog.airconModeSet, to),
-      forwardCapability(catalog.airconTemperatureSet, to),
-      forwardCapability(catalog.airconFanSet, to),
-      forwardCapability(catalog.airconScheduleSet, to),
-      capability({
-        ...catalog.airconStatusExport,
-        run: async ({ path }, { context, signal }) => {
-          const status = await provider.invoke(catalog.airconStatusGet.id, {}, { signal });
-          if ("kind" in status) return status;
-          return status.ok ? written(context, path, status.value) : fail({ _tag: "Offline" });
-        },
-      }),
-      serverRun,
-      mcpServe,
-    ],
-    events: [forwardEvent(catalog.airconStatusChanged, to)],
+  const statusExportOfServer = capability({
+    ...catalog.airconStatusExport,
+    run: async ({ path }, { signal }) => {
+      const status = await provider.invoke(catalog.airconStatusGet.id, {}, { signal });
+      if ("kind" in status) return status;
+      return status.ok ? written(path, status.value) : fail({ _tag: "Offline" });
+    },
   });
+  const app = defineApp<Context>({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe] });
+  return forwardRest(app, catalog.declarations, () => provider);
 }
 ```
 
-The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. A provider that you write is an object with `capabilities`, `invoke` and `subscribe`: it can wrap the client, for example to change the input of one capability.
+The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
 
 ## Read more
 

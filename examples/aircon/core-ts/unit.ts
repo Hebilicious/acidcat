@@ -1,0 +1,153 @@
+import { AVAILABLE, capabilitiesFor, defineApp, eventsFor, fail, ok, unavailable } from "@acid-cat/core-ts";
+import type { App, Availability, Observable } from "@acid-cat/core-ts";
+
+import * as catalog from "./catalog.generated.ts";
+import type { Schedule, Status } from "./catalog.generated.ts";
+
+export type State = Status & { online: boolean; firmware: string };
+
+export class Unit {
+  readonly #statusListeners = new Set<(value: Status) => void>();
+
+  readonly status: Observable<Status> = {
+    getSnapshot: () => {
+      const { online: _online, firmware: _firmware, ...status } = this.state;
+      return status;
+    },
+    subscribe: (listener) => {
+      this.#statusListeners.add(listener);
+      return { unsubscribe: () => this.#statusListeners.delete(listener) };
+    },
+  };
+
+  state: State = { power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25, online: true, firmware: "1.0.0" };
+  schedule: Schedule = { days: [], hours: [] };
+  readonly #listeners = new Set<(value: Availability) => void>();
+
+  readonly online: Observable<Availability> = {
+    getSnapshot: () => (this.state.online ? AVAILABLE : unavailable("The unit is offline.")),
+    subscribe: (listener) => {
+      this.#listeners.add(listener);
+      return { unsubscribe: () => this.#listeners.delete(listener) };
+    },
+  };
+
+  statusChanges(signal: AbortSignal): AsyncIterable<Status> {
+    const queue: Status[] = [];
+    let last = JSON.stringify(this.status.getSnapshot());
+    let wake = () => {};
+    let open = true;
+    const listener = (status: Status) => {
+      const text = JSON.stringify(status);
+      if (text === last) return;
+      last = text;
+      queue.push(status);
+      wake();
+    };
+    const stop = () => {
+      open = false;
+      this.#statusListeners.delete(listener);
+      signal.removeEventListener("abort", stop);
+      wake();
+    };
+    this.#statusListeners.add(listener);
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
+    const iterator: AsyncIterator<Status, undefined> = {
+      next: async () => {
+        for (;;) {
+          const status = queue.shift();
+          if (status !== undefined) return { done: false, value: status };
+          if (!open) return { done: true, value: undefined };
+          await new Promise<void>((resolve) => (wake = resolve));
+        }
+      },
+      return: async () => {
+        stop();
+        return { done: true, value: undefined };
+      },
+    };
+    return { [Symbol.asyncIterator]: () => iterator };
+  }
+
+  get statusListeners(): number {
+    return this.#statusListeners.size;
+  }
+
+  change(update: Partial<State>) {
+    this.state = { ...this.state, ...update };
+    this.#listeners.forEach((listener) => listener(this.online.getSnapshot()));
+    this.#statusListeners.forEach((listener) => listener(this.status.getSnapshot()));
+  }
+}
+
+export interface Context {
+  readonly unit: Unit;
+}
+
+const capability = capabilitiesFor<Context>();
+const event = eventsFor<Context>();
+
+const change = (unit: Unit, update: Partial<State>) => {
+  if (!unit.state.online) return fail({ _tag: "Offline" });
+  unit.change(update);
+  return ok(null);
+};
+
+export const statusGet = capability({
+  ...catalog.airconStatusGet,
+  state: { ...catalog.airconStatusGet.state, source: (context) => context.unit.status },
+  run: (_, { context }) => {
+    const { online, firmware: _firmware, ...status } = context.unit.state;
+    return online ? ok(status) : fail({ _tag: "Offline" });
+  },
+});
+
+export const powerSet = capability({
+  ...catalog.airconPowerSet,
+  run: ({ on }, { context }) => change(context.unit, { power: on }),
+});
+
+export const modeSet = capability({
+  ...catalog.airconModeSet,
+  run: ({ mode }, { context }) =>
+    context.unit.state.power ? change(context.unit, { mode }) : fail({ _tag: "PoweredOff" }),
+});
+
+export const temperatureSet = capability({
+  ...catalog.airconTemperatureSet,
+  run: ({ celsius }, { context }) => change(context.unit, { targetCelsius: celsius }),
+});
+
+export const fanSet = capability({
+  ...catalog.airconFanSet,
+  run: ({ speed }, { context }) => change(context.unit, { fan: speed }),
+});
+
+export const scheduleSet = capability({
+  ...catalog.airconScheduleSet,
+  run: ({ days, hours = [7] }, { context }) => {
+    if (!context.unit.state.online) return fail({ _tag: "Offline" });
+    context.unit.schedule = { days, hours };
+    return ok(context.unit.schedule);
+  },
+});
+
+export const firmwareUpdate = capability({
+  ...catalog.airconFirmwareUpdate,
+  availability: (context) => context.unit.online,
+  run: (_, { context }) => fail({ _tag: "UpToDate", version: context.unit.state.firmware }),
+});
+
+export const statusChanged = event({
+  ...catalog.airconStatusChanged,
+  async *subscribe(_, { context, signal }) {
+    for await (const status of context.unit.statusChanges(signal)) yield { data: status };
+  },
+});
+
+export const unitApp: App<Context> = defineApp<Context>({
+  ...catalog.application,
+  capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  events: [statusChanged],
+});

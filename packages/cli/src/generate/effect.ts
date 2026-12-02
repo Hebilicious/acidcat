@@ -5,7 +5,7 @@ import { SchemaRepresentation } from "effect";
 import { readSchemas } from "../catalog.ts";
 import { declarationsOf } from "./model.ts";
 import type { NamedSchema } from "./model.ts";
-import { applicationBlock, carried, declarationBlock, definitionsBlock, sourceOf } from "./typescript.ts";
+import { applicationBlock, carried, declarationBlock, declarationsBlock, definitionsBlock, sourceOf } from "./typescript.ts";
 
 function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<CatalogDocument["$defs"]>) {
   const fallback = new Set<NamedSchema>();
@@ -36,7 +36,7 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
 }
 
 export function generateEffect(catalog: CatalogDocument): string {
-  const model = declarationsOf(catalog, ["$defs", "application", "app", "Schema", "checked"]);
+  const model = declarationsOf(catalog, ["$defs", "application", "declarations", "app", "Schema", "checked"]);
   const { definitions, schemas } = model;
   const { document, fallback } = schemaCode(schemas, definitions);
   const needsValidator = (root: NamedSchema) => {
@@ -81,6 +81,6 @@ export function generateEffect(catalog: CatalogDocument): string {
   for (const declaration of model.declarations) {
     blocks.push(declarationBlock(declaration, (failures) => `[${failures.map(([, name]) => name).join(", ")}]`));
   }
-  blocks.push(applicationBlock(model));
+  blocks.push(declarationsBlock(model), applicationBlock(model));
   return sourceOf(imports, blocks);
 }

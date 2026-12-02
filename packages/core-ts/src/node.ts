@@ -1,6 +1,9 @@
 import { createServer, request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { callFailure, ok } from "@acid-cat/spec-ts";
+import type { CallFailure, Result } from "@acid-cat/spec-ts";
+
 import { servedUntil } from "./server-closing.ts";
 
 export { webhookDelivery } from "./webhook.ts";
@@ -109,6 +112,40 @@ export function serve(handler: WebHandler | Routes, options: ServeOptions | Unix
       listening({ url: `http://${hostname.includes(":") ? `[${hostname}]` : hostname}:${port}`, port, close, [Symbol.asyncDispose]: close });
     });
   });
+}
+
+export interface UntilCancelled {
+  /** The signal of the call. The server closes when it aborts. */
+  readonly signal: AbortSignal;
+  /** Called with the server when it listens, for example to write its URL. */
+  readonly listening?: ((served: { readonly url: string }) => void) | undefined;
+}
+
+/**
+ * The work of a capability that serves handlers until its call is cancelled, for example `aircon serve`. It listens as
+ * `serve` does, calls `listening`, waits until the signal aborts, closes the server, and ends with the value `null`. A
+ * port in use ends the call with the call failure `unavailable` and the message "The port <port> is in use.". Each
+ * other error of `serve` rejects. If `listening` throws, the server closes, and the call rejects with that error. Give
+ * the capability `finishAfterCancel: true`, so that the call ends when the server is closed.
+ */
+export async function serveUntilCancelled(
+  handler: WebHandler | Routes,
+  options: (ServeOptions | UnixServeOptions) & UntilCancelled,
+): Promise<Result<null, never> | CallFailure> {
+  const served = await serve(handler, options).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "EADDRINUSE" && "port" in error && typeof error.port === "number") {
+      return callFailure("unavailable", `The port ${error.port} is in use.`);
+    }
+    throw error;
+  });
+  if ("kind" in served) return served;
+  try {
+    options.listening?.(served);
+    if (!options.signal.aborted) await new Promise((resolve) => options.signal.addEventListener("abort", resolve, { once: true }));
+  } finally {
+    await served.close();
+  }
+  return ok(null);
 }
 
 /**

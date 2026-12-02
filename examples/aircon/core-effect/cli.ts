@@ -3,11 +3,10 @@ import { writeFile } from "node:fs/promises";
 
 import { Http } from "@acid-cat/core-effect";
 import { NodeCli } from "@acid-cat/core-effect/node";
-import * as NodeServer from "@acid-cat/core-effect/NodeServer";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import { Layer } from "effect";
 
-import { aircon, Files, forwardedTo, Network, unitLayer } from "./aircon.ts";
+import { aircon, Files, forwardedTo, unitLayer } from "./aircon.ts";
 import { output } from "./output.ts";
 
 const socket = process.env.AIRCON_SOCKET;
@@ -21,10 +20,7 @@ function clientOf(url: string): Http.Client {
   }
 }
 
-const network = Layer.succeed(Network, {
-  listen: (routes, port) => NodeServer.serve(routes, socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }),
-});
-const layer = Layer.mergeAll(unitLayer, Layer.succeed(Files, { writeFile }), network);
+const layer = Layer.merge(unitLayer, Layer.succeed(Files, { writeFile }));
 const options = { name: "aircon", version: "0.1.0", output, interruptGraceMs: 5000 };
 const url = process.env.AIRCON_URL;
 if (url === undefined) NodeCli.main(aircon, layer, options);

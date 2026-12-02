@@ -1,10 +1,10 @@
 import { CallFailureError, callFailure, httpEventMessage, httpStatus, isCallFailure, KEEPALIVE_MS, readBounded, screenRequest, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import type { CallFailure, Rejection } from "@acid-cat/spec-ts";
 
-import type { App, ToJsonSchema } from "./app.ts";
+import type { App, Application, ToJsonSchema } from "./app.ts";
 import { openContext, refusalResponse } from "./context.ts";
 import type { ContextOption } from "./context.ts";
-import { createSession, maxAgeOfText, subscribeWithMaxAge } from "./session.ts";
+import { createSession, isApplication, maxAgeOfText, subscribeWithMaxAge } from "./session.ts";
 import type { Session } from "./session.ts";
 import { closeWithServer } from "./server-closing.ts";
 import { idlePuller, textStream } from "./stream.ts";
@@ -12,8 +12,8 @@ import { idlePuller, textStream } from "./stream.ts";
 export type HttpOptions<Context> = HttpSettings & ContextOption<Context>;
 
 export interface HttpSettings {
-  /** The origins that can call the API. A request with no `Origin` header is accepted. */
-  readonly allowedOrigins: readonly string[];
+  /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
+  readonly allowedOrigins?: readonly string[] | undefined;
   readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the API serves. The default is `"api"`. */
   readonly target?: string | undefined;
@@ -31,14 +31,19 @@ export interface HttpSettings {
 
 /**
  * A web request handler for the API. Each request has its own session, and with `createContext` its own context.
- * `createContext` can refuse a request: then the handler answers with the refusal, and opens no session.
+ * `createContext` can refuse a request: then the handler answers with the refusal, and opens no session. Give the
+ * `application` of a call or a subscription to serve the application of its session, with the context of its session.
  */
-export function httpHandler<Context>(app: App<Context>, options: HttpOptions<Context>) {
+export function httpHandler(application: Application, settings: HttpSettings): (request: Request) => Promise<Response>;
+export function httpHandler<Context>(app: App<Context>, options: HttpOptions<Context>): (request: Request) => Promise<Response>;
+export function httpHandler<Context>(app: App<Context> | Application, options: HttpOptions<Context> | HttpSettings): (request: Request) => Promise<Response> {
+  if (isApplication(app)) return app.use((served, context) => httpHandler(served, { ...options, context, createContext: undefined }));
+  if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
   const maximumBytes = options.maximumBytes ?? 1_048_576;
   return async (request: Request): Promise<Response> => {
     const screened = screenRequest(request, {
       methods: ["GET", "POST"],
-      allowedOrigins: options.allowedOrigins,
+      allowedOrigins: options.allowedOrigins ?? [],
       mediaType: "application/json",
       maximumBytes,
     });

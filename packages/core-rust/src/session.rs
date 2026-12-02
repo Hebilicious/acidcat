@@ -208,7 +208,7 @@ impl<C: Send + Sync + 'static> Session<C> {
         if let Dispatch::Forward(_) = served.capability.definition.run {
             return None;
         }
-        let (_, source) = served.capability.definition.state.as_ref()?;
+        let source = served.capability.definition.state.as_ref()?.1.as_ref()?;
         Some(StateWatch::new(source(&self.inner.context)))
     }
 

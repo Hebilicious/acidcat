@@ -2,10 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use acid_cat_core::cli::{CliFormats, CliOutput, CliUi, OutputDefault, OutputForm};
 use acid_cat_core::{
-    App, Application, Availability, CallFailure, Defect, Emitted, Kind, Outcome, Provider,
-    RunResult, fail, fail_call,
+    App, Application, Availability, Emitted, Outcome, Provider, RunResult, fail, fail_call,
 };
-use futures::future::BoxFuture;
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::{broadcast, watch};
@@ -99,62 +97,39 @@ fn written(
 }
 
 fn serving(app: App<Unit>) -> App<Unit> {
+    use acid_cat_core::http::{HttpOptions, HttpSurface};
+    use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
+    use acid_cat_core::remote::{Listen, serve_until_cancelled};
     app.capability(
         catalog::aircon_server_run::<Unit>()
             .finish_after_cancel()
-            .run(|AirconServerRunInput { port }, call| serve_api(call, port)),
+            .run(|AirconServerRunInput { port }, call| async move {
+                let options = HttpOptions {
+                    target: "api".into(),
+                    base: "/api".into(),
+                    ..HttpOptions::default()
+                };
+                let api = HttpSurface::new(call.application(), call.context_arc(), options);
+                let listen = match std::env::var_os("AIRCON_SOCKET") {
+                    Some(socket) => Listen::UnixSocket(socket.into()),
+                    None => {
+                        Listen::Address(([0, 0, 0, 0], u16::try_from(port.unwrap_or(0))?).into())
+                    }
+                };
+                let routes = vec![("/api".into(), Arc::new(api) as _)];
+                serve_until_cancelled(listen, routes, call.cancel_token(), |url| {
+                    eprintln!("{url}/api")
+                })
+                .await
+            }),
     )
     .capability(
         catalog::aircon_mcp_serve::<Unit>().run(|(), call| async move {
-            use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
-            serve_stdio(
-                call.application(),
-                call.context_arc(),
-                McpStdioOptions::new("aircon", "0.1.0"),
-            )
-            .await;
+            let options = McpStdioOptions::new("aircon", "0.1.0");
+            serve_stdio(call.application(), call.context_arc(), options).await;
             Ok(())
         }),
     )
-}
-
-async fn serve_api(
-    call: acid_cat_core::Call<Unit>,
-    port: Option<i64>,
-) -> RunResult<(), acid_cat_core::NoFailure> {
-    use acid_cat_core::http::{HttpOptions, HttpSurface};
-    use acid_cat_core::remote::{Routes, serve, serve_unix};
-    let api = HttpSurface::new(
-        call.application(),
-        call.context_arc(),
-        HttpOptions {
-            target: "api".into(),
-            base: "/api".into(),
-            ..HttpOptions::default()
-        },
-    );
-    let routes: Routes = vec![("/api".into(), Arc::new(api))];
-    let (url, close): (String, BoxFuture<'static, ()>) = match std::env::var_os("AIRCON_SOCKET") {
-        Some(socket) => {
-            let served = serve_unix(socket, routes).await?;
-            (served.url(), Box::pin(served.close()))
-        }
-        None => {
-            let port = u16::try_from(port.unwrap_or(0)).map_err(Defect::from)?;
-            let served = match serve(([0, 0, 0, 0], port).into(), routes).await {
-                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                    let message = format!("The port {port} is in use.");
-                    return fail_call(CallFailure::new(Kind::Unavailable, message));
-                }
-                served => served?,
-            };
-            (served.url(), Box::pin(served.close()))
-        }
-    };
-    eprintln!("{url}/api");
-    call.cancel_token().cancelled().await;
-    close.await;
-    Ok(())
 }
 
 fn word(value: impl Serialize) -> String {
@@ -302,34 +277,22 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
 }
 
 fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
-    let to = {
-        let provider = provider.clone();
-        move |_: &Unit| provider.clone()
-    };
-    let app = catalog::application()
-        .capability(
-            catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe()).forward(to.clone()),
-        )
-        .capability(catalog::aircon_power_set().forward(to.clone()))
-        .capability(catalog::aircon_mode_set().forward(to.clone()))
-        .capability(catalog::aircon_temperature_set().forward(to.clone()))
-        .capability(catalog::aircon_fan_set().forward(to.clone()))
-        .capability(catalog::aircon_schedule_set().forward(to.clone()))
-        .capability(catalog::aircon_status_export::<Unit>().run(
-            move |AirconStatusExportInput { path }, call| {
-                let provider = provider.clone();
-                async move {
-                    let id = "aircon.status.get";
-                    match provider.invoke(id, json!({}), call.cancel_token()).await {
-                        Outcome::Value(status) => written(call.context(), path, &status),
-                        Outcome::Failure(_) => fail(OFFLINE.into()),
-                        Outcome::CallFailure(failure) => fail_call(failure),
-                    }
+    let to = provider.clone();
+    let app = catalog::application().capability(catalog::aircon_status_export::<Unit>().run(
+        move |AirconStatusExportInput { path }, call| {
+            let provider = provider.clone();
+            async move {
+                let id = "aircon.status.get";
+                match provider.invoke(id, json!({}), call.cancel_token()).await {
+                    Outcome::Value(status) => written(call.context(), path, &status),
+                    Outcome::Failure(_) => fail(OFFLINE.into()),
+                    Outcome::CallFailure(failure) => fail_call(failure),
                 }
-            },
-        ))
-        .event(catalog::aircon_status_changed().forward(to));
+            }
+        },
+    ));
     serving(app)
+        .forward_rest(catalog::declarations(), move |_| to.clone())
         .build()
         .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"))
 }

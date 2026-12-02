@@ -1,7 +1,6 @@
 import { callFailure, HTTP_STATUS, httpEventMessage, httpStatus, isCallFailure, KEEPALIVE_MS, readBounded, screenRequest } from "@acid-cat/spec-ts";
 import type { CallFailure, Rejection } from "@acid-cat/spec-ts";
-import { Effect, Exit, Scope, Stream } from "effect";
-import type { Layer } from "effect";
+import { Effect, Exit, Layer, Scope, Stream } from "effect";
 
 import type * as App from "./App.ts";
 import { cancelOnAbort } from "./internal/cancel.ts";
@@ -13,8 +12,8 @@ import type { Streaming } from "./internal/web.ts";
 import * as Session from "./Session.ts";
 
 export interface Options {
-  /** The origins that can call the API. A request with no `Origin` header is accepted. */
-  readonly allowedOrigins: readonly string[];
+  /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
+  readonly allowedOrigins?: readonly string[] | undefined;
   /** The target that the API serves. The default is `"api"`. */
   readonly target?: string | undefined;
   /**
@@ -69,7 +68,8 @@ export const client = (base: string, options?: ClientOptions): Client => HttpCli
 /**
  * A web request handler for the API. Each request has its own session. `layer` gives the services that the
  * capabilities and the events need. `options.services` tells when the handler builds them. The session of a
- * subscription, and its services with `"per-request"`, stay open until the stream of server-sent events ends.
+ * subscription, and its services with `"per-request"`, stay open until the stream of server-sent events ends. An
+ * application that needs no services, for example `yield* Session.Application` in a capability, needs no layer.
  *
  * With `"per-request"`, the layer can read the head of the request from `Remote.IncomingRequest`, for example to
  * find the caller. When the layer fails with a `Remote.Refusal`, the handler answers with the refusal before it opens
@@ -81,7 +81,14 @@ export function toWebHandler<R, E>(
   options: Options & { readonly services: "per-request" },
 ): (request: Request) => Promise<Response>;
 export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, options: Options): (request: Request) => Promise<Response>;
-export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options) {
+export function toWebHandler(app: App.App<never>, options: Options): (request: Request) => Promise<Response>;
+export function toWebHandler<R, E>(
+  ...args: [app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options] | [app: App.App<never>, options: Options]
+): (request: Request) => Promise<Response> {
+  return args.length === 2 ? webHandler(args[0], Layer.empty, args[1]) : webHandler(...args);
+}
+
+function webHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options) {
   const { answer } = answerWith(layer, options.services);
   return async (request: Request): Promise<Response> => {
     const admitted = await admit(request, options);
@@ -106,7 +113,7 @@ async function admit(request: Request, options: Options): Promise<Response | { r
   const maximumBytes = options.maximumBytes ?? 1_048_576;
   const screened = screenRequest(request, {
     methods: ["GET", "POST"],
-    allowedOrigins: options.allowedOrigins,
+    allowedOrigins: options.allowedOrigins ?? [],
     mediaType: "application/json",
     maximumBytes,
   });

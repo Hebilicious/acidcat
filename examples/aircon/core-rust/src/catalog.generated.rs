@@ -338,6 +338,10 @@ pub fn aircon_status_export<C>() -> acid_cat_core::Capability<C, AirconStatusExp
 pub fn aircon_status_get<C>(
     state: impl Fn(&C) -> tokio::sync::watch::Receiver<Status> + Send + Sync + 'static,
 ) -> acid_cat_core::Capability<C, (), Status, FailureOffline, acid_cat_core::NoInput> {
+    aircon_status_get_declared().state_source(state)
+}
+
+fn aircon_status_get_declared<C>() -> acid_cat_core::Capability<C, (), Status, FailureOffline, acid_cat_core::NoInput> {
     acid_cat_core::Capability::new("aircon.status.get", "Read the unit's power, mode, fan speed, target temperature and room temperature.")
         .read_only()
         .audience(["app", "taskbar", "cli", "mcp", "api"])
@@ -349,9 +353,9 @@ pub fn aircon_status_get<C>(
                 "$ref": "#/$defs/Offline"
             })),
         ])
-        .state_schema(serde_json::json!({
+        .declared_state(serde_json::json!({
             "$ref": "#/$defs/Status"
-        }), state)
+        }))
 }
 
 pub fn aircon_temperature_set<C>() -> acid_cat_core::Capability<C, AirconTemperatureSetInput, (), FailureOffline, AirconTemperatureSetInput> {
@@ -389,6 +393,21 @@ pub fn aircon_status_changed<C>() -> acid_cat_core::Event<C, AirconStatusChanged
         .payload_schema::<Status>(serde_json::json!({
             "$ref": "#/$defs/Status"
         }))
+}
+
+pub fn declarations<C>() -> acid_cat_core::Declarations<C> {
+    acid_cat_core::Declarations::new()
+        .capability(aircon_fan_set())
+        .capability(aircon_firmware_update())
+        .capability(aircon_mcp_serve())
+        .capability(aircon_mode_set())
+        .capability(aircon_power_set())
+        .capability(aircon_schedule_set())
+        .capability(aircon_server_run())
+        .capability(aircon_status_export())
+        .capability(aircon_status_get_declared())
+        .capability(aircon_temperature_set())
+        .event(aircon_status_changed())
 }
 
 pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {

@@ -93,6 +93,7 @@ async fn main() {
 | `availability(f)` | Returns a `watch::Receiver<Availability>` for each session, from the services |
 | `state(f)` | The [state](../../spec/invocation.md#state): returns a `watch::Receiver<T>` for each session. `T` gives the state schema. Read it with `Session::state(id)` |
 | `input_schema`, `output_schema`, `failure_schemas`, `state_schema` | Set a schema that you write yourself, for example with `serde_json::json!` or from a catalog file. The catalog has this schema unchanged |
+| `declared_state(schema)`, `state_source(f)` | The state schema with no source, as for a capability that a provider runs, then its source. The generated declarations use them |
 | `finish_after_cancel()` | After a cancellation, wait for the work, and end the call with its outcome. See below |
 | `run(f)` | The work: `f(input, call)` returns a future of `Result<value, RunError<failure>>` |
 | `forward(f)` | In place of `run`: [forward](#forward-to-a-provider) each call to the provider that `f(context)` gives |
@@ -115,7 +116,7 @@ Capability::new("app.serve", "Serve the API until the call is cancelled.")
     })
 ```
 
-Through the command line, an interrupt then ends the call with the value of the work, with exit code 0. Give the command line enough time with `CliOptions::interrupt_grace`.
+Through the command line, an interrupt then ends the call with the value of the work, with exit code 0. Give the command line enough time with `CliOptions::interrupt_grace`. `remote::serve_until_cancelled` does this work for a server, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows.
 
 An optional `Option` field takes the value of its type, not `null`, so add `#[serde(skip_serializing_if = "Option::is_none")]` to such fields on value types. Integers and numbers have no `format` in the catalog.
 
@@ -145,7 +146,7 @@ When the catalog file has another owner, such as a Pkl module, generate the decl
 acid-cat generate aircon.acidcat.json --core rust --out src/catalog.generated.rs
 ```
 
-The generated module has a Rust type with `serde` for each schema, a function for each capability and each event, and `application`. Each function gives the id, the description, the audience, the hints and the schemas of the file through the `*_schema` methods. `application` gives the title, the description, the targets with their options, and each type of `$defs` through `r#type`. The program adds only the handlers, the state sources and the availability:
+The generated module has a Rust type with `serde` for each schema, a function for each capability and each event, `declarations` with all of them for [`App::forward_rest`](#forward-to-a-provider), and `application`. Each function gives the id, the description, the audience, the hints and the schemas of the file through the `*_schema` methods. `application` gives the title, the description, the targets with their options, and each type of `$defs` through `r#type`. The program adds only the handlers, the state sources and the availability:
 
 ```rust,ignore
 #[rustfmt::skip]
@@ -163,7 +164,7 @@ let app = catalog::application()
     .build()?;
 ```
 
-Add the capabilities and the events in the order that the command line lists them. A capability or an event of the file that the program does not add is missing from its catalog, so compare `render_catalog()` with the file in a test. A schema with no Rust form is `serde_json::Value`, and the core still checks each value against the schema of the file. The [README of the command line](../cli/README.md#generate) gives each rule of the module, and the [air conditioner](../../examples/aircon/core-rust/src/main.rs) is a full program.
+Add the capabilities and the events in the order that the command line lists them. A capability or an event of the file that the program does not add or forward is missing from its catalog, so compare `render_catalog()` with the file in a test. A schema with no Rust form is `serde_json::Value`, and the core still checks each value against the schema of the file. The [README of the command line](../cli/README.md#generate) gives each rule of the module, and the [air conditioner](../../examples/aircon/core-rust/src/main.rs) is a full program.
 
 `render_catalog()` returns the catalog in canonical form. Write it to a file at build time and run `acid-cat check` on it.
 
@@ -220,6 +221,8 @@ The card gives `McpOptions::version`, and the revisions of the `initialize` hand
 ### Serving the remote surfaces
 
 `McpSurface` and `HttpSurface` implement `remote::Handler`. `remote::serve(address, routes)` serves handlers by path prefix with hyper. Like the Node.js servers of the TypeScript cores, it closes no idle connection and sends no `Keep-Alive` header, so a client never sends a request on a connection while the server closes it. The client or the proxy in front closes an idle connection. It sends each message of a stream at once (`TCP_NODELAY`). `close()` of the server stops it from accepting connections, as the Node.js servers of the TypeScript cores do. It ends each open subscription of `HttpSurface` and `McpSurface` as complete (`event: complete`, or the result of `events/stream`), so that the client sees the normal end of the stream. It cuts no other request that the server accepted: a call in progress gets its answer. It ends each connection when both its request and its response are complete, and returns when each connection has ended. Another response that does not end keeps `close()` waiting. The poll leases and the webhook subscriptions of `McpSurface` are not requests: `McpSurface::close` ends them. To use another server, pass each request through `remote::request_body`, then to `handle`. When a handler drops the body of a request before its end, `request_body` reads the rest of the body and discards it, so that the request is complete when its response is.
+
+`remote::serve_until_cancelled(listen, routes, cancel, listening)` is the work of a capability that serves handlers until its call is cancelled. See [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others).
 
 `remote::serve_unix(path, routes)` serves the handlers on a new Unix socket at `path`, for example in a private data folder, so that only the users who can open the folder can connect. It fails when a file is at `path`. `close` stops the server and removes the socket file. The function exists on each system. On a system that is not Unix, it fails with an `io::Error` of kind `Unsupported`. Windows named pipes are not supported.
 
@@ -333,51 +336,45 @@ The generic layout writes a string as it is and a number as JSON. An array of sc
 
 ### Forward to a provider
 
-The trait `Provider` has the three operations of a target: `capabilities(cancel)` gives the availability of each capability, `invoke(id, input, cancel)` calls one, and `subscribe(id, input, options)` subscribes to an event with the cursor and `max_age_ms` of `SubscribeOptions`. No method fails in another way than with a call failure. `HttpClient` is a provider, and so is a `Session`.
+A [provider](../../spec/README.md#vocabulary) does the operations of a target. In code, a provider implements the trait `Provider`, with three methods: `capabilities(cancel)` gives the availability of each capability, `invoke(id, input, cancel)` calls one, and `subscribe(id, input, options)` subscribes to an event with the cursor and `max_age_ms` of `SubscribeOptions`. No method fails in another way than with a call failure. A `Session` is a provider, the client of a server (`HttpClient`) is a provider, and a type that the program writes is a provider.
 
-`Capability::forward(f)` and `Event::forward(f)` [forward](../../spec/invocation.md#forwarding) a declaration to the provider that `f(context)` gives, so each session can have its own. A generated declaration works, with no `run` or `subscribe`. `CapabilityDefinition::forward` and `EventDefinition::forward` do the same for a definition that already has its `run` or its `subscribe`, for example to serve a test application from a server and forward to it. A program can run some capabilities itself and forward the others. The aliases of `catalog::application()` refer to capabilities of the catalog, so the program gives each of these capabilities a handler, or forwards it. This excerpt of [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs) forwards the capabilities and the event of the unit, and runs `aircon.status.export` and the servers in the program:
+To [forward](../../spec/invocation.md#forwarding) a capability or an event is to give its calls or its subscriptions to a provider:
+
+- Input: the session validates the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
+- Outcome: the outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas.
+- Occurrences: a forwarded event gives the occurrences of the provider, with their cursors, and the session does not check them against the payload schema. The cursor and `max_age_ms` of the client go to the provider. If the `subscribe` of the provider gives `Err`, the client gets that call failure with its kind. If its stream gives an `Err` call failure, the client gets `internal` with its message. `Session::open_subscription`, which the surfaces use, waits until the provider accepts the subscription, so a refusal is the answer to the subscription. `Session::subscribe` gives the occurrences at once, and a refusal ends them with its call failure.
+- Cancellation: the cancellation token of the call or the subscription goes to the provider.
+- Availability: `Session::capabilities(cancel)` and `list` of the command line show the availability that the provider gives, and a capability that the provider does not serve is unavailable there. MCP and HTTP show a forwarded capability as available. If the provider refuses a call as `unavailable`, the call fails as `unavailable`. A forwarded capability has no availability of its own: `forward` drops an `availability` of the declaration.
+- State: a forwarded capability keeps its state schema in the catalog, and has no state in a session: `Session::state(id)` gives `None`.
+
+`.forward(f)` in place of `.run(…)` or `.subscribe(…)` forwards one declaration to the provider that `f(context)` gives, so each session can have its own provider. `CapabilityDefinition::forward` and `EventDefinition::forward` do the same for a definition that already has its work, for example to serve a test application from a server and forward to it. `App::forward_rest(declarations, f)` forwards each capability and event of `declarations` that the application does not have yet: call it after the capabilities and the events that the program runs itself. A declaration needs no work: [`acid-cat generate`](#declarations-from-a-catalog-file) writes each declaration, and all of them in `declarations()`.
+
+A program gives work to each capability and event that it runs itself, and forwards the rest with one call. This excerpt of [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs) runs `aircon.status.export` and the servers in the program, and forwards each other declaration of the catalog:
 
 ```rust,ignore
 fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
-    let to = {
-        let provider = provider.clone();
-        move |_: &Unit| provider.clone()
-    };
-    let app = catalog::application()
-        .capability(
-            catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe()).forward(to.clone()),
-        )
-        .capability(catalog::aircon_power_set().forward(to.clone()))
-        .capability(catalog::aircon_mode_set().forward(to.clone()))
-        .capability(catalog::aircon_temperature_set().forward(to.clone()))
-        .capability(catalog::aircon_fan_set().forward(to.clone()))
-        .capability(catalog::aircon_schedule_set().forward(to.clone()))
-        .capability(catalog::aircon_status_export::<Unit>().run(
-            move |AirconStatusExportInput { path }, call| {
-                let provider = provider.clone();
-                async move {
-                    let id = "aircon.status.get";
-                    match provider.invoke(id, json!({}), call.cancel_token()).await {
-                        Outcome::Value(status) => written(call.context(), path, &status),
-                        Outcome::Failure(_) => fail(OFFLINE.into()),
-                        Outcome::CallFailure(failure) => fail_call(failure),
-                    }
+    let to = provider.clone();
+    let app = catalog::application().capability(catalog::aircon_status_export::<Unit>().run(
+        move |AirconStatusExportInput { path }, call| {
+            let provider = provider.clone();
+            async move {
+                let id = "aircon.status.get";
+                match provider.invoke(id, json!({}), call.cancel_token()).await {
+                    Outcome::Value(status) => written(call.context(), path, &status),
+                    Outcome::Failure(_) => fail(OFFLINE.into()),
+                    Outcome::CallFailure(failure) => fail_call(failure),
                 }
-            },
-        ))
-        .event(catalog::aircon_status_changed().forward(to));
+            }
+        },
+    ));
     serving(app)
+        .forward_rest(catalog::declarations(), move |_| to.clone())
         .build()
         .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"))
 }
 ```
 
-- The session validates the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
-- The outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas of the declaration.
-- A forwarded event gives the occurrences of the provider, with their cursors. The session does not check them against the payload schema. The cursor and `max_age_ms` of the client go to the provider. If the provider refuses the subscription (its `subscribe` gives `Err`), the client gets that call failure with its kind. If its stream gives an `Err` call failure, the client gets `internal` with its message. `Session::open_subscription`, which the surfaces use, waits until the provider accepts the subscription, so a refusal is the answer to the subscription. `Session::subscribe` gives the occurrences at once, and a refusal ends them with its call failure.
-- The cancellation token of the call or the subscription goes to the provider.
-- `Session::capabilities(cancel)` and `list` of the command line show the availability that the provider gives. A capability that the provider does not serve is unavailable in `list`. MCP and HTTP show a forwarded capability as available; if the provider refuses a call as `unavailable`, the call fails as `unavailable`.
-- A forwarded capability keeps its state schema in the catalog, and has no state in a session: `Session::state(id)` gives `None`. It has no availability of its own: `forward` drops an `availability` of the declaration.
+An application that does not forward the rest has no capability for each declaration that it gives no work. Its catalog is then not the catalog file, so a test that compares the two byte for byte fails.
 
 A provider that you write implements `Provider`. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
 
@@ -404,41 +401,44 @@ impl Provider for Quiet {
 
 Each command of the command line is the command of a capability, an alias, `watch` of an event, or `call` and `list`. A program needs no other command: a server or an MCP server through stdio is a capability of the target `cli`. The commands, the flags and the help come from the catalog of the target in the program, also for the capabilities that it [forwards](#forward-to-a-provider) to a [server's HTTP surface](../../spec/surfaces/cli.md#server).
 
-The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finish_after_cancel()`, Ctrl+C cancels the token of the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `CliOptions::interrupt_grace` when the server can take more than one second to close. `call.application()` gives the application of the session, which `HttpSurface`, `McpSurface`, `serve_stdio` and `Session::open` take, with `call.context_arc()` or another context. So the same capabilities serve the application that runs the capabilities and the application that forwards them. This excerpt of [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs) adds the two servers; `serve_api` serves the target `api` with `HttpSurface` and `remote::serve`:
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. `remote::serve_until_cancelled(listen, routes, cancel, listening)` is its work: it serves the routes on a `Listen::Address` or a `Listen::UnixSocket`, calls `listening` with the base URL when the server listens, waits for the token of the call, closes the server, and gives `Ok(())`. When the port is in use, it ends the call with the call failure `unavailable` and the message `The port <port> is in use.`, so the process exits with 4. With `finish_after_cancel()`, Ctrl+C cancels the token, the server closes, and the call ends with its value, so the process exits with 0. The close ends the open subscriptions at once, so the default grace period of one second is enough. `call.application()` gives the application of the session, which `HttpSurface`, `McpSurface`, `serve_stdio` and `Session::open` take, with `call.context_arc()` or another context. So the same capabilities serve the application that runs the capabilities and the application that forwards them. This excerpt of [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs) adds the two servers, and serves the target `api`:
 
 ```rust,ignore
 fn serving(app: App<Unit>) -> App<Unit> {
+    use acid_cat_core::http::{HttpOptions, HttpSurface};
+    use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
+    use acid_cat_core::remote::{Listen, serve_until_cancelled};
     app.capability(
         catalog::aircon_server_run::<Unit>()
             .finish_after_cancel()
-            .run(|AirconServerRunInput { port }, call| serve_api(call, port)),
+            .run(|AirconServerRunInput { port }, call| async move {
+                let options = HttpOptions {
+                    target: "api".into(),
+                    base: "/api".into(),
+                    ..HttpOptions::default()
+                };
+                let api = HttpSurface::new(call.application(), call.context_arc(), options);
+                let listen = match std::env::var_os("AIRCON_SOCKET") {
+                    Some(socket) => Listen::UnixSocket(socket.into()),
+                    None => {
+                        Listen::Address(([0, 0, 0, 0], u16::try_from(port.unwrap_or(0))?).into())
+                    }
+                };
+                let routes = vec![("/api".into(), Arc::new(api) as _)];
+                serve_until_cancelled(listen, routes, call.cancel_token(), |url| {
+                    eprintln!("{url}/api")
+                })
+                .await
+            }),
     )
     .capability(
         catalog::aircon_mcp_serve::<Unit>().run(|(), call| async move {
-            use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
-            serve_stdio(
-                call.application(),
-                call.context_arc(),
-                McpStdioOptions::new("aircon", "0.1.0"),
-            )
-            .await;
+            let options = McpStdioOptions::new("aircon", "0.1.0");
+            serve_stdio(call.application(), call.context_arc(), options).await;
             Ok(())
         }),
     )
 }
-```
-
-When the port is in use, `serve_api` ends the call with the call failure `unavailable`, so the process exits with 4:
-
-```rust,ignore
-let port = u16::try_from(port.unwrap_or(0)).map_err(Defect::from)?;
-let served = match serve(([0, 0, 0, 0], port).into(), routes).await {
-    Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-        let message = format!("The port {port} is in use.");
-        return fail_call(CallFailure::new(Kind::Unavailable, message));
-    }
-    served => served?,
-};
 ```
 
 With `AIRCON_URL` set, `main` forwards to the client of that server:

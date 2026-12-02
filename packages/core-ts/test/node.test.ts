@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { defineApp, eventsFor, httpClient, httpHandler, mcpHandler } from "../src/index.ts";
-import { serve, unixSocketFetch } from "../src/node.ts";
+import { serve, serveUntilCancelled, unixSocketFetch } from "../src/node.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
 import { checkSubscriptionsWhenTheServerCloses, providerReaches } from "../../../test-support/server-close.ts";
 import { until } from "../../../test-support/until.ts";
@@ -154,6 +154,44 @@ test("serve rejects when the port is in use", async () => {
   await using first = await serve(() => new Response("first"), { port: 0 });
   await assert.rejects(serve(() => new Response("second"), { port: first.port }), { code: "EADDRINUSE" });
 });
+
+test("serveUntilCancelled tells a port in use, serves until the signal aborts, then closes", async () => {
+  await using taken = await serve(() => new Response("first"), { port: 0 });
+  const stop = new AbortController();
+  const listening = () => assert.fail("a server on a port in use does not listen");
+  assert.deepEqual(await serveUntilCancelled(() => new Response("second"), { port: taken.port, signal: stop.signal, listening }), {
+    kind: "unavailable",
+    message: `The port ${taken.port} is in use.`,
+  });
+  const { promise: url, resolve } = Promise.withResolvers<string>();
+  const serving = serveUntilCancelled(() => new Response("ok"), { port: 0, signal: stop.signal, listening: (served) => resolve(served.url) });
+  const answer = await fetch(await url);
+  assert.equal(await answer.text(), "ok");
+  stop.abort();
+  assert.deepEqual(await serving, { ok: true, value: null });
+  await assert.rejects(fetch(await url));
+
+  let listened = "";
+  const broken = new Error("listening failed");
+  const failing = (served: { readonly url: string }) => {
+    listened = served.url;
+    throw broken;
+  };
+  await assert.rejects(serveUntilCancelled(() => new Response("ok"), { port: 0, signal: new AbortController().signal, listening: failing }), broken);
+  assert.equal(await connection(listened), "ECONNREFUSED");
+});
+
+function connection(url: string): Promise<string> {
+  const { hostname, port } = new URL(url);
+  return new Promise((resolve) => {
+    const socket = connect(Number(port), hostname);
+    socket.on("connect", () => {
+      socket.destroy();
+      resolve("connected");
+    });
+    socket.on("error", (error) => resolve("code" in error ? String(error.code) : error.message));
+  });
+}
 
 test("close stops the server", async () => {
   const served = await serve(() => new Response("ok"), { port: 0 });

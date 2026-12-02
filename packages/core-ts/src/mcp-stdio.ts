@@ -1,7 +1,7 @@
 import { isJsonObject, KEEPALIVE_MS, MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_KEY, MCP_SUBSCRIPTION_ID, MCP_UNKNOWN_TOOL, mcpToolResult } from "@acid-cat/spec-ts";
 import type { JsonObject } from "@acid-cat/spec-ts";
 
-import type { App, ToJsonSchema } from "./app.ts";
+import type { App, Application, ToJsonSchema } from "./app.ts";
 import { hasObjectOutput, listTools } from "./mcp.ts";
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
@@ -9,15 +9,16 @@ import { eventCapabilities, listEvents, servesEvents, startEventStream, unsuppor
 import type { OpenSession } from "./mcp-events.ts";
 import { PollLeases } from "./mcp-poll.ts";
 import type { PollOptions } from "./mcp-poll.ts";
-import { createSession } from "./session.ts";
+import { createSession, isApplication } from "./session.ts";
 import type { Session } from "./session.ts";
 
-export interface McpStdioOptions<Context> {
+export type McpStdioOptions<Context> = McpStdioSettings & { readonly context: Context };
+
+export interface McpStdioSettings {
   readonly name: string;
   readonly version: string;
   /** Guidance for a model about the whole server. The default is the description of the application. */
   readonly instructions?: string | undefined;
-  readonly context: Context;
   readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
   readonly target?: string | undefined;
@@ -71,9 +72,15 @@ function readMessage(body: JsonObject): Message {
 
 /**
  * Serve the MCP server on the lines of `io.input` until the input ends. Then the session closes: the calls in progress
- * are cancelled, and the promise resolves. This function works in all runtimes.
+ * are cancelled, and the promise resolves. This function works in all runtimes. The default `io` is the standard input
+ * and output of the process. Give the `application` of a call or a subscription to serve the application of its
+ * session, with the context of its session.
  */
-export async function runMcpStdio<Context>(app: App<Context>, options: McpStdioOptions<Context>, io: McpStdioIo): Promise<void> {
+export function runMcpStdio(application: Application, settings: McpStdioSettings, io?: McpStdioIo): Promise<void>;
+export function runMcpStdio<Context>(app: App<Context>, options: McpStdioOptions<Context>, io?: McpStdioIo): Promise<void>;
+export async function runMcpStdio<Context>(app: App<Context> | Application, options: McpStdioOptions<Context> | McpStdioSettings, io: McpStdioIo = processStdio()): Promise<void> {
+  if (isApplication(app)) return app.use((served, context) => runMcpStdio(served, { ...options, context }, io));
+  if (!("context" in options)) throw new TypeError("Give the option context.");
   const session = createSession(app, {
     target: options.target ?? "mcp",
     context: options.context,
@@ -104,8 +111,10 @@ export async function runMcpStdio<Context>(app: App<Context>, options: McpStdioO
  * session go to standard error.
  */
 export function main<Context>(app: App<Context>, options: McpStdioOptions<Context>): void {
-  void runMcpStdio(app, options, { input: process.stdin, write: (text) => process.stdout.write(text) });
+  void runMcpStdio(app, options);
 }
+
+const processStdio = (): McpStdioIo => ({ input: process.stdin, write: (text) => process.stdout.write(text) });
 
 async function* lines(input: AsyncIterable<string | Uint8Array>): AsyncGenerator<string> {
   const decoder = new TextDecoder();

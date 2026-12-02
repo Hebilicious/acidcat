@@ -97,14 +97,14 @@ No type parameter is required: the types come from the schemas. The only one you
   });
   ```
 
-  The signal can abort while the server starts. `once` does not see an abort that came before it, so check `signal.aborted` first.
+  The signal can abort while the server starts. `once` does not see an abort that came before it, so check `signal.aborted` first. On Node.js, `serveUntilCancelled` does this work for a server, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows.
 - `run` returns `ok(value)` or `fail(failure)`. The types check the value against the output schema and the failure against `failures`. A failure schema describes the whole object, `_tag` included. If `run` throws, the call fails as `internal`.
 - `run` can also return a call failure, `callFailure(kind, message)`, for example `callFailure("unavailable", "The pump is starting.")`. Each surface gives the client that kind and that message.
 - `readOnly`, `destructive` and `idempotent` are optional [hints](../../spec/catalog.md#capabilities).
 - `availability` is an optional function that returns an observable. The session reads it with `getSnapshot` when a call arrives, and subscribes only while something listens.
 - `state` is an optional `{ schema, source }` for [state](../../spec/invocation.md#state). The handle exposes it as `snapshot`.
 - `run`, `availability` and `state` get the same `Context`.
-- The second argument of `run` has the `context`, the `signal`, the `target` of the session, and `application`: the application of the session. `application.use((app, context) => …)` gives the application and the context of the session to a function, which can give them to each function that takes an application, for example to [serve another target](#run-some-capabilities-forward-the-others). The `subscribe` of an event also gets `target` and `application`.
+- The second argument of `run` has the `context`, the `signal`, the `target` of the session, and `application`: the application of the session. Give `application` to `httpHandler`, `mcpHandler` or `runMcpStdio` in place of an application and its context: the surface serves the application of the session with the context of the session, for example to [serve another target](#run-some-capabilities-forward-the-others). For another function that takes an application, such as `createSession`, `application.use((app, context) => …)` gives it the application and the context of the session. The context has the type of the application, which a capability does not know, so a capability can give only the context of the session. The `subscribe` of an event also gets `target` and `application`.
 - `defineCapability` and `capabilitiesFor` keep the literal type of `id`. An application lists only capabilities made by them.
 
 ## Write events
@@ -182,7 +182,7 @@ When a catalog file is the source, for example a Pkl catalog that several progra
 acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 ```
 
-The generated module has a declaration for each capability and each event, with every member except the handler. Its schemas carry the JSON Schema of the file through `withJsonSchema`, and check each value with code in the module, so the program needs no schema library and no `toJsonSchema`. The module imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. Spread each declaration, and add the handler, the state source and the availability:
+The generated module has a declaration for each capability and each event, with every member except the handler. Its schemas carry the JSON Schema of the file through `withJsonSchema`, and check each value with code in the module, so the program needs no schema library and no `toJsonSchema`. The module imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. `declarations` lists all of them, for [`forwardRest`](#forward-to-a-provider). Spread each declaration, and add the handler, the state source and the availability:
 
 ```ts
 import { capabilitiesFor, defineApp, ok } from "@acid-cat/core-ts";
@@ -213,6 +213,7 @@ export const aircon = defineApp<Context>({ ...catalog.application, capabilities:
 | `httpClient(url, options)` | [CLI](../../spec/surfaces/cli.md#server) | A client for a server's HTTP surface. It is a [provider](#forward-to-a-provider) |
 | `installWebMcp(session)` | [WebMCP](../../spec/surfaces/webmcp.md) | Tools in the page, with a status |
 | `serve(handler, options)` from `@acid-cat/core-ts/node` | MCP and HTTP | A Node.js server. See [Serve on Node.js](#serve-on-nodejs) |
+| `serveUntilCancelled(handler, options)` from `@acid-cat/core-ts/node` | MCP and HTTP | The work of a capability that serves until its call is cancelled. See [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) |
 
 Options that tune event delivery:
 
@@ -309,13 +310,14 @@ await serve({ "/mcp": mcpHandshake(mcp) });
 ```ts
 import { serve } from "@acid-cat/core-ts/node";
 
-const mcp = mcpHandler(aircon, { name: "aircon", version: "1.0.0", allowedOrigins: [], toJsonSchema, context: { unit } });
-const http = httpHandler(aircon, { allowedOrigins: [], toJsonSchema, context: { unit } });
+const mcp = mcpHandler(aircon, { name: "aircon", version: "1.0.0", toJsonSchema, context: { unit } });
+const http = httpHandler(aircon, { toJsonSchema, context: { unit } });
 
 const server = await serve({ "/mcp": mcp, "/": http }, { port: 3000 });
 console.log(server.url); // http://127.0.0.1:3000
 ```
 
+- `allowedOrigins` of `mcpHandler` and `httpHandler` lists the origins that can call. A request with no `Origin` header is accepted. The default is no origin.
 - `serve` takes one handler, or handlers by path prefix. The longest matching prefix wins, and `/` matches every path. The MCP handler answers on every path, so give it its own prefix. No match gets `404`; a handler that rejects gets `500`.
 - `port` defaults to `3000`; `0` picks a free port (read it from `server.port`). `hostname` defaults to `127.0.0.1`; use `0.0.0.0` or `::` to accept network connections.
 - `serve` resolves once the server listens. `server.close()` or `await using` stops it. A closed client connection aborts the request's signal, which cancels the call.
@@ -332,7 +334,7 @@ import { mcpStdioMain } from "@acid-cat/core-ts";
 mcpStdioMain(aircon, { name: "aircon", version: "1.0.0", context: { unit }, toJsonSchema });
 ```
 
-The process is one session with one `context`, and behaves as [Stdio](../../spec/surfaces/mcp.md#stdio) says. It also serves the `initialize` handshake of `2025-06-18`. Defects go to standard error, so never write to standard output from a capability. `runMcpStdio(app, options, { input, write })` runs the same server on any stream in any runtime: `input` is an async iterable of bytes or text, and `write` writes one line.
+The process is one session with one `context`, and behaves as [Stdio](../../spec/surfaces/mcp.md#stdio) says. It also serves the `initialize` handshake of `2025-06-18`. Defects go to standard error, so never write to standard output from a capability. `runMcpStdio(app, options, { input, write })` runs the same server on any stream in any runtime: `input` is an async iterable of bytes or text, and `write` writes one line. With no third argument, it uses the standard input and output of the process.
 
 ### Typed calls and handles
 
@@ -511,46 +513,39 @@ node cli.ts aircon status get --json          # {"power":false,"mode":"cool",…
 
 ### Forward to a provider
 
-A `Provider` has the three operations of a target: `capabilities({ signal })` gives the availability of each capability, `invoke(id, input, { signal })` calls one, and `subscribe(id, input, { signal, cursor, maxAgeMs })` subscribes to an event. No method rejects: each returns the call failure. The client of a server (`httpClient`) is a provider, and so is a session.
+A [provider](../../spec/README.md#vocabulary) does the operations of a target. In code, a `Provider` is an object with three methods: `capabilities({ signal })` gives the availability of each capability, `invoke(id, input, { signal })` calls one, and `subscribe(id, input, { signal, cursor, maxAgeMs })` subscribes to an event. No method rejects: each returns the call failure. A session is a provider, the client of a server (`httpClient`) is a provider, and an object that the program writes is a provider.
 
-`forwardCapability(declaration, provider)` and `forwardEvent(declaration, provider)` [forward](../../spec/invocation.md#forwarding) a declaration to a provider. The declaration needs no `run` or `subscribe`, so a generated declaration works. `provider` gets the context of the session, so each session can have its own provider. A program can run some capabilities itself and forward the others. The aliases of `catalog.application` refer to capabilities of the catalog, so the program gives each of these capabilities a handler, or forwards it. This excerpt of [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts) forwards the capabilities and the event of the unit, and runs `aircon.status.export` and the servers in the program:
+To [forward](../../spec/invocation.md#forwarding) a capability or an event is to give its calls or its subscriptions to a provider:
+
+- Input: the session validates the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
+- Outcome: the outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas.
+- Occurrences: a forwarded event gives the occurrences of the provider, with their cursors, and the session does not check them against the payload schema. The cursor and `maxAgeMs` of the client go to the provider. A refusal of the provider refuses the subscription with its kind. If the occurrences end with a call failure, the client gets `internal` with its message.
+- Cancellation: the signal of the call or the subscription goes to the provider.
+- Availability: `session.capabilities()` and `list` of the command line show the availability that the provider gives, and a capability that the provider does not serve is unavailable there. The handles, MCP and HTTP show a forwarded capability as available. If the provider refuses a call as `unavailable`, the call fails as `unavailable`. A forwarded capability has no availability of its own: an `availability` of the declaration is dropped.
+- State: a forwarded capability keeps its state schema in the catalog, and has no state in a session.
+
+`forwardCapability(declaration, provider)` and `forwardEvent(declaration, provider)` forward one declaration. `forwardRest(app, declarations, provider)` gives the application with each capability and event of `declarations` that the application does not have, forwarded. `provider` gets the context of the session, so each session can have its own provider. A declaration needs no `run` or `subscribe`: [`acid-cat generate`](#generate-the-declarations-from-a-catalog-file) writes each declaration, and all of them in `declarations`.
+
+A program gives a handler to each capability and event that it runs itself, and forwards the rest with one call. This excerpt of [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts) runs `aircon.status.export` and the servers in the program, and forwards each other declaration of the catalog:
 
 ```ts
 export function forwardedTo(provider: Provider): App<Context> {
-  const to = () => provider;
-  return defineApp<Context>({
-    ...catalog.application,
-    capabilities: [
-      forwardCapability(catalog.airconStatusGet, to),
-      forwardCapability(catalog.airconPowerSet, to),
-      forwardCapability(catalog.airconModeSet, to),
-      forwardCapability(catalog.airconTemperatureSet, to),
-      forwardCapability(catalog.airconFanSet, to),
-      forwardCapability(catalog.airconScheduleSet, to),
-      capability({
-        ...catalog.airconStatusExport,
-        run: async ({ path }, { context, signal }) => {
-          const status = await provider.invoke(catalog.airconStatusGet.id, {}, { signal });
-          if ("kind" in status) return status;
-          return status.ok ? written(context, path, status.value) : fail({ _tag: "Offline" });
-        },
-      }),
-      serverRun,
-      mcpServe,
-    ],
-    events: [forwardEvent(catalog.airconStatusChanged, to)],
+  const statusExportOfServer = capability({
+    ...catalog.airconStatusExport,
+    run: async ({ path }, { signal }) => {
+      const status = await provider.invoke(catalog.airconStatusGet.id, {}, { signal });
+      if ("kind" in status) return status;
+      return status.ok ? written(path, status.value) : fail({ _tag: "Offline" });
+    },
   });
+  const app = defineApp<Context>({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe] });
+  return forwardRest(app, catalog.declarations, () => provider);
 }
 ```
 
-- The session validates the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
-- The outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas of the declaration.
-- A forwarded event gives the occurrences of the provider, with their cursors. The session does not check them against the payload schema. The cursor and `maxAgeMs` of the client go to the provider. If the provider refuses the subscription, the client gets that call failure with its kind. If the occurrences of the provider end with a call failure, the client gets `internal` with its message.
-- The signal of the call or the subscription goes to the provider, so a cancellation reaches it.
-- `session.capabilities()` and `list` of the command line show the availability that the provider gives. A capability that the provider does not serve is unavailable in `list`. The handles, MCP and HTTP show a forwarded capability as available; if the provider refuses a call as `unavailable`, the call fails as `unavailable`.
-- A forwarded capability keeps its state schema in the catalog, and has no state in a session. It has no availability of its own: `forwardCapability` drops an `availability` of the declaration.
+An application that does not forward the rest has no capability for each declaration that it gives no handler. Its catalog is then not the catalog file, so a test that compares the two byte for byte fails.
 
-A provider that you write is an object with the three operations. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
+A provider that you write is an object with the three methods. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
 
 ```ts
 const quiet: Provider = {
@@ -564,40 +559,26 @@ const quiet: Provider = {
 
 A program runs some capabilities itself, and [forwards](#forward-to-a-provider) the others to the HTTP surface of a server with `httpClient(url, { headers?, fetch? })`. The commands, the flags and the help come from the catalog of the target in the program, as [Server](../../spec/surfaces/cli.md#server) describes. `httpClient` throws if the URL is not `http` or `https`, or has credentials, a query or a fragment, or if a header is invalid; the error never contains a header value.
 
-The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finishAfterCancel: true`, Ctrl+C cancels the call, the capability closes the server, and the call ends with its value, so the process exits with 0. Give `interruptGraceMs` when the server can take more than one second to close. `call.application.use` gives the application and the context of the session to a function, and the function gives them to `httpHandler` or `runMcpStdio`. The context has the type of the application, which a capability does not know, so the function can give only the context of the session. So the same capability serves the application that runs the capabilities and the application that forwards them. When the port is in use, the capability ends the call with the call failure `unavailable`, so the process exits with 4. This excerpt of [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts) serves the target `api`:
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. `serveUntilCancelled(handler, options)` from `@acid-cat/core-ts/node` is its work: it serves as `serve` does, calls `listening` with the server when it listens, waits until `signal` aborts, closes the server, and ends with the value `null`. When the port is in use, it ends the call with the call failure `unavailable` and the message `The port <port> is in use.`, so the process exits with 4. With `finishAfterCancel: true`, Ctrl+C cancels the call, the server closes, and the call ends with its value, so the process exits with 0. `close` ends the open subscriptions at once, so the default grace period of one second is enough. `httpHandler(application, settings)` serves the application of the session with the context of the session, so the same capability serves the application that runs the capabilities and the application that forwards them. This excerpt of [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts) serves the target `api`:
 
 ```ts
 const serverRun = capability({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
-  run: async ({ port }, { context, signal, application }) => {
-    if (context.listen === undefined) return cannotServe();
-    const routes = { "/api": application.use((app, context) => httpHandler(app, { allowedOrigins: [], target: "api", base: "/api", context })) };
-    const server = await context.listen(routes, port).catch((error: unknown) => {
-      if (portInUse(error)) return callFailure("unavailable", `The port ${error.port} is in use.`);
-      throw error;
-    });
-    if ("kind" in server) return server;
-    console.error(`${server.url}/api`);
-    await cancelled(signal);
-    await server.close();
-    return ok(null);
-  },
+  run: ({ port }, { signal, application }) =>
+    serveUntilCancelled(
+      { "/api": httpHandler(application, { target: "api", base: "/api" }) },
+      { ...(socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }), signal, listening: ({ url }) => console.error(`${url}/api`) },
+    ),
 });
 ```
 
-[`examples/aircon/core-ts/cli.ts`](../../examples/aircon/core-ts/cli.ts) chooses the application: with `AIRCON_URL` set, it forwards to the client of that server. The context gives `listen`, which calls `serve` from `@acid-cat/core-ts/node`:
+A web page imports [`examples/aircon/core-ts/unit.ts`](../../examples/aircon/core-ts/unit.ts): the unit, its capabilities and its event, with no module of Node.js. `aircon.ts` adds the capabilities that need Node.js, so the context has only the unit. [`examples/aircon/core-ts/cli.ts`](../../examples/aircon/core-ts/cli.ts) chooses the application: with `AIRCON_URL` set, it forwards to the client of that server:
 
 ```ts
 const url = process.env.AIRCON_URL;
 const app: App<Context> = url === undefined ? aircon : forwardedTo(clientOf(url));
-const context: Context = {
-  unit: new Unit(),
-  writeFile,
-  listen: (routes, port) => serve(routes, socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }),
-  stdio: { input: process.stdin, write: (text) => process.stdout.write(text) },
-};
-cliMain(app, { name: "aircon", version: "0.1.0", context, output, interruptGraceMs: 5000 });
+cliMain(app, { name: "aircon", version: "0.1.0", context: { unit: new Unit() }, output, interruptGraceMs: 5000 });
 ```
 
 The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it. A program can also wrap a forwarded call with logic of its own: in [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line. The client also works alone, as a [provider](#forward-to-a-provider).
@@ -608,7 +589,7 @@ To reach a server on a Unix socket, give the fetch of `unixSocketFetch(path)` fr
 import { unixSocketFetch } from "@acid-cat/core-ts/node";
 
 // In the capability that serves.
-serve({ "/api": api }, { path: "/var/lib/aircon/aircon.sock" });
+serveUntilCancelled({ "/api": api }, { path: "/var/lib/aircon/aircon.sock", signal });
 
 // In the program that forwards.
 const server = httpClient("http://localhost/api", { fetch: unixSocketFetch("/var/lib/aircon/aircon.sock") });

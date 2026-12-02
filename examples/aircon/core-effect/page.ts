@@ -4,12 +4,12 @@ import { Effect, FiberSet, Option, Schema, Stream, SubscriptionRef } from "effec
 import { Session, WebMcp } from "@acid-cat/core-effect";
 
 import { bindPage } from "../web/controls.ts";
-import { aircon, fanSet, firmwareUpdate, modeSet, powerSet, statusGet, temperatureSet, Unit, unitLayer } from "./aircon.ts";
+import { fanSet, firmwareUpdate, modeSet, powerSet, statusGet, temperatureSet, Unit, unitApp, unitLayer } from "./unit.ts";
 import { Status } from "./catalog.generated.ts";
 
 const program = Effect.gen(function* () {
   const unit = yield* Unit;
-  const session = yield* Session.make(aircon, { target: "app" });
+  const session = yield* Session.make(unitApp, { target: "app" });
   const run = yield* FiberSet.makeRuntimePromise<never>();
 
   const controls = bindPage("@acid-cat/core-effect", {

@@ -296,6 +296,11 @@ export const airconStatusChanged = {
   payload: Status,
 } as const;
 
+export const declarations = {
+  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconTemperatureSet],
+  events: [airconStatusChanged],
+} as const;
+
 export const application = {
   "title": "Living-room air conditioner",
   "description": "Control and monitor one split-unit air conditioner on the home network.",

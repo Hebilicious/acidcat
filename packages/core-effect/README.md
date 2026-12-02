@@ -87,7 +87,7 @@ The result keeps the literal type of `id` (`typeof powerSet.id`), and requires t
 
 `yield* Session.Target` gives the session's [target](../../spec/invocation.md#sessions) inside a capability, availability, state or event provider. The session provides it; outside a session it is the empty string.
 
-`yield* Session.Application` gives the application of the session, with the services of the session. Each function that takes an application also takes it, for example to [serve another target](#run-some-capabilities-forward-the-others). Services that you provide around the surface replace the services of the session. A session of this application takes the declarations of the program in a typed call, such as `session.execute` and `session.follow`. Outside a session, it is an application with no targets.
+`yield* Session.Application` gives the application of the session, with the services of the session. Each function that takes an application also takes it, for example to [serve another target](#run-some-capabilities-forward-the-others). It needs no services, so `Http.toWebHandler(application, options)` takes no layer. Services that you provide around the surface replace the services of the session. A session of this application takes the declarations of the program in a typed call, such as `session.execute` and `session.follow`. Outside a session, it is an application with no targets.
 
 ```ts
 export const whoGet = Capability.make({
@@ -111,7 +111,7 @@ export const serveApi = Capability.make({
 });
 ```
 
-Here the scope of the server closes after the cancellation, and the call ends with `null`. Through the command line, an interrupt then ends the call with exit code 0.
+Here the scope of the server closes after the cancellation, and the call ends with `null`. Through the command line, an interrupt then ends the call with exit code 0. On Node.js, `NodeServer.serveUntilCancelled` does this work for a server, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows.
 
 ### Availability and state
 
@@ -203,7 +203,7 @@ import { airconFanSet } from "./catalog.generated.ts";
 const fanSet = Capability.make({ ...airconFanSet, run: ({ speed }) => unit.setFan(speed) });
 ```
 
-Use `Event.make` with the event declaration and its `subscribe` function. For a capability with state, add `value` to the generated `state`. Pass the generated `application`, the capabilities and the events to `App.make`. Compare `App.render(app)` with the catalog file in a test. Run the generator with `--check` to check the committed declarations.
+Use `Event.make` with the event declaration and its `subscribe` function. For a capability with state, add `value` to the generated `state`. Pass the generated `application`, the capabilities and the events to `App.make`. The generated `declarations` lists all the declarations, for [`App.forwardRest`](#forward-to-a-provider). Compare `App.render(app)` with the catalog file in a test. Run the generator with `--check` to check the committed declarations.
 
 The generated file imports `@acid-cat/core-effect/JsonSchema` only when Effect cannot express a schema of the catalog, for example an object with `additionalProperties: false`. That module checks each value against the JSON Schema with `ajv`. `ajv` is an optional peer dependency of `@acid-cat/core-effect`: add it to the dependencies of a program whose generated file has this import.
 
@@ -227,12 +227,12 @@ const input = Schema.Struct({ speed: FanSpeed }).pipe(
 | `Session` | [Invocation](../../spec/invocation.md), [Events](../../spec/events.md) | `Session.make(app, { target })` gives a `Session<R>`, where `R` is the application's services. It has `invoke` for untrusted input by id, [typed calls](#typed-calls) and [subscriptions](#follow-events) |
 | `Handles` | [TypeScript](../../spec/surfaces/typescript.md), which maps the [programmatic surface](../../spec/surfaces/programmatic.md) | For code that does not use Effect, such as a user interface. `Handles.make(app, session)` gives handles with promises and observables. `Handles.makeEvents(app, session)` gives event handles with async iterables. `Handles.open(app, layer, { target, webmcp })` opens a session (see [Handles](#handles-for-code-without-effect)) |
 | `Mcp` | [MCP](../../spec/surfaces/mcp.md) | Through HTTP: `Mcp.toWebHandler(app, layer, options)`, or `Mcp.makeHandle(app, options)` for a host that builds the services itself. `Mcp.withHandshake(handler)` also serves the [`initialize` handshake of earlier revisions](../../spec/surfaces/mcp.md#earlier-revisions-through-http), from [`@acid-cat/mcp-handshake`](../mcp-handshake). Through stdio: `Mcp.serveStdio(app, options)`, and `NodeMcp.main(app, layer, options)` from `@acid-cat/core-effect/node` (see [MCP through stdio](#mcp-through-stdio)). Both run on `effect/ai/McpServer` |
-| `Http` | [HTTP](../../spec/surfaces/http.md) | `Http.toWebHandler(app, layer, options)`. `Http.client(base, options)` is a client of the surface, and a [provider](#forward-to-a-provider) |
+| `Http` | [HTTP](../../spec/surfaces/http.md) | `Http.toWebHandler(app, layer, options)`, or `Http.toWebHandler(app, options)` for an application that needs no services. `Http.client(base, options)` is a client of the surface, and a [provider](#forward-to-a-provider) |
 | `Provider` | [Forwarding](../../spec/invocation.md#forwarding) | `Provider.Shape`, the three operations of a target, and the service `Provider.Provider`. See [Forward to a provider](#forward-to-a-provider) |
 | `Remote` | [Remote surfaces](../../spec/surfaces/README.md#remote-surfaces) | `Remote.IncomingRequest` (the request head, for per-request services) and `Remote.refuse(status, message, headers)`. See [Services for each request](#services-for-each-request) |
 | `Cli` | [CLI](../../spec/surfaces/cli.md) | `Cli.run(app, options)`, on `effect/cli`. `NodeCli.main(app, layer, options, args?)` from `@acid-cat/core-effect/node` runs it as a Node.js process's main program. `args` defaults to `process.argv.slice(2)` |
 | `WebMcp` | [WebMCP](../../spec/surfaces/webmcp.md) | `WebMcp.install(session)`. WebMCP serves no events |
-| `NodeServer` | MCP and HTTP | `NodeServer.serve(handler, options)` and `NodeServer.layer(handler, options)` serve web handlers on Node.js. See [Serve on Node.js](#serve-on-nodejs) |
+| `NodeServer` | MCP and HTTP | `NodeServer.serve(handler, options)` and `NodeServer.layer(handler, options)` serve web handlers on Node.js. See [Serve on Node.js](#serve-on-nodejs). `NodeServer.serveUntilCancelled(handler, options)` is the work of a capability that serves until its call is cancelled. See [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) |
 | `NodeWebhook` | MCP | `NodeWebhook.sender(options)` sends webhook delivery requests from Node.js. See [Webhook delivery](#webhook-delivery) |
 
 `layer` gives the capabilities' services. A web handler is `(request: Request) => Promise<Response>` and runs on Node, Bun, Deno and Cloudflare Workers. An aborted request signal cancels that request's call.
@@ -253,6 +253,7 @@ Layer.launch(NodeServer.layer({ "/mcp": mcp, "/": http }, { port: 3000 })).pipe(
 
 - `NodeServer.serve(handler, options)` needs a `Scope`, gives `url` and `port`, and closes with the scope. `NodeServer.layer` serves while the layer is built; `Layer.launch` runs it until interrupted.
 - Both fail with `ServeError` when the server cannot listen.
+- `allowedOrigins` of `Mcp.toWebHandler` and `Http.toWebHandler` lists the origins that can call. A request with no `Origin` header is accepted. The default is no origin.
 - `handler` is one handler, or handlers by path prefix. The longest prefix wins and `/` matches everything. Give the MCP handler its own prefix, because it answers on all paths. No match gives `404`; a rejected handler gives `500`.
 - A closed client connection aborts the request signal. Response headers go out before the first body chunk, so a server-sent events client sees the status early.
 
@@ -615,10 +616,11 @@ Without a formatter, `Cli.layout(value)` writes a generic layout: one line per o
 `App.format` makes a formatter. It gets the value decoded with its schema (`Type` form) and `ui`: the styles `bold`, `dim`, `ok`, `warn`, `error`, and `table(header, rows)`. From [`examples/aircon/core-effect/output.ts`](../../examples/aircon/core-effect/output.ts):
 
 ```ts
-const statusText = ({ power, mode, fan, targetCelsius, roomCelsius }: typeof Status.Type, ui: Cli.Ui) =>
+const statusText = ({ power, mode, fan, targetCelsius, roomCelsius }: Status, ui: Cli.Ui) =>
   `${ui.bold(power ? "on" : "off")} · ${mode} · fan ${fan} · target ${targetCelsius}°C · room ${roomCelsius}°C`;
 
 export const output: Cli.Output = {
+  default: "auto",
   flags: [
     { names: ["--output", "-o"], values: { human: "human", json: "json" } },
     { names: ["--json"], form: "json" },
@@ -631,8 +633,6 @@ export const output: Cli.Output = {
     App.format(statusChanged, statusText),
   ],
 };
-
-NodeCli.main(aircon, layer, { name: "aircon", version: "0.1.0", output });
 ```
 
 ```sh
@@ -647,46 +647,39 @@ node cli.ts status --json           # {"power": false, "mode": "cool", …}
 
 #### Forward to a provider
 
-A `Provider.Shape` has the three operations of a target: `capabilities` gives the availability of each capability, `invoke(id, input)` calls one, and `subscribe(id, input, resume)` subscribes to an event in a scope. The client of a server (`Http.client`) is a provider, and so is a session.
+A [provider](../../spec/README.md#vocabulary) does the operations of a target. In code, a provider is a `Provider.Shape`, with three members: `capabilities` gives the availability of each capability, `invoke(id, input)` calls one, and `subscribe(id, input, resume)` subscribes to an event in a scope. A session is a provider, the client of a server (`Http.client`) is a provider, and a `Provider.Shape` that the program writes is a provider.
 
-`Capability.forward(declaration)` and `Event.forward(declaration)` [forward](../../spec/invocation.md#forwarding) a declaration to the service `Provider.Provider`. The declaration needs no `run` or `subscribe`, so a generated declaration works. Give the provider with a layer: a per-request layer gives each session its own. `Capability.forward(declaration, provider)` takes an Effect that gives the provider from other services. A program can run some capabilities itself and forward the others. The aliases of `catalog.application` refer to capabilities of the catalog, so the program gives each of these capabilities a handler, or forwards it. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) forwards the capabilities and the event of the unit to the provider that it gets, and runs `aircon.status.export` and the servers in the program:
+To [forward](../../spec/invocation.md#forwarding) a capability or an event is to give its calls or its subscriptions to a provider:
+
+- Input: the session decodes the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
+- Outcome: the outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas.
+- Occurrences: a forwarded event gives the occurrences of the provider, with their cursors, and the session does not check them against the payload schema. The cursor and `maxAgeMs` of the client go to the provider. If the `subscribe` effect of the provider fails, the client gets that call failure with its kind. If its stream fails with a call failure, the client gets `internal` with its message. If the session closes while the provider opens the subscription, the subscription fails as `cancelled`.
+- Cancellation: an interrupt of the call, or the end of the scope of the subscription, reaches the provider.
+- Availability: `session.capabilities` and `list` of the command line show the availability that the provider gives, and a capability that the provider does not serve is unavailable there. Handles, MCP and HTTP show a forwarded capability as available. If the provider refuses a call as `unavailable`, the call fails as `unavailable`. A forwarded capability has no availability of its own: an `availability` of the declaration is dropped.
+- State: a forwarded capability keeps its state schema in the catalog, and has no state in a session.
+
+`Capability.forward(declaration)` and `Event.forward(declaration)` forward one declaration. `App.forwardRest(app, declarations)` gives the application with each capability and event of `declarations` that the application does not have, forwarded. Each one forwards to the service `Provider.Provider`: give it with a layer, and a per-request layer gives each session its own provider. An Effect that gives the provider replaces the service: the second argument of `Capability.forward` and `Event.forward`, and the third argument of `App.forwardRest`. A declaration needs no `run` or `subscribe`: [`acid-cat generate`](#write-the-catalog) writes each declaration, and all of them in `declarations`.
+
+A program gives a `run` or a `subscribe` to each capability and event that it runs itself, and forwards the rest with one call. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) runs `aircon.status.export` and the servers in the program, and forwards each other declaration of the catalog to the provider that it gets:
 
 ```ts
 export function forwardedTo(provider: Provider.Shape): App.App<never> {
-  const to = Effect.succeed(provider);
-  return App.make({
-    ...catalog.application,
-    capabilities: [
-      Capability.forward(catalog.airconStatusGet, to),
-      Capability.forward(catalog.airconPowerSet, to),
-      Capability.forward(catalog.airconModeSet, to),
-      Capability.forward(catalog.airconTemperatureSet, to),
-      Capability.forward(catalog.airconFanSet, to),
-      Capability.forward(catalog.airconScheduleSet, to),
-      Capability.make({
-        ...catalog.airconStatusExport,
-        run: ({ path }) =>
-          Effect.gen(function* () {
-            const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
-            if ("kind" in status) return yield* new Session.CallFailed(status);
-            if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
-            return yield* written(path, status.value);
-          }),
+  const statusExportOfServer = Capability.make({
+    ...catalog.airconStatusExport,
+    run: ({ path }) =>
+      Effect.gen(function* () {
+        const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
+        if ("kind" in status) return yield* new Session.CallFailed(status);
+        if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
+        return yield* written(path, status.value);
       }),
-      serverRun,
-      mcpServe,
-    ],
-    events: [Event.forward(catalog.airconStatusChanged, to)],
   });
+  const app = App.make({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe] });
+  return App.forwardRest(app, catalog.declarations, Effect.succeed(provider));
 }
 ```
 
-- The session decodes the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
-- The outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas of the declaration.
-- A forwarded event gives the occurrences of the provider, with their cursors. The session does not check them against the payload schema. The cursor and `maxAgeMs` of the client go to the provider. If the provider refuses the subscription (its `subscribe` effect fails), the client gets that call failure with its kind. If its stream fails with a call failure, the client gets `internal` with its message. If the session closes while the provider opens the subscription, the subscription fails as `cancelled`.
-- An interrupt of the call, or the end of the scope of the subscription, reaches the provider.
-- `session.capabilities` and `list` of the command line show the availability that the provider gives. A capability that the provider does not serve is unavailable in `list`. Handles, MCP and HTTP show a forwarded capability as available; if the provider refuses a call as `unavailable`, the call fails as `unavailable`.
-- A forwarded capability keeps its state schema in the catalog, and has no state in a session. It has no availability of its own: `Capability.forward` drops an `availability` of the declaration.
+An application that does not forward the rest has no capability for each declaration that it gives no `run`. Its catalog is then not the catalog file, so a test that compares the two byte for byte fails.
 
 A provider that you write is a `Provider.Shape`. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
 
@@ -705,37 +698,26 @@ A program runs some capabilities itself, and [forwards](#forward-to-a-provider) 
 
 - `options.headers` go on each request and are never written to the output.
 - `options.layer` gives the `effect/http` client. The default `FetchHttpClient.layer` uses `globalThis.fetch`; pass another, for example to trust a certificate. The client builds the layer for each request, and keeps it until the response is read.
-- To reach a server on a Unix socket, pass `NodeHttpClient.layerUndiciOptions({ connect: { socketPath } })` from `@effect/platform-node/NodeHttpClient`, with a base URL such as `http://localhost/api`. The URL gives the path and the `Host` header. A socket that does not exist gives `unavailable`. Serve with `NodeServer.serve(handler, { path })`. With `AIRCON_SOCKET` set, [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts) does this.
+- To reach a server on a Unix socket, pass `NodeHttpClient.layerUndiciOptions({ connect: { socketPath } })` from `@effect/platform-node/NodeHttpClient`, with a base URL such as `http://localhost/api`. The URL gives the path and the `Host` header. A socket that does not exist gives `unavailable`. Serve with the option `path` of `NodeServer.serveUntilCancelled` or `NodeServer.serve`. With `AIRCON_SOCKET` set, [`examples/aircon/core-effect`](../../examples/aircon/core-effect/aircon.ts) does this.
 - `Http.client` throws when `base` is not an `http` or `https` URL or a header is invalid. The message contains no header value.
 
-The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finishAfterCancel: true`, Ctrl+C cancels the call: `Session.cancelled` ends, the scope of the server closes, and the call ends with its value, so the process exits with 0. Give `interruptGraceMs` when the server can take more than one second to close. `yield* Session.Application` gives the [application of the session](#read-the-sessions-target), so the same capability serves the application that runs the capabilities and the application that forwards them. `Http.handle` answers each request with the services of the session. When the port is in use, `NodeServer.serve` fails with a `ServeError`, and the capability ends the call with the call failure `unavailable`, so the process exits with 4. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) serves the target `api`. The service `Network` gives `listen`, which [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts) implements with `NodeServer.serve`:
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. `NodeServer.serveUntilCancelled(handler, options)` is its work: it serves as `NodeServer.serve` does, runs `listening` with the address when the server listens, waits for `Session.cancelled`, closes the server, and succeeds with `null`. When the port is in use, it fails with the call failure `unavailable` and the message `The port <port> is in use.`, so the process exits with 4. With `finishAfterCancel: true`, Ctrl+C cancels the call, the server closes, and the call ends with its value, so the process exits with 0. The close ends the open subscriptions at once, so the default grace period of one second is enough. `yield* Session.Application` gives the [application of the session](#read-the-sessions-target), so the same capability serves the application that runs the capabilities and the application that forwards them. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) serves the target `api`:
 
 ```ts
-const inUse = (error: ServeError) =>
-  portInUse(error.cause) ? Effect.fail(new Session.CallFailed(callFailure("unavailable", `The port ${error.cause.port} is in use.`))) : Effect.die(error);
-
 const serverRun = Capability.make({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
   run: ({ port }) =>
-    Effect.gen(function* () {
-      const network = yield* Effect.serviceOption(Network);
-      if (Option.isNone(network)) return yield* cannotServe;
-      const application = yield* Session.Application;
-      const api = (request: Request) => Effect.runPromise(Http.handle(application, request, { allowedOrigins: [], target: "api", base: "/api" }));
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const { url } = yield* network.value.listen({ "/api": api }, port).pipe(Effect.catchTag("ServeError", inUse));
-          yield* Console.error(`${url}/api`);
-          yield* Session.cancelled;
-        }),
-      );
-      return null;
-    }),
+    Effect.flatMap(Session.Application, (application) =>
+      NodeServer.serveUntilCancelled(
+        { "/api": Http.toWebHandler(application, { target: "api", base: "/api" }) },
+        { ...(socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }), listening: ({ url }) => Console.error(`${url}/api`) },
+      ),
+    ),
 });
 ```
 
-With `AIRCON_URL` set, `cli.ts` runs the application that forwards to the client of that server:
+A web page imports [`examples/aircon/core-effect/unit.ts`](../../examples/aircon/core-effect/unit.ts): the unit, its capabilities and its event, with no module of Node.js. `aircon.ts` adds the capabilities that need Node.js, so the application needs no service for a server. With `AIRCON_URL` set, `cli.ts` runs the application that forwards to the client of that server:
 
 ```ts
 const url = process.env.AIRCON_URL;

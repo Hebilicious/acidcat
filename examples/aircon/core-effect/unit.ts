@@ -1,0 +1,117 @@
+import { AVAILABLE } from "@acid-cat/spec-ts";
+import type { Availability } from "@acid-cat/spec-ts";
+import { Context, Effect, Layer, Ref, Stream, SubscriptionRef } from "effect";
+
+import { App, Capability, Event } from "@acid-cat/core-effect";
+
+import * as catalog from "./catalog.generated.ts";
+import type { Schedule, Status } from "./catalog.generated.ts";
+
+export class Unit extends Context.Service<
+  Unit,
+  {
+    readonly status: SubscriptionRef.SubscriptionRef<Status>;
+    readonly connection: SubscriptionRef.SubscriptionRef<Availability>;
+    readonly firmware: string;
+    readonly schedule: Ref.Ref<Schedule>;
+    readonly statusListeners: SubscriptionRef.SubscriptionRef<number>;
+  }
+>()("aircon/Unit") {}
+
+export const unitLayer = Layer.effect(
+  Unit,
+  Effect.gen(function* () {
+    return {
+      status: yield* SubscriptionRef.make<Status>({ power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 }),
+      connection: yield* SubscriptionRef.make<Availability>(AVAILABLE),
+      firmware: "1.0.0",
+      schedule: yield* Ref.make<Schedule>({ days: [], hours: [] }),
+      statusListeners: yield* SubscriptionRef.make(0),
+    };
+  }),
+);
+
+export const onlineStatus = Effect.gen(function* () {
+  const unit = yield* Unit;
+  if (!(yield* SubscriptionRef.get(unit.connection)).available) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
+  return unit.status;
+});
+
+const change = (update: (status: Status) => Status) =>
+  Effect.gen(function* () {
+    yield* SubscriptionRef.update(yield* onlineStatus, update);
+    return null;
+  });
+
+export const statusGet = Capability.make({
+  ...catalog.airconStatusGet,
+  state: { ...catalog.airconStatusGet.state, value: Unit.useSync((unit) => unit.status) },
+  run: () => Effect.flatMap(onlineStatus, SubscriptionRef.get),
+});
+
+export const powerSet = Capability.make({
+  ...catalog.airconPowerSet,
+  run: ({ on }) => change((state) => ({ ...state, power: on })),
+});
+
+export const modeSet = Capability.make({
+  ...catalog.airconModeSet,
+  run: ({ mode }) =>
+    Effect.gen(function* () {
+      if (!(yield* SubscriptionRef.get((yield* Unit).status)).power) return yield* Effect.fail(catalog.FailurePoweredOff.make({ _tag: "PoweredOff" }));
+      return yield* change((state) => ({ ...state, mode }));
+    }),
+});
+
+export const temperatureSet = Capability.make({
+  ...catalog.airconTemperatureSet,
+  run: ({ celsius }) => change((state) => ({ ...state, targetCelsius: celsius })),
+});
+
+export const fanSet = Capability.make({
+  ...catalog.airconFanSet,
+  run: ({ speed }) => change((state) => ({ ...state, fan: speed })),
+});
+
+export const scheduleSet = Capability.make({
+  ...catalog.airconScheduleSet,
+  run: ({ days, hours = [7] }) =>
+    Effect.gen(function* () {
+      yield* onlineStatus;
+      const schedule = { days, hours };
+      yield* Ref.set((yield* Unit).schedule, schedule);
+      return schedule;
+    }),
+});
+
+export const firmwareUpdate = Capability.make({
+  ...catalog.airconFirmwareUpdate,
+  availability: Unit.useSync((unit) => unit.connection),
+  run: () => Effect.flatMap(Unit, (unit) => Effect.fail(catalog.FailureUpToDate.make({ _tag: "UpToDate", version: unit.firmware }))),
+});
+
+const sameStatus = (a: Status, b: Status) => JSON.stringify(a) === JSON.stringify(b);
+
+export const statusChanged = Event.make({
+  ...catalog.airconStatusChanged,
+  subscribe: () =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const unit = yield* Unit;
+        yield* Effect.acquireRelease(SubscriptionRef.update(unit.statusListeners, (count) => count + 1), () =>
+          SubscriptionRef.update(unit.statusListeners, (count) => count - 1),
+        );
+        return SubscriptionRef.changes(unit.status);
+      }),
+    ).pipe(
+      Stream.changesWith(sameStatus),
+      Stream.drop(1),
+      Stream.map((status) => ({ data: status })),
+    ),
+});
+
+export const unitApp: App.App<Unit> = App.make({
+  ...catalog.application,
+  capabilities: [statusGet, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  events: [statusChanged],
+});

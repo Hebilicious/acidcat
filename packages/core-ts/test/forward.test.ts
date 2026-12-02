@@ -12,6 +12,7 @@ import {
   defineEvent,
   forwardCapability,
   forwardEvent,
+  forwardRest,
   httpClient,
   httpHandler,
   mcpHandler,
@@ -200,4 +201,22 @@ describe("a forwarded declaration", () => {
     assert.deepEqual(inputs.at(-1), {});
     assert.partialDeepStrictEqual(await mcpStdioCall(app, "fixture.echo", { text: "hi" }), { id: 1, result: { structuredContent: { text: "HI" } } });
   });
+});
+
+test("forwardRest forwards each declaration that has no handler, and keeps the handler of the program", async (context) => {
+  const { id, description, audience, input } = ticks();
+  const declarations = {
+    capabilities: ["fixture.echo", "fixture.refuse"].map((each) => declared(fixtureCapability(each))),
+    events: [{ id, description, audience, input }],
+  };
+  const echo = defineCapability({ id: "fixture.echo", description: "Answer here.", audience: ["cli"], input: z.object({ text: z.string() }), run: () => callFailure("unavailable", "local") });
+  const client = httpClient(await server(context));
+  const app = forwardRest(defineApp({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [echo] }), declarations, () => client);
+  assert.deepEqual(
+    [app.capabilities.map((capability) => capability.id), app.events?.map((event) => event.id)],
+    [["fixture.echo", "fixture.refuse"], ["fixture.ticks"]],
+  );
+  assert.deepEqual((await cli(app, ["fixture", "echo", "--text", "hi"])).stderr.map(parse), [{ kind: "unavailable", message: "local" }]);
+  assert.deepEqual((await cli(app, ["fixture", "refuse"])).stdout.map(parse), [{ _tag: "Refused", reason: "No." }]);
+  assert.partialDeepStrictEqual((await cli(app, ["watch", "fixture.ticks", "--count", "1"])).stdout.map(parse), [{ name: "fixture.ticks", cursor: "1" }]);
 });

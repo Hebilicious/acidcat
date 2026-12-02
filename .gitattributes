@@ -1,0 +1,13 @@
+# GitHub collapses these files in a diff.
+examples/aircon/core-*/catalog.generated.ts linguist-generated
+examples/aircon/core-rust/src/catalog.generated.rs linguist-generated
+packages/spec-ts/src/facts.generated.ts linguist-generated
+packages/core-ts/src/cli-output.generated.ts linguist-generated
+packages/core-effect/src/internal/output.generated.ts linguist-generated
+packages/core-rust/src/cli/output_generated.rs linguist-generated
+packages/core-rust/src/facts_generated.rs linguist-generated
+packages/core-ts/test/fixtures/cli-output-cases.json linguist-generated
+packages/core-effect/test/fixtures/cli-output-cases.json linguist-generated
+packages/core-rust/tests/fixtures/cli_output_cases.json linguist-generated
+packages/spec-ts/test/fixtures/cli-alias-cases.json linguist-generated
+packages/core-rust/tests/fixtures/cli_alias_cases.json linguist-generated
