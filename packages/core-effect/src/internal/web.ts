@@ -54,6 +54,29 @@ export const closeUnlessStreaming =
       Effect.map((each) => ("streaming" in each ? each.streaming : each)),
     );
 
+const closings = new WeakMap<Request, AbortSignal>();
+
+export function servedUntil(request: Request, closing: AbortSignal): Request {
+  closings.set(request, closing);
+  return request;
+}
+
+export function servedLike(copy: Request, request: Request): Request {
+  const closing = closings.get(request);
+  return closing === undefined ? copy : servedUntil(copy, closing);
+}
+
+/** A subscription that has not started fails as `cancelled`, and one that started ends as complete (spec/surfaces/README.md#remote-surfaces). */
+export const closeWithServer = (request: Request, scope: Scope.Closeable): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    const closing = closings.get(request);
+    if (closing === undefined) return Effect.void;
+    if (closing.aborted) return Scope.close(scope, Exit.void);
+    const close = () => Effect.runFork(Scope.close(scope, Exit.void));
+    closing.addEventListener("abort", close, { once: true });
+    return Scope.addFinalizer(scope, Effect.sync(() => closing.removeEventListener("abort", close)));
+  });
+
 export function eventStream(body: ReadableStream<Uint8Array>, request: Request, scope: Scope.Closeable): Streaming {
   request.signal.addEventListener("abort", () => Effect.runFork(Scope.close(scope, Exit.void)), { once: true });
   return { streaming: new Response(body, { status: 200, headers: { "Content-Type": SSE_MEDIA_TYPE, "Cache-Control": "no-store" } }) };

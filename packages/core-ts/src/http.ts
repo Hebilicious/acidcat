@@ -6,6 +6,7 @@ import { openContext, refusalResponse } from "./context.ts";
 import type { ContextOption } from "./context.ts";
 import { createSession, maxAgeOfText, subscribeWithMaxAge } from "./session.ts";
 import type { Session } from "./session.ts";
+import { closeWithServer } from "./server-closing.ts";
 import { idlePuller, textStream } from "./stream.ts";
 
 export type HttpOptions<Context> = HttpSettings & ContextOption<Context>;
@@ -139,6 +140,7 @@ async function subscribe(
   request: Request,
   stream: { readonly keepaliveMs: number; readonly close: () => Promise<void> },
 ): Promise<{ readonly response: Response; readonly streamOwnsClose: boolean }> {
+  closeWithServer(request, session);
   const subscribed = await subscribeWithMaxAge(session, id, input, {
     signal: request.signal,
     cursor: request.headers.get("Last-Event-ID") ?? undefined,

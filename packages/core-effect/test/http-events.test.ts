@@ -5,6 +5,8 @@ import { Effect, Exit, Schema, Scope } from "effect";
 
 import { Http } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
+import { sseReader } from "../../../test-support/sse.ts";
+import type { SseMessage } from "../../../test-support/sse.ts";
 import { events, feedForPromises } from "./events-fixture.ts";
 
 const ORIGIN = "https://fixture.example";
@@ -24,39 +26,6 @@ function setup(options: Partial<Http.Options> = {}) {
   return { feed, handler, subscribe };
 }
 
-function messagesOf(response: Response) {
-  assert.ok(response.body);
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffered = "";
-  return {
-    next: async (): Promise<string | undefined> => {
-      for (;;) {
-        const end = buffered.indexOf("\n\n");
-        if (end >= 0) {
-          const message = buffered.slice(0, end);
-          buffered = buffered.slice(end + 2);
-          return message;
-        }
-        const chunk = await reader.read();
-        if (chunk.done) return undefined;
-        buffered += chunk.value;
-      }
-    },
-    cancel: () => reader.cancel(),
-  };
-}
-
-function fieldsOf(message: string | undefined) {
-  assert.ok(message !== undefined, "the stream has a message");
-  const fields: Record<string, string> = {};
-  for (const line of message.split("\n")) {
-    const colon = line.indexOf(":");
-    const name = line.slice(0, colon);
-    fields[name] = line.slice(colon + 1).trimStart();
-  }
-  return fields;
-}
-
 const OccurrenceShape = Schema.Struct({
   eventId: Schema.String,
   name: Schema.String,
@@ -65,7 +34,7 @@ const OccurrenceShape = Schema.Struct({
   cursor: Schema.optionalKey(Schema.String),
   truncated: Schema.optionalKey(Schema.Literal(true)),
 });
-const occurrenceIn = (fields: Record<string, string>) => Schema.decodeUnknownSync(Schema.fromJsonString(OccurrenceShape))(fields.data);
+const occurrenceIn = (message: SseMessage | undefined) => Schema.decodeUnknownSync(Schema.fromJsonString(OccurrenceShape))(message?.data);
 
 test("POST /events/{id} with a body that is not JSON is invalid-input, and the screening rejects another method or origin", async () => {
   const { subscribe, handler } = setup();
@@ -89,16 +58,18 @@ test("an unknown id comes before a maxAgeMs that is not valid, and before a body
 test("Last-Event-ID gives the cursor, maxAgeMs gives maxAgeMs, and the id of a message is the cursor", async () => {
   const { subscribe } = setup();
   const response = await subscribe("feed.resumed", {}, { headers: { "Last-Event-ID": "before" }, query: "?maxAgeMs=60000" });
-  const fields = fieldsOf(await messagesOf(response).next());
-  assert.equal(fields.id, "after");
-  assert.deepEqual(occurrenceIn(fields).data, { cursor: "before", maxAgeMs: 60000 });
+  const messages = sseReader(response);
+  const message = await messages.next();
+  await messages.cancel();
+  assert.equal(message?.id, "after");
+  assert.deepEqual(occurrenceIn(message).data, { cursor: "before", maxAgeMs: 60000 });
 });
 
 test("a stream with no message for the keepalive time gets a comment line", async () => {
   const { subscribe } = setup({ keepaliveMs: 20 });
   const response = await subscribe("feed.ticked", {});
-  const messages = messagesOf(response);
-  assert.equal(await messages.next(), ":");
+  const messages = sseReader(response);
+  assert.equal((await messages.next())?.raw, ":");
   await messages.cancel();
 });
 
@@ -115,13 +86,13 @@ test("with per-request services, a subscription through a Node.js server gets oc
       signal: controller.signal,
     });
     assert.equal(response.status, 200);
-    const messages = messagesOf(response);
+    const messages = sseReader(response);
     await feed.following(1);
     await feed.publish({ room: "b", count: 1 });
     await feed.publish({ room: "a", count: 2 });
-    const fields = fieldsOf(await messages.next());
-    assert.equal(fields.id, "2");
-    assert.deepEqual(occurrenceIn(fields).data, { room: "a", count: 2 });
+    const message = await messages.next();
+    assert.equal(message?.id, "2");
+    assert.deepEqual(occurrenceIn(message).data, { room: "a", count: 2 });
     controller.abort();
     await feed.following(0);
   } finally {

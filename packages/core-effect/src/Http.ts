@@ -8,7 +8,7 @@ import { cancelOnAbort } from "./internal/cancel.ts";
 import * as HttpClient from "./internal/httpClient.ts";
 import { withHeartbeat } from "./internal/idle.ts";
 import type { IncomingRequest } from "./Remote.ts";
-import { answerWith, closeUnlessStreaming, eventStream } from "./internal/web.ts";
+import { answerWith, closeUnlessStreaming, closeWithServer, eventStream } from "./internal/web.ts";
 import type { Streaming } from "./internal/web.ts";
 import * as Session from "./Session.ts";
 
@@ -187,6 +187,7 @@ const subscribe = <R>(
     const maxAge = url.searchParams.get("maxAgeMs");
     const maxAgeMs = maxAge === null ? undefined : /^(0|[1-9][0-9]*)$/.test(maxAge) ? Number(maxAge) : Number.NaN;
     const cursor = request.headers.get("Last-Event-ID") ?? undefined;
+    yield* closeWithServer(request, scope);
     const started = yield* Effect.result(
       session
         .subscribe(id, input, { ...(cursor === undefined ? {} : { cursor }), ...(maxAgeMs === undefined ? {} : { maxAgeMs }) })

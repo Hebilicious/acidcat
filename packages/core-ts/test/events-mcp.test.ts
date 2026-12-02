@@ -7,8 +7,8 @@ import type { JsonObject } from "@acid-cat/spec-ts";
 import { defineApp, mcpHandler, mcpHandshake, ok, defineCapability, runMcpStdio } from "../src/index.ts";
 import { sensorOptions, Sensors, sensorsApp, toJsonSchema } from "./sensors.ts";
 import { mcpHeaders } from "./mcp-headers.ts";
-import { sseReader } from "./sse.ts";
-import type { SseMessage } from "./sse.ts";
+import { sseReader } from "../../../test-support/sse.ts";
+import type { SseMessage } from "../../../test-support/sse.ts";
 import { until } from "../../../test-support/until.ts";
 import { ManualClock } from "./manual-clock.ts";
 

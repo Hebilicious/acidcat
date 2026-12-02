@@ -45,6 +45,8 @@ Each remote surface document gives its status codes, and tells whether the surfa
 
 After these checks, the deployment MAY refuse a request, for example when it does not know the caller. It refuses before it opens a session. The answer has a status that the deployment chooses, such as `401` or `403`, the media type `application/json`, and the body `{ "message" }`. The message shows no internal data. No capability runs, and no subscription starts.
 
+When the deployment stops a server, the server MUST end each subscription of an open request as complete, in the form of its surface, before it closes the connection. The client then sees the normal end of the stream, not a broken connection. The server SHOULD let each call in progress give its outcome to the client.
+
 ## Surfaces in this specification
 
 | Name | Kind | What clients use | Events |

@@ -8,7 +8,7 @@ import type { Refusal } from "../src/index.ts";
 import { webhookDelivery } from "../src/node.ts";
 import { readJson, toJsonSchema } from "./fixture.ts";
 import { ManualClock } from "./manual-clock.ts";
-import { sseReader } from "./sse.ts";
+import { sseReader } from "../../../test-support/sse.ts";
 import { startReceiver, testCertificate } from "./webhook-receiver.ts";
 import { until } from "../../../test-support/until.ts";
 import { mcpHeaders } from "./mcp-headers.ts";

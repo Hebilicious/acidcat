@@ -13,8 +13,8 @@ use crate::app::Application;
 use crate::outcome::{CallFailure, Kind, Outcome};
 use crate::remote::{
     Contexts, DEFAULT_MAXIMUM_BYTES, Handler, KEEPALIVE, OnDrop, Refusal, Rejection, RequestBody,
-    ResponseBody, Rules, empty_response, header_text, json_response, read_request, sse_message,
-    sse_response,
+    ResponseBody, Rules, close_with_server, empty_response, header_text, json_response,
+    read_request, sse_message, sse_response,
 };
 use crate::session::{DEFAULT_BUFFER_LIMIT, Session, SubscribeOptions};
 
@@ -199,6 +199,7 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
                         })
                 });
                 let cursor = header_text(&parts.headers, "last-event-id").map(str::to_owned);
+                close_with_server(&parts, &session);
                 let mut occurrences = match session
                     .open_subscription(
                         &id,

@@ -31,6 +31,7 @@ import { eventCapabilities, forbidden, listEvents, servesEvents, startEventStrea
 import type { OpenSession, RpcAnswer, WebhookDelivery } from "./mcp-events.ts";
 import { PollLeases } from "./mcp-poll.ts";
 import type { PollOptions } from "./mcp-poll.ts";
+import { closeWithServer } from "./server-closing.ts";
 import { createSession } from "./session.ts";
 import type { Session } from "./session.ts";
 import { textStream } from "./stream.ts";
@@ -185,6 +186,7 @@ export function mcpHandler<Context>(app: App<Context>, options: McpOptions<Conte
       const mismatch = mcpHeaderMismatch((name) => request.headers.get(name), message.method ?? "", message.params, inputSchemaOf(session, message));
       if (mismatch !== undefined) return error(400, id, MCP_HEADER_MISMATCH, mismatch);
       if (message.method === "events/stream" && message.id !== null && message.id !== undefined && servesEvents(session)) {
+        closeWithServer(request, session);
         const started = await startEventStream(session, message.id, message.params, {
           defaultHeartbeatMs: options.heartbeatMs ?? KEEPALIVE_MS,
           resultMeta: serverInfoOf(options),

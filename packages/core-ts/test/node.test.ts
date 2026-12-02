@@ -7,11 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { httpClient, httpHandler } from "../src/index.ts";
+import { defineApp, eventsFor, httpClient, httpHandler, mcpHandler } from "../src/index.ts";
 import { serve, unixSocketFetch } from "../src/node.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
+import { checkSubscriptionsWhenTheServerCloses, providerReaches } from "../../../test-support/server-close.ts";
 import { until } from "../../../test-support/until.ts";
-import { sensorOptions, Sensors, sensorsApp } from "./sensors.ts";
+import { queueOf, sensorOptions, Sensors, sensorsApp } from "./sensors.ts";
 
 test("one handler gets all paths, with the full URL, the method, the headers and the body", async () => {
   await using served = await serve(
@@ -190,6 +191,39 @@ test("serve closes no idle connection and sends no Keep-Alive header, so a clien
 
 test("close of serve resolves when each connection has ended, and cuts no request that the server accepted", async (t) => {
   await checkClose(t, (handler) => serve(handler, { port: 0 }));
+});
+
+test("close of serve ends the subscriptions that started as complete, and the ones that did not start as cancelled", async () => {
+  const reaches = providerReaches();
+  const event = eventsFor<undefined>();
+  const audience = ["api", "mcp"];
+  const app = defineApp<undefined>({
+    title: "Closing",
+    description: "Events for a server that closes.",
+    targets: { api: { surfaces: ["http"] }, mcp: { surfaces: ["mcp"] } },
+    capabilities: [],
+    events: [
+      event({ id: "test.quiet", description: "Never give an occurrence.", audience, subscribe: (_, { signal }) => queueOf(signal, () => () => {}) }),
+      event({
+        id: "test.opening",
+        description: "Wait until the subscription is cancelled, and never start.",
+        audience,
+        async subscribe(_, { signal }) {
+          reaches.reach();
+          await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+          return queueOf(signal, () => () => {});
+        },
+      }),
+    ],
+  });
+  const served = await serve(
+    {
+      "/api": httpHandler(app, { allowedOrigins: [], target: "api", base: "/api", context: undefined }),
+      "/mcp": mcpHandler(app, { name: "closing", version: "0.0.0", allowedOrigins: [], context: undefined }),
+    },
+    { port: 0 },
+  );
+  await checkSubscriptionsWhenTheServerCloses(served, { quietEvent: "test.quiet", neverStartingEvent: "test.opening", reaches });
 });
 
 test("a client with unixSocketFetch reaches a server on a Unix socket: capabilities, a call and a subscription that an abort closes", async (context) => {
