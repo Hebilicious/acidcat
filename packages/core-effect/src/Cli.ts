@@ -261,11 +261,11 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
   const sharedPrefixes = Context.get(command.annotations, SharedPrefixes);
   const isSharedPrefix = (commandPath: readonly string[]) => sharedPrefixes.has(pathKey(commandPath.slice(1)));
   const isInvalidSharedPrefix = (error: CliError.CliError) => error._tag === "ShowHelp" && error.errors.length > 0 && isSharedPrefix(error.commandPath);
-  const dispatch = (given: readonly string[]) =>
+  const dispatch = (args: readonly string[]) =>
     Effect.gen(function* () {
-    const runWith = Command.runWith(command, { version: options.version });
+    const run = Command.runWith(command, { version: options.version });
+    const runWith = (prepared: readonly string[]) => run(dashesAsArguments(prepared));
     const { builtIns } = yield* CliConfig.CliConfig;
-    const args = dashesAsArguments(given);
     if (aliases.length === 0) return yield* runWith(withValuesOfTheCommand(args));
     const taken = new Set(globalFlagsOfEveryCommand(command, builtIns).flatMap(flagNames));
     const clash = aliases.find(({ name }) => name.startsWith("--") && taken.has(name.slice(2)));
@@ -281,8 +281,8 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
         const subcommand = aliasSubcommandName(alias.name);
         if (alias.positions.length === 0) return yield* runWith([subcommand, ...withFlagValuesJoined(rest, alias.valueFlags)]);
         const read = cliReadArguments(rest, alias.positions, alias.valueFlags);
-        if (!("args" in read)) {
-          yield* Console.error("missingValue" in read ? `The flag ${read.missingValue} needs a value.` : `Unexpected argument ${read.unexpected}.`);
+        if ("missingValue" in read) {
+          yield* Console.error(`The flag ${read.missingValue} needs a value.`);
           process.exitCode = CLI_EXIT_CODES["invalid-input"];
           return;
         }
@@ -368,18 +368,12 @@ const longFlagName = (arg: string): string => arg.slice(2).split("=", 1)[0] ?? "
 
 /**
  * `effect/cli` reads a `--` as the end of the flags (spec/surfaces/cli.md: after the first argument, it is an
- * argument). A `--` after a long flag with no value becomes the value of the flag. For any other `--`, a second `--`
- * goes before it, so that `effect/cli` reads it as a positional argument.
+ * argument). The values of the flags are joined before, so a `--` that is left is no value: a second `--` goes before
+ * it, so that `effect/cli` reads it as a positional argument.
  */
 function dashesAsArguments(args: readonly string[]): readonly string[] {
-  const result: string[] = [];
-  for (const [index, arg] of args.entries()) {
-    const previous = result.at(-1);
-    if (arg !== "--") result.push(arg);
-    else if (previous !== undefined && previous.startsWith("--") && previous.length > 2 && !previous.includes("=")) result[result.length - 1] = `${previous}=--`;
-    else return [...result, "--", ...args.slice(index)];
-  }
-  return result;
+  const index = args.indexOf("--");
+  return index === -1 ? args : [...args.slice(0, index), "--", ...args.slice(index)];
 }
 
 /**

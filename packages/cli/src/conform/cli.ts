@@ -649,6 +649,7 @@ function checkWatch(check: Define, command: readonly string[]): void {
     ["watch with invalid input has exit code 3", ["watch", "fixture.ticks", "--count", "101"], 3],
     ["watch with a missing required flag has exit code 3", ["watch", "fixture.ticks"], 3],
     ["watch with an unknown flag has exit code 3", ["watch", "fixture.ticks", "--count", "1", "--nope", "x"], 3],
+    ["watch with a -- after the value of a flag has exit code 3", ["watch", "fixture.ticks", "--count", "1", "--key", "--cursor", "--"], 3],
     ["watch with a --max-age-ms that is not an integer has exit code 3", ["watch", "fixture.ticks", "--count", "1", "--max-age-ms", "soon"], 3],
     ["watch with a --max-age-ms that is a fraction has exit code 3", ["watch", "fixture.ticks", "--count", "1", "--max-age-ms", "1.5"], 3],
   ] as const) {
