@@ -120,6 +120,8 @@ On cancellation, the core drops the future of the work and cancels `call.cancel_
 Some("catalog") => print!("{}", app.render_catalog()),
 ```
 
+When the catalog file has another owner, such as a Pkl module, generate the declarations from the file with `acid-cat generate catalog.acidcat.json --core rust --out src/catalog.generated.rs`. The generated module has a type for each schema, a function for each capability and each event, and `application()`, which returns the `App` with its targets and types. The program adds the handlers, the state sources and the availability, then adds each capability and event to the `App`. The air conditioner does this: its catalog equals the Pkl catalog byte for byte. See the [README of acid-cat-core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/README.md#declarations-from-a-catalog-file).
+
 ## Serve each surface
 
 | Surface | Function |

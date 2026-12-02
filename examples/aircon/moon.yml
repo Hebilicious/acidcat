@@ -10,20 +10,21 @@ toolchains:
 
 tasks:
   generate:
-    description: "Write the declarations and types of each TypeScript core from the catalog."
-    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts"
+    description: "Write the declarations and types of each core from the catalog."
+    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs"
     deps: ["acid-cat:render-catalogs"]
     options:
       runInCI: false
       cache: false
 
   check-generated:
-    description: "Check that the declarations of each TypeScript core match the catalog."
-    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts --check"
+    description: "Check that the declarations of each core match the catalog."
+    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs --check"
     inputs:
       - "catalog/aircon.acidcat.json"
       - "core-effect/catalog.generated.ts"
       - "core-ts/catalog.generated.ts"
+      - "core-rust/src/catalog.generated.rs"
       - "/packages/cli/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/pnpm-lock.yaml"

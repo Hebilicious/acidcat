@@ -1,145 +1,20 @@
 use std::sync::{Arc, Mutex};
 
-use acid_cat_core::cli::{CliAliases, CliFormats, CliOutput, CliUi, OutputDefault, OutputForm};
-use acid_cat_core::{App, Application, Availability, Emitted, RunResult, Target, fail};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use acid_cat_core::cli::{CliFormats, CliOutput, CliUi, OutputDefault, OutputForm};
+use acid_cat_core::{Application, Availability, Emitted, RunResult, fail};
+use serde::Serialize;
 use tokio::sync::{broadcast, watch};
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-enum Mode {
-    Cool,
-    Heat,
-    Dry,
-    Fan,
-    Auto,
-}
+#[rustfmt::skip]
+#[path = "catalog.generated.rs"]
+mod catalog;
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-enum FanSpeed {
-    Auto,
-    Low,
-    Medium,
-    High,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-enum Day {
-    Mon,
-    Tue,
-    Wed,
-    Thu,
-    Fri,
-    Sat,
-    Sun,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-struct Schedule {
-    days: Vec<Day>,
-    #[schemars(inner(range(min = 0, max = 23)))]
-    hours: Vec<u8>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct Status {
-    power: bool,
-    mode: Mode,
-    fan: FanSpeed,
-    target_celsius: f64,
-    room_celsius: f64,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "_tag")]
-enum Offline {
-    Offline {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        since: Option<String>,
-    },
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(tag = "_tag")]
-enum ModeFailure {
-    Offline {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        since: Option<String>,
-    },
-    PoweredOff {},
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(tag = "_tag")]
-#[expect(
-    dead_code,
-    reason = "The capability is unavailable while the unit is offline, so it never fails with Offline. The tag stays in the catalog, as in the Pkl source."
-)]
-enum FirmwareFailure {
-    Offline {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        since: Option<String>,
-    },
-    UpToDate {
-        version: String,
-    },
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(tag = "_tag")]
-enum ExportFailure {
-    Offline {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        since: Option<String>,
-    },
-    WriteFailed {},
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct Export {
-    path: String,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-struct Power {
-    #[schemars(extend("x-mcp-header" = "On"))]
-    on: bool,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct ModeInput {
-    mode: Mode,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct Temperature {
-    #[schemars(range(min = 16, max = 31))]
-    celsius: f64,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-struct Fan {
-    speed: FanSpeed,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct ScheduleInput {
-    days: Vec<Day>,
-    #[schemars(inner(range(min = 0, max = 23)))]
-    hours: Option<Vec<u8>>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[schemars(transform = no_properties)]
-struct NoInput {}
-
-fn no_properties(schema: &mut schemars::Schema) {
-    schema.insert("properties".into(), serde_json::json!({}));
-}
+use catalog::{
+    AirconFanSetInput, AirconModeSetInput, AirconPowerSetInput, AirconScheduleSetInput,
+    AirconStatusExportInput, AirconTemperatureSetInput, FailureOffline, FailureOfflineOrPoweredOff,
+    FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed, Mode, Offline, Schedule,
+    Status,
+};
 
 pub struct Unit {
     status: watch::Sender<Status>,
@@ -172,6 +47,8 @@ impl Default for Unit {
     }
 }
 
+const OFFLINE: Offline = Offline { since: None };
+
 impl Unit {
     fn is_online(&self) -> bool {
         self.online.borrow().is_available()
@@ -182,7 +59,7 @@ impl Unit {
         F: From<Offline>,
     {
         if !self.is_online() {
-            return fail(F::from(Offline::Offline { since: None }));
+            return fail(OFFLINE.into());
         }
         let changed = self.status.send_if_modified(|status| {
             let before = status.clone();
@@ -201,29 +78,6 @@ impl Unit {
         } else {
             Availability::unavailable("The unit is offline.")
         });
-    }
-}
-
-impl From<Offline> for ModeFailure {
-    fn from(Offline::Offline { since }: Offline) -> Self {
-        ModeFailure::Offline { since }
-    }
-}
-
-type Capability = acid_cat_core::Capability<Unit>;
-type Event = acid_cat_core::Event<Unit>;
-
-const EVERYWHERE: [&str; 5] = ["app", "taskbar", "cli", "mcp", "api"];
-const CONTROLS: [&str; 4] = ["app", "cli", "mcp", "api"];
-
-fn target(description: &str, surfaces: &[&str]) -> Target {
-    Target {
-        surfaces: surfaces
-            .iter()
-            .map(|surface| (*surface).to_owned())
-            .collect(),
-        description: Some(description.into()),
-        options: None,
     }
 }
 
@@ -246,67 +100,37 @@ fn status_text(status: &Status, ui: &CliUi) -> String {
 }
 
 pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
-    let status_get = Capability::new(
-        "aircon.status.get",
-        "Read the unit's power, mode, fan speed, target temperature and room temperature.",
-    )
-    .audience(EVERYWHERE)
-    .read_only()
-    .output::<Status>()
-    .failures::<Offline>()
-    .state(|unit: &Unit| unit.status.subscribe())
-    .run(|(), call| async move {
-        let unit = call.context();
-        if !unit.is_online() {
-            return fail(Offline::Offline { since: None });
-        }
-        Ok(unit.status.borrow().clone())
-    });
-    let power_set = Capability::new("aircon.power.set", "Turn the unit on or off.")
-        .audience(EVERYWHERE)
-        .destructive(true)
-        .idempotent(true)
-        .input::<Power>()
-        .failures::<Offline>()
-        .run(|Power { on }, call| async move {
-            call.context().change::<Offline>(|status| status.power = on)
-        });
-    let fan_set = Capability::new("aircon.fan.set", "Set the fan speed.")
-        .audience(CONTROLS)
-        .destructive(true)
-        .idempotent(true)
-        .input::<Fan>()
-        .failures::<Offline>()
-        .run(|Fan { speed }, call| async move {
-            call.context()
-                .change::<Offline>(|status| status.fan = speed)
-        });
-    let status_changed = Event::new("aircon.status.changed", "The status of the unit changed.")
-        .audience(EVERYWHERE)
-        .input::<NoInput>()
-        .payload::<Status>()
-        .subscribe(|_, subscription| {
-            // The receiver is made when the subscription starts, so the subscription gets each change after it.
-            let changes = subscription.context().changes.subscribe();
-            futures::stream::unfold(changes, |mut changes| async move {
-                let mut skipped = false;
-                loop {
-                    match changes.recv().await {
-                        Ok(status) => {
-                            let occurrence = Emitted::new(status);
-                            let occurrence = if skipped {
-                                occurrence.truncated()
-                            } else {
-                                occurrence
-                            };
-                            return Some((Ok(occurrence), changes));
-                        }
-                        Err(broadcast::error::RecvError::Lagged(_)) => skipped = true,
-                        Err(broadcast::error::RecvError::Closed) => return None,
+    let status_get = catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe()).run(
+        |(), call| async move {
+            let unit = call.context();
+            if !unit.is_online() {
+                return fail(OFFLINE.into());
+            }
+            Ok(unit.status.borrow().clone())
+        },
+    );
+    let status_changed = catalog::aircon_status_changed::<Unit>().subscribe(|_, subscription| {
+        // A tokio broadcast receiver gets only the values sent after `subscribe`.
+        let changes = subscription.context().changes.subscribe();
+        futures::stream::unfold(changes, |mut changes| async move {
+            let mut skipped = false;
+            loop {
+                match changes.recv().await {
+                    Ok(status) => {
+                        let occurrence = Emitted::new(status);
+                        let occurrence = if skipped {
+                            occurrence.truncated()
+                        } else {
+                            occurrence
+                        };
+                        return Some((Ok(occurrence), changes));
                     }
+                    Err(broadcast::error::RecvError::Lagged(_)) => skipped = true,
+                    Err(broadcast::error::RecvError::Closed) => return None,
                 }
-            })
-        });
+            }
+        })
+    });
 
     let output = CliOutput::new()
         .default_form(OutputDefault::Auto)
@@ -317,111 +141,52 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
         .switch(["--json"], OutputForm::Json);
     let formats = CliFormats::new()
         .capability(&status_get, status_text)
-        .failure(&status_get, |Offline::Offline { since }: &Offline, ui| {
-            let since = since
-                .as_ref()
-                .map(|since| format!(" since {since}"))
-                .unwrap_or_default();
-            format!("{}{since}", ui.error("offline"))
-        })
+        .failure(
+            &status_get,
+            |FailureOffline::Offline(Offline { since }): &FailureOffline, ui| {
+                let since = since
+                    .as_ref()
+                    .map(|since| format!(" since {since}"))
+                    .unwrap_or_default();
+                format!("{}{since}", ui.error("offline"))
+            },
+        )
         .event(&status_changed, status_text);
 
-    let app = App::new()
-        .title("Living-room air conditioner")
-        .description("Control and monitor one split-unit air conditioner on the home network.")
-        // WebMCP runs in a web page, so this program serves no WebMCP tools.
-        .target_with(
-            "app",
-            target(
-                "The phone, desktop and web apps that people use.",
-                &["typescript", "rust", "webmcp", "acme:swift", "acme:kotlin"],
-            ),
-        )
-        .target_with(
-            "taskbar",
-            target(
-                "A desktop taskbar widget showing the status and a power toggle.",
-                &["typescript"],
-            ),
-        )
-        .target("cli", ["cli"])
-        .cli_aliases(
-            "cli",
-            CliAliases::new()
-                .alias_default("status", &status_get)
-                .alias_with("--on", &power_set, Power { on: true })
-                .alias_with("--off", &power_set, Power { on: false })
-                .alias("aircon power", &power_set)
-                .alias("follow", &status_changed)
-                .alias("fan", &fan_set)
-                .alias_with(
-                    "fan auto",
-                    &fan_set,
-                    Fan {
-                        speed: FanSpeed::Auto,
-                    },
-                )
-                .alias_with(
-                    "fan high",
-                    &fan_set,
-                    Fan {
-                        speed: FanSpeed::High,
-                    },
-                ),
-        )
-        .target_with("mcp", target("Agents, through an MCP server.", &["mcp"]))
-        .target_with(
-            "api",
-            target("Home-automation systems and scripts.", &["http"]),
-        )
+    let app = catalog::application()
         .capability(status_get)
-        .capability(power_set)
-        .capability(
-            Capability::new("aircon.mode.set", "Choose how the unit runs.")
-                .audience(CONTROLS)
-                .destructive(true)
-                .idempotent(true)
-                .input::<ModeInput>()
-                .failures::<ModeFailure>()
-                .run(|ModeInput { mode }, call| async move {
-                    let unit = call.context();
-                    if !unit.status.borrow().power {
-                        return fail(ModeFailure::PoweredOff {});
-                    }
-                    unit.change::<ModeFailure>(|status| status.mode = mode)
-                }),
-        )
-        .capability(
-            Capability::new(
-                "aircon.temperature.set",
-                "Set the target temperature in degrees Celsius.",
-            )
-            .audience(CONTROLS)
-            .destructive(true)
-            .idempotent(true)
-            .input::<Temperature>()
-            .failures::<Offline>()
-            .run(|Temperature { celsius }, call| async move {
+        .capability(catalog::aircon_power_set::<Unit>().run(
+            |AirconPowerSetInput { on }, call| async move {
                 call.context()
-                    .change::<Offline>(|status| status.target_celsius = celsius)
-            }),
-        )
-        .capability(fan_set)
-        .capability(
-            Capability::new(
-                "aircon.schedule.set",
-                "Turn the unit on at each given hour, on each given day. The default hour is 7.",
-            )
-            .audience(CONTROLS)
-            .destructive(true)
-            .idempotent(true)
-            .input::<ScheduleInput>()
-            .output::<Schedule>()
-            .failures::<Offline>()
-            .run(|ScheduleInput { days, hours }, call| async move {
+                    .change::<FailureOffline>(|status| status.power = on)
+            },
+        ))
+        .capability(catalog::aircon_mode_set::<Unit>().run(
+            |AirconModeSetInput { mode }, call| async move {
+                let unit = call.context();
+                if !unit.status.borrow().power {
+                    return fail(FailureOfflineOrPoweredOff::PoweredOff {});
+                }
+                unit.change(|status| status.mode = mode)
+            },
+        ))
+        .capability(catalog::aircon_temperature_set::<Unit>().run(
+            |AirconTemperatureSetInput { celsius }, call| async move {
+                call.context()
+                    .change::<FailureOffline>(|status| status.target_celsius = celsius)
+            },
+        ))
+        .capability(catalog::aircon_fan_set::<Unit>().run(
+            |AirconFanSetInput { speed }, call| async move {
+                call.context()
+                    .change::<FailureOffline>(|status| status.fan = speed)
+            },
+        ))
+        .capability(catalog::aircon_schedule_set::<Unit>().run(
+            |AirconScheduleSetInput { days, hours }, call| async move {
                 let unit = call.context();
                 if !unit.is_online() {
-                    return fail(Offline::Offline { since: None });
+                    return fail(OFFLINE.into());
                 }
                 let schedule = Schedule {
                     days,
@@ -432,41 +197,29 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = schedule.clone();
                 Ok(schedule)
-            }),
-        )
-        .capability(
-            Capability::new(
-                "aircon.status.export",
-                "Write the status to a JSON file. A cancelled call can still write the file.",
-            )
-            .audience(["cli"])
-            .input::<Export>()
-            .failures::<ExportFailure>()
-            .run(|Export { path }, call| async move {
+            },
+        ))
+        .capability(catalog::aircon_status_export::<Unit>().run(
+            |AirconStatusExportInput { path }, call| async move {
                 let unit = call.context();
                 if !unit.is_online() {
-                    return fail(ExportFailure::Offline { since: None });
+                    return fail(OFFLINE.into());
                 }
                 let text = serde_json::to_string(&*unit.status.borrow()).unwrap_or_default();
                 if !unit.files || std::fs::write(path, text).is_err() {
-                    return fail(ExportFailure::WriteFailed {});
+                    return fail(FailureOfflineOrWriteFailed::WriteFailed {});
                 }
                 Ok(())
-            }),
-        )
+            },
+        ))
         .capability(
-            Capability::new(
-                "aircon.firmware.update",
-                "Install the latest firmware. The unit restarts and is offline for about a minute.",
-            )
-            .audience(["app"])
-            .failures::<FirmwareFailure>()
-            .availability(|unit: &Unit| unit.online.subscribe())
-            .run(|(), call| async move {
-                fail(FirmwareFailure::UpToDate {
-                    version: call.context().firmware.clone(),
-                })
-            }),
+            catalog::aircon_firmware_update()
+                .availability(|unit: &Unit| unit.online.subscribe())
+                .run(|(), call| async move {
+                    fail(FailureOfflineOrUpToDate::UpToDate {
+                        version: call.context().firmware.clone(),
+                    })
+                }),
         )
         .event(status_changed)
         .build()

@@ -7,7 +7,7 @@ import type { Browser, Page } from "playwright";
 import { z } from "zod";
 
 import { pageHandler } from "../web/page.ts";
-import { writtenText } from "./shape.ts";
+import { writtenText } from "./catalog-file.ts";
 
 const expectedTools = Object.entries(
   z.object({ capabilities: z.record(z.string(), z.object({ description: z.string(), audience: z.array(z.string()) })) }).parse(JSON.parse(writtenText))

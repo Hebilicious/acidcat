@@ -25,14 +25,21 @@ The specification is at https://github.com/Hebilicious/acidcat/tree/main/spec. R
 
 ## Where the catalog comes from
 
-| Situation | Source of the catalog | Command that writes the JSON |
-| --- | --- | --- |
-| One application with one core | The code: the core writes the catalog from its capabilities | `renderCatalog(app, { toJsonSchema })` (core-ts), `App.render(app)` (core-effect), `app.render_catalog()` (core-rust) |
-| A catalog that several implementations share, for example a server in core-effect and a web page in core-ts | A Pkl module, or a program with a catalog library | `pkl eval <module>`, then `acid-cat format --write`; or the program of the library |
+The catalog file (`*.acidcat.json`) is the input of the build of each program. One owner writes the file. Each other program generates its declarations from the file. No program reads the file when it runs.
 
-For a program with a shared catalog, run `acid-cat generate catalog.acidcat.json --core effect --out catalog.generated.ts` (core-effect) or `--core ts` (core-ts) at build time. Import its declarations, named types and application settings. Spread each declaration and add the handler with `Capability.make` and `Event.make` (core-effect) or `capabilitiesFor` and `eventsFor` (core-ts), and supply the state and availability sources. Commit the generated file. In CI, run the command with `--check` and compare `App.render(app)` or `renderCatalog(app)` with the shared catalog byte for byte. The program uses the generated schemas at run time. With `--core ts`, the generated file checks each value with its own code, needs no `toJsonSchema`, and imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. It supports the keywords `type`, `enum`, `const`, `$ref`, `allOf`, `anyOf`, `oneOf`, `not`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minLength`, `maxLength`, `pattern`, `properties`, `required`, `additionalProperties`, `items`, `minItems` and `maxItems`, and treats `format` as an annotation. For another keyword, it writes no file and exits with 1.
+| Owner of the catalog file | Command that writes the file |
+| --- | --- |
+| The code of one core: the core writes the catalog from its capabilities | `renderCatalog(app, { toJsonSchema })` (core-ts), `App.render(app)` (core-effect), `app.render_catalog()` (core-rust) |
+| A Pkl module | `pkl eval <module>`, then `acid-cat format --write` |
+| A program with a catalog library | The program of the library |
 
-A declaration can carry the schemas of the shared catalog. The core then writes each of these schemas unchanged, so its catalog can equal the shared catalog byte for byte. In core-ts, `withJsonSchema(schema, jsonSchema)`. In core-effect, `App.withJsonSchema(jsonSchema)` on an Effect schema. In both, put the types that the JSON Schema refers to in its `$defs`. In core-rust, `input_schema`, `output_schema`, `failure_schemas`, `state_schema` and `payload_schema`, with each type of `$defs` in `App::r#type`. The schema library still validates the values.
+Each program that does not own the file runs `acid-cat generate catalog.acidcat.json --core <core> --out <file>` at build time, with `--core effect` (core-effect), `--core ts` (core-ts) or `--core rust` (core-rust). The generated file holds a declaration for each capability and each event, with every member except the handler, the named types, and the settings of the application: the title, the description, the targets with their options, and the types of `$defs`. Each schema in the generated file carries the JSON Schema of the catalog, so the catalog that the program writes equals the file byte for byte. Commit the generated file. In CI, run the command with `--check`, and compare the catalog that the program writes with the file byte for byte.
+
+- core-effect: spread each declaration and add the handler with `Capability.make` and `Event.make`. If Effect cannot express a schema, the program accepts a JSON value and checks it against that schema.
+- core-ts: spread each declaration and add the handler with `capabilitiesFor` and `eventsFor`. The generated file checks each value with its own code, needs no `toJsonSchema`, and imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. It supports the keywords `type`, `enum`, `const`, `$ref`, `allOf`, `anyOf`, `oneOf`, `not`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minLength`, `maxLength`, `pattern`, `properties`, `required`, `additionalProperties`, `items`, `minItems` and `maxItems`, and treats `format` as an annotation. For another keyword, it writes no file and exits with 1.
+- core-rust: include the file with `#[rustfmt::skip] #[path = "catalog.generated.rs"] mod catalog;`. Each declaration is a function that returns a `Capability` or an `Event`; a capability with state takes its state source as an argument. Add the availability and finish each one with `run` or `subscribe`. Add each one to `catalog::application()`, which returns the `App` with the title, the description, the targets and the types, in the order that the command line lists them. The byte comparison finds a capability that the program does not add. Each schema is a Rust type with `serde`: a struct, an enum of strings, `Vec`, `Option` for a property that is not required, or a named type for a `$ref`. A schema with no Rust form is `serde_json::Value`. The failures of a capability are one enum with `#[serde(tag = "_tag")]`. The core checks each value against the JSON Schema of the catalog. The program needs `serde`, `serde_json`, and `tokio` for a state source.
+
+A declaration can also carry a JSON Schema that you write. The core then writes the schema unchanged. In core-ts, `withJsonSchema(schema, jsonSchema)`. In core-effect, `App.withJsonSchema(jsonSchema)` on an Effect schema. In both, put the types that the JSON Schema refers to in its `$defs`. In core-rust, `input_schema`, `output_schema`, `failure_schemas`, `state_schema` and `payload_schema`, with each type of `$defs` in `App::r#type`.
 
 Commit the source and the JSON together. Add a check to the build that writes the JSON again and fails when it differs.
 
@@ -50,7 +57,7 @@ A core in another language follows the specification and passes `acid-cat confor
 
 1. Add it to the source of the catalog: id, description, audience, input, output, failures, `readOnly`, `destructive`, `idempotent`, `state`.
 2. Implement it in the core. See [references/cores.md](references/cores.md) for each core.
-3. Write the JSON of the catalog again, and run `acid-cat check --strict <catalog>`.
+3. Write the JSON of the catalog again, and run `acid-cat check --strict <catalog>`. Run `acid-cat generate` again for each program that generates its declarations.
 4. Run the tests of the application, and `acid-cat conform` for each protocol surface that the application serves.
 
 ## Add an event

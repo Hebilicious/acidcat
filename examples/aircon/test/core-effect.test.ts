@@ -21,7 +21,7 @@ import { OFFLINE, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { endsWith, run } from "./run.ts";
 import { assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import type { Run } from "./run.ts";
-import { writtenText } from "./shape.ts";
+import { writtenText } from "./catalog-file.ts";
 
 const cliPath = bundledProgram("core-effect/cli.ts");
 

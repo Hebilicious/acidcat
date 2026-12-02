@@ -9,6 +9,7 @@ import { check, isCatalog, targetCatalog } from "./catalog.ts";
 import { conform, DEADLINE } from "./conform/index.ts";
 import { generateEffect } from "./generate/effect.ts";
 import { GenerateError } from "./generate/model.ts";
+import { generateRust } from "./generate/rust.ts";
 import { generateTs } from "./generate/ts.ts";
 import { parseJson } from "./json.ts";
 
@@ -99,13 +100,13 @@ const formatCommand = Command.make(
   }, Effect.catchTag("UnreadableFile", reportUnreadable)),
 ).pipe(Command.withDescription("Write catalogs in canonical form."));
 
-const generators = { effect: generateEffect, ts: generateTs };
+const generators = { effect: generateEffect, ts: generateTs, rust: generateRust };
 
 const generateCommand = Command.make(
   "generate",
   {
     file: Argument.String("catalog"),
-    core: Flag.Literals("core", ["effect", "ts"]),
+    core: Flag.Literals("core", ["effect", "ts", "rust"]),
     out: Flag.String("out"),
     checkOnly: Flag.Boolean("check").pipe(Flag.withDescription("Check the generated file without writing it"), Flag.withDefault(false)),
   },

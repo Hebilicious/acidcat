@@ -14,7 +14,7 @@ import type { Run } from "./run.ts";
 import { endsWith } from "./run.ts";
 import type { Stoppable } from "./run.ts";
 import { assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
-import { shape, writtenText } from "./shape.ts";
+import { writtenText } from "./catalog-file.ts";
 
 const aircon = new URL("target/debug/aircon", new URL("../core-rust/", import.meta.url)).pathname;
 
@@ -38,7 +38,7 @@ const cli = (t: Stoppable, ...args: string[]) => run(t, "cli", ...args);
 test("the Rust code writes a catalog that conforms and agrees with the Pkl catalog", async (t) => {
   const { stdout: text } = await run(t, "catalog");
   assert.deepEqual(check(JSON.parse(text), text), { errors: [], warnings: [] });
-  assert.deepEqual(shape(JSON.parse(text)), shape(JSON.parse(writtenText)));
+  assert.equal(text, writtenText);
 });
 
 test("the Rust command line runs a capability, writes JSON on one line when standard output is not a terminal, and a flag follows a $ref to its type", async (t) => {
