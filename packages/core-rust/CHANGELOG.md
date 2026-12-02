@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.11.0...crates-core/v0.12.0) (2026-12-02)
+
+
+### Features
+
+* **core:** serve the tools as text only with the option textOnly ([#281](https://github.com/Hebilicious/acidcat/issues/281)) ([3235bf0](https://github.com/Hebilicious/acidcat/commit/3235bf0737b95d1693da00bc04ed464f756ed282))
+
 ## [0.11.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.10.0...crates-core/v0.11.0) (2026-12-02)
 
 
