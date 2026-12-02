@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: benchmark-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   # The old build of the AcidCat site, with Astro Starlight.
