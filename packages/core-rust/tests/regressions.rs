@@ -2,10 +2,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use acid_cat_core::cli::{CliIo, CliOptions, OutputForm, exit, run_cli};
+use acid_cat_core::cli::{CliIo, CliOptions, exit, run_cli};
 use acid_cat_core::mcp::{McpStdioOptions, PROTOCOL_VERSION, run_stdio};
 use acid_cat_core::{
-    App, Application, Availability, Defect, Emitted, Kind, Outcome, Session, SubscribeOptions,
+    App, Application, Availability, Defect, Emitted, Kind, NoFailure, Outcome, Session,
+    SubscribeOptions,
 };
 use futures::StreamExt;
 use schemars::JsonSchema;
@@ -54,18 +55,25 @@ struct Tick {
 
 const SLOW_TICKS: i64 = 300;
 
+fn echo<C>() -> acid_cat_core::Capability<C, Text, Text, NoFailure, Text> {
+    acid_cat_core::Capability::new("test.echo", "Return the input text.")
+        .audience(["cli", "mcp"])
+        .input::<Text>()
+        .output::<Text>()
+}
+
+fn slow<C>() -> acid_cat_core::Event<C, (), Tick> {
+    acid_cat_core::Event::new("test.slow", "Give the occurrences n = 1 to 300.")
+        .audience(["cli", "mcp"])
+        .payload::<Tick>()
+}
+
 fn application() -> Arc<Application<Services>> {
     App::new()
         .title("Test")
         .target("cli", ["cli"])
         .target("mcp", ["mcp"])
-        .capability(
-            Capability::new("test.echo", "Return the input text.")
-                .audience(["cli", "mcp"])
-                .input::<Text>()
-                .output::<Text>()
-                .run(|input, _| async move { Ok(input) }),
-        )
+        .capability(echo().run(|input, _| async move { Ok(input) }))
         .capability(
             Capability::new("test.off", "Never available.")
                 .audience(["cli", "mcp"])
@@ -86,18 +94,13 @@ fn application() -> Arc<Application<Services>> {
                     Ok(())
                 }),
         )
-        .event(
-            Event::new("test.slow", "Give the occurrences n = 1 to 300.")
-                .audience(["mcp"])
-                .payload::<Tick>()
-                .subscribe(|(), subscription| {
-                    let context = subscription.context_arc();
-                    futures::stream::iter(1..=SLOW_TICKS).map(move |n| {
-                        context.slow_ticks.send_replace(n);
-                        Ok(Emitted::new(Tick { n }))
-                    })
-                }),
-        )
+        .event(slow::<Services>().subscribe(|(), subscription| {
+            let context = subscription.context_arc();
+            futures::stream::iter(1..=SLOW_TICKS).map(move |n| {
+                context.slow_ticks.send_replace(n);
+                Ok(Emitted::new(Tick { n }))
+            })
+        }))
         .build()
         .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"))
 }
@@ -117,7 +120,6 @@ async fn cli_for<C: Send + Sync + 'static>(
         stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
         stderr: Box::new(move |text| stderr.lock().unwrap().push_str(text)),
         cancel: CancellationToken::new(),
-        form: OutputForm::Json,
     };
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let code = run_cli(
@@ -318,6 +320,17 @@ async fn a_client_that_stops_reading_gets_truncated_occurrences_and_still_gets_a
     client.close().await;
 }
 
+fn forwarding() -> Arc<Application<Arc<dyn acid_cat_core::Provider>>> {
+    let to = |context: &Arc<dyn acid_cat_core::Provider>| context.clone();
+    App::new()
+        .target("cli", ["cli"])
+        .target("mcp", ["mcp"])
+        .capability(echo().forward(to))
+        .event(slow().forward(to))
+        .build()
+        .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"))
+}
+
 #[tokio::test]
 async fn an_interrupt_ends_list_of_a_server_that_does_not_answer_with_exit_code_130() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -336,14 +349,13 @@ async fn an_interrupt_ends_list_of_a_server_that_does_not_answer_with_exit_code_
         stdout: Box::new(|_| {}),
         stderr: Box::new(|_| {}),
         cancel,
-        form: OutputForm::Json,
     };
     let code = tokio::time::timeout(
         Duration::from_secs(5),
         run_cli(
-            &application(),
-            Arc::new(Services::default()),
-            &CliOptions::new("test", "0.0.0").remote(client),
+            &forwarding(),
+            Arc::new(Arc::new(client)),
+            &CliOptions::new("test", "0.0.0"),
             &["list".to_owned()],
             &mut io,
         ),
@@ -376,14 +388,13 @@ async fn an_interrupt_before_the_answer_to_watch_exits_with_130_and_writes_nothi
         stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
         stderr: Box::new(move |text| stderr.lock().unwrap().push_str(text)),
         cancel,
-        form: OutputForm::Json,
     };
     let code = tokio::time::timeout(
         Duration::from_secs(5),
         run_cli(
-            &application(),
-            Arc::new(Services::default()),
-            &CliOptions::new("test", "0.0.0").remote(client),
+            &forwarding(),
+            Arc::new(Arc::new(client)),
+            &CliOptions::new("test", "0.0.0"),
             &["watch".to_owned(), "test.slow".to_owned()],
             &mut io,
         ),

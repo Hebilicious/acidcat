@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-import { AVAILABLE, capabilitiesFor, defineApp, defineCapability, eventsFor, fail, ok, unavailable } from "../src/index.ts";
-import type { Availability, Observable } from "../src/index.ts";
+import { AVAILABLE, capabilitiesFor, defineApp, defineCapability, eventsFor, fail, forwardCapability, forwardEvent, ok, unavailable } from "../src/index.ts";
+import type { App, Availability, Observable, Provider } from "../src/index.ts";
 
 export class Switch implements Observable<Availability> {
   #on = true;
@@ -449,3 +449,10 @@ export const WEBHOOK_LIMITS = { minTtlMs: 1000, maxSubscriptions: 3 } as const;
 export const principalOf = (request: Request): string | undefined => /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
 
 export const options = (holds = new Holds(), watchers = new Watchers()) => ({ context: { switch: new Switch(), holds, watchers }, toJsonSchema, onDefect: () => undefined });
+
+export const forwardedFixture = (provider: Provider): App<Context> =>
+  defineApp<Context>({
+    ...fixture,
+    capabilities: fixture.capabilities.map((each) => forwardCapability(each, () => provider)),
+    events: (fixture.events ?? []).map((each) => forwardEvent(each, () => provider)),
+  });

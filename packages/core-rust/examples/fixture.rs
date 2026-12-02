@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use acid_cat_core::{App, Application, Availability, Defect, Emitted, Target, fail};
+use acid_cat_core::{
+    App, Application, Availability, CapabilityDefinition, Defect, Emitted, EventDefinition,
+    Provider, Target, fail,
+};
 
 type Capability = acid_cat_core::Capability<Fixture>;
 type Event = acid_cat_core::Event<Fixture>;
@@ -345,7 +348,48 @@ struct Watch {
 
 const EVERYWHERE: [&str; 4] = ["app", "mcp", "cli", "api"];
 
+trait ForwardedWhenGiven {
+    fn capability_forwarded_when_given<X, O, F>(
+        self,
+        provider: &Option<Arc<dyn Provider>>,
+        capability: CapabilityDefinition<Fixture, X, O, F>,
+    ) -> Self;
+    fn event_forwarded_when_given<X, P>(
+        self,
+        provider: &Option<Arc<dyn Provider>>,
+        event: EventDefinition<Fixture, X, P>,
+    ) -> Self;
+}
+
+impl ForwardedWhenGiven for App<Fixture> {
+    fn capability_forwarded_when_given<X, O, F>(
+        self,
+        provider: &Option<Arc<dyn Provider>>,
+        capability: CapabilityDefinition<Fixture, X, O, F>,
+    ) -> Self {
+        match provider.clone() {
+            Some(provider) => self.capability(capability.forward(move |_| provider.clone())),
+            None => self.capability(capability),
+        }
+    }
+
+    fn event_forwarded_when_given<X, P>(
+        self,
+        provider: &Option<Arc<dyn Provider>>,
+        event: EventDefinition<Fixture, X, P>,
+    ) -> Self {
+        match provider.clone() {
+            Some(provider) => self.event(event.forward(move |_| provider.clone())),
+            None => self.event(event),
+        }
+    }
+}
+
 pub fn fixture() -> Arc<Application<Fixture>> {
+    fixture_forwarded_to(None)
+}
+
+fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<Fixture>> {
     App::new()
         .title("Fixture")
         .description("One capability or event for each behavior that acid-cat conform tests.")
@@ -382,7 +426,8 @@ pub fn fixture() -> Arc<Application<Fixture>> {
         )
         .target("api", ["http"])
         .on_defect(|_, _| {})
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.echo", "Return the input text.")
                 .audience(EVERYWHERE)
                 .read_only()
@@ -390,18 +435,21 @@ pub fn fixture() -> Arc<Application<Fixture>> {
                 .output::<Text>()
                 .run(|input, _| async move { Ok(input) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.refuse", "Always return the failure Refused.")
                 .audience(EVERYWHERE)
                 .failures::<Refusal>()
                 .run(|(), _| async move { fail(Refusal::Refused { reason: "No.".into() }) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.crash", "Always fail with a defect.")
                 .audience(EVERYWHERE)
                 .run(|(), _| async move { Err(Defect::new("secret internal detail").into()) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.hold",
                 "Hold until fixture.release releases the key, then return the key. While the call holds, fixture.held gives the key. With a marker, the call writes a file at that path when it starts to hold, and deletes the file when it ends.",
@@ -417,28 +465,32 @@ pub fn fixture() -> Arc<Application<Fixture>> {
                 Ok(Key { key })
             }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.held", "Return the keys of the calls to fixture.hold that hold now.")
                 .audience(EVERYWHERE)
                 .read_only()
                 .output::<Keys>()
                 .run(|(), call| async move { Ok(Keys { keys: call.context().holds.held() }) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.note", "Return the input. The input schema is a $ref with a description beside it.")
                 .audience(["cli"])
                 .input::<NoteInput>()
                 .output::<Note>()
                 .run(|NoteInput(note), _| async move { Ok(note) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.raw", "Return the input. The input schema has no top-level properties member.")
                 .audience(["cli"])
                 .input_schema::<Map<String, Value>>(json!({ "type": "object" }))
                 .output_schema::<Map<String, Value>>(json!({ "type": "object" }))
                 .run(|input, _| async move { Ok(input) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.release", "Release the calls to fixture.hold that hold the key.")
                 .audience(EVERYWHERE)
                 .input::<Key>()
@@ -447,19 +499,22 @@ pub fn fixture() -> Arc<Application<Fixture>> {
                     Ok(())
                 }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.hidden", "Only the app target can use this capability.")
                 .audience(["app"])
                 .run(|(), _| async move { Ok(()) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.toggle", "Available only while the switch is on.")
                 .audience(EVERYWHERE)
                 .input::<Nothing>()
                 .availability(|context: &Fixture| context.switch.subscribe())
                 .run(|_, _| async move { Ok(()) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.switch.set", "Turn the switch on or off. The switch controls the availability of fixture.toggle.")
                 .audience(EVERYWHERE)
                 .destructive(true)
@@ -470,14 +525,16 @@ pub fn fixture() -> Arc<Application<Fixture>> {
                     Ok(())
                 }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.flags", "Return the input. The input has one property for each kind of command-line flag.")
                 .audience(["cli"])
                 .input::<Flags>()
                 .output::<Flags>()
                 .run(|input, _| async move { Ok(input) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.signal",
                 "Give an occurrence of fixture.watch to each subscription that watches the key. Return the number of these subscriptions.",
@@ -489,14 +546,16 @@ pub fn fixture() -> Arc<Application<Fixture>> {
             .output::<Delivered>()
             .run(|Watched { key, value }, call| async move { Ok(Delivered { delivered: call.context().watchers.signal(&key, &value) }) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.watching", "Return the keys of the subscriptions to fixture.watch that are active now.")
                 .audience(EVERYWHERE)
                 .read_only()
                 .output::<Keys>()
                 .run(|(), call| async move { Ok(Keys { keys: call.context().watchers.watching() }) }),
         )
-        .event(
+        .event_forwarded_when_given(
+            &provider,
             Event::new(
                 "fixture.ticks",
                 "Give the occurrences n = 1 to count, with the eventId and the cursor String(n), then end. With a cursor c, start at c + 1. With a gap g, the occurrence n = g has truncated: true, as if the source skipped occurrences before it. The key changes nothing: it gives the subscriptions of each test their own input.",
@@ -512,7 +571,8 @@ pub fn fixture() -> Arc<Application<Fixture>> {
                 }))
             }),
         )
-        .event(
+        .event_forwarded_when_given(
+            &provider,
             Event::new(
                 "fixture.watch",
                 "Give an occurrence each time that fixture.signal gets the key. Never end. With a marker, write a file at that path when the subscription starts, and delete the file when it ends.",
@@ -538,20 +598,23 @@ pub fn fixture() -> Arc<Application<Fixture>> {
                 }
             }),
         )
-        .event(
+        .event_forwarded_when_given(
+            &provider,
             Event::new("fixture.broken", "Give the occurrence n = 1, then fail with a defect.")
                 .audience(EVERYWHERE)
                 .payload::<Tick>()
                 .subscribe(|(), _| futures::stream::iter([Ok(Emitted::new(Tick { n: 1 })), Err(Defect::new("secret internal detail"))])),
         )
-        .event(
+        .event_forwarded_when_given(
+            &provider,
             Event::new("fixture.echoes", "Give one occurrence whose data is the input, then end.")
                 .audience(["cli"])
                 .input_schema::<Map<String, Value>>(json!({ "type": "object" }))
                 .payload_schema::<Map<String, Value>>(json!({ "type": "object" }))
                 .subscribe(|input, _| futures::stream::iter([Ok(Emitted::new(input))])),
         )
-        .event(
+        .event_forwarded_when_given(
+            &provider,
             Event::new("fixture.secret", "Only the app target can follow this event. It never gives an occurrence.")
                 .audience(["app"])
                 .subscribe(|(), _| futures::stream::pending()),
@@ -726,15 +789,15 @@ async fn main() {
             }
             go_on_as_a_host();
         }
-        Some("cli-remote") => {
+        Some("cli-forwarded") => {
             use acid_cat_core::cli::{CliOptions, run_cli_process};
             use acid_cat_core::http::HttpClient;
             let url = args.get(1).expect("the URL of the server");
             let client = HttpClient::new(url).expect("an http URL");
             let code = run_cli_process(
-                app,
+                fixture_forwarded_to(Some(Arc::new(client))),
                 context,
-                CliOptions::new("fixture", "0.0.0").remote(client),
+                CliOptions::new("fixture", "0.0.0"),
                 args[2..].to_vec(),
             )
             .await;
@@ -781,7 +844,7 @@ async fn main() {
         }
         _ => {
             eprintln!(
-                "Usage: fixture <catalog|serve|mcp-stdio|cli|cli-blocking|cli-finishing|cli-then-host|cli-remote> [args]"
+                "Usage: fixture <catalog|serve|mcp-stdio|cli|cli-blocking|cli-finishing|cli-then-host|cli-forwarded> [args]"
             );
             std::process::exit(2);
         }

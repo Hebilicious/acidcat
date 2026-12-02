@@ -360,6 +360,24 @@ function checkAirconScheduleSetInput(value: unknown, path: Path, issues: Issues)
 }
 export const AirconScheduleSetInput = standard(checkAirconScheduleSetInput, { "properties":{"days":{"items":{"$ref":"#/$defs/Day"},"type":"array"},"hours":{"items":{"maximum":23,"minimum":0,"type":"integer"},"type":"array"}},"required":["days"],"type":"object", $defs });
 
+export type AirconServerRunInput = { readonly "port"?: number };
+function checkAirconServerRunInput(value: unknown, path: Path, issues: Issues): value is AirconServerRunInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (Object.hasOwn(value, "port")) {
+      const value1 = value["port"];
+      if (!Number.isInteger(value1)) report(issues, [...path, "port"], "must be an integer");
+      if (typeof value1 === "number") {
+        if (value1 < 0) report(issues, [...path, "port"], "must be at least 0");
+        if (value1 > 65535) report(issues, [...path, "port"], "must be at most 65535");
+      }
+    }
+  }
+  return issues.length === count;
+}
+export const AirconServerRunInput = standard(checkAirconServerRunInput, { "properties":{"port":{"maximum":65535,"minimum":0,"type":"integer"}},"type":"object", $defs });
+
 export type AirconStatusExportInput = { readonly "path": string };
 function checkAirconStatusExportInput(value: unknown, path: Path, issues: Issues): value is AirconStatusExportInput {
   const count = issues.length;
@@ -427,6 +445,12 @@ export const airconFirmwareUpdate = {
   failures: { "Offline": FailureOffline, "UpToDate": FailureUpToDate },
 } as const;
 
+export const airconMcpServe = {
+  id: "aircon.mcp.serve",
+  "description": "Serve the unit to one agent through standard input and output.",
+  "audience": ["cli"],
+} as const;
+
 export const airconModeSet = {
   id: "aircon.mode.set",
   "description": "Choose how the unit runs.",
@@ -456,6 +480,13 @@ export const airconScheduleSet = {
   input: AirconScheduleSetInput,
   output: Schedule,
   failures: { "Offline": FailureOffline },
+} as const;
+
+export const airconServerRun = {
+  id: "aircon.server.run",
+  "description": "Serve the unit to the command lines of other machines, until the program stops.",
+  "audience": ["cli"],
+  input: AirconServerRunInput,
 } as const;
 
 export const airconStatusExport = {
@@ -553,6 +584,12 @@ export const application = {
             },
             "follow": {
               "event": "aircon.status.changed"
+            },
+            "mcp": {
+              "capability": "aircon.mcp.serve"
+            },
+            "serve": {
+              "capability": "aircon.server.run"
             },
             "status": {
               "capability": "aircon.status.get"

@@ -1,41 +1,94 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import type { ChildProcessByStdio, SpawnOptions } from "node:child_process";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import type { TestContext } from "node:test";
 
+import { withId } from "../../../test-support/with-id.ts";
 import { runCommand } from "./run.ts";
 
-export async function startServer(context: TestContext, command: string, args: readonly string[], options: SpawnOptions = {}): Promise<string> {
-  const server = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "inherit"] });
-  return (await firstLine(server, context)).trim();
+export interface Serving {
+  readonly url: string;
+  readonly interrupt: () => Promise<number | null>;
 }
 
-export async function assertUnixSocketCli(context: TestContext, server: readonly [string, ...string[]], cli: readonly [string, ...string[]]): Promise<void> {
+export async function startServer(context: TestContext, program: readonly [string, ...string[]], options: SpawnOptions = {}): Promise<Serving> {
+  const [command, ...args] = program;
+  const server = spawn(command, [...args, "serve"], { ...options, stdio: ["ignore", "ignore", "pipe"] });
+  const exited = new Promise<number | null>((resolve) => server.on("close", resolve));
+  const url = (await firstLine(server, server.stderr, context)).trim();
+  return {
+    url,
+    interrupt: () => {
+      server.kill("SIGINT");
+      return exited;
+    },
+  };
+}
+
+export async function assertUnixSocketCli(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
   const folder = await mkdtemp(join(tmpdir(), "aircon-"));
   context.after(() => rm(folder, { recursive: true, force: true }));
-  const [command, ...args] = server;
-  assert.equal(await startServer(context, command, args, { cwd: folder, env: { ...process.env, AIRCON_SOCKET: "aircon.sock" } }), "http://localhost/cli");
-  const env = { ...process.env, AIRCON_SOCKET: join(folder, "aircon.sock"), AIRCON_URL: "http://localhost/cli" };
-  const remote = (...args: string[]) => runCommand(context, cli[0], [...cli.slice(1), ...args], env);
+  const { url } = await startServer(context, program, { cwd: folder, env: { ...process.env, AIRCON_SOCKET: "aircon.sock" } });
+  assert.equal(url, "http://localhost/api");
+  const env = { ...process.env, AIRCON_SOCKET: join(folder, "aircon.sock"), AIRCON_URL: url };
+  const remote = (...args: string[]) => runCommand(context, program[0], [...program.slice(1), ...args], env);
   assert.equal((await remote("aircon", "power", "set", "--on")).code, 0);
   const status = await remote("aircon", "status", "get");
   assert.equal(status.code, 0);
   assert.partialDeepStrictEqual(JSON.parse(status.stdout), { power: true });
 }
 
-export function firstLine(child: ChildProcessByStdio<null, Readable, Readable | null>, context: TestContext): Promise<string> {
+const SERVE_HELP = "Usage: aircon serve [--port <integer>]\n\nServe the unit to the command lines of other machines, until the program stops.\n";
+
+export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
+  const aircon = (env: NodeJS.ProcessEnv, ...args: string[]) => runCommand(context, program[0], [...program.slice(1), ...args], env);
+  assert.deepEqual(await aircon(process.env, "serve", "--help"), { code: 0, stdout: SERVE_HELP, stderr: "" });
+  const port = await aircon(process.env, "serve", "--port", "nope");
+  assert.deepEqual([port.code, port.stdout], [3, ""]);
+  const listed: unknown = JSON.parse((await aircon(process.env, "list")).stdout);
+  assert.partialDeepStrictEqual(withId(listed, "aircon.server.run"), { usage: "aircon aircon server run [--port <integer>]", aliases: ["aircon serve [--port <integer>]"] });
+  assert.partialDeepStrictEqual(withId(listed, "aircon.mcp.serve"), { usage: "aircon aircon mcp serve", aliases: ["aircon mcp"] });
+
+  const server = await startServer(context, program);
+  const taken = new URL(server.url).port;
+  assert.deepEqual(await aircon(process.env, "serve", "--port", taken), {
+    code: 4,
+    stdout: "",
+    stderr: `${JSON.stringify({ kind: "unavailable", message: `The port ${taken} is in use.` })}\n`,
+  });
+  const remote = { ...process.env, AIRCON_URL: server.url };
+  assert.equal((await aircon(remote, "--on")).code, 0);
+  for (const id of ["aircon.server.run", "aircon.mcp.serve"]) {
+    const answer = await fetch(`${server.url}/capabilities/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    assert.partialDeepStrictEqual(await answer.json(), { kind: "unknown-capability" });
+  }
+
+  const folder = await mkdtemp(join(tmpdir(), "aircon-"));
+  context.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, "status.json");
+  assert.equal((await aircon(remote, "aircon", "status", "export", "--path", file)).code, 0);
+  assert.partialDeepStrictEqual(JSON.parse(await readFile(file, "utf-8")), { power: true });
+
+  const relay = await startServer(context, program, { env: remote });
+  const status = await aircon({ ...process.env, AIRCON_URL: relay.url }, "status");
+  assert.partialDeepStrictEqual(JSON.parse(status.stdout), { power: true });
+  assert.equal(await relay.interrupt(), 0);
+  assert.equal(await server.interrupt(), 0);
+}
+
+export function firstLine(child: ChildProcess, output: Readable, context: TestContext): Promise<string> {
   context.after(() => child.kill());
   return new Promise((resolve, reject) => {
     let text = "";
     child.on("error", reject);
     child.on("close", (code) => reject(new Error(`The process ended with the code ${code} before it wrote a line: ${text}`)));
-    child.stdout.setEncoding("utf-8").on("data", (chunk: string) => {
+    output.setEncoding("utf-8").on("data", (chunk: string) => {
       text += chunk;
       if (text.includes("\n")) resolve(text.slice(0, text.indexOf("\n")));
     });

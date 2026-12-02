@@ -213,28 +213,44 @@ node cli.ts fan high  # same as: node cli.ts aircon fan set --speed high
 
 By default, the command line writes JSON only. The `output` option adds a human form, with output flags such as `--json` and formatters made by `cliFormat`. With `default: "auto"`, the human form is used on a terminal, and JSON in a pipe, in CI or under a coding agent.
 
-`remote: httpClient(url)` makes the command line send every call and subscription to the HTTP surface of a server. The commands still come from the local catalog of the target.
+Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-ts/). A server is a capability with `finishAfterCancel: true`: after Ctrl+C, it closes and ends the call with its value, so the program exits with 0.
 
 ## Forward to a server
 
-A program can run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to a provider. The client of a server, `httpClient(url)`, is a provider. `forwardCapability(declaration, provider)` and `forwardEvent(declaration, provider)` take a declaration with no `run` or `subscribe`, so a generated declaration works:
+A program can run some capabilities and events itself, and [forward](/spec/invocation/#forwarding) the others to a provider. The client of a server, `httpClient(url)`, is a provider. `forwardCapability(declaration, provider)` and `forwardEvent(declaration, provider)` take a declaration with no `run` or `subscribe`, so a generated declaration works. The aliases of `catalog.application` refer to capabilities of the catalog, so the program gives each of these capabilities a handler, or forwards it. This excerpt of [`examples/aircon/core-ts/aircon.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/aircon.ts) forwards the capabilities and the event of the unit, and runs `aircon.status.export` and the servers in the program:
 
 ```ts
-import { defineApp, forwardCapability, forwardEvent, httpClient } from "@acid-cat/core-ts";
-import * as catalog from "./catalog.generated.ts";
-
-const server = httpClient("http://pi.local:8080/cli");
-const app = defineApp({
-  ...catalog.application,
-  capabilities: [forwardCapability(catalog.airconPowerSet, () => server), statusExport],
-  events: [forwardEvent(catalog.airconStatusChanged, () => server)],
-});
+export function forwardedTo(provider: Provider): App<Context> {
+  const to = () => provider;
+  const app: App<Context> = defineApp<Context>({
+    ...catalog.application,
+    capabilities: [
+      forwardCapability(catalog.airconStatusGet, to),
+      forwardCapability(catalog.airconPowerSet, to),
+      forwardCapability(catalog.airconModeSet, to),
+      forwardCapability(catalog.airconTemperatureSet, to),
+      forwardCapability(catalog.airconFanSet, to),
+      forwardCapability(catalog.airconScheduleSet, to),
+      capability({
+        ...catalog.airconStatusExport,
+        run: async ({ path }, { context, signal }) => {
+          const status = await provider.invoke(catalog.airconStatusGet.id, {}, { signal });
+          if ("kind" in status) return status;
+          return status.ok ? written(context, path, status.value) : fail({ _tag: "Offline" });
+        },
+      }),
+      ...serving(() => app),
+    ],
+    events: [forwardEvent(catalog.airconStatusChanged, to)],
+  });
+  return app;
+}
 ```
 
 The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. A provider that you write is an object with `capabilities`, `invoke` and `subscribe`: it can wrap the client, for example to change the input of one capability.
 
 ## Read more
 
-- The full [`@acid-cat/core-ts` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md): every option, poll and webhook delivery, human output and application commands.
+- The full [`@acid-cat/core-ts` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md): every option, poll and webhook delivery, human output, and a server that is a capability of the command line.
 - [The air conditioner on the TypeScript core](/examples/core-ts/), in a code explorer.
 - [Surfaces](/docs/concepts/surfaces/) and [the TypeScript surface](/spec/surfaces/typescript/).

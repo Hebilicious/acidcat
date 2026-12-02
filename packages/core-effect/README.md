@@ -597,7 +597,7 @@ The command line writes JSON. A result, a failure and the output of `list` are o
 The `output` option (a `Cli.Output`) adds a human form, which the [spec](../../spec/surfaces/cli.md#outcomes) leaves to each core. Without it, output is always JSON and there are no output flags.
 
 - `flags`: the output flags. Each has `names` (`--word`, or `-x` with one letter or digit), and either `form` for a switch (`{ names: ["--json"], form: "json" }`) or `values` for a flag with a value (`{ names: ["--format", "-f"], values: { text: "human", json: "json" } }`).
-  - An output flag can be anywhere before a later `--`; `runCommand` removes it before `effect/cli` parses. For an application command, it must come before the command name, and the command reads the choice with `Cli.outputForm`.
+  - An output flag can be anywhere before a later `--`; `runCommand` removes it before `effect/cli` parses.
   - The last output flag wins. A missing or unknown value exits with 3: `The option --format must be json or text.`
 - `default`: `"json"` (the default) or `"auto"`. `"auto"` picks human only when standard output is a terminal, `CI` is not set, and no coding agent variable (such as `CLAUDECODE` or `CODEX_THREAD_ID`) is set. A variable is set unless empty, `0`, `false`, `no` or `off`. `Cli.formOf(stdoutIsTerminal, environment)` makes this decision. `Cli.run` and `Cli.runCommand` read the terminal from the `Cli.Terminal` reference (default: no terminal, so tests get JSON); `NodeCli` gives the real one.
 - `formats`: the formatters (below).
@@ -647,20 +647,36 @@ node cli.ts status --json           # {"power": false, "mode": "cool", …}
 
 A `Provider.Shape` has the three operations of a target: `capabilities` gives the availability of each capability, `invoke(id, input)` calls one, and `subscribe(id, input, resume)` subscribes to an event in a scope. The client of a server (`Http.client`) is a provider, and so is a session.
 
-`Capability.forward(declaration)` and `Event.forward(declaration)` [forward](../../spec/invocation.md#forwarding) a declaration to the service `Provider.Provider`. The declaration needs no `run` or `subscribe`, so a generated declaration works. Give the provider with a layer: a per-request layer gives each session its own. `Capability.forward(declaration, provider)` takes an Effect that gives the provider from other services. A program can run some capabilities itself and forward the others. Here `statusExport` runs in the program:
+`Capability.forward(declaration)` and `Event.forward(declaration)` [forward](../../spec/invocation.md#forwarding) a declaration to the service `Provider.Provider`. The declaration needs no `run` or `subscribe`, so a generated declaration works. Give the provider with a layer: a per-request layer gives each session its own. `Capability.forward(declaration, provider)` takes an Effect that gives the provider from other services. A program can run some capabilities itself and forward the others. The aliases of `catalog.application` refer to capabilities of the catalog, so the program gives each of these capabilities a handler, or forwards it. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) forwards the capabilities and the event of the unit to the provider that it gets, and runs `aircon.status.export` and the servers in the program:
 
 ```ts
-import { App, Capability, Event, Http, Provider } from "@acid-cat/core-effect";
-import { NodeCli } from "@acid-cat/core-effect/node";
-import { Layer } from "effect";
-import * as catalog from "./catalog.generated.ts";
-
-const app = App.make({
-  ...catalog.application,
-  capabilities: [Capability.forward(catalog.airconPowerSet), statusExport],
-  events: [Event.forward(catalog.airconStatusChanged)],
-});
-NodeCli.main(app, Layer.merge(filesLayer, Layer.succeed(Provider.Provider, Http.client("http://pi.local:8080/cli"))), { name: "aircon", version: "0.1.0" });
+export function forwardedTo(provider: Provider.Shape): App.App<never> {
+  const to = Effect.succeed(provider);
+  const app: App.App<never> = App.make({
+    ...catalog.application,
+    capabilities: [
+      Capability.forward(catalog.airconStatusGet, to),
+      Capability.forward(catalog.airconPowerSet, to),
+      Capability.forward(catalog.airconModeSet, to),
+      Capability.forward(catalog.airconTemperatureSet, to),
+      Capability.forward(catalog.airconFanSet, to),
+      Capability.forward(catalog.airconScheduleSet, to),
+      Capability.make({
+        ...catalog.airconStatusExport,
+        run: ({ path }) =>
+          Effect.gen(function* () {
+            const status = yield* provider.invoke(catalog.airconStatusGet.id, {});
+            if ("kind" in status) return yield* new Session.CallFailed(status);
+            if (!status.ok) return yield* Effect.fail(catalog.FailureOffline.make({ _tag: "Offline" }));
+            return yield* written(path, status.value);
+          }),
+      }),
+      ...serving(() => app),
+    ],
+    events: [Event.forward(catalog.airconStatusChanged, to)],
+  });
+  return app;
+}
 ```
 
 - The session decodes the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
@@ -673,7 +689,7 @@ NodeCli.main(app, Layer.merge(filesLayer, Layer.succeed(Provider.Provider, Http.
 A provider that you write is a `Provider.Shape`. It can wrap a client, for example to choose who calls, to start the server before the first call, or to change the input of one capability:
 
 ```ts
-const client = Http.client("http://pi.local:8080/cli");
+const client = Http.client("http://pi.local:8080/api");
 const quiet: Provider.Shape = {
   capabilities: client.capabilities,
   invoke: (id, input) => client.invoke(id, id === "aircon.fan.set" ? { speed: "low" } : input),
@@ -681,35 +697,53 @@ const quiet: Provider.Shape = {
 };
 ```
 
-#### Command line that calls a server
+#### Run some capabilities, forward the others
 
-With the `remote` option, the command line sends every call and subscription to a server's HTTP surface, as [Server](../../spec/surfaces/cli.md#server) defines. To send only some of them, [forward](#forward-to-a-provider) them instead. `Http.client(base, options)` makes the client:
-
-```ts
-import { Http } from "@acid-cat/core-effect";
-import { NodeCli } from "@acid-cat/core-effect/node";
-
-NodeCli.main(aircon, unitLayer, {
-  name: "aircon",
-  version: "0.1.0",
-  remote: Http.client("http://pi.local:8080/cli", { headers: { Authorization: `Bearer ${token}` } }),
-});
-```
+A program runs some capabilities itself, and [forwards](#forward-to-a-provider) the others to the HTTP surface of a server, as [Server](../../spec/surfaces/cli.md#server) defines. The commands, the flags and the help come from the catalog of the target in the program. `Http.client(base, options)` makes the client:
 
 - `options.headers` go on each request and are never written to the output.
 - `options.layer` gives the `effect/http` client. The default `FetchHttpClient.layer` uses `globalThis.fetch`; pass another, for example to trust a certificate. The client builds the layer for each request, and keeps it until the response is read.
-- To reach a server on a Unix socket, pass `NodeHttpClient.layerUndiciOptions({ connect: { socketPath } })` from `@effect/platform-node/NodeHttpClient`, with a base URL such as `http://localhost/cli`. The URL gives the path and the `Host` header. A socket that does not exist gives `unavailable`. Serve with `NodeServer.serve(handler, { path })`. With `AIRCON_SOCKET` set, [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts) does this.
+- To reach a server on a Unix socket, pass `NodeHttpClient.layerUndiciOptions({ connect: { socketPath } })` from `@effect/platform-node/NodeHttpClient`, with a base URL such as `http://localhost/api`. The URL gives the path and the `Host` header. A socket that does not exist gives `unavailable`. Serve with `NodeServer.serve(handler, { path })`. With `AIRCON_SOCKET` set, [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts) does this.
 - `Http.client` throws when `base` is not an `http` or `https` URL or a header is invalid. The message contains no header value.
-- No session opens in the process, but `NodeCli.main` still builds the services layer.
 
-On the server, serve the HTTP surface with the command line's target, so both have the same target catalog:
+The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. With `finishAfterCancel: true`, Ctrl+C cancels the call: `Session.cancelled` ends, the scope of the server closes, and the call ends with its value, so the process exits with 0. Give `interruptGraceMs` when the server can take more than one second to close. A capability that serves the application of the program gets it from a function, because the application holds the capability. `Http.handle` answers each request with the services of the call. When the port is in use, `NodeServer.serve` fails with a `ServeError`, and the capability ends the call with the call failure `unavailable`, so the process exits with 4. This excerpt of [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts) serves the target `api`. The service `Network` gives `listen`, which [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts) implements with `NodeServer.serve`:
 
 ```ts
-const cli = Http.toWebHandler(aircon, unitLayer, { allowedOrigins: [], base: "/cli", target: "cli" });
-yield* NodeServer.serve({ "/cli": cli }, { hostname: "0.0.0.0", port: 8080 });
+const inUse = (error: ServeError) =>
+  portInUse(error.cause) ? Effect.fail(new Session.CallFailed(callFailure("unavailable", `The port ${error.cause.port} is in use.`))) : Effect.die(error);
+
+const serving = <R>(app: () => App.App<R>) =>
+  [
+    Capability.make({
+      ...catalog.airconServerRun,
+      finishAfterCancel: true,
+      run: ({ port }) =>
+        Effect.gen(function* () {
+          const network = yield* Effect.serviceOption(Network);
+          if (Option.isNone(network)) return yield* cannotServe;
+          const context = yield* Effect.context<R>();
+          const api = (request: Request) => Effect.runPromise(Effect.provideContext(Http.handle(app(), request, { allowedOrigins: [], target: "api", base: "/api" }), context));
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const { url } = yield* network.value.listen({ "/api": api }, port).pipe(Effect.catchTag("ServeError", inUse));
+              yield* Console.error(`${url}/api`);
+              yield* Session.cancelled;
+            }),
+          );
+          return null;
+        }),
+    }),
 ```
 
-[`examples/aircon/core-effect/serve.ts`](../../examples/aircon/core-effect/serve.ts) serves the air conditioner this way, and [`examples/aircon/core-effect/cli.ts`](../../examples/aircon/core-effect/cli.ts) forwards the declarations of the unit to it when `AIRCON_URL` is set. Other Effect code can also call a server with an `Http.Client`, as a [provider](#forward-to-a-provider).
+With `AIRCON_URL` set, `cli.ts` runs the application that forwards to the client of that server:
+
+```ts
+const url = process.env.AIRCON_URL;
+if (url === undefined) NodeCli.main(aircon, layer, options);
+else NodeCli.main(forwardedTo(clientOf(url)), layer, options);
+```
+
+The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it. A program can also wrap a forwarded call with logic of its own: in [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line. Other Effect code can also call a server with an `Http.Client`, as a [provider](#forward-to-a-provider).
 
 #### Application flags
 
@@ -734,25 +768,9 @@ const command = Cli.command(app, { name: "aircon", version: "0.1.0" }).pipe(
 NodeCli.runCommand(command, { version: "0.1.0" });
 ```
 
-#### Application commands
+#### Each command comes from the catalog
 
-The `commands` option adds `effect/cli` commands. `Cli.command` throws at startup on a name that the [surface forbids](../../spec/surfaces/cli.md#commands). The `description` option sets the top of the help; it defaults to the application's description, then its title, then the program name.
-
-```ts
-import { NodeCli } from "@acid-cat/core-effect/node";
-import { Console, Effect, SubscriptionRef } from "effect";
-import { Command } from "effect/cli";
-
-const report = Command.make("report", {}, () =>
-  Effect.gen(function* () {
-    const state = yield* SubscriptionRef.get(yield* Unit);
-    yield* Console.log(`The room is at ${state.roomCelsius} °C.`);
-  }),
-).pipe(Command.withDescription("Write the temperature of the room."));
-
-// The layer gives the services of the capabilities and of the commands of the application.
-NodeCli.main(aircon, unitLayer, { name: "aircon", version: "0.1.0", description: "Control the air conditioner.", commands: [report] });
-```
+Each command of the command line is the command of a capability, an alias, `watch` of an event, or `call` and `list`. A program needs no other command: a server or an MCP server through stdio is a capability of the target `cli`, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows. The `description` option sets the top of the help; it defaults to the application's description, then its title, then the program name.
 
 ## Runtimes and bundles
 
@@ -762,7 +780,7 @@ The package runs everywhere, browsers included; only `/node` and `/NodeServer` n
 
 - [`examples/aircon/core-effect`](../../examples/aircon/README.md): an air conditioner with its command line. [`examples/aircon/apis/mcp.ts`](../../examples/aircon/apis/mcp.ts) adds its own MCP tools beside the surface.
 - `moon run core-effect:test` tests sessions, handles and every surface, and runs `acid-cat conform` against each protocol surface, with the apps in [`test/`](test/):
-  - [`test/fixture.ts`](test/fixture.ts): one capability per `acid-cat conform` behavior. CLIs: [`test/fixture-cli.ts`](test/fixture-cli.ts), [`test/fixture-cli-remote.ts`](test/fixture-cli-remote.ts) (calls a server).
+  - [`test/fixture.ts`](test/fixture.ts): one capability per `acid-cat conform` behavior. CLIs: [`test/fixture-cli.ts`](test/fixture-cli.ts), [`test/fixture-cli-forwarded.ts`](test/fixture-cli-forwarded.ts) (forwards each capability and event to a server).
   - [`test/events-fixture.ts`](test/events-fixture.ts): one event per subscription behavior (filters, cursors, a defect, a bad payload, an event outside the target). CLI: [`test/events-cli.ts`](test/events-cli.ts).
   - [`test/lamp.ts`](test/lamp.ts): a smart lamp with shared types, failures, state and availability. CLI: [`test/lamp-cli.ts`](test/lamp-cli.ts), run as a separate process.
 - The heartbeats, poll leases and webhook timers of `Mcp.toWebHandler` (lifetimes, retries and the wait for each answer) use the `Clock` of its layer. A test gives a `TestClock` in the layer and moves it with `adjust`, as [`test/test-clock.ts`](test/test-clock.ts) does.

@@ -63,7 +63,6 @@ module cliOutputArguments {
   pure val MOST_NAMES = 2
 
   pure val UNKNOWN_VALUE: Text = ["b"]
-  pure val DEPLOY: Text = ["d"]
 
   pure val LONG_NAMES: Set[Text] = Set(["-", "-", "a"], ["-", "-", "b"])
   pure val NAMES: Set[Text] = LONG_NAMES.union(Set(["-", "a"], ["-", "b"]))
@@ -71,10 +70,9 @@ module cliOutputArguments {
 
   pure val KINDS: Set[Kind] = Set(Switch(Human), Switch(Json), Values([(["t"], Human), (["j"], Json)]), Values([(["j"], Json)]))
 
-  // Words that are not output flags and not `--`. An application command is a plain word when it is not the first remaining argument.
-  pure val PLAIN_WORDS: Set[Text] = Set(["x"], ["-", "-", "z"], ["-", "z"], ["-", "-", "z", "=", "1"], DEPLOY)
+  pure val PLAIN_WORDS: Set[Text] = Set(["x"], ["-", "-", "z"], ["-", "z"], ["-", "-", "z", "=", "1"])
 
-  pure val AFTER_WORDS: Set[Text] = Set(["x"], ["-", "-", "a"], ["-", "a"], ["-", "-"], DEPLOY, UNKNOWN_VALUE)
+  pure val AFTER_WORDS: Set[Text] = Set(["x"], ["-", "-", "a"], ["-", "a"], ["-", "-"], UNKNOWN_VALUE)
 
   pure val ENV_VALUES: Set[Text] = Set([], ["0"], ["1"], [" ", "O", "f", "F"])
 
@@ -97,8 +95,6 @@ module cliOutputArguments {
   var segments: List[Segment]
   var bad: Segment
   var after: List[Text]
-  var commands: List[Text]
-  var stopper: Text
   var env: str -> Text
   var isTerminal: bool
   var fallback: Default
@@ -120,8 +116,6 @@ module cliOutputArguments {
     nondet ending = BAD_ENDINGS.oneOf()
     nondet afterCount = 0.to(MOST_AFTER).oneOf()
     nondet a0 = AFTER_WORDS.oneOf()
-    nondet commandCount = 0.to(1).oneOf()
-    nondet stop = Set(END_OF_FLAGS, DEPLOY).oneOf()
     nondet ciValue = ENV_VALUES.oneOf()
     nondet agent = AGENT_VARIABLES.indices().oneOf()
     nondet agentValue = ENV_VALUES.oneOf()
@@ -133,8 +127,6 @@ module cliOutputArguments {
       segments' = [s0, s1, s2].slice(0, segmentCount),
       bad' = ending,
       after' = [a0].slice(0, afterCount),
-      commands' = [DEPLOY].slice(0, commandCount),
-      stopper' = stop,
       env' =
         if (envShape == 0) Map()
         else if (envShape == 1) Map(CI_VARIABLE -> ciValue)
@@ -150,8 +142,6 @@ module cliOutputArguments {
     segments' = segments,
     bad' = bad,
     after' = after,
-    commands' = commands,
-    stopper' = stopper,
     env' = env,
     isTerminal' = isTerminal,
     fallback' = fallback,
@@ -187,30 +177,21 @@ module cliOutputArguments {
 
   val readable = accepted(flags) and segments.foldl(true, (all_fit, segment) => all_fit and fits(flags, segment))
 
-  // The first plain word is the first remaining argument. When it is an application command, the reading stops there.
-  pure def startsWithCommand(plain: List[Text], names: List[Text]): bool = plain != [] and includes(names, plain[0])
-
-  pure def stopsAt(word: Text, plain: List[Text], names: List[Text]): bool = word == END_OF_FLAGS or (includes(names, word) and plain == [])
-
   val notTerminalGivesJson = {
-    val plain = plainArgs(segments)
-    val reachesStop = startsWithCommand(plain, commands) or stopsAt(stopper, plain, commands)
-    val args = plain.append(stopper).concat(if (reachesStop) after else [])
+    val args = plainArgs(segments).append(END_OF_FLAGS).concat(after)
     val offTerminal = accepted(flags) and not(isTerminal)
-    offTerminal implies decide(fallback, isTerminal, env, readOutputFlags(flags, args, commands)) == Proceeds({ form: Json, rest: args })
+    offTerminal implies decide(fallback, isTerminal, env, readOutputFlags(flags, args)) == Proceeds({ form: Json, rest: args })
   }
 
   val argumentsAfterTheStopStay = {
-    val plain = plainArgs(segments)
-    val args = joinedArgs(segments).append(stopper).concat(after)
-    val stops = readable and not(startsWithCommand(plain, commands)) and stopsAt(stopper, plain, commands)
-    stops implies readOutputFlags(flags, args, commands) == Parsed({ chosen: lastChosen(flags, segments), rest: plain.append(stopper).concat(after) })
+    val args = joinedArgs(segments).append(END_OF_FLAGS).concat(after)
+    readable implies readOutputFlags(flags, args) == Parsed({ chosen: lastChosen(flags, segments), rest: plainArgs(segments).append(END_OF_FLAGS).concat(after) })
   }
 
   val lastOutputFlagWins = {
     val chosen = lastChosen(flags, segments)
-    val withFlag = readable and not(startsWithCommand(plainArgs(segments), commands)) and chosen != ByDefault
-    withFlag implies readOutputFlags(flags, joinedArgs(segments), commands) == Parsed({ chosen: chosen, rest: plainArgs(segments) })
+    val withFlag = readable and chosen != ByDefault
+    withFlag implies readOutputFlags(flags, joinedArgs(segments)) == Parsed({ chosen: chosen, rest: plainArgs(segments) })
   }
 
   val badValueStops = match flagNamed(flags, bad.name) {
@@ -220,8 +201,8 @@ module cliOutputArguments {
       | Values(values) => {
         val args = joinedArgs(segments).concat(bad.args).concat(if (bad.value == []) [] else after)
         val failure = { flag: bad.name, values: valueNames(values) }
-        (readable and not(startsWithCommand(plainArgs(segments), commands))) implies and {
-          readOutputFlags(flags, args, commands) == BadValue(failure),
+        readable implies and {
+          readOutputFlags(flags, args) == BadValue(failure),
           decide(fallback, isTerminal, env, BadValue(failure)) == Stops({ exitCode: INVALID_INPUT_EXIT_CODE, flag: failure.flag, values: failure.values }),
         }
       }

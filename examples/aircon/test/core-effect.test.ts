@@ -19,7 +19,7 @@ import { bundledProgram } from "./bundled-program.ts";
 import { assertHelp } from "./help.ts";
 import { OFFLINE, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { endsWith, run } from "./run.ts";
-import { assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import type { Run } from "./run.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -147,7 +147,7 @@ function finish(child: ChildProcessByStdio<null, Readable, Readable>): Promise<R
 }
 
 test("the command line controls the unit of a server, and watch and follow write its changes", async (context) => {
-  const url = await startServer(context, process.execPath, [bundledProgram("core-effect/serve.ts")]);
+  const { url } = await startServer(context, [process.execPath, cliPath]);
   const client = (target: string) => (...args: string[]) =>
     spawn(process.execPath, [cliPath, ...args], { env: { ...process.env, AIRCON_URL: target }, stdio: ["ignore", "pipe", "pipe"] , ...endsWith(context) });
   const remote = client(url);
@@ -163,12 +163,13 @@ test("the command line controls the unit of a server, and watch and follow write
   const proxy = await subscriptionProxy(context, url);
   const watcher = client(proxy.url);
   const watch = watcher("watch", "aircon.status.changed");
-  const lines = Promise.all([firstLine(watch, context), firstLine(watcher("--output", "human", "watch", "aircon.status.changed"), context), firstLine(watcher("follow"), context)]);
+  const [human, follow] = [watcher("--output", "human", "watch", "aircon.status.changed"), watcher("follow")];
+  const lines = Promise.all([firstLine(watch, watch.stdout, context), firstLine(human, human.stdout, context), firstLine(follow, follow.stdout, context)]);
   await proxy.started(3);
   assert.equal((await finish(remote("aircon", "fan", "set", "--speed", "high"))).code, 0);
-  const [line, human, followed] = await lines;
+  const [line, humanLine, followed] = await lines;
   assert.partialDeepStrictEqual(JSON.parse(line), { name: "aircon.status.changed", data: { power: true, fan: "high" } });
-  assert.equal(human, "on · cool · fan high · target 22°C · room 25°C");
+  assert.equal(humanLine, "on · cool · fan high · target 22°C · room 25°C");
   assert.partialDeepStrictEqual(JSON.parse(followed), { name: "aircon.status.changed", data: { fan: "high" } });
   const exited = new Promise<number | null>((resolve) => watch.on("close", resolve));
   watch.kill("SIGINT");
@@ -176,7 +177,7 @@ test("the command line controls the unit of a server, and watch and follow write
 });
 
 test("the command line reaches a server on a Unix socket", async (context) => {
-  await assertUnixSocketCli(context, [process.execPath, bundledProgram("core-effect/serve.ts")], [process.execPath, cliPath]);
+  await assertUnixSocketCli(context, [process.execPath, cliPath]);
 });
 
 test("aircon.status.export writes a file through the command line", async (context) => {
@@ -215,4 +216,8 @@ test("the command line writes the human form with its output flags, and on a ter
 
 test("the command line writes the command list of a shared prefix", async (t) => {
   await assertHelp((...args) => run(t, cliPath, ...args));
+});
+
+test("aircon serve and aircon mcp are capabilities of the Effect command line, and run in the program with AIRCON_URL", async (context) => {
+  await assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context, [process.execPath, cliPath]);
 });

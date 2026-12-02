@@ -25,17 +25,13 @@ import {
   ownMember,
   MISSING_CAPABILITY_MESSAGE,
   unavailable,
-  targetCatalog,
 } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, JsonObject, Outcome } from "@acid-cat/spec-ts";
 
-import { catalogOf } from "./app.ts";
 import { cliFormatErrors, filled, cliLayout, cliListText, cliOutputErrors, cliOutputFlagHelp, cliOutputRun, cliUi, defaultCliOutput } from "./cli-human.ts";
 import type { CliForm, CliFormat, CliOutput, CliOutputFlag, CliOutputRun, CliRender } from "./cli-human.ts";
 import { MESSAGES, PROGRAM_FLAGS, RESERVED_FLAGS } from "./cli-output.generated.ts";
 import type { App, ToJsonSchema } from "./app.ts";
-import type { HttpClient } from "./http-client.ts";
-import type { Provider } from "./provider.ts";
 import { createSession } from "./session.ts";
 
 export interface CliOptions<Context> {
@@ -49,21 +45,6 @@ export interface CliOptions<Context> {
    * The text at the top of the help. The default is the description of the application, then its title, then `name`.
    */
   readonly description?: string | undefined;
-  /**
-   * The commands of the application, beside the commands of the capabilities, `call`, `list` and `watch`. The name of
-   * each one must not be `call`, `list`, `watch`, the name of another command of the application, the first word of a
-   * command alias, or the first word of the command of a capability (spec/surfaces/cli.md#commands).
-   */
-  readonly commands?: readonly CliCommand<Context>[] | undefined;
-  /**
-   * The HTTP surface of the application in another process or on another machine (spec/surfaces/cli.md#server). With
-   * it, the command line sends each call, the availability of `list` and each subscription of `watch` to that server,
-   * and opens no session. The commands still come from the catalog of the target `target` in this program. Serve the
-   * HTTP surface with the same target, for example `httpHandler(app, { target: "cli", … })`. The commands of the
-   * application still get `context`. To send only some capabilities and events to a server, forward them with
-   * `forwardCapability` and `forwardEvent` instead.
-   */
-  readonly remote?: HttpClient | undefined;
   /**
    * The human form of the output: its flags, its default and its formatters. Without it, the command line writes JSON
    * only. The program stops with an error when it starts if the name of an output flag is not valid, is in two output
@@ -91,17 +72,6 @@ export interface CliIo {
    * is `false`: one line of JSON. `main` sets it when standard output is a terminal.
    */
   readonly pretty?: boolean | undefined;
-}
-
-export interface CliCommand<Context> {
-  readonly name: string;
-  readonly description: string;
-  /**
-   * Run the command with the arguments that come after its name, unchanged: the command line reads output flags only
-   * before the name. `io.output` is the form that the arguments and the option `output` choose. The result is the exit
-   * code.
-   */
-  run(args: readonly string[], io: CliIo & { readonly context: Context }): number | Promise<number>;
 }
 
 const isGenericCommand = (word: string): boolean => CLI_GENERIC_COMMANDS.some((command) => command === word);
@@ -161,13 +131,9 @@ const listedAvailability = (served: ReadonlyMap<string, Availability>, id: strin
 /** Run the command line with arguments. The result is the exit code (spec/surfaces/cli.md#outcomes). */
 export async function runCli<Context>(app: App<Context>, options: CliOptions<Context>, argv: readonly string[], io: CliIo): Promise<number> {
   const target = options.target ?? "cli";
-  const opened = options.remote === undefined ? { session: createSession(app, { target, context: options.context, toJsonSchema: options.toJsonSchema }) } : { remote: options.remote };
-  const provider: Provider = "session" in opened ? opened.session : opened.remote;
-  const catalog = "session" in opened ? opened.session.catalog : targetCatalog(catalogOf(app, { toJsonSchema: options.toJsonSchema }), target);
-  const availabilityOf = async (id: string): Promise<Availability | CallFailure> => {
-    const served = await provider.capabilities({ signal: io.signal });
-    return "kind" in served ? served : listedAvailability(served, id);
-  };
+  const session = createSession(app, { target, context: options.context, toJsonSchema: options.toJsonSchema });
+  const catalog = session.catalog;
+  const availabilityOf = async (id: string): Promise<Availability> => listedAvailability(await session.capabilities({ signal: io.signal }), id);
   const types = catalog.$defs ?? {};
   const commands = Object.keys(catalog.capabilities).map((id) => ({ id, path: commandPath(id) }));
   for (const { path } of commands) {
@@ -202,8 +168,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   const outputFlags = options.output?.flags ?? [];
   const outputErrors = cliOutputErrors(outputFlags, takenFlags(catalog, aliases));
   if (outputErrors.length > 0) throw new Error(outputErrors.join("\n"));
-  const added = options.commands ?? [];
-  const chosen: CliOutputRun = cliOutputRun(outputFlags, argv, added.map(({ name }) => name), options.output?.default, () => io.output ?? "json");
+  const chosen: CliOutputRun = cliOutputRun(outputFlags, argv, options.output?.default, () => io.output ?? "json");
   const args = chosen.exitCode === undefined ? chosen.args : [];
   const output: CliForm = chosen.exitCode === undefined ? chosen.form : "json";
   const formatOf = (id: string): CliFormat | undefined => formats.find((format) => format.id === id);
@@ -220,12 +185,6 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const text = await render(format, json);
     if (text !== "") io.stdout(text);
   };
-
-  const taken = new Set([...CLI_GENERIC_COMMANDS, ...commands.flatMap(({ path }) => path.slice(0, 1)), ...aliases.map(({ name }) => leadingWord(name))]);
-  for (const command of added) {
-    if (taken.has(command.name)) throw new Error(`The command ${command.name} of the application has the same name as another command.`);
-    taken.add(command.name);
-  }
 
   const printFailure = (failure: CallFailure) =>
     io.stderr(output === "human" ? `${ui.error("error")} (${failure.kind}): ${failure.message}` : JSON.stringify({ kind: failure.kind, message: failure.message }));
@@ -248,7 +207,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     else io.stdout(jsonText(outcome.ok ? outcome.value : outcome.error));
     return cliExitCode(outcome);
   };
-  const invoke = async (id: string, input: unknown): Promise<number> => await print(await provider.invoke(id, input, { signal: io.signal }), id);
+  const invoke = async (id: string, input: unknown): Promise<number> => await print(await session.invoke(id, input, { signal: io.signal }), id);
 
   const printUnlessInterrupted = async (failure: CallFailure): Promise<number> => (io.signal?.aborted === true ? CLI_WATCH_EXIT_CODES.cancelled : await print(failure));
 
@@ -280,7 +239,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   };
 
   const follow = async (id: string, input: unknown, resume: Resume): Promise<number> => {
-    const subscribed = await provider.subscribe(id, input, { signal: io.signal, ...resume });
+    const subscribed = await session.subscribe(id, input, { signal: io.signal, ...resume });
     if ("kind" in subscribed) return printUnlessInterrupted(subscribed);
     try {
       for await (const occurrence of subscribed) {
@@ -319,7 +278,6 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       // unavailable comes before invalid-input (spec/invocation.md#call-failures).
       if (alias.kind === "capability") {
         const state = await availabilityOf(alias.id);
-        if ("kind" in state) return print(state);
         if (!state.available) return print({ kind: "unavailable", message: state.reason });
       }
       return print({ kind: "invalid-input", message: "The input is not JSON." });
@@ -345,7 +303,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     if (first === undefined || first === "--help" || first === "-h") {
       const description = options.description ?? app.description ?? app.title ?? options.name;
       const aliasLines = aliases.map((alias) => aliasUsage(alias).slice(options.name.length + 1));
-      io.stdout(help(options.name, description, commands.map(({ path }) => path.join(" ")), Object.keys(catalog.events ?? {}).length > 0, added, aliasLines, outputFlags));
+      io.stdout(help(options.name, description, commands.map(({ path }) => path.join(" ")), Object.keys(catalog.events ?? {}).length > 0, aliasLines, outputFlags));
       return CLI_EXIT_CODES.value;
     }
     if (first === "--version" || first === "-v") {
@@ -353,8 +311,8 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       return CLI_EXIT_CODES.value;
     }
     if (first === "list") {
-      const availability = await provider.capabilities({ signal: io.signal });
-      if ("kind" in availability) return print(availability);
+      const availability = await session.capabilities({ signal: io.signal });
+      if (io.signal?.aborted === true) return print({ kind: "cancelled", message: "The call was cancelled." });
       if (output === "human") {
         io.stdout(
           cliListText(
@@ -404,7 +362,6 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
         // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
         if (ownMember(catalog.capabilities, id) === undefined) return print({ kind: "unknown-capability", message: `There is no capability ${id}.` });
         const state = await availabilityOf(id);
-        if ("kind" in state) return print(state);
         if (!state.available) return print({ kind: "unavailable", message: state.reason });
         return print({ kind: "invalid-input", message: "The input is not JSON." });
       }
@@ -418,8 +375,6 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     );
     if (named !== undefined && "unknownCommand" in named) throw new UsageError(`There is no command ${named.unknownCommand.join(" ")}.`, CLI_EXIT_CODES["unknown-capability"]);
     if (named !== undefined) return await runAlias(named.alias, named.rest);
-    const command = added.find(({ name }) => name === first);
-    if (command !== undefined) return await command.run(rest, { ...io, output, context: options.context });
 
     const match = commands
       .filter(({ path }) => path.every((word, index) => args[index] === word))
@@ -449,11 +404,9 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     io.stderr(error.message);
     return error.exitCode;
   } finally {
-    if ("session" in opened) await opened.session.dispose();
+    await session.dispose();
   }
 }
-
-const leadingWord = (name: string): string => name.split(" ")[0] ?? name;
 
 function takenFlags(catalog: CatalogDocument, aliases: readonly CliAlias[]): ReadonlyMap<string, string> {
   const taken = new Map<string, string>();
@@ -550,7 +503,7 @@ function valueOf(name: string, text: string, type: JsonObject): unknown {
   if (type.type === "integer" || type.type === "number") {
     const number = Number(text);
     if (text.trim() === "" || !Number.isFinite(number) || (type.type === "integer" && !Number.isInteger(number))) {
-      throw new UsageError(`The flag --${name} must be a ${type.type}.`, CLI_EXIT_CODES["invalid-input"]);
+      throw new UsageError(`The flag --${name} must be ${type.type === "integer" ? "an integer" : "a number"}.`, CLI_EXIT_CODES["invalid-input"]);
     }
     return number;
   }
@@ -575,7 +528,6 @@ function help(
   description: string,
   paths: readonly string[],
   hasEvents: boolean,
-  added: readonly CliCommand<unknown>[],
   aliases: readonly string[],
   outputFlags: readonly CliOutputFlag[],
 ): string {
@@ -589,7 +541,6 @@ function help(
     "  call <id> [input]",
     "  list",
     ...(hasEvents ? ["  watch <id> [flags] [--cursor <string>] [--max-age-ms <integer>]"] : []),
-    ...added.map((command) => `  ${command.name}  ${command.description}`),
     ...(aliases.length > 0 ? ["", "Aliases:", ...aliases.map((alias) => `  ${alias}`)] : []),
     ...(outputFlags.length > 0 ? ["", "Output:", ...outputFlags.map((flag) => `  ${cliOutputFlagHelp(flag)}`)] : []),
   ].join("\n");

@@ -62,10 +62,10 @@ const stopOnBrokenRule = <A, E, R>(program: Effect.Effect<A, E, R>) =>
     ),
   );
 
-export function main<R, E, const Commands extends ReadonlyArray<Command.Command.Any> = readonly []>(
+export function main<R, E>(
   app: App.App<R>,
-  layer: Layer.Layer<R | Command.Services<Commands[number]>, E>,
-  options: Cli.Options<Commands>,
+  layer: Layer.Layer<R, E>,
+  options: Cli.Options,
   args: readonly string[] = process.argv.slice(2),
 ): void {
   const services = Layer.provideMerge(Layer.merge(withArgs(args), terminal), NodeServices.layer);

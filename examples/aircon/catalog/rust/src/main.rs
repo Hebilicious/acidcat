@@ -39,7 +39,9 @@ fn aircon_catalog() -> Catalog {
                         "follow": { "event": "aircon.status.changed" },
                         "fan": { "capability": "aircon.fan.set" },
                         "fan auto": { "capability": "aircon.fan.set", "input": { "speed": "auto" } },
-                        "fan high": { "capability": "aircon.fan.set", "input": { "speed": "high" } }
+                        "fan high": { "capability": "aircon.fan.set", "input": { "speed": "high" } },
+                        "serve": { "capability": "aircon.server.run" },
+                        "mcp": { "capability": "aircon.mcp.serve" }
                     }, "default": "status" }
                 })),
                 ..Target::default()
@@ -187,6 +189,17 @@ fn aircon_catalog() -> Catalog {
             audience: strings(&["cli"]),
             input: Some(json!({ "type": "object", "required": ["path"], "properties": { "path": { "type": "string" } } })),
             failures: vec![("Offline".into(), offline.clone()), ("WriteFailed".into(), json!({ "type": "object" }))],
+            ..Capability::default()
+        })
+        .capability("aircon.server.run", Capability {
+            description: "Serve the unit to the command lines of other machines, until the program stops.".into(),
+            audience: strings(&["cli"]),
+            input: Some(json!({ "type": "object", "properties": { "port": { "type": "integer", "minimum": 0, "maximum": 65535 } } })),
+            ..Capability::default()
+        })
+        .capability("aircon.mcp.serve", Capability {
+            description: "Serve the unit to one agent through standard input and output.".into(),
+            audience: strings(&["cli"]),
             ..Capability::default()
         })
         .capability("aircon.firmware.update", Capability {

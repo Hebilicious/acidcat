@@ -34,6 +34,8 @@ func airconCatalog() *catalog.Catalog {
 				"fan":          schema{"capability": "aircon.fan.set"},
 				"fan auto":     schema{"capability": "aircon.fan.set", "input": schema{"speed": "auto"}},
 				"fan high":     schema{"capability": "aircon.fan.set", "input": schema{"speed": "high"}},
+				"serve":        schema{"capability": "aircon.server.run"},
+				"mcp":          schema{"capability": "aircon.mcp.serve"},
 			}, "default": "status"},
 		}}).
 		Target("mcp", catalog.Target{Description: "Agents, through an MCP server.", Surfaces: []string{"mcp"}}).
@@ -139,6 +141,15 @@ func airconCatalog() *catalog.Catalog {
 			Audience:    []string{"cli"},
 			Input:       schema{"type": "object", "required": []any{"path"}, "properties": schema{"path": schema{"type": "string"}}},
 			Failures:    map[string]schema{"Offline": offline, "WriteFailed": {"type": "object"}},
+		}).
+		Capability("aircon.server.run", catalog.Capability{
+			Description: "Serve the unit to the command lines of other machines, until the program stops.",
+			Audience:    []string{"cli"},
+			Input:       schema{"type": "object", "properties": schema{"port": schema{"type": "integer", "minimum": 0, "maximum": 65535}}},
+		}).
+		Capability("aircon.mcp.serve", catalog.Capability{
+			Description: "Serve the unit to one agent through standard input and output.",
+			Audience:    []string{"cli"},
 		}).
 		Capability("aircon.firmware.update", catalog.Capability{
 			Description: "Install the latest firmware. The unit restarts and is offline for about a minute.",

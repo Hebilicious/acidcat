@@ -6,15 +6,12 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
 
-import { check } from "@acid-cat/cli";
-
 import { SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { assertHelp } from "./help.ts";
 import type { Run } from "./run.ts";
 import { endsWith } from "./run.ts";
 import type { Stoppable } from "./run.ts";
-import { assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
-import { writtenText } from "./catalog-file.ts";
+import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 
 const aircon = new URL("target/debug/aircon", new URL("../core-rust/", import.meta.url)).pathname;
 
@@ -33,16 +30,9 @@ function finish(child: ChildProcessByStdio<null, Readable, Readable>): Promise<R
   });
 }
 
-const cli = (t: Stoppable, ...args: string[]) => run(t, "cli", ...args);
-
-test("the Rust code writes a catalog that conforms and agrees with the Pkl catalog", async (t) => {
-  const { stdout: text } = await run(t, "catalog");
-  assert.deepEqual(check(JSON.parse(text), text), { errors: [], warnings: [] });
-  assert.equal(text, writtenText);
-});
 
 test("the Rust command line runs a capability, writes JSON on one line when standard output is not a terminal, and a flag follows a $ref to its type", async (t) => {
-  const [status, poweredOff] = await Promise.all([cli(t, "aircon", "status", "get"), cli(t, "aircon", "mode", "set", "--mode", "heat")]);
+  const [status, poweredOff] = await Promise.all([run(t, "aircon", "status", "get"), run(t, "aircon", "mode", "set", "--mode", "heat")]);
   assert.equal(status.code, 0);
   assert.match(status.stdout, /^[^\n]+\n$/);
   assert.deepEqual(JSON.parse(status.stdout), { power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 });
@@ -52,10 +42,10 @@ test("the Rust command line runs a capability, writes JSON on one line when stan
 
 test("the Rust command line writes the human form with its output flags", async (t) => {
   const [status, schedule, list, unknown] = await Promise.all([
-    cli(t, "status", "--output", "human"),
-    cli(t, "aircon", "schedule", "set", "--days", "mon", "--days", "fri", "--hours", "7", "--hours", "18", "--output=human"),
-    cli(t, "list", "-o", "human"),
-    cli(t, "call", "nope", "-o", "human"),
+    run(t, "status", "--output", "human"),
+    run(t, "aircon", "schedule", "set", "--days", "mon", "--days", "fri", "--hours", "7", "--hours", "18", "--output=human"),
+    run(t, "list", "-o", "human"),
+    run(t, "call", "nope", "-o", "human"),
   ]);
   assert.deepEqual([status.code, status.stdout], [0, `${STATUS_OFF}\n`]);
   assert.deepEqual([schedule.code, schedule.stdout], [0, `${SCHEDULE_LAYOUT}\n`]);
@@ -67,8 +57,8 @@ test("the Rust command line writes the human form with its output flags", async 
 });
 
 test("the Rust command line controls the unit of a server, and watch and follow write its changes", async (context) => {
-  const url = await startServer(context, aircon, ["serve"]);
-  const client = (target: string) => (...args: string[]) => spawn(aircon, ["cli", ...args], { env: { ...process.env, AIRCON_URL: target }, stdio: ["ignore", "pipe", "pipe"] , ...endsWith(context) });
+  const { url } = await startServer(context, [aircon]);
+  const client = (target: string) => (...args: string[]) => spawn(aircon, args, { env: { ...process.env, AIRCON_URL: target }, stdio: ["ignore", "pipe", "pipe"] , ...endsWith(context) });
   const remote = client(url);
 
   const powered = await finish(remote("aircon", "power", "set", "--on"));
@@ -76,18 +66,19 @@ test("the Rust command line controls the unit of a server, and watch and follow 
   const status = await finish(remote("aircon", "status", "get"));
   assert.equal(status.code, 0);
   assert.partialDeepStrictEqual(JSON.parse(status.stdout), { power: true });
-  assert.partialDeepStrictEqual(JSON.parse((await cli(context, "aircon", "status", "get")).stdout), { power: false });
+  assert.partialDeepStrictEqual(JSON.parse((await run(context, "aircon", "status", "get")).stdout), { power: false });
   assert.equal((await finish(remote("--output", "human", "aircon", "status", "get"))).stdout, `${STATUS_ON}\n`);
 
   const proxy = await subscriptionProxy(context, url);
   const watcher = client(proxy.url);
   const watch = watcher("watch", "aircon.status.changed");
-  const lines = Promise.all([firstLine(watch, context), firstLine(watcher("--output", "human", "watch", "aircon.status.changed"), context), firstLine(watcher("follow"), context)]);
+  const [human, follow] = [watcher("--output", "human", "watch", "aircon.status.changed"), watcher("follow")];
+  const lines = Promise.all([firstLine(watch, watch.stdout, context), firstLine(human, human.stdout, context), firstLine(follow, follow.stdout, context)]);
   await proxy.started(3);
   assert.equal((await finish(remote("aircon", "fan", "set", "--speed", "high"))).code, 0);
-  const [line, human, followed] = await lines;
+  const [line, humanLine, followed] = await lines;
   assert.partialDeepStrictEqual(JSON.parse(line), { name: "aircon.status.changed", data: { power: true, fan: "high" } });
-  assert.equal(human, "on · cool · fan high · target 22°C · room 25°C");
+  assert.equal(humanLine, "on · cool · fan high · target 22°C · room 25°C");
   assert.partialDeepStrictEqual(JSON.parse(followed), { name: "aircon.status.changed", data: { fan: "high" } });
   const exited = new Promise<number | null>((resolve) => watch.on("close", resolve));
   watch.kill("SIGINT");
@@ -95,17 +86,21 @@ test("the Rust command line controls the unit of a server, and watch and follow 
 });
 
 test("the Rust command line reaches a server on a Unix socket", async (context) => {
-  await assertUnixSocketCli(context, [aircon, "serve"], [aircon, "cli"]);
+  await assertUnixSocketCli(context, [aircon]);
 });
 
 test("aircon.status.export writes a file through the command line", async (context) => {
   const folder = await mkdtemp(join(tmpdir(), "aircon-"));
   context.after(() => rm(folder, { recursive: true, force: true }));
   const file = join(folder, "status.json");
-  assert.equal((await cli(context, "aircon", "status", "export", "--path", file)).code, 0);
+  assert.equal((await run(context, "aircon", "status", "export", "--path", file)).code, 0);
   assert.partialDeepStrictEqual(JSON.parse(await readFile(file, "utf-8")), { power: false });
 });
 
 test("the Rust command line writes the command list of a shared prefix", async (t) => {
-  await assertHelp((...args) => cli(t, ...args));
+  await assertHelp((...args) => run(t, ...args));
+});
+
+test("aircon serve and aircon mcp are capabilities of the Rust command line, and run in the program with AIRCON_URL", async (context) => {
+  await assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context, [aircon]);
 });

@@ -1,6 +1,6 @@
 ---
 title: The air conditioner on the Rust core
-description: The air conditioner on acid-cat-core, with generated declarations, as one Rust program with the subcommands cli, mcp-stdio and serve.
+description: The air conditioner on acid-cat-core, with generated declarations, as one Rust program whose commands all come from the catalog, with a server and an MCP server through stdio.
 sidebar:
   order: 4
   label: Rust core
@@ -13,11 +13,11 @@ Run it from `examples/aircon`. `cargo run` builds the program first:
 
 <ExampleBlock section="The command line" match="core-rust/" />
 
-Build the program once with `cargo build --manifest-path core-rust/Cargo.toml`. Then serve the command line to another process, and send a call to it:
+Build the program once with `cargo build --manifest-path core-rust/Cargo.toml`. Then serve the unit with `aircon serve`, and control it from another process:
 
-<ExampleBlock section="Control a unit in another process" match="8082" />
+<ExampleBlock section="Serve the unit" match="8082" />
 
-Give this command to an MCP client, with the root of the repository as its working directory:
+Give `aircon mcp` to an MCP client, with the root of the repository as its working directory:
 
 <ExampleBlock section="MCP server through stdio" match="core-rust/" />
 

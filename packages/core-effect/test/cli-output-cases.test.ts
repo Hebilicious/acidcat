@@ -25,8 +25,8 @@ const Cases = Schema.Struct({
     flags: Schema.Array(Flag),
     cases: Schema.Array(
       Schema.Union([
-        Schema.Struct({ args: Words, commands: Words, error: Schema.String }),
-        Schema.Struct({ args: Words, commands: Words, form: Schema.NullOr(Form), rest: Words }),
+        Schema.Struct({ args: Words, error: Schema.String }),
+        Schema.Struct({ args: Words, form: Schema.NullOr(Form), rest: Words }),
       ]),
     ),
   }),
@@ -58,7 +58,7 @@ test("the output flags in the arguments give the form, the arguments or the erro
   const flags = cases.choices.flags.map(outputFlag);
   for (const expected of cases.choices.cases) {
     const wanted = "error" in expected ? { error: expected.error } : { form: expected.form ?? undefined, args: expected.rest };
-    assert.deepEqual(outputChoice(flags, expected.args, expected.commands), wanted, JSON.stringify(expected));
+    assert.deepEqual(outputChoice(flags, expected.args), wanted, JSON.stringify(expected));
   }
 });
 
@@ -66,7 +66,7 @@ test("the output flag, the default and the automatic form give the form or the e
   const flags = cases.decisions.flags.map(outputFlag);
   for (const expected of cases.decisions.cases) {
     const wanted = "error" in expected ? { exitCode: expected.exitCode, error: expected.error } : { form: expected.form, args: expected.rest };
-    const actual = outputRun(flags, expected.args, [], expected.default, () => formOf(expected.isTerminal, expected.env));
+    const actual = outputRun(flags, expected.args, expected.default, () => formOf(expected.isTerminal, expected.env));
     assert.deepEqual(actual, wanted, JSON.stringify(expected));
   }
 });

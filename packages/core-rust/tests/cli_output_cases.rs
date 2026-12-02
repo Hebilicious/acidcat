@@ -94,8 +94,6 @@ fn the_output_flags_in_the_arguments_give_the_form_the_arguments_or_the_error_of
         .as_array()
         .expect("a list of cases")
     {
-        let commands = strings(&case["commands"]);
-        let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
         let expected = match case.get("error").and_then(Value::as_str) {
             Some(error) => Err(error.to_owned()),
             None => Ok((
@@ -103,11 +101,7 @@ fn the_output_flags_in_the_arguments_give_the_form_the_arguments_or_the_error_of
                 strings(&case["rest"]),
             )),
         };
-        assert_eq!(
-            output.choose(&strings(&case["args"]), &commands),
-            expected,
-            "{case}"
-        );
+        assert_eq!(output.choose(&strings(&case["args"])), expected, "{case}");
     }
 }
 
@@ -134,7 +128,7 @@ fn the_output_flag_the_default_and_the_automatic_form_give_the_form_or_the_exit_
             )),
             None => Ok((form(&case["form"]), strings(&case["rest"]))),
         };
-        let actual = output.decide(&strings(&case["args"]), &[], || {
+        let actual = output.decide(&strings(&case["args"]), || {
             output_form(is_terminal, env_of(case))
         });
         assert_eq!(actual, expected, "{case}");

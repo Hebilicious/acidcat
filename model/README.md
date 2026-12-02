@@ -63,14 +63,14 @@ The case tests:
 The rules of `cli-output.qnt` that a core must match exactly:
 
 - The automatic form is human when standard output is a terminal and neither `CI` nor a coding-agent variable is truthy. A value is false when it is `""`, `0`, `false`, `no` or `off` after trimming only `TRIM_CHARACTERS` (space and U+0009 to U+000D) and folding only ASCII case.
-- A first argument `--` is ignored. Reading stops at the next `--`, and at an application command that is the first remaining argument.
+- A first argument `--` is ignored. Reading stops at the next `--`.
 - The forms are `--name value`, `--name=value` and `-x value`; `-x=value` is not an output flag. The last flag wins. A missing or unknown value exits with code 3.
 - The form is the output flag's, else `json`, else the automatic form when the default is `auto`.
 - A list joins its last two items with a word and the others with `, `. Values in messages and help are in code point order.
 
 - `writesResult` tells whether the program writes the result of a call. A value of a capability with no output schema writes nothing. A value of a capability with an output schema, a failure and a call failure write their result. The input is whether the catalog of the program gives the capability an output schema, not the value.
 
-The model does not cover the human layout, the formatters, process I/O, or the names of commands and flags that the application adds. Each core's tests and startup checks cover those.
+The model does not cover the human layout, the formatters, process I/O, or the names of the flags that the application adds. Each core's tests and startup checks cover those.
 
 `cli-aliases.qnt` reports only the first problem of each alias, in code point order of the names, as a key of `ALIAS_MESSAGES` and the parts that fill it. Its input is abstract: each capability and event has an id, whether it is in the target, and whether its input schema has properties.
 
@@ -123,7 +123,7 @@ Each properties module chooses its inputs with `nondet` from small finite domain
 | --- | --- | --- |
 | `notTerminalGivesJson` | `cliOutputArguments` | Off a terminal, with no output flag before the stop, the form is JSON for each default and the arguments stay unchanged and in order. |
 | `acceptedNamesAreSafe` | `cliOutputNames` | Accepted output flag names are unique, well formed, not `--`, free of `=`, and not the names of other flags. |
-| `argumentsAfterTheStopStay` | `cliOutputArguments` | The arguments from the stop on stay unchanged and in order. An application command elsewhere does not stop the reading. |
+| `argumentsAfterTheStopStay` | `cliOutputArguments` | The arguments from the stop on stay unchanged and in order. |
 | `lastOutputFlagWins` | `cliOutputArguments` | With valid output flags, the form is the last one's. |
 | `badValueStops` | `cliOutputArguments` | A value flag with no value or an unknown value exits with code 3 and gives no form. |
 | `acceptedAliasNamesAreSafe` | `cliAliasNames` | An accepted alias name has at most one inner space (none for a flag alias), its first word is not a command or flag of the command line, and it is not a capability's command path. So the first one or two arguments tell which alias runs, and an alias never hides another command. |

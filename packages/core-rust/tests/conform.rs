@@ -556,9 +556,9 @@ fn after_run_cli_process_returns_an_interrupt_ends_a_host_with_no_handler() {
 }
 
 #[test]
-fn through_the_command_line_that_calls_a_server() {
+fn through_the_command_line_that_forwards_each_capability_and_event_to_a_server() {
     let server = Server::start(&[]);
-    let command = format!("{} cli-remote {}/cli", fixture().display(), server.url);
+    let command = format!("{} cli-forwarded {}/cli", fixture().display(), server.url);
     assert_conforms(&["--cli", &command], 20);
 }
 

@@ -199,9 +199,9 @@ The catalog conforms.
 </TabItem>
 <TabItem for="core-rust">
 
-One program serves every surface. Its first argument chooses what it does. The surfaces in step 4 add one arm each to the `match` in `main`.
+The library of the crate holds the application. Each program is a binary of the crate: the command line in `src/main.rs`, and each other program in `src/bin/`.
 
-```rust title="src/main.rs"
+```rust title="src/lib.rs"
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -209,9 +209,15 @@ use acid_cat_core::{App, Application, fail};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-struct Unit {
+pub struct Unit {
     online: AtomicBool,
     on: AtomicBool,
+}
+
+impl Default for Unit {
+    fn default() -> Self {
+        Unit { online: AtomicBool::new(true), on: AtomicBool::new(false) }
+    }
 }
 
 type Capability = acid_cat_core::Capability<Unit>;
@@ -227,7 +233,7 @@ enum Offline {
     Offline {},
 }
 
-fn aircon() -> Arc<Application<Unit>> {
+pub fn aircon() -> Arc<Application<Unit>> {
     App::new()
         .title("Air conditioner")
         .target("app", ["typescript", "webmcp"])
@@ -253,20 +259,6 @@ fn aircon() -> Arc<Application<Unit>> {
         .build()
         .expect("the application conforms")
 }
-
-#[tokio::main]
-async fn main() {
-    let app = aircon();
-    let unit = Arc::new(Unit { online: AtomicBool::new(true), on: AtomicBool::new(false) });
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("catalog") => print!("{}", app.render_catalog()),
-        _ => {
-            eprintln!("Usage: home <catalog|cli|mcp|serve>");
-            std::process::exit(2);
-        }
-    }
-}
 ```
 
 - `Unit` holds the services of the application. `call.context()` gives them to the work.
@@ -274,10 +266,16 @@ async fn main() {
 - Each variant of the enum with `#[serde(tag = "_tag")]` is one failure. Its name is the tag.
 - `build()` checks the application, and gives the rules that it breaks, if any.
 
-With `catalog`, the program prints the catalog. Write it to a file, and check it:
+Write the catalog from the application, and check it:
+
+```rust title="src/bin/catalog.rs"
+fn main() {
+    print!("{}", home::aircon().render_catalog());
+}
+```
 
 ```sh
-cargo run -q -- catalog > aircon.acidcat.json
+cargo run -q --bin catalog > aircon.acidcat.json
 npx @acid-cat/cli check aircon.acidcat.json
 ```
 
@@ -347,19 +345,21 @@ Turn the unit on or off.
 </TabItem>
 <TabItem for="core-rust">
 
-Add this arm to the `match` in `main`:
+```rust title="src/main.rs"
+use std::sync::Arc;
 
-```rust
-Some("cli") => {
-    use acid_cat_core::cli::{CliOptions, run_cli_process};
-    let code = run_cli_process(app, unit, CliOptions::new("home", "0.1.0"), args[1..].to_vec()).await;
-    std::process::exit(code);
+use acid_cat_core::cli::{CliOptions, cli_main};
+
+#[tokio::main]
+async fn main() {
+    let unit = Arc::new(home::Unit::default());
+    cli_main(home::aircon(), unit, CliOptions::new("home", "0.1.0")).await;
 }
 ```
 
 ```sh
-$ cargo run -q -- cli aircon power set --on
-$ cargo run -q -- cli aircon power set --help
+$ cargo run -q --bin home -- aircon power set --on
+$ cargo run -q --bin home -- aircon power set --help
 Usage: home aircon power set --on
 
 Turn the unit on or off.
@@ -400,16 +400,19 @@ Give the command `node mcp.ts` to your MCP client. Effect logs go to standard er
 </TabItem>
 <TabItem for="core-rust">
 
-Add this arm to the `match` in `main`:
+```rust title="src/bin/mcp.rs"
+use std::sync::Arc;
 
-```rust
-Some("mcp") => {
-    use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
-    serve_stdio(app, unit, McpStdioOptions::new("home", "0.1.0")).await;
+use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
+
+#[tokio::main]
+async fn main() {
+    let unit = Arc::new(home::Unit::default());
+    serve_stdio(home::aircon(), unit, McpStdioOptions::new("home", "0.1.0")).await;
 }
 ```
 
-Run `cargo build`, then give the command `target/debug/home mcp` to your MCP client.
+Run `cargo build`, then give the command `target/debug/mcp` to your MCP client.
 
 </TabItem>
 </EcosystemTabs>
@@ -473,12 +476,17 @@ Start it with `node serve.ts`.
 </TabItem>
 <TabItem for="core-rust">
 
-`HttpSurface` and `McpSurface` are handlers. `remote::serve` serves them by path prefix. Add this arm to the `match` in `main`:
+`HttpSurface` and `McpSurface` are handlers. `remote::serve` serves them by path prefix.
 
-```rust
-Some("serve") => {
-    use acid_cat_core::http::{HttpSurface, HttpOptions};
-    use acid_cat_core::mcp::{McpSurface, McpOptions};
+```rust title="src/bin/serve.rs"
+use std::sync::Arc;
+
+use acid_cat_core::http::{HttpOptions, HttpSurface};
+use acid_cat_core::mcp::{McpOptions, McpSurface};
+
+#[tokio::main]
+async fn main() {
+    let (app, unit) = (home::aircon(), Arc::new(home::Unit::default()));
     let mcp = McpSurface::new(app.clone(), unit.clone(), McpOptions::new("home", "0.1.0"));
     let http = HttpSurface::new(app, unit, HttpOptions::default());
     let server = acid_cat_core::remote::serve(
@@ -492,7 +500,7 @@ Some("serve") => {
 }
 ```
 
-Start it with `cargo run -q -- serve`.
+Start it with `cargo run -q --bin serve`.
 
 </TabItem>
 </EcosystemTabs>

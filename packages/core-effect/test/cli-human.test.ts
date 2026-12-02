@@ -34,19 +34,14 @@ const tick = Event.make({ id: "probe.tick", description: "Give one tick, then en
 
 const probe = App.make({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { "--now": App.alias(level) } } } }, capabilities: [level, fill, last], events: [tick] });
 
-const runWith = <const Commands extends ReadonlyArray<Command.Command.Any> = readonly []>(
-  output: Cli.Output | undefined,
-  args: readonly string[],
-  stdoutIsTerminal = false,
-  commands?: Commands,
-) =>
+const runWith = (output: Cli.Output | undefined, args: readonly string[], stdoutIsTerminal = false) =>
   Effect.gen(function* () {
     const stdout: string[] = [];
     const stderr: string[] = [];
     const captured = { ...console, log: (text: string) => stdout.push(text), error: (text: string) => stderr.push(text) };
     const before = process.exitCode;
     process.exitCode = 0;
-    yield* Cli.run(probe, { name: "probe", version: "0.0.0", output, commands }).pipe(
+    yield* Cli.run(probe, { name: "probe", version: "0.0.0", output }).pipe(
       Effect.provideService(Console.Console, captured),
       Effect.provideService(Cli.Terminal, { stdoutIsTerminal, environment: { NO_COLOR: "1" } }),
       Effect.provide(Layer.provideMerge(Layer.effect(Stdio.Stdio, Effect.map(Effect.service(Stdio.Stdio), (stdio) => ({ ...stdio, args: Effect.succeed(args) }))), NodeServices.layer)),
@@ -179,28 +174,6 @@ test("an output flag can take -h, an output flag with no value writes its error 
     help.stdout,
     /\n\nOUTPUT FLAGS\n {2}-h, --human {2}Write the human form\.\n {2}--json, --no-human {2}Write JSON\.\n {2}--format, -f <json\|text> {2}The form of the output: json is JSON and text is the human form\.$/,
   );
-});
-
-test("an application command gets its arguments unchanged and the chosen form, and output flags before its name choose the form", async () => {
-  const seen: { readonly json: boolean; readonly file: string; readonly form: Cli.Form }[] = [];
-  const deploy = Command.make("deploy", { json: Flag.Boolean("json"), file: Flag.String("file").pipe(Flag.withAlias("f")) }, ({ json, file }) =>
-    Effect.gen(function* () {
-      seen.push({ json, file, form: yield* Cli.outputForm });
-    }),
-  );
-  const output: Cli.Output = {
-    default: "json",
-    flags: [
-      { names: ["--json"], form: "json" },
-      { names: ["--format", "-f"], values: { text: "human", json: "json" } },
-    ],
-  };
-  await Effect.runPromise(runWith(output, ["deploy", "--json", "-f", "prod"], false, [deploy]));
-  await Effect.runPromise(runWith(output, ["-f", "text", "deploy", "--json", "-f", "stage"], false, [deploy]));
-  assert.deepEqual(seen, [
-    { json: true, file: "prod", form: "json" },
-    { json: true, file: "stage", form: "human" },
-  ]);
 });
 
 test("the command line stops when it starts if an output flag has the name of a flag of effect/cli or of the application", async () => {

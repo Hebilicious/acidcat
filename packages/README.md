@@ -48,6 +48,9 @@ Each core is complete in its own style, and neither wraps the other. Both serve 
 | Client through a Unix socket | `NodeHttpClient.layerUndiciOptions` of `@effect/platform-node` | `unixSocketFetch` from `@acid-cat/core-ts/node` |
 | Availability and state | A `SubscriptionRef` | An observable source |
 | Handles for code without Effect | `Handles.make`, `Handles.open` | `createSession` |
+| A server in the command line | A capability with `finishAfterCancel: true` that waits for `Session.cancelled` | A capability with `finishAfterCancel: true` that waits for `call.signal` |
+
+Each command of the command line of a core comes from the catalog. A server, or an MCP server through stdio, is a capability of the target `cli`, such as `aircon serve` and `aircon mcp` in [the example](../examples/aircon/README.md#serve-the-unit). A program runs some capabilities itself, and forwards the others to a server through the HTTP client of its core.
 
 ## Reference implementation in Rust
 

@@ -1,8 +1,13 @@
 use std::sync::{Arc, Mutex};
 
 use acid_cat_core::cli::{CliFormats, CliOutput, CliUi, OutputDefault, OutputForm};
-use acid_cat_core::{Application, Availability, Emitted, RunResult, fail};
+use acid_cat_core::{
+    App, Application, Availability, CallFailure, Defect, Emitted, Kind, Outcome, Provider,
+    RunResult, fail, fail_call,
+};
+use futures::future::BoxFuture;
 use serde::Serialize;
+use serde_json::json;
 use tokio::sync::{broadcast, watch};
 
 #[rustfmt::skip]
@@ -11,9 +16,9 @@ mod catalog;
 
 use catalog::{
     AirconFanSetInput, AirconModeSetInput, AirconPowerSetInput, AirconScheduleSetInput,
-    AirconStatusExportInput, AirconTemperatureSetInput, FailureOffline, FailureOfflineOrPoweredOff,
-    FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed, Mode, Offline, Schedule,
-    Status,
+    AirconServerRunInput, AirconStatusExportInput, AirconTemperatureSetInput, FailureOffline,
+    FailureOfflineOrPoweredOff, FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed,
+    Mode, Offline, Schedule, Status,
 };
 
 pub struct Unit {
@@ -79,6 +84,86 @@ impl Unit {
             Availability::unavailable("The unit is offline.")
         });
     }
+}
+
+fn written(
+    unit: &Unit,
+    path: String,
+    status: &impl Serialize,
+) -> RunResult<(), FailureOfflineOrWriteFailed> {
+    let text = serde_json::to_string(status).unwrap_or_default();
+    if !unit.files || std::fs::write(path, text).is_err() {
+        return fail(FailureOfflineOrWriteFailed::WriteFailed {});
+    }
+    Ok(())
+}
+
+fn serving(
+    app: App<Unit>,
+    same_application_again: impl Fn() -> Arc<Application<Unit>> + Clone + Send + Sync + 'static,
+) -> App<Unit> {
+    let mcp = same_application_again.clone();
+    app.capability(
+        catalog::aircon_server_run::<Unit>()
+            .finish_after_cancel()
+            .run(move |AirconServerRunInput { port }, call| {
+                let app = same_application_again();
+                async move { serve_api(app, call, port).await }
+            }),
+    )
+    .capability(catalog::aircon_mcp_serve::<Unit>().run(move |(), call| {
+        let app = mcp();
+        async move {
+            use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
+            serve_stdio(
+                app,
+                call.context_arc(),
+                McpStdioOptions::new("aircon", "0.1.0"),
+            )
+            .await;
+            Ok(())
+        }
+    }))
+}
+
+async fn serve_api(
+    app: Arc<Application<Unit>>,
+    call: acid_cat_core::Call<Unit>,
+    port: Option<i64>,
+) -> RunResult<(), acid_cat_core::NoFailure> {
+    use acid_cat_core::http::{HttpOptions, HttpSurface};
+    use acid_cat_core::remote::{Routes, serve, serve_unix};
+    let api = HttpSurface::new(
+        app,
+        call.context_arc(),
+        HttpOptions {
+            target: "api".into(),
+            base: "/api".into(),
+            ..HttpOptions::default()
+        },
+    );
+    let routes: Routes = vec![("/api".into(), Arc::new(api))];
+    let (url, close): (String, BoxFuture<'static, ()>) = match std::env::var_os("AIRCON_SOCKET") {
+        Some(socket) => {
+            let served = serve_unix(socket, routes).await?;
+            (served.url(), Box::pin(served.close()))
+        }
+        None => {
+            let port = u16::try_from(port.unwrap_or(0)).map_err(Defect::from)?;
+            let served = match serve(([0, 0, 0, 0], port).into(), routes).await {
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                    let message = format!("The port {port} is in use.");
+                    return fail_call(CallFailure::new(Kind::Unavailable, message));
+                }
+                served => served?,
+            };
+            (served.url(), Box::pin(served.close()))
+        }
+    };
+    eprintln!("{url}/api");
+    call.cancel_token().cancelled().await;
+    close.await;
+    Ok(())
 }
 
 fn word(value: impl Serialize) -> String {
@@ -205,11 +290,8 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
                 if !unit.is_online() {
                     return fail(OFFLINE.into());
                 }
-                let text = serde_json::to_string(&*unit.status.borrow()).unwrap_or_default();
-                if !unit.files || std::fs::write(path, text).is_err() {
-                    return fail(FailureOfflineOrWriteFailed::WriteFailed {});
-                }
-                Ok(())
+                let status = unit.status.borrow().clone();
+                written(unit, path, &status)
             },
         ))
         .capability(
@@ -221,96 +303,77 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
                     })
                 }),
         )
-        .event(status_changed)
+        .event(status_changed);
+    let app = serving(app, || aircon().0)
         .build()
         .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"));
     (app, output.formats(formats))
 }
 
-fn forwarded_unit(provider: Arc<dyn acid_cat_core::Provider>) -> Arc<Application<Unit>> {
-    let to = move |_: &Unit| provider.clone();
-    catalog::application()
-        .capability(catalog::aircon_fan_set().forward(to.clone()))
-        .capability(catalog::aircon_firmware_update().forward(to.clone()))
-        .capability(catalog::aircon_mode_set().forward(to.clone()))
-        .capability(catalog::aircon_power_set().forward(to.clone()))
-        .capability(catalog::aircon_schedule_set().forward(to.clone()))
-        .capability(catalog::aircon_status_export().forward(to.clone()))
-        .capability(catalog::aircon_temperature_set().forward(to.clone()))
+fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
+    let to = {
+        let provider = provider.clone();
+        move |_: &Unit| provider.clone()
+    };
+    let program = {
+        let provider = provider.clone();
+        move || forwarded_to(provider.clone())
+    };
+    let app = catalog::application()
         .capability(
             catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe()).forward(to.clone()),
         )
-        .event(catalog::aircon_status_changed().forward(to))
+        .capability(catalog::aircon_power_set().forward(to.clone()))
+        .capability(catalog::aircon_mode_set().forward(to.clone()))
+        .capability(catalog::aircon_temperature_set().forward(to.clone()))
+        .capability(catalog::aircon_fan_set().forward(to.clone()))
+        .capability(catalog::aircon_schedule_set().forward(to.clone()))
+        .capability(catalog::aircon_status_export::<Unit>().run(
+            move |AirconStatusExportInput { path }, call| {
+                let provider = provider.clone();
+                async move {
+                    let id = "aircon.status.get";
+                    match provider.invoke(id, json!({}), call.cancel_token()).await {
+                        Outcome::Value(status) => written(call.context(), path, &status),
+                        Outcome::Failure(_) => fail(OFFLINE.into()),
+                        Outcome::CallFailure(failure) => fail_call(failure),
+                    }
+                }
+            },
+        ))
+        .event(catalog::aircon_status_changed().forward(to));
+    serving(app, program)
         .build()
         .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"))
 }
 
 #[tokio::main]
 async fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let (app, output) = aircon();
-    let unit = Arc::new(Unit::default());
-    match args.first().map(String::as_str) {
-        Some("catalog") => print!("{}", app.render_catalog()),
-        Some("cli") => {
-            use acid_cat_core::cli::{CliOptions, run_cli_process};
-            use acid_cat_core::http::HttpClient;
-            let unit = Arc::new(Unit {
-                files: true,
-                ..Unit::default()
+    use acid_cat_core::cli::{CliOptions, cli_main};
+    use acid_cat_core::http::HttpClient;
+    let (local, output) = aircon();
+    let app = match std::env::var("AIRCON_URL") {
+        Ok(url) => {
+            let client = HttpClient::new(&url).unwrap_or_else(|problem| {
+                eprintln!("AIRCON_URL: {problem}");
+                std::process::exit(2);
             });
-            let options = CliOptions::new("aircon", "0.1.0").output(output);
-            let app = if let Ok(url) = std::env::var("AIRCON_URL") {
-                let client = HttpClient::new(&url).unwrap_or_else(|problem| {
-                    eprintln!("AIRCON_URL: {problem}");
-                    std::process::exit(2);
-                });
-                let client = match std::env::var_os("AIRCON_SOCKET") {
-                    Some(socket) => client.unix_socket(socket),
-                    None => client,
-                };
-                forwarded_unit(Arc::new(client))
-            } else {
-                app
+            let client = match std::env::var_os("AIRCON_SOCKET") {
+                Some(socket) => client.unix_socket(socket),
+                None => client,
             };
-            std::process::exit(run_cli_process(app, unit, options, args[1..].to_vec()).await);
+            forwarded_to(Arc::new(client))
         }
-        Some("serve") => {
-            use acid_cat_core::http::{HttpOptions, HttpSurface};
-            use acid_cat_core::remote::{Routes, serve, serve_unix};
-            let cli = HttpSurface::new(
-                app,
-                unit,
-                HttpOptions {
-                    target: "cli".into(),
-                    base: "/cli".into(),
-                    ..HttpOptions::default()
-                },
-            );
-            let address = args.get(1).map_or("127.0.0.1:0", String::as_str);
-            let routes: Routes = vec![("/cli".into(), Arc::new(cli))];
-            let url = match std::env::var_os("AIRCON_SOCKET") {
-                Some(socket) => serve_unix(socket, routes).await.map(|served| served.url()),
-                None => serve(
-                    address.parse().expect("an address such as 0.0.0.0:8080"),
-                    routes,
-                )
-                .await
-                .map(|served| served.url()),
-            }
-            .expect("the server starts");
-            println!("{url}/cli");
-            std::future::pending::<()>().await;
-        }
-        Some("mcp-stdio") => {
-            use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
-            serve_stdio(app, unit, McpStdioOptions::new("aircon", "0.1.0")).await;
-        }
-        _ => {
-            eprintln!("Usage: aircon <catalog|cli|serve|mcp-stdio> [args]");
-            std::process::exit(2);
-        }
-    }
+        Err(_) => local,
+    };
+    let unit = Arc::new(Unit {
+        files: true,
+        ..Unit::default()
+    });
+    let options = CliOptions::new("aircon", "0.1.0")
+        .output(output)
+        .interrupt_grace(std::time::Duration::from_secs(5));
+    cli_main(app, unit, options).await
 }
 
 #[cfg(test)]
@@ -320,6 +383,14 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use super::*;
+
+    #[test]
+    fn the_program_writes_the_catalog_of_the_pkl_module_byte_for_byte() {
+        assert_eq!(
+            aircon().0.render_catalog(),
+            include_str!("../../catalog/aircon.acidcat.json")
+        );
+    }
 
     #[tokio::test]
     async fn the_unit_works_through_a_session() {
@@ -462,7 +533,6 @@ mod tests {
             stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
             stderr: Box::new(|text| panic!("no text on standard error: {text}")),
             cancel: CancellationToken::new(),
-            form: OutputForm::Json,
         };
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         let mut options = CliOptions::new("aircon", "0.1.0").output(output);

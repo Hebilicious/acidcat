@@ -5,6 +5,7 @@ import { Context, Deferred, Effect, Layer, PubSub, Schema, Stream, SubscriptionR
 import * as App from "../src/App.ts";
 import * as Capability from "../src/Capability.ts";
 import * as Event from "../src/Event.ts";
+import type * as Provider from "../src/Provider.ts";
 
 export class Switch extends Context.Service<Switch, SubscriptionRef.SubscriptionRef<Availability>>()("fixture/Switch") {}
 
@@ -404,3 +405,12 @@ export function recordingApp() {
   });
   return { app, record };
 }
+
+export const forwardedFixture = (provider: Provider.Shape) =>
+  App.make({
+    targets: fixture.targets,
+    capabilities: fixture.capabilities.map(({ pipeline: _pipeline, availability: _availability, forwardedTo: _forwardedTo, ...declaration }) =>
+      Capability.forward(declaration, Effect.succeed(provider)),
+    ),
+    events: (fixture.events ?? []).map(({ pipeline: _pipeline, ...declaration }) => Event.forward(declaration, Effect.succeed(provider))),
+  });
