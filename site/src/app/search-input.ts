@@ -1,5 +1,5 @@
-import { isSearchShortcut, openDialogOnInput } from "vaporpress/behaviors";
-import { installOncePerDocument } from "./once-per-document.ts";
+import { openDialogOnInput } from "joki-ui/early";
+import { isSearchShortcut } from "vaporpress/behaviors";
 
 export const searchQueryKey = "acidcat:search-query";
 
@@ -20,14 +20,12 @@ const focusField = (dialog: HTMLDialogElement): void => {
 };
 
 export const openSearchOnInput = (loadAhead?: () => void): void =>
-  installOncePerDocument("data-search-input", () =>
-    openDialogOnInput({
-      control: ".search-button",
-      dialog: ".search-dialog",
-      shortcut: isSearchShortcut,
-      opened: (dialog) => {
-        focusField(dialog);
-        loadAhead?.();
-      },
-    }),
-  );
+  openDialogOnInput({
+    control: ".search-button",
+    dialog: ".search-dialog",
+    shortcut: isSearchShortcut,
+    opened: (dialog) => {
+      focusField(dialog);
+      loadAhead?.();
+    },
+  });

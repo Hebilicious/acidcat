@@ -2,6 +2,4 @@
 export { observeActiveHeading } from "./active-heading.ts";
 export { copyCodeOnClick } from "./copy-code.ts";
 export type { CopyButtons } from "./copy-code.ts";
-export { openDialogOnInput } from "./dialog.ts";
-export type { DialogOpeners } from "./dialog.ts";
 export { isSearchShortcut, isTextField } from "./search-shortcut.ts";
