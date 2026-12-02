@@ -385,6 +385,21 @@ An application that does not forward the rest has no capability for each declara
 
 To connect on the first call, for example to start a server in the background, give `lazy_provider(connect)` to `forward_rest`. `connect` gives a future of `Result<Arc<dyn Provider>, CallFailure>`, runs at most one time, and its `Err` ends each call that needs the provider.
 
+To give each call its own call failure, use `lazy_provider_with(connect, refuse)`. `connect` fails with an error of the program, and `refuse` makes the call failure of each call from that error and the call: a `ProviderCall`, which is `Capabilities`, `Invoke { id, input }` or `Subscribe { id, input }`. `connect` still runs at most one time. For example, the refusal can tell an agent which tool to call instead:
+
+```rust,ignore
+let provider = lazy_provider_with(
+    || async { start_server().await.map(|client| Arc::new(client) as Arc<dyn Provider>) },
+    |reason: &String, call| {
+        let instead = match call {
+            ProviderCall::Invoke { id, .. } => format!(" Call the MCP tool `{id}` instead."),
+            _ => String::new(),
+        };
+        CallFailure::new(Kind::Unavailable, format!("Cannot reach the server: {reason}.{instead}"))
+    },
+);
+```
+
 A provider that you write implements `Provider`. It can wrap a client, for example to choose who calls, or to change the input of one capability:
 
 ```rust,ignore

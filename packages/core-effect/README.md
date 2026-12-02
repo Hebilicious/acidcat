@@ -688,6 +688,19 @@ An application that does not forward the rest has no capability for each declara
 
 To connect on the first operation, for example to start a server in the background, give `Layer.effect(Provider.Provider, Provider.lazy(connect))`. `connect` gives a `Provider.Shape` or fails with `Session.CallFailed`, runs at most one time, and its failure ends each operation that needs the provider.
 
+To give each operation its own call failure, use `Provider.lazyWith(connect, refuse)`. `connect` fails with an error of the program, and `refuse` makes the `Session.CallFailed` of each operation from that error and the operation: a `Provider.Call`, which is `{ operation: "capabilities" }`, or `{ operation: "invoke" | "subscribe", id, input }`. `connect` still runs at most one time. For example, the refusal can tell an agent which tool to call instead:
+
+```ts
+const provider = Provider.lazyWith(
+  Effect.map(startServer, (started) => Http.client(started.url)),
+  (reason, call) =>
+    new Session.CallFailed({
+      kind: "unavailable",
+      message: `Cannot reach the server: ${reason}.${call.operation === "invoke" ? ` Call the MCP tool \`${call.id}\` instead.` : ""}`,
+    }),
+);
+```
+
 A provider that you write is a `Provider.Shape`. It can wrap a client, for example to choose who calls, or to change the input of one capability:
 
 ```ts

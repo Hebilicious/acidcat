@@ -29,6 +29,12 @@ export interface Shape {
  */
 export class Provider extends Context.Service<Provider, Shape>()("@acid-cat/core-effect/Provider") {}
 
+/** The operation of a provider that an operation of a `Provider.lazyWith` makes. */
+export type Call =
+  | { readonly operation: "capabilities" }
+  | { readonly operation: "invoke"; readonly id: string; readonly input: unknown }
+  | { readonly operation: "subscribe"; readonly id: string; readonly input: unknown };
+
 /**
  * A provider that runs `connect` on the first operation that reaches it, and gives each operation to the provider that
  * `connect` gives. `connect` runs at most one time: an operation that is interrupted while `connect` runs does not stop
@@ -36,18 +42,28 @@ export class Provider extends Context.Service<Provider, Shape>()("@acid-cat/core
  * ends with that call failure. Give it with a layer, `Layer.effect(Provider.Provider, Provider.lazy(connect))`, to
  * `App.forwardRest`, so that `--help` and the capabilities that the program runs itself do not connect.
  */
-export const lazy = <R>(connect: Effect.Effect<Shape, CallFailed, R>): Effect.Effect<Shape, never, R> =>
+export const lazy = <R>(connect: Effect.Effect<Shape, CallFailed, R>): Effect.Effect<Shape, never, R> => lazyWith(connect, (failed) => failed);
+
+/**
+ * A `Provider.lazy` whose `connect` fails with an error of the program, and `refuse` gives each operation that needs the
+ * provider its call failure from that error and the operation. `connect` still runs at most one time.
+ */
+export const lazyWith = <E, R>(connect: Effect.Effect<Shape, E, R>, refuse: (error: E, call: Call) => CallFailed): Effect.Effect<Shape, never, R> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<R>();
     const connection = yield* Effect.cached(Effect.forkDetach(Effect.provideContext(connect, context)));
-    const connected = Effect.flatMap(connection, Fiber.join);
+    const connected = (call: Call) =>
+      connection.pipe(
+        Effect.flatMap(Fiber.join),
+        Effect.mapError((error) => refuse(error, call)),
+      );
     return {
-      capabilities: Effect.flatMap(connected, (provider) => provider.capabilities),
+      capabilities: Effect.flatMap(connected({ operation: "capabilities" }), (provider) => provider.capabilities),
       invoke: (id, input) =>
-        connected.pipe(
+        connected({ operation: "invoke", id, input }).pipe(
           Effect.flatMap((provider) => provider.invoke(id, input)),
           Effect.catchTag("CallFailed", (failed) => Effect.succeed(callFailure(failed.kind, failed.message))),
         ),
-      subscribe: (id, input, options) => Effect.flatMap(connected, (provider) => provider.subscribe(id, input, options)),
+      subscribe: (id, input, options) => Effect.flatMap(connected({ operation: "subscribe", id, input }), (provider) => provider.subscribe(id, input, options)),
     };
   });
