@@ -19,6 +19,7 @@ const VALUE_ONLY_KEYWORDS = new Set([
 ]);
 const SHAPE_KEYWORDS = new Set(["$ref", "type", "enum", "properties", "required", "items", "additionalProperties"]);
 
+const TAG = "_tag";
 const VALUE = "serde_json::Value";
 const OBJECT = "serde_json::Map<String, serde_json::Value>";
 const DERIVE = "#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]";
@@ -94,13 +95,20 @@ function variantsOf(schema: JsonObject): readonly (readonly [variant: string, va
   return variants.length === 0 ? undefined : variants;
 }
 
-function rustTypes(definitionNames: ReadonlySet<string>, unique: (base: string) => string) {
+function referencedName(definitionNames: ReadonlySet<string>, schema: JsonObject): string | undefined {
+  const name = typeof schema.$ref === "string" ? REFERENCE.exec(schema.$ref)?.[1] : undefined;
+  const others = Object.keys(schema).some((keyword) => SHAPE_KEYWORDS.has(keyword) && keyword !== "$ref");
+  return name !== undefined && definitionNames.has(name) && isPlain(schema) && !others ? name : undefined;
+}
+
+function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlySet<string>, unique: (base: string) => string) {
   const blocks: string[] = [];
 
-  function fieldsOf(owner: string, schema: JsonObject, visibility = "pub "): readonly string[] {
+  function fieldsOf(owner: string, schema: JsonObject, { failure = false, visibility = "pub " } = {}): readonly string[] {
     const { properties, required } = objectShape(schema) ?? { properties: {}, required: [] };
     const fieldName = uniqueNames([]);
-    return Object.entries(properties).flatMap(([property, child]) => {
+    const listed = Object.entries(properties).filter(([property]) => !(failure && property === TAG));
+    return listed.flatMap(([property, child]) => {
       const name = fieldName(snakeCase(property));
       const type = formOf(child, owner + words(property));
       const optional = !required.includes(property);
@@ -115,18 +123,14 @@ function rustTypes(definitionNames: ReadonlySet<string>, unique: (base: string) 
   const braced = (head: string, lines: readonly string[], indent: string) =>
     lines.length === 0 ? `${head} {}` : `${head} {\n${lines.map((line) => indent + "    " + line).join("\n")}\n${indent}}`;
 
-  function referenced(schema: JsonObject): string | undefined {
-    const name = typeof schema.$ref === "string" ? REFERENCE.exec(schema.$ref)?.[1] : undefined;
-    const others = Object.keys(schema).some((keyword) => SHAPE_KEYWORDS.has(keyword) && keyword !== "$ref");
-    return name !== undefined && definitionNames.has(name) && isPlain(schema) && !others ? name : undefined;
-  }
+  const referenced = (schema: JsonObject) => referencedName(definitionNames, schema);
 
   function declare(name: string, schema: unknown): void {
     const slot = blocks.push("") - 1;
     const object = isJsonObject(schema) ? schema : {};
     const variants = variantsOf(object);
     if (isStruct(object)) {
-      blocks[slot] = `${DERIVE}\n${braced(`pub struct ${name}`, fieldsOf(name, object), "")}`;
+      blocks[slot] = `${DERIVE}\n${braced(`pub struct ${name}`, fieldsOf(name, object, { failure: failureTypes.has(name) }), "")}`;
     } else if (variants !== undefined) {
       const lines = variants.flatMap(([variant, value]) => [`#[serde(rename = ${rustString(value)})]`, `${variant},`]);
       blocks[slot] = `${DERIVE_ENUM}\n${braced(`pub enum ${name}`, lines, "")}`;
@@ -198,8 +202,13 @@ export function generateRust(catalog: CatalogDocument): string {
   }
   const typeNamesInUse = schemas.filter((schema) => schema.tag === undefined).map((schema) => schema.name);
   const unique = uniqueNames(["Option", "String", "Vec", ...typeNamesInUse]);
-  const types = rustTypes(new Set(Object.keys(definitions)), unique);
   const schemaOf = new Map(schemas.map((schema) => [schema.name, schema.schema]));
+  const definitionNames = new Set(Object.keys(definitions));
+  const failureTypes = new Set(declarations.flatMap(({ failures }) => failures.flatMap(([, name]) => {
+    const reference = referencedName(definitionNames, schemaOf.get(name) ?? {});
+    return reference === undefined ? [] : [reference];
+  })));
+  const types = rustTypes(definitionNames, failureTypes, unique);
 
   for (const schema of schemas) {
     if (schema.tag !== undefined) continue;
@@ -222,12 +231,12 @@ export function generateRust(catalog: CatalogDocument): string {
           conversions.push(`impl From<${reference}> for ${name} {\n    fn from(failure: ${reference}) -> Self {\n        ${name}::${variant}(failure)\n    }\n}`);
         }
       } else if (reference === undefined && objectShape(schema) !== undefined) {
-        variants.push(...rename, `    ${types.braced(variant, types.fieldsOf(name + variant, schema, ""), "    ")},`);
+        variants.push(...rename, `    ${types.braced(variant, types.fieldsOf(name + variant, schema, { failure: true, visibility: "" }), "    ")},`);
       } else {
         variants.push(...rename, `    ${variant}(${OBJECT}),`);
       }
     }
-    types.blocks.push(`${DERIVE}\n#[serde(tag = "_tag")]\npub enum ${name} {\n${variants.join("\n")}\n}`, ...conversions);
+    types.blocks.push(`${DERIVE}\n#[serde(tag = ${rustString(TAG)})]\npub enum ${name} {\n${variants.join("\n")}\n}`, ...conversions);
   }
 
   const functionName = uniqueNames(["application", "declarations"]);
