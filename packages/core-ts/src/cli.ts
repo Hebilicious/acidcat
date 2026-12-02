@@ -239,28 +239,24 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
 
   const watch = async (rest: readonly string[]): Promise<number> => {
     const [id, ...args] = rest;
-    const { flagArgs, resume } = isHelp(args) ? { flagArgs: args, resume: {} } : resumeFlags(args);
     if (id === undefined) throw new UsageError("Give the id of an event.", CLI_EXIT_CODES["invalid-input"]);
     const event = catalog.events === undefined ? undefined : ownMember(catalog.events, id);
-    let input: unknown = {};
-    if (event !== undefined) {
-      const schema = cliInputSchema(event.input ?? { type: "object" }, types);
-      if (isHelp(flagArgs)) {
-        io.stdout(cliHelp(cliEventUsage(options.name, id, event.input === undefined ? undefined : schema), event.description));
-        return CLI_EXIT_CODES.value;
-      }
-      if (schema.properties !== undefined) {
-        input = await flagsInput(flagArgs, schema);
-      } else {
-        const [text = "{}", extra] = flagArgs;
-        if (extra !== undefined) throw new UsageError(`Unexpected argument ${extra}.`, CLI_EXIT_CODES["invalid-input"]);
-        const json = await jsonInput(text);
-        try {
-          input = JSON.parse(json);
-        } catch {
-          return print({ kind: "invalid-input", message: "The input is not JSON." });
-        }
-      }
+    if (event === undefined) return await follow(id, {}, {});
+    const schema = cliInputSchema(event.input ?? { type: "object" }, types);
+    if (isHelp(args)) {
+      io.stdout(cliHelp(cliEventUsage(options.name, id, event.input === undefined ? undefined : schema), event.description));
+      return CLI_EXIT_CODES.value;
+    }
+    const { flagArgs, resume } = resumeFlags(flagsAndValues({ kind: "event" }, schema, args));
+    if (schema.properties !== undefined) return await follow(id, await flagsInput(flagArgs, schema), resume);
+    const [text = "{}", extra] = flagArgs;
+    if (extra !== undefined) throw new UsageError(`Unexpected argument ${extra}.`, CLI_EXIT_CODES["invalid-input"]);
+    const json = await jsonInput(text);
+    let input: unknown;
+    try {
+      input = JSON.parse(json);
+    } catch {
+      return print({ kind: "invalid-input", message: "The input is not JSON." });
     }
     return await follow(id, input, resume);
   };
@@ -292,7 +288,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       return CLI_EXIT_CODES.value;
     }
     const schema = cliAliasInput(catalog, alias) ?? NO_FLAGS;
-    const read = positionalAsFlags(alias, schema, rest);
+    const read = flagsAndValues(alias, schema, rest);
     const { flagArgs, resume } = alias.kind === "event" ? resumeFlags(read) : { flagArgs: read, resume: {} };
     const run = async (input: unknown): Promise<number> =>
       alias.kind === "event" ? await follow(alias.id, input, resume) : await invoke(alias.id, input);
@@ -447,11 +443,11 @@ const jsonOf = (value: unknown): unknown => {
 
 type Resume = { cursor?: string; maxAgeMs?: number };
 
-function positionalAsFlags(alias: CliAlias, schema: JsonObject, args: readonly string[]): readonly string[] {
-  if (alias.arguments === undefined) return args;
-  const read = cliReadArguments(args, cliPositions(alias, schema), cliValueFlags(alias, schema));
+function flagsAndValues(command: Pick<CliAlias, "kind" | "arguments">, schema: JsonObject, args: readonly string[]): readonly string[] {
+  const readsFlags = command.kind === "event" ? schema.properties !== undefined : command.arguments !== undefined;
+  if (!readsFlags) return args;
+  const read = cliReadArguments(args, cliPositions(command, schema), cliValueFlags(command, schema));
   if ("missingValue" in read) throw new UsageError(`The flag ${read.missingValue} needs a value.`, CLI_EXIT_CODES["invalid-input"]);
-  if ("unexpected" in read) throw new UsageError(`Unexpected argument ${read.unexpected}.`, CLI_EXIT_CODES["invalid-input"]);
   return read.args;
 }
 

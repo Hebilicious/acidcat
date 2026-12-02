@@ -1044,26 +1044,7 @@ async fn run_alias(
     }
     let schema = schema.unwrap_or_else(no_flags);
     let is_event = alias.kind == AliasKind::Event;
-    let args = match read_arguments(
-        args,
-        &positions(alias, &schema),
-        &value_flags(alias, &schema),
-    ) {
-        _ if alias.arguments.is_empty() => args.to_vec(),
-        ArgumentsRead::Read(args) => args,
-        ArgumentsRead::Unexpected(arg) => {
-            return Err(usage_error(
-                format!("Unexpected argument {arg}."),
-                exit::INVALID_INPUT,
-            ));
-        }
-        ArgumentsRead::MissingValue(flag) => {
-            return Err(usage_error(
-                format!("The flag {flag} needs a value."),
-                exit::INVALID_INPUT,
-            ));
-        }
-    };
+    let args = flags_and_values(alias.kind, &alias.arguments, &schema, args)?;
     let Resume {
         flags: args,
         cursor,
@@ -1122,56 +1103,46 @@ async fn watch(
     args: &[String],
     io: &mut CliIo,
 ) -> Result<i32, UsageError> {
+    let Some((id, args)) = args.split_first() else {
+        return Err(usage_error("Give the id of an event.", exit::INVALID_INPUT));
+    };
+    let Some(event) = catalog
+        .get("events")
+        .and_then(|events| events.get(id.as_str()))
+    else {
+        return Ok(follow(provider, printer, id, json!({}), None, None, io).await);
+    };
+    let schema = cli_input_schema(
+        event.get("input").unwrap_or(&json!({ "type": "object" })),
+        types,
+    );
+    if is_help(args) {
+        let usage = event_usage(program, id, event.get("input").map(|_| &schema));
+        (io.stdout)(&help(&usage, description_of(event)));
+        return Ok(exit::VALUE);
+    }
     let Resume {
         flags,
         cursor,
         max_age_ms,
-    } = if is_help(args) {
-        Resume {
-            flags: args.to_vec(),
-            cursor: None,
-            max_age_ms: None,
-        }
+    } = resume_flags(&flags_and_values(AliasKind::Event, &[], &schema, args)?)?;
+    let input = if schema.get("properties").is_some() {
+        Value::Object(parse_flags(&flags, &schema, io)?)
     } else {
-        resume_flags(args)?
-    };
-    let Some((id, flags)) = flags.split_first() else {
-        return Err(usage_error("Give the id of an event.", exit::INVALID_INPUT));
-    };
-    let mut input = json!({});
-    if let Some(event) = catalog
-        .get("events")
-        .and_then(|events| events.get(id.as_str()))
-    {
-        let schema = cli_input_schema(
-            event.get("input").unwrap_or(&json!({ "type": "object" })),
-            types,
-        );
-        if is_help(flags) {
-            let usage = event_usage(program, id, event.get("input").map(|_| &schema));
-            (io.stdout)(&help(&usage, description_of(event)));
-            return Ok(exit::VALUE);
+        if let Some(extra) = flags.get(1) {
+            return Err(usage_error(
+                format!("Unexpected argument {extra}."),
+                exit::INVALID_INPUT,
+            ));
         }
-        if schema.get("properties").is_some() {
-            input = Value::Object(parse_flags(flags, &schema, io)?);
-        } else {
-            if let Some(extra) = flags.get(1) {
-                return Err(usage_error(
-                    format!("Unexpected argument {extra}."),
-                    exit::INVALID_INPUT,
-                ));
-            }
-            match serde_json::from_str(&json_text(flags.first(), io)?) {
-                Ok(parsed) => input = parsed,
-                Err(_) => {
-                    return Ok(printer.call_failure(
-                        io,
-                        &CallFailure::new(Kind::InvalidInput, "The input is not JSON."),
-                    ));
-                }
-            }
-        }
-    }
+        let Ok(parsed) = serde_json::from_str(&json_text(flags.first(), io)?) else {
+            return Ok(printer.call_failure(
+                io,
+                &CallFailure::new(Kind::InvalidInput, "The input is not JSON."),
+            ));
+        };
+        parsed
+    };
     Ok(follow(provider, printer, id, input, cursor, max_age_ms, io).await)
 }
 
@@ -2097,8 +2068,8 @@ struct Position {
     repeated: bool,
 }
 
-fn positions(alias: &Alias, input: &Value) -> Vec<Position> {
-    positional_properties(input, &alias.arguments)
+fn positions(arguments: &[String], input: &Value) -> Vec<Position> {
+    positional_properties(input, arguments)
         .map(|(name, _, items)| Position {
             name: name.clone(),
             repeated: items.is_some(),
@@ -2106,10 +2077,10 @@ fn positions(alias: &Alias, input: &Value) -> Vec<Position> {
         .collect()
 }
 
-fn value_flags(alias: &Alias, input: &Value) -> Vec<String> {
+fn value_flags(kind: AliasKind, input: &Value) -> Vec<String> {
     let properties = object_at(input, "properties");
     let definitions = object_at(input, "$defs");
-    let resume = if alias.kind == AliasKind::Event {
+    let resume = if kind == AliasKind::Event {
         RESUME_FLAGS.as_slice()
     } else {
         &[]
@@ -2124,10 +2095,35 @@ fn value_flags(alias: &Alias, input: &Value) -> Vec<String> {
         .collect()
 }
 
+fn flags_and_values(
+    kind: AliasKind,
+    arguments: &[String],
+    schema: &Value,
+    args: &[String],
+) -> Result<Vec<String>, UsageError> {
+    let reads_flags = match kind {
+        AliasKind::Event => schema.get("properties").is_some(),
+        AliasKind::Capability => !arguments.is_empty(),
+    };
+    if !reads_flags {
+        return Ok(args.to_vec());
+    }
+    match read_arguments(
+        args,
+        &positions(arguments, schema),
+        &value_flags(kind, schema),
+    ) {
+        ArgumentsRead::Read(args) => Ok(args),
+        ArgumentsRead::MissingValue(flag) => Err(usage_error(
+            format!("The flag {flag} needs a value."),
+            exit::INVALID_INPUT,
+        )),
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum ArgumentsRead {
     Read(Vec<String>),
-    Unexpected(String),
     MissingValue(String),
 }
 
@@ -2175,16 +2171,22 @@ fn read_arguments(
     let mut read = Vec::new();
     let mut next = 0;
     for (arg, role) in args.iter().zip(&roles) {
-        if *role != Role::Positional {
-            read.push(arg.clone());
-            continue;
-        }
-        let Some(position) = open.get(next) else {
-            return ArgumentsRead::Unexpected(arg.clone());
-        };
-        read.push(format!("--{}={arg}", position.name));
-        if !position.repeated {
-            next += 1;
+        match role {
+            Role::Flag => read.push(arg.clone()),
+            Role::FlagValue => {
+                if let Some(flag) = read.last_mut() {
+                    *flag = format!("{flag}={arg}");
+                }
+            }
+            Role::Positional => match open.get(next) {
+                Some(position) => {
+                    read.push(format!("--{}={arg}", position.name));
+                    if !position.repeated {
+                        next += 1;
+                    }
+                }
+                None => read.push(arg.clone()),
+            },
         }
     }
     ArgumentsRead::Read(read)

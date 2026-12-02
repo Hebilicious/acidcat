@@ -26,8 +26,12 @@ function commandLine(args: readonly string[], sensors = new Sensors(), signal?: 
   return { code, out, err };
 }
 
-test("watch with an unknown flag has exit code 3", async () => {
-  assert.equal(await commandLine(["watch", "sensor.reading.changed", "--floor", "1"]).code, 3);
+test("an unknown flag before a value has exit code 3 and names the flag, through watch and through an alias of an event", () => {
+  const fixture = bundledProgram("test/fixture-cli.ts");
+  for (const args of [["watch", "fixture.ticks", "--count", "1", "--nope", "x"], ["ticks", "--nope", "x"]]) {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [fixture, ...args], { encoding: "utf-8" });
+    assert.deepEqual({ status, stdout, stderr }, { status: 3, stdout: "", stderr: "Unknown flag --nope.\n" }, args.join(" "));
+  }
 });
 
 test("in a process, a command line that breaks a rule stops when it starts, with the message and the exit code 5", () => {

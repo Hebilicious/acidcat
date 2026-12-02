@@ -167,6 +167,8 @@ const ValueFlagsOfCommands = Context.Reference<ReadonlyArray<ValueFlagsOfCommand
  */
 const aliasSubcommandName = (name: string): string => `\u0000${name}`;
 
+const UNKNOWN_EVENT = aliasSubcommandName("watch");
+
 const withoutAliasMarks = (text: string): string => text.replaceAll("\u0000", "");
 
 /** The formatter of `effect/cli` escapes the NUL of a command in an error, so the command loses it before. */
@@ -248,19 +250,22 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
   const paths = Context.get(command.annotations, CommandPaths);
   const valueFlagsOfCommands = Context.get(command.annotations, ValueFlagsOfCommands);
   const withValuesOfTheCommand = (args: readonly string[]) => {
+    const [first, id] = args;
     const found = valueFlagsOfCommands.find(({ path }) => path.every((word, index) => args[index] === word));
-    return found === undefined || isHelp(args) ? args : withFlagValuesJoined(args, found.valueFlags);
+    if (first === "watch" && id !== undefined && !id.startsWith("-") && found === undefined) return [UNKNOWN_EVENT, id];
+    if (found === undefined) return args;
+    return isHelp(args) ? args.filter((arg) => arg !== "--") : withFlagValuesJoined(args, found.valueFlags);
   };
   const settings = Context.get(command.annotations, OutputSettings);
   const claimed = new Set(settings?.flags?.flatMap(({ names }) => names) ?? []);
   const sharedPrefixes = Context.get(command.annotations, SharedPrefixes);
   const isSharedPrefix = (commandPath: readonly string[]) => sharedPrefixes.has(pathKey(commandPath.slice(1)));
   const isInvalidSharedPrefix = (error: CliError.CliError) => error._tag === "ShowHelp" && error.errors.length > 0 && isSharedPrefix(error.commandPath);
-  const dispatch = (given: readonly string[]) =>
+  const dispatch = (args: readonly string[]) =>
     Effect.gen(function* () {
-    const runWith = Command.runWith(command, { version: options.version });
+    const run = Command.runWith(command, { version: options.version });
+    const runWith = (prepared: readonly string[]) => run(dashesAsArguments(prepared));
     const { builtIns } = yield* CliConfig.CliConfig;
-    const args = dashesAsArguments(given);
     if (aliases.length === 0) return yield* runWith(withValuesOfTheCommand(args));
     const taken = new Set(globalFlagsOfEveryCommand(command, builtIns).flatMap(flagNames));
     const clash = aliases.find(({ name }) => name.startsWith("--") && taken.has(name.slice(2)));
@@ -276,12 +281,12 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
         const subcommand = aliasSubcommandName(alias.name);
         if (alias.positions.length === 0) return yield* runWith([subcommand, ...withFlagValuesJoined(rest, alias.valueFlags)]);
         const read = cliReadArguments(rest, alias.positions, alias.valueFlags);
-        if (!("args" in read)) {
-          yield* Console.error("missingValue" in read ? `The flag ${read.missingValue} needs a value.` : `Unexpected argument ${read.unexpected}.`);
+        if ("missingValue" in read) {
+          yield* Console.error(`The flag ${read.missingValue} needs a value.`);
           process.exitCode = CLI_EXIT_CODES["invalid-input"];
           return;
         }
-        return yield* runWith([subcommand, ...withFlagValuesJoined(read.args, alias.valueFlags)]);
+        return yield* runWith([subcommand, ...read.args]);
       });
     const named = cliAliasOfArgs(aliases, paths, args);
     if (named !== undefined && "unknownCommand" in named) {
@@ -363,18 +368,12 @@ const longFlagName = (arg: string): string => arg.slice(2).split("=", 1)[0] ?? "
 
 /**
  * `effect/cli` reads a `--` as the end of the flags (spec/surfaces/cli.md: after the first argument, it is an
- * argument). A `--` after a long flag with no value becomes the value of the flag. For any other `--`, a second `--`
- * goes before it, so that `effect/cli` reads it as a positional argument.
+ * argument). The values of the flags are joined before, so a `--` that is left is no value: a second `--` goes before
+ * it, so that `effect/cli` reads it as a positional argument.
  */
 function dashesAsArguments(args: readonly string[]): readonly string[] {
-  const result: string[] = [];
-  for (const [index, arg] of args.entries()) {
-    const previous = result.at(-1);
-    if (arg !== "--") result.push(arg);
-    else if (previous !== undefined && previous.startsWith("--") && previous.length > 2 && !previous.includes("=")) result[result.length - 1] = `${previous}=--`;
-    else return [...result, "--", ...args.slice(index)];
-  }
-  return result;
+  const index = args.indexOf("--");
+  return index === -1 ? args : [...args.slice(0, index), "--", ...args.slice(index)];
 }
 
 /**
@@ -655,6 +654,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     const watcher = followCommand(id, id, schema, undefined, (made) => made.pipe(Command.withDescription(event.description), Command.annotate(HelpText, help)));
     return { watcher, path: ["watch", id], valueFlags: cliValueFlags({ kind: "event" }, schema) };
   });
+  const watchUnknownEvent = Command.make(UNKNOWN_EVENT, { id: Argument.String("id") }, ({ id }) => follow(id, {}, {})).pipe(Command.unlisted);
   const watch = Command.make("watch").pipe(
     Command.withDescription(
       options.output === undefined
@@ -700,7 +700,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
 
   return Command.make(options.name).pipe(
     Command.withDescription(options.description ?? app.description ?? app.title ?? options.name),
-    Command.withSubcommands([call, list, watch, ...group(leaves, [], usages), ...aliasCommands.map(({ subcommand }) => subcommand)]),
+    Command.withSubcommands([call, list, watch, watchUnknownEvent, ...group(leaves, [], usages), ...aliasCommands.map(({ subcommand }) => subcommand)]),
     Command.annotate(
       Aliases,
       aliasCommands.map(({ entry }) => entry),

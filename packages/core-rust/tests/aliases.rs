@@ -92,6 +92,28 @@ fn a_first_double_dash_is_not_an_argument() {
     assert_eq!(fixture_cli(&["--", "say", "--text", "hi"]), plain);
 }
 
+#[test]
+fn an_unknown_flag_before_a_value_has_exit_code_3_and_names_the_flag_through_watch_and_through_an_alias_of_an_event()
+ {
+    for args in [
+        &["watch", "fixture.ticks", "--count", "1", "--nope", "x"][..],
+        &["ticks", "--nope", "x"],
+    ] {
+        let output = Command::new(fixture())
+            .arg("cli")
+            .args(args)
+            .output()
+            .expect("the fixture runs");
+        assert_eq!(output.status.code(), Some(exit::INVALID_INPUT), "{args:?}");
+        assert_eq!(output.stdout, b"", "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "Unknown flag --nope.\n",
+            "{args:?}"
+        );
+    }
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct Reading {
     room: String,

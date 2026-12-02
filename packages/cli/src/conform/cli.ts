@@ -368,6 +368,7 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
     const helps = ["fixture.raw", "fixture.read", "fixture.switch.set"].map((id) => ({ id, args: [...id.split("."), "--help"] }));
     helps.push({ id: "fixture.echo", args: ["fixture", "echo", "--text", "hello", "--help"] });
     helps.push({ id: "fixture.echo", args: ["fixture", "echo", "--text", "--help"] });
+    helps.push({ id: "fixture.echo", args: ["fixture", "echo", "--", "--help"] });
     await Promise.all(
       helps.map(async ({ id, args }) => {
         const { usage, description } = entry(entries, id);
@@ -400,6 +401,7 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
     const { usage, description } = entry(await listed(signal), "fixture.ticks");
     expectHelp(await run(signal, "watch", "fixture.ticks", "--help"), usage, description);
     expectHelp(await run(signal, "watch", "fixture.ticks", "--cursor", "--help"), usage, description);
+    expectHelp(await run(signal, "watch", "fixture.ticks", "--", "--help"), usage, description);
   });
   check("--help after a shared prefix writes its command list to standard output", `${RULE}#commands`, async (signal) => {
     const entries = await listed(signal);
@@ -484,6 +486,7 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
       [{ n: 2 }],
       "the data of the occurrences after the cursor 1, with the key --cursor",
     );
+    expectEqual(await tickData(signal, "--key", "--cursor", "--cursor", "1"), [{ n: 2 }], "the data of the occurrences with the key --cursor, after the cursor 1");
   });
   check("an alias of an event takes the flags of the input of its event", ALIASES, async (signal) => {
     expectEqual(
@@ -624,12 +627,29 @@ function checkWatch(check: Define, command: readonly string[]): void {
     expectEqual(occurrencesIn(result.stdout, "fixture.broken").map((occurrence) => occurrence.data), [{ n: 1 }], "the data of the occurrences");
     expect(/"kind":"internal"/.test(result.stderr), `standard error must contain the call failure internal, got ${JSON.stringify(result.stderr)}`);
   });
+  check("watch of an event outside the target fails as unknown-capability with exit code 2, also with --help", EVENTS, async (signal) => {
+    for (const args of [["watch", "fixture.secret"], ["watch", "fixture.secret", "--help"]]) {
+      const result = await run(signal, ...args);
+      expectEqual(result.code, 2, `exit code of ${args.join(" ")}`);
+      expectEqual(result.stdout, "", `standard output of ${args.join(" ")}`);
+      expect(/"kind":"unknown-capability"/.test(result.stderr), `standard error of ${args.join(" ")} must contain the call failure unknown-capability, got ${JSON.stringify(result.stderr)}`);
+    }
+  });
+  check("watch reads its arguments from left to right, so a flag that takes a value takes --cursor as its value", EVENTS, async (signal) => {
+    const result = await run(signal, "watch", "fixture.ticks", "--count", "3", "--key", "--cursor", "--cursor", "1");
+    expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
+    expectEqual(
+      occurrencesIn(result.stdout, "fixture.ticks").map((occurrence) => occurrence.data),
+      [{ n: 2 }, { n: 3 }],
+      "the data of the occurrences with the key --cursor, after the cursor 1",
+    );
+  });
   for (const [name, args, code] of [
     ["watch with no event id has exit code 3", ["watch"], 3],
     ["watch with invalid input has exit code 3", ["watch", "fixture.ticks", "--count", "101"], 3],
     ["watch with a missing required flag has exit code 3", ["watch", "fixture.ticks"], 3],
     ["watch with an unknown flag has exit code 3", ["watch", "fixture.ticks", "--count", "1", "--nope", "x"], 3],
-    ["watch of an event outside the target has exit code 2", ["watch", "fixture.secret"], 2],
+    ["watch with a -- after the value of a flag has exit code 3", ["watch", "fixture.ticks", "--count", "1", "--key", "--cursor", "--"], 3],
     ["watch with a --max-age-ms that is not an integer has exit code 3", ["watch", "fixture.ticks", "--count", "1", "--max-age-ms", "soon"], 3],
     ["watch with a --max-age-ms that is a fraction has exit code 3", ["watch", "fixture.ticks", "--count", "1", "--max-age-ms", "1.5"], 3],
   ] as const) {
