@@ -94,20 +94,21 @@ export function mcpApi(options: McpApiOptions = {}) {
   const serverCard = { name: "dev.acid-cat/aircon" };
   const withEvents = Mcp.withEvents(aircon, unit, application.handler, { allowedOrigins, serverCard });
   const surface = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp", serverCard });
+  const textOnly = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-text", serverCard, textOnly: true });
   // For clients that still open the session with the `initialize` handshake of revision 2025-11-25 or 2025-06-18.
-  const legacy = Mcp.withHandshake(
-    Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard }),
-  );
+  const beforeHandshake = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard });
+  const legacy = Mcp.withHandshake(beforeHandshake);
 
   return {
     handler: (request: Request): Promise<Response> => {
       const path = new URL(request.url).pathname;
       if (path === "/capabilities/mcp-legacy" || path.startsWith("/capabilities/mcp-legacy/")) return legacy(request);
+      if (path === "/capabilities/mcp-text" || path.startsWith("/capabilities/mcp-text/")) return textOnly(request);
       return path.startsWith("/capabilities/") ? surface(request) : withEvents(request);
     },
     statusListeners: () => SubscriptionRef.getUnsafe(Context.get(built, Unit).statusListeners),
     dispose: async () => {
-      await withEvents.dispose();
+      await Promise.all([withEvents.dispose(), surface.dispose(), beforeHandshake.dispose(), textOnly.dispose()]);
       await application.dispose();
     },
   };

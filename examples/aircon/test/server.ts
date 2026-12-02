@@ -62,7 +62,7 @@ export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(contex
   assert.deepEqual([port.code, port.stdout], [3, ""]);
   const listed: unknown = JSON.parse((await aircon(process.env, "list")).stdout);
   assert.partialDeepStrictEqual(withId(listed, "aircon.server.run"), { usage: "aircon aircon server run [--port <integer>]", aliases: ["aircon serve [--port <integer>]"] });
-  assert.partialDeepStrictEqual(withId(listed, "aircon.mcp.serve"), { usage: "aircon aircon mcp serve", aliases: ["aircon mcp"] });
+  assert.partialDeepStrictEqual(withId(listed, "aircon.mcp.serve"), { usage: "aircon aircon mcp serve [--textOnly]", aliases: ["aircon mcp [--textOnly]"] });
 
   const server = await startServer(context, program);
   const taken = new URL(server.url).port;

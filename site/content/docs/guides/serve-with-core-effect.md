@@ -159,6 +159,8 @@ NodeMcp.main(aircon, unitLayer, { name: "aircon", version: "1.0.0" });
 
 Effect logs go to standard error. Do not write to standard output from a capability.
 
+With `textOnly: true`, the options of `Mcp.toWebHandler`, `NodeMcp.main` and `Mcp.serveStdio` serve the tools as [text only](/spec/surfaces/mcp/#tools): no tool has `outputSchema`, and a tool result gives its value once, as JSON text, with no `structuredContent`. This costs an agent fewer tokens. The option is off by default.
+
 ### Typed calls
 
 ```ts

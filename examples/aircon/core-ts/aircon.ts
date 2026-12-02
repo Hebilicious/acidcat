@@ -41,8 +41,8 @@ const serverRun = capability({
 
 const mcpServe = capability({
   ...catalog.airconMcpServe,
-  run: async (_, { application }) => {
-    await runMcpStdio(application, { name: "aircon", version: "0.1.0" });
+  run: async ({ textOnly }, { application }) => {
+    await runMcpStdio(application, { name: "aircon", version: "0.1.0", textOnly });
     return ok(null);
   },
 });

@@ -145,7 +145,10 @@ fn lock_gates<L>(gates: &KeyGates<L>) -> std::sync::MutexGuard<'_, HashMap<Strin
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub(crate) fn list_tools<C: Send + Sync + 'static>(session: &Session<C>) -> Vec<Value> {
+pub(crate) fn list_tools<C: Send + Sync + 'static>(
+    session: &Session<C>,
+    text_only: bool,
+) -> Vec<Value> {
     let empty = Map::new();
     let catalog = session.catalog();
     let types = catalog
@@ -167,7 +170,8 @@ pub(crate) fn list_tools<C: Send + Sync + 'static>(session: &Session<C>) -> Vec<
                 "description": capability.get("description").cloned().unwrap_or(Value::Null),
                 "inputSchema": tool_input_schema(capability, types),
             });
-            if let Some(output) = capability.get("output").map(|output| bundle(output, types))
+            if !text_only
+                && let Some(output) = capability.get("output").map(|output| bundle(output, types))
                 && output.get("type") == Some(&json!("object"))
             {
                 tool["outputSchema"] = output;
@@ -257,6 +261,7 @@ pub(crate) async fn call_tool<C: Send + Sync + 'static>(
     session: &Session<C>,
     params: &Map<String, Value>,
     cancel: &CancellationToken,
+    text_only: bool,
 ) -> Result<Value, RpcError> {
     let name = params
         .get("name")
@@ -276,7 +281,10 @@ pub(crate) async fn call_tool<C: Send + Sync + 'static>(
         .cloned()
         .unwrap_or_else(|| json!({}));
     let outcome = session.invoke(name, input, cancel).await;
-    Ok(tool_result(&outcome, has_object_output(session, name)))
+    Ok(tool_result(
+        &outcome,
+        !text_only && has_object_output(session, name),
+    ))
 }
 
 pub(crate) fn serves_events<C: Send + Sync + 'static>(session: &Session<C>) -> bool {

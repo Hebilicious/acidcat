@@ -303,6 +303,20 @@ function checkFailureUpToDate(value: unknown, path: Path, issues: Issues): value
 }
 export const FailureUpToDate = failure(checkFailureUpToDate, { "properties":{"version":{"type":"string"}},"required":["version"],"type":"object", $defs });
 
+export type AirconMcpServeInput = { readonly "textOnly"?: boolean };
+function checkAirconMcpServeInput(value: unknown, path: Path, issues: Issues): value is AirconMcpServeInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (Object.hasOwn(value, "textOnly")) {
+      const value1 = value["textOnly"];
+      if (!(typeof value1 === "boolean")) report(issues, [...path, "textOnly"], "must be a boolean");
+    }
+  }
+  return issues.length === count;
+}
+export const AirconMcpServeInput = standard(checkAirconMcpServeInput, { "properties":{"textOnly":{"type":"boolean"}},"type":"object", $defs });
+
 export type AirconModeSetInput = { readonly "mode": Mode };
 function checkAirconModeSetInput(value: unknown, path: Path, issues: Issues): value is AirconModeSetInput {
   const count = issues.length;
@@ -486,6 +500,7 @@ export const airconMcpServe = {
   id: "aircon.mcp.serve",
   "description": "Serve the unit to one agent through standard input and output.",
   "audience": ["cli"],
+  input: AirconMcpServeInput,
 } as const;
 
 export const airconModeSet = {

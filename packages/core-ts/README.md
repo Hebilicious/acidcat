@@ -215,6 +215,8 @@ export const aircon = defineApp<Context>({ ...catalog.application, capabilities:
 | `serve(handler, options)` from `@acid-cat/core-ts/node` | MCP and HTTP | A Node.js server. See [Serve on Node.js](#serve-on-nodejs) |
 | `serveUntilCancelled(handler, options)` from `@acid-cat/core-ts/node` | MCP and HTTP | The work of a capability that serves until its call is cancelled. See [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) |
 
+`textOnly: true` of `mcpHandler` and `runMcpStdio` serves the tools as [text only](../../spec/surfaces/mcp.md#tools): no tool has `outputSchema`, and a tool result gives the value only as JSON text, with no `structuredContent`. An agent then reads each value once. The default is `false`.
+
 Options that tune event delivery:
 
 | Option | Of | Default | Meaning |

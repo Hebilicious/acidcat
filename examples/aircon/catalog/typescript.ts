@@ -147,6 +147,7 @@ export function airconCatalog(): Catalog {
     .capability("aircon.mcp.serve", {
       description: "Serve the unit to one agent through standard input and output.",
       audience: ["cli"],
+      input: { type: "object", properties: { textOnly: { type: "boolean" } } },
     })
     .capability("aircon.firmware.update", {
       description: "Install the latest firmware. The unit restarts and is offline for about a minute.",

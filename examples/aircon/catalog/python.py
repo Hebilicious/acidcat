@@ -184,6 +184,7 @@ def aircon_catalog() -> Catalog:
         "aircon.mcp.serve",
         description="Serve the unit to one agent through standard input and output.",
         audience=["cli"],
+        input={"type": "object", "properties": {"textOnly": {"type": "boolean"}}},
     )
     catalog.capability(
         "aircon.firmware.update",

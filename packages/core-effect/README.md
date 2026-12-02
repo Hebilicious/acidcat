@@ -281,6 +281,7 @@ NodeMcp.main(aircon, unitLayer, { name: "aircon", version: "1.0.0" });
 The [stdio transport](../../spec/surfaces/mcp.md#stdio) defines sessions, revisions, `notifications/tools/list_changed` and cancellation. Package specifics:
 
 - `Mcp.serveStdio(app, options)` runs on the `effect` `Stdio` service, for any runtime, and completes when standard input ends. `Mcp.layerStdio(app, options)` is the same server as a layer.
+- `textOnly: true` serves the tools as [text only](../../spec/surfaces/mcp.md#tools): no tool has `outputSchema`, and a tool result gives the value only as JSON text, with no `structuredContent`. `Mcp.toWebHandler`, `Mcp.makeHandle` and `Mcp.handle` take the same option. The default is `false`.
 - Effect logs go to standard error. Do not write to standard output from a capability.
 - Events: push and poll ([Events over MCP](#events-over-mcp)). The process has no principal, and webhook delivery answers `Unsupported`.
 

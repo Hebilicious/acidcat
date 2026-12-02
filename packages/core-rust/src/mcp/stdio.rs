@@ -31,6 +31,9 @@ pub struct McpStdioOptions {
     pub version: String,
     /// Guidance for a model about the whole server. The default is the description of the application.
     pub instructions: Option<String>,
+    /// Serve the tools as text only (spec/surfaces/mcp.md#tools): no tool has `outputSchema`, and a tool result gives
+    /// a value only as its text content, with no `structuredContent`. The default is `false`.
+    pub text_only: bool,
     /// The target that the server serves. The default is `mcp`.
     pub target: String,
     /// The time with nothing sent on an `events/stream` request after which the server sends a heartbeat.
@@ -48,6 +51,7 @@ impl McpStdioOptions {
             name: name.into(),
             version: version.into(),
             instructions: None,
+            text_only: false,
             target: "mcp".into(),
             heartbeat: KEEPALIVE,
             buffer_limit: DEFAULT_BUFFER_LIMIT,
@@ -368,12 +372,15 @@ impl<C: Send + Sync + 'static> Server<C> {
                 return self
                     .answer(
                         &id,
-                        Ok(complete(json!({ "tools": list_tools(session) }), true)),
+                        Ok(complete(
+                            json!({ "tools": list_tools(session, self.options.text_only) }),
+                            true,
+                        )),
                     )
                     .await;
             }
             "tools/call" => {
-                let answer = call_tool(session, &params, &token).await;
+                let answer = call_tool(session, &params, &token, self.options.text_only).await;
                 // The server does not answer a cancelled request.
                 if !token.is_cancelled() {
                     self.answer(&id, answer.map(|result| complete(result, false)))

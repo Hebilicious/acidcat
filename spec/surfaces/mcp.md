@@ -16,6 +16,7 @@ A server serves one transport or both. The rules for the [server](#server) and t
 
 - **Names and listing.** `tools/list` gives one tool for each available capability in the target. An unavailable capability is not listed. A call to it gets the same answer as a call to an unknown tool. The `name` of the tool is the id. Its `description` is the description of the capability. Its `inputSchema` is the [bundled](../catalog.md#bundling) input schema. A property of the input schema can have the member `x-mcp-header` (see [Header annotations](#header-annotations)). The tool gives it unchanged, and the server checks the header that it names through [HTTP](#headers).
 - **Output schema.** If the bundled output schema has `"type": "object"`, the tool gives it as `outputSchema`. If not, the tool has no `outputSchema`.
+- **Text only.** A server MAY have an option that serves the tools as text only. With this option, no tool has `outputSchema`, so a tool result gives a value only as its text content. The option is off by default.
 - **Hints.** For a `readOnly` capability, `annotations.readOnlyHint` is `true`. If the capability has `destructive`, `annotations.destructiveHint` has the same value. If the capability has `idempotent`, `annotations.idempotentHint` has the same value. If the capability does not have one of these two members, the tool has no annotation for it, or the default value of MCP: `destructiveHint: true` and `idempotentHint: false`. A client cannot see a difference between the two forms. MCP gives these two annotations a meaning only when `readOnlyHint` is `false`.
 - **Cancellation.** When the client cancels the request of a call, the call is cancelled. Each transport tells how the client cancels a request. The server does not have to answer a cancelled call.
 - **Outcomes.**
@@ -234,6 +235,8 @@ The client starts the server as a process. The client writes JSON-RPC messages t
 *This section is not normative.*
 
 Push delivery holds the state of a subscription only for the time of the `events/stream` request. Poll and webhook delivery keep a subscription between requests, in a session of its own. A server through HTTP keeps no other state between requests. Webhook delivery is off by default because it needs the identity of each client, an endpoint that agrees, and a network policy that the deployment chooses.
+
+A tool result with `structuredContent` also gives the value as text, so a client that reads both reads each value twice. Text only gives each value once, which costs an agent fewer tokens. A client that checks values against `outputSchema` keeps the default.
 
 MCP gives an unknown tool as a protocol error. All other problems come back as tool results, so that a model can see them and correct its call.
 

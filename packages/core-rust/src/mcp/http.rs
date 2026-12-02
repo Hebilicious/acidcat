@@ -37,6 +37,9 @@ pub struct McpOptions {
     pub version: String,
     /// Guidance for a model about the whole server. The default is the description of the application.
     pub instructions: Option<String>,
+    /// Serve the tools as text only (spec/surfaces/mcp.md#tools): no tool has `outputSchema`, and a tool result gives
+    /// a value only as its text content, with no `structuredContent`. The default is `false`.
+    pub text_only: bool,
     /// The origins that can call the server. A request with no `Origin` header is accepted.
     pub allowed_origins: Vec<String>,
     /// The target that the server serves. The default is `mcp`.
@@ -67,6 +70,7 @@ impl McpOptions {
             name: name.into(),
             version: version.into(),
             instructions: None,
+            text_only: false,
             allowed_origins: Vec::new(),
             target: "mcp".into(),
             maximum_bytes: DEFAULT_MAXIMUM_BYTES,
@@ -362,11 +366,21 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                 complete(result, true)
             }
             "tools/list" => complete(
-                Map::from_iter([("tools".into(), Value::Array(list_tools(&session)))]),
+                Map::from_iter([(
+                    "tools".into(),
+                    Value::Array(list_tools(&session, self.inner.options.text_only)),
+                )]),
                 true,
             ),
             "tools/call" => {
-                match call_tool(&session, &message.params, &CancellationToken::new()).await {
+                match call_tool(
+                    &session,
+                    &message.params,
+                    &CancellationToken::new(),
+                    self.inner.options.text_only,
+                )
+                .await
+                {
                     Ok(Value::Object(result)) => complete(result, false),
                     Ok(_) => rpc(
                         200,
@@ -479,8 +493,18 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                 Ok(result)
             }
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": list_tools(&session) })),
-            "tools/call" => call_tool(&session, &message.params, &CancellationToken::new()).await,
+            "tools/list" => {
+                Ok(json!({ "tools": list_tools(&session, self.inner.options.text_only) }))
+            }
+            "tools/call" => {
+                call_tool(
+                    &session,
+                    &message.params,
+                    &CancellationToken::new(),
+                    self.inner.options.text_only,
+                )
+                .await
+            }
             method => Err(RpcError::new(
                 codes::METHOD_NOT_FOUND,
                 format!("Method not found: {method}"),

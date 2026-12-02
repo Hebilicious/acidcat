@@ -15,10 +15,10 @@ const rust = new URL("../core-rust/target/debug/aircon", import.meta.url).pathna
 
 const program = (core: Core): readonly [string, ...string[]] => (core === "core-rust" ? [rust] : [process.execPath, bundledProgram(`${core}/cli.ts`)]);
 
-async function connect(core: Core, env: Record<string, string> = {}) {
+async function connect(core: Core, env: Record<string, string> = {}, flags: readonly string[] = []) {
   const [command, ...args] = program(core);
   const client = new Client({ name: "aircon-test", version: "0.0.0" });
-  await client.connect(new StdioClientTransport({ command, args: [...args, "mcp"], env: { ...getDefaultEnvironment(), ...env }, stderr: "ignore" }));
+  await client.connect(new StdioClientTransport({ command, args: [...args, "mcp", ...flags], env: { ...getDefaultEnvironment(), ...env }, stderr: "ignore" }));
   return client;
 }
 
@@ -37,6 +37,23 @@ for (const core of ["core-ts", "core-effect", "core-rust"] as const) {
       await client.callTool({ name: "aircon.power.set", arguments: { on: true } });
       const status = await client.callTool({ name: "aircon.status.get", arguments: {} });
       assert.deepEqual(status.structuredContent, { power: true, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 });
+    } finally {
+      await client.close();
+    }
+  });
+}
+
+for (const core of ["core-ts", "core-effect", "core-rust"] as const) {
+  test(`aircon mcp --textOnly of ${core} lists no outputSchema, and gives each value only as JSON text`, async () => {
+    const client = await connect(core, {}, ["--textOnly"]);
+    try {
+      const { tools } = await client.listTools();
+      assert.deepEqual(tools.flatMap((tool) => (tool.outputSchema === undefined ? [] : [tool.name])), []);
+      const status = await client.callTool({ name: "aircon.status.get", arguments: {} });
+      assert.equal("structuredContent" in status, false);
+      const [part, ...others] = status.content;
+      assert.ok(part?.type === "text" && others.length === 0);
+      assert.deepEqual(JSON.parse(part.text), { power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 });
     } finally {
       await client.close();
     }
