@@ -10,6 +10,9 @@
     "shiki": "catalog:",
     "vite": "catalog:",
     "vue-router": "catalog:",
-    "vue": "catalog:"
+    "vue": "catalog:",
+    "joki-ui": "catalog:",
+    "xstate": "catalog:",
+    "@xstate/vue": "catalog:"
   }
 }

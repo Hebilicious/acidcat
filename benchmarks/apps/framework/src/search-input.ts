@@ -3,7 +3,7 @@ import { preloadSearchIndex } from "framework/search";
 
 openDialogOnInput({
   control: ".search-button",
-  dialog: "#search",
+  dialog: ".search",
   shortcut: isSearchShortcut,
   opened: (dialog) => {
     dialog.querySelector("input")?.focus();

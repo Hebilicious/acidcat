@@ -23,7 +23,7 @@ export const openSearchOnInput = (loadAhead?: () => void): void =>
   installOncePerDocument("data-search-input", () =>
     openDialogOnInput({
       control: ".search-button",
-      dialog: "#search-dialog",
+      dialog: ".search-dialog",
       shortcut: isSearchShortcut,
       opened: (dialog) => {
         focusField(dialog);

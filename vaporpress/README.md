@@ -242,7 +242,6 @@ const home = computed(() => page.value.path === "/");
 | `isSearchShortcut(event)`, `isTextField(target)` | Control+K or Command+K anywhere, or `/` outside a text field |
 | `onListboxKey(event, { count, selected, select, open })` | ArrowDown and ArrowUp select the next and the previous option of a list box, around its ends, and Enter opens the selected option |
 | `openDialogOnInput({ control, dialog, shortcut, opened })` | One click listener and one keydown listener on the document: a click on a control or the shortcut opens the dialog as a modal, and calls `opened`. A dialog that is open already stays as it is |
-| `openModal(dialog)` | Opens a dialog as a modal, and returns the function that closes it and gives the focus back. A dialog that is open already stays open, and the browser gives the focus back when it closes |
 
 ```ts
 import { listenToTabs, selectTab } from "vaporpress/behaviors";
@@ -260,10 +259,10 @@ listenToTabs({
 
 On a slow phone, the app of a page hydrates some seconds after the first paint. A control that needs the app does nothing until then. A control can answer at once when its HTML and its CSS are in the page, and when an inline script gives it its behavior:
 
-1. The server renders the control, closed, in the HTML of each page: for example, a component that always renders its `<dialog>`, and opens it with `openModal` when its state says so.
+1. The server renders the control, closed, in the HTML of each page: for example, a component that always renders its `<dialog>`, such as the `JokiDialogContent` of [joki-ui](https://www.npmjs.com/package/joki-ui).
 2. `inlineScript(file)` of `vaporpress/vite` bundles a module into an inline `<script>`. Give it to `headHtml`, or add it to some pages with `transformHtml`. The script runs while the HTML parses, before any module script.
 3. The module calls a behavior, such as `listenToTabs` or `openDialogOnInput`. The behavior changes only the DOM, so the component reads its state from the DOM when it hydrates.
-4. When the component hydrates, it takes what the reader did. `fieldValueBeforeHydration(selector)` of `vaporpress/client` gives the text of a field in the HTML, for the ref of its `v-model`, which writes the value of the ref into the field when it hydrates. `useModalDialog(dialog, { open, shown, openBeforeMount })` opens and closes the dialog with `openModal` each time `open()` changes, and calls `shown(typing)` after each opening: `typing` is true when the dialog was open already, so the component does not move the focus or select the text. When the component mounts on a dialog that is open, it calls `openBeforeMount`, so the app takes the open dialog into its state, for example as an entry of the history.
+4. When the component hydrates, it takes what the reader did. `fieldValueBeforeHydration(selector)` of `vaporpress/client` gives the text of a field in the HTML, for the ref of its `v-model`, which writes the value of the ref into the field when it hydrates. A `JokiDialog` adopts a dialog that is open when it hydrates: its `v-model:open` becomes `true`, so the app takes the open dialog into its state, for example as an entry of the history, and the focus and the text stay as they are.
 
 ```ts
 // src/search-input.ts, in an inline script of each page
@@ -323,10 +322,10 @@ The search finds words by prefix, and with one wrong letter in five. A match in 
 | | `usePage()` | The data of the page on screen |
 | | `onPageUpdated(fn)` | Runs `fn` each time the content of a page is in the DOM |
 | | `prefetchPage(router, path)` | Loads the chunk of a page before the reader goes to it |
-| | `useModalDialog(dialog, { open, shown, openBeforeMount })`, `fieldValueBeforeHydration(selector)` | A modal dialog of a component that takes over the dialog and the text that an inline script opened before hydration. See [A control that answers before hydration](#a-control-that-answers-before-hydration) |
+| | `fieldValueBeforeHydration(selector)` | The text of a field that the reader typed before hydration, for the ref of its `v-model`. See [A control that answers before hydration](#a-control-that-answers-before-hydration) |
 | | `Router` | The type of the router of the site, from Vue Router |
 | `vaporpress/data` | `defineLoader({ load, watch })`, `LoadedData` | A module of data that the build reads once |
-| `vaporpress/behaviors` | `listenToTabs`, `selectTab`, `copyCodeOnClick`, `observeActiveHeading`, `isSearchShortcut`, `isTextField`, `onListboxKey`, `openDialogOnInput`, `openModal` | The logic of tabs, copy buttons, the table of contents and a search dialog, with no markup and no styles. See [Behaviors](#behaviors) |
+| `vaporpress/behaviors` | `listenToTabs`, `selectTab`, `copyCodeOnClick`, `observeActiveHeading`, `isSearchShortcut`, `isTextField`, `onListboxKey`, `openDialogOnInput` | The logic of tabs, copy buttons, the table of contents and a search dialog, with no markup and no styles. See [Behaviors](#behaviors) |
 | `vaporpress/search` | `loadSearch()`, `SiteSearch`, `SearchResult` | Loads the engine and the index of the site, once. `search(query, limit)` gives the sections that match, best first |
 | | `preloadSearchIndex()` | Starts the download of the index at a low priority, so that `loadSearch` takes it from the cache. It loads no script |
 | | `loadExcerpt(id)`, `sectionHtml(document, id)` | The HTML of the content of a section, with no `id` and no reference to an id, so it can show in another page |

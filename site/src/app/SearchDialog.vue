@@ -1,7 +1,8 @@
 <script setup lang="ts" vapor>
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { JokiDialog, JokiDialogClose, JokiDialogContent, JokiDialogTitle } from "joki-ui";
 import { onListboxKey } from "vaporpress/behaviors";
-import { fieldValueBeforeHydration, useModalDialog } from "vaporpress/client";
+import { fieldValueBeforeHydration } from "vaporpress/client";
 import type * as Search from "vaporpress/search";
 import type { SearchResult, SiteSearch } from "vaporpress/search";
 import { readStorage, searchQueryKey } from "./search-input.ts";
@@ -25,11 +26,10 @@ const writeStorage = (storage: () => Storage, key: string, value: string): void 
 
 const detailedKey = "acidcat:search-detailed";
 
-const dialog = useTemplateRef<HTMLDialogElement>("dialog");
 const input = useTemplateRef<HTMLInputElement>("input");
 const list = useTemplateRef<HTMLElement>("list");
 
-const typedBeforeHydration = fieldValueBeforeHydration("#search-dialog[open] input");
+const typedBeforeHydration = fieldValueBeforeHydration(".search-dialog[open] input");
 const stored = (storage: () => Storage, key: string): string | null => (import.meta.env.SSR ? null : readStorage(storage, key));
 const query = ref(typedBeforeHydration ?? stored(() => sessionStorage, searchQueryKey) ?? "");
 const detailed = ref(stored(() => localStorage, detailedKey) === "true");
@@ -59,7 +59,7 @@ const search = async (): Promise<void> => {
   searched.value = true;
   selected.value = results.value.length > 0 ? 0 : -1;
   await nextTick();
-  for (const mark of dialog.value?.querySelectorAll(".excerpt mark:first-of-type") ?? []) mark.scrollIntoView({ block: "center" });
+  for (const mark of list.value?.querySelectorAll(".excerpt mark:first-of-type") ?? []) mark.scrollIntoView({ block: "center" });
   list.value?.scrollTo({ top: 0 });
 };
 
@@ -75,7 +75,7 @@ watch(detailed, () => {
 
 const showSelected = async (): Promise<void> => {
   await nextTick();
-  dialog.value?.querySelector(".result.selected")?.scrollIntoView({ block: "nearest" });
+  list.value?.querySelector(".result.selected")?.scrollIntoView({ block: "nearest" });
 };
 const select = (index: number): void => {
   selected.value = index;
@@ -83,23 +83,16 @@ const select = (index: number): void => {
   void showSelected();
 };
 
-const close = (): void => emit("close");
 const go = (result: ShownResult | undefined): void => {
   if (result !== undefined) emit("go", result.id);
 };
 
+const setOpen = (open: boolean): void => (open ? emit("open") : emit("close"));
+
 const keydown = (event: KeyboardEvent): void => {
-  if (event.key === "Escape") {
-    event.preventDefault();
-    close();
-  } else if (event.key !== "Enter" || event.target instanceof HTMLInputElement) {
+  if (event.key !== "Enter" || event.target instanceof HTMLInputElement) {
     onListboxKey(event, { count: results.value.length, selected: selected.value, select, open: (index) => go(results.value[index]) });
   }
-};
-
-const cancel = (event: Event): void => {
-  event.preventDefault();
-  close();
 };
 
 const hover = (index: number): void => {
@@ -115,12 +108,8 @@ const toggleDetails = (): void => {
   detailed.value = !detailed.value;
 };
 
-const shown = (typing: boolean): void => {
+const loadSearch = (): void => {
   failed.value = false;
-  if (!typing) {
-    input.value?.focus();
-    input.value?.select();
-  }
   import("vaporpress/search")
     .then(async (tools) => ({ sections: await tools.loadSearch(), tools }))
     .then(
@@ -134,21 +123,30 @@ const shown = (typing: boolean): void => {
   );
 };
 
-useModalDialog(dialog, { open: () => props.open, shown, openBeforeMount: () => emit("open") });
+watch(
+  () => props.open,
+  async (open) => {
+    if (!open) return;
+    loadSearch();
+    if (input.value?.closest("dialog")?.open === true) return;
+    await nextTick();
+    input.value?.focus();
+    input.value?.select();
+  },
+);
 </script>
 
 <template>
-  <dialog id="search-dialog" ref="dialog" class="search-dialog" aria-labelledby="search-label" @keydown="keydown" @cancel="cancel">
-    <div class="search-backdrop" @click="close" />
-    <div class="search-shell">
+  <JokiDialog :open="props.open" @update:open="setOpen">
+    <JokiDialogContent class="search-dialog" has-title @keydown="keydown">
       <form class="search-bar" @submit.prevent>
-        <label id="search-label" for="search-input" title="Search">
+        <JokiDialogTitle as="label" for="search-input" title="Search">
           <svg class="search-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>
           <span class="sr-only">Search</span>
-        </label>
-        <button type="button" class="search-action search-back" aria-label="Close search" title="Close search" @click="close">
+        </JokiDialogTitle>
+        <JokiDialogClose class="search-action search-back" aria-label="Close search" title="Close search">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
-        </button>
+        </JokiDialogClose>
         <input
           id="search-input"
           ref="input"
@@ -214,8 +212,8 @@ useModalDialog(dialog, { open: () => props.open, shown, openBeforeMount: () => e
         </span>
         <span><kbd>esc</kbd> to close</span>
       </div>
-    </div>
-  </dialog>
+    </JokiDialogContent>
+  </JokiDialog>
 </template>
 
 <style>
@@ -224,17 +222,19 @@ useModalDialog(dialog, { open: () => props.open, shown, openBeforeMount: () => e
   }
 
   .search-dialog {
-    position: fixed;
-    inset: 0;
-    width: 100%;
+    flex-direction: column;
+    gap: var(--spacing_fluid-space-s);
+    width: min(100vw - var(--spacing_fluid-space-2xl), var(--layout-width-content));
     max-width: none;
-    height: 100%;
-    max-height: none;
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-    border: 0;
-    background: none;
+    height: min-content;
+    max-height: calc(100vh - 2 * var(--spacing_fluid-space-2xl));
+    margin: var(--spacing_fluid-space-2xl) auto;
+    padding: var(--spacing_fluid-space-s);
+    overflow: visible;
+    border: 1px solid color-mix(in oklch, var(--palette-brass-400) 30%, transparent);
+    border-radius: var(--radius-size-m);
+    background: var(--palette-ink-900);
+    box-shadow: 0 var(--spacing_fluid-space-s) var(--spacing_fluid-space-2xl) var(--palette-ink-950);
     color: var(--palette-cream-100);
     font-family: var(--font-family-sans);
   }
@@ -244,29 +244,7 @@ useModalDialog(dialog, { open: () => props.open, shown, openBeforeMount: () => e
   }
 
   .search-dialog::backdrop {
-    background: none;
-  }
-
-  .search-backdrop {
-    position: absolute;
-    inset: 0;
     background: color-mix(in oklch, var(--palette-ink-950) 80%, transparent);
-  }
-
-  .search-shell {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing_fluid-space-s);
-    width: min(100vw - var(--spacing_fluid-space-2xl), var(--layout-width-content));
-    height: min-content;
-    max-height: calc(100vh - 2 * var(--spacing_fluid-space-2xl));
-    margin: var(--spacing_fluid-space-2xl) auto;
-    padding: var(--spacing_fluid-space-s);
-    border: 1px solid color-mix(in oklch, var(--palette-brass-400) 30%, transparent);
-    border-radius: var(--radius-size-m);
-    background: var(--palette-ink-900);
-    box-shadow: 0 var(--spacing_fluid-space-s) var(--spacing_fluid-space-2xl) var(--palette-ink-950);
   }
 
   .search-dialog :is(button, input) {
@@ -517,7 +495,7 @@ useModalDialog(dialog, { open: () => props.open, shown, openBeforeMount: () => e
   }
 
   @media not all and (min-width: 48rem) {
-    .search-shell {
+    .search-dialog {
       width: 100vw;
       height: 100vh;
       max-height: none;
