@@ -96,9 +96,8 @@ export function mcpApi(options: McpApiOptions = {}) {
   const surface = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp", serverCard });
   const textOnly = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-text", serverCard, textOnly: true });
   // For clients that still open the session with the `initialize` handshake of revision 2025-11-25 or 2025-06-18.
-  const legacy = Mcp.withHandshake(
-    Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard }),
-  );
+  const beforeHandshake = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard });
+  const legacy = Mcp.withHandshake(beforeHandshake);
 
   return {
     handler: (request: Request): Promise<Response> => {
@@ -109,7 +108,7 @@ export function mcpApi(options: McpApiOptions = {}) {
     },
     statusListeners: () => SubscriptionRef.getUnsafe(Context.get(built, Unit).statusListeners),
     dispose: async () => {
-      await withEvents.dispose();
+      await Promise.all([withEvents.dispose(), surface.dispose(), beforeHandshake.dispose(), textOnly.dispose()]);
       await application.dispose();
     },
   };

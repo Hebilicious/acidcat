@@ -1,0 +1,4 @@
+http://127.0.0.1:3000/mcp
+http://127.0.0.1:3000/capabilities/mcp
+http://127.0.0.1:3000/capabilities/mcp-legacy
+http://127.0.0.1:3000/capabilities/mcp-text
