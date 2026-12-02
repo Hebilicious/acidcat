@@ -11,7 +11,7 @@ import { assertHelp } from "./help.ts";
 import type { Run } from "./run.ts";
 import { endsWith } from "./run.ts";
 import type { Stoppable } from "./run.ts";
-import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 
 const aircon = new URL("target/debug/aircon", new URL("../core-rust/", import.meta.url)).pathname;
 
@@ -89,6 +89,10 @@ test("the Rust command line controls the unit of a server, and watch and follow 
 
 test("the Rust command line reaches a server on a Unix socket", async (context) => {
   await assertUnixSocketCli(context, [aircon]);
+});
+
+test("with AIRCON_URL, the Rust command line checks the server once, on the first forwarded call", async (context) => {
+  await assertTheFirstForwardedCallChecksTheServer(context, [aircon]);
 });
 
 test("aircon.status.export writes a file through the command line, and through its alias export with the path as a positional argument", async (context) => {

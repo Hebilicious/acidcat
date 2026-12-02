@@ -15,7 +15,7 @@ import { createSession, renderCatalog, runCli } from "@acid-cat/core-ts";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
-import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -200,6 +200,10 @@ test("the TypeScript command line controls the unit of a server, and watch follo
 
 test("the TypeScript command line reaches a server on a Unix socket", async (context) => {
   await assertUnixSocketCli(context, [process.execPath, program]);
+});
+
+test("with AIRCON_URL, the TypeScript command line checks the server once, on the first forwarded call", async (context) => {
+  await assertTheFirstForwardedCallChecksTheServer(context, [process.execPath, program]);
 });
 
 test("aircon.status.export writes a file through the command line, and through its alias export with the path as a positional argument", async (context) => {

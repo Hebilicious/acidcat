@@ -737,12 +737,15 @@ const serverRun = Capability.make({
 });
 ```
 
-A web page imports [`examples/aircon/core-effect/unit.ts`](../../examples/aircon/core-effect/unit.ts): the unit, its capabilities and its event, with no module of Node.js. `aircon.ts` adds the capabilities that need Node.js, so the application needs no service for a server. With `AIRCON_URL` set, `cli.ts` runs the application that forwards to the client of that server:
+A web page imports [`examples/aircon/core-effect/unit.ts`](../../examples/aircon/core-effect/unit.ts): the unit, its capabilities and its event, with no module of Node.js. `aircon.ts` adds the capabilities that need Node.js, so the application needs no service for a server. With `AIRCON_URL` set, `cli.ts` runs the application that forwards to the client of that server, through a lazy provider that asks the server for its capabilities on the first forwarded call:
 
 ```ts
 const url = process.env.AIRCON_URL;
 if (url === undefined) NodeCli.main(aircon, layer, options);
-else NodeCli.main(forwardedTo(clientOf(url)), layer, options);
+else {
+  const client = clientOf(url);
+  NodeCli.main(forwardedTo(Effect.runSync(Provider.lazy(Effect.as(client.capabilities, client)))), layer, options);
+}
 ```
 
 The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it. A program can also wrap a forwarded call with logic of its own: in [`examples/aircon/core-effect/aircon.ts`](../../examples/aircon/core-effect/aircon.ts), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line. Other Effect code can also call a server with an `Http.Client`, as a [provider](#forward-to-a-provider).

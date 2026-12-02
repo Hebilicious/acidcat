@@ -595,11 +595,19 @@ const serverRun = capability({
 });
 ```
 
-A web page imports [`examples/aircon/core-ts/unit.ts`](../../examples/aircon/core-ts/unit.ts): the unit, its capabilities and its event, with no module of Node.js. `aircon.ts` adds the capabilities that need Node.js, so the context has only the unit. [`examples/aircon/core-ts/cli.ts`](../../examples/aircon/core-ts/cli.ts) chooses the application: with `AIRCON_URL` set, it forwards to the client of that server:
+A web page imports [`examples/aircon/core-ts/unit.ts`](../../examples/aircon/core-ts/unit.ts): the unit, its capabilities and its event, with no module of Node.js. `aircon.ts` adds the capabilities that need Node.js, so the context has only the unit. [`examples/aircon/core-ts/cli.ts`](../../examples/aircon/core-ts/cli.ts) chooses the application: with `AIRCON_URL` set, it forwards to the client of that server, through a lazy provider that asks the server for its capabilities on the first forwarded call:
 
 ```ts
+function connectedTo(url: string): Provider {
+  const client = clientOf(url);
+  return lazyProvider(async () => {
+    const capabilities = await client.capabilities();
+    return "kind" in capabilities ? capabilities : client;
+  });
+}
+
 const url = process.env.AIRCON_URL;
-const app: App<Context> = url === undefined ? aircon : forwardedTo(clientOf(url));
+const app: App<Context> = url === undefined ? aircon : forwardedTo(connectedTo(url));
 cliMain(app, { name: "aircon", version: "0.1.0", context: { unit: new Unit() }, output, interruptGraceMs: 5000 });
 ```
 

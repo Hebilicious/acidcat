@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { cliMain, httpClient } from "@acid-cat/core-ts";
-import type { App, HttpClient } from "@acid-cat/core-ts";
+import { cliMain, httpClient, lazyProvider } from "@acid-cat/core-ts";
+import type { App, HttpClient, Provider } from "@acid-cat/core-ts";
 import { unixSocketFetch } from "@acid-cat/core-ts/node";
 import { aircon, forwardedTo, output, Unit } from "./aircon.ts";
 import type { Context } from "./aircon.ts";
@@ -16,6 +16,14 @@ function clientOf(url: string): HttpClient {
   }
 }
 
+function connectedTo(url: string): Provider {
+  const client = clientOf(url);
+  return lazyProvider(async () => {
+    const capabilities = await client.capabilities();
+    return "kind" in capabilities ? capabilities : client;
+  });
+}
+
 const url = process.env.AIRCON_URL;
-const app: App<Context> = url === undefined ? aircon : forwardedTo(clientOf(url));
+const app: App<Context> = url === undefined ? aircon : forwardedTo(connectedTo(url));
 cliMain(app, { name: "aircon", version: "0.1.0", context: { unit: new Unit() }, output, interruptGraceMs: 5000 });
