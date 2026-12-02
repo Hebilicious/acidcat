@@ -27,12 +27,16 @@ const HELPERS: readonly Helper[] = [
 }`, ["checked", "withoutTag"]],
 ];
 
-function closedObject(root: NamedSchema, definitions: NonNullable<CatalogDocument["$defs"]>): boolean {
-  let closed = false;
-  const check = (node: JsonObject) => { if (node.additionalProperties === false) closed = true; };
+/** Effect divides decimals for `multipleOf`; core-rust and the generated check divide binary floating-point numbers. */
+const unlikeEffect = (node: JsonObject) =>
+  node.additionalProperties === false || (typeof node.multipleOf === "number" && !Number.isInteger(node.multipleOf));
+
+function checkedByCode(root: NamedSchema, definitions: NonNullable<CatalogDocument["$defs"]>): boolean {
+  let found = false;
+  const check = (node: JsonObject) => { if (unlikeEffect(node)) found = true; };
   visitObjects(root.schema, check);
   for (const type of typesUsedBy(root.schema, definitions).values()) visitObjects(type, check);
-  return closed;
+  return found;
 }
 
 /** A failure that has a closed object reads as an empty schema in Effect, because its `_tag` is not a property of it. */
@@ -53,7 +57,7 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
   const schemas = roots.map((root) => {
     const tagged = { type: "object", properties: { _tag: { const: root.tag } }, required: ["_tag"] };
     const schema = root.tag === undefined ? root.schema : { allOf: [root.schema, tagged] };
-    if ((root.tag === undefined || !closedObject(root, definitions)) && accepts(schema)) return schema;
+    if ((root.tag === undefined || !checkedByCode(root, definitions)) && accepts(schema)) return schema;
     fallback.add(root);
     if (root.tag !== undefined) return tagged;
     return typeof schema.$ref === "string" ? { $ref: schema.$ref } : {};
@@ -65,14 +69,14 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
 }
 
 export function generateEffect(catalog: CatalogDocument): string {
-  const model = declarationsOf(catalog, ["$defs", "application", "declarations", "app", "Schema", ...HELPERS.map(([name]) => name)]);
+  const model = declarationsOf(catalog, "effect", ["$defs", "application", "declarations", "app", "Schema", ...HELPERS.map(([name]) => name)]);
   const { definitions, schemas } = model;
   const { document, fallback } = schemaCode(schemas, definitions);
-  const needsCheck = (root: NamedSchema) => fallback.has(root) || closedObject(root, definitions);
+  const needsCheck = (root: NamedSchema) => fallback.has(root) || checkedByCode(root, definitions);
   const definitionNames = definitionNamesOf(model);
   const whereOf = placesOf(model);
   const needed = new Set<string>();
-  const checkFunction = checkWriter("effect", definitionNames, needed);
+  const checkFunction = checkWriter(definitionNames, needed);
   const checks = new Map<string, string>();
   for (const root of schemas.filter(needsCheck)) {
     const own = ownSchema(model, root);

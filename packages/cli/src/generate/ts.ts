@@ -81,7 +81,13 @@ function typeWriter(definitionNames: ReadonlyMap<string, string>, needed: Set<st
 
   function valueType(where: string, schema: JsonObject, type: string): string {
     if (type === "integer") return "number";
-    if (type === "array") return `ReadonlyArray<${schema.items === undefined ? "unknown" : typeOf(where, schema.items)}>`;
+    if (type === "array") {
+      const rest = schema.items === undefined ? "unknown" : typeOf(where, schema.items);
+      if (!Array.isArray(schema.prefixItems)) return `ReadonlyArray<${rest}>`;
+      const grouped = (each: string) => (/[|&]/u.test(each) ? `(${each})` : each);
+      const prefix = schema.prefixItems.map((member) => `${grouped(typeOf(where, member))}?`);
+      return `readonly [${[...prefix, `...${grouped(rest)}[]`].join(", ")}]`;
+    }
     if (type !== "object") return type;
     const properties = isJsonObject(schema.properties) ? schema.properties : {};
     const required = Array.isArray(schema.required) ? schema.required.filter((name) => typeof name === "string") : [];
@@ -96,12 +102,12 @@ function typeWriter(definitionNames: ReadonlyMap<string, string>, needed: Set<st
 }
 
 export function generateTs(catalog: CatalogDocument): string {
-  const model = declarationsOf(catalog, ["$defs", "application", "declarations", ...HELPERS.map(([name]) => name), ...IMPORTS.map(([name]) => name)]);
+  const model = declarationsOf(catalog, "ts", ["$defs", "application", "declarations", ...HELPERS.map(([name]) => name), ...IMPORTS.map(([name]) => name)]);
   const definitionNames = definitionNamesOf(model);
   const whereOf = placesOf(model);
   const needed = new Set<string>();
   const typeOf = typeWriter(definitionNames, needed);
-  const checkFunction = checkWriter("ts", definitionNames, needed);
+  const checkFunction = checkWriter(definitionNames, needed);
   const blocks = [definitionsBlock(model)];
   for (const schema of model.schemas) {
     const own = ownSchema(model, schema);

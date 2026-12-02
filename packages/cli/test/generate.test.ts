@@ -6,6 +6,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { KEYWORDS } from "../src/generate/keywords.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
 function folderOf(t: TestContext) {
@@ -76,6 +77,8 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   assert.equal(readFileSync(out, "utf-8"), "stale");
 });
 
+const CONDITIONAL: unknown = JSON.parse('{ "if": { "type": "string" }, "then": { "minLength": 2 }, "else": { "type": "number" } }');
+
 const KEYWORD_CASES = {
   type: { property: { type: "string" }, value: 1 },
   enum: { property: { enum: ["a", { b: [1] }] }, value: { b: [2] } },
@@ -98,10 +101,24 @@ const KEYWORD_CASES = {
   anyOf: { property: { anyOf: [{ type: "string" }, { type: "boolean" }] }, value: 1 },
   oneOf: { property: { oneOf: [{ minimum: 0 }, { maximum: 9 }] }, value: 5 },
   not: { property: { not: { type: "null" } }, value: null },
+  multipleOf: { property: { multipleOf: 0.5 }, value: 1.2 },
+  uniqueItems: { property: { uniqueItems: true }, value: [{ a: [1] }, { a: [1] }] },
+  minProperties: { property: { minProperties: 1 }, value: {} },
+  maxProperties: { property: { maxProperties: 1 }, value: { a: 1, b: 2 } },
+  propertyNames: { property: { propertyNames: { pattern: "^[a-z]+$" } }, value: { Up: 1 }, at: "propertyNames.Up" },
+  patternProperties: { property: { patternProperties: { "^n_": { type: "number" } }, additionalProperties: false }, value: { n_a: "1" }, at: "patternProperties.n_a" },
+  prefixItems: { property: { type: "array", prefixItems: [{ type: "string" }], items: { type: "integer" } }, value: ["a", "b"], at: "prefixItems.1" },
+  contains: { property: { contains: { type: "string" } }, value: [1] },
+  minContains: { property: { contains: { type: "string" }, minContains: 2 }, value: ["a", 1] },
+  maxContains: { property: { contains: { type: "string" }, maxContains: 1 }, value: ["a", "b"] },
+  dependentRequired: { property: { dependentRequired: { a: ["b"] } }, value: { a: 1 } },
+  dependentSchemas: { property: { dependentSchemas: { a: { required: ["b"] } } }, value: { a: 1 } },
+  if: { property: CONDITIONAL, value: "a" },
+  else: { property: CONDITIONAL, value: true },
 };
 
-test("generate --core ts writes a check for each keyword that it supports, and a session of core-ts rejects a value that breaks it", (t) => {
-  const { file, out } = folderOf(t);
+test("generate --core ts and --core effect write a check for each keyword that they support, and a session of each core rejects a value that breaks it", (t) => {
+  const { folder, file, out } = folderOf(t);
   const properties = Object.fromEntries(Object.entries(KEYWORD_CASES).map(([keyword, { property }]) => [keyword, property]));
   writeFileSync(file, JSON.stringify({
     acidcat: "0.1",
@@ -111,19 +128,54 @@ test("generate --core ts writes a check for each keyword that it supports, and a
       description: "Save a value of each kind.",
       audience: ["app"],
       input: { type: "object", properties: { ...properties, since: { type: "string", format: "date-time" } } },
+    }, "store.round": {
+      description: "Save a price in tenths.",
+      audience: ["app"],
+      input: { type: "object", properties: { price: { type: "number", multipleOf: 0.1 } } },
     } },
   }));
   const written = generate(file, "ts", out);
   assert.equal(written.status, 0, written.stderr);
   const current = generate(file, "ts", out, "--check");
   assert.equal(current.status, 0, current.stderr);
+  const used = new Set(Object.values(KEYWORD_CASES).flatMap(({ property }) => (typeof property === "object" && property !== null ? Object.keys(property) : [])));
+  assert.deepEqual([...KEYWORDS].filter((keyword) => !used.has(keyword)), []);
+  assert.match(readFileSync(out, "utf-8"), /readonly "prefixItems"\?: readonly \[string\?, \.\.\.number\[\]\];/u);
+  const rust = generate(file, "rust", join(folder, "catalog.rs"));
+  assert.equal(rust.status, 0, rust.stderr);
+  const cases = JSON.stringify(Object.entries(KEYWORD_CASES).map(([keyword, { value, ...rest }]) => ({ keyword, value, at: "at" in rest ? rest.at : keyword })));
+
+  const effect = join(folder, "effect.ts");
+  const writtenEffect = generate(file, "effect", effect);
+  assert.equal(writtenEffect.status, 0, writtenEffect.stderr);
+  const effectProgram = runInExample(readFileSync(effect, "utf-8") + `
+import assert from "node:assert/strict";
+import { App, Capability, Session } from "@acid-cat/core-effect";
+import { Effect } from "effect";
+const capability = Capability.make({ ...storeSave, run: () => Effect.succeed(null) });
+const round = Capability.make({ ...storeRound, run: () => Effect.succeed(null) });
+await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+  const session = yield* Session.make(App.make({ ...application, capabilities: [capability, round] }), { target: "app" });
+  assert.deepEqual(yield* session.invoke(storeRound.id, { price: 0.5 }), { ok: true, value: null });
+  assert.equal((yield* session.invoke(storeRound.id, { price: 0.3 })).kind, "invalid-input");
+  assert.deepEqual(yield* session.invoke(storeSave.id, { since: "not a date", properties: { on: true } }), { ok: true, value: null });
+  for (const { keyword, value } of ${cases}) {
+    assert.equal((yield* session.invoke(storeSave.id, { [keyword]: value })).kind, "invalid-input", keyword);
+  }
+})));
+`);
+  assert.equal(effectProgram.status, 0, effectProgram.stderr);
 
   const program = runInExample(readFileSync(out, "utf-8") + `
 import assert from "node:assert/strict";
 import { createSession, defineApp, defineCapability, ok } from "@acid-cat/core-ts";
-const cases = ${JSON.stringify(Object.entries(KEYWORD_CASES).map(([keyword, { value, ...rest }]) => ({ keyword, value, at: "at" in rest ? rest.at : keyword })))};
+const cases = ${cases};
 const capability = defineCapability({ ...storeSave, run: () => ok(null) });
-await using session = createSession(defineApp({ ...application, capabilities: [capability] }), { target: "app", context: {} });
+const round = defineCapability({ ...storeRound, run: () => ok(null) });
+await using session = createSession(defineApp({ ...application, capabilities: [capability, round] }), { target: "app", context: {} });
+assert.deepEqual(await session.invoke(storeRound.id, { price: 0.5 }), { ok: true, value: null });
+const fraction = await session.invoke(storeRound.id, { price: 0.3 });
+assert.equal("kind" in fraction && fraction.kind, "invalid-input");
 assert.deepEqual(await session.invoke(storeSave.id, { since: "not a date", properties: { on: true } }), { ok: true, value: null });
 const sparse = await session.invoke(storeSave.id, { const: Array(1) });
 assert.equal("kind" in sparse && sparse.kind, "invalid-input");
@@ -172,6 +224,7 @@ test("generate --core ts and --core effect write a file that passes the strict t
           default: { type: "number" },
           labels: { type: "object", additionalProperties: { description: "Any label." } },
           page: { type: "string", contentMediaType: "text/plain", contentEncoding: "base64", contentSchema: { type: "object" } },
+          every: { allOf: Object.values(KEYWORD_CASES).map(({ property }) => property) },
         }, ["tree", "class"]),
         output: { not: {} },
         failures: { Busy: closed({ retryAfterSeconds: { type: "integer", minimum: 1 } }, ["retryAfterSeconds"]) },
@@ -196,7 +249,7 @@ test("generate --core ts and --core effect write a file that passes the strict t
   assert.equal(compiler.status, 0, compiler.stdout + compiler.stderr);
 });
 
-test("generate --core ts and --core effect stop at a keyword that they cannot check, and write no file", (t) => {
+test("generate refuses the same keywords for each core, names the keyword and the place, and writes no file", (t) => {
   const { file, out } = folderOf(t);
   writeFileSync(file, JSON.stringify({
     acidcat: "0.1",
@@ -204,13 +257,13 @@ test("generate --core ts and --core effect stop at a keyword that they cannot ch
     capabilities: { "store.save": {
       description: "Save a list of different values.",
       audience: ["app"],
-      input: { type: "object", properties: { values: { type: "array", uniqueItems: true } }, additionalProperties: false },
+      input: { type: "object", properties: { values: { type: "array", prefixItems: [{}], unevaluatedItems: false } } },
     } },
   }));
-  for (const core of ["ts", "effect"]) {
+  for (const core of ["ts", "effect", "rust"]) {
     const result = generate(file, core, out);
     assert.equal(result.status, 1, core);
-    assert.match(result.stderr, new RegExp(`store\\.save input: acid-cat generate --core ${core} cannot check the keyword uniqueItems`, "u"));
+    assert.match(result.stderr, new RegExp(`store\\.save input: acid-cat generate --core ${core} cannot check the keyword unevaluatedItems`, "u"));
     assert.equal(existsSync(out), false, core);
   }
 });
