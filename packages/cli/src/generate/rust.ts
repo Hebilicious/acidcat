@@ -129,7 +129,7 @@ function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlyS
     const slot = blocks.push("") - 1;
     const object = isJsonObject(schema) ? schema : {};
     const variants = variantsOf(object);
-    if (isStruct(object)) {
+    if (isStruct(object) || (failureTypes.has(name) && objectShape(object) !== undefined)) {
       blocks[slot] = `${DERIVE}\n${braced(`pub struct ${name}`, fieldsOf(name, object, { failure: failureTypes.has(name) }), "")}`;
     } else if (variants !== undefined) {
       const lines = variants.flatMap(([variant, value]) => [`#[serde(rename = ${rustString(value)})]`, `${variant},`]);

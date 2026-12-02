@@ -293,7 +293,7 @@ async fn main() {
   assert.equal(program.status, 0, program.stderr);
 });
 
-test("generate --core rust leaves out the _tag property of a failure schema, inline and through $defs, and the failures keep their _tag", (t) => {
+test("generate --core rust leaves out the _tag property of a failure schema, inline and through $defs, gives each empty failure type its own struct, and the failures keep their _tag", (t) => {
   const { folder, file } = folderOf(t);
   const out = join(folder, "src", "catalog.rs");
   mkdirSync(join(folder, "src"));
@@ -302,12 +302,16 @@ test("generate --core rust leaves out the _tag property of a failure schema, inl
   writeFileSync(file, JSON.stringify({
     acidcat: "0.1",
     targets: { app: { surfaces: ["rust"] } },
-    $defs: { HumanOnly: tagged("HumanOnly", { reason: { type: "string" } }, ["reason"]) },
+    $defs: { HumanOnly: tagged("HumanOnly", { reason: { type: "string" } }, ["reason"]), Paused: { type: "object" }, Stopped: { type: "object" } },
     capabilities: { "store.save": {
       description: "Save a value, or tell why not.",
       audience: ["app"],
       input: { type: "object", properties: { busy: { type: "boolean" } }, required: ["busy"] },
       failures: { Busy: tagged("Busy", { retryAfter: { type: "integer" } }, ["retryAfter"]), HumanOnly: { $ref: "#/$defs/HumanOnly" } },
+    }, "store.stop": {
+      description: "Stop the store, or tell why not.",
+      audience: ["app"],
+      failures: { Paused: { $ref: "#/$defs/Paused" }, Stopped: { $ref: "#/$defs/Stopped" } },
     } },
   }));
   const written = generate(file, "rust", out);
@@ -318,7 +322,7 @@ test("generate --core rust leaves out the _tag property of a failure schema, inl
 use std::sync::Arc;
 
 use acid_cat_core::{Outcome, Session, fail};
-use catalog::{FailureBusyOrHumanOnly, HumanOnly};
+use catalog::{FailureBusyOrHumanOnly, FailurePausedOrStopped, HumanOnly, Paused, Stopped};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -331,9 +335,12 @@ async fn main() {
             fail(HumanOnly { reason: "Ask a person.".into() }.into())
         }
     });
-    let app = catalog::application().capability(save).build().expect("the application conforms");
+    let stop = catalog::store_stop::<()>().run(|(), _| async move { fail(Stopped {}.into()) });
+    let app = catalog::application().capability(save).capability(stop).build().expect("the application conforms");
     let session = Session::open(&app, "app", Arc::new(()));
     let cancel = CancellationToken::new();
+    assert_eq!(session.invoke("store.stop", json!({}), &cancel).await, Outcome::Failure(json!({ "_tag": "Stopped" })));
+    assert_eq!(FailurePausedOrStopped::from(Paused {}), FailurePausedOrStopped::Paused(Paused {}));
     let busy = json!({ "_tag": "Busy", "retryAfter": 3 });
     let human = json!({ "_tag": "HumanOnly", "reason": "Ask a person." });
     assert_eq!(session.invoke("store.save", json!({ "busy": true }), &cancel).await, Outcome::Failure(busy.clone()));
