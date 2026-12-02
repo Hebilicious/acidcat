@@ -297,6 +297,29 @@ module cliOutput {
     | EndsWithCallFailure => WritesInForm
   }
 
+  type PropertySchema = SwitchProperty | ChoiceProperty | NumberProperty | RepeatedProperty | TypedProperty({ own: Members, referred: Referred })
+
+  type StandardInput = NotRead | ReadsDocument | ReadsJson
+
+  pure def flagType(own: Members, referred: Referred): TypeMember = match referred {
+    | NoReference => own.typeOf
+    | RefersTo(members) => members.typeOf
+  }
+
+  pure def standardInput(property: PropertySchema): StandardInput = match property {
+    | TypedProperty(given) =>
+      if (flagType(given.own, given.referred) != OneType("string")) ReadsJson
+      else match outputKind(Given(given)) {
+        | DocumentOutput(_) => ReadsDocument
+        | NoOutput => NotRead
+        | OtherOutput => NotRead
+      }
+    | SwitchProperty => NotRead
+    | ChoiceProperty => NotRead
+    | NumberProperty => NotRead
+    | RepeatedProperty => NotRead
+  }
+
   pure val LIST_SEPARATOR: Text = [", "]
   pure val OR_WORD: Text = ["or"]
   pure val AND_WORD: Text = ["and"]
@@ -359,6 +382,10 @@ module cliOutput {
 
   pure def meaning(value: Text, form: Text): Text = value.concat([" is "]).concat(form)
 
+  pure val TWO_STANDARD_INPUTS_MESSAGE: Text = ["Only one value can come from standard input."]
+
+  pure val STANDARD_INPUT_NOT_TEXT_MESSAGE: Text = ["Standard input is not UTF-8 text."]
+
   pure def formName(form: Form): Text = match form {
     | Human => ["the human form"]
     | Json => ["JSON"]
@@ -374,6 +401,8 @@ module cliOutput {
     switchHelp: switchHelp(["{names}"], ["{form}"]),
     valuesHelp: valuesHelp(["{names}"], ["{values}"], ["{meanings}"]),
     meaning: meaning(["{value}"], ["{form}"]),
+    twoStandardInputs: TWO_STANDARD_INPUTS_MESSAGE,
+    standardInputNotText: STANDARD_INPUT_NOT_TEXT_MESSAGE,
   }
 
   pure def problemMessage(problem: Problem): Text = match problem {
@@ -491,6 +520,27 @@ module cliOutput {
       assert(outputKind(referring({ ...bare, mediaType: MediaType("text/csv") }, text)) == DocumentOutput("text/csv")),
       assert(outputKind(referring({ ...text, typeOf: TypeList(["string", "null"]) }, plain)) == OtherOutput),
       assert(outputKind(referring({ ...bare, mediaType: MediaTypeNotText }, text)) == OtherOutput),
+    }
+  }
+
+  run standardInputTest = {
+    val text = { typeOf: OneType("string"), mediaType: MediaType("text/plain"), hasContentEncoding: false }
+    val plain = { typeOf: OneType("string"), mediaType: NoMediaType, hasContentEncoding: false }
+    val bare = { typeOf: NoType, mediaType: NoMediaType, hasContentEncoding: false }
+    val object = { typeOf: OneType("object"), mediaType: NoMediaType, hasContentEncoding: false }
+    def own(members) = TypedProperty({ own: members, referred: NoReference })
+    def referring(members, referred) = TypedProperty({ own: members, referred: RefersTo(referred) })
+    all {
+      assert(standardInput(own(text)) == ReadsDocument),
+      assert(standardInput(own(plain)) == NotRead),
+      assert(standardInput(own(object)) == ReadsJson),
+      assert(standardInput(own(bare)) == ReadsJson),
+      assert(standardInput(own({ ...text, typeOf: TypeList(["string", "null"]) })) == ReadsJson),
+      assert(standardInput(referring({ ...bare, mediaType: MediaType("text/csv") }, plain)) == ReadsDocument),
+      assert(standardInput(referring(bare, text)) == ReadsDocument),
+      assert(standardInput(referring(text, bare)) == ReadsJson),
+      assert(standardInput(RepeatedProperty) == NotRead),
+      assert(standardInput(ChoiceProperty) == NotRead),
     }
   }
 

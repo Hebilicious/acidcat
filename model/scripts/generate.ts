@@ -150,6 +150,28 @@ const written = (value: unknown): "nothing" | "form" | "document" => {
   return tag === "WritesNothing" ? "nothing" : tag === "WritesInForm" ? "form" : "document";
 };
 
+const DOCUMENT_MEMBERS = { contentMediaType: "text/plain" };
+
+const FIXED_PROPERTIES: { readonly [kind: string]: { readonly [key: string]: unknown } } = {
+  SwitchProperty: { type: "boolean" },
+  ChoiceProperty: { type: "string", enum: ["a", "b"], ...DOCUMENT_MEMBERS },
+  NumberProperty: { type: "integer" },
+  RepeatedProperty: { type: "array", items: { type: "string", ...DOCUMENT_MEMBERS } },
+};
+
+function propertyOfInput(value: unknown): { readonly property: unknown; readonly $defs: { readonly [name: string]: unknown } } {
+  const kind = variant(value, [...Object.keys(FIXED_PROPERTIES), "TypedProperty"]);
+  const fixed = FIXED_PROPERTIES[kind.tag];
+  if (fixed !== undefined) return { property: fixed, $defs: {} };
+  const { output, $defs } = outputSchema({ tag: "Given", value: kind.value });
+  return { property: output, $defs };
+}
+
+const reads = (value: unknown): "none" | "document" | "json" => {
+  const { tag } = variant(value, ["NotRead", "ReadsDocument", "ReadsJson"]);
+  return tag === "NotRead" ? "none" : tag === "ReadsDocument" ? "document" : "json";
+};
+
 const fallback = (value: unknown): "auto" | "json" => (variant(value, ["AutoDefault", "JsonDefault"]).tag === "AutoDefault" ? "auto" : "json");
 
 function modelState(file: string, main: string): unknown {
@@ -169,7 +191,19 @@ function modelState(file: string, main: string): unknown {
   }
 }
 
-const MESSAGE_KEYS = ["noName", "badName", "sameAsOutputFlag", "sameAsOther", "noValues", "badValue", "switchHelp", "valuesHelp", "meaning"] as const;
+const MESSAGE_KEYS = [
+  "noName",
+  "badName",
+  "sameAsOutputFlag",
+  "sameAsOther",
+  "noValues",
+  "badValue",
+  "switchHelp",
+  "valuesHelp",
+  "meaning",
+  "twoStandardInputs",
+  "standardInputNotText",
+] as const;
 
 const state = modelState("cli-output-cases.qnt", "cliOutputCases");
 const data = field(state, "data");
@@ -271,6 +305,10 @@ const cases = {
     ...outputKind(field(each, "kind")),
     end: callEnd(field(each, "end")),
     written: written(field(each, "written")),
+  })),
+  inputs: list(field(state, "inputCases")).map((each) => ({
+    ...propertyOfInput(field(each, "property")),
+    reads: reads(field(each, "reads")),
   })),
 };
 

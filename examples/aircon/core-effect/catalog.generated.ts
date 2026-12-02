@@ -193,6 +193,12 @@ export const AirconStatusReportOutput = app.withJsonSchema(
 );
 export type AirconStatusReportOutput = typeof AirconStatusReportOutput.Type;
 
+export const AirconStatusRestoreInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "status": Status }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"status":{"$ref":"#/$defs/Status"}},"required":["status"],"type":"object", $defs },
+);
+export type AirconStatusRestoreInput = typeof AirconStatusRestoreInput.Type;
+
 export const AirconTemperatureSetInput = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "celsius": Schema.Finite.check(Schema.isGreaterThanOrEqualTo(16).annotate({ "expected": "a value greater than or equal to 16" })).check(Schema.isLessThanOrEqualTo(31).annotate({ "expected": "a value less than or equal to 31" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
   { "properties":{"celsius":{"maximum":31,"minimum":16,"type":"number"}},"required":["celsius"],"type":"object", $defs },
@@ -293,6 +299,16 @@ export const airconStatusReport = {
   failures: [FailureOffline],
 } as const;
 
+export const airconStatusRestore = {
+  id: "aircon.status.restore",
+  "description": "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
+  "destructive": true,
+  "idempotent": true,
+  "audience": ["cli","api"],
+  input: AirconStatusRestoreInput,
+  failures: [FailureOffline],
+} as const;
+
 export const airconTemperatureSet = {
   id: "aircon.temperature.set",
   "description": "Set the target temperature in degrees Celsius.",
@@ -312,7 +328,7 @@ export const airconStatusChanged = {
 } as const;
 
 export const declarations = {
-  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconTemperatureSet],
+  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
   events: [airconStatusChanged],
 } as const;
 
@@ -387,6 +403,9 @@ export const application = {
             },
             "report": {
               "capability": "aircon.status.report"
+            },
+            "restore": {
+              "capability": "aircon.status.restore"
             },
             "serve": {
               "capability": "aircon.server.run"

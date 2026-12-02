@@ -44,6 +44,15 @@ export async function assertUnixSocketCli(context: TestContext, program: readonl
   assert.partialDeepStrictEqual(JSON.parse(status.stdout), { power: true });
 }
 
+export async function assertStatusRestoredFromStandardInput(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
+  const { url } = await startServer(context, program);
+  const remote = (input: string | undefined, ...args: string[]) => runCommand(context, program[0], [...program.slice(1), ...args], { ...process.env, AIRCON_URL: url }, input);
+  const saved = { power: true, mode: "heat", fan: "low", targetCelsius: 24, roomCelsius: 30 };
+  assert.deepEqual(await remote(JSON.stringify(saved), "restore", "--status", "-"), { code: 0, stdout: "", stderr: "" });
+  const status = await remote(undefined, "status");
+  assert.deepEqual([status.code, JSON.parse(status.stdout)], [0, { ...saved, roomCelsius: 25 }]);
+}
+
 const SERVE_HELP = "Usage: aircon serve [--port <integer>]\n\nServe the unit to the command lines of other machines, until the program stops.\n";
 
 export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {

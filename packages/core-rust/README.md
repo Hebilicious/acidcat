@@ -303,6 +303,8 @@ In each form, a capability with no output schema writes nothing for its value, a
 
 A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form, through `write` of `CliIo`: no quotes, no escapes and no line feed after it. A format of the human form does not apply to it, and `list` gives its `mediaType`. Give the keyword in the output schema: `.output_schema::<String>(json!({ "type": "string", "contentMediaType": "text/csv" }))`. `cli::output_kind` and `cli::written` make these choices.
 
+The value `-` reads a value from [standard input](../../spec/surfaces/cli.md#standard-input): the value of a flag that takes JSON text, the value of the flag of a string property with `contentMediaType` (a document input, with the usage `<document>`), and the JSON input of `call`, `watch` and an alias. With schemars, give the keyword on the field: `#[schemars(extend("contentMediaType" = "text/plain"))]`. The command line reads the bytes through `stdin` of `CliIo`, only for such a value `-`. `CliIo::standard` reads the standard input of the process; a `CliIo` that a program builds itself gives `stdin`, for example `Box::new(|| Ok(Vec::new()))`. `cli::standard_input` makes this choice.
+
 | Outcome | Human form |
 | --- | --- |
 | Value | Its format, or the generic layout. `null` writes nothing |

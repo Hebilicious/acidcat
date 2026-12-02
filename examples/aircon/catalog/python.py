@@ -42,6 +42,7 @@ def aircon_catalog() -> Catalog:
                     "mcp": {"capability": "aircon.mcp.serve"},
                     "export": {"capability": "aircon.status.export", "arguments": ["path"]},
                     "report": {"capability": "aircon.status.report"},
+                    "restore": {"capability": "aircon.status.restore"},
                 },
                 "default": "status",
             }
@@ -163,6 +164,15 @@ def aircon_catalog() -> Catalog:
         read_only=True,
         output={"type": "string", "contentMediaType": "text/plain"},
         failures={"Offline": offline},
+    )
+    catalog.capability(
+        "aircon.status.restore",
+        description="Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
+        audience=["cli", "api"],
+        input=setting("status", status),
+        failures={"Offline": offline},
+        destructive=True,
+        idempotent=True,
     )
     catalog.capability(
         "aircon.server.run",

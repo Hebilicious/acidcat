@@ -18,6 +18,7 @@ import {
   cliReadArguments,
   cliRepeatedItems,
   cliResolve,
+  cliStandardInput,
   cliUsage,
   cliValueFlags,
   cliWritten,
@@ -74,6 +75,11 @@ export interface CliIo {
    * default is `stdout`.
    */
   readonly write?: ((text: string) => void) | undefined;
+  /**
+   * The bytes of standard input, up to its end. The command line reads them only for a value `-` that reads standard
+   * input (spec/surfaces/cli.md#standard-input). The default is no bytes.
+   */
+  readonly stdin?: (() => Promise<Uint8Array>) | undefined;
   readonly signal?: AbortSignal | undefined;
   /** The form that `default: "auto"` of the option `output` gives. The default is `"json"`. */
   readonly output?: CliForm | undefined;
@@ -118,6 +124,7 @@ export function main<Context>(app: App<Context>, options: CliOptions<Context>, a
     stdout: (text) => process.stdout.write(`${text}\n`),
     stderr: (text) => process.stderr.write(`${text}\n`),
     write: (text) => process.stdout.write(text),
+    stdin: async () => Buffer.concat(await Array.fromAsync(process.stdin)),
     signal: interrupt.signal,
     output: autoForm(process.stdout.isTTY, process.env),
     color: process.stdout.isTTY && (process.env.NO_COLOR ?? "") === "",
@@ -213,6 +220,21 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   };
   const invoke = async (id: string, input: unknown): Promise<number> => await print(await session.invoke(id, input, { signal: io.signal }), id);
 
+  const standardInput = async (): Promise<string> => {
+    const bytes = (await io.stdin?.()) ?? new Uint8Array();
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      throw new UsageError(MESSAGES.standardInputNotText, CLI_EXIT_CODES["invalid-input"]);
+    }
+  };
+  const jsonInput = async (text: string): Promise<string> => (text === "-" ? await standardInput() : text);
+  const flagsInput = async (args: readonly string[], schema: JsonObject): Promise<Record<string, unknown>> => {
+    const { input, fromStandardInput } = parseFlags(args, schema);
+    if (fromStandardInput !== undefined) input.set(fromStandardInput.name, valueOf(fromStandardInput.name, await standardInput(), fromStandardInput.type));
+    return Object.fromEntries(input);
+  };
+
   const printUnlessInterrupted = async (failure: CallFailure): Promise<number> => (io.signal?.aborted === true ? CLI_WATCH_EXIT_CODES.cancelled : await print(failure));
 
   const watch = async (rest: readonly string[]): Promise<number> => {
@@ -228,12 +250,13 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
         return CLI_EXIT_CODES.value;
       }
       if (schema.properties !== undefined) {
-        input = parseFlags(flagArgs, schema);
+        input = await flagsInput(flagArgs, schema);
       } else {
         const [text = "{}", extra] = flagArgs;
         if (extra !== undefined) throw new UsageError(`Unexpected argument ${extra}.`, CLI_EXIT_CODES["invalid-input"]);
+        const json = await jsonInput(text);
         try {
-          input = JSON.parse(text);
+          input = JSON.parse(json);
         } catch {
           return print({ kind: "invalid-input", message: "The input is not JSON." });
         }
@@ -273,12 +296,13 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const { flagArgs, resume } = alias.kind === "event" ? resumeFlags(read) : { flagArgs: read, resume: {} };
     const run = async (input: unknown): Promise<number> =>
       alias.kind === "event" ? await follow(alias.id, input, resume) : await invoke(alias.id, input);
-    if (schema.properties !== undefined) return await run({ ...alias.input, ...parseFlags(flagArgs, schema) });
+    if (schema.properties !== undefined) return await run({ ...alias.input, ...(await flagsInput(flagArgs, schema)) });
     const [text = "{}", extra] = flagArgs;
     if (extra !== undefined) throw new UsageError(`Unexpected argument ${extra}.`, CLI_EXIT_CODES["invalid-input"]);
+    const json = await jsonInput(text);
     let input: unknown;
     try {
-      input = JSON.parse(text);
+      input = JSON.parse(json);
     } catch {
       // unavailable comes before invalid-input (spec/invocation.md#call-failures).
       if (alias.kind === "capability") {
@@ -362,12 +386,13 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     if (first === "call") {
       const [id, text = "{}"] = rest;
       if (id === undefined) throw new UsageError("Give the id of a capability.", CLI_EXIT_CODES["invalid-input"]);
+      // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
+      if (ownMember(catalog.capabilities, id) === undefined) return print({ kind: "unknown-capability", message: `There is no capability ${id}.` });
+      const json = await jsonInput(text);
       let input: unknown;
       try {
-        input = JSON.parse(text);
+        input = JSON.parse(json);
       } catch {
-        // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
-        if (ownMember(catalog.capabilities, id) === undefined) return print({ kind: "unknown-capability", message: `There is no capability ${id}.` });
         const state = await availabilityOf(id);
         if (!state.available) return print({ kind: "unavailable", message: state.reason });
         return print({ kind: "invalid-input", message: "The input is not JSON." });
@@ -405,7 +430,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       io.stdout(cliHelp(usageOf(match.id), capability.description));
       return CLI_EXIT_CODES.value;
     }
-    return await invoke(match.id, parseFlags(flagArgs, schema));
+    return await invoke(match.id, await flagsInput(flagArgs, schema));
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     io.stderr(error.message);
@@ -453,11 +478,17 @@ function resumeFlags(args: readonly string[]): { readonly flagArgs: string[]; re
   return { flagArgs, resume };
 }
 
-function parseFlags(args: readonly string[], schema: JsonObject): Record<string, unknown> {
+interface ParsedFlags {
+  readonly input: Map<string, unknown>;
+  readonly fromStandardInput: { readonly name: string; readonly type: JsonObject } | undefined;
+}
+
+function parseFlags(args: readonly string[], schema: JsonObject): ParsedFlags {
   const properties = objectOrEmpty(schema.properties);
   const definitions = objectOrEmpty(schema.$defs);
   // A map, not an object, so that a flag name such as `__proto__` or `constructor` is an ordinary key.
   const input = new Map<string, unknown>();
+  let fromStandardInput: ParsedFlags["fromStandardInput"];
   const repeated = new Map<string, { readonly items: JsonObject; readonly values: string[] }>();
   const flagsAndValues = args.values();
   for (const arg of flagsAndValues) {
@@ -473,7 +504,11 @@ function parseFlags(args: readonly string[], schema: JsonObject): Record<string,
     const text = inline ?? flagsAndValues.next().value;
     if (text === undefined) throw new UsageError(`The flag --${name} needs a value.`, CLI_EXIT_CODES["invalid-input"]);
     const items = cliRepeatedItems(type, definitions);
-    if (items === undefined) {
+    if (text === "-" && cliStandardInput(objectOrEmpty(property), definitions) !== "none") {
+      if (fromStandardInput !== undefined) throw new UsageError(MESSAGES.twoStandardInputs, CLI_EXIT_CODES["invalid-input"]);
+      fromStandardInput = { name, type };
+      input.delete(name);
+    } else if (items === undefined) {
       input.set(name, valueOf(name, text, type));
     } else {
       const flag = repeated.get(name) ?? { items, values: [] };
@@ -486,9 +521,9 @@ function parseFlags(args: readonly string[], schema: JsonObject): Record<string,
   }
   const required = Array.isArray(schema.required) ? schema.required.filter((name): name is string => typeof name === "string") : [];
   for (const name of required) {
-    if (!input.has(name)) throw new UsageError(`The flag --${name} is required.`, CLI_EXIT_CODES["invalid-input"]);
+    if (!input.has(name) && fromStandardInput?.name !== name) throw new UsageError(`The flag --${name} is required.`, CLI_EXIT_CODES["invalid-input"]);
   }
-  return Object.fromEntries(input);
+  return { input, fromStandardInput: fromStandardInput === undefined || input.has(fromStandardInput.name) ? undefined : fromStandardInput };
 }
 
 function valueOf(name: string, text: string, type: JsonObject): unknown {

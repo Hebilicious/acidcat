@@ -37,11 +37,12 @@ A protocol surface that serves the catalog of a target as a command line. The co
   | `integer` | `--name <integer>` | `[--name <integer>]` |
   | `number` | `--name <number>` | `[--name <number>]` |
   | `boolean` | `--name` | `[--name]` |
-  | `string` | `--name <string>` | `[--name <string>]` |
+  | A [document input](#standard-input) | `--name <document>` | `[--name <document>]` |
+  | Other `string` | `--name <string>` | `[--name <string>]` |
   | `array` with simple items | `--name <value>...`, with `<value>` as for the `items` schema, for example `--name <integer>...` or `--name <a\|b>...` | `[--name <value>...]` |
   | Other | `--name <json>` | `[--name <json>]` |
 
-  If a property schema or an `items` schema is a `$ref`, use the type that it refers to. A capability with no input schema, or with `"properties": {}`, has no flags. For example, with the program name `aircon`: `aircon power set --on`, `aircon fan set --speed <auto|low|medium|high>`, `aircon schedule set --days <mon|tue|wed|thu|fri|sat|sun>... [--hours <integer>...]` and `aircon status get`.
+  If a property schema or an `items` schema is a `$ref`, use the type that it refers to. A value shown as `<json>` or `<document>`, and the input `'<json>'`, also take the value `-`, which reads [standard input](#standard-input). A capability with no input schema, or with `"properties": {}`, has no flags. For example, with the program name `aircon`: `aircon power set --on`, `aircon fan set --speed <auto|low|medium|high>`, `aircon schedule set --days <mon|tue|wed|thu|fri|sat|sun>... [--hours <integer>...]` and `aircon status get`.
 - **Help.** If an argument after the path of a command is `--help`, the program MUST write the help of the capability to standard output, and the exit code is 0. The program does not call the capability. The **help** of a capability, an alias or an event has three parts, each on its own line:
 
   1. `Usage: ` and the usage.
@@ -60,6 +61,43 @@ A protocol surface that serves the catalog of a target as a command line. The co
 - **Cancellation.** An interrupt (`SIGINT`) cancels the call. When the call ends after the interrupt, the program writes the outcome of the call, and exits with the exit code of that outcome, as [Outcomes](#outcomes) tells. For example, a value after the interrupt has exit code 0. If the call has not ended within a grace period after the interrupt, the program SHOULD exit with code 130. The default grace period is one second. A program MAY give a different grace period, for example to let a server close its connections. At a second interrupt, the program SHOULD exit with code 130 at once.
 
 Each command of the program comes from the catalog of the target: the command of a capability, an [alias](#aliases), `watch` of an [event](#events), or a generic command. An application MAY add its own flags, for example the flags that choose the form of the output (see [Outcomes](#outcomes)). If two flags have the same name, the program MUST stop with an error when it starts.
+
+## Standard input
+
+The value `-` reads a value from standard input, for the values that carry a document. Thus a large value, such as the findings of a review as JSON or the text of a report, does not need to fit in an argument. A file comes through the shell:
+
+```sh
+review submit --findings - < findings.json
+cat findings.json | review submit --findings -
+review call review.submit - < input.json
+```
+
+- **Document input.** A **document input** is a top-level property of an input schema with these two rules:
+
+  1. Its flag value is the text: the row `string` of the table in [Commands](#commands).
+  2. It has the two rules of a [document output](#documents), **String** and **Media type**, for the property schema and the type that its `$ref` refers to.
+
+  For example, `{ "type": "string", "contentMediaType": "text/plain" }`, or a `$ref` to a type with `type: "string"` and `contentMediaType`. A property schema with `type: "string"` and `contentMediaType` beside a `$ref` to a type with no `type` is not a document input: the flag uses the type that the `$ref` refers to, so the row is "Other", and the flag takes JSON text.
+- **Values.** The value `-` reads standard input when it is one of these:
+
+  1. The value of a flag that takes JSON text: a property schema of the row "Other" of the table in [Commands](#commands), or an `array` that takes JSON text.
+  2. The value of the flag of a document input.
+  3. The input of `call <id> [input]`, of `watch <id> [input]`, or of an alias that takes the input as JSON text.
+
+  The rule reads the value, not the form of the flag: `--name -` and `--name=-` are the same. A positional value cannot start with `-`, so a [positional argument](#positional-arguments) takes `-` as `--name=-` or `--name -`. Text that is `-` is never valid JSON, so the rule changes no command line that gives JSON text.
+- **Other values.** For each other value, `-` is the text `-`, and the program does not read standard input: for example `--path -` for a `string` with no `contentMediaType`, and an item of a repeated flag.
+- **Text.** The program reads the bytes of standard input up to its end, as UTF-8. For a document input, the value is that text exactly: the program adds and removes no line feed, and an empty standard input gives the empty string. For JSON text, the program reads the text as it reads the same text in an argument. Thus standard input that is not JSON has the outcome of the same text in an argument.
+- **Errors.** One value at most in each call can read standard input. With two values that read standard input, the input is not valid. Standard input that is not UTF-8 is not valid. In each case, the program writes the error to standard error and does not call the capability or subscribe, and the exit code is 3, as [Outcomes](#outcomes) tells.
+- **Order.** The program reads standard input after the checks that the command line itself makes on the arguments:
+
+  1. The capability, the event or the alias is in the target.
+  2. Each flag is known, and each required flag occurs.
+  3. Each other value has the form of its flag, and no argument is too many.
+  4. One value at most reads standard input.
+
+  If one of these checks fails, the program does not read standard input. For the first three checks, the outcome is the outcome of the same command line with a valid value in place of `-`. For example, `call no.such.id -` exits with code 2 at once, as `call no.such.id '{}'` does, also when standard input never ends. The provider validates the input against the schema after the read, as [Commands](#commands) tells. Thus a value that has the form of its flag, but that the schema does not accept, gives exit code 3 only after the end of standard input.
+- **No wait.** The program reads standard input only for a value `-` that reads it. A command with no such value does not read standard input, and does not wait for its end.
+- **Usage.** The usage of a document input is `<document>`, as [Commands](#commands) tells. Thus `list` and `--help` tell which values accept `-`: each value shown as `<json>` or `<document>`, and `'<json>'`.
 
 ## Aliases
 
@@ -219,6 +257,8 @@ One line of JSON for each occurrence lets a script read occurrences one at a tim
 One line of JSON for a result, a failure and the output of `list` gives an agent or a script less text to read. JSON with an indent is easier for a person to read on a terminal.
 
 A document output lets a command write a file to standard output, such as `acid-cat format catalog.json > formatted.json`, with the exact bytes of the file. The output schema in the catalog decides, and not the value or the code of the program. Thus `list` tells agents which commands write a document, each core writes the same bytes, and a value never changes the form of the output. `contentMediaType` is the keyword of JSON Schema that tells that a string holds a document of a media type. It is an annotation: it does not change which values are valid. Thus a capability that adds it keeps its values, and each other surface keeps the JSON string. A string output with no `contentMediaType` stays JSON, so a script that reads a string value as JSON keeps working.
+
+The value `-` reads standard input in many command lines, such as `cat -` and `tar -f -`. It adds no flag, so it never takes the name of a flag of an application. Text that is `-` is never valid JSON, so a flag that takes JSON text can take `-` with no change to a command line that works. A plain string can be `-`, for example a path, so a string reads standard input only when its schema says that it carries a document: `contentMediaType` is the same test as for a [document output](#documents), and the author of the catalog chooses it. Thus `aircon report | review submit --text -` gives the capability the same text that the first program wrote. One value at most reads standard input, because a program cannot tell where one value ends and the next begins.
 
 A default alias gives a program one main operation, such as `build`, with no command word.
 

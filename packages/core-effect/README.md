@@ -646,6 +646,7 @@ node cli.ts status --json           # {"power": false, "mode": "cool", …}
 - A `null` value writes nothing. If decoding or the formatter fails, the generic layout is written, with the same exit code.
 - In each form, a capability with no output schema writes nothing for its value, also through an alias, `call` or `Capability.forward`. A capability whose output schema allows `null` writes `null` in the JSON form.
 - A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form, through the standard output of `Stdio`: no quotes, no escapes and no line feed after it. A format of the human form does not apply to it, and `list` gives its `mediaType`. Give the keyword with `App.withJsonSchema(Schema.String, { type: "string", contentMediaType: "text/csv" })`.
+- The value `-` reads a value from the standard input of `Stdio` ([standard input](../../spec/surfaces/cli.md#standard-input)): the value of a flag that takes JSON text, the value of the flag of a string property with `contentMediaType` (a document input, with the usage `<document>`), and the JSON input of `call`, `watch` and an alias. Give the keyword on a property with `Schema.String.annotate({ contentMediaType: "text/plain" })`. The command line reads standard input only for such a value `-`.
 - `Cli.command` throws at startup on two formats for one id, or a format for an id outside the target.
 
 #### Forward to a provider

@@ -133,6 +133,10 @@ export function countedFixtureLayer() {
 }
 
 const Text = Schema.Struct({ text: Schema.String });
+const Reading = Schema.Struct({
+  text: Schema.String.annotate({ contentMediaType: "text/plain" }),
+  data: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+});
 const Key = Schema.Struct({ key: Schema.String });
 const Refused = Schema.TaggedStruct("Refused", { reason: Schema.String });
 const Keys = Schema.Struct({ keys: Schema.Array(Schema.String) });
@@ -214,6 +218,7 @@ export const fixture = App.make({
             steps: { capability: "fixture.flags", input: { mode: "fast" }, arguments: ["steps"] },
             "ticks-to": { event: "fixture.ticks", arguments: ["count"] },
             page: { capability: "fixture.document", arguments: ["text"] },
+            read: { capability: "fixture.read", arguments: ["text"] },
           },
           default: "quick",
         },
@@ -310,6 +315,15 @@ export const fixture = App.make({
       input: Text,
       output: App.withJsonSchema(Schema.String, { type: "string", contentMediaType: "text/plain" }),
       run: ({ text }) => Effect.succeed(text),
+    }),
+    Capability.make({
+      id: "fixture.read",
+      description: "Return the input. The text is a plain-text document.",
+      audience: ["cli"],
+      readOnly: true,
+      input: Reading,
+      output: Reading,
+      run: (input) => Effect.succeed(input),
     }),
     Capability.make({
       id: "fixture.signal",

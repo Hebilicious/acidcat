@@ -165,11 +165,11 @@ export const cliExitCode = (outcome: Outcome<unknown, unknown>): number =>
 export type CliOutputKind = { readonly kind: "none" } | { readonly kind: "document"; readonly mediaType: string } | { readonly kind: "other" };
 
 /** What the output schema of a capability gives the command line (spec/surfaces/cli.md#documents). */
-export function cliOutputKind(output: JsonObject | undefined, types: { readonly [name: string]: JsonObject }): CliOutputKind {
+export function cliOutputKind(output: JsonObject | undefined, types: JsonObject): CliOutputKind {
   if (output === undefined) return { kind: "none" };
   const name = referenceName(output);
   const referred = name === undefined ? undefined : ownMember(types, name);
-  const schemas = referred === undefined ? [output] : [output, referred];
+  const schemas = isJsonObject(referred) ? [output, referred] : [output];
   const declared = schemas.flatMap((schema) => (schema.type === undefined ? [] : [schema.type]));
   const mediaType = schemas.map((schema) => schema.contentMediaType).find((each) => each !== undefined);
   const isString = declared.length > 0 && declared.every((type) => type === "string");
@@ -182,6 +182,17 @@ export type CliWritten = "nothing" | "form" | "document";
 export const cliWritten = (outcome: Outcome<unknown, unknown>, output: CliOutputKind): CliWritten =>
   isCallFailure(outcome) || !outcome.ok ? "form" : output.kind === "none" ? "nothing" : output.kind === "document" ? "document" : "form";
 
+/** What the value `-` of the flag of a property reads from standard input (spec/surfaces/cli.md#standard-input). */
+export type CliStandardInput = "none" | "document" | "json";
+
+export function cliStandardInput(property: JsonObject, definitions: JsonObject): CliStandardInput {
+  const type = cliResolve(property, definitions);
+  const takesNoText = isStringEnum(type.enum) || type.type === "boolean" || type.type === "integer" || type.type === "number";
+  if (takesNoText || cliRepeatedItems(type, definitions) !== undefined) return "none";
+  if (type.type !== "string") return "json";
+  return cliOutputKind(property, definitions).kind === "document" ? "document" : "none";
+}
+
 /**
  * The flags of a command, as `usage` writes them (spec/surfaces/cli.md#commands): required flags first, each group in
  * code point order of the names. `input` is from `cliInputSchema`.
@@ -192,10 +203,11 @@ export function cliFlags(input: JsonObject): string[] {
   const required = new Set(stringsOf(input.required));
   const names = Object.keys(properties).sort(byCodePoint);
   return [...names.filter((name) => required.has(name)), ...names.filter((name) => !required.has(name))].map((name) => {
-    const property = cliResolve(objectOrEmpty(properties[name]), definitions);
+    const declared = objectOrEmpty(properties[name]);
+    const property = cliResolve(declared, definitions);
     const items = cliRepeatedItems(property, definitions);
-    const flag =
-      items !== undefined ? `--${name} <${flagValue(items)}>...` : property.type === "boolean" ? `--${name}` : `--${name} <${flagValue(property)}>`;
+    const value = cliStandardInput(declared, definitions) === "document" ? "document" : flagValue(property);
+    const flag = items !== undefined ? `--${name} <${flagValue(items)}>...` : property.type === "boolean" ? `--${name}` : `--${name} <${value}>`;
     return required.has(name) ? flag : `[${flag}]`;
   });
 }

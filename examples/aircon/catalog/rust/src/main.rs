@@ -43,7 +43,8 @@ fn aircon_catalog() -> Catalog {
                         "serve": { "capability": "aircon.server.run" },
                         "mcp": { "capability": "aircon.mcp.serve" },
                         "export": { "capability": "aircon.status.export", "arguments": ["path"] },
-                        "report": { "capability": "aircon.status.report" }
+                        "report": { "capability": "aircon.status.report" },
+                        "restore": { "capability": "aircon.status.restore" }
                     }, "default": "status" }
                 })),
                 ..Target::default()
@@ -199,6 +200,15 @@ fn aircon_catalog() -> Catalog {
             read_only: true,
             output: Some(json!({ "type": "string", "contentMediaType": "text/plain" })),
             failures: vec![("Offline".into(), offline.clone())],
+            ..Capability::default()
+        })
+        .capability("aircon.status.restore", Capability {
+            description: "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.".into(),
+            audience: strings(&["cli", "api"]),
+            input: Some(setting("status", status.clone())),
+            failures: offline_only(),
+            destructive: Some(true),
+            idempotent: Some(true),
             ..Capability::default()
         })
         .capability("aircon.server.run", Capability {

@@ -38,6 +38,7 @@ func airconCatalog() *catalog.Catalog {
 				"mcp":          schema{"capability": "aircon.mcp.serve"},
 				"export":       schema{"capability": "aircon.status.export", "arguments": []string{"path"}},
 				"report":       schema{"capability": "aircon.status.report"},
+				"restore":      schema{"capability": "aircon.status.restore"},
 			}, "default": "status"},
 		}}).
 		Target("mcp", catalog.Target{Description: "Agents, through an MCP server.", Surfaces: []string{"mcp"}}).
@@ -150,6 +151,14 @@ func airconCatalog() *catalog.Catalog {
 			ReadOnly:    true,
 			Output:      schema{"type": "string", "contentMediaType": "text/plain"},
 			Failures:    map[string]schema{"Offline": offline},
+		}).
+		Capability("aircon.status.restore", catalog.Capability{
+			Description: "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
+			Audience:    []string{"cli", "api"},
+			Input:       setting("status", status),
+			Failures:    offlineOnly,
+			Destructive: new(true),
+			Idempotent:  new(true),
 		}).
 		Capability("aircon.server.run", catalog.Capability{
 			Description: "Serve the unit to the command lines of other machines, until the program stops.",

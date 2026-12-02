@@ -28,6 +28,7 @@ targets {
         ["mcp"] { capability = "aircon.mcp.serve" }
         ["export"] { capability = "aircon.status.export"; arguments { "path" } }
         ["report"] { capability = "aircon.status.report" }
+        ["restore"] { capability = "aircon.status.restore" }
       }
       default = "status"
     }
@@ -163,6 +164,19 @@ capabilities {
       contentMediaType = "text/plain"
     }
     failures { ["Offline"] = module.ref("Offline") }
+  }
+
+  ["aircon.status.restore"] {
+    description = "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get."
+    audience { "cli"; "api" }
+    input {
+      type = "object"
+      required { "status" }
+      properties { status = module.ref("Status") }
+    }
+    failures { ["Offline"] = module.ref("Offline") }
+    destructive = true
+    idempotent = true
   }
 
   ["aircon.server.run"] {

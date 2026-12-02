@@ -238,6 +238,14 @@ struct Text {
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
+struct Reading {
+    #[schemars(extend("contentMediaType" = "text/plain"))]
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<Map<String, Value>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
 struct Key {
     key: String,
 }
@@ -420,7 +428,8 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                             "pick": { "capability": "fixture.flags", "arguments": ["mode", "label"] },
                             "steps": { "capability": "fixture.flags", "input": { "mode": "fast" }, "arguments": ["steps"] },
                             "ticks-to": { "event": "fixture.ticks", "arguments": ["count"] },
-                            "page": { "capability": "fixture.document", "arguments": ["text"] }
+                            "page": { "capability": "fixture.document", "arguments": ["text"] },
+                            "read": { "capability": "fixture.read", "arguments": ["text"] }
                         },
                         "default": "quick"
                     }
@@ -501,6 +510,15 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                 .input::<Text>()
                 .output_schema::<String>(json!({ "type": "string", "contentMediaType": "text/plain" }))
                 .run(|Text { text }, _| async move { Ok(text) }),
+        )
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new("fixture.read", "Return the input. The text is a plain-text document.")
+                .audience(["cli"])
+                .read_only()
+                .input::<Reading>()
+                .output::<Reading>()
+                .run(|reading, _| async move { Ok(reading) }),
         )
         .capability_forwarded_when_given(
             &provider,

@@ -21,6 +21,7 @@ import {
   cliReadArguments,
   cliRepeatedItems,
   cliResolve,
+  cliStandardInput,
   cliUsage,
   cliValueFlags,
   cliWritten,
@@ -31,7 +32,7 @@ import {
   ownMember,
   unavailable,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogDocument, CliPosition, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CatalogDocument, CliPosition, CliStandardInput, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Console, Context, Effect, Exit, Logger, Option, Predicate, Schema, Scope, Stdio, Stream } from "effect";
 import { Argument, CliConfig, CliError, CliOutput, Command, CommandSpec, Flag, Primitive } from "effect/cli";
 import type { HelpDoc } from "effect/cli";
@@ -118,6 +119,8 @@ const writeDocument = (text: string) =>
   Effect.flatMap(DocumentOutput, (stdout) =>
     stdout === undefined ? Effect.die(new Error("Only runCommand can write a document.")) : Effect.orDie(Stream.run(Stream.make(text), stdout())),
   );
+
+const StandardInput = Context.Reference<Stdio.Stdio["stdin"] | undefined>("@acid-cat/core-effect/Cli/StandardInput", { defaultValue: () => undefined });
 
 const writeJson = (value: unknown) =>
   Effect.gen(function* () {
@@ -309,7 +312,12 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
     const presentation: Presentation = { form, ui: ui(hasColor(form, terminal.stdoutIsTerminal, terminal.environment)) };
     return yield* Effect.provideService(dispatch(chosen.args), Presentation, presentation);
   });
-  const withDocumentOutput = Effect.flatMap(Effect.service(Stdio.Stdio), (stdio) => Effect.provideService(program, DocumentOutput, (options) => stdio.stdout(options)));
+  const withDocumentOutput = Effect.flatMap(Effect.service(Stdio.Stdio), (stdio) =>
+    program.pipe(
+      Effect.provideService(DocumentOutput, (options) => stdio.stdout(options)),
+      Effect.provideService(StandardInput, stdio.stdin),
+    ),
+  );
   return Effect.catchIf(
     withDocumentOutput,
     CliError.isCliError,
@@ -488,7 +496,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     const required = new Set(isStrings(schema.required) ? schema.required : []);
     const definitions = isJsonObject(schema.$defs) ? schema.$defs : {};
     return Object.fromEntries(
-      Object.entries(properties).map(([name, property]) => [name, flagFor(name, cliResolve(property, definitions), definitions, required.has(name))]),
+      Object.entries(properties).map(([name, property]) => [name, flagFor(name, property, definitions, required.has(name))]),
     );
   };
 
@@ -500,7 +508,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     const path = commandPath(id);
     const name = path.at(-1);
     if (name === undefined) throw new Error(`The capability id ${id} has no words.`);
-    const leaf: AppCommand<R> = Command.make(name, flags, (parsed: Record<string, unknown>) => invoke(id, inputFrom(parsed))).pipe(
+    const leaf: AppCommand<R> = Command.make(name, flags, (parsed: Record<string, unknown>) => withStandardInput(inputFrom(parsed), (input) => invoke(id, input))).pipe(
       Command.withDescription(capability.description),
       Command.annotate(HelpText, cliHelp(usageOf(id, capability.input), capability.description)),
     );
@@ -508,27 +516,28 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     return { path, leaf, valueFlags };
   });
 
-  const invokeJson = (id: string, text: string) =>
-    Effect.suspend(() => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
-        return Effect.scoped(
-          Effect.gen(function* () {
-            if (ownMember(catalog.capabilities, id) === undefined) return yield* print(id, { kind: "unknown-capability", message: `There is no capability ${id}.` });
-            const provider = yield* openProvider;
-            const availability = yield* Effect.result(availabilityOf(provider, [id]));
-            if (availability._tag === "Failure") return yield* print(id, availability.failure);
-            const [state] = availability.success;
-            if (state !== undefined && !state.available) return yield* print(id, { kind: "unavailable", message: state.reason });
-            return yield* print(id, { kind: "invalid-input", message: "The input is not JSON." });
-          }),
-        );
-      }
-      return invoke(id, parsed);
-    });
+  // The call failures of the id come before invalid-input (spec/invocation.md#call-failures).
+  const invokeJson = (id: string, given: string) =>
+    ownMember(catalog.capabilities, id) === undefined
+      ? print(id, { kind: "unknown-capability", message: `There is no capability ${id}.` })
+      : withJsonText(given, (text) => {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            return Effect.scoped(
+              Effect.gen(function* () {
+                const provider = yield* openProvider;
+                const availability = yield* Effect.result(availabilityOf(provider, [id]));
+                if (availability._tag === "Failure") return yield* print(id, availability.failure);
+                const [state] = availability.success;
+                if (state !== undefined && !state.available) return yield* print(id, { kind: "unavailable", message: state.reason });
+                return yield* print(id, { kind: "invalid-input", message: "The input is not JSON." });
+              }),
+            );
+          }
+          return invoke(id, parsed);
+        });
 
   const jsonInput = { input: Argument.String("input").pipe(Argument.withDescription("The input as JSON"), Argument.withDefault("{}")) };
 
@@ -623,16 +632,16 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     schema !== undefined && schema.properties === undefined
       ? finish(
           Command.make(name, { ...jsonInput, ...resumeFlags }, ({ input, cursor, "max-age-ms": maxAgeMs }) =>
-            Effect.suspend(() =>
-              isJsonText(input)
-                ? followWith(id, JSON.parse(input), cursor, maxAgeMs)
+            withJsonText(input, (text) =>
+              isJsonText(text)
+                ? followWith(id, JSON.parse(text), cursor, maxAgeMs)
                 : printFailure({ kind: "invalid-input", message: "The input is not JSON." }, CLI_EXIT_CODES["invalid-input"]),
             ),
           ),
         )
       : finish(
           Command.make(name, { input: flagsOfBundled(schema ?? { type: "object" }), ...resumeFlags }, ({ input, cursor, "max-age-ms": maxAgeMs }) =>
-            followWith(id, { ...fixed, ...inputFrom(input) }, cursor, maxAgeMs),
+            withStandardInput(inputFrom(input), (flags) => followWith(id, { ...fixed, ...flags }, cursor, maxAgeMs)),
           ),
         );
 
@@ -677,7 +686,11 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
         ? followCommand(name, alias.id, schema, alias.input, finish)
         : schema !== undefined && schema.properties === undefined
           ? finish(Command.make(name, jsonInput, ({ input }) => invokeJson(alias.id, input)))
-          : finish(Command.make(name, flagsOfBundled(schema ?? { type: "object" }), (parsed: Record<string, unknown>) => invoke(alias.id, { ...alias.input, ...inputFrom(parsed) })));
+          : finish(
+              Command.make(name, flagsOfBundled(schema ?? { type: "object" }), (parsed: Record<string, unknown>) =>
+                withStandardInput(inputFrom(parsed), (flags) => invoke(alias.id, { ...alias.input, ...flags })),
+              ),
+            );
     return { kind: alias.kind, id: alias.id, entry, subcommand };
   });
 
@@ -744,19 +757,45 @@ function schemasIn(value: unknown): { readonly [name: string]: JsonObject } {
   return Object.fromEntries(Object.entries(value).map(([name, schema]) => [name, Predicate.isReadonlyObject(schema) ? schema : {}]));
 }
 
-function flagFor(name: string, property: JsonObject, definitions: JsonObject, required: boolean) {
+function flagFor(name: string, declared: JsonObject, definitions: JsonObject, required: boolean) {
+  const property = cliResolve(declared, definitions);
   const items = cliRepeatedItems(property, definitions);
-  const flag = describe(items === undefined ? scalarFlag(name, property) : repeatedFlag(name, items), property);
+  const reads = cliStandardInput(declared, definitions);
+  const flag = describe(items === undefined ? scalarFlag(name, property, reads) : repeatedFlag(name, items), property);
   return required ? flag : flag.pipe(Flag.optional);
 }
 
-function scalarFlag(name: string, property: JsonObject): Flag.Flag<unknown> {
+const STANDARD_INPUT = "-";
+
+class FromStandardInput {
+  readonly name: string;
+  readonly reads: Exclude<CliStandardInput, "none">;
+
+  constructor(name: string, reads: Exclude<CliStandardInput, "none">) {
+    this.name = name;
+    this.reads = reads;
+  }
+}
+
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
+
+function scalarFlag(name: string, property: JsonObject, reads: CliStandardInput): Flag.Flag<unknown> {
   if (isStringEnum(property.enum)) return Flag.Literals(name, property.enum);
   if (property.type === "integer") return Flag.Int(name);
   if (property.type === "number") return Flag.Finite(name);
   if (property.type === "boolean") return Flag.Boolean(name);
-  if (property.type === "string") return Flag.String(name);
-  return Flag.String(name).pipe(Flag.withSchema(Schema.fromJsonString(Schema.Json)));
+  if (reads === "none") return Flag.String(name);
+  if (reads === "document") return Flag.String(name).pipe(Flag.map((text) => (text === STANDARD_INPUT ? new FromStandardInput(name, reads) : text)));
+  return Flag.String(name).pipe(
+    Flag.mapEffect((text): Effect.Effect<unknown, CliError.CliError> =>
+      text === STANDARD_INPUT
+        ? Effect.succeed(new FromStandardInput(name, reads))
+        : Effect.mapError(
+            decodeJson(text),
+            (error) => new CliError.InvalidValue({ option: name, value: text, expected: `Schema validation failed: ${error.message}`, kind: "flag" }),
+          ),
+    ),
+  );
 }
 
 function repeatedFlag(name: string, items: JsonObject): Flag.Flag<unknown> {
@@ -791,6 +830,46 @@ function inputFrom(parsed: Record<string, unknown>): Record<string, unknown> {
   });
   return Object.fromEntries(entries);
 }
+
+const invalidInput = (message: string) =>
+  Effect.andThen(
+    Console.error(message),
+    Effect.sync(() => {
+      process.exitCode = CLI_EXIT_CODES["invalid-input"];
+    }),
+  );
+
+const standardInputText = Effect.gen(function* () {
+  const stdin = yield* StandardInput;
+  if (stdin === undefined) return yield* Effect.die(new Error("Only runCommand can read standard input."));
+  const chunks = yield* Effect.orDie(Stream.runCollect(stdin));
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  try {
+    return chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join("") + decoder.decode();
+  } catch {
+    return yield* Effect.fail(MESSAGES.standardInputNotText);
+  }
+});
+
+const orInvalidInput = <A, B, E, R>(read: Effect.Effect<A, string>, run: (value: A) => Effect.Effect<B, E, R>) =>
+  Effect.flatMap(Effect.result(read), (result) => (result._tag === "Failure" ? invalidInput(result.failure) : run(result.success)));
+
+const withJsonText = <A, E, R>(given: string, run: (text: string) => Effect.Effect<A, E, R>) =>
+  given === STANDARD_INPUT ? orInvalidInput(standardInputText, run) : Effect.suspend(() => run(given));
+
+const valueFromStandardInput = (from: FromStandardInput, text: string): Effect.Effect<unknown, string> =>
+  from.reads === "document" ? Effect.succeed(text) : Effect.mapError(decodeJson(text), () => `The flag --${from.name} must be JSON.`);
+
+const withStandardInput = <A, E, R>(input: Record<string, unknown>, run: (input: Record<string, unknown>) => Effect.Effect<A, E, R>) => {
+  const reading = Object.values(input).filter((value) => value instanceof FromStandardInput);
+  const [from] = reading;
+  if (from === undefined) return Effect.suspend(() => run(input));
+  if (reading.length > 1) return invalidInput(MESSAGES.twoStandardInputs);
+  return orInvalidInput(
+    Effect.flatMap(standardInputText, (text) => valueFromStandardInput(from, text)),
+    (value) => run(Object.fromEntries([...Object.entries(input), [from.name, value]])),
+  );
+};
 
 function isJsonText(text: string): boolean {
   try {

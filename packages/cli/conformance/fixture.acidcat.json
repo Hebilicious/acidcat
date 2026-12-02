@@ -82,6 +82,12 @@
             "raw": {
               "capability": "fixture.raw"
             },
+            "read": {
+              "arguments": [
+                "text"
+              ],
+              "capability": "fixture.read"
+            },
             "release": {
               "capability": "fixture.release"
             },
@@ -384,6 +390,43 @@
       "output": {
         "type": "object"
       }
+    },
+    "fixture.read": {
+      "description": "Return the input. The text is a plain-text document.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "properties": {
+          "data": {
+            "type": "object"
+          },
+          "text": {
+            "contentMediaType": "text/plain",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "data": {
+            "type": "object"
+          },
+          "text": {
+            "contentMediaType": "text/plain",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "readOnly": true
     },
     "fixture.refuse": {
       "description": "Always return the failure Refused.",
