@@ -1,6 +1,6 @@
 use acid_cat_core::cli::{
-    CliOutput, OutputDefault, OutputForm, OutputKind, StandardInput, Written, output_form,
-    output_kind, standard_input, written,
+    CliOutput, OutputDefault, OutputForm, OutputKind, PageStep, Pages, StandardInput, Written,
+    after_page, first_page, output_form, output_kind, pages, standard_input, written,
 };
 use acid_cat_core::{CallFailure, Kind, Outcome};
 use serde_json::{Value, json};
@@ -193,6 +193,64 @@ fn the_schema_of_each_property_tells_what_the_value_dash_reads_from_standard_inp
         };
         assert_eq!(
             standard_input(&case["property"], definitions),
+            expected,
+            "{case}"
+        );
+    }
+}
+
+fn pages_of(value: &Value) -> Pages {
+    match (value["limit"].as_str(), value["maximum"].as_i64()) {
+        (Some("none"), None) => Pages::NoLimit,
+        (Some("any"), None) => Pages::AnyLimit,
+        (Some("up-to"), Some(maximum)) => Pages::LimitUpTo(maximum),
+        _ => panic!("{value} is not a rule of pages"),
+    }
+}
+
+#[test]
+fn the_input_and_the_output_schemas_of_each_capability_tell_if_its_output_is_a_page_output_as_in_the_model()
+ {
+    for case in cases()["pagings"].as_array().expect("a list of cases") {
+        let types = case["$defs"].as_object().expect("the types of the case");
+        let expected = (!case["pages"].is_null()).then(|| pages_of(&case["pages"]));
+        assert_eq!(
+            pages(case.get("input"), case.get("output"), types),
+            expected,
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn the_first_call_of_a_page_output_sends_the_limit_of_the_model() {
+    for case in cases()["firstPages"].as_array().expect("a list of cases") {
+        assert_eq!(
+            first_page(pages_of(&case["pages"]), &case["input"]),
+            case["sent"],
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn each_page_gives_the_value_to_write_or_the_next_call_of_the_model() {
+    for case in cases()["pageSteps"].as_array().expect("a list of cases") {
+        let items = case["items"].as_array().expect("the items so far").clone();
+        let expected = match case.get("last") {
+            Some(last) => PageStep::Last(last.clone()),
+            None => PageStep::Next {
+                input: case["next"].clone(),
+                gathered: case["gathered"].as_array().expect("the items").clone(),
+            },
+        };
+        assert_eq!(
+            after_page(
+                pages_of(&case["pages"]),
+                &case["input"],
+                items,
+                case["page"].clone()
+            ),
             expected,
             "{case}"
         );

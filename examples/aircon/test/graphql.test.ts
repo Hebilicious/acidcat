@@ -11,6 +11,7 @@ import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 
 import { statusGet, Unit } from "../core-ts/aircon.ts";
+import { READINGS } from "./server.ts";
 import { graphqlApi, graphqlWebSocket, schema, yoga } from "../apis/graphql.ts";
 import { openSession } from "../apis/shared.ts";
 import { until } from "../../../test-support/until.ts";
@@ -47,6 +48,13 @@ test("queries and mutations call the capabilities", async () => {
   assert.equal(unit.state.mode, "heat");
 });
 
+test("the query readings gives one page of readings, with the limit and the cursor of its arguments", async () => {
+  const api = graphqlApi({ unit: new Unit() });
+  const fields = "items { at celsius mode fan } nextCursor";
+  assert.deepEqual((await post(api, `{ readings(limit: 3) { ${fields} } }`)).body, { data: { readings: { items: READINGS.slice(0, 3), nextCursor: "3" } } });
+  assert.deepEqual((await post(api, `{ readings(cursor: "21") { ${fields} } }`)).body, { data: { readings: { items: READINGS.slice(21), nextCursor: null } } });
+});
+
 test("a failure is data with its type, and a call failure is an error with its kind", async () => {
   const unit = new Unit();
   const api = graphqlApi({ unit });
@@ -61,7 +69,7 @@ test("a failure is data with its type, and a call failure is an error with its k
 test("the HTTP surface is at /api, and a foreign origin is rejected", async () => {
   const api = graphqlApi({ unit: new Unit() });
   const listed = CapabilityList.parse(await (await api(new Request("http://localhost/api/capabilities"))).json());
-  assert.deepEqual(listed.map((entry) => entry.id), ["aircon.status.get", "aircon.status.report", "aircon.status.restore", "aircon.power.set", "aircon.mode.set", "aircon.temperature.set", "aircon.fan.set", "aircon.schedule.set"]);
+  assert.deepEqual(listed.map((entry) => entry.id), ["aircon.status.get", "aircon.status.report", "aircon.status.restore", "aircon.readings.list", "aircon.power.set", "aircon.mode.set", "aircon.temperature.set", "aircon.fan.set", "aircon.schedule.set"]);
   assert.equal((await post(api, "{ status { power } }", { Origin: "https://example.com" })).status, 403);
 });
 

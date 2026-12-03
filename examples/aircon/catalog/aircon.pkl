@@ -29,6 +29,7 @@ targets {
         ["export"] { capability = "aircon.status.export"; arguments { "path" } }
         ["report"] { capability = "aircon.status.report" }
         ["restore"] { capability = "aircon.status.restore" }
+        ["readings"] { capability = "aircon.readings.list" }
       }
       default = "status"
     }
@@ -71,6 +72,16 @@ types {
     type = "object"
     properties {
       since { type = "string"; format = "date-time" }
+    }
+  }
+  ["Reading"] {
+    type = "object"
+    required { "at"; "celsius"; "mode"; "fan" }
+    properties {
+      at { type = "string"; format = "date-time" }
+      celsius { type = "number" }
+      mode = module.ref("Mode")
+      fan = module.ref("FanSpeed")
     }
   }
 }
@@ -178,6 +189,27 @@ capabilities {
     failures { ["Offline"] = module.ref("Offline") }
     destructive = true
     idempotent = true
+  }
+
+  ["aircon.readings.list"] {
+    description = "List the readings of the unit, one each hour of the last day, the oldest first."
+    audience = controls
+    readOnly = true
+    input {
+      type = "object"
+      properties {
+        limit { type = "integer"; minimum = 1; maximum = 10 }
+        cursor { type = "string"; pattern = "^[0-9]+$" }
+      }
+    }
+    output {
+      type = "object"
+      required { "items"; "nextCursor" }
+      properties {
+        items { type = "array"; maxItems = 10; items = module.ref("Reading") }
+        nextCursor { type { "string"; "null" } }
+      }
+    }
   }
 
   ["aircon.server.run"] {

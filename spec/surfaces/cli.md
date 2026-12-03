@@ -235,6 +235,27 @@ When a capability with a document output ends with a value, the program MUST wri
 
 The catalog of the program decides, not the value. The command of the capability, its aliases and `call` write the string as it is, also when the program [forwards](#server) the capability. `list` gives `mediaType` for the capability, so an agent knows before the call that the output is not JSON. The payload of an event is an object, so a payload schema is never a document output. The other surfaces do not change: through MCP, HTTP and the language surfaces, the value is the JSON string.
 
+### Pages
+
+A **page output** is the output of a capability that gives a collection in pages, with the [pagination convention](../extensions/pagination.md). The command line follows the cursors itself, and writes one value with every item. Thus a script or an agent does not write a loop over `--cursor`. A capability has a page output when these two rules are true:
+
+- **Cursor.** The input schema has a top-level property `cursor`, and the property schema has `type: "string"`.
+- **Page.** The output schema has a `properties` member with the properties `items` and `nextCursor`, and the schema of `items` has `type: "array"`.
+
+If the input schema or the output schema has a `$ref`, use the type that it refers to. If a property schema is a `$ref`, use the type that it refers to.
+
+The **limit** of a page output is the top-level property `limit` of the input schema, when its property schema has `type: "integer"`. The **maximum** of the limit is its `maximum`, when that is an integer of 1 or more.
+
+The command of a capability with a page output, its aliases and `call` make these calls:
+
+1. The program calls the capability with the input of the command line, with one change: the value of `limit` in this input is the **total**, the number of items to write, and not the size of a page. Each call gives `limit` the number of items that the total still needs, or the maximum if that is less. With no total, each call gives `limit` the maximum, or no `limit` when the limit has no maximum. When the input of the command line has a `limit` that is not a number, or the capability has no limit, each call keeps the `limit` of the input.
+2. When the value of a call has a string `nextCursor`, and the items so far are fewer than the total, the program calls the capability again with the same input and the `cursor` of that `nextCursor`.
+3. When the value of a call has no string `nextCursor`, or the items so far reach the total, the program writes one value: the value of the last call, with `items` replaced by the items of every call, in order.
+
+The first call always occurs: `--limit 0` gives the provider the limit 0, and the provider validates it. Each call asks for the items that the total still needs, so the last call ends at the total. With a total that ends the calls before the last page, the value keeps the `nextCursor` of the last call: it tells that the value is only part of the collection, and how to get the rest. `--cursor` gives the cursor of the first call, so the value has every item after that cursor.
+
+A failure or a call failure of any call is the outcome of the command, as [Outcomes](#outcomes) tells: the program writes no item. An interrupt cancels the call in progress, as **Cancellation** in [Commands](#commands) tells. A forwarded capability makes one forwarded call for each page. The other surfaces do not change: through MCP, HTTP, WebMCP and the language surfaces, each call gives one page.
+
 ## Server
 
 The command line can run some capabilities and events in its own process, and [forward](../invocation.md#forwarding) the others to the application on a server. For the capabilities and events that it forwards, the command line is a client of the [HTTP surface](http.md) of the server, at a base URL that the deployment gives.
@@ -259,6 +280,8 @@ One line of JSON for each occurrence lets a script read occurrences one at a tim
 One line of JSON for a result, a failure and the output of `list` gives an agent or a script less text to read. JSON with an indent is easier for a person to read on a terminal.
 
 A document output lets a command write a file to standard output, such as `acid-cat format catalog.json > formatted.json`, with the exact bytes of the file. The output schema in the catalog decides, and not the value or the code of the program. Thus `list` tells agents which commands write a document, each core writes the same bytes, and a value never changes the form of the output. `contentMediaType` is the keyword of JSON Schema that tells that a string holds a document of a media type. It is an annotation: it does not change which values are valid. Thus a capability that adds it keeps its values, and each other surface keeps the JSON string. A string output with no `contentMediaType` stays JSON, so a script that reads a string value as JSON keeps working.
+
+A page output gives a script or an agent the whole collection in one value, as a page-by-page client gets it with a loop. The rule reads the catalog, so `limit` and `cursor` keep their meaning on the other surfaces, and each core follows the same cursors. `--limit` caps the total, because a person on a command line asks for a number of items, not for a size of page. The program asks the provider for the maximum page size, so it makes the fewest calls.
 
 The value `-` reads standard input in many command lines, such as `cat -` and `tar -f -`. It adds no flag, so it never takes the name of a flag of an application. Text that is `-` is never valid JSON, so a flag that takes JSON text can take `-` with no change to a command line that works. A plain string can be `-`, for example a path, so a string reads standard input only when its schema says that it carries a document: `contentMediaType` is the same test as for a [document output](#documents), and the author of the catalog chooses it. Thus `aircon report | review submit --text -` gives the capability the same text that the first program wrote. One value at most reads standard input, because a program cannot tell where one value ends and the next begins.
 

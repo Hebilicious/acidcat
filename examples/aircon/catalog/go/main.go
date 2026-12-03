@@ -39,6 +39,7 @@ func airconCatalog() *catalog.Catalog {
 				"export":       schema{"capability": "aircon.status.export", "arguments": []string{"path"}},
 				"report":       schema{"capability": "aircon.status.report"},
 				"restore":      schema{"capability": "aircon.status.restore"},
+				"readings":     schema{"capability": "aircon.readings.list"},
 			}, "default": "status"},
 		}}).
 		Target("mcp", catalog.Target{Description: "Agents, through an MCP server.", Surfaces: []string{"mcp"}, Options: schema{"mcp": schema{"skills": []string{"aircon"}}}}).
@@ -70,6 +71,16 @@ func airconCatalog() *catalog.Catalog {
 	offline := c.Type("Offline", schema{
 		"type":       "object",
 		"properties": schema{"since": schema{"type": "string", "format": "date-time"}},
+	})
+	reading := c.Type("Reading", schema{
+		"type":     "object",
+		"required": []any{"at", "celsius", "mode", "fan"},
+		"properties": schema{
+			"at":      schema{"type": "string", "format": "date-time"},
+			"celsius": schema{"type": "number"},
+			"mode":    mode,
+			"fan":     fanSpeed,
+		},
 	})
 
 	everywhere := []string{"app", "taskbar", "cli", "mcp", "api"}
@@ -159,6 +170,23 @@ func airconCatalog() *catalog.Catalog {
 			Failures:    offlineOnly,
 			Destructive: new(true),
 			Idempotent:  new(true),
+		}).
+		Capability("aircon.readings.list", catalog.Capability{
+			Description: "List the readings of the unit, one each hour of the last day, the oldest first.",
+			Audience:    controls,
+			ReadOnly:    true,
+			Input: schema{"type": "object", "properties": schema{
+				"limit":  schema{"type": "integer", "minimum": 1, "maximum": 10},
+				"cursor": schema{"type": "string", "pattern": "^[0-9]+$"},
+			}},
+			Output: schema{
+				"type":     "object",
+				"required": []any{"items", "nextCursor"},
+				"properties": schema{
+					"items":      schema{"type": "array", "maxItems": 10, "items": reading},
+					"nextCursor": schema{"type": []any{"string", "null"}},
+				},
+			},
 		}).
 		Capability("aircon.server.run", catalog.Capability{
 			Description: "Serve the unit to the command lines of other machines, until the program stops.",

@@ -6,10 +6,10 @@ import { useServer } from "graphql-ws/use/ws";
 import { createYoga } from "graphql-yoga";
 import type { WebSocketServer } from "ws";
 
-import { fanSet, modeSet, powerSet, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
+import { fanSet, modeSet, powerSet, readingsList, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
 import type { Context as AirconContext } from "../core-ts/aircon.ts";
 import { $defs } from "../core-ts/catalog.generated.ts";
-import type { FailureOffline, FailurePoweredOff, Status } from "../core-ts/catalog.generated.ts";
+import type { AirconReadingsListOutput, FailureOffline, FailurePoweredOff, Reading, Status } from "../core-ts/catalog.generated.ts";
 import { forbidden, foreignOrigin, httpSurface, openSession } from "./shared.ts";
 import type { ApiOptions } from "./shared.ts";
 
@@ -33,6 +33,24 @@ const StatusType = builder.objectRef<Status>("Status").implement({
     fan: t.field({ type: FanSpeedType, resolve: (unit) => unit.fan }),
     targetCelsius: t.exposeFloat("targetCelsius"),
     roomCelsius: t.exposeFloat("roomCelsius"),
+  }),
+});
+
+const ReadingType = builder.objectRef<Reading>("Reading").implement({
+  description: "The room temperature, the mode and the fan speed of the unit at one time.",
+  fields: (t) => ({
+    at: t.exposeString("at"),
+    celsius: t.exposeFloat("celsius"),
+    mode: t.field({ type: ModeType, resolve: (reading) => reading.mode }),
+    fan: t.field({ type: FanSpeedType, resolve: (reading) => reading.fan }),
+  }),
+});
+
+const ReadingsType = builder.objectRef<AirconReadingsListOutput>("Readings").implement({
+  description: "One page of readings, and the cursor of the next page.",
+  fields: (t) => ({
+    items: t.field({ type: [ReadingType], resolve: (page) => page.items }),
+    nextCursor: t.exposeString("nextCursor", { nullable: true }),
   }),
 });
 
@@ -75,6 +93,15 @@ async function statusOf(session: Session<AirconContext>) {
 builder.queryType({
   fields: (t) => ({
     status: t.field({ type: StatusResult, description: statusGet.description, resolve: (_, __, { session }) => statusOf(session) }),
+    readings: t.field({
+      type: ReadingsType,
+      description: readingsList.description,
+      args: { limit: t.arg.int(), cursor: t.arg.string() },
+      resolve: async (_, { limit, cursor }, { session }) => {
+        const result = await session.call(readingsList, { ...(limit === null || limit === undefined ? {} : { limit }), ...(cursor === null || cursor === undefined ? {} : { cursor }) });
+        return result.ok ? result.value : result.error;
+      },
+    }),
   }),
 });
 

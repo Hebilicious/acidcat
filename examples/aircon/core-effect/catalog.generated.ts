@@ -39,6 +39,30 @@ export const $defs = {
     },
     "type": "object"
   },
+  "Reading": {
+    "properties": {
+      "at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "celsius": {
+        "type": "number"
+      },
+      "fan": {
+        "$ref": "#/$defs/FanSpeed"
+      },
+      "mode": {
+        "$ref": "#/$defs/Mode"
+      }
+    },
+    "required": [
+      "at",
+      "celsius",
+      "mode",
+      "fan"
+    ],
+    "type": "object"
+  },
   "Schedule": {
     "properties": {
       "days": {
@@ -121,6 +145,12 @@ export const Schedule = app.withJsonSchema(
   { "$ref":"#/$defs/Schedule", $defs },
 );
 
+export type Reading = { readonly "at": string, readonly "celsius": number, readonly "fan": FanSpeed, readonly "mode": Mode } & { readonly [x: string]: Schema.Json };
+export const Reading = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "at": Schema.String.annotate({ "format": "date-time" }), "celsius": Schema.Finite, "fan": FanSpeed, "mode": Mode }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "identifier": "Reading" }),
+  { "$ref":"#/$defs/Reading", $defs },
+);
+
 export type Status = { readonly "fan": FanSpeed, readonly "mode": Mode, readonly "power": boolean, readonly "roomCelsius": number, readonly "targetCelsius": number } & { readonly [x: string]: Schema.Json };
 export const Status = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "fan": FanSpeed, "mode": Mode, "power": Schema.Boolean, "roomCelsius": Schema.Finite, "targetCelsius": Schema.Finite }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "identifier": "Status" }),
@@ -168,6 +198,18 @@ export const AirconPowerSetInput = app.withJsonSchema(
   { "properties":{"on":{"type":"boolean","x-mcp-header":"On"}},"required":["on"],"type":"object", $defs },
 );
 export type AirconPowerSetInput = typeof AirconPowerSetInput.Type;
+
+export const AirconReadingsListInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "cursor": Schema.optionalKey(Schema.String.check(Schema.isPattern(new globalThis.RegExp("^[0-9]+$", "u")).annotate({ "expected": "a string matching the RegExp ^[0-9]+$" }))), "limit": Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(10).annotate({ "expected": "a value less than or equal to 10" }))) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"cursor":{"pattern":"^[0-9]+$","type":"string"},"limit":{"maximum":10,"minimum":1,"type":"integer"}},"type":"object", $defs },
+);
+export type AirconReadingsListInput = typeof AirconReadingsListInput.Type;
+
+export const AirconReadingsListOutput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "items": Schema.Array(Reading).check(Schema.isMaxLength(10).annotate({ "expected": "a value with a length of at most 10" })), "nextCursor": Schema.Union([Schema.String, Schema.Null]) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"items":{"items":{"$ref":"#/$defs/Reading"},"maxItems":10,"type":"array"},"nextCursor":{"type":["string","null"]}},"required":["items","nextCursor"],"type":"object", $defs },
+);
+export type AirconReadingsListOutput = typeof AirconReadingsListOutput.Type;
 
 export const AirconScheduleSetInput = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "days": Schema.Array(Day), "hours": Schema.optionalKey(Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0).annotate({ "expected": "a value greater than or equal to 0" })).check(Schema.isLessThanOrEqualTo(23).annotate({ "expected": "a value less than or equal to 23" })))) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
@@ -261,6 +303,15 @@ export const airconPowerSet = {
   failures: [FailureOffline],
 } as const;
 
+export const airconReadingsList = {
+  id: "aircon.readings.list",
+  "description": "List the readings of the unit, one each hour of the last day, the oldest first.",
+  "readOnly": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconReadingsListInput,
+  output: AirconReadingsListOutput,
+} as const;
+
 export const airconScheduleSet = {
   id: "aircon.schedule.set",
   "description": "Turn the unit on at each given hour, on each given day. The default hour is 7.",
@@ -335,7 +386,7 @@ export const airconStatusChanged = {
 } as const;
 
 export const declarations = {
-  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
+  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconReadingsList, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
   events: [airconStatusChanged],
 } as const;
 
@@ -407,6 +458,9 @@ export const application = {
             },
             "mcp": {
               "capability": "aircon.mcp.serve"
+            },
+            "readings": {
+              "capability": "aircon.readings.list"
             },
             "report": {
               "capability": "aircon.status.report"

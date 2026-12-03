@@ -68,6 +68,9 @@
             "mcp": {
               "capability": "aircon.mcp.serve"
             },
+            "readings": {
+              "capability": "aircon.readings.list"
+            },
             "report": {
               "capability": "aircon.status.report"
             },
@@ -141,6 +144,30 @@
           "type": "string"
         }
       },
+      "type": "object"
+    },
+    "Reading": {
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "celsius": {
+          "type": "number"
+        },
+        "fan": {
+          "$ref": "#/$defs/FanSpeed"
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode"
+        }
+      },
+      "required": [
+        "at",
+        "celsius",
+        "mode",
+        "fan"
+      ],
       "type": "object"
     },
     "Schedule": {
@@ -317,6 +344,52 @@
       },
       "destructive": true,
       "idempotent": true
+    },
+    "aircon.readings.list": {
+      "description": "List the readings of the unit, one each hour of the last day, the oldest first.",
+      "audience": [
+        "app",
+        "cli",
+        "mcp",
+        "api"
+      ],
+      "input": {
+        "properties": {
+          "cursor": {
+            "pattern": "^[0-9]+$",
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Reading"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "readOnly": true
     },
     "aircon.schedule.set": {
       "description": "Turn the unit on at each given hour, on each given day. The default hour is 7.",

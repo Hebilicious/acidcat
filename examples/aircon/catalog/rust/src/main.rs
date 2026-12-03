@@ -44,7 +44,8 @@ fn aircon_catalog() -> Catalog {
                         "mcp": { "capability": "aircon.mcp.serve" },
                         "export": { "capability": "aircon.status.export", "arguments": ["path"] },
                         "report": { "capability": "aircon.status.report" },
-                        "restore": { "capability": "aircon.status.restore" }
+                        "restore": { "capability": "aircon.status.restore" },
+                        "readings": { "capability": "aircon.readings.list" }
                     }, "default": "status" }
                 })),
                 ..Target::default()
@@ -114,6 +115,20 @@ fn aircon_catalog() -> Catalog {
         }),
     );
 
+    let reading = catalog.r#type(
+        "Reading",
+        json!({
+            "type": "object",
+            "required": ["at", "celsius", "mode", "fan"],
+            "properties": {
+                "at": { "type": "string", "format": "date-time" },
+                "celsius": { "type": "number" },
+                "mode": mode,
+                "fan": fan_speed
+            }
+        }),
+    );
+
     let everywhere = strings(&["app", "taskbar", "cli", "mcp", "api"]);
     let controls = strings(&["app", "cli", "mcp", "api"]);
     let setting = |name: &str, property: Schema| json!({ "type": "object", "required": [name], "properties": { name: property } });
@@ -173,7 +188,7 @@ fn aircon_catalog() -> Catalog {
         })
         .capability("aircon.schedule.set", Capability {
             description: "Turn the unit on at each given hour, on each given day. The default hour is 7.".into(),
-            audience: controls,
+            audience: controls.clone(),
             input: Some(json!({
                 "type": "object",
                 "required": ["days"],
@@ -210,6 +225,27 @@ fn aircon_catalog() -> Catalog {
             failures: offline_only(),
             destructive: Some(true),
             idempotent: Some(true),
+            ..Capability::default()
+        })
+        .capability("aircon.readings.list", Capability {
+            description: "List the readings of the unit, one each hour of the last day, the oldest first.".into(),
+            audience: controls,
+            read_only: true,
+            input: Some(json!({
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 10 },
+                    "cursor": { "type": "string", "pattern": "^[0-9]+$" }
+                }
+            })),
+            output: Some(json!({
+                "type": "object",
+                "required": ["items", "nextCursor"],
+                "properties": {
+                    "items": { "type": "array", "maxItems": 10, "items": reading },
+                    "nextCursor": { "type": ["string", "null"] }
+                }
+            })),
             ..Capability::default()
         })
         .capability("aircon.server.run", Capability {

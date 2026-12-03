@@ -5,7 +5,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, eventIdsOf, expect, expectEqual, expectOccurrence, fixture, FORBIDDEN_ORIGIN, idsOf, sorted, until } from "./check.ts";
+import { Checks, eventIdsOf, expect, expectEqual, expectOccurrence, fixture, FORBIDDEN_ORIGIN, idsOf, pageItems, sorted, until } from "./check.ts";
 import { checkPoll } from "./poll.ts";
 import type { PollSettings } from "./poll.ts";
 import { sseReader } from "./sse.ts";
@@ -247,6 +247,11 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
     expect(result.isError !== true, "a value must not be an error result");
     expectEqual(result.structuredContent, { text: "hello" }, "structuredContent");
     expectEqual(textOf(result), { text: "hello" }, "text content");
+  });
+
+  await checks.run("a page output answers one page with its next cursor", "spec/extensions/pagination.md", async (signal) => {
+    const result = await call(signal, "fixture.pages", { count: 25 });
+    expectEqual(result.structuredContent, { items: pageItems(1, 10), nextCursor: "10" }, "structuredContent");
   });
 
   await checks.run("a failure is an error result with ok: false", `${RULE}#tools`, async (signal) => {

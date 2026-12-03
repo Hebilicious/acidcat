@@ -8,6 +8,7 @@ import { newHttpBatchRpcSession, newWebSocketRpcSession } from "capnweb";
 import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 
 import { Unit } from "../core-ts/aircon.ts";
+import { READINGS } from "./server.ts";
 import type { Status } from "../core-ts/catalog.generated.ts";
 import { capnwebApi, capnwebWebSocket } from "../apis/capnweb.ts";
 import type { AirconApi } from "../apis/capnweb.ts";
@@ -31,6 +32,11 @@ test("methods give the results of the capabilities", async () => {
   assert.equal(status.ok, true);
   assert.deepEqual(await client().setMode("heat"), { ok: true, value: null });
   assert.equal(unit.state.mode, "heat");
+});
+
+test("readings gives one page of readings, with the limit and the cursor of its argument", async () => {
+  assert.deepEqual(await client().readings({ limit: 3 }), { ok: true, value: { items: READINGS.slice(0, 3), nextCursor: "3" } });
+  assert.deepEqual(await client().readings({ cursor: "21" }), { ok: true, value: { items: READINGS.slice(21), nextCursor: null } });
 });
 
 test("a call failure rejects", async () => {

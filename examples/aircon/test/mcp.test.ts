@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { mcpApi } from "../apis/mcp.ts";
 import { aircon } from "../core-effect/aircon.ts";
+import { READINGS } from "./server.ts";
 import { until } from "../../../test-support/until.ts";
 
 let served: Served;
@@ -31,7 +32,7 @@ async function connect(path: string): Promise<Client> {
 test("the server of the application has its own tools", async () => {
   const client = await connect("/mcp");
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["get_status", "set_controls"]);
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["get_status", "list_readings", "set_controls"]);
   assert.equal(tools.find((tool) => tool.name === "get_status")?.annotations?.readOnlyHint, true);
   const setControls = tools.find((tool) => tool.name === "set_controls");
   assert.equal(setControls?.annotations?.destructiveHint, true);
@@ -52,6 +53,14 @@ test("the server of the application has its own tools", async () => {
   assert.ok(invalid, "a temperature outside 16 to 31 must be refused");
 });
 
+test("list_readings gives one page of readings, with the limit and the cursor of its arguments", async () => {
+  const client = await connect("/mcp");
+  const first = await client.callTool({ name: "list_readings", arguments: { limit: 3 } });
+  assert.deepEqual(first.structuredContent, { items: READINGS.slice(0, 3), nextCursor: "3" });
+  const last = await client.callTool({ name: "list_readings", arguments: { cursor: "21" } });
+  assert.deepEqual(last.structuredContent, { items: READINGS.slice(21), nextCursor: null });
+});
+
 test("the MCP surface serves one tool for each capability, on the same unit", async () => {
   const application = await connect("/mcp");
   await application.callTool({ name: "set_controls", arguments: { power: true, mode: "heat", fan: "high", targetCelsius: 24 } });
@@ -62,6 +71,7 @@ test("the MCP surface serves one tool for each capability, on the same unit", as
     "aircon.fan.set",
     "aircon.mode.set",
     "aircon.power.set",
+    "aircon.readings.list",
     "aircon.schedule.set",
     "aircon.status.get",
     "aircon.temperature.set",

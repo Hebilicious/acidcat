@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { pageHandler } from "../web/page.ts";
 import { writtenText } from "./catalog-file.ts";
+import { READINGS } from "./server.ts";
 
 const expectedTools = Object.entries(
   z.object({ capabilities: z.record(z.string(), z.object({ description: z.string(), audience: z.array(z.string()) })) }).parse(JSON.parse(writtenText))
@@ -101,6 +102,7 @@ for (const core of ["core-ts", "core-effect"]) {
       assert.deepEqual(await call(page, "aircon.status.get", {}), {
         resolved: { ok: true, value: { power: true, mode: "cool", fan: "auto", targetCelsius: 24, roomCelsius: 25 } },
       });
+      assert.deepEqual(await call(page, "aircon.readings.list", { limit: 2 }), { resolved: { ok: true, value: { items: READINGS.slice(0, 2), nextCursor: "2" } } });
 
       assert.deepEqual(await call(page, "aircon.firmware.update", {}), { resolved: { ok: false, error: { _tag: "UpToDate", version: "1.0.0" } } });
       const invalid = await call(page, "aircon.temperature.set", { celsius: 40 });

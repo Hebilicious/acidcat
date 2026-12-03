@@ -110,6 +110,27 @@ export async function assertTheFirstForwardedCallChecksTheServer(context: TestCo
   assert.deepEqual(proxy.requests, ["GET /api/capabilities", "POST /api/capabilities/aircon.power.set"]);
 }
 
+const MODES = ["cool", "heat", "dry", "fan", "auto"];
+const FAN_SPEEDS = ["auto", "low", "medium", "high"];
+
+export const READINGS = Array.from({ length: 24 }, (_, hour) => ({
+  at: `2026-01-01T${String(hour).padStart(2, "0")}:00:00Z`,
+  celsius: 20 + (hour % 6) / 2,
+  mode: MODES[hour % MODES.length],
+  fan: FAN_SPEEDS[hour % FAN_SPEEDS.length],
+}));
+
+export async function assertReadingsPages(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
+  const every = await runCommand(context, program[0], [...program.slice(1), "readings"]);
+  assert.deepEqual([every.code, JSON.parse(every.stdout)], [0, { items: READINGS, nextCursor: null }]);
+  const server = await startServer(context, program);
+  const proxy = await subscriptionProxy(context, server.url);
+  const capped = await runCommand(context, program[0], [...program.slice(1), "aircon", "readings", "list", "--limit", "13"], { ...process.env, AIRCON_URL: proxy.url });
+  assert.deepEqual([capped.code, JSON.parse(capped.stdout)], [0, { items: READINGS.slice(0, 13), nextCursor: "13" }]);
+  const page = "POST /api/capabilities/aircon.readings.list";
+  assert.deepEqual(proxy.requests, ["GET /api/capabilities", page, page]);
+}
+
 export function firstLine(child: ChildProcess, output: Readable, context: TestContext): Promise<string> {
   context.after(() => child.kill());
   return new Promise((resolve, reject) => {

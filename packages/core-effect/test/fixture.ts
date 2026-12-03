@@ -148,6 +148,21 @@ const after = (cursor: string | undefined): number => {
   return Number.isInteger(position) && position >= 0 ? position + 1 : 1;
 };
 
+const Pages = Schema.Struct({
+  count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
+  cursor: Schema.optionalKey(Schema.String),
+});
+
+const Page = Schema.Struct({ items: Schema.Array(Tick).check(Schema.isMaxLength(10)), nextCursor: Schema.NullOr(Schema.String) });
+
+const page = ({ count, limit = 10, cursor }: typeof Pages.Type): typeof Page.Type => {
+  const first = after(cursor);
+  const last = Math.min(count, first + limit - 1);
+  const items = Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => ({ n: first + index }));
+  return { items, nextCursor: last < count ? String(last) : null };
+};
+
 const Flags = Schema.Struct({
   mode: Schema.Literals(["fast", "slow"]),
   count: Schema.optionalKey(Schema.Int),
@@ -220,6 +235,7 @@ export const fixture = App.make({
             "ticks-to": { event: "fixture.ticks", arguments: ["count"] },
             page: { capability: "fixture.document", arguments: ["text"] },
             read: { capability: "fixture.read", arguments: ["text"] },
+            pages: { capability: "fixture.pages" },
           },
           default: "quick",
         },
@@ -325,6 +341,15 @@ export const fixture = App.make({
       input: Reading,
       output: Reading,
       run: (input) => Effect.succeed(input),
+    }),
+    Capability.make({
+      id: "fixture.pages",
+      description: "Return the page of the items n = 1 to count after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
+      audience: ["mcp", "cli", "api"],
+      readOnly: true,
+      input: Pages,
+      output: Page,
+      run: (input) => Effect.succeed(page(input)),
     }),
     Capability.make({
       id: "fixture.signal",

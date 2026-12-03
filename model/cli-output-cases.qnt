@@ -188,6 +188,76 @@ module cliOutputCases {
 
   pure val INPUT_CASES = PROPERTY_SCHEMAS.foldl([], (cases, property) => cases.append({ property: property, reads: standardInput(property) }))
 
+  pure val PROPERTY_TYPES: List[TypeMember] = [NoType, OneType("string"), OneType("integer"), OneType("array")]
+
+  pure val MAXIMUM_MEMBERS: List[MaximumMember] = [NoMaximum, Maximum(0), Maximum(10), MaximumNotInteger]
+
+  pure val BARE_PROPERTY: PropertyMembers = { typeOf: NoType, maximum: NoMaximum }
+
+  pure def typed(typeOf: TypeMember): PropertyMembers = { typeOf: typeOf, maximum: NoMaximum }
+
+  pure def ownProperty(members: PropertyMembers): TopProperty = HasProperty({ own: members, referred: NoPropertyReference })
+
+  pure def referringProperty(own: PropertyMembers, referred: PropertyMembers): TopProperty =
+    HasProperty({ own: own, referred: PropertyRefersTo(referred) })
+
+  pure val CURSOR_PROPERTIES: List[TopProperty] = [NoProperty]
+    .concat(PROPERTY_TYPES.foldl([], (found, typeOf) => found.append(ownProperty(typed(typeOf)))))
+    .concat(PROPERTY_TYPES.foldl([], (found, typeOf) => found.append(referringProperty(BARE_PROPERTY, typed(typeOf)))))
+    .append(referringProperty(typed(OneType("string")), typed(OneType("integer"))))
+
+  pure val LIMIT_PROPERTIES: List[TopProperty] = [NoProperty]
+    .concat(PROPERTY_TYPES.foldl([], (found, typeOf) => MAXIMUM_MEMBERS.foldl(found, (more, maximum) => more.append(ownProperty({ typeOf: typeOf, maximum: maximum })))))
+    .concat(MAXIMUM_MEMBERS.foldl([], (found, maximum) => found.append(referringProperty(BARE_PROPERTY, { typeOf: OneType("integer"), maximum: maximum }))))
+    .append(referringProperty({ typeOf: OneType("integer"), maximum: Maximum(10) }, typed(OneType("string"))))
+
+  pure val ITEMS_PROPERTIES: List[TopProperty] = [
+    NoProperty,
+    ownProperty(typed(OneType("array"))),
+    ownProperty(typed(OneType("string"))),
+    referringProperty(BARE_PROPERTY, typed(OneType("array"))),
+    referringProperty(typed(OneType("array")), typed(OneType("string"))),
+  ]
+
+  pure val PAGE_SHAPES: List[PageShape] =
+    ITEMS_PROPERTIES.foldl([], (found, items) => [true, false].foldl(found, (more, hasNextCursor) => more.append({ items: items, hasNextCursor: hasNextCursor })))
+
+  pure val EMPTY_SHAPE: PageShape = { items: NoProperty, hasNextCursor: false }
+
+  pure val FULL_SHAPE: PageShape = { items: ownProperty(typed(OneType("array"))), hasNextCursor: true }
+
+  pure val PAGE_OUTPUT_SCHEMAS: List[PageOutputSchema] = [NoPageOutputSchema]
+    .concat(PAGE_SHAPES.foldl([], (found, shape) => found.append(PageOutputGiven({ own: shape, referred: NoShapeReference }))))
+    .concat(PAGE_SHAPES.foldl([], (found, shape) => found.append(PageOutputGiven({ own: EMPTY_SHAPE, referred: ShapeRefersTo(shape) }))))
+    .append(PageOutputGiven({ own: FULL_SHAPE, referred: ShapeRefersTo(EMPTY_SHAPE) }))
+
+  pure val PAGE_LIMIT: TopProperty = ownProperty({ typeOf: OneType("integer"), maximum: Maximum(10) })
+
+  pure val PAGE_CURSOR: TopProperty = ownProperty(typed(OneType("string")))
+
+  pure val PAGE_OUTPUT: PageOutputSchema = PageOutputGiven({ own: FULL_SHAPE, referred: NoShapeReference })
+
+  pure val PAGING_DOMAIN: List[(PageInput, PageOutputSchema)] =
+    CURSOR_PROPERTIES.foldl([], (found, cursor) => PAGE_OUTPUT_SCHEMAS.foldl(found, (more, output) => more.append(({ cursor: cursor, limit: PAGE_LIMIT }, output))))
+      .concat(LIMIT_PROPERTIES.foldl([], (found, limit) => found.append(({ cursor: PAGE_CURSOR, limit: limit }, PAGE_OUTPUT))))
+
+  pure val PAGING_CASES = PAGING_DOMAIN.foldl([], (cases, each) => cases.append({ input: each._1, output: each._2, paging: paging(each._1, each._2) }))
+
+  pure val LIMIT_RULES: List[LimitRule] = [NoLimit, AnyLimit, LimitUpTo(1), LimitUpTo(10)]
+
+  pure val WANTED: List[Wanted] = [NoCap, Cap(-1), Cap(0), Cap(7), Cap(10), Cap(13), GivenLimit]
+
+  pure val GATHERED: List[int] = [0, 1, 7, 10, 13, 20]
+
+  pure val FIRST_PAGE_CASES = LIMIT_RULES.foldl([], (cases, rule) =>
+    WANTED.foldl(cases, (more, wanted) => more.append({ rule: rule, wanted: wanted, limit: pageLimit(rule, wanted, 0) })))
+
+  pure val PAGE_STEP_CASES = LIMIT_RULES.foldl([], (cases, rule) =>
+    WANTED.foldl(cases, (byWanted, wanted) =>
+      GATHERED.foldl(byWanted, (byGathered, gathered) =>
+        [NextText, NextNull, NoNext].foldl(byGathered, (more, cursor) =>
+          more.append({ rule: rule, wanted: wanted, gathered: gathered, next: cursor, step: afterPage(rule, wanted, gathered, cursor) })))))
+
   var data: {
     ciVariable: str,
     agentVariables: List[str],
@@ -219,6 +289,12 @@ module cliOutputCases {
 
   var inputCases: List[{ property: PropertySchema, reads: StandardInput }]
 
+  var pagingCases: List[{ input: PageInput, output: PageOutputSchema, paging: Paging }]
+
+  var firstPageCases: List[{ rule: LimitRule, wanted: Wanted, limit: LimitSent }]
+
+  var pageStepCases: List[{ rule: LimitRule, wanted: Wanted, gathered: int, next: NextCursor, step: PageStep }]
+
   action init = all {
     data' = {
       ciVariable: CI_VARIABLE,
@@ -240,6 +316,9 @@ module cliOutputCases {
     helpCases' = HELP_CASES,
     resultCases' = RESULT_CASES,
     inputCases' = INPUT_CASES,
+    pagingCases' = PAGING_CASES,
+    firstPageCases' = FIRST_PAGE_CASES,
+    pageStepCases' = PAGE_STEP_CASES,
   }
 
   action step = all {
@@ -251,5 +330,8 @@ module cliOutputCases {
     helpCases' = helpCases,
     resultCases' = resultCases,
     inputCases' = inputCases,
+    pagingCases' = pagingCases,
+    firstPageCases' = firstPageCases,
+    pageStepCases' = pageStepCases,
   }
 }

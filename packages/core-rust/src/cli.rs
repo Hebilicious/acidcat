@@ -23,6 +23,7 @@ mod human;
 mod interrupts;
 mod output;
 mod output_generated;
+mod pages;
 
 pub(crate) use output::filled;
 use output_generated::{
@@ -33,6 +34,7 @@ use output_generated::{
 pub use human::{CliFormats, CliUi, OutputForm, output_form};
 use human::{Formatted, aligned, output_color};
 pub use output::{CliOutput, OutputDefault, OutputKind, Written, output_kind, written};
+pub use pages::{PageStep, Pages, after_page, first_page, pages};
 
 pub use crate::facts_generated::exit;
 use crate::facts_generated::{
@@ -855,7 +857,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     };
                     return Ok(printer.call_failure(io, &failure));
                 };
-                let outcome = provider.invoke(id, input, &io.cancel).await;
+                let outcome = invoke_pages(provider, &catalog, id, input, &io.cancel).await;
                 Ok(printer.outcome(io, id, &outcome))
             }
             Some("watch") => {
@@ -938,7 +940,8 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     return Ok(exit::VALUE);
                 }
                 let input = parse_flags(flags, &schema, io)?;
-                let outcome = provider.invoke(id, Value::Object(input), &io.cancel).await;
+                let outcome =
+                    invoke_pages(provider, &catalog, id, Value::Object(input), &io.cancel).await;
                 Ok(printer.outcome(io, id, &outcome))
             }
         }
@@ -948,6 +951,39 @@ pub async fn run_cli<C: Send + Sync + 'static>(
         (io.stderr)(&error.message);
         error.code
     }))
+}
+
+async fn invoke_pages(
+    provider: &dyn Provider,
+    catalog: &Value,
+    id: &str,
+    input: Value,
+    cancel: &CancellationToken,
+) -> Outcome {
+    let empty = Map::new();
+    let types = catalog["$defs"].as_object().unwrap_or(&empty);
+    let capability = &catalog["capabilities"][id];
+    let Some(pages) = pages(capability.get("input"), capability.get("output"), types) else {
+        return provider.invoke(id, input, cancel).await;
+    };
+    let mut request = first_page(pages, &input);
+    let mut gathered = Vec::new();
+    loop {
+        let page = match provider.invoke(id, request, cancel).await {
+            Outcome::Value(page) => page,
+            other => return other,
+        };
+        match after_page(pages, &input, gathered, page) {
+            PageStep::Last(value) => return Outcome::Value(value),
+            PageStep::Next {
+                input: next,
+                gathered: items,
+            } => {
+                request = next;
+                gathered = items;
+            }
+        }
+    }
 }
 
 /// What the value `-` of the flag of a property reads from standard input (spec/surfaces/cli.md#standard-input).
@@ -1085,7 +1121,7 @@ async fn run_alias(
     };
     match alias.kind {
         AliasKind::Capability => {
-            let outcome = provider.invoke(&alias.id, input, &io.cancel).await;
+            let outcome = invoke_pages(provider, catalog, &alias.id, input, &io.cancel).await;
             Ok(printer.outcome(io, &alias.id, &outcome))
         }
         AliasKind::Event => {

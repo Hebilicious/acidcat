@@ -106,6 +106,30 @@ export const $defs = {
     },
     "type": "object"
   },
+  "Reading": {
+    "properties": {
+      "at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "celsius": {
+        "type": "number"
+      },
+      "fan": {
+        "$ref": "#/$defs/FanSpeed"
+      },
+      "mode": {
+        "$ref": "#/$defs/Mode"
+      }
+    },
+    "required": [
+      "at",
+      "celsius",
+      "mode",
+      "fan"
+    ],
+    "type": "object"
+  },
   "Schedule": {
     "properties": {
       "days": {
@@ -195,6 +219,36 @@ function checkOffline(value: unknown, path: Path, issues: Issues): value is Offl
   return issues.length === count;
 }
 export const Offline = standard(checkOffline, { "$ref":"#/$defs/Offline", $defs });
+
+export type Reading = { readonly "at": string; readonly "celsius": number; readonly "fan": FanSpeed; readonly "mode": Mode };
+function checkReading(value: unknown, path: Path, issues: Issues): value is Reading {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "at")) report(issues, path, "must have the property \"at\"");
+    if (!Object.hasOwn(value, "celsius")) report(issues, path, "must have the property \"celsius\"");
+    if (!Object.hasOwn(value, "mode")) report(issues, path, "must have the property \"mode\"");
+    if (!Object.hasOwn(value, "fan")) report(issues, path, "must have the property \"fan\"");
+    if (Object.hasOwn(value, "at")) {
+      const value1 = value["at"];
+      if (!(typeof value1 === "string")) report(issues, [...path, "at"], "must be a string");
+    }
+    if (Object.hasOwn(value, "celsius")) {
+      const value2 = value["celsius"];
+      if (!Number.isFinite(value2)) report(issues, [...path, "celsius"], "must be a number");
+    }
+    if (Object.hasOwn(value, "fan")) {
+      const value3 = value["fan"];
+      checkFanSpeed(value3, [...path, "fan"], issues);
+    }
+    if (Object.hasOwn(value, "mode")) {
+      const value4 = value["mode"];
+      checkMode(value4, [...path, "mode"], issues);
+    }
+  }
+  return issues.length === count;
+}
+export const Reading = standard(checkReading, { "$ref":"#/$defs/Reading", $defs });
 
 export type Schedule = { readonly "days": ReadonlyArray<Day>; readonly "hours": ReadonlyArray<number> };
 function checkSchedule(value: unknown, path: Path, issues: Issues): value is Schedule {
@@ -354,6 +408,57 @@ function checkAirconPowerSetInput(value: unknown, path: Path, issues: Issues): v
   return issues.length === count;
 }
 export const AirconPowerSetInput = standard(checkAirconPowerSetInput, { "properties":{"on":{"type":"boolean","x-mcp-header":"On"}},"required":["on"],"type":"object", $defs });
+
+export type AirconReadingsListInput = { readonly "cursor"?: string; readonly "limit"?: number };
+function checkAirconReadingsListInput(value: unknown, path: Path, issues: Issues): value is AirconReadingsListInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (Object.hasOwn(value, "cursor")) {
+      const value1 = value["cursor"];
+      if (!(typeof value1 === "string")) report(issues, [...path, "cursor"], "must be a string");
+      if (typeof value1 === "string") {
+        if (!new RegExp("^[0-9]+$", "u").test(value1)) report(issues, [...path, "cursor"], "must match the pattern ^[0-9]+$");
+      }
+    }
+    if (Object.hasOwn(value, "limit")) {
+      const value2 = value["limit"];
+      if (!Number.isInteger(value2)) report(issues, [...path, "limit"], "must be an integer");
+      if (typeof value2 === "number") {
+        if (value2 < 1) report(issues, [...path, "limit"], "must be at least 1");
+        if (value2 > 10) report(issues, [...path, "limit"], "must be at most 10");
+      }
+    }
+  }
+  return issues.length === count;
+}
+export const AirconReadingsListInput = standard(checkAirconReadingsListInput, { "properties":{"cursor":{"pattern":"^[0-9]+$","type":"string"},"limit":{"maximum":10,"minimum":1,"type":"integer"}},"type":"object", $defs });
+
+export type AirconReadingsListOutput = { readonly "items": ReadonlyArray<Reading>; readonly "nextCursor": string | null };
+function checkAirconReadingsListOutput(value: unknown, path: Path, issues: Issues): value is AirconReadingsListOutput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "items")) report(issues, path, "must have the property \"items\"");
+    if (!Object.hasOwn(value, "nextCursor")) report(issues, path, "must have the property \"nextCursor\"");
+    if (Object.hasOwn(value, "items")) {
+      const value1 = value["items"];
+      if (!Array.isArray(value1)) report(issues, [...path, "items"], "must be an array");
+      if (Array.isArray(value1)) {
+        if (value1.length > 10) report(issues, [...path, "items"], "must have at most 10 items");
+        for (const [index2, item3] of value1.entries()) {
+          checkReading(item3, [...path, "items", index2], issues);
+        }
+      }
+    }
+    if (Object.hasOwn(value, "nextCursor")) {
+      const value4 = value["nextCursor"];
+      if (!(typeof value4 === "string" || value4 === null)) report(issues, [...path, "nextCursor"], "must be a string or null");
+    }
+  }
+  return issues.length === count;
+}
+export const AirconReadingsListOutput = standard(checkAirconReadingsListOutput, { "properties":{"items":{"items":{"$ref":"#/$defs/Reading"},"maxItems":10,"type":"array"},"nextCursor":{"type":["string","null"]}},"required":["items","nextCursor"],"type":"object", $defs });
 
 export type AirconScheduleSetInput = { readonly "days": ReadonlyArray<Day>; readonly "hours"?: ReadonlyArray<number> };
 function checkAirconScheduleSetInput(value: unknown, path: Path, issues: Issues): value is AirconScheduleSetInput {
@@ -523,6 +628,15 @@ export const airconPowerSet = {
   failures: { "Offline": FailureOffline },
 } as const;
 
+export const airconReadingsList = {
+  id: "aircon.readings.list",
+  "description": "List the readings of the unit, one each hour of the last day, the oldest first.",
+  "readOnly": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconReadingsListInput,
+  output: AirconReadingsListOutput,
+} as const;
+
 export const airconScheduleSet = {
   id: "aircon.schedule.set",
   "description": "Turn the unit on at each given hour, on each given day. The default hour is 7.",
@@ -597,7 +711,7 @@ export const airconStatusChanged = {
 } as const;
 
 export const declarations = {
-  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
+  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconReadingsList, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
   events: [airconStatusChanged],
 } as const;
 
@@ -669,6 +783,9 @@ export const application = {
             },
             "mcp": {
               "capability": "aircon.mcp.serve"
+            },
+            "readings": {
+              "capability": "aircon.readings.list"
             },
             "report": {
               "capability": "aircon.status.report"

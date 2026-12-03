@@ -245,6 +245,8 @@ node cli.ts           # the default alias: node cli.ts status
 node cli.ts export status.json  # the same call as: node cli.ts aircon status export --path status.json
 ```
 
+A capability whose input has a string `cursor` and whose output has an array `items` and `nextCursor` writes every item of every page in one value, and `--limit` caps the total, such as `aircon readings --limit 13` in [the example](/examples/core-effect/) ([page outputs](/spec/surfaces/cli/#pages)).
+
 The value `-` of a flag that takes JSON text, or of a string input property with `contentMediaType`, reads the standard input of `Stdio` ([standard input](/spec/surfaces/cli/#standard-input)): `node cli.ts restore --status - < status.json`.
 
 Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-effect/). A server is a capability with `finishAfterCancel: true`, and `NodeServer.serveUntilCancelled` is its work: it waits for `Session.cancelled`, and after Ctrl+C, it closes and ends the call with its value, so the program exits with 0. A port in use ends the call as `unavailable`. The capability gives `yield* Session.Application`, the application of its session with its services, to `Http.toWebHandler` or `Mcp.serveStdio`.

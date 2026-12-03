@@ -6,7 +6,7 @@ import conformanceFixture from "@acid-cat/cli/conformance/fixture.acidcat.json" 
 import { isJsonObject } from "@acid-cat/spec-ts";
 import { z } from "zod";
 
-import { AVAILABLE, CallFailureError, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli, runMcpStdio } from "../src/index.ts";
+import { AVAILABLE, CallFailureError, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, fail, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli, runMcpStdio } from "../src/index.ts";
 import type { App, CliAlias, CliOptions, ModelContextTool, Outcome } from "../src/index.ts";
 import { Holds, options, readJson, Switch, toJsonSchema, Watchers } from "./fixture.ts";
 import { fixture } from "./fixture-skills.ts";
@@ -353,6 +353,35 @@ async function commandLine<C>(app: App<C>, cliOptions: CliOptions<C>, ...args: s
   return { code, stdout: out.join("\n"), stderr: err.join("\n") };
 }
 
+test("the command line calls a page output once for each page that --limit needs, and a failure on a page is the outcome", async () => {
+  const limits: unknown[] = [];
+  const app = defineApp({
+    targets: { cli: { surfaces: ["cli"] } },
+    capabilities: [
+      defineCapability({
+        id: "probe.numbers",
+        description: "List the numbers from 1, with no end.",
+        audience: ["cli"],
+        input: z.object({ limit: z.number().int().min(1).max(10).optional(), cursor: z.string().optional(), refuse: z.string().optional() }),
+        output: z.object({ items: z.array(z.number()), nextCursor: z.string().nullable() }),
+        failures: { Busy: z.object({ _tag: z.literal("Busy") }) },
+        run: ({ limit = 10, cursor = "0", refuse }) => {
+          limits.push(limit);
+          if (cursor === refuse) return fail({ _tag: "Busy" });
+          const last = Number(cursor) + limit;
+          return ok({ items: Array.from({ length: limit }, (_, index) => last - limit + index + 1), nextCursor: String(last) });
+        },
+      }),
+    ],
+  });
+  const run = (...args: string[]) => commandLine(app, { name: "numbers", version: "0.0.0", context: undefined, toJsonSchema }, "probe", "numbers", ...args);
+  const capped = await run("--limit", "25");
+  assert.deepEqual(limits, [10, 10, 5]);
+  assert.deepEqual(JSON.parse(capped.stdout), { items: Array.from({ length: 25 }, (_, index) => index + 1), nextCursor: "25" });
+  const refused = await run("--limit", "25", "--refuse", "10");
+  assert.deepEqual({ code: refused.code, stdout: refused.stdout }, { code: 1, stdout: JSON.stringify({ _tag: "Busy" }) });
+});
+
 test("call with input that is not JSON gives unknown-capability, then unavailable, before invalid-input", async () => {
   const context = options();
   context.context.switch.set(false);
@@ -398,7 +427,7 @@ test("the path of a capability must not start with a generic command", async () 
 
 test("the help lists the aliases, and only the name of a flag alias selects it", async () => {
   const run = (...args: string[]) => commandLine(fixture, { name: "fixture", version: "0.0.0", ...options() }, ...args);
-  assert.match((await run("--help")).stdout, /\nAliases:\n {2}--hello\n {2}broken-ticks \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[--loud\]\n {2}fixture \[--count <integer>\][^\n]*\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[--loud\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pick <fast\|slow> \[<label>\][^\n]*\n {2}quick \[--count <integer>\][^\n]*\n {2}raw '<json>'\n {2}read <text> \[--data <json>\]\n {2}release --key <string>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\][^\n]*\n {2}ticks \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}ticks-to <count> \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]$/);
+  assert.match((await run("--help")).stdout, /\nAliases:\n {2}--hello\n {2}broken-ticks \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[--loud\]\n {2}fixture \[--count <integer>\][^\n]*\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[--loud\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pages --count <integer> \[--cursor <string>\] \[--limit <integer>\]\n {2}pick <fast\|slow> \[<label>\][^\n]*\n {2}quick \[--count <integer>\][^\n]*\n {2}raw '<json>'\n {2}read <text> \[--data <json>\]\n {2}release --key <string>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\][^\n]*\n {2}ticks \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}ticks-to <count> \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]$/);
   assert.equal((await run("alias --hello")).code, 2);
   assert.equal((await run("--hello", "--text", "x")).code, 3);
 });
