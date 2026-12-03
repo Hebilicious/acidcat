@@ -25,7 +25,7 @@ function startupError(files: SkillFiles | undefined): string {
 const sha256 = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
 test("a change to the given bytes after startup changes neither the digest nor what resources/read gives", async () => {
-  const binary = new Uint8Array([0xff, 0x00]);
+  const binary = Buffer.from([0xff, 0x00]);
   const skills = served({ guide: { "SKILL.md": skillMd, "a.bin": binary } });
   binary[0] = 0x01;
   assert.deepEqual(await skills.answer("resources/read", { uri: "skill://guide/a.bin" }), { result: { contents: [{ uri: "skill://guide/a.bin", mimeType: "application/octet-stream", blob: "/wA=" }] } });

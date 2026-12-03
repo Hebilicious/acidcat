@@ -84,7 +84,7 @@ function readSkill(name: string, given: SkillFiles | undefined): Skill | string 
     if (pathError !== undefined) return pathError;
     const content = given[path];
     if (content === undefined) return `the file ${path} has no bytes`;
-    const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content.slice();
+    const bytes = typeof content === "string" ? new TextEncoder().encode(content) : new Uint8Array(content);
     size += bytes.byteLength;
     const text = textOf(bytes);
     files.push({ path, uri: mcpSkillUri(name, path), bytes, text, mimeType: mcpSkillMediaType(path, text !== undefined) });
