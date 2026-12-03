@@ -102,7 +102,7 @@ fn serving(app: App<Unit>) -> App<Unit> {
     use acid_cat_core::http::{HttpOptions, HttpSurface};
     use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
     use acid_cat_core::remote::{Listen, serve_until_cancelled};
-    let skill = concat!(env!("CARGO_MANIFEST_DIR"), "/../skills/aircon");
+    let skill = concat!(env!("CARGO_MANIFEST_DIR"), "/../mcp-skills/aircon");
     let skill = Skill::read_dir("aircon", skill)
         .unwrap_or_else(|error| panic!("the files of the skill aircon can be read: {error}"));
     app.skill(skill)

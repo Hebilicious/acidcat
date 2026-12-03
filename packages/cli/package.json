@@ -22,7 +22,7 @@
   "files": [
     "dist",
     "conformance/fixture.acidcat.json",
-    "conformance/skills",
+    "conformance/mcp-skills",
     "conformance/server-card.LICENSE",
     "conformance/server-card.schema.json"
   ],

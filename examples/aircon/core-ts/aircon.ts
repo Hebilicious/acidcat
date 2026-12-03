@@ -47,7 +47,7 @@ const mcpServe = capability({
   },
 });
 
-const skills = { aircon: await readSkill(new URL("./", import.meta.resolve("#skills/aircon/SKILL.md"))) };
+const skills = { aircon: await readSkill(new URL("./", import.meta.resolve("#mcp-skills/aircon/SKILL.md"))) };
 
 export const aircon: App<Context> = defineApp<Context>({ ...unitApp, capabilities: [...unitApp.capabilities, statusExport, serverRun, mcpServe], skills });
 

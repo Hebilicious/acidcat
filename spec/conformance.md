@@ -101,7 +101,7 @@ All the sessions of one provider share the calls that hold and the subscriptions
 
 The switch MUST be on when the tests start. The implementation gives no MCP instructions of its own, so its MCP instructions are the `description` of the fixture.
 
-The `mcp` target names the [skill](surfaces/mcp.md#skills) `fixture-guide`, and the `mcp-other` target names the skill `fixture-other`. The files of each skill are in the directory [`packages/cli/conformance/skills/<name>/`](../packages/cli/conformance/skills), which the npm package `@acid-cat/cli` also holds. The application of the implementation gives the files of both skills, byte for byte. `fixture-guide` has a `SKILL.md`, a text file and a file that is not UTF-8. An implementation serves the `mcp` target to `acid-cat conform`, so the MCP server serves `fixture-guide` and not `fixture-other`.
+The `mcp` target names the [skill](surfaces/mcp.md#skills) `fixture-guide`, and the `mcp-other` target names the skill `fixture-other`. The files of each skill are in the directory [`packages/cli/conformance/mcp-skills/<name>/`](../packages/cli/conformance/mcp-skills), which the npm package `@acid-cat/cli` also holds. The application of the implementation gives the files of both skills, byte for byte. `fixture-guide` has a `SKILL.md`, a text file and a file that is not UTF-8. An implementation serves the `mcp` target to `acid-cat conform`, so the MCP server serves `fixture-guide` and not `fixture-other`.
 
 ## `acid-cat conform`
 

@@ -50,7 +50,7 @@ tasks:
       - "/packages/core-rust/src/**/*.rs"
       - "/packages/core-rust/Cargo.toml"
       - "catalog/aircon.acidcat.json"
-      - "skills/**/*"
+      - "mcp-skills/**/*"
       - "/test-support/check-mcp-skills.ts"
       - "/packages/cli/src/**/*.ts"
     outputs:
@@ -73,6 +73,7 @@ tasks:
       NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
     inputs:
       - "catalog/**/*"
+      - "mcp-skills/**/*"
       - "core-ts/**/*.ts"
       - "core-effect/**/*.ts"
       - "core-rust/src/**/*.rs"

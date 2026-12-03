@@ -6,7 +6,7 @@
   "private": true,
   "type": "module",
   "imports": {
-    "#skills/*": "./skills/*"
+    "#mcp-skills/*": "./mcp-skills/*"
   },
   "dependencies": {
     "@acid-cat/catalog": "workspace:*",

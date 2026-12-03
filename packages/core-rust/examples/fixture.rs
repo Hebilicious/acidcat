@@ -402,7 +402,7 @@ fn mcp_target(skill: &str) -> Target {
 }
 
 fn fixture_skill(name: &str) -> Skill {
-    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../cli/conformance/skills/");
+    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../cli/conformance/mcp-skills/");
     Skill::read_dir(name, format!("{directory}{name}"))
         .unwrap_or_else(|error| panic!("the files of the skill {name} can be read: {error}"))
 }

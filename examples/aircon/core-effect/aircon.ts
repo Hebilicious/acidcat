@@ -48,7 +48,7 @@ const mcpServe = Capability.make({
     ),
 });
 
-const skills: Mcp.Skills = { aircon: await Effect.runPromise(Mcp.readSkill(new URL("./", import.meta.resolve("#skills/aircon/SKILL.md"))).pipe(Effect.provide(NodeServices.layer))) };
+const skills: Mcp.Skills = { aircon: await Effect.runPromise(Mcp.readSkill(new URL("./", import.meta.resolve("#mcp-skills/aircon/SKILL.md"))).pipe(Effect.provide(NodeServices.layer))) };
 
 export const aircon: App.App<Unit> = { ...unitApp, capabilities: [...unitApp.capabilities, statusExport, serverRun, mcpServe], skills };
 

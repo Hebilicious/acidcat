@@ -21,7 +21,7 @@ Give `aircon mcp` to an MCP client, with the root of the repository as its worki
 
 <ExampleBlock section="MCP server through stdio" match="core-rust/" />
 
-The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, which the `mcp` target names in `options.mcp.skills`. Its files are in `examples/aircon/skills/aircon/`.
+The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, which the `mcp` target names in `options.mcp.skills`. Its files are in `examples/aircon/mcp-skills/aircon/`.
 
 <CodeExplorer open="core-rust/src/main.rs" />
 
