@@ -28,7 +28,7 @@ export const EXTENSIONS = { [MCP_EVENTS_EXTENSION]: {} };
 
 export type RequestId = string | number;
 
-export interface EventsRequest {
+export interface RevisionRequest {
   readonly id: RequestId;
   readonly method: string;
   readonly params: JsonObject;
@@ -39,8 +39,13 @@ export interface EventsRequest {
  * with an id, of revision 2026-07-28, whose method is one that the surface answers. A client of an earlier revision
  * gets no events, so its requests go to the server of `effect/ai`, which does not know the methods.
  */
-export function eventsRequestOf(message: unknown): EventsRequest | undefined {
-  if (!isJsonObject(message) || typeof message.method !== "string" || !METHODS.has(message.method)) return undefined;
+export function eventsRequestOf(message: unknown): RevisionRequest | undefined {
+  const request = revisionRequestOf(message);
+  return request !== undefined && METHODS.has(request.method) ? request : undefined;
+}
+
+export function revisionRequestOf(message: unknown): RevisionRequest | undefined {
+  if (!isJsonObject(message) || typeof message.method !== "string") return undefined;
   const id = message.id;
   if (typeof id !== "string" && typeof id !== "number") return undefined;
   const params = message.params === undefined ? {} : message.params;
@@ -96,7 +101,7 @@ const decodePollParams = Schema.decodeUnknownEffect(PollParams);
 const outcomeMessage = (id: RequestId, outcome: { readonly result: JsonObject } | { readonly error: { readonly code: number; readonly message: string; readonly data?: JsonObject } }): Answer =>
   "result" in outcome ? message({ id, result: outcome.result }) : message(errorMessage(id, outcome.error));
 
-export const answer = <R>(session: Session.Session<R>, request: EventsRequest, options: AnswerOptions<R>): Effect.Effect<Answer, never, Scope.Scope> =>
+export const answer = <R>(session: Session.Session<R>, request: RevisionRequest, options: AnswerOptions<R>): Effect.Effect<Answer, never, Scope.Scope> =>
   Effect.gen(function* () {
     const catalog = session.catalog;
     const types = catalog.$defs ?? {};

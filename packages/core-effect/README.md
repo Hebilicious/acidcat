@@ -226,7 +226,7 @@ const input = Schema.Struct({ speed: FanSpeed }).pipe(
 | --- | --- | --- |
 | `Session` | [Invocation](../../spec/invocation.md), [Events](../../spec/events.md) | `Session.make(app, { target })` gives a `Session<R>`, where `R` is the application's services. It has `invoke` for untrusted input by id, [typed calls](#typed-calls) and [subscriptions](#follow-events) |
 | `Handles` | [TypeScript](../../spec/surfaces/typescript.md), which maps the [programmatic surface](../../spec/surfaces/programmatic.md) | For code that does not use Effect, such as a user interface. `Handles.make(app, session)` gives handles with promises and observables. `Handles.makeEvents(app, session)` gives event handles with async iterables. `Handles.open(app, layer, { target, webmcp })` opens a session (see [Handles](#handles-for-code-without-effect)) |
-| `Mcp` | [MCP](../../spec/surfaces/mcp.md) | Through HTTP: `Mcp.toWebHandler(app, layer, options)`, or `Mcp.makeHandle(app, options)` for a host that builds the services itself. `Mcp.withHandshake(handler)` also serves the [`initialize` handshake of earlier revisions](../../spec/surfaces/mcp.md#earlier-revisions-through-http), from [`@acid-cat/mcp-handshake`](../mcp-handshake). Through stdio: `Mcp.serveStdio(app, options)`, and `NodeMcp.main(app, layer, options)` from `@acid-cat/core-effect/node` (see [MCP through stdio](#mcp-through-stdio)). Both run on `effect/ai/McpServer` |
+| `Mcp` | [MCP](../../spec/surfaces/mcp.md) | Through HTTP: `Mcp.toWebHandler(app, layer, options)`, or `Mcp.makeHandle(app, options)` for a host that builds the services itself. `Mcp.withHandshake(handler)` also serves the [`initialize` handshake of earlier revisions](../../spec/surfaces/mcp.md#earlier-revisions-through-http), from [`@acid-cat/mcp-handshake`](../mcp-handshake). Through stdio: `Mcp.serveStdio(app, options)`, and `NodeMcp.main(app, layer, options)` from `@acid-cat/core-effect/node` (see [MCP through stdio](#mcp-through-stdio)). Both run on `effect/ai/McpServer`. `Mcp.readSkill(directory)` reads the files of a skill (see [MCP skills](#mcp-skills)) |
 | `Http` | [HTTP](../../spec/surfaces/http.md) | `Http.toWebHandler(app, layer, options)`, or `Http.toWebHandler(app, options)` for an application that needs no services. `Http.client(base, options)` is a client of the surface, and a [provider](#forward-to-a-provider) |
 | `Provider` | [Forwarding](../../spec/invocation.md#forwarding) | `Provider.Shape`, the three operations of a target, and the service `Provider.Provider`. See [Forward to a provider](#forward-to-a-provider) |
 | `Remote` | [Remote surfaces](../../spec/surfaces/README.md#remote-surfaces) | `Remote.IncomingRequest` (the request head, for per-request services) and `Remote.refuse(status, message, headers)`. See [Services for each request](#services-for-each-request) |
@@ -284,6 +284,28 @@ The [stdio transport](../../spec/surfaces/mcp.md#stdio) defines sessions, revisi
 - `textOnly: true` serves the tools as [text only](../../spec/surfaces/mcp.md#tools): no tool has `outputSchema`, and a tool result gives the value only as JSON text, with no `structuredContent`. `Mcp.toWebHandler`, `Mcp.makeHandle` and `Mcp.handle` take the same option. The default is `false`.
 - Effect logs go to standard error. Do not write to standard output from a capability.
 - Events: push and poll ([Events over MCP](#events-over-mcp)). The process has no principal, and webhook delivery answers `Unsupported`.
+
+### MCP skills
+
+A target names its [skills](../../spec/surfaces/mcp.md#skills) in `options.mcp.skills`, and the `skills` member of the application gives the files of each skill: a path, relative to the directory of the skill, with its bytes or its text. `Mcp.readSkill(directory)` reads the files of a directory with the `FileSystem` and `Path` services of `effect`, so provide the services of the runtime, for example `NodeServices.layer` of `@effect/platform-node`. `Mcp.toWebHandler`, `Mcp.handle`, `Mcp.makeHandle`, `Mcp.withEvents`, `Mcp.layerStdio` and `Mcp.serveStdio` then serve `skills/list`, `skills/get`, `resources/list` and `resources/read` in revision `2026-07-28`, and add `resources` and the extension `io.modelcontextprotocol/skills` to the capabilities of `server/discover`. They read the YAML frontmatter of each `SKILL.md`, and compute the SHA-256 digest of each file with Web Crypto, so `Mcp.toWebHandler` also serves skills in a Cloudflare Worker.
+
+```ts
+import { App, Mcp } from "@acid-cat/core-effect";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { Effect } from "effect";
+
+const skill = await Effect.runPromise(Mcp.readSkill(new URL("./skills/aircon/", import.meta.url)).pipe(Effect.provide(NodeServices.layer)));
+
+const aircon = App.make({
+  targets: { mcp: { surfaces: ["mcp"], options: { mcp: { skills: ["aircon"] } } } },
+  capabilities: [statusGet, powerSet],
+  skills: { aircon: skill },
+});
+```
+
+A skill of the target with no files, a path that is not valid, no `SKILL.md`, a frontmatter with no string `name` and `description`, a `name` that is not the name of the skill, more than 512 files, or more than 16 MiB of files stops the server when it starts. `Mcp.toWebHandler` and `Mcp.withEvents` throw a `TypeError`. `Mcp.handle`, `Mcp.makeHandle`, `Mcp.layerStdio` and `Mcp.serveStdio` die with that `TypeError` as a defect.
+
+The skills of the application do not use `McpServer.skill` of `effect/ai`: its server serves `resources/directory/read`, takes the media type of a file from its extension only, and gives other error messages than the [surface](../../spec/surfaces/mcp.md#methods) tells. So the surface answers the methods of the skills itself, before the server of `effect/ai` reads the request.
 
 ### Typed calls
 
@@ -478,7 +500,7 @@ const mcp = Mcp.withHandshake(
 
 #### Events beside your own MCP server
 
-`Mcp.withEvents(app, layer, server, options)` adds the application's events to your own `effect/ai/McpServer` web handler. It screens each request as `Mcp.toWebHandler` does, answers the events extension requests itself, and passes every other request to your server. Give your server `Mcp.eventsExtensions` as its `extensions`, so `server/discover` declares the extension.
+`Mcp.withEvents(app, layer, server, options)` adds the application's events to your own `effect/ai/McpServer` web handler. It screens each request as `Mcp.toWebHandler` does, answers the events extension requests itself, and passes every other request to your server. Give your server `Mcp.eventsExtensions` as its `extensions`, so `server/discover` declares the extension. It also serves the [skills](#mcp-skills) of the target, and adds their capabilities to the answer of your server to `server/discover`.
 
 ```ts
 const server = McpServer.toolkit(MyTools).pipe(

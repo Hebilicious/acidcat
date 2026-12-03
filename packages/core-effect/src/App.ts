@@ -1,6 +1,7 @@
 import { canonicalText } from "@acid-cat/catalog";
 import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/shared-ts/catalog";
 import { undeclared } from "@acid-cat/shared-ts/forward";
+import type { Skills } from "@acid-cat/shared-ts/skills";
 import { isJsonObject, objectInput, REFERENCE } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument, CatalogEvent, JsonObject } from "@acid-cat/spec-ts";
 import { Predicate, Schema } from "effect";
@@ -115,6 +116,11 @@ export interface App<R = never> {
   readonly capabilities: readonly Capability.Any<R>[];
   /** The events (spec/events.md). Capabilities and events share one set of ids. */
   readonly events?: readonly Event.Any<R>[] | undefined;
+  /**
+   * The files of each skill, by skill name (spec/surfaces/mcp.md#skills). A target names its skills in
+   * `options.mcp.skills`, and its MCP server serves them. `Mcp.readSkill` reads the files of a directory.
+   */
+  readonly skills?: Skills | undefined;
 }
 
 export type Services<Capabilities extends readonly Capability.Any[], Events extends readonly Event.Any[]> =
@@ -129,6 +135,7 @@ export const make = <const Capabilities extends readonly Capability.Any[], const
   readonly targets: { readonly [name: string]: Target };
   readonly capabilities: EachNeedsOnly<Capabilities, Capability.Any<Services<Capabilities, Events>>>;
   readonly events?: EachNeedsOnly<Events, Event.Any<Services<Capabilities, Events>>>;
+  readonly skills?: Skills;
 }): App<Services<Capabilities, Events>> => app;
 
 /** The capabilities and events of a catalog, with no work. `acid-cat generate --core effect` writes them in `declarations`. */

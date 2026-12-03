@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use acid_cat_core::cli::{CliFormats, CliOutput, CliUi, OutputDefault, OutputForm};
 use acid_cat_core::{
-    App, Application, Availability, CallFailure, Emitted, Outcome, Provider, RunResult, fail,
-    fail_call, lazy_provider,
+    App, Application, Availability, CallFailure, Emitted, Outcome, Provider, RunResult, Skill,
+    fail, fail_call, lazy_provider,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -102,39 +102,43 @@ fn serving(app: App<Unit>) -> App<Unit> {
     use acid_cat_core::http::{HttpOptions, HttpSurface};
     use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
     use acid_cat_core::remote::{Listen, serve_until_cancelled};
-    app.capability(
-        catalog::aircon_server_run::<Unit>()
-            .finish_after_cancel()
-            .run(|AirconServerRunInput { port }, call| async move {
-                let options = HttpOptions {
-                    target: "api".into(),
-                    base: "/api".into(),
-                    ..HttpOptions::default()
+    let skill = concat!(env!("CARGO_MANIFEST_DIR"), "/../skills/aircon");
+    let skill = Skill::read_dir("aircon", skill)
+        .unwrap_or_else(|error| panic!("the files of the skill aircon can be read: {error}"));
+    app.skill(skill)
+        .capability(
+            catalog::aircon_server_run::<Unit>()
+                .finish_after_cancel()
+                .run(|AirconServerRunInput { port }, call| async move {
+                    let options = HttpOptions {
+                        target: "api".into(),
+                        base: "/api".into(),
+                        ..HttpOptions::default()
+                    };
+                    let api = HttpSurface::new(call.application(), call.context_arc(), options);
+                    let listen = match std::env::var_os("AIRCON_SOCKET") {
+                        Some(socket) => Listen::UnixSocket(socket.into()),
+                        None => Listen::Address(
+                            ([0, 0, 0, 0], u16::try_from(port.unwrap_or(0))?).into(),
+                        ),
+                    };
+                    let routes = vec![("/api".into(), Arc::new(api) as _)];
+                    serve_until_cancelled(listen, routes, call.cancel_token(), |url| {
+                        eprintln!("{url}/api")
+                    })
+                    .await
+                }),
+        )
+        .capability(catalog::aircon_mcp_serve::<Unit>().run(
+            |AirconMcpServeInput { text_only }, call| async move {
+                let options = McpStdioOptions {
+                    text_only: text_only.unwrap_or(false),
+                    ..McpStdioOptions::new("aircon", "0.1.0")
                 };
-                let api = HttpSurface::new(call.application(), call.context_arc(), options);
-                let listen = match std::env::var_os("AIRCON_SOCKET") {
-                    Some(socket) => Listen::UnixSocket(socket.into()),
-                    None => {
-                        Listen::Address(([0, 0, 0, 0], u16::try_from(port.unwrap_or(0))?).into())
-                    }
-                };
-                let routes = vec![("/api".into(), Arc::new(api) as _)];
-                serve_until_cancelled(listen, routes, call.cancel_token(), |url| {
-                    eprintln!("{url}/api")
-                })
-                .await
-            }),
-    )
-    .capability(catalog::aircon_mcp_serve::<Unit>().run(
-        |AirconMcpServeInput { text_only }, call| async move {
-            let options = McpStdioOptions {
-                text_only: text_only.unwrap_or(false),
-                ..McpStdioOptions::new("aircon", "0.1.0")
-            };
-            serve_stdio(call.application(), call.context_arc(), options).await;
-            Ok(())
-        },
-    ))
+                serve_stdio(call.application(), call.context_arc(), options).await;
+                Ok(())
+            },
+        ))
 }
 
 fn word(value: impl Serialize) -> String {
@@ -377,6 +381,53 @@ mod tests {
         assert_eq!(
             aircon().0.render_catalog(),
             include_str!("../../catalog/aircon.acidcat.json")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_mcp_server_serves_the_skill_aircon_and_passes_the_skill_checks_of_acid_cat_conform()
+     {
+        use acid_cat_core::mcp::{McpOptions, McpSurface};
+        use acid_cat_core::remote::{Routes, serve};
+        let mcp = McpSurface::new(
+            aircon().0,
+            Arc::new(Unit::default()),
+            McpOptions::new("aircon", "0.1.0"),
+        );
+        let routes: Routes = vec![("/mcp".into(), Arc::new(mcp) as _)];
+        let served = serve(([127, 0, 0, 1], 0).into(), routes)
+            .await
+            .expect("the server starts");
+        let url = format!("{}/mcp", served.url());
+        let output = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("node")
+                .args(["test-support/check-mcp-skills.ts", &url])
+                .arg(include_str!("../../catalog/aircon.acidcat.json"))
+                .arg("mcp")
+                .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))
+                .output()
+                .expect("node runs")
+        })
+        .await
+        .expect("the checks run");
+        served.close().await;
+        let checks: Vec<serde_json::Value> =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+                panic!(
+                    "checkMcpSkills writes no JSON ({error}):\n{}",
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            });
+        let failed: Vec<_> = checks
+            .iter()
+            .filter(|check| check["passed"] != true)
+            .collect();
+        assert!(failed.is_empty(), "{failed:#?}");
+        assert!(
+            checks.iter().any(|check| check["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("the size and the digest"))),
+            "{checks:#?}"
         );
     }
 

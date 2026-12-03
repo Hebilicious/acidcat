@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use acid_cat_core::{
     App, Application, Availability, CapabilityDefinition, Defect, Emitted, EventDefinition,
-    Provider, Target, fail,
+    Provider, Skill, Target, fail,
 };
 
 type Capability = acid_cat_core::Capability<Fixture>;
@@ -393,6 +393,20 @@ impl ForwardedWhenGiven for App<Fixture> {
     }
 }
 
+fn mcp_target(skill: &str) -> Target {
+    Target {
+        surfaces: vec!["mcp".into()],
+        options: Some(json!({ "mcp": { "skills": [skill] } })),
+        ..Target::default()
+    }
+}
+
+fn fixture_skill(name: &str) -> Skill {
+    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../cli/conformance/skills/");
+    Skill::read_dir(name, format!("{directory}{name}"))
+        .unwrap_or_else(|error| panic!("the files of the skill {name} can be read: {error}"))
+}
+
 pub fn fixture() -> Arc<Application<Fixture>> {
     fixture_forwarded_to(None)
 }
@@ -402,7 +416,10 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
         .title("Fixture")
         .description("One capability or event for each behavior that acid-cat conform tests.")
         .target("app", ["typescript", "webmcp"])
-        .target("mcp", ["mcp"])
+        .target_with("mcp", mcp_target("fixture-guide"))
+        .target_with("mcp-other", mcp_target("fixture-other"))
+        .skill(fixture_skill("fixture-guide"))
+        .skill(fixture_skill("fixture-other"))
         .target_with(
             "cli",
             Target {

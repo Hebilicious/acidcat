@@ -23,13 +23,17 @@ import {
   targetCatalog,
 } from "@acid-cat/spec-ts";
 import type { JsonObject, McpServerCardIdentity, McpServerCardSettings, Outcome } from "@acid-cat/spec-ts";
-import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberMap, Layer, Logger, Option, Queue, Schema, Scope, Semaphore, Sink, Stdio, Stream, SubscriptionRef } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberMap, FileSystem, Layer, Logger, Option, Path, Queue, Schema, Scope, Semaphore, Sink, Stdio, Stream, SubscriptionRef } from "effect";
+import type { PlatformError } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as App from "./App.ts";
 import { cancelOnAbort } from "./internal/cancel.ts";
 import * as McpEvents from "./internal/mcpEvents.ts";
+import { discoveredWithSkills, discoversSkills, skillAnswerOf, skillsOf, withSkillCapabilities } from "./internal/mcpSkills.ts";
+import type { McpSkills, SkillAnswer } from "./internal/mcpSkills.ts";
+import type { SkillFiles } from "@acid-cat/shared-ts/skills";
 import { makePolls } from "./internal/poll.ts";
 import type { Opener, Polls, PollOptions } from "./internal/poll.ts";
 import { refsOf } from "./internal/served.ts";
@@ -41,6 +45,7 @@ import type { IncomingRequest } from "./Remote.ts";
 import * as Session from "./Session.ts";
 
 export type { PollOptions } from "./internal/poll.ts";
+export type { SkillFiles, Skills } from "@acid-cat/shared-ts/skills";
 export type { McpServerCardSettings as ServerCardSettings, WebhookSigningJwk } from "@acid-cat/spec-ts";
 export { WebhookSendError } from "./internal/webhooks.ts";
 export type { WebhookOptions, WebhookRequest, WebhookResponse, WebhookSender } from "./internal/webhooks.ts";
@@ -118,9 +123,42 @@ export interface WebHandler {
   readonly dispose: () => Promise<void>;
 }
 
+/**
+ * The files of the skill in a directory, for the `skills` of an application (spec/surfaces/mcp.md#skills): each file
+ * below the directory, by its path from the directory, with `/` between the segments. Symbolic links are not files of
+ * the skill. Provide the file system of the runtime, for example `NodeServices.layer` of `@effect/platform-node`.
+ */
+export const readSkill = Effect.fnUntraced(function* (directory: string | URL) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = typeof directory === "string" ? directory : yield* path.fromFileUrl(directory);
+  const files: Record<string, Uint8Array> = {};
+  const walk = (segments: readonly string[]): Effect.Effect<void, PlatformError.PlatformError> =>
+    Effect.flatMap(fs.readDirectoryEntries(path.join(root, ...segments)), (entries) =>
+      Effect.forEach(
+        entries,
+        ({ name, type }) => {
+          const below = [...segments, name];
+          if (type === "Directory") return walk(below);
+          if (type !== "File") return Effect.void;
+          return Effect.map(fs.readFile(path.join(root, ...below)), (bytes) => void (files[below.join("/")] = bytes));
+        },
+        { discard: true },
+      ),
+    );
+  yield* walk([]);
+  const skill: SkillFiles = files;
+  return skill;
+});
+
 interface Deliveries {
   readonly polls: Polls | undefined;
   readonly webhooks: Webhooks | undefined;
+}
+
+interface Served extends Deliveries {
+  readonly skills: McpSkills;
+  readonly keep: Keep;
 }
 
 const makeDeliveries = (options: Pick<Options, "poll" | "webhooks">): Effect.Effect<Deliveries, never, Scope.Scope> =>
@@ -141,11 +179,15 @@ const makeDeliveries = (options: Pick<Options, "poll" | "webhooks">): Effect.Eff
  * With `"per-request"`, the layer can read the head of the request from `Remote.IncomingRequest`, for example to
  * find the caller. When the layer fails with a `Remote.Refusal`, the handler answers with the refusal before it opens
  * a session.
+ *
+ * The server serves the skills of the target (spec/surfaces/mcp.md#skills) from the `skills` of the application. It
+ * throws a `TypeError` when a skill of the target has no files or breaks a rule.
  */
 export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options & { readonly services: "per-request" }): WebHandler;
 export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, options: Options): WebHandler;
 export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options): WebHandler {
   const identity = cardIdentity(app, options);
+  const skills = skillsOf(app, options.target ?? "mcp");
   const { answer, dispose: release } = answerWith(layer, options.services);
   const scope = Effect.runSync(Scope.make());
   const deliveries = Effect.runSync(makeDeliveries(options).pipe(Scope.provide(scope)));
@@ -154,7 +196,9 @@ export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, Inc
     if (card !== undefined) return card;
     const admitted = await admit(request, options);
     if (admitted instanceof Response) return admitted;
-    return answer(admitted.request, (requestScope, keep) => respond(app, admitted, options, requestScope, { ...deliveries, keep }));
+    const skill = skillAnswerOf(skills, admitted.message, options);
+    if (skill !== undefined) return Effect.runPromise(answerSkill(admitted.request, skill));
+    return answer(admitted.request, (requestScope, keep) => respond(app, admitted, options, requestScope, { ...deliveries, skills, keep }));
   };
   const dispose = async () => {
     await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -170,39 +214,41 @@ export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, Inc
  *
  * This function keeps no state between requests. So it delivers events only with push: `events/poll` and the
  * webhook methods answer `Unsupported`. Use `makeHandle` for a server that also delivers with poll and webhooks.
+ * A skill of the target that has no files or breaks a rule is a defect.
  */
 export const handle = <R>(app: App.App<R>, request: Request, options: Options) =>
-  Effect.flatMap(answerCard(request, cardIdentity(app, options), undefined), (card) =>
-    card !== undefined
-      ? Effect.succeed(card)
-      : Effect.flatMap(
-          Effect.promise(() => admit(request, options)),
-          (admitted) =>
-            admitted instanceof Response
-              ? Effect.succeed(admitted)
-              : Effect.flatMap(Scope.make(), (scope) => respond(app, admitted, options, scope, { polls: undefined, webhooks: undefined, keep: keepNothing })),
-        ),
+  Effect.flatMap(Effect.sync(() => skillsOf(app, options.target ?? "mcp")), (skills) =>
+    Effect.flatMap(answerCard(request, cardIdentity(app, options), undefined), (card) =>
+      card !== undefined ? Effect.succeed(card) : answerAdmitted(app, request, options, { polls: undefined, webhooks: undefined, skills, keep: keepNothing }),
+    ),
   );
 
 /**
  * A function that answers MCP requests, as `handle`, and keeps the poll leases and the webhook subscriptions in the
  * scope. When the scope closes, they end. A host that builds the services itself provides them to each answer. The
  * services of a request must stay open until the stream of `events/stream` ends, and until each lease and webhook
- * subscription that the request started ends.
+ * subscription that the request started ends. A skill of the target that has no files or breaks a rule is a defect.
  */
 export const makeHandle = <R>(app: App.App<R>, options: Options) =>
-  Effect.map(Effect.zip(Effect.sync(() => cardIdentity(app, options)), makeDeliveries(options)), ([identity, deliveries]) => (request: Request) =>
-    Effect.flatMap(answerCard(request, identity, deliveries.webhooks), (card) =>
-      card !== undefined
-        ? Effect.succeed(card)
-        : Effect.flatMap(
-            Effect.promise(() => admit(request, options)),
-            (admitted) =>
-              admitted instanceof Response
-                ? Effect.succeed(admitted)
-                : Effect.flatMap(Scope.make(), (scope) => respond(app, admitted, options, scope, { ...deliveries, keep: keepNothing })),
-          ),
-    ),
+  Effect.gen(function* () {
+    const identity = yield* Effect.sync(() => cardIdentity(app, options));
+    const skills = yield* Effect.sync(() => skillsOf(app, options.target ?? "mcp"));
+    const deliveries = yield* makeDeliveries(options);
+    return (request: Request) =>
+      Effect.flatMap(answerCard(request, identity, deliveries.webhooks), (card) =>
+        card !== undefined ? Effect.succeed(card) : answerAdmitted(app, request, options, { ...deliveries, skills, keep: keepNothing }),
+      );
+  });
+
+const answerAdmitted = <R>(app: App.App<R>, request: Request, options: Options, state: Served) =>
+  Effect.flatMap(
+    Effect.promise(() => admit(request, options)),
+    (admitted) => {
+      if (admitted instanceof Response) return Effect.succeed(admitted);
+      const skill = skillAnswerOf(state.skills, admitted.message, options);
+      if (skill !== undefined) return answerSkill(admitted.request, skill);
+      return Effect.flatMap(Scope.make(), (scope) => respond(app, admitted, options, scope, state));
+    },
   );
 
 const cardIdentity = <R>(app: App.App<R>, options: Options): McpServerCardIdentity | undefined => {
@@ -237,7 +283,7 @@ async function admit(request: Request, options: Pick<Options, "allowedOrigins" |
   return { request: servedLike(new Request(request.url, { body: body.text, headers: request.headers, method: "POST", signal: request.signal }), request), message };
 }
 
-const respond = <R>(app: App.App<R>, admitted: Admitted, options: Options, scope: Scope.Closeable, state: Deliveries & { readonly keep: Keep }) =>
+const respond = <R>(app: App.App<R>, admitted: Admitted, options: Options, scope: Scope.Closeable, state: Served) =>
   Effect.gen(function* () {
     const sessionOptions = { target: options.target ?? "mcp", eventBuffer: options.eventBuffer };
     const session = yield* Session.make(app, sessionOptions).pipe(Scope.provide(scope));
@@ -262,16 +308,30 @@ const respond = <R>(app: App.App<R>, admitted: Admitted, options: Options, scope
       Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(request)),
       Scope.provide(scope),
     );
-    return sent === undefined ? new Response(null, { status: 500 }) : HttpServerResponse.toWeb(sent);
+    if (sent === undefined) return new Response(null, { status: 500 });
+    const response = HttpServerResponse.toWeb(sent);
+    return discoversSkills(state.skills, admitted.message) ? yield* discoveredWithSkills(response, state.skills) : response;
   }).pipe(closeUnlessStreaming(scope));
 
-const eventsRequestOf = (admitted: Admitted): McpEvents.EventsRequest | undefined =>
+const answerSkill = (http: Request, skill: SkillAnswer): Effect.Effect<Response> => {
+  const refused = refusedHeaders(http, skill.request, undefined);
+  return refused === undefined ? Effect.map(skill.message, (message) => jsonResponse(200, message)) : Effect.succeed(refused);
+};
+
+function refusedHeaders(http: Request, request: McpEvents.RevisionRequest, inputSchema: JsonObject | undefined): Response | undefined {
+  const accepted = (http.headers.get("Accept") ?? "").split(",").map((each) => each.split(";")[0]?.trim().toLowerCase());
+  if (!accepted.includes("application/json") || !accepted.includes(SSE_MEDIA_TYPE)) return new Response(null, { status: 406 });
+  const mismatch = mcpHeaderMismatch((name) => http.headers.get(name), request.method, request.params, inputSchema);
+  return mismatch === undefined ? undefined : jsonResponse(400, McpEvents.errorMessage(request.id, { code: MCP_HEADER_MISMATCH, message: mismatch }));
+}
+
+const eventsRequestOf = (admitted: Admitted): McpEvents.RevisionRequest | undefined =>
   admitted.request.headers.get("MCP-Protocol-Version") === MCP_PROTOCOL_VERSION ? McpEvents.eventsRequestOf(admitted.message) : undefined;
 
 const answerEvents = <R>(
   app: App.App<R>,
   session: Session.Session<R>,
-  events: McpEvents.EventsRequest,
+  events: McpEvents.RevisionRequest,
   request: Request,
   options: EventsOptions,
   scope: Scope.Closeable,
@@ -321,6 +381,11 @@ export const eventsExtensions: { readonly [name: string]: JsonObject } = McpEven
  * the name of the server for the default name, and the `instructions` for the default description, before the
  * description of the application. If `server` does not answer `server/discover` with a result from which a card can
  * come, the request of the card gets 502.
+ *
+ * The result also serves the skills of the target `options.target` (spec/surfaces/mcp.md#skills) from the `skills` of
+ * the application. It answers `skills/list`, `skills/get`, `resources/list` and `resources/read` of revision 2026-07-28
+ * itself, and adds the capabilities of the skills to the answer of `server` to `server/discover`. It throws a
+ * `TypeError` when a skill of the target has no files or breaks a rule.
  */
 export function withEvents<R, E>(
   app: App.App<R>,
@@ -338,6 +403,7 @@ export function withEvents<R, E>(
   const cardSettings = mcpServerCardSettings(options.serverCard, publishesOnServerCard(options.webhooks));
   const target = options.target ?? "mcp";
   const hasEvents = targetCatalog(App.document(app), target).events !== undefined;
+  const skills = skillsOf(app, target);
   const { answer, dispose: release } = answerWith(layer, options.services);
   const scope = Effect.runSync(Scope.make());
   const deliveries = Effect.runSync(makeDeliveries(options).pipe(Scope.provide(scope)));
@@ -347,8 +413,13 @@ export function withEvents<R, E>(
     if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
     const admitted = await admit(request, options);
     if (admitted instanceof Response) return admitted;
+    const skill = skillAnswerOf(skills, admitted.message, undefined);
+    if (skill !== undefined) return Effect.runPromise(answerSkill(admitted.request, skill));
     const events = hasEvents ? eventsRequestOf(admitted) : undefined;
-    if (events === undefined) return server(admitted.request);
+    if (events === undefined) {
+      const response = await server(admitted.request);
+      return discoversSkills(skills, admitted.message) ? Effect.runPromise(discoveredWithSkills(response, skills)) : response;
+    }
     return answer(admitted.request, (requestScope, keep) =>
       Effect.gen(function* () {
         const session = yield* Session.make(app, { target, eventBuffer: options.eventBuffer }).pipe(Scope.provide(requestScope));
@@ -411,16 +482,14 @@ async function discover(server: (request: Request) => Promise<Response>, url: st
 
 const respondToEvents = <R>(
   session: Session.Session<R>,
-  request: McpEvents.EventsRequest,
+  request: McpEvents.RevisionRequest,
   http: Request,
   options: McpEvents.AnswerOptions<R>,
   scope: Scope.Closeable,
 ): Effect.Effect<Response | Streaming> =>
   Effect.gen(function* () {
-    const accepted = (http.headers.get("Accept") ?? "").split(",").map((each) => each.split(";")[0]?.trim().toLowerCase());
-    if (!accepted.includes("application/json") || !accepted.includes(SSE_MEDIA_TYPE)) return new Response(null, { status: 406 });
-    const mismatch = mcpHeaderMismatch((name) => http.headers.get(name), request.method, request.params, McpEvents.inputSchemaOf(session.catalog, request.params.name));
-    if (mismatch !== undefined) return jsonResponse(400, McpEvents.errorMessage(request.id, { code: MCP_HEADER_MISMATCH, message: mismatch }));
+    const refused = refusedHeaders(http, request, McpEvents.inputSchemaOf(session.catalog, request.params.name));
+    if (refused !== undefined) return refused;
     if (request.method === "events/stream") yield* closeWithServer(http, scope);
     const answer = yield* McpEvents.answer(session, request, options).pipe(Scope.provide(scope));
     if (answer._tag === "Message") return jsonResponse(200, answer.message);
@@ -499,7 +568,7 @@ export interface StdioOptions {
   readonly poll?: PollOptions | undefined;
 }
 
-type Inbound = { readonly _tag: "Request"; readonly request: McpEvents.EventsRequest } | { readonly _tag: "Cancel"; readonly id: McpEvents.RequestId };
+type Inbound = { readonly _tag: "Request"; readonly request: McpEvents.RevisionRequest } | { readonly _tag: "Cancel"; readonly id: McpEvents.RequestId };
 
 interface EventsInput {
   readonly inbox: Queue.Queue<Inbound>;
@@ -511,15 +580,18 @@ interface EventsInput {
  * layer is open. The server is one session. It serves revision 2026-07-28, and the `initialize` handshake of revisions
  * 2025-11-25 and 2025-06-18. The logs of the effects in the layer go to standard error.
  *
- * When the target has events, the server also serves the events extension to clients of revision 2026-07-28. The server
- * of `effect/ai` has no way to add methods, so the surface takes the requests of the extension from standard input
- * before the server reads it, and writes their messages to standard output itself.
+ * When the target has events, the server also serves the events extension to clients of revision 2026-07-28. When the
+ * target has skills, the server serves them from the `skills` of the application to clients of revision 2026-07-28
+ * (spec/surfaces/mcp.md#skills). The server of `effect/ai` has no way to add methods, so the surface takes the requests
+ * of the extensions from standard input before the server reads it, and writes their messages to standard output
+ * itself. A skill of the target that has no files or breaks a rule is a defect.
  */
 export const layerStdio = <R>(app: App.App<R>, options: StdioOptions) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const target = options.target ?? "mcp";
       const hasEvents = targetCatalog(App.document(app), target).events !== undefined;
+      const skills = yield* Effect.sync(() => skillsOf(app, target));
       const events: EventsInput | undefined = hasEvents ? { inbox: yield* Queue.unbounded<Inbound>(), initializes: new Set() } : undefined;
       return Layer.effectDiscard(
         Effect.gen(function* () {
@@ -547,15 +619,17 @@ export const layerStdio = <R>(app: App.App<R>, options: StdioOptions) =>
             ...(hasEvents ? { extensions: McpEvents.EXTENSIONS } : {}),
           }),
         ),
-        Layer.provide(Layer.effect(Stdio.Stdio, Effect.map(Effect.service(Stdio.Stdio), (stdio) => framed(stdio, events)))),
+        Layer.provide(Layer.effect(Stdio.Stdio, Effect.map(Effect.service(Stdio.Stdio), (stdio) => framed(stdio, events, skills, options)))),
         // Standard output carries only MCP messages, so the logs go to standard error.
         Layer.provide(Layer.succeed(Logger.LogToStderr, true)),
       );
     }),
   );
 
-const framed = (stdio: Stdio.Stdio, events: EventsInput | undefined): Stdio.Stdio => {
+const framed = (stdio: Stdio.Stdio, events: EventsInput | undefined, skills: McpSkills, server: Pick<StdioOptions, "name" | "version">): Stdio.Stdio => {
+  const write = (line: string) => Effect.ignore(Stream.run(Stream.make(line), stdio.stdout()));
   const parseError = `${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "The line is not JSON." } })}\n`;
+  const discovers = new Set<McpEvents.RequestId>();
   const parse = (line: string): { readonly json: unknown } | undefined => {
     try {
       return { json: JSON.parse(line) };
@@ -564,6 +638,10 @@ const framed = (stdio: Stdio.Stdio, events: EventsInput | undefined): Stdio.Stdi
     }
   };
   const route = (message: unknown): Effect.Effect<boolean> => {
+    const skill = skillAnswerOf(skills, message, server);
+    if (skill !== undefined) return Effect.as(Effect.flatMap(skill.message, (answer) => write(`${JSON.stringify(answer)}\n`)), false);
+    const discover = discoversSkills(skills, message) ? McpEvents.revisionRequestOf(message) : undefined;
+    if (discover !== undefined) discovers.add(discover.id);
     if (events === undefined || !isJsonObject(message)) return Effect.succeed(true);
     const request = McpEvents.eventsRequestOf(message);
     if (request !== undefined) return Effect.as(Queue.offer(events.inbox, { _tag: "Request", request }), false);
@@ -579,16 +657,29 @@ const framed = (stdio: Stdio.Stdio, events: EventsInput | undefined): Stdio.Stdi
     Stream.filter((line) => line.trim() !== ""),
     Stream.filterEffect((line) => {
       const parsed = parse(line);
-      return parsed === undefined ? Effect.as(Effect.ignore(Stream.run(Stream.make(parseError), stdio.stdout())), false) : route(parsed.json);
+      return parsed === undefined ? Effect.as(write(parseError), false) : route(parsed.json);
     }),
     Stream.map((line) => `${line}\n`),
     Stream.encodeText,
   );
-  if (events === undefined) return Stdio.make({ ...stdio, stdin });
+  const initializes = events?.initializes ?? new Set<McpEvents.RequestId>();
   const stdout: Stdio.Stdio["stdout"] = (options) =>
-    stdio.stdout(options).pipe(Sink.mapInput((chunk: string | Uint8Array) => (typeof chunk === "string" ? withoutEventsExtension(chunk, events.initializes) : chunk)));
+    stdio.stdout(options).pipe(Sink.mapInput((chunk: string | Uint8Array) => (typeof chunk === "string" ? withSkillsDiscovered(withoutEventsExtension(chunk, initializes), discovers, skills) : chunk)));
   return Stdio.make({ ...stdio, stdin, stdout });
 };
+
+function withSkillsDiscovered(chunk: string, discovers: Set<McpEvents.RequestId>, skills: McpSkills): string {
+  if (discovers.size === 0) return chunk;
+  let message: unknown;
+  try {
+    message = JSON.parse(chunk);
+  } catch {
+    return chunk;
+  }
+  if (!isJsonObject(message) || (typeof message.id !== "string" && typeof message.id !== "number") || !discovers.has(message.id)) return chunk;
+  discovers.delete(message.id);
+  return `${JSON.stringify(withSkillCapabilities(message, skills))}\n`;
+}
 
 /**
  * The result of `initialize` gets no `extensions` member for events (spec/surfaces/mcp.md#events): the server of

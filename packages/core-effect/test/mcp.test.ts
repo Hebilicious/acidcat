@@ -5,7 +5,8 @@ import { isJsonObject } from "@acid-cat/spec-ts";
 import { Deferred, Effect, Layer, Schema } from "effect";
 
 import { Mcp } from "../src/index.ts";
-import { countedFixtureLayer, fixture, fixtureLayer, heldApp, recordingApp } from "./fixture.ts";
+import { countedFixtureLayer, fixtureLayer, heldApp, recordingApp } from "./fixture.ts";
+import { fixture } from "./fixture-skills.ts";
 
 const ORIGIN = "https://fixture.example";
 

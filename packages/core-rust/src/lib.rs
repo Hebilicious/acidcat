@@ -8,6 +8,7 @@ mod outcome;
 mod provider;
 mod schema;
 mod session;
+mod skill;
 mod subscription;
 
 pub use app::{
@@ -20,6 +21,7 @@ pub use outcome::{
 };
 pub use provider::{OccurrenceStream, Provider, ProviderCall, lazy_provider, lazy_provider_with};
 pub use session::{DEFAULT_BUFFER_LIMIT, Session, SubscribeOptions};
+pub use skill::Skill;
 pub use subscription::{Occurrence, Occurrences};
 
 pub mod cli;

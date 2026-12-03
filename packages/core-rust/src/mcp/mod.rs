@@ -1,10 +1,11 @@
-//! The MCP surface (spec/surfaces/mcp.md): tools, and events through the MCP events extension. The HTTP and the
-//! stdio transports share this module.
+//! The MCP surface (spec/surfaces/mcp.md): tools, events through the MCP events extension, and skills through the MCP
+//! Skills extension. The HTTP and the stdio transports share this module.
 
 mod card;
 mod headers;
 mod http;
 mod poll;
+mod skills;
 mod stdio;
 mod webhook;
 
@@ -298,6 +299,9 @@ pub(crate) fn capabilities<C: Send + Sync + 'static>(
     let mut capabilities = json!({ "tools": { "listChanged": list_changed } });
     if serves_events(session) {
         capabilities["extensions"] = json!({ EVENTS_EXTENSION: {} });
+    }
+    if skills::serves_skills(session) {
+        skills::add_capabilities(&mut capabilities);
     }
     capabilities
 }

@@ -7,8 +7,9 @@ import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
 
-import { check } from "@acid-cat/cli";
-import { App, Cli, Session } from "@acid-cat/core-effect";
+import { check, checkMcpSkills } from "@acid-cat/cli";
+import { App, Cli, Mcp, Session } from "@acid-cat/core-effect";
+import * as NodeServer from "@acid-cat/core-effect/NodeServer";
 import { unavailable } from "@acid-cat/spec-ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Console, Effect, Fiber, Layer, Stdio, Stream, SubscriptionRef } from "effect";
@@ -31,6 +32,21 @@ test("the code writes a catalog that conforms and agrees with the Pkl catalog", 
   const text = App.render(aircon);
   assert.deepEqual(check(JSON.parse(text), text), { errors: [], warnings: [] });
   assert.equal(text, writtenText);
+});
+
+test("the MCP server serves the skill aircon, and passes the skill checks of acid-cat conform", async (t) => {
+  const results = await Effect.runPromise(
+    Effect.gen(function* () {
+      const handler = yield* Effect.acquireRelease(
+        Effect.sync(() => Mcp.toWebHandler(aircon, Layer.fresh(unitLayer), { name: "aircon", version: "0.1.0" })),
+        (handler) => Effect.promise(handler.dispose),
+      );
+      const { url } = yield* NodeServer.serve({ "/mcp": handler }, { port: 0 });
+      return yield* Effect.promise(() => checkMcpSkills(`${url}/mcp`, App.document(aircon), "mcp", { signal: t.signal }));
+    }).pipe(Effect.scoped),
+  );
+  assert.deepEqual(results.filter((result) => !result.passed), []);
+  assert.ok(results.some((result) => result.name.startsWith("the size and the digest")));
 });
 
 test("the unit works through a session", () =>

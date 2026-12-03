@@ -39,7 +39,7 @@ tasks:
       runInCI: false
 
   test-rust:
-    description: "Build the program of the air conditioner on the Rust core, and run its tests: the catalog that it writes, the session, the events, the state, the aliases of the command line and its human form on a terminal. The tests of the command line and of the MCP server start this program."
+    description: "Build the program of the air conditioner on the Rust core, and run its tests: the catalog that it writes, the session, the events, the state, the skill checks of its MCP server through HTTP, the aliases of the command line and its human form on a terminal. The tests of the command line and of the MCP server start this program."
     script: "cd core-rust && cargo build --quiet --locked && cargo test --quiet --locked"
     inputs:
       - "core-rust/src/**/*.rs"
@@ -49,6 +49,10 @@ tasks:
       - "/packages/catalog/rust/Cargo.toml"
       - "/packages/core-rust/src/**/*.rs"
       - "/packages/core-rust/Cargo.toml"
+      - "catalog/aircon.acidcat.json"
+      - "skills/**/*"
+      - "/test-support/check-mcp-skills.ts"
+      - "/packages/cli/src/**/*.ts"
     outputs:
       - "core-rust/target/debug/aircon"
     toolchains: ["system"]

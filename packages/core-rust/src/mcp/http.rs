@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use super::card::{Card, CardServer, ServerCard};
 use super::headers::header_mismatch;
 use super::poll::{PollLeases, PollOptions};
+use super::skills;
 use super::webhook::{WebhookOptions, Webhooks};
 use super::{
     EventStream, HANDSHAKE_VERSIONS, OpenSession, PROTOCOL_VERSION, PROTOCOL_VERSION_KEY, RpcError,
@@ -452,14 +453,18 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                     Err(error) => rpc(200, &id, Err(error)),
                 }
             }
-            _ => rpc(
-                404,
-                &id,
-                Err(RpcError::new(
-                    codes::METHOD_NOT_FOUND,
-                    format!("Method not found: {method}"),
-                )),
-            ),
+            _ => match skills::answer(&session, method, &message.params) {
+                Some(Ok(result)) => complete(result, true),
+                Some(Err(error)) => rpc(200, &id, Err(error)),
+                None => rpc(
+                    404,
+                    &id,
+                    Err(RpcError::new(
+                        codes::METHOD_NOT_FOUND,
+                        format!("Method not found: {method}"),
+                    )),
+                ),
+            },
         }
     }
 
