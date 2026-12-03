@@ -33,6 +33,7 @@ tasks:
       - "public/**/*"
       - "vite.config.ts"
       - "/vaporpress/src/**/*"
+      - "/patches/**/*"
       - "cssforge.config.ts"
       - "package.json"
       - "/spec/**/*.md"
