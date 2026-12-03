@@ -5,6 +5,7 @@ import {
   CLI_EXIT_CODES,
   CLI_RESUME_FLAGS,
   CLI_WATCH_EXIT_CODES,
+  cliAfterPage,
   cliAliases,
   cliAliasOfArgs,
   cliAliasFlagNames,
@@ -13,10 +14,12 @@ import {
   cliCommandList,
   cliEventUsage,
   cliExitCode,
+  cliFirstPage,
   cliHelp,
   cliInputSchema,
   cliJsonArray,
   cliOutputKind,
+  cliPages,
   cliPositions,
   cliReadArguments,
   cliRepeatedItems,
@@ -481,8 +484,21 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
 
   const cancelledByInterrupt = Effect.onInterrupt(() => printFailure({ kind: "cancelled", message: "The call was cancelled." }, CLI_EXIT_CODES.cancelled));
 
+  const invokePages = (provider: Provider.Shape, id: string, input: unknown): Effect.Effect<Outcome<unknown, unknown>> => {
+    const capability = ownMember(catalog.capabilities, id);
+    const pages = cliPages(capability?.input, capability?.output, types);
+    if (pages === undefined) return provider.invoke(id, input);
+    const page = (request: unknown, gathered: readonly unknown[]): Effect.Effect<Outcome<unknown, unknown>> =>
+      Effect.flatMap(provider.invoke(id, request), (outcome) => {
+        if (isCallFailure(outcome) || !outcome.ok) return Effect.succeed(outcome);
+        const step = cliAfterPage(pages, input, gathered, outcome.value);
+        return "last" in step ? Effect.succeed({ ok: true, value: step.last }) : page(step.next, step.gathered);
+      });
+    return page(cliFirstPage(pages, input), []);
+  };
+
   const invoke = (id: string, input: unknown) => {
-    const called = Effect.scoped(Effect.flatMap(openProvider, (provider) => provider.invoke(id, input)));
+    const called = Effect.scoped(Effect.flatMap(openProvider, (provider) => invokePages(provider, id, input)));
     const printAndKeepTheExitCode = (outcome: Outcome<unknown, unknown>) =>
       Effect.andThen(print(id, outcome), Effect.flatMap(KeepWrittenExitCode, (keep) => Effect.sync(() => keep(cliExitCode(outcome)))));
     return keepTheOutcomeOfASessionAfterAnInterrupt(Effect.flatMap(called, printAndKeepTheExitCode));

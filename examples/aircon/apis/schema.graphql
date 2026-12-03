@@ -40,9 +40,30 @@ type PoweredOff {
 
 type Query {
   """
+  List the readings of the unit, one each hour of the last day, the oldest first.
+  """
+  readings(cursor: String, limit: Int): Readings!
+
+  """
   Read the unit's power, mode, fan speed, target temperature and room temperature.
   """
   status: StatusResult!
+}
+
+"""
+The room temperature, the mode and the fan speed of the unit at one time.
+"""
+type Reading {
+  at: String!
+  celsius: Float!
+  fan: FanSpeed!
+  mode: Mode!
+}
+
+"""One page of readings, and the cursor of the next page."""
+type Readings {
+  items: [Reading!]!
+  nextCursor: String
 }
 
 """The status of the unit, or the failure that stops the change of mode."""

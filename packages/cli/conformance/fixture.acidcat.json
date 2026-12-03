@@ -66,6 +66,9 @@
               ],
               "capability": "fixture.document"
             },
+            "pages": {
+              "capability": "fixture.pages"
+            },
             "pick": {
               "arguments": [
                 "mode",
@@ -397,6 +400,66 @@
       "output": {
         "$ref": "#/$defs/Note"
       }
+    },
+    "fixture.pages": {
+      "description": "Return the page of the items n = 1 to count after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
+      "audience": [
+        "mcp",
+        "cli",
+        "api"
+      ],
+      "input": {
+        "properties": {
+          "count": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "n": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "n"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "readOnly": true
     },
     "fixture.raw": {
       "description": "Return the input. The input schema has no top-level properties member.",

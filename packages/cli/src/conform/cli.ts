@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { isArrayOf, isObject, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { abortable, Checks, eventIdsOf, expect, expectEqual, expectOccurrence, idsOf, orStop, sorted, until } from "./check.ts";
+import { abortable, Checks, eventIdsOf, expect, expectEqual, expectOccurrence, idsOf, orStop, pageItems, sorted, until } from "./check.ts";
 import type { Define } from "./check.ts";
 
 const RULE = "spec/surfaces/cli.md";
@@ -20,6 +20,7 @@ const USAGES: { readonly [id: string]: string } = {
   "fixture.held": "fixture held",
   "fixture.hold": "fixture hold --key <string> [--marker <string>]",
   "fixture.note": "fixture note --text <string> [--loud]",
+  "fixture.pages": "fixture pages --count <integer> [--cursor <string>] [--limit <integer>]",
   "fixture.raw": "call fixture.raw '<json>'",
   "fixture.read": "fixture read --text <document> [--data <json>]",
   "fixture.refuse": "fixture refuse",
@@ -47,6 +48,7 @@ const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
     "steps [<steps>...] [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--tags <string>...] [--verbose]",
   ],
   "fixture.held": ["held-keys"],
+  "fixture.pages": ["pages --count <integer> [--cursor <string>] [--limit <integer>]"],
   "fixture.note": ["fixed-note [--loud]", "notes add --text <string> [--loud]", "notes loud --text <string>"],
   "fixture.raw": ["notes '<json>'", "raw '<json>'"],
   "fixture.read": ["read <text> [--data <json>]"],
@@ -64,6 +66,7 @@ const EVENT_ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
 
 const ALIASES = `${RULE}#aliases`;
 const DOCUMENTS = `${RULE}#documents`;
+const PAGES = `${RULE}#pages`;
 const STANDARD_INPUT = `${RULE}#standard-input`;
 
 const DOCUMENT = 'a "quote", a \\ backslash,\na second line: été, 日本';
@@ -160,6 +163,25 @@ export async function checkCli(command: readonly string[], options: { readonly d
     check("list gives the media type of a capability whose output schema is a document, and only of it", DOCUMENTS, async (signal) => {
       for (const { id, mediaType } of await listed(signal)) expectEqual(mediaType, id === "fixture.document" ? "text/plain" : undefined, `the media type of ${id}`);
     });
+    check("a page output writes one value with the items of every page, through its command, an alias and call", PAGES, async (signal) => {
+      const every = { items: pageItems(1, 25), nextCursor: null };
+      const calls: readonly (readonly [readonly string[], unknown])[] = [
+        [["fixture", "pages", "--count", "25"], every],
+        [["pages", "--count", "25"], every],
+        [["call", "fixture.pages", '{"count":25}'], every],
+        [["fixture", "pages", "--count", "25", "--limit", "7"], { items: pageItems(1, 7), nextCursor: "7" }],
+        [["pages", "--count", "25", "--limit", "13"], { items: pageItems(1, 13), nextCursor: "13" }],
+        [["call", "fixture.pages", '{"count":25,"limit":13}'], { items: pageItems(1, 13), nextCursor: "13" }],
+        [["fixture", "pages", "--count", "25", "--cursor", "20"], { items: pageItems(21, 25), nextCursor: null }],
+      ];
+      await Promise.all(
+        calls.map(async ([args, expected]) => {
+          const result = await run(signal, ...args);
+          expectEqual(result.code, 0, `exit code of ${args.join(" ")}, with standard error ${JSON.stringify(result.stderr)}`);
+          expectEqual(parseJson(result.stdout), expected, `standard output of ${args.join(" ")}`);
+        }),
+      );
+    });
     check("a failure goes to standard output with exit code 1", `${RULE}#outcomes`, async (signal) => {
       const result = await run(signal, "fixture", "refuse");
       expectEqual(result.code, 1, "exit code");
@@ -186,6 +208,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
       ["an item of a repeated flag as JSON text that is not valid has exit code 3", ["fixture", "flags", "--mode", "fast", "--steps", '[1,"soon"]'], 3],
       ["invalid input through call has exit code 3", ["call", "fixture.echo", '{"text":1}'], 3],
       ["invalid input of a capability whose output schema is a document has exit code 3", ["call", "fixture.document", '{"text":1}'], 3],
+      ["a limit of a page output that the provider does not accept has exit code 3", ["fixture", "pages", "--count", "25", "--limit", "0"], 3],
     ] as const) {
       check(name, `${RULE}#outcomes`, async (signal) => {
         await expectUsageError(run(signal, ...args), code);

@@ -2,7 +2,7 @@ import { AVAILABLE, capabilitiesFor, defineApp, eventsFor, fail, ok, unavailable
 import type { App, Availability, Observable } from "@acid-cat/core-ts";
 
 import * as catalog from "./catalog.generated.ts";
-import type { Schedule, Status } from "./catalog.generated.ts";
+import type { FanSpeed, Mode, Reading, Schedule, Status } from "./catalog.generated.ts";
 
 export type State = Status & { online: boolean; firmware: string };
 
@@ -114,6 +114,25 @@ export const statusReport = capability({
   },
 });
 
+const MODES: readonly Mode[] = ["cool", "heat", "dry", "fan", "auto"];
+const FAN_SPEEDS: readonly FanSpeed[] = ["auto", "low", "medium", "high"];
+
+const READINGS: readonly Reading[] = Array.from({ length: 24 }, (_, hour) => ({
+  at: `2026-01-01T${String(hour).padStart(2, "0")}:00:00Z`,
+  celsius: 20 + (hour % 6) / 2,
+  mode: MODES[hour % MODES.length] ?? "cool",
+  fan: FAN_SPEEDS[hour % FAN_SPEEDS.length] ?? "auto",
+}));
+
+export const readingsList = capability({
+  ...catalog.airconReadingsList,
+  run: ({ limit = 10, cursor = "0" }) => {
+    const first = Number(cursor);
+    const items = READINGS.slice(first, first + limit);
+    return ok({ items, nextCursor: first + limit < READINGS.length ? String(first + limit) : null });
+  },
+});
+
 export const statusRestore = capability({
   ...catalog.airconStatusRestore,
   run: ({ status: { power, mode, fan, targetCelsius } }, { context }) => change(context.unit, { power, mode, fan, targetCelsius }),
@@ -164,6 +183,6 @@ export const statusChanged = event({
 
 export const unitApp: App<Context> = defineApp<Context>({
   ...catalog.application,
-  capabilities: [statusGet, statusReport, statusRestore, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  capabilities: [statusGet, statusReport, statusRestore, readingsList, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

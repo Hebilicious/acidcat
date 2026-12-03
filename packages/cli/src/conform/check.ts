@@ -30,6 +30,8 @@ export const isOutcome = (value: unknown): value is Outcome<unknown, unknown> =>
   return !("ok" in value) && CALL_FAILURE_KINDS.some((kind) => kind === value.kind) && typeof value.message === "string";
 };
 
+export const pageItems = (first: number, last: number): readonly { readonly n: number }[] => Array.from({ length: last - first + 1 }, (_, index) => ({ n: first + index }));
+
 export const idsOf = (target: string): string[] => Object.keys(targetCatalog(fixture, target).capabilities).sort();
 
 export const eventIdsOf = (target: string): string[] => Object.keys(targetCatalog(fixture, target).events ?? {}).sort();

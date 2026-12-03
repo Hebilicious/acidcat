@@ -57,11 +57,15 @@ node core-effect/cli.ts status --json
 cargo run --manifest-path core-rust/Cargo.toml -- aircon fan set --speed high
 node core-ts/cli.ts aircon power set --help
 node core-effect/cli.ts aircon status --help
+node core-ts/cli.ts readings --limit 13
+cargo run --manifest-path core-rust/Cargo.toml -- readings --cursor 20
 ```
 
 When a capability with no output schema, such as `aircon.power.set`, ends with a value, the command line writes nothing on standard output, also through an alias such as `--on`, and also when the command line forwards it to a server. A failure, such as `PoweredOff`, still goes to standard output.
 
 `aircon.status.report` has a [document output](../../spec/surfaces/cli.md#documents): a string output schema with `"contentMediaType": "text/plain"`. The command line writes the text as it is, so `node core-ts/cli.ts report > status.txt` writes a text file. `list` gives its `mediaType`. Through HTTP, the value is a JSON string.
+
+`aircon.readings.list` has a [page output](../../spec/surfaces/cli.md#pages): its input has `limit`, from 1 to 10, and a string `cursor`, and its output has `items`, at most 10 readings, and `nextCursor`. Each reading has `at`, `celsius`, `mode` and `fan`. The unit has 24 readings, one each hour. The command line follows each `nextCursor`, so `node core-ts/cli.ts readings` writes the 24 readings in one value, with `"nextCursor": null`, after three calls. `--limit 13` writes the first 13 readings after two calls, with the `nextCursor` `"13"` of the last page, and `--cursor 20` writes the readings after the cursor `20`. With `AIRCON_URL`, each page is one forwarded call. Through MCP, HTTP, WebMCP and the APIs, each call gives one page.
 
 `aircon.status.restore` sets the power, mode, fan speed and target temperature from a status. Its flag `--status` takes JSON text, so the value `-` reads the status from [standard input](../../spec/surfaces/cli.md#standard-input): `node core-ts/cli.ts status > status.json`, and later `node core-ts/cli.ts restore --status - < status.json`. With `AIRCON_URL`, `aircon status | AIRCON_URL=<url> aircon restore --status -` copies the status of one unit to the unit of a server. In `list` and `--help`, the usage `--status <json>` tells that the flag accepts `-`.
 
@@ -84,7 +88,7 @@ off · cool · fan auto · target 22°C · room 25°C
 
 ### Aliases
 
-The `cli` target defines thirteen [aliases](../../spec/surfaces/cli.md#aliases) in `options.cli`:
+The `cli` target defines fourteen [aliases](../../spec/surfaces/cli.md#aliases) in `options.cli`:
 
 | Alias | Runs |
 | --- | --- |
@@ -97,6 +101,7 @@ The `cli` target defines thirteen [aliases](../../spec/surfaces/cli.md#aliases) 
 | `serve`, `mcp` | `aircon.server.run` and `aircon.mcp.serve`. See [Serve the unit](#serve-the-unit). |
 | `report` | `aircon.status.report`, which writes the status as plain text. |
 | `restore` | `aircon.status.restore`, which takes the status as JSON text, also from standard input with `--status -`. |
+| `readings` | `aircon.readings.list`, which writes the readings of every page. |
 | `export` | `aircon.status.export` with the path as a [positional argument](../../spec/surfaces/cli.md#positional-arguments): `aircon export status.json` is `aircon aircon status export --path status.json`. |
 
 ```sh
@@ -210,10 +215,10 @@ The HTTP and MCP surfaces give one route or tool per capability. For an API with
 
 | File | Library | API | Failures |
 | --- | --- | --- | --- |
-| [`apis/graphql.ts`](apis/graphql.ts) | [Pothos](https://pothos-graphql.dev), [GraphQL Yoga](https://the-guild.dev/graphql/yoga-server), [graphql-ws](https://the-guild.dev/graphql/ws) | `query { status }`, mutations that return the new status, and `subscription { statusChanged }` through server-sent events and WebSockets ([`ws`](https://github.com/websockets/ws)). Schema: [`apis/schema.graphql`](apis/schema.graphql). | A union of `Status` and the failures, for example `Status \| Offline \| PoweredOff` |
-| [`apis/capnweb.ts`](apis/capnweb.ts) | [Cap'n Web](https://github.com/cloudflare/capnweb) | A class with typed methods, batched over HTTP or called over WebSockets. `followStatus(listener)` calls the client's function with each new status until the client disposes the result. | `{ ok: false, error }` |
-| [`apis/elysia.ts`](apis/elysia.ts) | [Elysia](https://elysiajs.com) on `@elysiajs/node` | `GET /status`, `PATCH /status` (several settings at once), `GET /status/changes` (server-sent events) and the WebSocket `/status/follow`. The HTTP surface is mounted with `.mount("/api", …)`. | Status 409 with the failure |
-| [`apis/mcp.ts`](apis/mcp.ts) | [Effect](https://effect.website) `effect/ai` | Tools at `/mcp`: `get_status` (`readOnlyHint`) and `set_controls` (`destructiveHint`, `idempotentHint`). `Mcp.withEvents` from `@acid-cat/core-effect` adds the [MCP events extension](../../spec/surfaces/mcp.md#events) for `aircon.status.changed`, and the [skill](../../spec/surfaces/mcp.md#skills) `aircon` of the `mcp` target. | A tool error with the failure |
+| [`apis/graphql.ts`](apis/graphql.ts) | [Pothos](https://pothos-graphql.dev), [GraphQL Yoga](https://the-guild.dev/graphql/yoga-server), [graphql-ws](https://the-guild.dev/graphql/ws) | `query { status }`, `query { readings(limit, cursor) }` for one page of readings, mutations that return the new status, and `subscription { statusChanged }` through server-sent events and WebSockets ([`ws`](https://github.com/websockets/ws)). Schema: [`apis/schema.graphql`](apis/schema.graphql). | A union of `Status` and the failures, for example `Status \| Offline \| PoweredOff` |
+| [`apis/capnweb.ts`](apis/capnweb.ts) | [Cap'n Web](https://github.com/cloudflare/capnweb) | A class with typed methods, batched over HTTP or called over WebSockets. `readings({ limit, cursor })` gives one page of readings. `followStatus(listener)` calls the client's function with each new status until the client disposes the result. | `{ ok: false, error }` |
+| [`apis/elysia.ts`](apis/elysia.ts) | [Elysia](https://elysiajs.com) on `@elysiajs/node` | `GET /status`, `PATCH /status` (several settings at once), `GET /readings?limit=&cursor=` (one page of readings), `GET /status/changes` (server-sent events) and the WebSocket `/status/follow`. The HTTP surface is mounted with `.mount("/api", …)`. | Status 409 with the failure |
+| [`apis/mcp.ts`](apis/mcp.ts) | [Effect](https://effect.website) `effect/ai` | Tools at `/mcp`: `get_status` and `list_readings` (`readOnlyHint`), and `set_controls` (`destructiveHint`, `idempotentHint`). `list_readings` gives one page of readings with its `nextCursor`. `Mcp.withEvents` from `@acid-cat/core-effect` adds the [MCP events extension](../../spec/surfaces/mcp.md#events) for `aircon.status.changed`, and the [skill](../../spec/surfaces/mcp.md#skills) `aircon` of the `mcp` target. | A tool error with the failure |
 
 The first three use the `@acid-cat/core-ts` application, share [`apis/shared.ts`](apis/shared.ts), and serve the HTTP surface at `/api`. The MCP API uses the `@acid-cat/core-effect` application and serves the MCP surface at three URLs:
 

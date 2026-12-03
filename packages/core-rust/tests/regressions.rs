@@ -1179,3 +1179,87 @@ async fn a_lazy_provider_with_refuse_gives_each_call_the_call_failure_for_that_c
     );
     assert_eq!(connects.load(Ordering::SeqCst), 1);
 }
+
+#[derive(Deserialize, JsonSchema)]
+struct Numbers {
+    #[schemars(range(min = 1, max = 10))]
+    limit: Option<i64>,
+    cursor: Option<String>,
+    refuse: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct NumbersPage {
+    items: Vec<i64>,
+    #[schemars(required, extend("type" = ["string", "null"]))]
+    next_cursor: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(tag = "_tag")]
+enum Busy {
+    Busy,
+}
+
+#[tokio::test]
+async fn the_command_line_calls_a_page_output_once_for_each_page_that_the_limit_needs_and_a_failure_on_a_page_is_the_outcome()
+ {
+    let limits = Arc::new(Mutex::new(Vec::new()));
+    let seen = limits.clone();
+    let app: Arc<Application<()>> = App::new()
+        .target("cli", ["cli"])
+        .capability(
+            acid_cat_core::Capability::new(
+                "probe.numbers",
+                "List the numbers from 1, with no end.",
+            )
+            .audience(["cli"])
+            .input::<Numbers>()
+            .output::<NumbersPage>()
+            .failures::<Busy>()
+            .run(
+                move |Numbers {
+                          limit,
+                          cursor,
+                          refuse,
+                      },
+                      _| {
+                    let seen = seen.clone();
+                    async move {
+                        let limit = limit.unwrap_or(10);
+                        seen.lock().unwrap().push(limit);
+                        let cursor = cursor.unwrap_or_else(|| "0".into());
+                        if Some(&cursor) == refuse.as_ref() {
+                            return acid_cat_core::fail(Busy::Busy);
+                        }
+                        let first: i64 = cursor.parse().unwrap_or_default();
+                        Ok(NumbersPage {
+                            items: (first + 1..=first + limit).collect(),
+                            next_cursor: Some((first + limit).to_string()),
+                        })
+                    }
+                },
+            ),
+        )
+        .build()
+        .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"));
+    let (code, stdout) = cli_for(&app, Arc::new(()), &["probe", "numbers", "--limit", "25"]).await;
+    assert_eq!(*limits.lock().unwrap(), vec![10, 10, 5]);
+    assert_eq!(code, exit::VALUE);
+    let items: Vec<i64> = (1..=25).collect();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).expect("the value is JSON"),
+        json!({ "items": items, "nextCursor": "25" })
+    );
+    let refused = cli_for(
+        &app,
+        Arc::new(()),
+        &["probe", "numbers", "--limit", "25", "--refuse", "10"],
+    )
+    .await;
+    assert_eq!(
+        refused,
+        (exit::FAILURE, json!({ "_tag": "Busy" }).to_string())
+    );
+}

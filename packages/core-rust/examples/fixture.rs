@@ -266,6 +266,46 @@ struct Tick {
     n: i64,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct Pages {
+    #[schemars(range(min = 0, max = 100))]
+    count: i64,
+    #[schemars(range(min = 1, max = 10))]
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct Page {
+    #[schemars(length(max = 10))]
+    items: Vec<Tick>,
+    #[schemars(required, extend("type" = ["string", "null"]))]
+    next_cursor: Option<String>,
+}
+
+fn after(cursor: Option<&str>) -> i64 {
+    cursor
+        .and_then(|cursor| cursor.parse::<i64>().ok())
+        .filter(|position| *position >= 0)
+        .map_or(1, |position| position + 1)
+}
+
+fn page(
+    Pages {
+        count,
+        limit,
+        cursor,
+    }: Pages,
+) -> Page {
+    let first = after(cursor.as_deref());
+    let last = count.min(first + limit.unwrap_or(10) - 1);
+    Page {
+        items: (first..=last).map(|n| Tick { n }).collect(),
+        next_cursor: (last < count).then(|| last.to_string()),
+    }
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct Watched {
     key: String,
@@ -449,7 +489,8 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                             "steps": { "capability": "fixture.flags", "input": { "mode": "fast" }, "arguments": ["steps"] },
                             "ticks-to": { "event": "fixture.ticks", "arguments": ["count"] },
                             "page": { "capability": "fixture.document", "arguments": ["text"] },
-                            "read": { "capability": "fixture.read", "arguments": ["text"] }
+                            "read": { "capability": "fixture.read", "arguments": ["text"] },
+                            "pages": { "capability": "fixture.pages" }
                         },
                         "default": "quick"
                     }
@@ -542,6 +583,18 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
         )
         .capability_forwarded_when_given(
             &provider,
+            Capability::new(
+                "fixture.pages",
+                "Return the page of the items n = 1 to count after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
+            )
+            .audience(["mcp", "cli", "api"])
+            .read_only()
+            .input::<Pages>()
+            .output::<Page>()
+            .run(|input, _| async move { Ok(page(input)) }),
+        )
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.release", "Release the calls to fixture.hold that hold the key.")
                 .audience(EVERYWHERE)
                 .input::<Key>()
@@ -615,7 +668,7 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
             .input::<Ticks>()
             .payload::<Tick>()
             .subscribe(|Ticks { count, gap, .. }, subscription| {
-                let first = subscription.cursor().and_then(|cursor| cursor.parse::<i64>().ok()).filter(|position| *position >= 0).map_or(1, |position| position + 1);
+                let first = after(subscription.cursor());
                 futures::stream::iter((first..=count).map(move |n| {
                     let tick = Emitted::new(Tick { n }).event_id(n.to_string()).cursor(n.to_string());
                     Ok(if Some(n) == gap { tick.truncated() } else { tick })

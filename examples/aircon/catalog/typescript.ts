@@ -33,6 +33,7 @@ export function airconCatalog(): Catalog {
             export: { capability: "aircon.status.export", arguments: ["path"] },
             report: { capability: "aircon.status.report" },
             restore: { capability: "aircon.status.restore" },
+            readings: { capability: "aircon.readings.list" },
           },
           default: "status",
         },
@@ -64,6 +65,11 @@ export function airconCatalog(): Catalog {
   const offline = catalog.type("Offline", {
     type: "object",
     properties: { since: { type: "string", format: "date-time" } },
+  });
+  const reading = catalog.type("Reading", {
+    type: "object",
+    required: ["at", "celsius", "mode", "fan"],
+    properties: { at: { type: "string", format: "date-time" }, celsius: { type: "number" }, mode, fan: fanSpeed },
   });
 
   const everywhere = ["app", "taskbar", "cli", "mcp", "api"];
@@ -138,6 +144,17 @@ export function airconCatalog(): Catalog {
       description: "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
       audience: ["cli", "api"],
       ...setting("status", status),
+    })
+    .capability("aircon.readings.list", {
+      description: "List the readings of the unit, one each hour of the last day, the oldest first.",
+      audience: controls,
+      readOnly: true,
+      input: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 10 }, cursor: { type: "string", pattern: "^[0-9]+$" } } },
+      output: {
+        type: "object",
+        required: ["items", "nextCursor"],
+        properties: { items: { type: "array", maxItems: 10, items: reading }, nextCursor: { type: ["string", "null"] } },
+      },
     })
     .capability("aircon.server.run", {
       description: "Serve the unit to the command lines of other machines, until the program stops.",

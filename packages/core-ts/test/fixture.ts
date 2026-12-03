@@ -201,6 +201,8 @@ const Flags = z.object({
   steps: z.array(z.number().int()).optional(),
   tags: z.array(z.string()).optional(),
 });
+const Pages = z.object({ count: z.number().int().min(0).max(100), limit: z.number().int().min(1).max(10).optional(), cursor: z.string().optional() });
+const Page = z.object({ items: z.array(Tick).max(10), nextCursor: z.string().nullable() });
 const Note = z.object({ text: z.string(), loud: z.boolean().optional() }).meta({ id: "Note" });
 
 const everywhere = ["app", "mcp", "cli", "api"];
@@ -210,6 +212,13 @@ const event = eventsFor<Context>();
 const after = (cursor: string | undefined): number => {
   const position = Number(cursor);
   return Number.isInteger(position) && position >= 0 ? position + 1 : 1;
+};
+
+const page = ({ count, limit = 10, cursor }: z.output<typeof Pages>): z.output<typeof Page> => {
+  const first = after(cursor);
+  const last = Math.min(count, first + limit - 1);
+  const items = Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => ({ n: first + index }));
+  return { items, nextCursor: last < count ? String(last) : null };
 };
 
 export const fixture = defineApp<Context>({
@@ -244,6 +253,7 @@ export const fixture = defineApp<Context>({
             "ticks-to": { event: "fixture.ticks", arguments: ["count"] },
             page: { capability: "fixture.document", arguments: ["text"] },
             read: { capability: "fixture.read", arguments: ["text"] },
+            pages: { capability: "fixture.pages" },
           },
           default: "quick",
         },
@@ -373,6 +383,15 @@ export const fixture = defineApp<Context>({
       input: Reading,
       output: Reading,
       run: (input) => ok(input),
+    }),
+    defineCapability({
+      id: "fixture.pages",
+      description: "Return the page of the items n = 1 to count after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
+      audience: ["mcp", "cli", "api"],
+      readOnly: true,
+      input: Pages,
+      output: Page,
+      run: (input) => ok(page(input)),
     }),
     capability({
       id: "fixture.signal",

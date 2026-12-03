@@ -43,6 +43,7 @@ def aircon_catalog() -> Catalog:
                     "export": {"capability": "aircon.status.export", "arguments": ["path"]},
                     "report": {"capability": "aircon.status.report"},
                     "restore": {"capability": "aircon.status.restore"},
+                    "readings": {"capability": "aircon.readings.list"},
                 },
                 "default": "status",
             }
@@ -80,6 +81,14 @@ def aircon_catalog() -> Catalog:
     offline = catalog.type(
         "Offline",
         {"type": "object", "properties": {"since": {"type": "string", "format": "date-time"}}},
+    )
+    reading = catalog.type(
+        "Reading",
+        {
+            "type": "object",
+            "required": ["at", "celsius", "mode", "fan"],
+            "properties": {"at": {"type": "string", "format": "date-time"}, "celsius": {"type": "number"}, "mode": mode, "fan": fan_speed},
+        },
     )
 
     everywhere = ["app", "taskbar", "cli", "mcp", "api"]
@@ -173,6 +182,18 @@ def aircon_catalog() -> Catalog:
         failures={"Offline": offline},
         destructive=True,
         idempotent=True,
+    )
+    catalog.capability(
+        "aircon.readings.list",
+        description="List the readings of the unit, one each hour of the last day, the oldest first.",
+        audience=controls,
+        read_only=True,
+        input={"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 10}, "cursor": {"type": "string", "pattern": "^[0-9]+$"}}},
+        output={
+            "type": "object",
+            "required": ["items", "nextCursor"],
+            "properties": {"items": {"type": "array", "maxItems": 10, "items": reading}, "nextCursor": {"type": ["string", "null"]}},
+        },
     )
     catalog.capability(
         "aircon.server.run",

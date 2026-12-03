@@ -49,6 +49,14 @@ pub struct Offline {
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Reading {
+    pub at: String,
+    pub celsius: f64,
+    pub fan: FanSpeed,
+    pub mode: Mode,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Schedule {
     pub days: Vec<Day>,
     pub hours: Vec<i64>,
@@ -85,6 +93,21 @@ pub struct AirconModeSetInput {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AirconPowerSetInput {
     pub on: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconReadingsListInput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconReadingsListOutput {
+    pub items: Vec<Reading>,
+    #[serde(rename = "nextCursor")]
+    pub next_cursor: serde_json::Value,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -281,6 +304,48 @@ pub fn aircon_power_set<C>() -> acid_cat_core::Capability<C, AirconPowerSetInput
         ])
 }
 
+pub fn aircon_readings_list<C>() -> acid_cat_core::Capability<C, AirconReadingsListInput, AirconReadingsListOutput, acid_cat_core::NoFailure, AirconReadingsListInput> {
+    acid_cat_core::Capability::new("aircon.readings.list", "List the readings of the unit, one each hour of the last day, the oldest first.")
+        .read_only()
+        .audience(["app", "cli", "mcp", "api"])
+        .input_schema::<AirconReadingsListInput>(serde_json::json!({
+            "properties": {
+                "cursor": {
+                    "pattern": "^[0-9]+$",
+                    "type": "string"
+                },
+                "limit": {
+                    "maximum": 10,
+                    "minimum": 1,
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        }))
+        .output_schema::<AirconReadingsListOutput>(serde_json::json!({
+            "properties": {
+                "items": {
+                    "items": {
+                        "$ref": "#/$defs/Reading"
+                    },
+                    "maxItems": 10,
+                    "type": "array"
+                },
+                "nextCursor": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "items",
+                "nextCursor"
+            ],
+            "type": "object"
+        }))
+}
+
 pub fn aircon_schedule_set<C>() -> acid_cat_core::Capability<C, AirconScheduleSetInput, Schedule, FailureOffline, AirconScheduleSetInput> {
     acid_cat_core::Capability::new("aircon.schedule.set", "Turn the unit on at each given hour, on each given day. The default hour is 7.")
         .destructive(true)
@@ -462,6 +527,7 @@ pub fn declarations<C>() -> acid_cat_core::Declarations<C> {
         .capability(aircon_mcp_serve())
         .capability(aircon_mode_set())
         .capability(aircon_power_set())
+        .capability(aircon_readings_list())
         .capability(aircon_schedule_set())
         .capability(aircon_server_run())
         .capability(aircon_status_export())
@@ -542,6 +608,9 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                             "mcp": {
                                 "capability": "aircon.mcp.serve"
                             },
+                            "readings": {
+                                "capability": "aircon.readings.list"
+                            },
                             "report": {
                                 "capability": "aircon.status.report"
                             },
@@ -617,6 +686,30 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                     "type": "string"
                 }
             },
+            "type": "object"
+        }))
+        .r#type("Reading", serde_json::json!({
+            "properties": {
+                "at": {
+                    "format": "date-time",
+                    "type": "string"
+                },
+                "celsius": {
+                    "type": "number"
+                },
+                "fan": {
+                    "$ref": "#/$defs/FanSpeed"
+                },
+                "mode": {
+                    "$ref": "#/$defs/Mode"
+                }
+            },
+            "required": [
+                "at",
+                "celsius",
+                "mode",
+                "fan"
+            ],
             "type": "object"
         }))
         .r#type("Schedule", serde_json::json!({

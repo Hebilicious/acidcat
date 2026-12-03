@@ -9,6 +9,7 @@ import { WebSocket } from "ws";
 import { z } from "zod";
 
 import { Unit } from "../core-ts/aircon.ts";
+import { READINGS } from "./server.ts";
 import { elysiaApi } from "../apis/elysia.ts";
 import { until } from "../../../test-support/until.ts";
 
@@ -28,6 +29,12 @@ test("the routes of the application call the capabilities", async () => {
   assert.equal(changed.status, 200);
   assert.deepEqual(await changed.json(), { power: true, mode: "heat", fan: "auto", targetCelsius: 24, roomCelsius: 25 });
   assert.deepEqual(await (await app.handle(request("/status"))).json(), unit.status.getSnapshot());
+});
+
+test("GET /readings gives one page of readings, and its query gives the limit and the cursor", async () => {
+  const app = elysiaApi({ unit: new Unit() });
+  assert.deepEqual(await (await app.handle(request("/readings?limit=3"))).json(), { items: READINGS.slice(0, 3), nextCursor: "3" });
+  assert.deepEqual(await (await app.handle(request("/readings?limit=3&cursor=21"))).json(), { items: READINGS.slice(21), nextCursor: null });
 });
 
 test("a failure gives 409, a call failure its status, and a bad body 422", async () => {

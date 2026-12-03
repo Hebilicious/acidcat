@@ -320,6 +320,91 @@ module cliOutput {
     | RepeatedProperty => NotRead
   }
 
+  type MaximumMember = NoMaximum | Maximum(int) | MaximumNotInteger
+
+  type PropertyMembers = { typeOf: TypeMember, maximum: MaximumMember }
+
+  type PropertyReferred = NoPropertyReference | PropertyRefersTo(PropertyMembers)
+
+  type TopProperty = NoProperty | HasProperty({ own: PropertyMembers, referred: PropertyReferred })
+
+  type PageInput = { cursor: TopProperty, limit: TopProperty }
+
+  type PageShape = { items: TopProperty, hasNextCursor: bool }
+
+  type ShapeReferred = NoShapeReference | ShapeRefersTo(PageShape)
+
+  type PageOutputSchema = NoPageOutputSchema | PageOutputGiven({ own: PageShape, referred: ShapeReferred })
+
+  type LimitRule = NoLimit | AnyLimit | LimitUpTo(int)
+
+  type Paging = NotPaged | Paged(LimitRule)
+
+  type Wanted = NoCap | Cap(int) | GivenLimit
+
+  type LimitSent = KeepsLimit | SendsLimit(int)
+
+  type NextCursor = NextText | NextNull | NoNext
+
+  type PageStep = LastPage | NextPage(LimitSent)
+
+  pure def resolvedProperty(property: { own: PropertyMembers, referred: PropertyReferred }): PropertyMembers = match property.referred {
+    | NoPropertyReference => property.own
+    | PropertyRefersTo(members) => members
+  }
+
+  pure def hasType(property: TopProperty, name: str): bool = match property {
+    | NoProperty => false
+    | HasProperty(given) => resolvedProperty(given).typeOf == OneType(name)
+  }
+
+  pure def limitRule(limit: TopProperty): LimitRule = match limit {
+    | NoProperty => NoLimit
+    | HasProperty(given) => {
+      val members = resolvedProperty(given)
+      if (members.typeOf != OneType("integer")) NoLimit
+      else match members.maximum {
+        | Maximum(most) => if (most >= 1) LimitUpTo(most) else AnyLimit
+        | NoMaximum => AnyLimit
+        | MaximumNotInteger => AnyLimit
+      }
+    }
+  }
+
+  pure def paging(input: PageInput, output: PageOutputSchema): Paging = match output {
+    | NoPageOutputSchema => NotPaged
+    | PageOutputGiven(given) => {
+      val shape = match given.referred {
+        | NoShapeReference => given.own
+        | ShapeRefersTo(referred) => referred
+      }
+      if (hasType(input.cursor, "string") and hasType(shape.items, "array") and shape.hasNextCursor) Paged(limitRule(input.limit)) else NotPaged
+    }
+  }
+
+  pure def pageLimit(rule: LimitRule, wanted: Wanted, gathered: int): LimitSent = match wanted {
+    | NoCap => match rule {
+      | LimitUpTo(most) => SendsLimit(most)
+      | AnyLimit => KeepsLimit
+      | NoLimit => KeepsLimit
+    }
+    | Cap(total) => match rule {
+      | LimitUpTo(most) => SendsLimit(if (total - gathered < most) total - gathered else most)
+      | AnyLimit => SendsLimit(total - gathered)
+      | NoLimit => KeepsLimit
+    }
+    | GivenLimit => KeepsLimit
+  }
+
+  pure def isReached(rule: LimitRule, wanted: Wanted, gathered: int): bool = match wanted {
+    | Cap(total) => rule != NoLimit and gathered >= total
+    | NoCap => false
+    | GivenLimit => false
+  }
+
+  pure def afterPage(rule: LimitRule, wanted: Wanted, gathered: int, cursor: NextCursor): PageStep =
+    if (cursor != NextText or isReached(rule, wanted, gathered)) LastPage else NextPage(pageLimit(rule, wanted, gathered))
+
   pure val LIST_SEPARATOR: Text = [", "]
   pure val OR_WORD: Text = ["or"]
   pure val AND_WORD: Text = ["and"]
@@ -541,6 +626,32 @@ module cliOutput {
       assert(standardInput(referring(text, bare)) == ReadsJson),
       assert(standardInput(RepeatedProperty) == NotRead),
       assert(standardInput(ChoiceProperty) == NotRead),
+    }
+  }
+
+  run pagesTest = {
+    val text = { typeOf: OneType("string"), maximum: NoMaximum }
+    val array = { typeOf: OneType("array"), maximum: NoMaximum }
+    val tenAtMost = { typeOf: OneType("integer"), maximum: Maximum(10) }
+    def own(members) = HasProperty({ own: members, referred: NoPropertyReference })
+    val page = { items: own(array), hasNextCursor: true }
+    val input = { cursor: own(text), limit: own(tenAtMost) }
+    all {
+      assert(paging(input, PageOutputGiven({ own: page, referred: NoShapeReference })) == Paged(LimitUpTo(10))),
+      assert(paging({ ...input, limit: NoProperty }, PageOutputGiven({ own: page, referred: NoShapeReference })) == Paged(NoLimit)),
+      assert(paging(input, PageOutputGiven({ own: { ...page, hasNextCursor: false }, referred: ShapeRefersTo(page) })) == Paged(LimitUpTo(10))),
+      assert(paging(input, PageOutputGiven({ own: page, referred: ShapeRefersTo({ ...page, hasNextCursor: false }) })) == NotPaged),
+      assert(paging({ ...input, cursor: HasProperty({ own: text, referred: PropertyRefersTo(array) }) }, PageOutputGiven({ own: page, referred: NoShapeReference })) == NotPaged),
+      assert(paging(input, NoPageOutputSchema) == NotPaged),
+      assert(limitRule(own({ typeOf: OneType("integer"), maximum: Maximum(0) })) == AnyLimit),
+      assert(pageLimit(LimitUpTo(10), NoCap, 0) == SendsLimit(10)),
+      assert(pageLimit(LimitUpTo(10), Cap(13), 10) == SendsLimit(3)),
+      assert(pageLimit(LimitUpTo(10), Cap(0), 0) == SendsLimit(0)),
+      assert(pageLimit(AnyLimit, NoCap, 0) == KeepsLimit),
+      assert(afterPage(LimitUpTo(10), Cap(13), 10, NextText) == NextPage(SendsLimit(3))),
+      assert(afterPage(LimitUpTo(10), Cap(13), 13, NextText) == LastPage),
+      assert(afterPage(LimitUpTo(10), NoCap, 10, NextNull) == LastPage),
+      assert(afterPage(NoLimit, Cap(5), 10, NextText) == NextPage(KeepsLimit)),
     }
   }
 

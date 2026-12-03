@@ -171,7 +171,7 @@ describe("the command line of an application", () => {
 
   test("the help lists the aliases, and a flag alias with --help gives the usage of the alias", async (t) => {
     const [help, helloHelp] = await Promise.all([cli(t, "--help"), cli(t, "--hello", "--help")]);
-    assert.match(help.stdout, /\nALIASES\n {2}--hello\n {2}broken-ticks \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[--loud\]\n {2}fixture \[--count <integer>\][^\n]*\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[--loud\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pick <fast\|slow> \[<label>\][^\n]*\n {2}quick \[--count <integer>\][^\n]*\n {2}raw '<json>'\n {2}read <text> \[--data <json>\]\n {2}release --key <string>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\][^\n]*\n {2}ticks \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}ticks-to <count> \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]\n$/);
+    assert.match(help.stdout, /\nALIASES\n {2}--hello\n {2}broken-ticks \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}echoes '<json>' \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}fixed-note \[--loud\]\n {2}fixture \[--count <integer>\][^\n]*\n {2}held-keys\n {2}notes '<json>'\n {2}notes add --text <string> \[--loud\]\n {2}notes loud --text <string>\n {2}page <text>\n {2}pages --count <integer> \[--cursor <string>\] \[--limit <integer>\]\n {2}pick <fast\|slow> \[<label>\][^\n]*\n {2}quick \[--count <integer>\][^\n]*\n {2}raw '<json>'\n {2}read <text> \[--data <json>\]\n {2}release --key <string>\n {2}say --text <string>\n {2}shout hello\n {2}steps \[<steps>\.\.\.\][^\n]*\n {2}ticks \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]\n {2}ticks-to <count> \[--gap <integer>\] \[--key <string>\] \[--cursor <string>\] \[--max-age-ms <integer>\]\n$/);
     assert.doesNotMatch(help.stdout, /alias --hello/);
     assert.equal(helloHelp.stdout, "Usage: fixture --hello\n\nReturn the input text.\n");
   });
@@ -222,6 +222,20 @@ describe("the command line of an application", () => {
   });
 });
 
+const runInProcess = (app: App.App<never>, ...args: string[]) =>
+  Effect.gen(function* () {
+    const stdout: string[] = [];
+    const before = process.exitCode;
+    process.exitCode = 0;
+    yield* Cli.run(app, { name: "probe", version: "0.0.0" }).pipe(
+      Effect.provideService(Console.Console, { ...console, log: (text: string) => stdout.push(text) }),
+      Effect.provide(Layer.provideMerge(Layer.effect(Stdio.Stdio, Effect.map(Effect.service(Stdio.Stdio), (stdio) => ({ ...stdio, args: Effect.succeed(args) }))), NodeServices.layer)),
+    );
+    const code = process.exitCode;
+    process.exitCode = before;
+    return { code, stdout: stdout.join("\n") };
+  });
+
 test("the description of the command line is the option, else the description of the application, else its title", () => {
   const options = { name: "fixture", version: "0.0.0" };
   assert.equal(Cli.command(fixture, { ...options, description: "Own." }).description, "Own.");
@@ -244,22 +258,38 @@ test("a long flag with a one-letter name takes the next argument as its value, b
   const Trial = Schema.Struct({ name: Schema.String, x: Schema.optionalKey(Schema.String) });
   const trial = Capability.make({ id: "probe.trial", description: "Give the input.", audience: ["cli"], input: Trial, output: Trial, run: Effect.succeed });
   const app = App.make({ targets: { cli: { surfaces: ["cli"], cli: { aliases: { trial: App.aliasArguments(trial, ["name"]) } } } }, capabilities: [trial] });
-  const runWith = (...args: string[]) =>
-    Effect.gen(function* () {
-      const stdout: string[] = [];
-      const before = process.exitCode;
-      process.exitCode = 0;
-      yield* Cli.run(app, { name: "probe", version: "0.0.0" }).pipe(
-        Effect.provideService(Console.Console, { ...console, log: (text: string) => stdout.push(text) }),
-        Effect.provide(Layer.provideMerge(Layer.effect(Stdio.Stdio, Effect.map(Effect.service(Stdio.Stdio), (stdio) => ({ ...stdio, args: Effect.succeed(args) }))), NodeServices.layer)),
-      );
-      const code = process.exitCode;
-      process.exitCode = before;
-      return { code, stdout: stdout.join("\n") };
-    });
   const expected = { code: 0, stdout: JSON.stringify({ name: "a", x: "b" }) };
-  assert.deepEqual(await Effect.runPromise(runWith("trial", "--x", "b", "a")), expected);
-  assert.deepEqual(await Effect.runPromise(runWith("trial", "a", "--x", "b")), expected);
+  assert.deepEqual(await Effect.runPromise(runInProcess(app, "trial", "--x", "b", "a")), expected);
+  assert.deepEqual(await Effect.runPromise(runInProcess(app, "trial", "a", "--x", "b")), expected);
+});
+
+test("the command line calls a page output once for each page that --limit needs, and a failure on a page is the outcome", async () => {
+  const limits: number[] = [];
+  const Busy = Schema.TaggedStruct("Busy", {});
+  const numbers = Capability.make({
+    id: "probe.numbers",
+    description: "List the numbers from 1, with no end.",
+    audience: ["cli"],
+    input: Schema.Struct({
+      limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
+      cursor: Schema.optionalKey(Schema.String),
+      refuse: Schema.optionalKey(Schema.String),
+    }),
+    output: Schema.Struct({ items: Schema.Array(Schema.Int), nextCursor: Schema.NullOr(Schema.String) }),
+    failures: [Busy],
+    run: ({ limit = 10, cursor = "0", refuse }) => {
+      limits.push(limit);
+      if (cursor === refuse) return Effect.fail(Busy.make({}));
+      const last = Number(cursor) + limit;
+      return Effect.succeed({ items: Array.from({ length: limit }, (_, index) => last - limit + index + 1), nextCursor: String(last) });
+    },
+  });
+  const app = App.make({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [numbers] });
+  const capped = await Effect.runPromise(runInProcess(app, "probe", "numbers", "--limit", "25"));
+  assert.deepEqual(limits, [10, 10, 5]);
+  assert.deepEqual(capped, { code: 0, stdout: JSON.stringify({ items: Array.from({ length: 25 }, (_, index) => index + 1), nextCursor: "25" }) });
+  const refused = await Effect.runPromise(runInProcess(app, "probe", "numbers", "--limit", "25", "--refuse", "10"));
+  assert.deepEqual(refused, { code: 1, stdout: JSON.stringify({ _tag: "Busy" }) });
 });
 
 test("the command line stops when it starts if an alias breaks a rule", () => {

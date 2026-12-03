@@ -5,12 +5,14 @@ import { Elysia, sse } from "elysia";
 import type { ElysiaConfig } from "elysia";
 import { z } from "zod";
 
-import { fanSet, modeSet, powerSet, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
+import { fanSet, modeSet, powerSet, readingsList, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
 import type { Context } from "../core-ts/aircon.ts";
 import { $defs } from "../core-ts/catalog.generated.ts";
 import type { FailureOffline, FailurePoweredOff } from "../core-ts/catalog.generated.ts";
 import { forbidden, foreignOrigin, httpSurface, openSession } from "./shared.ts";
 import type { ApiOptions } from "./shared.ts";
+
+const Page = z.object({ limit: z.coerce.number().int().optional(), cursor: z.string().optional() });
 
 const Settings = z.object({
   power: z.boolean().optional(),
@@ -65,6 +67,15 @@ export function elysiaApi(options: ApiOptions, adapter?: ElysiaConfig<"">["adapt
         return result.ok ? result.value : status(409, result.error);
       },
       { body: Settings },
+    )
+    .get(
+      "/readings",
+      async ({ query }) => {
+        await using session = openSession(options);
+        const result = await session.call(readingsList, query);
+        return result.ok ? result.value : result.error;
+      },
+      { query: Page },
     )
     .get("/status/changes", async function* ({ request }) {
       await using session = openSession(options);

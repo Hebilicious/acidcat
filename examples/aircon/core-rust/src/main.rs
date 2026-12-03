@@ -15,10 +15,11 @@ mod catalog;
 
 use catalog::{
     AirconFanSetInput, AirconMcpServeInput, AirconModeSetInput, AirconPowerSetInput,
-    AirconScheduleSetInput, AirconServerRunInput, AirconStatusExportInput,
-    AirconStatusRestoreInput, AirconTemperatureSetInput, FailureOffline,
-    FailureOfflineOrPoweredOff, FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed,
-    Mode, Offline, Schedule, Status,
+    AirconReadingsListInput, AirconReadingsListOutput, AirconScheduleSetInput,
+    AirconServerRunInput, AirconStatusExportInput, AirconStatusRestoreInput,
+    AirconTemperatureSetInput, FailureOffline, FailureOfflineOrPoweredOff,
+    FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed, Mode, Offline, Reading,
+    Schedule, Status,
 };
 
 pub struct Unit {
@@ -148,6 +149,24 @@ fn word(value: impl Serialize) -> String {
     }
 }
 
+fn readings() -> Vec<Reading> {
+    const MODES: [Mode; 5] = [Mode::Cool, Mode::Heat, Mode::Dry, Mode::Fan, Mode::Auto];
+    const FAN_SPEEDS: [FanSpeed; 4] = [
+        FanSpeed::Auto,
+        FanSpeed::Low,
+        FanSpeed::Medium,
+        FanSpeed::High,
+    ];
+    (0..24)
+        .map(|hour: usize| Reading {
+            at: format!("2026-01-01T{hour:02}:00:00Z"),
+            celsius: 20.0 + (hour % 6) as f64 / 2.0,
+            mode: MODES[hour % MODES.len()],
+            fan: FAN_SPEEDS[hour % FAN_SPEEDS.len()],
+        })
+        .collect()
+}
+
 fn report(status: &Status) -> String {
     format!(
         "power: {}\nmode: {}\nfan: {}\ntarget: {}°C\nroom: {}°C\n",
@@ -242,6 +261,22 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
                         room_celsius: status.room_celsius,
                         ..restored
                     }
+                })
+            },
+        ))
+        .capability(catalog::aircon_readings_list::<Unit>().run(
+            |AirconReadingsListInput { limit, cursor }, _| async move {
+                let readings = readings();
+                let first = cursor.map_or(0, |cursor| cursor.parse().unwrap_or(usize::MAX));
+                let limit = usize::try_from(limit.unwrap_or(10)).unwrap_or(0);
+                let next = first.saturating_add(limit);
+                Ok(AirconReadingsListOutput {
+                    items: readings.iter().skip(first).take(limit).cloned().collect(),
+                    next_cursor: if next < readings.len() {
+                        json!(next.to_string())
+                    } else {
+                        json!(null)
+                    },
                 })
             },
         ))

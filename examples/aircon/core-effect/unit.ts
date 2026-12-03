@@ -5,7 +5,7 @@ import { Context, Effect, Layer, Ref, Stream, SubscriptionRef } from "effect";
 import { App, Capability, Event } from "@acid-cat/core-effect";
 
 import * as catalog from "./catalog.generated.ts";
-import type { Schedule, Status } from "./catalog.generated.ts";
+import type { FanSpeed, Mode, Reading, Schedule, Status } from "./catalog.generated.ts";
 
 export class Unit extends Context.Service<
   Unit,
@@ -55,6 +55,24 @@ const report = ({ power, mode, fan, targetCelsius, roomCelsius }: Status): strin
 export const statusReport = Capability.make({
   ...catalog.airconStatusReport,
   run: () => Effect.map(Effect.flatMap(onlineStatus, SubscriptionRef.get), report),
+});
+
+const MODES: readonly Mode[] = ["cool", "heat", "dry", "fan", "auto"];
+const FAN_SPEEDS: readonly FanSpeed[] = ["auto", "low", "medium", "high"];
+
+const READINGS: readonly Reading[] = Array.from({ length: 24 }, (_, hour) => ({
+  at: `2026-01-01T${String(hour).padStart(2, "0")}:00:00Z`,
+  celsius: 20 + (hour % 6) / 2,
+  mode: MODES[hour % MODES.length] ?? "cool",
+  fan: FAN_SPEEDS[hour % FAN_SPEEDS.length] ?? "auto",
+}));
+
+export const readingsList = Capability.make({
+  ...catalog.airconReadingsList,
+  run: ({ limit = 10, cursor = "0" }) => {
+    const first = Number(cursor);
+    return Effect.succeed({ items: READINGS.slice(first, first + limit), nextCursor: first + limit < READINGS.length ? String(first + limit) : null });
+  },
 });
 
 export const statusRestore = Capability.make({
@@ -125,6 +143,6 @@ export const statusChanged = Event.make({
 
 export const unitApp: App.App<Unit> = App.make({
   ...catalog.application,
-  capabilities: [statusGet, statusReport, statusRestore, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  capabilities: [statusGet, statusReport, statusRestore, readingsList, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

@@ -3,9 +3,9 @@ import type { RpcStub, RpcTransport } from "capnweb";
 import type { Session } from "@acid-cat/core-ts";
 import type { WebSocket, WebSocketServer } from "ws";
 
-import { fanSet, modeSet, powerSet, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
+import { fanSet, modeSet, powerSet, readingsList, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
 import type { Context } from "../core-ts/aircon.ts";
-import type { FanSpeed, Mode, Status } from "../core-ts/catalog.generated.ts";
+import type { AirconReadingsListInput, FanSpeed, Mode, Status } from "../core-ts/catalog.generated.ts";
 import { forbidden, foreignOrigin, httpSurface, openSession } from "./shared.ts";
 import type { ApiOptions } from "./shared.ts";
 
@@ -34,6 +34,10 @@ export class AirconApi extends RpcTarget {
 
   status() {
     return this.#session.call(statusGet, {});
+  }
+
+  readings(page: AirconReadingsListInput = {}) {
+    return this.#session.call(readingsList, page);
   }
 
   setPower(on: boolean) {

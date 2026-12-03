@@ -8,13 +8,14 @@ import {
   fanSet,
   modeSet,
   powerSet,
+  readingsList,
   statusGet,
   temperatureSet,
   Unit,
   unitLayer,
 } from "../core-effect/aircon.ts";
 
-import { airconTemperatureSet, FailureOffline, FailurePoweredOff, FanSpeed, Mode, Status } from "../core-effect/catalog.generated.ts";
+import { AirconReadingsListOutput, airconReadingsList, airconTemperatureSet, FailureOffline, FailurePoweredOff, FanSpeed, Mode, Status } from "../core-effect/catalog.generated.ts";
 
 const GetStatus = Tool.make("get_status", {
   description: "Read the power, mode, fan speed, target temperature and room temperature of the air conditioner.",
@@ -37,7 +38,17 @@ const SetControls = Tool.make("set_controls", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true);
 
-export const AirconTools = Toolkit.make(GetStatus, SetControls);
+const ListReadings = Tool.make("list_readings", {
+  description:
+    "List the readings of the air conditioner, one each hour of the last day, the oldest first. Gives one page: give its nextCursor as the cursor to get the next page.",
+  parameters: Schema.Struct({
+    limit: Schema.optionalKey(airconReadingsList.input.schema.fields.limit),
+    cursor: Schema.optionalKey(airconReadingsList.input.schema.fields.cursor),
+  }),
+  success: AirconReadingsListOutput,
+}).annotate(Tool.Readonly, true);
+
+export const AirconTools = Toolkit.make(GetStatus, SetControls, ListReadings);
 
 const handlers = AirconTools.toLayer(
   Effect.gen(function* () {
@@ -53,6 +64,7 @@ const handlers = AirconTools.toLayer(
     const status = (session: Session.Session<Unit>) => session.execute(statusGet, {});
     return {
       get_status: () => withSession(status),
+      list_readings: (page) => withSession((session) => session.execute(readingsList, page)),
       set_controls: (controls) =>
         withSession((session) =>
           Effect.gen(function* () {

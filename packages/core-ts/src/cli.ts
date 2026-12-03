@@ -3,6 +3,7 @@ import {
   CLI_EXIT_CODES,
   CLI_RESUME_FLAGS,
   CLI_WATCH_EXIT_CODES,
+  cliAfterPage,
   cliAliases,
   cliAliasOfArgs,
   cliAliasInput,
@@ -10,10 +11,12 @@ import {
   cliCommandList,
   cliEventUsage,
   cliExitCode,
+  cliFirstPage,
   cliHelp,
   cliInputSchema,
   cliJsonArray,
   cliOutputKind,
+  cliPages,
   cliPositions,
   cliReadArguments,
   cliRepeatedItems,
@@ -218,7 +221,21 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     else io.stdout(jsonText(outcome.ok ? outcome.value : outcome.error));
     return cliExitCode(outcome);
   };
-  const invoke = async (id: string, input: unknown): Promise<number> => await print(await session.invoke(id, input, { signal: io.signal }), id);
+  const call = async (id: string, input: unknown): Promise<Outcome<unknown, unknown>> => {
+    const capability = capabilityIn(catalog, id);
+    const pages = cliPages(capability.input, capability.output, types);
+    if (pages === undefined) return await session.invoke(id, input, { signal: io.signal });
+    let request = cliFirstPage(pages, input);
+    let gathered: readonly unknown[] = [];
+    for (;;) {
+      const outcome = await session.invoke(id, request, { signal: io.signal });
+      if (isCallFailure(outcome) || !outcome.ok) return outcome;
+      const step = cliAfterPage(pages, input, gathered, outcome.value);
+      if ("last" in step) return { ok: true, value: step.last };
+      ({ next: request, gathered } = step);
+    }
+  };
+  const invoke = async (id: string, input: unknown): Promise<number> => await print(await call(id, input), id);
 
   const standardInput = async (): Promise<string> => {
     const bytes = (await io.stdin?.()) ?? new Uint8Array();

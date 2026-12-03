@@ -172,6 +172,102 @@ const reads = (value: unknown): "none" | "document" | "json" => {
   return tag === "NotRead" ? "none" : tag === "ReadsDocument" ? "document" : "json";
 };
 
+function propertyMembers(value: unknown): { readonly [key: string]: unknown } {
+  const typeOf = variant(field(value, "typeOf"), ["NoType", "OneType", "TypeList"]);
+  const maximum = variant(field(value, "maximum"), ["NoMaximum", "Maximum", "MaximumNotInteger"]);
+  return {
+    ...(typeOf.tag === "OneType" ? { type: string(typeOf.value) } : typeOf.tag === "TypeList" ? { type: list(typeOf.value).map(string) } : {}),
+    ...(maximum.tag === "Maximum" ? { maximum: integer(maximum.value) } : maximum.tag === "MaximumNotInteger" ? { maximum: 2.5 } : {}),
+  };
+}
+
+type Schemas = { readonly properties: { readonly [name: string]: unknown }; readonly $defs: { readonly [name: string]: unknown } };
+
+function topProperty(value: unknown, name: string, typeName: string): Schemas {
+  const property = variant(value, ["NoProperty", "HasProperty"]);
+  if (property.tag === "NoProperty") return { properties: {}, $defs: {} };
+  const own = propertyMembers(field(property.value, "own"));
+  const referred = variant(field(property.value, "referred"), ["NoPropertyReference", "PropertyRefersTo"]);
+  if (referred.tag === "NoPropertyReference") return { properties: { [name]: own }, $defs: {} };
+  return { properties: { [name]: { $ref: `#/$defs/${typeName}`, ...own } }, $defs: { [typeName]: propertyMembers(referred.value) } };
+}
+
+function pageShape(value: unknown): Schemas {
+  const items = topProperty(field(value, "items"), "items", "Items");
+  const nextCursor = boolean(field(value, "hasNextCursor")) ? { nextCursor: { type: ["string", "null"] } } : {};
+  return { properties: { ...items.properties, ...nextCursor }, $defs: items.$defs };
+}
+
+const PAGE_TYPE = "Page";
+
+function pagingSchemas(input: unknown, output: unknown): { readonly input: unknown; readonly output?: unknown; readonly $defs: { readonly [name: string]: unknown } } {
+  const cursor = topProperty(field(input, "cursor"), "cursor", "Cursor");
+  const limit = topProperty(field(input, "limit"), "limit", "Limit");
+  const inputSchema = { type: "object", properties: { ...cursor.properties, ...limit.properties } };
+  const inputTypes = { ...cursor.$defs, ...limit.$defs };
+  const schema = variant(output, ["NoPageOutputSchema", "PageOutputGiven"]);
+  if (schema.tag === "NoPageOutputSchema") return { input: inputSchema, $defs: inputTypes };
+  const own = pageShape(field(schema.value, "own"));
+  const ownSchema = { type: "object", properties: own.properties };
+  const referred = variant(field(schema.value, "referred"), ["NoShapeReference", "ShapeRefersTo"]);
+  if (referred.tag === "NoShapeReference") return { input: inputSchema, output: ownSchema, $defs: { ...inputTypes, ...own.$defs } };
+  const shape = pageShape(referred.value);
+  return {
+    input: inputSchema,
+    output: { $ref: `#/$defs/${PAGE_TYPE}`, ...ownSchema },
+    $defs: { ...inputTypes, ...own.$defs, ...shape.$defs, [PAGE_TYPE]: { type: "object", properties: shape.properties } },
+  };
+}
+
+type LimitRule = { readonly limit: "none" | "any" } | { readonly limit: "up-to"; readonly maximum: number };
+
+function limitRule(value: unknown): LimitRule {
+  const rule = variant(value, ["NoLimit", "AnyLimit", "LimitUpTo"]);
+  if (rule.tag === "LimitUpTo") return { limit: "up-to", maximum: integer(rule.value) };
+  return { limit: rule.tag === "NoLimit" ? "none" : "any" };
+}
+
+function pagingOf(value: unknown): LimitRule | null {
+  const result = variant(value, ["NotPaged", "Paged"]);
+  return result.tag === "Paged" ? limitRule(result.value) : null;
+}
+
+const PAGE_INPUT = { count: 25 };
+
+function wantedInput(value: unknown): { readonly [key: string]: unknown } {
+  const wanted = variant(value, ["NoCap", "Cap", "GivenLimit"]);
+  if (wanted.tag === "NoCap") return PAGE_INPUT;
+  return { ...PAGE_INPUT, limit: wanted.tag === "Cap" ? integer(wanted.value) : "7" };
+}
+
+function sentInput(input: { readonly [key: string]: unknown }, value: unknown): { readonly [key: string]: unknown } {
+  const sent = variant(value, ["KeepsLimit", "SendsLimit"]);
+  return sent.tag === "KeepsLimit" ? input : { ...input, limit: integer(sent.value) };
+}
+
+const NEXT_CURSOR = "c";
+
+function nextCursorMember(value: unknown): { readonly nextCursor?: string | null } {
+  const { tag } = variant(value, ["NextText", "NextNull", "NoNext"]);
+  return tag === "NextText" ? { nextCursor: NEXT_CURSOR } : tag === "NextNull" ? { nextCursor: null } : {};
+}
+
+function pageStepCase(each: unknown) {
+  const input = wantedInput(field(each, "wanted"));
+  const gathered = integer(field(each, "gathered"));
+  const numbers = Array.from({ length: gathered }, (_, index) => index + 1);
+  const before = numbers.slice(0, Math.floor(gathered / 2));
+  const page = { items: numbers.slice(before.length), ...nextCursorMember(field(each, "next")), more: true };
+  const step = variant(field(each, "step"), ["LastPage", "NextPage"]);
+  return {
+    pages: limitRule(field(each, "rule")),
+    input,
+    items: before,
+    page,
+    ...(step.tag === "LastPage" ? { last: { ...page, items: numbers } } : { next: { ...sentInput(input, step.value), cursor: NEXT_CURSOR }, gathered: numbers }),
+  };
+}
+
 const fallback = (value: unknown): "auto" | "json" => (variant(value, ["AutoDefault", "JsonDefault"]).tag === "AutoDefault" ? "auto" : "json");
 
 function modelState(file: string, main: string): unknown {
@@ -326,6 +422,15 @@ const cases = {
     ...propertyOfInput(field(each, "property")),
     reads: reads(field(each, "reads")),
   })),
+  pagings: list(field(state, "pagingCases")).map((each) => ({
+    ...pagingSchemas(field(each, "input"), field(each, "output")),
+    pages: pagingOf(field(each, "paging")),
+  })),
+  firstPages: list(field(state, "firstPageCases")).map((each) => {
+    const input = wantedInput(field(each, "wanted"));
+    return { pages: limitRule(field(each, "rule")), input, sent: sentInput(input, field(each, "limit")) };
+  }),
+  pageSteps: list(field(state, "pageStepCases")).map(pageStepCase),
 };
 
 const aliasState = modelState("cli-alias-cases.qnt", "cliAliasCases");

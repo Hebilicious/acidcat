@@ -210,6 +210,49 @@ export function cliStandardInput(property: JsonObject, definitions: JsonObject):
   return cliOutputKind(property, definitions).kind === "document" ? "document" : "none";
 }
 
+/** How the command line sets `limit` on each call of a page output (spec/surfaces/cli.md#pages). */
+export type CliPages = { readonly limit: "none" | "any" } | { readonly limit: "up-to"; readonly maximum: number };
+
+/** The pages of a capability, or `undefined` when its output is not a page output (spec/surfaces/cli.md#pages). */
+export function cliPages(input: JsonObject | undefined, output: JsonObject | undefined, types: JsonObject): CliPages | undefined {
+  if (input === undefined || output === undefined) return undefined;
+  const properties = objectOrEmpty(cliResolve(input, types).properties);
+  const page = objectOrEmpty(cliResolve(output, types).properties);
+  const resolved = (schemas: JsonObject, name: string): JsonObject | undefined => {
+    const property = ownMember(schemas, name);
+    return isJsonObject(property) ? cliResolve(property, types) : undefined;
+  };
+  if (resolved(properties, "cursor")?.type !== "string" || resolved(page, "items")?.type !== "array" || ownMember(page, "nextCursor") === undefined) return undefined;
+  const limit = resolved(properties, "limit");
+  if (limit?.type !== "integer") return { limit: "none" };
+  const maximum = limit.maximum;
+  return typeof maximum === "number" && Number.isInteger(maximum) && maximum >= 1 ? { limit: "up-to", maximum } : { limit: "any" };
+}
+
+function cliPageInput(pages: CliPages, input: unknown, gathered: number): unknown {
+  if (!isJsonObject(input) || pages.limit === "none") return input;
+  const wanted = input.limit;
+  if (wanted === undefined) return pages.limit === "up-to" ? { ...input, limit: pages.maximum } : input;
+  if (typeof wanted !== "number") return input;
+  const remaining = wanted - gathered;
+  return { ...input, limit: pages.limit === "up-to" ? Math.min(remaining, pages.maximum) : remaining };
+}
+
+/** The input of the first call of a page output: `input` with the `limit` of one page. */
+export const cliFirstPage = (pages: CliPages, input: unknown): unknown => cliPageInput(pages, input, 0);
+
+/** After a page: the value to write, or the input of the next call with the items of the pages so far. */
+export type CliPageStep = { readonly last: unknown } | { readonly next: unknown; readonly gathered: readonly unknown[] };
+
+export function cliAfterPage(pages: CliPages, input: unknown, gathered: readonly unknown[], page: unknown): CliPageStep {
+  if (!isJsonObject(page)) return { last: page };
+  const items = [...gathered, ...arrayOrEmpty(page.items)];
+  const wanted = isJsonObject(input) ? input.limit : undefined;
+  const reached = pages.limit !== "none" && typeof wanted === "number" && items.length >= wanted;
+  if (typeof page.nextCursor !== "string" || reached) return { last: { ...page, items } };
+  return { next: { ...objectOrEmpty(cliPageInput(pages, input, items.length)), cursor: page.nextCursor }, gathered: items };
+}
+
 /**
  * The flags of a command, as `usage` writes them (spec/surfaces/cli.md#commands): required flags first, each group in
  * code point order of the names. `input` is from `cliInputSchema`.
@@ -1531,6 +1574,8 @@ export function ownMember<Value>(object: { readonly [key: string]: Value }, key:
 }
 
 const objectOrEmpty = (value: unknown): JsonObject => (isJsonObject(value) ? value : {});
+
+const arrayOrEmpty = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
 const stringsOf = (value: unknown): readonly string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
