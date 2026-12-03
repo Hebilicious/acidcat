@@ -27,7 +27,7 @@ export type Skills = { readonly [name: string]: SkillFiles };
 interface SkillFile {
   readonly path: string;
   readonly uri: string;
-  readonly bytes: Uint8Array;
+  readonly bytes: Uint8Array<ArrayBuffer>;
   readonly text: string | undefined;
   readonly mimeType: string;
 }
@@ -83,8 +83,8 @@ function readSkill(name: string, given: SkillFiles | undefined): Skill | string 
     const pathError = mcpSkillPathError(path);
     if (pathError !== undefined) return pathError;
     const content = given[path];
-    const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
-    if (bytes === undefined) return `the file ${path} has no bytes`;
+    if (content === undefined) return `the file ${path} has no bytes`;
+    const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content.slice();
     size += bytes.byteLength;
     const text = textOf(bytes);
     files.push({ path, uri: mcpSkillUri(name, path), bytes, text, mimeType: mcpSkillMediaType(path, text !== undefined) });
@@ -158,8 +158,8 @@ function resourcesOf(skill: Skill): JsonObject[] {
   );
 }
 
-async function digestOf(bytes: Uint8Array): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", Uint8Array.from(bytes)));
+async function digestOf(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return `sha256:${Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
