@@ -4,8 +4,9 @@ import { test } from "node:test";
 import { checkMcpSkills } from "@acid-cat/cli";
 import { Effect, Layer, Schema } from "effect";
 
-import { App, Mcp } from "../src/index.ts";
+import { App, Mcp, Remote } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
+import { mcpRequest } from "./mcp-client.ts";
 
 const SKILL_MD = "---\nname: guide\ndescription: How to use the tools.\n---\n# Guide\n";
 
@@ -37,6 +38,17 @@ const rpc = <S extends Schema.Decoder<unknown>>(handler: Mcp.WebHandler, schema:
 
 test("the MCP server fails to start when a skill of its target has no files", () => {
   assert.throws(() => Mcp.toWebHandler(appWith(undefined), Layer.empty, options), /^TypeError: The skill guide of the target mcp: the application gives no files for it\.$/);
+});
+
+test("a skill request passes the refusal of the services and the revision checks of every other request", async () => {
+  const app = appWith({ guide: { "SKILL.md": SKILL_MD } });
+  const read = (headers: Record<string, string> = {}) => mcpRequest("resources/read", { uri: "skill://guide/SKILL.md" }, { headers: { "Mcp-Name": "skill://guide/SKILL.md", ...headers } });
+  const refusing = Mcp.toWebHandler(app, Layer.effectDiscard(Remote.refuse(401, "Authenticate.")), { ...options, services: "per-request" });
+  const plain = Mcp.toWebHandler(app, Layer.empty, options);
+  const [refused, otherRevision, served] = await Promise.all([refusing(read()), plain(read({ "MCP-Protocol-Version": "2025-11-25" })), plain(read())]);
+  await Promise.all([refusing.dispose(), plain.dispose()]);
+  assert.deepEqual([refused.status, otherRevision.status, served.status], [401, 400, 200]);
+  assert.match(await otherRevision.text(), /"code":-32020/);
 });
 
 test("a change to a file of a skill changes its digest and what resources/read gives", async () => {

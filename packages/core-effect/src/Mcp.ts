@@ -196,8 +196,6 @@ export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, Inc
     if (card !== undefined) return card;
     const admitted = await admit(request, options);
     if (admitted instanceof Response) return admitted;
-    const skill = skillAnswerOf(skills, admitted.message, options);
-    if (skill !== undefined) return Effect.runPromise(answerSkill(admitted.request, skill));
     return answer(admitted.request, (requestScope, keep) => respond(app, admitted, options, requestScope, { ...deliveries, skills, keep }));
   };
   const dispose = async () => {
@@ -245,8 +243,6 @@ const answerAdmitted = <R>(app: App.App<R>, request: Request, options: Options, 
     Effect.promise(() => admit(request, options)),
     (admitted) => {
       if (admitted instanceof Response) return Effect.succeed(admitted);
-      const skill = skillAnswerOf(state.skills, admitted.message, options);
-      if (skill !== undefined) return answerSkill(admitted.request, skill);
       return Effect.flatMap(Scope.make(), (scope) => respond(app, admitted, options, scope, state));
     },
   );
@@ -285,6 +281,8 @@ async function admit(request: Request, options: Pick<Options, "allowedOrigins" |
 
 const respond = <R>(app: App.App<R>, admitted: Admitted, options: Options, scope: Scope.Closeable, state: Served) =>
   Effect.gen(function* () {
+    const skill = skillRequestOf(admitted, state.skills, options);
+    if (skill !== undefined) return yield* answerSkill(admitted.request, skill);
     const sessionOptions = { target: options.target ?? "mcp", eventBuffer: options.eventBuffer };
     const session = yield* Session.make(app, sessionOptions).pipe(Scope.provide(scope));
     const hasEvents = session.catalog.events !== undefined;
@@ -325,8 +323,12 @@ function refusedHeaders(http: Request, request: McpEvents.RevisionRequest, input
   return mismatch === undefined ? undefined : jsonResponse(400, McpEvents.errorMessage(request.id, { code: MCP_HEADER_MISMATCH, message: mismatch }));
 }
 
-const eventsRequestOf = (admitted: Admitted): McpEvents.RevisionRequest | undefined =>
-  admitted.request.headers.get("MCP-Protocol-Version") === MCP_PROTOCOL_VERSION ? McpEvents.eventsRequestOf(admitted.message) : undefined;
+const ofRevision = (admitted: Admitted): boolean => admitted.request.headers.get("MCP-Protocol-Version") === MCP_PROTOCOL_VERSION;
+
+const eventsRequestOf = (admitted: Admitted): McpEvents.RevisionRequest | undefined => (ofRevision(admitted) ? McpEvents.eventsRequestOf(admitted.message) : undefined);
+
+const skillRequestOf = (admitted: Admitted, skills: McpSkills, server: Pick<Options, "name" | "version"> | undefined): SkillAnswer | undefined =>
+  ofRevision(admitted) ? skillAnswerOf(skills, admitted.message, server) : undefined;
 
 const answerEvents = <R>(
   app: App.App<R>,
@@ -413,8 +415,8 @@ export function withEvents<R, E>(
     if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
     const admitted = await admit(request, options);
     if (admitted instanceof Response) return admitted;
-    const skill = skillAnswerOf(skills, admitted.message, undefined);
-    if (skill !== undefined) return Effect.runPromise(answerSkill(admitted.request, skill));
+    const skill = skillRequestOf(admitted, skills, undefined);
+    if (skill !== undefined) return answer(admitted.request, (requestScope) => answerSkill(admitted.request, skill).pipe(closeUnlessStreaming(requestScope)));
     const events = hasEvents ? eventsRequestOf(admitted) : undefined;
     if (events === undefined) {
       const response = await server(admitted.request);
