@@ -108,6 +108,10 @@ A message template has a named placeholder for each part, such as `The option {n
 | `MCP_URI_NAMED_METHODS` | Methods whose requests have an `Mcp-Name` header that mirrors `params.uri` | same | same |
 | `MCP_SKILLS_EXTENSION` | Name of the MCP Skills extension | same | same |
 | `MCP_SKILL_MAX_FILES`, `MCP_SKILL_MAX_BYTES` | Most files, and most bytes of files in total, of one skill | same | same |
+| `MCP_SKILL_SCHEME`, `MCP_SKILL_FILE` | URI scheme of a skill file, and path of the main file of a skill | same | same |
+| `MCP_SKILL_NAME_PATTERN`, `MCP_SKILL_NAME_MAX_LENGTH` | Regular expression and most characters of a skill name | same | same, read by `skill::is_skill_name` |
+| `MCP_SKILL_MARKDOWN_MEDIA_TYPE`, `MCP_SKILL_TEXT_MEDIA_TYPE`, `MCP_SKILL_BINARY_MEDIA_TYPE` | Media type of a skill file whose path ends in `.md`, of another UTF-8 file, and of another file | same | same |
+| `MCP_SKILL_MESSAGES` | Messages for `options.mcp` of a target, and for the files of a skill | same, filled by `mcpOptionsErrors`, `mcpSkillPathError` and the skills of `@acid-cat/shared-ts` | `skill_messages` |
 | `MCP_RESOURCE_NOT_FOUND` | Message of the error of `resources/read` for a resource that the server does not serve | same | same |
 | `MCP_SKILL_NOT_FOUND` | Message of the error of `skills/get` for a URI that is not the URI of a skill that the server serves | same | same |
 | `MCP_HEARTBEAT_MIN_MS`, `MCP_HEARTBEAT_MAX_MS` | Bounds of the heartbeat interval that a server grants for a suggestion | same | same |

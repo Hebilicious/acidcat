@@ -161,6 +161,26 @@ Effect logs go to standard error. Do not write to standard output from a capabil
 
 With `textOnly: true`, the options of `Mcp.toWebHandler`, `NodeMcp.main` and `Mcp.serveStdio` serve the tools as [text only](/spec/surfaces/mcp/#tools): no tool has `outputSchema`, and a tool result gives its value once, as JSON text, with no `structuredContent`. This costs an agent fewer tokens. The option is off by default.
 
+### Skills
+
+The MCP server of a target serves the [skills](/spec/surfaces/mcp/#skills) that the target names in `options.mcp.skills`. The `skills` member of `App.make` gives the files of each skill, by skill name. `Mcp.readSkill(directory)` reads the files of a directory with the `FileSystem` and `Path` services of `effect`:
+
+```ts
+import { App, Mcp } from "@acid-cat/core-effect";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { Effect } from "effect";
+
+const skill = await Effect.runPromise(Mcp.readSkill(new URL("./skills/aircon/", import.meta.url)).pipe(Effect.provide(NodeServices.layer)));
+
+const aircon = App.make({
+  targets: { mcp: { surfaces: ["mcp"], options: { mcp: { skills: ["aircon"] } } } },
+  capabilities: [statusGet, powerSet],
+  skills: { aircon: skill },
+});
+```
+
+A skill of the target with no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface stops the MCP server when it starts.
+
 ### Typed calls
 
 ```ts

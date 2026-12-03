@@ -67,6 +67,38 @@ module facts {
 
   pure val MCP_SKILL_MAX_BYTES: int = 16777216
 
+  pure val MCP_SKILL_SCHEME: str = "skill"
+
+  pure val MCP_SKILL_FILE: str = "SKILL.md"
+
+  pure val MCP_SKILL_NAME_PATTERN: str = "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+
+  pure val MCP_SKILL_NAME_MAX_LENGTH: int = 64
+
+  pure val MCP_SKILL_MARKDOWN_MEDIA_TYPE: str = "text/markdown"
+
+  pure val MCP_SKILL_TEXT_MEDIA_TYPE: str = "text/plain"
+
+  pure val MCP_SKILL_BINARY_MEDIA_TYPE: str = "application/octet-stream"
+
+  pure val MCP_SKILL_MESSAGES: List[(str, str)] = [
+    ("optionsNotObject", "{where}: options.mcp must be an object"),
+    ("noMcpSurface", "{where}: has options.mcp, but not the surface mcp"),
+    ("skillsNotList", "{where}: options.mcp.skills must be a list of skill names"),
+    ("badName", "{where}: the skill name {name} must have 1 to {maxLength} characters, with the letters a-z, the digits 0-9 and single hyphens between them"),
+    ("skillTwice", "{where}: the skill {name} is in options.mcp.skills two times"),
+    ("badPath", "the path {path} has the segment {segment}. Each segment between the / characters is not empty, . or .., and has no \"),
+    ("noFiles", "the application gives no files for it"),
+    ("tooManyFiles", "it has {count} files, more than {most}"),
+    ("tooManyBytes", "its files have {size} bytes, more than {most}"),
+    ("noSkillFile", "it has no file SKILL.md"),
+    ("noFrontmatter", "its SKILL.md does not start with YAML frontmatter between two lines ---"),
+    ("badYaml", "the frontmatter of its SKILL.md is not valid YAML: {error}"),
+    ("notJsonMapping", "the frontmatter of its SKILL.md is not a mapping of JSON values"),
+    ("noNameOrDescription", "the frontmatter of its SKILL.md does not have a string name and a string description"),
+    ("otherName", "the name in the frontmatter of its SKILL.md is {name}, not the name of the skill"),
+  ]
+
   pure val MCP_RESOURCE_NOT_FOUND: str = "Resource not found: {uri}"
 
   pure val MCP_SKILL_NOT_FOUND: str = "No skill is served at {uri}"
@@ -182,6 +214,14 @@ module factsData {
     mcpSkillsExtension: str,
     mcpSkillMaxFiles: int,
     mcpSkillMaxBytes: int,
+    mcpSkillScheme: str,
+    mcpSkillFile: str,
+    mcpSkillNamePattern: str,
+    mcpSkillNameMaxLength: int,
+    mcpSkillMarkdownMediaType: str,
+    mcpSkillTextMediaType: str,
+    mcpSkillBinaryMediaType: str,
+    mcpSkillMessages: List[(str, str)],
     mcpResourceNotFound: str,
     mcpSkillNotFound: str,
     mcpHeartbeatMinMs: int,
@@ -225,6 +265,14 @@ module factsData {
     mcpSkillsExtension: MCP_SKILLS_EXTENSION,
     mcpSkillMaxFiles: MCP_SKILL_MAX_FILES,
     mcpSkillMaxBytes: MCP_SKILL_MAX_BYTES,
+    mcpSkillScheme: MCP_SKILL_SCHEME,
+    mcpSkillFile: MCP_SKILL_FILE,
+    mcpSkillNamePattern: MCP_SKILL_NAME_PATTERN,
+    mcpSkillNameMaxLength: MCP_SKILL_NAME_MAX_LENGTH,
+    mcpSkillMarkdownMediaType: MCP_SKILL_MARKDOWN_MEDIA_TYPE,
+    mcpSkillTextMediaType: MCP_SKILL_TEXT_MEDIA_TYPE,
+    mcpSkillBinaryMediaType: MCP_SKILL_BINARY_MEDIA_TYPE,
+    mcpSkillMessages: MCP_SKILL_MESSAGES,
     mcpResourceNotFound: MCP_RESOURCE_NOT_FOUND,
     mcpSkillNotFound: MCP_SKILL_NOT_FOUND,
     mcpHeartbeatMinMs: MCP_HEARTBEAT_MIN_MS,

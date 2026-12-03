@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { byCodePoint, MCP_HEADER_MISMATCH, MCP_SKILLS_EXTENSION, mcpResourceNotFound, mcpSkillMediaType, mcpSkillUri, mcpTargetSkills } from "@acid-cat/spec-ts";
+import { byCodePoint, MCP_HEADER_MISMATCH, MCP_SKILL_FILE, MCP_SKILLS_EXTENSION, mcpResourceNotFound, mcpSkillMediaType, mcpSkillUri, mcpTargetSkills } from "@acid-cat/spec-ts";
 import type { CatalogDocument } from "@acid-cat/spec-ts";
 
 import { isArrayOf, isObject, memberOf, readJson } from "../json.ts";
@@ -110,7 +110,7 @@ export async function checkSkills(checks: Checks, channel: Channel, catalog: Cat
       expect(entry.resources.every((resource) => resource.uri.startsWith(directory)), `each file of ${entry.uri} must have a URI that starts with ${directory}`);
       const paths = entry.resources.map((resource) => resource.uri.slice(directory.length));
       expectEqual(paths, [...paths].sort(byCodePoint), `the paths of the files of ${entry.uri}, in code point order`);
-      expect(paths.includes("SKILL.md"), `the files of ${entry.uri} must have SKILL.md`);
+      expect(paths.includes(MCP_SKILL_FILE), `the files of ${entry.uri} must have ${MCP_SKILL_FILE}`);
     }
     entries = skills;
   });
@@ -146,7 +146,7 @@ export async function checkSkills(checks: Checks, channel: Channel, catalog: Cat
       return entry.resources.map((resource) => {
         const path = resource.uri.slice(mcpSkillUri(name, "").length);
         const mimeType = mimeTypes.get(resource.uri);
-        return path === "SKILL.md"
+        return path === MCP_SKILL_FILE
           ? { uri: resource.uri, name, description: entry.frontmatter.description, mimeType, size: resource.size }
           : { uri: resource.uri, name: path, mimeType, size: resource.size };
       });

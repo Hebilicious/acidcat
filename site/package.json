@@ -31,7 +31,8 @@
     "vue-router": "catalog:",
     "joki-ui": "catalog:",
     "xstate": "catalog:",
-    "@xstate/vue": "catalog:"
+    "@xstate/vue": "catalog:",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@acid-cat/cli": "workspace:*",

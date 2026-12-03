@@ -18,6 +18,8 @@ The agent uses the skill when a repository depends on `@acid-cat/*` or `acid-cat
 
 The source of the skill is [`skills/acid-cat/SKILL.md`](https://github.com/Hebilicious/acidcat/blob/main/skills/acid-cat/SKILL.md). Two references go with it: [`cores.md`](https://github.com/Hebilicious/acidcat/blob/main/skills/acid-cat/references/cores.md) for each core, and [`surfaces.md`](https://github.com/Hebilicious/acidcat/blob/main/skills/acid-cat/references/surfaces.md) for the options and the traps of each surface.
 
+An agent can also read the skill through MCP: the MCP server of this site, at `/mcp`, serves the skill `acid-cat` through the MCP Skills extension, with the same files as the archive at `/.well-known/agent-skills/index.json`.
+
 ## What the skill tells the agent
 
 - **The catalog is the contract.** Change the catalog first, then the code.

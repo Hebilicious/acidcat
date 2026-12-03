@@ -31,6 +31,7 @@ dependencies = [
  "jsonschema",
  "libc",
  "rand",
+ "regex",
  "rustls",
  "rustls-pemfile",
  "saphyr",

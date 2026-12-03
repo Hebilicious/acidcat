@@ -15,7 +15,15 @@ import {
   MCP_PROTOCOL_VERSION_KEY,
   MCP_REJECTIONS as REJECTIONS,
   MCP_RESOURCE_NOT_FOUND,
+  MCP_SKILL_BINARY_MEDIA_TYPE,
+  MCP_SKILL_FILE,
+  MCP_SKILL_MARKDOWN_MEDIA_TYPE,
+  MCP_SKILL_MESSAGES,
+  MCP_SKILL_NAME_MAX_LENGTH,
+  MCP_SKILL_NAME_PATTERN,
   MCP_SKILL_NOT_FOUND,
+  MCP_SKILL_SCHEME,
+  MCP_SKILL_TEXT_MEDIA_TYPE,
   MCP_URI_NAMED_METHODS,
   MCP_SERVER_CARD_CACHE_CONTROL,
   MCP_SERVER_CARD_CORS_HEADERS,
@@ -52,8 +60,11 @@ export {
   MCP_SERVER_CARD_MEDIA_TYPE,
   MCP_SERVER_CARD_PATH,
   MCP_SERVER_CARD_SCHEMA,
+  MCP_SKILL_FILE,
   MCP_SKILL_MAX_BYTES,
   MCP_SKILL_MAX_FILES,
+  MCP_SKILL_MESSAGES,
+  MCP_SKILL_SCHEME,
   MCP_SKILLS_EXTENSION,
   MCP_SUBSCRIPTION_ID,
   MCP_UNKNOWN_TOOL,
@@ -1640,13 +1651,10 @@ export function targetCatalog(catalog: CatalogDocument, target: string): Catalog
   };
 }
 
-export const MCP_SKILL_SCHEME = "skill";
-
-const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const SKILL_NAME_MAX_LENGTH = 64;
+const SKILL_NAME = new RegExp(MCP_SKILL_NAME_PATTERN);
 
 /** A skill name has 1 to 64 characters, and matches `[a-z0-9]+(-[a-z0-9]+)*` (spec/surfaces/mcp.md#skills-of-a-target). */
-export const isMcpSkillName = (name: unknown): name is string => typeof name === "string" && name.length <= SKILL_NAME_MAX_LENGTH && SKILL_NAME.test(name);
+export const isMcpSkillName = (name: unknown): name is string => typeof name === "string" && name.length <= MCP_SKILL_NAME_MAX_LENGTH && SKILL_NAME.test(name);
 
 /**
  * The errors of `options.mcp` of a target of a catalog (spec/surfaces/mcp.md#skills-of-a-target): the target has the
@@ -1656,17 +1664,17 @@ export function mcpOptionsErrors(name: string, target: JsonObject): string[] {
   const options = isJsonObject(target["options"]) ? target["options"]["mcp"] : undefined;
   if (options === undefined) return [];
   const where = `target ${name}`;
-  if (!isJsonObject(options)) return [`${where}: options.mcp must be an object`];
+  if (!isJsonObject(options)) return [filled(MCP_SKILL_MESSAGES.optionsNotObject, { where })];
   const errors: string[] = [];
   const surfaces = target["surfaces"];
-  if (!Array.isArray(surfaces) || !surfaces.includes("mcp")) errors.push(`${where}: has options.mcp, but not the surface mcp`);
+  if (!Array.isArray(surfaces) || !surfaces.includes("mcp")) errors.push(filled(MCP_SKILL_MESSAGES.noMcpSurface, { where }));
   const skills = options["skills"];
   if (skills === undefined) return errors;
-  if (!Array.isArray(skills)) return [...errors, `${where}: options.mcp.skills must be a list of skill names`];
+  if (!Array.isArray(skills)) return [...errors, filled(MCP_SKILL_MESSAGES.skillsNotList, { where })];
   const seen = new Set<unknown>();
   for (const skill of skills) {
-    if (!isMcpSkillName(skill)) errors.push(`${where}: the skill name ${JSON.stringify(skill)} must have 1 to ${SKILL_NAME_MAX_LENGTH} characters, with the letters a-z, the digits 0-9 and single hyphens between them`);
-    else if (seen.has(skill)) errors.push(`${where}: the skill ${skill} is in options.mcp.skills two times`);
+    if (!isMcpSkillName(skill)) errors.push(filled(MCP_SKILL_MESSAGES.badName, { where, name: JSON.stringify(skill), maxLength: String(MCP_SKILL_NAME_MAX_LENGTH) }));
+    else if (seen.has(skill)) errors.push(filled(MCP_SKILL_MESSAGES.skillTwice, { where, name: skill }));
     seen.add(skill);
   }
   return errors;
@@ -1682,14 +1690,14 @@ export function mcpTargetSkills(target: JsonObject | undefined): readonly string
 export function mcpSkillPathError(path: string): string | undefined {
   const bad = path.split("/").find((segment) => segment === "" || segment === "." || segment === ".." || segment.includes("\\"));
   if (bad === undefined) return undefined;
-  return `the path ${JSON.stringify(path)} has the segment ${JSON.stringify(bad)}. Each segment between the / characters is not empty, . or .., and has no \\`;
+  return filled(MCP_SKILL_MESSAGES.badPath, { path: JSON.stringify(path), segment: JSON.stringify(bad) });
 }
 
-export const mcpSkillUri = (name: string, path = "SKILL.md"): string => `${MCP_SKILL_SCHEME}://${name}/${path}`;
+export const mcpSkillUri = (name: string, path: string = MCP_SKILL_FILE): string => `${MCP_SKILL_SCHEME}://${name}/${path}`;
 
 export function mcpSkillMediaType(path: string, utf8: boolean): string {
-  if (path.endsWith(".md")) return "text/markdown";
-  return utf8 ? "text/plain" : "application/octet-stream";
+  if (path.endsWith(".md")) return MCP_SKILL_MARKDOWN_MEDIA_TYPE;
+  return utf8 ? MCP_SKILL_TEXT_MEDIA_TYPE : MCP_SKILL_BINARY_MEDIA_TYPE;
 }
 
 /**

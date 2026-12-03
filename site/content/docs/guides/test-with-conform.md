@@ -69,6 +69,7 @@ sidebar:
 - **Events.** The list of events, the form and the order of occurrences, the cursor, each end of a subscription, and cancellation.
 - **Rejections.** Remote surfaces reject the requests that the specification lists.
 - **Properties.** Through MCP and HTTP, concurrent calls each get their own outcome, and the cancellation of one call does not change other calls.
+- **Skills.** Through MCP, `server/discover` declares the skills extension only for a target with a skill. `skills/list`, `skills/get`, `resources/list` and `resources/read` give the skills of the target, and the size and the digest of each file agree with its bytes. A skill of another target gets the same error as a skill that does not exist.
 
 The checks wait for states that they can observe, never for a fixed time. Each check has one deadline, 30 seconds by default (`--deadline`). A check that does not settle in time fails with "did not settle". The deadline never makes a check pass.
 
@@ -105,6 +106,22 @@ test("the fixture passes acid-cat conform through HTTP", async (t) => {
 ```
 
 Give `signal` the signal of the test, so that conform stops when the test ends, for example at its timeout: each check that runs stops and kills the processes that it started, no other check and no other surface starts, and the promise rejects with the reason of the signal. In code, `cli` and `mcpStdio` take the command as an array, for example `[process.execPath, "cli.js"]`. `webmcp` can also be a function that installs the implementation on a host in the same process.
+
+### Test the skills of your application
+
+`conform` tests the skills of the fixture. To test the skills of your own MCP server, give its URL, its catalog and its target to `checkMcpSkills` from `@acid-cat/cli`. It runs the skill checks through HTTP and returns the list of checks:
+
+```ts title="skills.test.ts"
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { checkMcpSkills } from "@acid-cat/cli";
+
+test("the MCP server serves the skills of its target", async (t) => {
+  const checks = await checkMcpSkills("http://127.0.0.1:3000/mcp", catalog, "mcp", { signal: t.signal });
+  assert.deepEqual(checks.filter((check) => !check.passed), []);
+});
+```
 
 ::: caution
 `serve()` from `@acid-cat/cli` is for tests only. It listens on `127.0.0.1`, on a free port, with plain HTTP. To serve an application, use the server of its core.

@@ -240,6 +240,16 @@ const mcpUriNamedMethods = list(field(facts, "mcpUriNamedMethods")).map(string);
 const mcpSkillsExtension = string(field(facts, "mcpSkillsExtension"));
 const mcpSkillMaxFiles = integer(field(facts, "mcpSkillMaxFiles"));
 const mcpSkillMaxBytes = integer(field(facts, "mcpSkillMaxBytes"));
+const mcpSkillScheme = string(field(facts, "mcpSkillScheme"));
+const mcpSkillFile = string(field(facts, "mcpSkillFile"));
+const mcpSkillNamePattern = string(field(facts, "mcpSkillNamePattern"));
+const mcpSkillNameMaxLength = integer(field(facts, "mcpSkillNameMaxLength"));
+const mcpSkillMediaTypes = [
+  ["MCP_SKILL_MARKDOWN_MEDIA_TYPE", string(field(facts, "mcpSkillMarkdownMediaType"))],
+  ["MCP_SKILL_TEXT_MEDIA_TYPE", string(field(facts, "mcpSkillTextMediaType"))],
+  ["MCP_SKILL_BINARY_MEDIA_TYPE", string(field(facts, "mcpSkillBinaryMediaType"))],
+] as const;
+const mcpSkillMessages = list(field(facts, "mcpSkillMessages")).map(pair).map(([key, template]) => [string(key), string(template)] as const);
 const mcpResourceNotFound = string(field(facts, "mcpResourceNotFound"));
 const mcpSkillNotFound = string(field(facts, "mcpSkillNotFound"));
 const mcpHeartbeatMinMs = integer(field(facts, "mcpHeartbeatMinMs"));
@@ -578,6 +588,17 @@ const specFacts = [
   "",
   `export const MCP_SKILL_MAX_BYTES = ${mcpSkillMaxBytes};`,
   "",
+  `export const MCP_SKILL_SCHEME = ${JSON.stringify(mcpSkillScheme)};`,
+  "",
+  `export const MCP_SKILL_FILE = ${JSON.stringify(mcpSkillFile)};`,
+  "",
+  `export const MCP_SKILL_NAME_PATTERN = ${JSON.stringify(mcpSkillNamePattern)};`,
+  "",
+  `export const MCP_SKILL_NAME_MAX_LENGTH = ${mcpSkillNameMaxLength};`,
+  ...mcpSkillMediaTypes.flatMap(([name, mediaType]) => ["", `export const ${name} = ${JSON.stringify(mediaType)};`]),
+  "",
+  typescriptRecord("MCP_SKILL_MESSAGES", mcpSkillMessages.map(([key, template]) => [key, JSON.stringify(template)] as const)),
+  "",
   `export const MCP_RESOURCE_NOT_FOUND = ${JSON.stringify(mcpResourceNotFound)};`,
   "",
   `export const MCP_SKILL_NOT_FOUND = ${JSON.stringify(mcpSkillNotFound)};`,
@@ -620,11 +641,11 @@ const rustChar = (value: string): string => `'${rustEscape(value, "'")}'`;
 const RUSTFMT_WIDTH = 100;
 // rustfmt keeps an array or a tuple on one line only when its items fit in 60 columns (`array_width` and `fn_call_width`).
 const RUSTFMT_ITEMS_WIDTH = 60;
-const rustConst = (name: string, type: string, value: string): string => {
-  const line = `pub(crate) const ${name}: ${type} = ${value};`;
-  const broken = `    ${value};`;
+const rustConst = (name: string, type: string, value: string, indent = "", visibility = "pub(crate)"): string => {
+  const line = `${indent}${visibility} const ${name}: ${type} = ${value};`;
+  const broken = `${indent}    ${value};`;
   if (value.includes("\n") || line.length <= RUSTFMT_WIDTH || broken.length > RUSTFMT_WIDTH) return line;
-  return `pub(crate) const ${name}: ${type} =\n${broken}`;
+  return `${indent}${visibility} const ${name}: ${type} =\n${broken}`;
 };
 const rustItems = (open: string, close: string, items: readonly string[], indent: string): string => {
   const inline = items.join(", ");
@@ -725,6 +746,11 @@ const rustFacts = [
   rustConst("MCP_SKILLS_EXTENSION", "&str", rustString(mcpSkillsExtension)),
   rustConst("MCP_SKILL_MAX_FILES", "usize", String(mcpSkillMaxFiles)),
   rustConst("MCP_SKILL_MAX_BYTES", "usize", String(mcpSkillMaxBytes)),
+  rustConst("MCP_SKILL_SCHEME", "&str", rustString(mcpSkillScheme)),
+  rustConst("MCP_SKILL_FILE", "&str", rustString(mcpSkillFile)),
+  rustConst("MCP_SKILL_NAME_PATTERN", "&str", rustString(mcpSkillNamePattern)),
+  rustConst("MCP_SKILL_NAME_MAX_LENGTH", "usize", String(mcpSkillNameMaxLength)),
+  ...mcpSkillMediaTypes.map(([name, mediaType]) => rustConst(name, "&str", rustString(mediaType))),
   rustConst("MCP_RESOURCE_NOT_FOUND", "&str", rustString(mcpResourceNotFound)),
   rustConst("MCP_SKILL_NOT_FOUND", "&str", rustString(mcpSkillNotFound)),
   rustConst("MCP_HEARTBEAT_MIN_MS", "u64", String(mcpHeartbeatMinMs)),
@@ -735,6 +761,10 @@ const rustFacts = [
   rustConst("MCP_SERVER_CARD_CACHE_CONTROL", "&str", rustString(mcpServerCardCacheControl)),
   rustArray("MCP_SERVER_CARD_CORS_HEADERS", "(&str, &str)", mcpServerCardCorsHeaders.map((header) => rustTuple(header.map(rustString)))),
   ...mcpServerCardLengths.map(([name, length]) => rustConst(name, "usize", String(length))),
+  "",
+  "pub(crate) mod skill_messages {",
+  ...mcpSkillMessages.map(([key, template]) => rustConst(snake(key), "&str", rustString(template), "    ", "pub")),
+  "}",
   "",
   "pub(crate) mod event_errors {",
   ...mcpEventErrors.map(([name, code]) => `    pub const ${screaming(name)}: i64 = ${code};`),

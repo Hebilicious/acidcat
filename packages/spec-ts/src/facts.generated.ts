@@ -61,6 +61,38 @@ export const MCP_SKILL_MAX_FILES = 512;
 
 export const MCP_SKILL_MAX_BYTES = 16777216;
 
+export const MCP_SKILL_SCHEME = "skill";
+
+export const MCP_SKILL_FILE = "SKILL.md";
+
+export const MCP_SKILL_NAME_PATTERN = "^[a-z0-9]+(?:-[a-z0-9]+)*$";
+
+export const MCP_SKILL_NAME_MAX_LENGTH = 64;
+
+export const MCP_SKILL_MARKDOWN_MEDIA_TYPE = "text/markdown";
+
+export const MCP_SKILL_TEXT_MEDIA_TYPE = "text/plain";
+
+export const MCP_SKILL_BINARY_MEDIA_TYPE = "application/octet-stream";
+
+export const MCP_SKILL_MESSAGES = {
+  optionsNotObject: "{where}: options.mcp must be an object",
+  noMcpSurface: "{where}: has options.mcp, but not the surface mcp",
+  skillsNotList: "{where}: options.mcp.skills must be a list of skill names",
+  badName: "{where}: the skill name {name} must have 1 to {maxLength} characters, with the letters a-z, the digits 0-9 and single hyphens between them",
+  skillTwice: "{where}: the skill {name} is in options.mcp.skills two times",
+  badPath: "the path {path} has the segment {segment}. Each segment between the / characters is not empty, . or .., and has no \\",
+  noFiles: "the application gives no files for it",
+  tooManyFiles: "it has {count} files, more than {most}",
+  tooManyBytes: "its files have {size} bytes, more than {most}",
+  noSkillFile: "it has no file SKILL.md",
+  noFrontmatter: "its SKILL.md does not start with YAML frontmatter between two lines ---",
+  badYaml: "the frontmatter of its SKILL.md is not valid YAML: {error}",
+  notJsonMapping: "the frontmatter of its SKILL.md is not a mapping of JSON values",
+  noNameOrDescription: "the frontmatter of its SKILL.md does not have a string name and a string description",
+  otherName: "the name in the frontmatter of its SKILL.md is {name}, not the name of the skill",
+} as const;
+
 export const MCP_RESOURCE_NOT_FOUND = "Resource not found: {uri}";
 
 export const MCP_SKILL_NOT_FOUND = "No skill is served at {uri}";

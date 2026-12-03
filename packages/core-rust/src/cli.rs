@@ -24,7 +24,7 @@ mod interrupts;
 mod output;
 mod output_generated;
 
-use output::filled;
+pub(crate) use output::filled;
 use output_generated::{
     GENERIC_COMMAND_MESSAGE, PROGRAM_FLAGS, RESERVED_FLAGS, RESUME_FLAGS, RESUME_PROPERTY_MESSAGE,
     SHARED_PREFIX_MESSAGE, STANDARD_INPUT_NOT_TEXT_MESSAGE, TWO_STANDARD_INPUTS_MESSAGE,

@@ -1,13 +1,13 @@
 ---
 title: An MCP API with Effect
-description: Hand-written MCP tools with effect/ai on a session of the Effect core, with the MCP events extension and a Server Card.
+description: Hand-written MCP tools with effect/ai on a session of the Effect core, with the MCP events extension, a skill and a Server Card.
 sidebar:
   order: 9
   label: MCP with Effect
 tableOfContents: false
 ---
 
-<FileLink file="apis/mcp.ts" /> serves two tools at `/mcp`: `get_status` and `set_controls`. `Mcp.withEvents` from `@acid-cat/core-effect` adds the [MCP events extension](/spec/surfaces/mcp/#events) for `aircon.status.changed`. The API also serves the MCP surface at `/capabilities/mcp` and `/capabilities/mcp-legacy`, and as [text only](/spec/surfaces/mcp/#tools) at `/capabilities/mcp-text`.
+<FileLink file="apis/mcp.ts" /> serves two tools at `/mcp`: `get_status` and `set_controls`. `Mcp.withEvents` from `@acid-cat/core-effect` adds the [MCP events extension](/spec/surfaces/mcp/#events) for `aircon.status.changed`, and the [skill](/spec/surfaces/mcp/#skills) `aircon` of the `mcp` target. The API also serves the MCP surface at `/capabilities/mcp` and `/capabilities/mcp-legacy`, and as [text only](/spec/surfaces/mcp/#tools) at `/capabilities/mcp-text`.
 
 Run it from `examples/aircon` with the name `mcp`. It listens on `http://127.0.0.1:3000`:
 

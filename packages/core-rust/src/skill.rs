@@ -1,16 +1,23 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use regex::Regex;
 use saphyr::{LoadableYamlNode, Scalar, Yaml};
 use serde_json::{Map, Number, Value};
 use sha2::{Digest, Sha256};
 
-use crate::facts_generated::{MCP_SKILL_MAX_BYTES, MCP_SKILL_MAX_FILES};
+use crate::cli::filled;
+use crate::facts_generated::{
+    MCP_SKILL_BINARY_MEDIA_TYPE, MCP_SKILL_FILE, MCP_SKILL_MARKDOWN_MEDIA_TYPE,
+    MCP_SKILL_MAX_BYTES, MCP_SKILL_MAX_FILES, MCP_SKILL_NAME_MAX_LENGTH, MCP_SKILL_NAME_PATTERN,
+    MCP_SKILL_SCHEME, MCP_SKILL_TEXT_MEDIA_TYPE, skill_messages,
+};
 
-const SKILL_FILE: &str = "SKILL.md";
-const SKILL_NAME_MAX_LENGTH: usize = 64;
+static SKILL_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(MCP_SKILL_NAME_PATTERN).expect("the model gives a valid pattern"));
 
 /// A skill of the application: its name, and its files, each by its path from the directory of the skill, with `/`
 /// between the segments. A target names the skills that its MCP server serves in `options.mcp.skills`.
@@ -65,13 +72,7 @@ impl Skill {
 }
 
 pub(crate) fn is_skill_name(name: &str) -> bool {
-    name.len() <= SKILL_NAME_MAX_LENGTH
-        && name.split('-').all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        })
+    name.len() <= MCP_SKILL_NAME_MAX_LENGTH && SKILL_NAME.is_match(name)
 }
 
 pub(crate) fn target_skills(
@@ -84,20 +85,28 @@ pub(crate) fn target_skills(
         return Vec::new();
     };
     let place = format!("target {name}");
+    let problem = |template: &str, name: &str| {
+        filled(
+            template,
+            &[
+                ("where", &place),
+                ("name", name),
+                ("maxLength", &MCP_SKILL_NAME_MAX_LENGTH.to_string()),
+            ],
+        )
+    };
     let Some(mcp) = mcp.as_object() else {
-        problems.push(format!("{place}: options.mcp must be an object"));
+        problems.push(problem(skill_messages::OPTIONS_NOT_OBJECT, ""));
         return Vec::new();
     };
     if !surfaces.iter().any(|surface| surface == "mcp") {
-        problems.push(format!("{place}: has options.mcp, but not the surface mcp"));
+        problems.push(problem(skill_messages::NO_MCP_SURFACE, ""));
     }
     let Some(listed) = mcp.get("skills") else {
         return Vec::new();
     };
     let Some(listed) = listed.as_array() else {
-        problems.push(format!(
-            "{place}: options.mcp.skills must be a list of skill names"
-        ));
+        problems.push(problem(skill_messages::SKILLS_NOT_LIST, ""));
         return Vec::new();
     };
     let mut skills: Vec<String> = Vec::new();
@@ -105,14 +114,12 @@ pub(crate) fn target_skills(
         match skill.as_str() {
             Some(skill) if is_skill_name(skill) => {
                 if skills.iter().any(|seen| seen == skill) {
-                    problems.push(format!("{place}: the skill {skill} is in options.mcp.skills two times"));
+                    problems.push(problem(skill_messages::SKILL_TWICE, skill));
                 } else {
                     skills.push(skill.to_owned());
                 }
             }
-            _ => problems.push(format!(
-                "{place}: the skill name {skill} must have 1 to {SKILL_NAME_MAX_LENGTH} characters, with the letters a-z, the digits 0-9 and single hyphens between them"
-            )),
+            _ => problems.push(problem(skill_messages::BAD_NAME, &skill.to_string())),
         }
     }
     skills
@@ -149,7 +156,7 @@ pub(crate) struct ServedSkill {
 }
 
 pub(crate) fn skill_uri(name: &str, path: &str) -> String {
-    format!("skill://{name}/{path}")
+    format!("{MCP_SKILL_SCHEME}://{name}/{path}")
 }
 
 impl ServedSkill {
@@ -161,12 +168,15 @@ impl ServedSkill {
 pub(crate) fn served_skill(name: &str, given: Option<&Skill>) -> Result<ServedSkill, String> {
     let files = match given {
         Some(skill) if !skill.files.is_empty() => &skill.files,
-        _ => return Err("the application gives no files for it".into()),
+        _ => return Err(skill_messages::NO_FILES.into()),
     };
     if files.len() > MCP_SKILL_MAX_FILES {
-        return Err(format!(
-            "it has {} files, more than {MCP_SKILL_MAX_FILES}",
-            files.len()
+        return Err(filled(
+            skill_messages::TOO_MANY_FILES,
+            &[
+                ("count", &files.len().to_string()),
+                ("most", &MCP_SKILL_MAX_FILES.to_string()),
+            ],
         ));
     }
     if let Some(problem) = files.keys().find_map(|path| path_problem(path)) {
@@ -174,18 +184,22 @@ pub(crate) fn served_skill(name: &str, given: Option<&Skill>) -> Result<ServedSk
     }
     let size: usize = files.values().map(Vec::len).sum();
     if size > MCP_SKILL_MAX_BYTES {
-        return Err(format!(
-            "its files have {size} bytes, more than {MCP_SKILL_MAX_BYTES}"
+        return Err(filled(
+            skill_messages::TOO_MANY_BYTES,
+            &[
+                ("size", &size.to_string()),
+                ("most", &MCP_SKILL_MAX_BYTES.to_string()),
+            ],
         ));
     }
-    let Some(skill_md) = files.get(SKILL_FILE) else {
-        return Err(format!("it has no file {SKILL_FILE}"));
+    let Some(skill_md) = files.get(MCP_SKILL_FILE) else {
+        return Err(skill_messages::NO_SKILL_FILE.into());
     };
     let frontmatter = frontmatter(std::str::from_utf8(skill_md).ok())?;
     if frontmatter["name"] != name {
-        return Err(format!(
-            "the name in the frontmatter of its SKILL.md is {}, not the name of the skill",
-            frontmatter["name"]
+        return Err(filled(
+            skill_messages::OTHER_NAME,
+            &[("name", &frontmatter["name"].to_string())],
         ));
     }
     let files = files
@@ -207,7 +221,7 @@ pub(crate) fn served_skill(name: &str, given: Option<&Skill>) -> Result<ServedSk
         .collect();
     Ok(ServedSkill {
         name: name.to_owned(),
-        uri: skill_uri(name, SKILL_FILE),
+        uri: skill_uri(name, MCP_SKILL_FILE),
         frontmatter,
         files,
     })
@@ -217,18 +231,22 @@ fn path_problem(path: &str) -> Option<String> {
     let bad = path.split('/').find(|segment| {
         segment.is_empty() || *segment == "." || *segment == ".." || segment.contains('\\')
     })?;
-    Some(format!(
-        "the path {path:?} has the segment {bad:?}. Each segment between the / characters is not empty, . or .., and has no \\"
+    Some(filled(
+        skill_messages::BAD_PATH,
+        &[
+            ("path", &Value::from(path).to_string()),
+            ("segment", &Value::from(bad).to_string()),
+        ],
     ))
 }
 
 fn media_type(path: &str, utf8: bool) -> &'static str {
     if path.ends_with(".md") {
-        "text/markdown"
+        MCP_SKILL_MARKDOWN_MEDIA_TYPE
     } else if utf8 {
-        "text/plain"
+        MCP_SKILL_TEXT_MEDIA_TYPE
     } else {
-        "application/octet-stream"
+        MCP_SKILL_BINARY_MEDIA_TYPE
     }
 }
 
@@ -249,26 +267,21 @@ fn frontmatter_text(text: &str) -> Option<&str> {
 
 fn frontmatter(text: Option<&str>) -> Result<Map<String, Value>, String> {
     let Some(yaml) = text.and_then(frontmatter_text) else {
-        return Err(
-            "its SKILL.md does not start with YAML frontmatter between two lines ---".into(),
-        );
+        return Err(skill_messages::NO_FRONTMATTER.into());
     };
     let documents = Yaml::load_from_str(yaml)
-        .map_err(|error| format!("the frontmatter of its SKILL.md is not valid YAML: {error}"))?;
+        .map_err(|error| filled(skill_messages::BAD_YAML, &[("error", &error.to_string())]))?;
     let mapping = match documents.as_slice() {
         [document] => json_of(document),
         _ => None,
     };
     let Some(Value::Object(mapping)) = mapping else {
-        return Err("the frontmatter of its SKILL.md is not a mapping of JSON values".into());
+        return Err(skill_messages::NOT_JSON_MAPPING.into());
     };
     if !mapping.get("name").is_some_and(Value::is_string)
         || !mapping.get("description").is_some_and(Value::is_string)
     {
-        return Err(
-            "the frontmatter of its SKILL.md does not have a string name and a string description"
-                .into(),
-        );
+        return Err(skill_messages::NO_NAME_OR_DESCRIPTION.into());
     }
     Ok(mapping)
 }

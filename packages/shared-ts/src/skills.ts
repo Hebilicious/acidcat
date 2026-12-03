@@ -1,8 +1,10 @@
 import {
   byCodePoint,
   isJsonObject,
+  MCP_SKILL_FILE,
   MCP_SKILL_MAX_BYTES,
   MCP_SKILL_MAX_FILES,
+  MCP_SKILL_MESSAGES,
   MCP_SKILLS_EXTENSION,
   mcpOptionsErrors,
   mcpResourceNotFound,
@@ -15,6 +17,7 @@ import {
 } from "@acid-cat/spec-ts";
 import type { JsonObject, McpSkillEntry, McpSkillResource, Result } from "@acid-cat/spec-ts";
 import { parseDocument } from "yaml";
+import { filled } from "./cli-output.ts";
 
 /** The files of a skill: each path, relative to the directory of the skill, with its bytes, or its text as UTF-8. */
 export type SkillFiles = { readonly [path: string]: Uint8Array | string };
@@ -72,8 +75,8 @@ function textOf(bytes: Uint8Array): string | undefined {
 
 function readSkill(name: string, given: SkillFiles | undefined): Skill | string {
   const paths = Object.keys(given ?? {}).sort(byCodePoint);
-  if (given === undefined || paths.length === 0) return "the application gives no files for it";
-  if (paths.length > MCP_SKILL_MAX_FILES) return `it has ${paths.length} files, more than ${MCP_SKILL_MAX_FILES}`;
+  if (given === undefined || paths.length === 0) return MCP_SKILL_MESSAGES.noFiles;
+  if (paths.length > MCP_SKILL_MAX_FILES) return filled(MCP_SKILL_MESSAGES.tooManyFiles, { count: String(paths.length), most: String(MCP_SKILL_MAX_FILES) });
   const files: SkillFile[] = [];
   let size = 0;
   for (const path of paths) {
@@ -86,25 +89,25 @@ function readSkill(name: string, given: SkillFiles | undefined): Skill | string 
     const text = textOf(bytes);
     files.push({ path, uri: mcpSkillUri(name, path), bytes, text, mimeType: mcpSkillMediaType(path, text !== undefined) });
   }
-  if (size > MCP_SKILL_MAX_BYTES) return `its files have ${size} bytes, more than ${MCP_SKILL_MAX_BYTES}`;
-  const skillMd = files.find((file) => file.path === "SKILL.md");
-  if (skillMd === undefined) return "it has no file SKILL.md";
+  if (size > MCP_SKILL_MAX_BYTES) return filled(MCP_SKILL_MESSAGES.tooManyBytes, { size: String(size), most: String(MCP_SKILL_MAX_BYTES) });
+  const skillMd = files.find((file) => file.path === MCP_SKILL_FILE);
+  if (skillMd === undefined) return MCP_SKILL_MESSAGES.noSkillFile;
   const frontmatter = frontmatterOf(skillMd.text);
   if (typeof frontmatter === "string") return frontmatter;
-  if (frontmatter.name !== name) return `the name in the frontmatter of its SKILL.md is ${JSON.stringify(frontmatter.name)}, not the name of the skill`;
+  if (frontmatter.name !== name) return filled(MCP_SKILL_MESSAGES.otherName, { name: JSON.stringify(frontmatter.name) });
   return { name, uri: skillMd.uri, frontmatter, files };
 }
 
 function frontmatterOf(text: string | undefined): McpSkillEntry["frontmatter"] | string {
   const yaml = text === undefined ? undefined : mcpSkillFrontmatterText(text);
-  if (yaml === undefined) return "its SKILL.md does not start with YAML frontmatter between two lines ---";
+  if (yaml === undefined) return MCP_SKILL_MESSAGES.noFrontmatter;
   const document = parseDocument(yaml, { version: "1.2", schema: "core" });
   const [error] = document.errors;
-  if (error !== undefined) return `the frontmatter of its SKILL.md is not valid YAML: ${error.message}`;
+  if (error !== undefined) return filled(MCP_SKILL_MESSAGES.badYaml, { error: error.message });
   const value: unknown = document.toJS();
-  if (!isJsonObject(value) || !isJson(value)) return "the frontmatter of its SKILL.md is not a mapping of JSON values";
+  if (!isJsonObject(value) || !isJson(value)) return MCP_SKILL_MESSAGES.notJsonMapping;
   const { name, description } = value;
-  if (typeof name !== "string" || typeof description !== "string") return "the frontmatter of its SKILL.md does not have a string name and a string description";
+  if (typeof name !== "string" || typeof description !== "string") return MCP_SKILL_MESSAGES.noNameOrDescription;
   return { ...value, name, description };
 }
 
@@ -149,7 +152,7 @@ async function entryOf(skill: Skill): Promise<McpSkillEntry> {
 
 function resourcesOf(skill: Skill): JsonObject[] {
   return skill.files.map((file) =>
-    file.path === "SKILL.md"
+    file.path === MCP_SKILL_FILE
       ? { uri: file.uri, name: skill.name, description: skill.frontmatter.description, mimeType: file.mimeType, size: file.bytes.byteLength }
       : { uri: file.uri, name: file.path, mimeType: file.mimeType, size: file.bytes.byteLength },
   );

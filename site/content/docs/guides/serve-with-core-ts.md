@@ -132,6 +132,23 @@ The process is one session with one context. Defects go to standard error. Never
 
 With `textOnly: true`, the options of `mcpHandler` and `mcpStdioMain` serve the tools as [text only](/spec/surfaces/mcp/#tools): no tool has `outputSchema`, and a tool result gives its value once, as JSON text, with no `structuredContent`. This costs an agent fewer tokens. The option is off by default.
 
+### Skills
+
+The MCP server of a target serves the [skills](/spec/surfaces/mcp/#skills) that the target names in `options.mcp.skills`. The `skills` member of the application gives the files of each skill, by skill name. `readSkill(directory)` from `@acid-cat/core-ts/node` reads the files of a directory:
+
+```ts
+import { defineApp } from "@acid-cat/core-ts";
+import { readSkill } from "@acid-cat/core-ts/node";
+
+const aircon = defineApp({
+  targets: { mcp: { surfaces: ["mcp"], options: { mcp: { skills: ["aircon"] } } } },
+  capabilities: [statusGet, powerSet],
+  skills: { aircon: await readSkill(new URL("./skills/aircon/", import.meta.url)) },
+});
+```
+
+`mcpHandler` and `runMcpStdio` throw a `TypeError` when a skill of their target has no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface. In a runtime with no file system, such as a Cloudflare Worker, give the files as bytes or text.
+
 ### Typed calls in code
 
 ```ts

@@ -823,6 +823,9 @@ importers:
       xstate:
         specifier: 'catalog:'
         version: 6.0.0-alpha.61
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
       zod:
         specifier: 'catalog:'
         version: 4.6.7

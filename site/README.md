@@ -80,7 +80,7 @@ The Worker runs first only for the paths in `workerPaths` of `cloudflare.config.
 | `worker/index.ts`, `worker/discovery.ts` | The Worker. It serves the MCP server and the HTTP API of the AcidCat app, the well-known documents, Markdown to a client that asks for it, and the `Link` header of each page. Everything else comes from the assets |
 | `scripts/worker-output.ts` | Bundles the Worker, and writes the Build Output that `cf` uploads |
 | `scripts/advertised.ts`, `scripts/check-advertised.ts` | Find each URL that the documents for agents list, and fetch it as an agent does. `site:advertised` and `test/agent.test.ts` use them |
-| `src/lib/agent/` | The AcidCat app of the site (`app.ts`), the content that it reads (`content.ts`), its WebMCP tools in the page (`page.ts`), the Markdown of the homepage (`home.md`), and the files for agents that the build writes (`files.ts`) |
+| `src/lib/agent/` | The AcidCat app of the site (`app.ts`), the content that it reads (`content.ts`), its WebMCP tools in the page (`page.ts`), the Markdown of the homepage (`home.md`), the files for agents that the build writes (`files.ts`), and the archive of each skill, which the build writes and the Worker reads (`skills.ts`) |
 | `site.acidcat.json` | The catalog of the AcidCat app of the site. `site:catalog` writes it from `src/lib/agent/app.ts`, and `test/agent.test.ts` fails when it is stale |
 | `src/lib/page-markdown.ts` | Converts the HTML of a built page into Markdown: the content of the page, each panel of a tab group under the label of its tab, and each code block with its language |
 | `public/robots.txt` | The crawl rules: every crawler, and each AI crawler by name, can read every page. It gives the Content Signals of the site and the sitemap |
@@ -253,7 +253,7 @@ The capabilities read `/content.json`, which the build writes: each page with it
 
 | URL | What it serves |
 | --- | --- |
-| `/mcp` | The MCP server of the app, through `mcpHandler` and `mcpHandshake` of `@acid-cat/core-ts`. Its Server Card is at `/mcp/server-card` |
+| `/mcp` | The MCP server of the app, through `mcpHandler` and `mcpHandshake` of `@acid-cat/core-ts`. Its Server Card is at `/mcp/server-card`. It also serves the skill `acid-cat`, which the `agents` target names in `options.mcp.skills`. The Worker reads the files of the skill from the archive in `/.well-known/agent-skills/`, through the assets binding, so the MCP server and the archive give the same bytes |
 | `/api/` | The HTTP surface of the app: `GET /api/capabilities`, `POST /api/capabilities/{id}` and `GET /api/catalog`. `GET /api`, the anchor of the API Catalog, redirects to `/api/capabilities` |
 | Each page | WebMCP tools, through `installWebMcp` of `@acid-cat/core-ts`, in a browser with WebMCP. Chromium has WebMCP with `--enable-features=WebMCP` |
 | Each page, with `Accept: text/markdown` | The Markdown of the page, with `Content-Type: text/markdown` and `Vary: Accept`. A browser gets the HTML. Each page also has its Markdown at `<path>/index.md` |

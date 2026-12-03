@@ -19,6 +19,17 @@ The documents of the surfaces are at https://github.com/Hebilicious/acidcat/tree
 - Poll leases and webhook subscriptions are the only state between requests. They are soft: after a restart, clients start again with their cursors.
 - Keep the network safety of the webhook sender on: it connects only to globally routable addresses. Allow private networks only in tests.
 
+### Skills
+
+- The catalog names the skills of a target in `options.mcp.skills`: names of 1 to 64 characters, `[a-z0-9]+(-[a-z0-9]+)*`, each one time. A target with `options.mcp` must have the surface `mcp`. `acid-cat check` rejects the other cases.
+- The application gives the files of each skill, by name: a path relative to the directory of the skill, with its bytes or its text. core-ts: `skills` of `defineApp`, and `readSkill(directory)` from `@acid-cat/core-ts/node`. core-effect: `skills` of `App.make`, and `Mcp.readSkill(directory)` with the `FileSystem` and `Path` services. core-rust: `App::skill(Skill::read_dir(name, directory)?)`, or `Skill::new(name).file(path, bytes)` for one file. In a runtime with no file system, such as a Cloudflare Worker, give the bytes in code or from the assets of the deployment.
+- The `SKILL.md` of each skill starts with YAML frontmatter with a string `name` and a string `description`. The `name` is the name in the catalog.
+- The MCP server fails when it starts if a skill of its target has no files, a path that is not valid, no `SKILL.md`, a bad frontmatter, a `name` that is not the name of the skill, more than 512 files, or more than 16 MiB. core-ts throws a `TypeError` from `mcpHandler` and `runMcpStdio`. core-effect throws or dies with a `TypeError`. core-rust: `App::build` gives the error.
+- Only revision `2026-07-28` serves skills, through HTTP and stdio. `server/discover` then has `resources` and the extension `io.modelcontextprotocol/skills`. The methods are `skills/list`, `skills/get`, `resources/list` and `resources/read`. Each file has the URI `skill://<name>/<path>`, and each entry gives the `size` and the `sha256:` digest of each file. A client with the `initialize` handshake gets no skills.
+- A server serves only the skills of its target. A skill of another target gets the same error as a URI that does not exist.
+- Through HTTP, the `Mcp-Name` header of `resources/read` is the URI of the file.
+- Test it: `checkMcpSkills(url, catalog, target)` of `@acid-cat/cli` runs the skill checks against an MCP server through HTTP.
+
 ## Serve MCP and HTTP on a network
 
 - The TypeScript cores give web handlers, `(request: Request) => Promise<Response>`. The host serves them. On Node.js, use the server of the core: `serve` from `@acid-cat/core-ts/node`, or `NodeServer.serve` and `NodeServer.layer` from `@acid-cat/core-effect/NodeServer`. On Bun, Deno and Cloudflare Workers, give the handler to the server of the runtime. The Rust core gives handlers that implement `remote::Handler`, and `remote::serve(address, routes)` serves them with hyper.
