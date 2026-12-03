@@ -71,7 +71,7 @@ module facts {
 
   pure val MCP_SKILL_FILE: str = "SKILL.md"
 
-  pure val MCP_SKILL_NAME_PATTERN: str = "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+  pure val MCP_SKILL_NAME_PATTERN: str = "^[a-z0-9]+(-[a-z0-9]+)*$"
 
   pure val MCP_SKILL_NAME_MAX_LENGTH: int = 64
 

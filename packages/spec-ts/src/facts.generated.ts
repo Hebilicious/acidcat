@@ -65,7 +65,7 @@ export const MCP_SKILL_SCHEME = "skill";
 
 export const MCP_SKILL_FILE = "SKILL.md";
 
-export const MCP_SKILL_NAME_PATTERN = "^[a-z0-9]+(?:-[a-z0-9]+)*$";
+export const MCP_SKILL_NAME_PATTERN = "^[a-z0-9]+(-[a-z0-9]+)*$";
 
 export const MCP_SKILL_NAME_MAX_LENGTH = 64;
 
