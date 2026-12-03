@@ -27,6 +27,11 @@ test("the build writes the homepage and the docs", async () => {
   const home = await readFile(join(dist, "index.html"), "utf8");
   assert.match(home, /data-plate/);
   for (const surface of ["CLI", "MCP", "WebMCP", "HTTP", "TypeScript"]) assert.ok(home.includes(`>${surface}<`), surface);
+  for (const panel of ["catalog-code", "sample", "console-code"]) {
+    const code = [...home.matchAll(new RegExp(`<div [^>]*class="${panel}"[^>]*>(<pre class="shiki)?`, "g"))].map(([, pre]) => pre !== undefined);
+    assert.ok(code.length > 0, `the homepage has a .${panel}`);
+    assert.ok(code.every(Boolean), `each .${panel} holds its code in the HTML`);
+  }
   await stat(join(dist, "docs/index.html"));
 });
 
@@ -157,7 +162,7 @@ test("on a phone, the homepage loads less than its budget of bytes before the re
   const phonePlate = 88_000;
   const fontCores = 170_000;
   const scriptsOfTheHomepage = 169_700;
-  const homepageWithItsCss = 176_000;
+  const homepageWithItsCss = 184_800;
   const starCount = 1_000;
   const pagesOfEachSectionInTheHeaderAndTheDocsLayout = 134_900;
   const cssOfTheDocs = 39_500;

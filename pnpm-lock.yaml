@@ -369,6 +369,7 @@ overrides:
 
 patchedDependencies:
   '@vue/runtime-vapor@3.6.0-rc.17': 6f174bd116dd284b43ebb1f34959bbe060ff9f9d5011a8ed28f682a229cafb26
+  '@vue/server-renderer@3.6.0-rc.17': 46cf5a61974f32d8762c31da34d9a2fa69ad8a0a5f293a79af5cc04bcde5d06c
 
 importers:
 
@@ -13846,7 +13847,7 @@ snapshots:
       '@vue/runtime-dom': 3.5.45
       '@vue/shared': 3.5.45
 
-  '@vue/server-renderer@3.6.0-rc.17':
+  '@vue/server-renderer@3.6.0-rc.17(patch_hash=46cf5a61974f32d8762c31da34d9a2fa69ad8a0a5f293a79af5cc04bcde5d06c)':
     dependencies:
       '@vue/compiler-ssr': 3.6.0-rc.17
       '@vue/runtime-dom': 3.6.0-rc.17
@@ -19591,7 +19592,7 @@ snapshots:
       '@vue/compiler-sfc': 3.6.0-rc.17
       '@vue/runtime-dom': 3.6.0-rc.17
       '@vue/runtime-vapor': 3.6.0-rc.17(patch_hash=6f174bd116dd284b43ebb1f34959bbe060ff9f9d5011a8ed28f682a229cafb26)(@vue/runtime-dom@3.6.0-rc.17)
-      '@vue/server-renderer': 3.6.0-rc.17
+      '@vue/server-renderer': 3.6.0-rc.17(patch_hash=46cf5a61974f32d8762c31da34d9a2fa69ad8a0a5f293a79af5cc04bcde5d06c)
       '@vue/shared': 3.6.0-rc.17
     optionalDependencies:
       typescript: 7.0.2
