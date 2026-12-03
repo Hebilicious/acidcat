@@ -186,6 +186,19 @@ module facts {
     ("defaultHasReservedFlag", "{where}: the default alias {name} has the flag {flag}, which is a flag of the command line"),
     ("flagOfDefault", "{where}: the alias {name} has the name of a flag of the default alias {default}"),
   ]
+
+  pure val FILTER_MESSAGES: List[(str, str)] = [
+    ("noOperator", "The filter {filter} of --where has no operator. Use = or !=."),
+    ("otherOperator", "The filter {filter} of --where has the operator {operator} after the field {field}. Use = or !=."),
+    ("unknownField", "The filter {filter} of --where has the field {field}, which is not a filter field. The filter fields are: {fields}."),
+    ("noValue", "The filter {filter} of --where has no value for the field {field}."),
+    ("refusedValue", "The value {value} of the field {field} in the filter {filter} of --where does not match the schema of the field: {schema}."),
+  ]
+
+  pure val FILTER_HELP: { header: str, line: str } = {
+    header: "Filters (--where <field>=<value>,... or <field>!=<value>,...):",
+    line: "  {field}=<{value}>",
+  }
 }
 
 module factsData {
@@ -240,6 +253,8 @@ module factsData {
     mcpRejections: List[{ rejection: str, status: int, code: RpcCode }],
     startMessages: { genericCommand: str, sharedPrefix: str, resumeProperty: str },
     aliasMessages: List[(str, str)],
+    filterMessages: List[(str, str)],
+    filterHelp: { header: str, line: str },
   }
 
   action init = facts' = {
@@ -291,6 +306,8 @@ module factsData {
     mcpRejections: MCP_REJECTIONS,
     startMessages: START_MESSAGES,
     aliasMessages: ALIAS_MESSAGES,
+    filterMessages: FILTER_MESSAGES,
+    filterHelp: FILTER_HELP,
   }
 
   action step = facts' = facts

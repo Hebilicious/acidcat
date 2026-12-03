@@ -275,6 +275,7 @@ enum Parity {
 
 #[derive(Serialize, JsonSchema)]
 struct Numbered {
+    #[schemars(range(min = 1, max = 100))]
     n: i64,
     parity: Parity,
 }
@@ -295,7 +296,7 @@ impl Numbered {
 enum Filter {
     N {
         op: FilterOp,
-        #[schemars(length(min = 1))]
+        #[schemars(length(min = 1), inner(range(min = 1, max = 100)))]
         values: Vec<i64>,
     },
     Parity {

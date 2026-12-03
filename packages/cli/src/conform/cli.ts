@@ -201,18 +201,19 @@ export async function checkCli(command: readonly string[], options: { readonly d
         }),
       );
     });
-    check("a value of --where that is not valid writes nothing to standard output, names the field or the operator on standard error, and exits with code 3", FILTERS, async (signal) => {
-      const values: readonly (readonly [value: string, named: string])[] = [
-        ["color=red", "color"],
-        ["n>=3", ">="],
-        ["parity=blue", "parity"],
-        ["parity=", "parity"],
+    check("a value of --where that is not valid writes nothing to standard output, names the field, the operator or the value on standard error, and exits with code 3", FILTERS, async (signal) => {
+      const values: readonly (readonly [value: string, named: readonly string[]])[] = [
+        ["color=red", ["color"]],
+        ["n>=3", [">="]],
+        ["parity=blue", ["parity", "blue"]],
+        ["parity=", ["parity"]],
+        ["n=200", ["n", "200"]],
       ];
       await Promise.all(
         values.map(async ([value, named]) => {
           const result = await run(signal, "fixture", "pages", "--count", "25", "--where", value);
           await expectUsageError(Promise.resolve(result), 3);
-          expect(result.stderr.includes(named), `standard error of --where ${value} must name ${named}, got ${JSON.stringify(result.stderr)}`);
+          for (const each of named) expect(result.stderr.includes(each), `standard error of --where ${value} must name ${each}, got ${JSON.stringify(result.stderr)}`);
         }),
       );
     });

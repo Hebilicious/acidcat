@@ -78,7 +78,7 @@ Filters (--where <field>=<value>,... or <field>!=<value>,...):
   mode=<cool|heat|dry|fan|auto>
 ```
 
-`--where color=red` and `--where mode=cold` stop with exit code 3, and the message names the field. Through MCP, HTTP, WebMCP and the APIs, `where` is JSON: `[{ "field": "mode", "op": "=", "values": ["cool"] }]`.
+`--where color=red` and `--where mode=cold` stop with exit code 3, and the message names the field and the value. Through MCP, HTTP, WebMCP, Cap'n Web, Elysia and the MCP API, `where` is JSON: `[{ "field": "mode", "op": "=", "values": ["cool"] }]`. The GraphQL API takes one object for each filter, with the field as its key: `[{ mode: { op: ONE_OF, values: [cool] } }]`.
 
 `aircon.status.restore` sets the power, mode, fan speed and target temperature from a status. Its flag `--status` takes JSON text, so the value `-` reads the status from [standard input](../../spec/surfaces/cli.md#standard-input): `node core-ts/cli.ts status > status.json`, and later `node core-ts/cli.ts restore --status - < status.json`. With `AIRCON_URL`, `aircon status | AIRCON_URL=<url> aircon restore --status -` copies the status of one unit to the unit of a server. In `list` and `--help`, the usage `--status <json>` tells that the flag accepts `-`.
 

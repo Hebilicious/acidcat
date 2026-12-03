@@ -201,7 +201,7 @@ const Flags = z.object({
   steps: z.array(z.number().int()).optional(),
   tags: z.array(z.string()).optional(),
 });
-const Numbered = z.object({ n: z.number().int(), parity: z.enum(["even", "odd"]) });
+const Numbered = z.object({ n: z.number().int().min(1).max(100), parity: z.enum(["even", "odd"]) });
 const filter = <const Field extends string>(field: Field, values: z.ZodType) => z.strictObject({ field: z.literal(field), op: z.enum(["=", "!="]), values: z.array(values).min(1) });
 const Pages = z.object({
   count: z.number().int().min(0).max(100),

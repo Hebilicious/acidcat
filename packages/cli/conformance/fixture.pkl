@@ -86,7 +86,7 @@ local numbered = new Dynamic {
   type = "object"
   required { "n"; "parity" }
   properties {
-    n { type = "integer" }
+    n { type = "integer"; minimum = 1; maximum = 100 }
     parity { type = "string"; `enum` { "even"; "odd" } }
   }
 }

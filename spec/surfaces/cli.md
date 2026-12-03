@@ -275,11 +275,12 @@ A filter flag is a repeated flag. If it occurs exactly once, and its value is JS
 1. The **operator** is the first run of the characters `!`, `<`, `=`, `>` and `~` in the value. The text before it is the field, and the text after it is the list of values.
 2. The operator MUST be `=` or `!=`. It gives `op`.
 3. The field MUST be a filter field. It gives `field`.
-4. The list of values MUST NOT be empty. Each `,` separates two values. Each value has the flag value of the field schema in the table of [Commands](#commands), except a `boolean`: its value is `true` or `false`. The values give `values`, in their order.
+4. The list of values MUST NOT be empty. Each `,` separates two values. For a field schema with the `type` `integer` or `number`, a value is the number that its text gives. For a `boolean`, the text `true` or `false` gives `true` or `false`. Each other value is its text. The values give `values`, in their order.
+5. The field schema MUST accept each value. Each keyword of the field schema applies, such as `type`, `enum`, `minimum`, `maximum`, `pattern` and `maxLength`.
 
 For example, `--where n=3,5` gives `{ "field": "n", "op": "=", "values": [3, 5] }`. A value cannot contain a `,`. Give such a value as JSON text of the array, or with `call`.
 
-If a value of a filter flag breaks a rule, the input is not valid: the program writes the error to standard error and does not call the capability, and the exit code is 3, as [Outcomes](#outcomes) tells. The error names the field, and the operator or the value that is not valid. For example, `--where n>=3`, `--where color=red`, `--where parity=` and `--where parity=blue` are each not valid. The provider validates each other rule of the schema, such as a `minimum` of the field schema.
+If a value of a filter flag breaks a rule, the input is not valid: the program writes the error to standard error and does not call the capability, and the exit code is 3, as [Outcomes](#outcomes) tells. The error names the field, and the operator or the value that is not valid. For a value that the field schema does not accept, the error also gives the field schema. For example, `--where n>=3`, `--where color=red`, `--where parity=`, `--where parity=blue` and `--where n=200` for a field schema `{ "maximum": 100, "type": "integer" }` are each not valid.
 
 The **filter list** of a command has the line `Filters (--where <field>=<value>,... or <field>!=<value>,...):`, then one line for each filter field: two spaces, the name of the field, `=`, and `<value>`. `<value>` is `<a|b>` for an `enum` of strings, with the strings in the order of the `enum`, `<true|false>` for a `boolean`, and `<integer>`, `<number>` or `<string>` for the other types. For example, the help of `aircon readings` ends with:
 

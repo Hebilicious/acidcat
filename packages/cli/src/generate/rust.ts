@@ -105,14 +105,14 @@ function referencedName(definitionNames: ReadonlySet<string>, schema: JsonObject
 function filterSchemas(schema: unknown): readonly (readonly [variant: string, field: string, values: unknown])[] | undefined {
   if (!isJsonObject(schema) || schema.type !== "array" || !isJsonObject(schema.items) || !Array.isArray(schema.items.anyOf)) return undefined;
   const filters: (readonly [string, string, unknown])[] = [];
+  const variantName = uniqueNames([...KEYWORDS]);
   for (const filter of schema.items.anyOf) {
     const properties = isJsonObject(filter) && isJsonObject(filter.properties) ? filter.properties : {};
     const field = isJsonObject(properties.field) ? properties.field.const : undefined;
     const values = isJsonObject(properties.values) ? properties.values : {};
-    const variant = typeof field === "string" ? words(field) : "";
-    const valid = /^[A-Za-z]/u.test(variant) && !KEYWORDS.has(variant) && !filters.some(([used]) => used === variant);
-    if (typeof field !== "string" || !valid || values.type !== "array" || values.items === undefined) return undefined;
-    filters.push([variant, field, values.items]);
+    if (typeof field !== "string" || values.type !== "array" || values.items === undefined) return undefined;
+    const variant = words(field);
+    filters.push([variantName(/^[A-Za-z]/u.test(variant) ? variant : `Field${variant}`), field, values.items]);
   }
   return filters.length === 0 ? undefined : filters;
 }

@@ -1,5 +1,7 @@
 import {
   ALIAS_MESSAGES,
+  FILTER_HELP,
+  FILTER_MESSAGES,
   CALL_FAILURE_KINDS,
   CLI_EXIT_CODES,
   CLI_GENERIC_COMMANDS,
@@ -335,46 +337,61 @@ export function cliFilters(values: readonly string[], fields: readonly CliFilter
 
 function cliFilter(text: string, fields: readonly CliFilterField[]): { readonly filter: Filter } | { readonly error: string } {
   const operator = FILTER_OPERATOR.exec(text);
-  if (operator === null) return { error: `The filter ${text} of --where has no operator. Use = or !=.` };
+  if (operator === null) return { error: filled(FILTER_MESSAGES.noOperator, { filter: text }) };
   const op = operator[0];
   const field = text.slice(0, operator.index);
   const list = text.slice(operator.index + op.length);
-  if (op !== "=" && op !== "!=") return { error: `The filter ${text} of --where has the operator ${op} after the field ${field}. Use = or !=.` };
+  if (op !== "=" && op !== "!=") return { error: filled(FILTER_MESSAGES.otherOperator, { filter: text, operator: op, field }) };
   const known = fields.find((each) => each.field === field);
-  if (known === undefined) {
-    return { error: `The filter ${text} of --where has the field ${field}, which is not a filter field. The filter fields are: ${fields.map((each) => each.field).join(", ")}.` };
+  if (known === undefined) return { error: filled(FILTER_MESSAGES.unknownField, { filter: text, field, fields: fields.map((each) => each.field).join(", ") }) };
+  if (list === "") return { error: filled(FILTER_MESSAGES.noValue, { filter: text, field }) };
+  const values = list.split(",").map((value) => ({ text: value, value: filterValue(value, known.schema) }));
+  const refused = values.find((each) => !filterFieldAccepts(known.schema, each.value));
+  if (refused !== undefined) {
+    return { error: filled(FILTER_MESSAGES.refusedValue, { filter: text, field, value: refused.text, schema: canonicalJson(known.schema) }) };
   }
-  if (list === "") return { error: `The filter ${text} of --where has no value for the field ${field}.` };
-  const parsed: unknown[] = [];
-  for (const value of list.split(",")) {
-    const read = filterValue(value, known.schema);
-    if (read === undefined) return { error: `The value ${value} of the field ${field} in the filter ${text} of --where must be ${filterValueKind(known.schema)}.` };
-    parsed.push(read.value);
-  }
-  return { filter: { field, op, values: parsed } };
+  return { filter: { field, op, values: values.map((each) => each.value) } };
 }
 
-function filterValue(text: string, schema: JsonObject): { readonly value: unknown } | undefined {
-  if (isStringEnum(schema.enum)) return schema.enum.includes(text) ? { value: text } : undefined;
-  if (schema.type === "boolean") return text === "true" || text === "false" ? { value: text === "true" } : undefined;
-  if (schema.type === "integer" || schema.type === "number") {
-    const number = Number(text);
-    const valid = text.trim() !== "" && Number.isFinite(number) && (schema.type === "number" || Number.isInteger(number));
-    return valid ? { value: number } : undefined;
-  }
-  return { value: text };
+function filterValue(text: string, schema: JsonObject): unknown {
+  if (schema.type === "boolean" && (text === "true" || text === "false")) return text === "true";
+  const number = Number(text);
+  const numeric = (schema.type === "integer" || schema.type === "number") && text.trim() !== "" && Number.isFinite(number);
+  return numeric ? number : text;
 }
 
-function filterValueKind(schema: JsonObject): string {
-  if (isStringEnum(schema.enum)) return `one of: ${schema.enum.join(", ")}`;
-  if (schema.type === "boolean") return "true or false";
-  return schema.type === "integer" ? "an integer" : "a number";
+const hasType = (value: unknown, type: unknown): boolean =>
+  type === "integer" ? Number.isInteger(value) : type === "null" ? value === null : type === "array" ? Array.isArray(value) : type === "object" ? isJsonObject(value) : typeof value === type;
+
+function matchesPattern(pattern: unknown, text: string): boolean {
+  if (typeof pattern !== "string") return true;
+  try {
+    return new RegExp(pattern, "u").test(text);
+  } catch {
+    return true;
+  }
+}
+
+function filterFieldAccepts(schema: JsonObject, value: unknown): boolean {
+  const types: readonly unknown[] = Array.isArray(schema.type) ? schema.type : schema.type === undefined ? [] : [schema.type];
+  if (types.length > 0 && !types.some((type) => hasType(value, type))) return false;
+  if (Array.isArray(schema.enum) && !schema.enum.some((each) => jsonEqual(each, value))) return false;
+  if (Object.hasOwn(schema, "const") && !jsonEqual(schema.const, value)) return false;
+  const below = (bound: unknown, inclusive: boolean) => typeof bound !== "number" || typeof value !== "number" || (inclusive ? value <= bound : value < bound);
+  const above = (bound: unknown, inclusive: boolean) => typeof bound !== "number" || typeof value !== "number" || (inclusive ? value >= bound : value > bound);
+  if (!below(schema.maximum, true) || !below(schema.exclusiveMaximum, false) || !above(schema.minimum, true) || !above(schema.exclusiveMinimum, false)) return false;
+  if (typeof schema.multipleOf === "number" && typeof value === "number" && !Number.isInteger(value / schema.multipleOf)) return false;
+  if (typeof value !== "string") return true;
+  const length = Array.from(value).length;
+  const longEnough = typeof schema.minLength !== "number" || length >= schema.minLength;
+  const shortEnough = typeof schema.maxLength !== "number" || length <= schema.maxLength;
+  return longEnough && shortEnough && matchesPattern(schema.pattern, value);
 }
 
 /** The filter list of a command (spec/surfaces/cli.md#filters). */
 export function cliFilterList(fields: readonly CliFilterField[]): string {
   const value = (schema: JsonObject): string => (schema.type === "boolean" ? "true|false" : flagValue(schema));
-  return ["Filters (--where <field>=<value>,... or <field>!=<value>,...):", ...fields.map(({ field, schema }) => `  ${field}=<${value(schema)}>`)].join("\n");
+  return [FILTER_HELP.header, ...fields.map(({ field, schema }) => filled(FILTER_HELP.line, { field, value: value(schema) }))].join("\n");
 }
 
 /**

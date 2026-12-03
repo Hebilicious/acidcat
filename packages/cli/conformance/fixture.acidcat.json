@@ -440,6 +440,8 @@
                     },
                     "values": {
                       "items": {
+                        "maximum": 100,
+                        "minimum": 1,
                         "type": "integer"
                       },
                       "minItems": 1,
@@ -499,6 +501,8 @@
             "items": {
               "properties": {
                 "n": {
+                  "maximum": 100,
+                  "minimum": 1,
                   "type": "integer"
                 },
                 "parity": {

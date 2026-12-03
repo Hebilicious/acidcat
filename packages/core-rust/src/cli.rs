@@ -18,6 +18,8 @@ use crate::subscription::Occurrence;
 
 #[cfg(test)]
 mod alias_cases;
+#[cfg(test)]
+mod filter_cases;
 mod filters;
 mod human;
 #[cfg(unix)]
@@ -2348,6 +2350,22 @@ fn parse_flags(
     Ok(input)
 }
 
+/// The finite number that a text gives, as `Number` gives it in JavaScript: a whole number is an integer in JSON.
+fn number_value(text: &str) -> Option<Value> {
+    let number = text
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|number| number.is_finite())?;
+    Some(
+        if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 {
+            json!(number as i64)
+        } else {
+            json!(number)
+        },
+    )
+}
+
 fn value_of(name: &str, text: &str, property: &Value) -> Result<Value, UsageError> {
     if let Some(strings) = is_string_enum(property) {
         if !strings.contains(&text) {
@@ -2359,12 +2377,9 @@ fn value_of(name: &str, text: &str, property: &Value) -> Result<Value, UsageErro
         return Ok(json!(text));
     }
     match property.get("type").and_then(Value::as_str) {
-        Some(kind @ ("integer" | "number")) => {
-            let number =
-                text.trim().parse::<f64>().ok().filter(|number| {
-                    number.is_finite() && (kind == "number" || number.fract() == 0.0)
-                });
-            let number = number.ok_or_else(|| {
+        Some(kind @ ("integer" | "number")) => number_value(text)
+            .filter(|number| kind == "number" || number.as_f64().is_some_and(|n| n.fract() == 0.0))
+            .ok_or_else(|| {
                 let kind = if kind == "integer" {
                     "an integer"
                 } else {
@@ -2374,16 +2389,7 @@ fn value_of(name: &str, text: &str, property: &Value) -> Result<Value, UsageErro
                     format!("The flag --{name} must be {kind}."),
                     exit::INVALID_INPUT,
                 )
-            })?;
-            // A whole number is an integer in JSON, as `Number` gives it in JavaScript.
-            Ok(
-                if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 {
-                    json!(number as i64)
-                } else {
-                    json!(number)
-                },
-            )
-        }
+            }),
         Some("string") => Ok(json!(text)),
         _ => serde_json::from_str(text).map_err(|_| {
             usage_error(

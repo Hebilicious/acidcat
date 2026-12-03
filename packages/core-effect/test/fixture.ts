@@ -150,7 +150,9 @@ const after = (cursor: string | undefined): number => {
 
 const Parity = Schema.Literals(["even", "odd"]);
 
-const Numbered = Schema.Struct({ n: Schema.Int, parity: Parity });
+const Position = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
+
+const Numbered = Schema.Struct({ n: Position, parity: Parity });
 
 const filter = <const Field extends string, Value extends Schema.Top>(field: Field, values: Value) =>
   Schema.Struct({ field: Schema.Literal(field), op: Schema.Literals(["=", "!="]), values: Schema.Array(values).check(Schema.isMinLength(1)) });
@@ -159,7 +161,7 @@ const Pages = Schema.Struct({
   count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
   cursor: Schema.optionalKey(Schema.String),
-  where: Schema.optionalKey(Schema.Array(Schema.Union([filter("n", Schema.Int), filter("parity", Parity)]))),
+  where: Schema.optionalKey(Schema.Array(Schema.Union([filter("n", Position), filter("parity", Parity)]))),
 });
 
 const Page = Schema.Struct({ items: Schema.Array(Numbered).check(Schema.isMaxLength(10)), nextCursor: Schema.NullOr(Schema.String) });

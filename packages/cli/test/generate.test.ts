@@ -352,7 +352,7 @@ async fn main() {
   assert.equal(program.status, 0, program.stderr);
 });
 
-test("generate --core rust types the filters of where as an enum tagged by field, with the typed op and values of each field", (t) => {
+test("generate --core rust types the filters of where as an enum tagged by field, with the typed op and values of each field, and a valid name for each field", (t) => {
   const { folder, file } = folderOf(t);
   const out = join(folder, "src", "catalog.rs");
   mkdirSync(join(folder, "src"));
@@ -367,6 +367,8 @@ test("generate --core rust types the filters of where as an enum tagged by field
         filter("mode", { $ref: "#/$defs/Mode" }),
         filter("size", { type: "string", enum: ["small", "large"] }),
         filter("floor", { type: "integer" }),
+        filter("self", { type: "boolean" }),
+        filter("2nd", { type: "string" }),
       ] } } } },
       output: { type: "integer" },
     } },
@@ -393,6 +395,8 @@ async fn main() {
             RoomsCountInputWhereItem::Mode { op, values } => op.keeps(values, mode),
             RoomsCountInputWhereItem::Size { op, values } => op.keeps(values, size),
             RoomsCountInputWhereItem::Floor { op, values } => op.keeps(values, floor),
+            RoomsCountInputWhereItem::Self2 { op, values } => op.keeps(values, &(*floor > 1)),
+            RoomsCountInputWhereItem::Field2nd { op, values } => op.keeps(values, &floor.to_string()),
         });
         Ok(rooms.iter().filter(|room| keeps(room)).count() as i64)
     });
@@ -403,6 +407,8 @@ async fn main() {
         { "field": "mode", "op": "=", "values": ["cool"] },
         { "field": "size", "op": "!=", "values": ["small"] },
         { "field": "floor", "op": "=", "values": [2, 3] },
+        { "field": "self", "op": "=", "values": [true] },
+        { "field": "2nd", "op": "!=", "values": ["2"] },
     ] });
     assert_eq!(session.invoke("rooms.count", filters, &cancel).await, Outcome::Value(json!(1)));
     assert_eq!(session.invoke("rooms.count", json!({}), &cancel).await, Outcome::Value(json!(3)));
