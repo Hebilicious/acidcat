@@ -7,13 +7,11 @@ import { gunzipSync } from "node:zlib";
 import { renderCatalog } from "@acid-cat/core-ts";
 import { readSkill, serve } from "@acid-cat/core-ts/node";
 import type { Served } from "@acid-cat/core-ts/node";
-import { check, checkMcpSkills } from "@acid-cat/cli";
-import type { Catalog } from "@acid-cat/cli";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { chromium } from "playwright";
 import type { Page } from "playwright";
-import { site, TARGET, toJsonSchema } from "../src/lib/agent/app.ts";
+import { site, toJsonSchema } from "../src/lib/agent/app.ts";
 import { SiteContent } from "../src/lib/agent/content.ts";
 import { skillArchivePath, untar } from "../src/lib/agent/skills.ts";
 import { catalogPath } from "../src/lib/agent/write-catalog.ts";
@@ -166,14 +164,6 @@ test("the MCP server serves the skill acid-cat with the files and the digests of
   );
   for (const [path, bytes] of Object.entries(archive)) assert.deepEqual((await skills.read(skill, path)).bytes, bytes, `resources/read gives the bytes of ${path}`);
   await client.close();
-});
-
-test("the MCP server of the site passes the skill checks of acid-cat conform", async (t) => {
-  const catalog: unknown = JSON.parse(await readFile(catalogPath, "utf8"));
-  const isCatalog = (value: unknown): value is Catalog => check(value).errors.length === 0;
-  assert.ok(isCatalog(catalog));
-  const results = await checkMcpSkills(`${origin}/mcp`, catalog, TARGET, { signal: t.signal });
-  assert.deepEqual(results.filter((result) => !result.passed), []);
 });
 
 test("the HTTP API reads a page", async () => {

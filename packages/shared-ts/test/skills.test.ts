@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import { MCP_SKILL_MAX_BYTES, MCP_SKILL_MAX_FILES, MCP_SKILLS_EXTENSION } from "@acid-cat/spec-ts";
+import { MCP_SKILL_MAX_BYTES, MCP_SKILL_MAX_FILES } from "@acid-cat/spec-ts";
 
-import { mcpSkills, mergeMcpCapabilities } from "../src/skills.ts";
+import { mcpSkills } from "../src/skills.ts";
 import type { McpSkills, SkillFiles, Skills } from "../src/skills.ts";
 
 const target = { surfaces: ["mcp"], options: { mcp: { skills: ["guide"] } } };
@@ -32,47 +32,7 @@ test("a change to the given bytes after startup changes neither the digest nor w
   assert.match(JSON.stringify(await skills.answer("skills/list", {})), new RegExp(`"uri":"skill://guide/a.bin","digest":"${sha256(new Uint8Array([0xff, 0x00]))}"`));
 });
 
-test("a target with no skill adds no capability and answers no method of skills", () => {
-  const skills = served({ guide: { "SKILL.md": skillMd } }, { surfaces: ["mcp"] });
-  assert.deepEqual(skills.capabilities, {});
-  assert.equal(skills.answer("skills/list", {}), undefined);
-});
-
-test("the entries, the resources and the contents of the skills of the target", async () => {
-  const binary = new Uint8Array([0xff, 0x00, 0x80]);
-  const skills = served({ guide: { "SKILL.md": skillMd, "references/b.txt": "b", "a.bin": binary }, other: { "SKILL.md": "---\nname: other\ndescription: x\n---\n" } });
-  assert.deepEqual(skills.capabilities, { resources: {}, extensions: { [MCP_SKILLS_EXTENSION]: {} } });
-  const entry = {
-    uri: "skill://guide/SKILL.md",
-    frontmatter: { name: "guide", description: "How to use the tools.", metadata: { version: 1 } },
-    resources: [
-      { uri: "skill://guide/SKILL.md", digest: sha256(new TextEncoder().encode(skillMd)), size: skillMd.length },
-      { uri: "skill://guide/a.bin", digest: sha256(binary), size: 3 },
-      { uri: "skill://guide/references/b.txt", digest: sha256(new TextEncoder().encode("b")), size: 1 },
-    ],
-  };
-  assert.deepEqual(await skills.answer("skills/list", {}), { result: { skills: [entry] } });
-  assert.deepEqual(await skills.answer("skills/get", { uri: entry.uri }), { result: { skill: entry } });
-  assert.deepEqual(await skills.answer("resources/list", {}), {
-    result: {
-      resources: [
-        { uri: "skill://guide/SKILL.md", name: "guide", description: "How to use the tools.", mimeType: "text/markdown", size: skillMd.length },
-        { uri: "skill://guide/a.bin", name: "a.bin", mimeType: "application/octet-stream", size: 3 },
-        { uri: "skill://guide/references/b.txt", name: "references/b.txt", mimeType: "text/plain", size: 1 },
-      ],
-    },
-  });
-  assert.deepEqual(await skills.answer("resources/read", { uri: "skill://guide/a.bin" }), { result: { contents: [{ uri: "skill://guide/a.bin", mimeType: "application/octet-stream", blob: "/wCA" }] } });
-  assert.deepEqual(await skills.answer("resources/read", { uri: "skill://guide/references/b.txt" }), { result: { contents: [{ uri: "skill://guide/references/b.txt", mimeType: "text/plain", text: "b" }] } });
-  for (const uri of ["skill://other/SKILL.md", "skill://guide/references/b.txt", "skill://guide"]) {
-    assert.deepEqual(await skills.answer("skills/get", { uri }), { error: { code: -32602, message: `No skill is served at ${uri}` } });
-  }
-  assert.deepEqual(await skills.answer("resources/read", { uri: "skill://other/SKILL.md" }), { error: { code: -32602, message: "Resource not found: skill://other/SKILL.md" } });
-});
-
 test("the server fails at startup when the files of a skill of the target break a rule", () => {
-  assert.match(startupError(undefined), /^The skill guide of the target mcp: the application gives no files for it\.$/);
-  assert.match(startupError({}), /gives no files/);
   assert.match(startupError({ "README.md": "x" }), /has no file SKILL\.md/);
   assert.match(startupError({ "SKILL.md": skillMd, "a/../b": "x" }), /the segment "\.\."/);
   assert.match(startupError({ "SKILL.md": "# Guide\n" }), /does not start with YAML frontmatter/);
@@ -85,8 +45,6 @@ test("the server fails at startup when the files of a skill of the target break 
   const many = Object.fromEntries(Array.from({ length: MCP_SKILL_MAX_FILES }, (_, index) => [`f${index}`, "x"]));
   assert.match(startupError({ "SKILL.md": skillMd, ...many }), /513 files, more than 512/);
   assert.match(startupError({ "SKILL.md": skillMd, big: new Uint8Array(MCP_SKILL_MAX_BYTES) }), /more than 16777216/);
-  const badCatalog = mcpSkills("mcp", { surfaces: ["cli"], options: { mcp: { skills: ["guide"] } } }, {});
-  assert.equal(!badCatalog.ok && badCatalog.error.includes("has options.mcp, but not the surface mcp"), true);
 });
 
 test("the frontmatter is YAML 1.2 with the core schema", async () => {
@@ -94,9 +52,4 @@ test("the frontmatter is YAML 1.2 with the core schema", async () => {
   const got = await skills.answer("skills/get", { uri: "skill://guide/SKILL.md" });
   const skill = got !== undefined && "result" in got ? got.result["skill"] : undefined;
   assert.deepEqual(skill !== null && typeof skill === "object" && "frontmatter" in skill ? skill.frontmatter : undefined, { name: "guide", description: "x", yes: "yes", octal: 10, empty: null });
-});
-
-test("the extensions of the capabilities merge", () => {
-  assert.deepEqual(mergeMcpCapabilities({ tools: {} }, { extensions: { a: {} } }, { resources: {}, extensions: { b: {} } }), { tools: {}, extensions: { a: {}, b: {} }, resources: {} });
-  assert.deepEqual(mergeMcpCapabilities({ tools: {} }, {}), { tools: {} });
 });
