@@ -92,14 +92,15 @@ function readSkill(name: string, given: SkillFiles | undefined): Skill | string 
   if (size > MCP_SKILL_MAX_BYTES) return filled(MCP_SKILL_MESSAGES.tooManyBytes, { size: String(size), most: String(MCP_SKILL_MAX_BYTES) });
   const skillMd = files.find((file) => file.path === MCP_SKILL_FILE);
   if (skillMd === undefined) return MCP_SKILL_MESSAGES.noSkillFile;
-  const frontmatter = frontmatterOf(skillMd.text);
+  const frontmatter = skillMd.text === undefined ? MCP_SKILL_MESSAGES.noFrontmatter : mcpSkillFrontmatter(skillMd.text);
   if (typeof frontmatter === "string") return frontmatter;
   if (frontmatter.name !== name) return filled(MCP_SKILL_MESSAGES.otherName, { name: JSON.stringify(frontmatter.name) });
   return { name, uri: skillMd.uri, frontmatter, files };
 }
 
-function frontmatterOf(text: string | undefined): McpSkillEntry["frontmatter"] | string {
-  const yaml = text === undefined ? undefined : mcpSkillFrontmatterText(text);
+/** The frontmatter of the text of a `SKILL.md`, or the message of the rule that it breaks. */
+export function mcpSkillFrontmatter(text: string): McpSkillEntry["frontmatter"] | string {
+  const yaml = mcpSkillFrontmatterText(text);
   if (yaml === undefined) return MCP_SKILL_MESSAGES.noFrontmatter;
   const document = parseDocument(yaml, { version: "1.2", schema: "core" });
   const [error] = document.errors;

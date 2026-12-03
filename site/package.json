@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@acid-cat/core-ts": "workspace:*",
+    "@acid-cat/shared-ts": "workspace:*",
     "@fontsource/monaspace-argon": "catalog:",
     "@fontsource/monaspace-krypton": "catalog:",
     "@fontsource/monaspace-neon": "catalog:",
@@ -31,8 +32,7 @@
     "vue-router": "catalog:",
     "joki-ui": "catalog:",
     "xstate": "catalog:",
-    "@xstate/vue": "catalog:",
-    "yaml": "catalog:"
+    "@xstate/vue": "catalog:"
   },
   "devDependencies": {
     "@acid-cat/cli": "workspace:*",

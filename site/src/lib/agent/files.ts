@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, posix, relative, sep } from "node:path";
 import { gzipSync } from "node:zlib";
-import { parse } from "yaml";
+import { mcpSkillFrontmatter } from "@acid-cat/shared-ts/skills";
 import { readPublishedPackages } from "../packages.ts";
 import { pageMarkdown } from "../page-markdown.ts";
 import { CONTENT_PATH } from "./content.ts";
@@ -69,10 +69,9 @@ export const llmsText = (pages: readonly Page[], origin: string, home: string): 
 };
 
 const frontmatterDescription = (skill: string): string => {
-  const frontmatter: unknown = parse(/^---\r?\n([\s\S]*?)\r?\n---\r?$/m.exec(skill)?.[1] ?? "", { version: "1.2", schema: "core" });
-  const description: unknown = typeof frontmatter === "object" && frontmatter !== null ? Reflect.get(frontmatter, "description") : undefined;
-  if (typeof description !== "string") throw new Error("The frontmatter of a SKILL.md has no string description.");
-  return description.trim();
+  const frontmatter = mcpSkillFrontmatter(skill);
+  if (typeof frontmatter === "string") throw new Error(`The frontmatter of a SKILL.md: ${frontmatter}.`);
+  return frontmatter.description.trim();
 };
 
 const skillFiles = async (directory: string): Promise<SkillFile[]> => {
