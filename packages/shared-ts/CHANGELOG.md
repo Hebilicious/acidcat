@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.25.0...@acid-cat/shared-ts@0.26.0) (2026-12-03)
+
+
+### Features
+
+* **cli:** print every item of a page output on the command line ([#308](https://github.com/Hebilicious/acidcat/issues/308)) ([52d7372](https://github.com/Hebilicious/acidcat/commit/52d7372c107a4b10a9caee4f0eaf93e4788b2d08))
+
 ## [0.25.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.24.0...@acid-cat/shared-ts@0.25.0) (2026-12-03)
 
 
