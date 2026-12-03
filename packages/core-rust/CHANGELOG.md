@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.14.0...crates-core/v0.15.0) (2026-12-03)
+
+
+### Features
+
+* **mcp:** serve the skills of a target through the MCP Skills extension ([#305](https://github.com/Hebilicious/acidcat/issues/305)) ([9f6b949](https://github.com/Hebilicious/acidcat/commit/9f6b94979bef7aa70ab16f3a22223b6b7f489771))
+
 ## [0.14.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.13.0...crates-core/v0.14.0) (2026-12-02)
 
 
