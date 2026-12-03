@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.5.0...acid-cat-catalog@0.6.0) (2026-12-03)
+
+
+### Features
+
+* **cli:** filter a page output with --where on the fields of its items ([#309](https://github.com/Hebilicious/acidcat/issues/309)) ([713ad6f](https://github.com/Hebilicious/acidcat/commit/713ad6f29d83d6ff39b6e7bde33a422eb132b784))
+
 ## [0.5.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.4.0...acid-cat-catalog@0.5.0) (2026-12-02)
 
 
