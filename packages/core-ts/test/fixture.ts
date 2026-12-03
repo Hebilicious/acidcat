@@ -217,7 +217,8 @@ export const fixture = defineApp<Context>({
   description: "One capability or event for each behavior that acid-cat conform tests.",
   targets: {
     app: { surfaces: ["typescript", "webmcp"] },
-    mcp: { surfaces: ["mcp"] },
+    mcp: { surfaces: ["mcp"], options: { mcp: { skills: ["fixture-guide"] } } },
+    "mcp-other": { surfaces: ["mcp"], options: { mcp: { skills: ["fixture-other"] } } },
     cli: {
       surfaces: ["cli"],
       options: {

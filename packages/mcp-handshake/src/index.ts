@@ -1,6 +1,6 @@
 /** The `initialize` handshake of earlier MCP revisions through HTTP (spec/surfaces/mcp.md#earlier-revisions-through-http). */
 import { readBounded } from "@acid-cat/shared-ts/request-body";
-import { isJsonObject, MCP_EVENTS_EXTENSION, MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_KEY, MCP_SERVER_CARD_MEDIA_TYPE, mcpDiscovered, mcpParamHeaders, mcpServerCardResponse, mcpServerUrlOfCardRequest, mcpWrappedRequest } from "@acid-cat/spec-ts";
+import { isJsonObject, MCP_EVENTS_EXTENSION, MCP_PROTOCOL_VERSION, MCP_SKILLS_EXTENSION, MCP_PROTOCOL_VERSION_KEY, MCP_SERVER_CARD_MEDIA_TYPE, mcpDiscovered, mcpParamHeaders, mcpServerCardResponse, mcpServerUrlOfCardRequest, mcpWrappedRequest } from "@acid-cat/spec-ts";
 import type { JsonObject } from "@acid-cat/spec-ts";
 
 export type WebHandler = (request: Request) => Promise<Response>;
@@ -89,23 +89,23 @@ function asCurrentRevisionRequest(request: Request, method: string, params: Json
 
 /**
  * The result of `initialize`, from the result of `server/discover`. The wrapper keeps no session, so it cannot send
- * `notifications/tools/list_changed`. The events extension is only for revision 2026-07-28, so the capabilities do not
- * have it (spec/surfaces/mcp.md#events).
+ * `notifications/tools/list_changed`. The events and skills extensions are only for revision 2026-07-28, so the
+ * capabilities do not have them, nor the resources of the skills (spec/surfaces/mcp.md#events, spec/surfaces/mcp.md#methods).
  */
 function initializeResult(offered: unknown, discovered: JsonObject): JsonObject {
   const { name = "", version = "", instructions, capabilities = {} } = mcpDiscovered(discovered);
   return {
     protocolVersion: HANDSHAKE_VERSIONS.find((each) => each === offered) ?? LATEST_HANDSHAKE_VERSION,
-    capabilities: { ...withoutEvents(capabilities), tools: { listChanged: false } },
+    capabilities: { ...withoutExtensions(capabilities), tools: { listChanged: false } },
     serverInfo: { name, version },
     ...(instructions === undefined ? {} : { instructions }),
   };
 }
 
-function withoutEvents(capabilities: JsonObject): JsonObject {
-  const { extensions, ...rest } = capabilities;
-  if (!isJsonObject(extensions)) return capabilities;
-  const { [MCP_EVENTS_EXTENSION]: _, ...others } = extensions;
+function withoutExtensions(capabilities: JsonObject): JsonObject {
+  const { extensions, resources: _resources, ...rest } = capabilities;
+  if (!isJsonObject(extensions)) return rest;
+  const { [MCP_EVENTS_EXTENSION]: _events, [MCP_SKILLS_EXTENSION]: _skills, ...others } = extensions;
   return Object.keys(others).length === 0 ? rest : { ...rest, extensions: others };
 }
 

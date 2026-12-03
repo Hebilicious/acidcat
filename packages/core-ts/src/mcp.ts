@@ -1,4 +1,6 @@
 import { admitted, mcpRejection, refusalResponse } from "@acid-cat/shared-ts/remote";
+import { mcpSkills, mergeMcpCapabilities } from "@acid-cat/shared-ts/skills";
+import type { McpSkills } from "@acid-cat/shared-ts/skills";
 import {
   bundle,
   isJsonObject,
@@ -84,6 +86,13 @@ export interface McpSettings {
   readonly serverCard?: McpServerCardSettings | false | undefined;
 }
 
+export function skillsOrThrow(app: App<never>, target: string): McpSkills {
+  const declared = Object.hasOwn(app.targets, target) ? app.targets[target] : undefined;
+  const served = mcpSkills(target, declared === undefined ? undefined : { surfaces: declared.surfaces, ...(declared.options === undefined ? {} : { options: declared.options }) }, app.skills);
+  if (!served.ok) throw new TypeError(served.error);
+  return served.value;
+}
+
 /**
  * The web request handler of an MCP server through HTTP. `close` ends the poll leases and the webhook subscriptions.
  * `await using` calls it at the end of its block.
@@ -131,6 +140,7 @@ export function mcpHandler<Context>(app: App<Context>, options: McpOptions<Conte
 export function mcpHandler<Context>(app: App<Context> | Application, options: McpOptions<Context> | McpSettings): McpHandler {
   if (isApplication(app)) return app.use((served, context) => mcpHandler(served, { ...options, context, createContext: undefined }));
   if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
+  const skills = skillsOrThrow(app, options.target ?? "mcp");
   const leases = new PollLeases(options.poll, options.clock);
   const closeAll = async () => {
     await Promise.allSettled([leases.close(), options.webhooks?.close()]);
@@ -206,7 +216,7 @@ export function mcpHandler<Context>(app: App<Context> | Application, options: Mc
         if ("error" in answered) return error(200, id, answered.error.code, answered.error.message, answered.error.data);
         return reply(id, { _meta: serverInfoOf(options), resultType: "complete", ...answered.result });
       }
-      return await answer(session, message, { ...options, instructions: options.instructions ?? app.description }, request.signal);
+      return await answer(session, skills, message, { ...options, instructions: options.instructions ?? app.description }, request.signal);
     } finally {
       if (!streamOwnsClose) await close();
     }
@@ -264,7 +274,7 @@ async function longLived(method: string, params: JsonObject, principal: string |
 
 const serverInfoOf = (options: McpSettings): JsonObject => ({ "io.modelcontextprotocol/serverInfo": { name: options.name, version: options.version } });
 
-async function answer(session: Session, message: JsonRpcRequest, options: McpSettings, signal: AbortSignal): Promise<Response> {
+async function answer(session: Session, skills: McpSkills, message: JsonRpcRequest, options: McpSettings, signal: AbortSignal): Promise<Response> {
   const id = message.id ?? null;
   const complete = (result: object, list = false) =>
     reply(id, {
@@ -278,7 +288,7 @@ async function answer(session: Session, message: JsonRpcRequest, options: McpSet
       return complete(
         {
           supportedVersions: [MCP_PROTOCOL_VERSION],
-          capabilities: { tools: { listChanged: false }, ...eventCapabilities(session) },
+          capabilities: mergeMcpCapabilities({ tools: { listChanged: false } }, eventCapabilities(session), skills.capabilities),
           ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
         },
         true,
@@ -298,6 +308,8 @@ async function answer(session: Session, message: JsonRpcRequest, options: McpSet
       if (!servesEvents(session)) break;
       return complete({ events: listEvents(session, options.webhooks !== undefined) }, true);
   }
+  const answered = await skills.answer(message.method ?? "", message.params);
+  if (answered !== undefined) return "error" in answered ? error(200, id, answered.error.code, answered.error.message) : complete(answered.result, true);
   return error(404, id, -32601, `Method not found: ${message.method}`);
 }
 

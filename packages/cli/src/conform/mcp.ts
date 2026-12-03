@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { bundle, encodeMcpHeaderValue, MCP_EVENTS_EXTENSION, MCP_HEADER_MISMATCH, MCP_HEARTBEAT_MAX_MS, MCP_HEARTBEAT_MIN_MS, MCP_PROTOCOL_VERSION_KEY, MCP_SUBSCRIPTION_ID, mcpParamHeaders, targetCatalog } from "@acid-cat/spec-ts";
+import { bundle, encodeMcpHeaderValue, MCP_EVENTS_EXTENSION, MCP_HEADER_MISMATCH, MCP_HEARTBEAT_MAX_MS, MCP_HEARTBEAT_MIN_MS, MCP_PROTOCOL_VERSION_KEY, MCP_SKILLS_EXTENSION, MCP_SUBSCRIPTION_ID, mcpNameParam, mcpParamHeaders, targetCatalog } from "@acid-cat/spec-ts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
@@ -99,9 +99,10 @@ function inputSchemaOf(method: string, name: unknown): JsonObject | undefined {
 }
 
 export function mcpRequestHeaders(method: string, params: JsonObject): Record<string, string> {
+  const name = mcpNameParam(method) === "uri" ? params.uri : params.name;
   return {
     "Mcp-Method": method,
-    ...(typeof params.name === "string" ? { "Mcp-Name": encodeMcpHeaderValue(params.name) } : {}),
+    ...(typeof name === "string" ? { "Mcp-Name": encodeMcpHeaderValue(name) } : {}),
     ...mcpParamHeaders(inputSchemaOf(method, params.name), params.arguments),
   };
 }
@@ -201,6 +202,7 @@ async function checkHandshake(checks: Checks, url: string, deadline: number): Pr
     expectEqual(memberOf(result, "protocolVersion"), "2025-11-25", "protocolVersion");
     const extensions = memberOf(memberOf(result, "capabilities"), "extensions");
     expect(memberOf(extensions, MCP_EVENTS_EXTENSION) === undefined, `the capabilities of initialize must not have the events extension, got ${JSON.stringify(extensions)}`);
+    expect(memberOf(extensions, MCP_SKILLS_EXTENSION) === undefined && memberOf(memberOf(result, "capabilities"), "resources") === undefined, `the capabilities of initialize must have no skills, got ${JSON.stringify(memberOf(result, "capabilities"))}`);
   });
   await handshakeChecks.run("a notification of a revision with a handshake gets 202", ANCHOR, async (signal) => {
     expectEqual((await rpc(signal, { method: "notifications/initialized" }, "2025-11-25")).status, 202, "status");

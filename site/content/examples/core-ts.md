@@ -21,6 +21,8 @@ Give `aircon mcp` to an MCP client, with the root of the repository as its worki
 
 <ExampleBlock section="MCP server through stdio" match="core-ts/" />
 
+The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, which the `mcp` target names in `options.mcp.skills`. Its files are in `examples/aircon/mcp-skills/aircon/`.
+
 <CodeExplorer open="core-ts/aircon.ts" />
 
 See [Serve with the TypeScript core](/docs/guides/serve-with-core-ts/).

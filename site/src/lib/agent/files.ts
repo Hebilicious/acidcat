@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, posix, relative, sep } from "node:path";
 import { gzipSync } from "node:zlib";
+import { mcpSkillFrontmatter } from "@acid-cat/shared-ts/skills";
 import { readPublishedPackages } from "../packages.ts";
 import { pageMarkdown } from "../page-markdown.ts";
 import { CONTENT_PATH } from "./content.ts";
 import type { Page, SiteContent } from "./content.ts";
+import { skillArchivePath, tar } from "./skills.ts";
+import type { SkillFile } from "./skills.ts";
 
 const sections = [
   { section: "home", prefix: "/", title: "Home" },
@@ -54,7 +57,7 @@ export const llmsText = (pages: readonly Page[], origin: string, home: string): 
   const agents = [
     "## For agents",
     "",
-    `- [MCP server](${origin}/mcp): the content of this site as MCP tools. Its Server Card is at ${origin}/mcp/server-card.`,
+    `- [MCP server](${origin}/mcp): the content of this site as MCP tools, and the skill acid-cat through the MCP skills extension. Its Server Card is at ${origin}/mcp/server-card.`,
     `- [HTTP API](${origin}/api/capabilities): the same capabilities through the HTTP surface of AcidCat. The catalog is at ${origin}/api/catalog.`,
     `- [Agent skills](${origin}/.well-known/agent-skills/index.json): the skill that tells an agent how to build with AcidCat.`,
     "",
@@ -66,47 +69,18 @@ export const llmsText = (pages: readonly Page[], origin: string, home: string): 
 };
 
 const frontmatterDescription = (skill: string): string => {
-  const lines = (/^---\n([\s\S]*?)\n---/.exec(skill)?.[1] ?? "").split("\n");
-  const start = lines.findIndex((line) => line.startsWith("description:"));
-  const inline = lines[start]?.slice("description:".length).trim() ?? "";
-  if (inline !== "|" && inline !== ">") return inline;
-  const block = lines.slice(start + 1);
-  const end = block.findIndex((line) => !line.startsWith("  "));
-  return (end === -1 ? block : block.slice(0, end)).map((line) => line.trim()).join(" ").trim();
+  const frontmatter = mcpSkillFrontmatter(skill);
+  if (typeof frontmatter === "string") throw new Error(`The frontmatter of a SKILL.md: ${frontmatter}.`);
+  return frontmatter.description.trim();
 };
 
-const tarHeader = (name: string, size: number): Buffer => {
-  const header = Buffer.alloc(512);
-  const field = (value: string, offset: number, length: number): void => void header.write(value, offset, length, "ascii");
-  const octal = (value: number, offset: number, length: number): void => field(`${value.toString(8).padStart(length - 1, "0")}\0`, offset, length);
-  field(name, 0, 100);
-  octal(0o644, 100, 8);
-  octal(0, 108, 8);
-  octal(0, 116, 8);
-  octal(size, 124, 12);
-  octal(0, 136, 12);
-  field("        ", 148, 8);
-  field("0", 156, 1);
-  field("ustar\0", 257, 6);
-  field("00", 263, 2);
-  const checksum = header.reduce((total, byte) => total + byte, 0);
-  field(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, 8);
-  return header;
-};
-
-/** A gzip-compressed tar of the files, as the archive type of the Agent Skills Discovery index wants: the files at its root. */
-export const skillArchive = (files: readonly { readonly name: string; readonly data: Buffer }[]): Buffer => {
-  const blocks = files.flatMap(({ name, data }) => [tarHeader(name, data.length), data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
-  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
-};
-
-const skillFiles = async (directory: string): Promise<{ name: string; data: Buffer }[]> => {
+const skillFiles = async (directory: string): Promise<SkillFile[]> => {
   const entries = await readdir(directory, { withFileTypes: true, recursive: true });
   const names = entries
     .filter((entry) => entry.isFile())
     .map((entry) => relative(directory, join(entry.parentPath, entry.name)).split(sep).join(posix.sep))
     .sort();
-  return Promise.all(names.map(async (name) => ({ name, data: await readFile(join(directory, name)) })));
+  return Promise.all(names.map(async (name) => ({ name, data: new Uint8Array(await readFile(join(directory, name))) })));
 };
 
 const writeSkills = async (dist: string, skillsRoot: string): Promise<void> => {
@@ -116,13 +90,13 @@ const writeSkills = async (dist: string, skillsRoot: string): Promise<void> => {
       const files = await skillFiles(join(skillsRoot, name));
       const skill = files.find((file) => file.name === "SKILL.md");
       if (skill === undefined) throw new Error(`The skill ${name} has no SKILL.md.`);
-      const archive = skillArchive(files);
-      const url = `/.well-known/agent-skills/${name}.tar.gz`;
+      const archive = gzipSync(tar(files));
+      const url = skillArchivePath(name);
       await writeOut(dist, url, archive);
       return {
         name,
         type: "archive",
-        description: frontmatterDescription(skill.data.toString("utf8")),
+        description: frontmatterDescription(new TextDecoder().decode(skill.data)),
         url,
         digest: `sha256:${createHash("sha256").update(archive).digest("hex")}`,
       };

@@ -24,7 +24,7 @@ A **core** runs the capabilities and serves the surfaces. The official cores are
 
 This site serves its own content through AcidCat:
 
-- MCP server: `/mcp` (Server Card at `/mcp/server-card`).
+- MCP server: `/mcp` (Server Card at `/mcp/server-card`). It serves the tools of the site and the skill `acid-cat`.
 - HTTP API: `/api/capabilities`, and the catalog at `/api/catalog`.
 - WebMCP tools in each page, in a browser that supports WebMCP.
 - Each page as Markdown: send `Accept: text/markdown`, or add `index.md` to the path of the page.

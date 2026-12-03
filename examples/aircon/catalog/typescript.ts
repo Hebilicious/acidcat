@@ -38,7 +38,7 @@ export function airconCatalog(): Catalog {
         },
       },
     })
-    .target("mcp", { description: "Agents, through an MCP server.", surfaces: ["mcp"] })
+    .target("mcp", { description: "Agents, through an MCP server.", surfaces: ["mcp"], options: { mcp: { skills: ["aircon"] } } })
     .target("api", { description: "Home-automation systems and scripts.", surfaces: ["http"] });
 
   const mode = catalog.type("Mode", { enum: ["cool", "heat", "dry", "fan", "auto"] });

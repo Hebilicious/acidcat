@@ -188,7 +188,7 @@ Add the capabilities and the events in the order that the command line lists the
 | HTTP | `http::HttpSurface::new(app, context, HttpOptions::default())` |
 | CLI | `cli::cli_main(app, context, CliOptions::new(name, version))` |
 
-MCP through HTTP also accepts the [`initialize` handshake of earlier revisions](../../spec/surfaces/mcp.md#earlier-revisions-through-http). Poll delivery is on. `McpOptions::heartbeat` and `McpStdioOptions::heartbeat` (default 15 seconds) set the push heartbeat interval when the client suggests none. A client that suggests `heartbeatMs` in `events/stream` gets a grant from 1 to 60 seconds ([Push](../../spec/surfaces/mcp.md#push)). MCP through HTTP checks the [headers](../../spec/surfaces/mcp.md#headers) of each request of revision `2026-07-28` against its body: `Mcp-Method`, `Mcp-Name`, and an `Mcp-Param-*` header for each property that has `x-mcp-header`. A mismatch gets 400 and `-32020`. To annotate a field, use `#[schemars(extend("x-mcp-header" = "Region"))]`. `McpOptions::webhooks` turns on webhook delivery, and `McpOptions::principal` gives the principal of each request. `McpOptions::text_only` and `McpStdioOptions::text_only` serve the tools as [text only](../../spec/surfaces/mcp.md#tools): no tool has `outputSchema`, and a tool result gives the value only as JSON text, with no `structuredContent`. The default is `false`.
+MCP through HTTP also accepts the [`initialize` handshake of earlier revisions](../../spec/surfaces/mcp.md#earlier-revisions-through-http). Poll delivery is on. `McpOptions::heartbeat` and `McpStdioOptions::heartbeat` (default 15 seconds) set the push heartbeat interval when the client suggests none. A client that suggests `heartbeatMs` in `events/stream` gets a grant from 1 to 60 seconds ([Push](../../spec/surfaces/mcp.md#push)). MCP through HTTP checks the [headers](../../spec/surfaces/mcp.md#headers) of each request of revision `2026-07-28` against its body: `Mcp-Method`, `Mcp-Name` (`params.name`, or `params.uri` for `resources/read`), and an `Mcp-Param-*` header for each property that has `x-mcp-header`. A mismatch gets 400 and `-32020`. To annotate a field, use `#[schemars(extend("x-mcp-header" = "Region"))]`. `McpOptions::webhooks` turns on webhook delivery, and `McpOptions::principal` gives the principal of each request. `McpOptions::text_only` and `McpStdioOptions::text_only` serve the tools as [text only](../../spec/surfaces/mcp.md#tools): no tool has `outputSchema`, and a tool result gives the value only as JSON text, with no `structuredContent`. The default is `false`.
 
 ### Server Card
 
@@ -217,6 +217,27 @@ let options = McpOptions {
 The card gives `McpOptions::version`, and the revisions of the `initialize` handshake if `McpOptions::handshake` is `true`. It gives the signing keys and the egress ranges only if webhook delivery is on.
 
 `McpSurface::new` and `McpSurface::with_request_context` panic when an option breaks the [startup rules of the card](../../spec/surfaces/mcp.md#server-card) or of [webhook delivery](../../spec/surfaces/mcp.md#webhook), for example a version range with the card on, or signing keys with `server_card: None`. The defaults never make the surface panic.
+
+### Skills
+
+A target names its [skills](../../spec/surfaces/mcp.md#skills) in `options.mcp.skills`, and `App::skill` gives the files of each skill. `Skill::new(name).file(path, bytes)` gives one file: a path, relative to the directory of the skill, with `/` between the segments. `Skill::read_dir(name, directory)` reads each file below a directory. `McpSurface` and `serve_stdio` then serve `skills/list`, `skills/get`, `resources/list` and `resources/read` in revision `2026-07-28`. They parse the YAML frontmatter of each `SKILL.md` with the YAML 1.2 core schema, and give the SHA-256 digest of each file.
+
+```rust,ignore
+use acid_cat_core::{App, Skill, Target};
+use serde_json::json;
+
+let app = App::new()
+    .target_with("mcp", Target {
+        surfaces: vec!["mcp".into()],
+        options: Some(json!({ "mcp": { "skills": ["aircon"] } })),
+        ..Target::default()
+    })
+    .skill(Skill::read_dir("aircon", "skills/aircon")?)
+    .capability(status_get)
+    .build();
+```
+
+`App::build` fails when a skill of a target has no files, a path that is not valid, no `SKILL.md`, a frontmatter with no string `name` and `description`, a `name` that is not the name of the skill, more than 512 files, or more than 16 MiB of files. It also fails when a target has `options.mcp` but not the surface `mcp`, or a skill name that is not valid or is in the list two times.
 
 ### Serving the remote surfaces
 
@@ -495,6 +516,6 @@ let app = match std::env::var("AIRCON_URL") {
 
 ## Tests
 
-`moon run core-rust:test` runs the tests. It needs `pnpm install` at the repository root, and `openssl`. The tests run `acid-cat conform` against the fixture through every protocol surface, including poll and webhook delivery and a command line that forwards each capability and event to a server.
+`moon run core-rust:test` runs the tests. It needs `pnpm install` at the repository root, and `openssl`. The tests run `acid-cat conform` against the fixture through every protocol surface, including poll and webhook delivery, the skills of the MCP surface, and a command line that forwards each capability and event to a server.
 
 The heartbeats, poll leases and webhook timers (lifetimes, retries and the wait for each answer) use the clock of Tokio. A test pauses it with `#[tokio::test(start_paused = true)]` and moves it with `tokio::time::advance`, or lets Tokio move it to the next timer when every task waits.

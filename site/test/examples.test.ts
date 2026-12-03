@@ -217,7 +217,7 @@ test("the tree follows the keyboard pattern of a WAI-ARIA tree", async () => {
   await page.keyboard.press("ArrowLeft");
   assert.equal(await page.locator('[role="treeitem"][data-path="core-ts"]').getAttribute("aria-expanded"), "false");
   await page.keyboard.press("ArrowDown");
-  assert.equal(await focused(), "test");
+  assert.equal(await focused(), "mcp-skills");
   await page.keyboard.press("Home");
   assert.equal(await focused(), "apis");
   await page.keyboard.press("ArrowRight");

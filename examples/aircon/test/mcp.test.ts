@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { serve } from "@acid-cat/cli";
+import { checkMcpSkills, serve } from "@acid-cat/cli";
+import { App } from "@acid-cat/core-effect";
 import type { Served } from "@acid-cat/cli";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
 
 import { mcpApi } from "../apis/mcp.ts";
+import { aircon } from "../core-effect/aircon.ts";
 import { until } from "../../../test-support/until.ts";
 
 let served: Served;
@@ -179,10 +181,17 @@ function sseMessages(response: Response) {
   };
 }
 
+test("the server of the application, behind Mcp.withEvents, serves the skill aircon, and passes the skill checks of acid-cat conform", async (t) => {
+  const results = await checkMcpSkills(`${served.url}/mcp`, App.document(aircon), "mcp", { signal: t.signal });
+  assert.deepEqual(results.filter((result) => !result.passed), []);
+  assert.ok(results.some((result) => result.name.startsWith("the size and the digest")));
+});
+
 test("the server of the application declares the events extension, and lists aircon.status.changed", async () => {
   const discovered = Message.parse(await (await eventsRequest("d", "server/discover", {})).json());
   assert.deepEqual(z.looseObject({ capabilities: z.looseObject({ extensions: z.record(z.string(), z.unknown()) }) }).parse(discovered.result).capabilities.extensions, {
     "io.modelcontextprotocol/events": {},
+    "io.modelcontextprotocol/skills": {},
   });
   const listed = Message.parse(await (await eventsRequest("l", "events/list", {})).json());
   const events = z.object({ events: z.array(z.looseObject({ name: z.string(), delivery: z.array(z.string()) })) }).parse(listed.result).events;

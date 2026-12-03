@@ -1,12 +1,31 @@
+import { readdir, readFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
+import type { SkillFiles } from "@acid-cat/shared-ts/skills";
 import { baseUrl, nodeServer, outgoingHeaders, portInUse, requestOf, router } from "@acid-cat/shared-ts/node-server";
 import { ok } from "@acid-cat/spec-ts";
 import type { CallFailure, Result } from "@acid-cat/spec-ts";
 
 export { webhookDelivery } from "./webhook.ts";
 export type { WebhookOptions } from "./webhook.ts";
+
+/**
+ * The files of the skill in a directory, for the `skills` of an application: each file below the directory, by its
+ * path from the directory, with `/` between the segments. Symbolic links are not files of the skill.
+ */
+export async function readSkill(directory: string | URL): Promise<SkillFiles> {
+  const root = directory instanceof URL ? fileURLToPath(directory) : directory;
+  const files: Record<string, Uint8Array> = {};
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    files[relative(root, path).split(sep).join("/")] = new Uint8Array(await readFile(path));
+  }
+  return files;
+}
 
 export type WebHandler = (request: Request) => Promise<Response> | Response;
 

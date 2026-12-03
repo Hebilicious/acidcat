@@ -9,7 +9,14 @@
         "mcp",
         "webmcp"
       ],
-      "description": "Agents that read the site: MCP clients, HTTP clients and WebMCP hosts in a browser."
+      "description": "Agents that read the site: MCP clients, HTTP clients and WebMCP hosts in a browser.",
+      "options": {
+        "mcp": {
+          "skills": [
+            "acid-cat"
+          ]
+        }
+      }
     }
   },
   "$defs": {

@@ -1,5 +1,6 @@
 import { canonicalText } from "@acid-cat/catalog";
 import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/shared-ts/catalog";
+import type { Skills } from "@acid-cat/shared-ts/skills";
 import { isJsonObject, objectInput } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CatalogEvent, Emitted, JsonObject, Result } from "@acid-cat/spec-ts";
 
@@ -330,6 +331,12 @@ export interface App<Context = unknown> {
   readonly capabilities: readonly AnyCapability<Context>[];
   /** Capabilities and events share one set of ids. */
   readonly events?: readonly AnyEventDefinition<Context>[] | undefined;
+  /**
+   * The files of the skills, by skill name (spec/surfaces/mcp.md#skills). A target names its skills in
+   * `options.mcp.skills`, and its MCP server serves them. `readSkill` of `@acid-cat/core-ts/node` reads the files of a
+   * directory.
+   */
+  readonly skills?: Skills | undefined;
 }
 
 export const defineApp = <Context = unknown>(app: App<Context>): App<Context> => app;

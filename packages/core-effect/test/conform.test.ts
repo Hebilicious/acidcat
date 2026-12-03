@@ -10,7 +10,8 @@ import { Http, Mcp, Session, WebMcp } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import * as NodeWebhook from "../src/NodeWebhook.ts";
 import { fileMarker } from "./file-marker.ts";
-import { fixture, fixtureLayer, holdsLayer, POLL, POLL_LEASE_MS, switchLayer, watchersLayer, WEBHOOK_LIMITS } from "./fixture.ts";
+import { fixtureLayer, holdsLayer, POLL, POLL_LEASE_MS, switchLayer, watchersLayer, WEBHOOK_LIMITS } from "./fixture.ts";
+import { fixture } from "./fixture-skills.ts";
 import { testCertificate, testSigningKey } from "./webhook-receiver.ts";
 import { bundledProgram } from "./bundled-program.ts";
 

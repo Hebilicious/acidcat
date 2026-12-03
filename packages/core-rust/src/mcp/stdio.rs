@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use super::poll::{PollLeases, PollOptions};
+use super::skills;
 use super::{
     EventStream, HANDSHAKE_VERSIONS, OpenSession, PROTOCOL_VERSION, PROTOCOL_VERSION_KEY, RpcError,
     SUBSCRIPTION_ID_KEY, call_tool, capabilities, codes, list_events, list_tools, response,
@@ -412,6 +413,10 @@ impl<C: Send + Sync + 'static> Server<C> {
                 }
                 _ => {}
             }
+        }
+        if modern && let Some(answer) = skills::answer(session, method, &params) {
+            let answer = answer.map(|result| complete(Value::Object(result), true));
+            return self.answer(&id, answer).await;
         }
         let error = RpcError::new(
             codes::METHOD_NOT_FOUND,

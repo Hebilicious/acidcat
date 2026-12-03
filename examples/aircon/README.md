@@ -10,6 +10,7 @@ The same application exists on all three cores, so you can compare them:
 | [`core-ts/`](core-ts) | The application on [`@acid-cat/core-ts`](../../packages/core-ts), with declarations generated from the catalog: the unit, its capabilities and its event (`unit.ts`), the capabilities that need Node.js (`aircon.ts`), the program `aircon` (`cli.ts`), whose commands all come from the catalog, and a web page with WebMCP tools (`page.ts`, `serve-page.ts`). |
 | [`core-effect/`](core-effect) | The same files on [`@acid-cat/core-effect`](../../packages/core-effect), written entirely in Effect. |
 | [`core-rust/`](core-rust) | The application on [`acid-cat-core`](../../packages/core-rust), with declarations generated from the catalog: the program `aircon`, whose commands all come from the catalog. |
+| [`skills/`](skills) | The skill `aircon`, which the MCP servers of the `mcp` target serve: a `SKILL.md` and one reference file. |
 | [`web/`](web) | The page markup and controls that both TypeScript cores use. |
 | [`apis/`](apis) | Hand-written APIs: GraphQL, Cap'n Web, Elysia and an MCP server. |
 | [`test/`](test) | The tests for every part. |
@@ -169,6 +170,8 @@ The process is one session with one simulated unit, or with the unit of a server
 
 With `--textOnly`, as in `node examples/aircon/core-ts/cli.ts mcp --textOnly`, the server serves the tools as [text only](../../spec/surfaces/mcp.md#tools): `aircon.status.get` has no `outputSchema`, and its result gives the status once, as JSON text, with no `structuredContent`. Each program gives the flag to the option of its core: `textOnly` of `runMcpStdio` in core-ts and of `Mcp.serveStdio` in core-effect, and `McpStdioOptions::text_only` in core-rust.
 
+The `mcp` target names the [skill](../../spec/surfaces/mcp.md#skills) `aircon` in `options.mcp.skills`. Its files are in [`mcp-skills/aircon/`](mcp-skills/aircon): a short playbook for the tools in `SKILL.md`, and the values of each tool in `references/tools.md`. Each core reads the directory and gives its files to the application, so each MCP server serves `skills/list`, `skills/get`, `resources/list` and `resources/read` for the skill. The package imports `#mcp-skills/*` of [`package.json`](package.json) find the directory, also from a bundled program. The test of each core runs `checkMcpSkills` of `@acid-cat/cli` against its MCP server through HTTP.
+
 Look at the tool annotations. The setters, such as `aircon.power.set`, have the [hints](../../spec/catalog.md#capabilities) `destructive` and `idempotent`, and `aircon.status.get` is `readOnly`. The servers send them as `destructiveHint`, `idempotentHint` and `readOnlyHint`.
 
 ## WebMCP
@@ -210,7 +213,7 @@ The HTTP and MCP surfaces give one route or tool per capability. For an API with
 | [`apis/graphql.ts`](apis/graphql.ts) | [Pothos](https://pothos-graphql.dev), [GraphQL Yoga](https://the-guild.dev/graphql/yoga-server), [graphql-ws](https://the-guild.dev/graphql/ws) | `query { status }`, mutations that return the new status, and `subscription { statusChanged }` through server-sent events and WebSockets ([`ws`](https://github.com/websockets/ws)). Schema: [`apis/schema.graphql`](apis/schema.graphql). | A union of `Status` and the failures, for example `Status \| Offline \| PoweredOff` |
 | [`apis/capnweb.ts`](apis/capnweb.ts) | [Cap'n Web](https://github.com/cloudflare/capnweb) | A class with typed methods, batched over HTTP or called over WebSockets. `followStatus(listener)` calls the client's function with each new status until the client disposes the result. | `{ ok: false, error }` |
 | [`apis/elysia.ts`](apis/elysia.ts) | [Elysia](https://elysiajs.com) on `@elysiajs/node` | `GET /status`, `PATCH /status` (several settings at once), `GET /status/changes` (server-sent events) and the WebSocket `/status/follow`. The HTTP surface is mounted with `.mount("/api", …)`. | Status 409 with the failure |
-| [`apis/mcp.ts`](apis/mcp.ts) | [Effect](https://effect.website) `effect/ai` | Tools at `/mcp`: `get_status` (`readOnlyHint`) and `set_controls` (`destructiveHint`, `idempotentHint`). `Mcp.withEvents` from `@acid-cat/core-effect` adds the [MCP events extension](../../spec/surfaces/mcp.md#events) for `aircon.status.changed`. | A tool error with the failure |
+| [`apis/mcp.ts`](apis/mcp.ts) | [Effect](https://effect.website) `effect/ai` | Tools at `/mcp`: `get_status` (`readOnlyHint`) and `set_controls` (`destructiveHint`, `idempotentHint`). `Mcp.withEvents` from `@acid-cat/core-effect` adds the [MCP events extension](../../spec/surfaces/mcp.md#events) for `aircon.status.changed`, and the [skill](../../spec/surfaces/mcp.md#skills) `aircon` of the `mcp` target. | A tool error with the failure |
 
 The first three use the `@acid-cat/core-ts` application, share [`apis/shared.ts`](apis/shared.ts), and serve the HTTP surface at `/api`. The MCP API uses the `@acid-cat/core-effect` application and serves the MCP surface at three URLs:
 

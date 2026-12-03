@@ -129,7 +129,26 @@
     "mcp": {
       "surfaces": [
         "mcp"
-      ]
+      ],
+      "options": {
+        "mcp": {
+          "skills": [
+            "fixture-guide"
+          ]
+        }
+      }
+    },
+    "mcp-other": {
+      "surfaces": [
+        "mcp"
+      ],
+      "options": {
+        "mcp": {
+          "skills": [
+            "fixture-other"
+          ]
+        }
+      }
     }
   },
   "$defs": {

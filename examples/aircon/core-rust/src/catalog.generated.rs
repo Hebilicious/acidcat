@@ -565,7 +565,13 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
             acid_cat_core::Target {
                 surfaces: vec!["mcp".into()],
                 description: Some("Agents, through an MCP server.".into()),
-                options: None,
+                options: Some(serde_json::json!({
+                    "mcp": {
+                        "skills": [
+                            "aircon"
+                        ]
+                    }
+                })),
             },
         )
         .target_with(

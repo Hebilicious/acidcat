@@ -79,6 +79,19 @@ pub(crate) const MCP_NAMED_METHODS: [&str; 5] = [
     "events/subscribe",
     "events/unsubscribe",
 ];
+pub(crate) const MCP_URI_NAMED_METHODS: [&str; 1] = ["resources/read"];
+pub(crate) const MCP_SKILLS_EXTENSION: &str = "io.modelcontextprotocol/skills";
+pub(crate) const MCP_SKILL_MAX_FILES: usize = 512;
+pub(crate) const MCP_SKILL_MAX_BYTES: usize = 16777216;
+pub(crate) const MCP_SKILL_SCHEME: &str = "skill";
+pub(crate) const MCP_SKILL_FILE: &str = "SKILL.md";
+pub(crate) const MCP_SKILL_NAME_PATTERN: &str = "^[a-z0-9]+(-[a-z0-9]+)*$";
+pub(crate) const MCP_SKILL_NAME_MAX_LENGTH: usize = 64;
+pub(crate) const MCP_SKILL_MARKDOWN_MEDIA_TYPE: &str = "text/markdown";
+pub(crate) const MCP_SKILL_TEXT_MEDIA_TYPE: &str = "text/plain";
+pub(crate) const MCP_SKILL_BINARY_MEDIA_TYPE: &str = "application/octet-stream";
+pub(crate) const MCP_RESOURCE_NOT_FOUND: &str = "Resource not found: {uri}";
+pub(crate) const MCP_SKILL_NOT_FOUND: &str = "No skill is served at {uri}";
 pub(crate) const MCP_HEARTBEAT_MIN_MS: u64 = 1000;
 pub(crate) const MCP_HEARTBEAT_MAX_MS: u64 = 60000;
 pub(crate) const MCP_SERVER_CARD_PATH: &str = "/server-card";
@@ -100,6 +113,28 @@ pub(crate) const MCP_SERVER_CARD_NAME_MAX_LENGTH: usize = 200;
 pub(crate) const MCP_SERVER_CARD_NAME_PART_MAX_LENGTH: usize = 100;
 pub(crate) const MCP_SERVER_CARD_DESCRIPTION_MAX_LENGTH: usize = 100;
 pub(crate) const MCP_SERVER_CARD_VERSION_MAX_LENGTH: usize = 255;
+
+pub(crate) mod skill_messages {
+    pub const OPTIONS_NOT_OBJECT: &str = "{where}: options.mcp must be an object";
+    pub const NO_MCP_SURFACE: &str = "{where}: has options.mcp, but not the surface mcp";
+    pub const SKILLS_NOT_LIST: &str = "{where}: options.mcp.skills must be a list of skill names";
+    pub const BAD_NAME: &str = "{where}: the skill name {name} must have 1 to {maxLength} characters, with the letters a-z, the digits 0-9 and single hyphens between them";
+    pub const SKILL_TWICE: &str = "{where}: the skill {name} is in options.mcp.skills two times";
+    pub const BAD_PATH: &str = "the path {path} has the segment {segment}. Each segment between the / characters is not empty, . or .., and has no \\";
+    pub const NO_FILES: &str = "the application gives no files for it";
+    pub const TOO_MANY_FILES: &str = "it has {count} files, more than {most}";
+    pub const TOO_MANY_BYTES: &str = "its files have {size} bytes, more than {most}";
+    pub const NO_SKILL_FILE: &str = "it has no file SKILL.md";
+    pub const NO_FRONTMATTER: &str =
+        "its SKILL.md does not start with YAML frontmatter between two lines ---";
+    pub const BAD_YAML: &str = "the frontmatter of its SKILL.md is not valid YAML: {error}";
+    pub const NOT_JSON_MAPPING: &str =
+        "the frontmatter of its SKILL.md is not a mapping of JSON values";
+    pub const NO_NAME_OR_DESCRIPTION: &str =
+        "the frontmatter of its SKILL.md does not have a string name and a string description";
+    pub const OTHER_NAME: &str =
+        "the name in the frontmatter of its SKILL.md is {name}, not the name of the skill";
+}
 
 pub(crate) mod event_errors {
     pub const NOT_FOUND: i64 = -32023;

@@ -9,7 +9,8 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@acid-cat/spec-ts": "workspace:*"
+    "@acid-cat/spec-ts": "workspace:*",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

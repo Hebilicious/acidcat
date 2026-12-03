@@ -140,6 +140,20 @@ When the catalog file has another owner, such as a Pkl module, generate the decl
 
 The field `text_only` of `McpOptions` and of `McpStdioOptions` serves the tools as [text only](/spec/surfaces/mcp/#tools): no tool has `outputSchema`, and a tool result gives its value once, as JSON text, with no `structuredContent`. This costs an agent fewer tokens. It is `false` by default.
 
+The MCP server of a target serves the [skills](/spec/surfaces/mcp/#skills) that the target names in `options.mcp.skills`. `App::skill` gives the files of each skill: `Skill::read_dir(name, directory)` reads the files of a directory, and `Skill::new(name).file(path, bytes)` gives one file. `App::build` gives errors when a skill of a target has no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface.
+
+```rust
+let app = App::new()
+    .target_with("mcp", Target {
+        surfaces: vec!["mcp".into()],
+        options: Some(json!({ "mcp": { "skills": ["aircon"] } })),
+        ..Target::default()
+    })
+    .skill(Skill::read_dir("aircon", "skills/aircon")?)
+    .capability(status_get)
+    .build();
+```
+
 `McpSurface` and `HttpSurface` are handlers. `remote::serve(address, routes)` serves them by path prefix. A capability that serves until its call is cancelled has `remote::serve_until_cancelled(listen, routes, cancel, listening)` as its work: it listens on an address or a Unix socket, calls `listening` with the base URL, waits for the token of the call, and closes the server. A port in use ends the call with the call failure `unavailable`, so the program exits with 4. The air conditioner serves the HTTP surface of its `api` target this way, in its capability `aircon.server.run`. `call.application()` gives the application of the session, which each surface takes. This excerpt is from `examples/aircon/core-rust/src/main.rs`:
 
 ```rust title="main.rs"

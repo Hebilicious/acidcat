@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { Cause, Effect, Fiber, Queue, Schema, Sink, Stdio, Stream } from "effect";
 
 import { Mcp } from "../src/index.ts";
-import { fixture, fixtureLayer } from "./fixture.ts";
+import { fixtureLayer } from "./fixture.ts";
+import { fixture } from "./fixture-skills.ts";
 import { meta } from "./mcp-client.ts";
 
 test("serveStdio tells each change of the tools, also when the availability changes back before the server reads the change", async (t) => {

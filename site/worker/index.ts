@@ -1,7 +1,8 @@
 import { httpHandler, mcpHandler, mcpHandshake } from "@acid-cat/core-ts";
-import { site, TARGET, toJsonSchema } from "../src/lib/agent/app.ts";
-import { siteContext } from "../src/lib/agent/content.ts";
-import type { SiteContext } from "../src/lib/agent/content.ts";
+import { site, SKILLS, TARGET, toJsonSchema } from "../src/lib/agent/app.ts";
+import { loadOnce, siteContext } from "../src/lib/agent/content.ts";
+import type { ReadPath } from "../src/lib/agent/content.ts";
+import { readSkills } from "../src/lib/agent/skills.ts";
 import sitePackage from "../package.json" with { type: "json" };
 import { aiCatalog, API_BASE, apiCatalog, isPagePath, markdownPath, MCP_PATH, linkHeader, prefersMarkdown } from "./discovery.ts";
 
@@ -20,10 +21,18 @@ export interface SiteHandlers {
   readonly http: Handler;
 }
 
-export const siteHandlers = (context: SiteContext): SiteHandlers => ({
-  mcp: mcpHandshake(mcpHandler(site, { name: "acidcat-site", version: sitePackage.version, target: TARGET, allowedOrigins: [], toJsonSchema, context })),
-  http: httpHandler(site, { target: TARGET, base: API_BASE, allowedOrigins: [], toJsonSchema, context }),
-});
+/** The handlers of the site. The files of each skill come from the archives of the build, through `read`. */
+export const siteHandlers = (read: ReadPath): SiteHandlers => {
+  const context = siteContext(read);
+  const mcp = loadOnce(async () => {
+    const skills = await readSkills(SKILLS, read);
+    return mcpHandshake(mcpHandler({ ...site, skills }, { name: "acidcat-site", version: sitePackage.version, target: TARGET, allowedOrigins: [], toJsonSchema, context }));
+  });
+  return {
+    mcp: async (request) => (await mcp())(request),
+    http: httpHandler(site, { target: TARGET, base: API_BASE, allowedOrigins: [], toJsonSchema, context }),
+  };
+};
 
 const json = (body: object, contentType: string): Response =>
   new Response(`${JSON.stringify(body, null, 2)}\n`, {
@@ -67,7 +76,7 @@ let handlers: SiteHandlers | undefined;
 
 export default {
   fetch: (request: Request, env: Env): Promise<Response> => {
-    served ??= handle(() => (handlers ??= siteHandlers(siteContext((path) => env.ASSETS.fetch(new Request(new URL(path, request.url)))))), env.ASSETS);
+    served ??= handle(() => (handlers ??= siteHandlers((path) => env.ASSETS.fetch(new Request(new URL(path, request.url))))), env.ASSETS);
     return served(request);
   },
 };

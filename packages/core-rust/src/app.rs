@@ -20,6 +20,7 @@ use crate::outcome::{Availability, CallFailure, Defect, Kind, NoFailure, RunErro
 use crate::provider::{Provider, ProviderOf};
 use crate::schema::{Validator, schema_of, target_catalog};
 use crate::session::SubscribeOptions;
+use crate::skill::{ServedSkill, Skill, served_skill, target_skills};
 
 /// What a capability gets for one call.
 pub struct Call<C> {
@@ -935,6 +936,7 @@ pub struct App<C> {
     types: Map<String, Value>,
     capabilities: Vec<CapabilityDefinition<C>>,
     events: Vec<EventDefinition<C>>,
+    skills: Vec<Skill>,
     on_defect: Option<OnDefect>,
 }
 
@@ -954,6 +956,7 @@ impl<C: Send + Sync + 'static> App<C> {
             types: Map::new(),
             capabilities: Vec::new(),
             events: Vec::new(),
+            skills: Vec::new(),
             on_defect: None,
         }
     }
@@ -1011,6 +1014,13 @@ impl<C: Send + Sync + 'static> App<C> {
 
     pub fn event<X, P>(mut self, event: EventDefinition<C, X, P>) -> Self {
         self.events.push(event.untyped());
+        self
+    }
+
+    /// A skill that the MCP server of each target that names it in `options.mcp.skills` serves
+    /// (spec/surfaces/mcp.md#skills).
+    pub fn skill(mut self, skill: Skill) -> Self {
+        self.skills.push(skill);
         self
     }
 
@@ -1107,6 +1117,8 @@ impl<C: Send + Sync + 'static> App<C> {
             }
             target.options = Some(Value::Object(options));
         }
+
+        let skills = served_skills(&self.targets, &self.skills, &mut problems);
 
         let mut document =
             catalog::Catalog::new(self.title.as_deref(), self.description.as_deref());
@@ -1227,6 +1239,7 @@ impl<C: Send + Sync + 'static> App<C> {
             target_catalogs,
             capabilities,
             events,
+            skills,
             on_defect,
         }))
     }
@@ -1238,6 +1251,7 @@ pub struct Application<C> {
     target_catalogs: HashMap<String, Arc<Value>>,
     pub(crate) capabilities: Vec<Arc<ServedCapability<C>>>,
     pub(crate) events: Vec<Arc<ServedEvent<C>>>,
+    skills: HashMap<String, Vec<Arc<ServedSkill>>>,
     pub(crate) on_defect: OnDefect,
 }
 
@@ -1264,9 +1278,54 @@ impl<C> Application<C> {
         self.catalog.get("description").and_then(Value::as_str)
     }
 
+    pub(crate) fn skills(&self, target: &str) -> &[Arc<ServedSkill>] {
+        self.skills.get(target).map_or(&[], Vec::as_slice)
+    }
+
     pub(crate) fn defect(&self, id: &str, defect: &Defect) {
         (self.on_defect)(id, defect);
     }
+}
+
+fn served_skills(
+    targets: &[(String, Target)],
+    given: &[Skill],
+    problems: &mut Vec<String>,
+) -> HashMap<String, Vec<Arc<ServedSkill>>> {
+    for (index, skill) in given.iter().enumerate() {
+        if given[..index].iter().any(|each| each.name == skill.name) {
+            problems.push(format!("the skill {} is given two times", skill.name));
+        }
+    }
+    let mut served: HashMap<String, Arc<ServedSkill>> = HashMap::new();
+    let mut by_target = HashMap::new();
+    for (target, declared) in targets {
+        let names = target_skills(
+            target,
+            &declared.surfaces,
+            declared.options.as_ref(),
+            problems,
+        );
+        let mut skills = Vec::new();
+        for name in names {
+            if let Some(skill) = served.get(&name) {
+                skills.push(skill.clone());
+                continue;
+            }
+            match served_skill(&name, given.iter().find(|skill| skill.name == name)) {
+                Ok(skill) => {
+                    let skill = Arc::new(skill);
+                    served.insert(name, skill.clone());
+                    skills.push(skill);
+                }
+                Err(problem) => problems.push(format!(
+                    "the skill {name} of the target {target}: {problem}"
+                )),
+            }
+        }
+        by_target.insert(target.clone(), skills);
+    }
+    by_target
 }
 
 pub(crate) fn call<C>(

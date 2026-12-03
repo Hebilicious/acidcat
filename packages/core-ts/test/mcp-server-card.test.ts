@@ -6,7 +6,8 @@ import { isJsonObject } from "@acid-cat/spec-ts";
 import { defineApp, defineCapability, mcpHandler, mcpHandshake, ok } from "../src/index.ts";
 import type { McpSettings } from "../src/index.ts";
 import { webhookDelivery } from "../src/node.ts";
-import { fixture, options, toJsonSchema } from "./fixture.ts";
+import { options, toJsonSchema } from "./fixture.ts";
+import { fixture } from "./fixture-skills.ts";
 
 const CARD_URL = "https://fixture.example/mcp/server-card";
 

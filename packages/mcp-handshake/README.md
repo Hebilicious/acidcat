@@ -39,7 +39,7 @@ const mcp = Mcp.withHandshake(Mcp.toWebHandler(app, layer, options));
 - Each request gets the [headers](../../spec/surfaces/mcp.md#headers) that the handler checks: `Mcp-Method`, and for `tools/call` `Mcp-Name` and one `Mcp-Param-*` header for each argument whose property has `x-mcp-header`. To find these properties, the wrapper first asks the handler for `tools/list`, because it keeps no state.
 - A response that is not 2xx comes back unchanged.
 - A `GET` request of the [Server Card](../../spec/surfaces/mcp.md#server-card) (`<MCP URL>/server-card`) goes to the handler. The wrapper adds `2025-11-25` and `2025-06-18` to the `supportedProtocolVersions` of each remote of the card, gives the card a new `ETag`, and answers `If-None-Match` itself.
-- `initialize` returns the result of `server/discover` in the handshake's shape. `ping` returns an empty result. A notification gets 202. Any other method gets the JSON-RPC error `-32601`.
+- `initialize` returns the result of `server/discover` in the handshake's shape, without the events extension, the skills extension and `resources`, which are only for revision `2026-07-28`. `ping` returns an empty result. A notification gets 202. Any other method gets the JSON-RPC error `-32601`.
 - Results carry no `_meta`, `resultType`, `ttlMs` or `cacheScope` member. A JSON-RPC error has HTTP status 200.
 
 Because the wrapper keeps no session, it never sends `notifications/tools/list_changed`, and it declares `"tools": { "listChanged": false }`. A client that needs to see tool changes must use revision `2026-07-28` or MCP through stdio.

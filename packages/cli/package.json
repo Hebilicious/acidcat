@@ -22,6 +22,7 @@
   "files": [
     "dist",
     "conformance/fixture.acidcat.json",
+    "conformance/mcp-skills",
     "conformance/server-card.LICENSE",
     "conformance/server-card.schema.json"
   ],
@@ -63,6 +64,7 @@
     }
   },
   "devDependencies": {
+    "@acid-cat/shared-ts": "workspace:*",
     "@types/node": "catalog:",
     "playwright": "catalog:",
     "tsdown": "catalog:",

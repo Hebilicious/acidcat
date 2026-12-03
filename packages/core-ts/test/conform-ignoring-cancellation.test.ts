@@ -5,7 +5,8 @@ import { conform, serve } from "@acid-cat/cli";
 
 import { createSession, httpHandler, installWebMcp, mcpHandler } from "../src/index.ts";
 import { deadline, didNotSettle, failures, timeout } from "./deadline.ts";
-import { fixture, HoldsThatIgnoreCancellation, options } from "./fixture.ts";
+import { HoldsThatIgnoreCancellation, options } from "./fixture.ts";
+import { fixture } from "./fixture-skills.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
 const ignoring = () => options(new HoldsThatIgnoreCancellation());

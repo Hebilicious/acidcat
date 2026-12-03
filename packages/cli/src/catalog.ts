@@ -1,5 +1,5 @@
 import { canonicalText } from "@acid-cat/catalog";
-import { bundle, cliAliases, eventSchemasOf, mcpHeaderErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
+import { bundle, cliAliases, eventSchemasOf, mcpHeaderErrors, mcpOptionsErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument as Catalog, CatalogEvent } from "@acid-cat/spec-ts";
 import { Result, Schema, SchemaIssue, SchemaRepresentation } from "effect";
 import type { JsonSchema } from "effect";
@@ -23,6 +23,7 @@ const KNOWN_MEMBERS = {
   capability: ["description", "audience", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state"],
   event: ["description", "audience", "input", "payload"],
   cliOptions: ["aliases", "default"],
+  mcpOptions: ["skills"],
 };
 
 const optional = (object: JsonObject, key: string, isMember: (value: unknown) => boolean): boolean =>
@@ -124,7 +125,7 @@ function ruleErrors(catalog: Catalog): string[] {
       }
     }
   }
-  for (const target of Object.keys(catalog.targets)) errors.push(...cliAliases(catalog, target).errors);
+  for (const [name, target] of Object.entries(catalog.targets)) errors.push(...cliAliases(catalog, name).errors, ...mcpOptionsErrors(name, target));
   return errors;
 }
 
@@ -146,6 +147,9 @@ function unknownMembers(catalog: Catalog): string[] {
       ...unknown(`target ${name}`, target, KNOWN_MEMBERS.target),
       ...(isObject(target.options) && isObject(target.options.cli)
         ? unknown(`target ${name} options.cli`, target.options.cli, KNOWN_MEMBERS.cliOptions)
+        : []),
+      ...(isObject(target.options) && isObject(target.options.mcp)
+        ? unknown(`target ${name} options.mcp`, target.options.mcp, KNOWN_MEMBERS.mcpOptions)
         : []),
     ]),
     ...Object.entries(catalog.capabilities).flatMap(([id, capability]) =>

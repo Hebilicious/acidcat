@@ -5,6 +5,9 @@
   "license": "MIT",
   "private": true,
   "type": "module",
+  "imports": {
+    "#mcp-skills/*": "./mcp-skills/*"
+  },
   "dependencies": {
     "@acid-cat/catalog": "workspace:*",
     "@acid-cat/cli": "workspace:*",

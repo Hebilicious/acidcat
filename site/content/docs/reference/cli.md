@@ -110,7 +110,9 @@ Tests a running implementation of the [conformance fixture](/spec/conformance/#t
 
 A failed check of a SHOULD rule gives a warning, marked `!`, and passes. The exit code is 1 if a check fails.
 
-`conform()` and `serve()` also come from `@acid-cat/cli`, for use in code. This `serve()` is for tests only: it listens on `127.0.0.1`, on a free port, with plain HTTP.
+Through `--mcp` and `--mcp-stdio`, `conform` also tests the [skills](/spec/surfaces/mcp/#skills) of the fixture.
+
+`conform()` and `serve()` also come from `@acid-cat/cli`, for use in code. `checkMcpSkills(url, catalog, target)` runs the skill checks against any MCP server through HTTP, for a catalog and one of its targets. This `serve()` is for tests only: it listens on `127.0.0.1`, on a free port, with plain HTTP.
 
 ## Output
 

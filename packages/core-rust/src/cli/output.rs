@@ -291,7 +291,7 @@ pub(super) fn program_arguments(args: &[String]) -> &[String] {
     }
 }
 
-pub(super) fn filled(template: &str, parts: &[(&str, &str)]) -> String {
+pub(crate) fn filled(template: &str, parts: &[(&str, &str)]) -> String {
     let mut text = String::new();
     let mut rest = template;
     while let Some(open) = rest.find('{') {

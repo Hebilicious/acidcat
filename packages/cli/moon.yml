@@ -25,7 +25,7 @@ tasks:
     description: "Test canonical form, the catalog of a target, bundling, the catalog rules and the generated declarations. The test of the Rust declarations builds a program with cargo, in the target directory of core-rust."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/**/*.json", "/test-support/**/*.ts", "/schemas/**/*.json", "/packages/catalog/typescript/src/**/*.ts", "/packages/core-rust/src/**/*.rs", "/packages/core-rust/Cargo.toml", "/packages/core-rust/Cargo.lock"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/**/*.json", "/test-support/**/*.ts", "/schemas/**/*.json", "/packages/catalog/typescript/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/core-rust/src/**/*.rs", "/packages/core-rust/Cargo.toml", "/packages/core-rust/Cargo.lock"]
 
   typecheck:
     description: "Type-check the sources, tests and examples."

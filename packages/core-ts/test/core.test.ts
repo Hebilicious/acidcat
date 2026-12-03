@@ -8,7 +8,8 @@ import { z } from "zod";
 
 import { AVAILABLE, CallFailureError, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli, runMcpStdio } from "../src/index.ts";
 import type { App, CliAlias, CliOptions, ModelContextTool, Outcome } from "../src/index.ts";
-import { fixture, Holds, options, readJson, Switch, toJsonSchema, Watchers } from "./fixture.ts";
+import { Holds, options, readJson, Switch, toJsonSchema, Watchers } from "./fixture.ts";
+import { fixture } from "./fixture-skills.ts";
 import type { Context } from "./fixture.ts";
 import { until } from "../../../test-support/until.ts";
 

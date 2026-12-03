@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@acid-cat/core-ts": "workspace:*",
+    "@acid-cat/shared-ts": "workspace:*",
     "@fontsource/monaspace-argon": "catalog:",
     "@fontsource/monaspace-krypton": "catalog:",
     "@fontsource/monaspace-neon": "catalog:",

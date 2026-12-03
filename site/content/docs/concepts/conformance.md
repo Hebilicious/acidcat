@@ -48,7 +48,7 @@ Each core in the repository runs `acid-cat conform` in its tests. A core in anot
 
 ## Test an application
 
-For your own application, test the capabilities through a session, and each surface through its own clients. Use `conform` when you write a new core or a new surface.
+For your own application, test the capabilities through a session, and each surface through its own clients. Use `conform` when you write a new core or a new surface. When your MCP server serves skills, `checkMcpSkills` from `@acid-cat/cli` runs the skill checks of `conform` against it, with your catalog and your target.
 
 ## Read more
 

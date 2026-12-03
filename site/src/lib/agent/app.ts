@@ -6,6 +6,8 @@ import type { SiteContext } from "./content.ts";
 
 export const TARGET = "agents";
 
+export const SKILLS = ["acid-cat"] as const;
+
 const capability = capabilitiesFor<SiteContext>();
 
 const NotFound = z.object({ _tag: z.literal("NotFound"), path: z.string() });
@@ -68,7 +70,11 @@ export const site = defineApp<SiteContext>({
   title: "AcidCat site",
   description: "Read the documentation, the specification and the packages of AcidCat.",
   targets: {
-    [TARGET]: { surfaces: ["http", "mcp", "webmcp"], description: "Agents that read the site: MCP clients, HTTP clients and WebMCP hosts in a browser." },
+    [TARGET]: {
+      surfaces: ["http", "mcp", "webmcp"],
+      description: "Agents that read the site: MCP clients, HTTP clients and WebMCP hosts in a browser.",
+      options: { mcp: { skills: [...SKILLS] } },
+    },
   },
   capabilities: [pagesList, pageRead, pagesSearch, packagesList],
 });

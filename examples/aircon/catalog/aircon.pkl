@@ -36,6 +36,7 @@ targets {
   ["mcp"] {
     description = "Agents, through an MCP server."
     surfaces { "mcp" }
+    options { mcp { skills { "aircon" } } }
   }
   ["api"] {
     description = "Home-automation systems and scripts."

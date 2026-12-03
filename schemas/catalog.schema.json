@@ -101,6 +101,9 @@
           "properties": {
             "cli": {
               "$ref": "#/$defs/cliOptions"
+            },
+            "mcp": {
+              "$ref": "#/$defs/mcpOptions"
             }
           }
         }
@@ -144,6 +147,23 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "mcpOptions": {
+      "description": "The settings of the MCP surface. See spec/surfaces/mcp.md#skills-of-a-target.",
+      "type": "object",
+      "properties": {
+        "skills": {
+          "description": "The names of the skills that the MCP surface of the target serves.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
           }
         }
       }

@@ -38,23 +38,23 @@ export interface SiteContext {
   readonly content: () => Promise<SiteContent>;
 }
 
-export const siteContext = (read: ReadPath): SiteContext => {
-  let loading: Promise<SiteContent> | undefined;
-  const load = async (): Promise<SiteContent> => {
+/** Loads once, and loads again on the next call after a failure. */
+export const loadOnce = <T>(load: () => Promise<T>): (() => Promise<T>) => {
+  let loading: Promise<T> | undefined;
+  return () =>
+    (loading ??= load().catch((error: unknown) => {
+      loading = undefined;
+      throw error;
+    }));
+};
+
+export const siteContext = (read: ReadPath): SiteContext => ({
+  content: loadOnce(async () => {
     const response = await read(CONTENT_PATH);
     if (!response.ok) throw new Error(`${CONTENT_PATH} answered ${response.status}.`);
     return SiteContent.parse(await response.json());
-  };
-  return {
-    content: () => {
-      loading ??= load().catch((error: unknown) => {
-        loading = undefined;
-        throw error;
-      });
-      return loading;
-    },
-  };
-};
+  }),
+});
 
 export const normalizePath = (path: string): string => {
   const pathname = URL.canParse(path) ? new URL(path).pathname : path.split(/[?#]/, 1)[0] ?? "";

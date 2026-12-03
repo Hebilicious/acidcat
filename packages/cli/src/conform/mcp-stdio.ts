@@ -7,7 +7,10 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { isObject, memberOf } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { abortable, Checks, expect, expectEqual, orStop, until } from "./check.ts";
+import { MCP_SKILLS_EXTENSION } from "@acid-cat/spec-ts";
+
+import { abortable, Checks, expect, expectEqual, fixture, orStop, until } from "./check.ts";
+import { checkSkills } from "./mcp-skills.ts";
 import { checkEvents, checkTools, META, subscriptionOf } from "./mcp.ts";
 import type { Channel, EventStream, Message } from "./mcp.ts";
 import type { PollSettings } from "./poll.ts";
@@ -58,6 +61,7 @@ export async function checkMcpStdio(command: readonly string[], options: { reado
     }
   }
   all.push(await checkLines(command, options));
+  all.push(await checkStdioSkills(command, options));
   all.push(await checkStdioEvents(command, options));
   return all;
 }
@@ -71,6 +75,23 @@ async function checkStdioEvents(command: readonly string[], options: { readonly 
   } finally {
     controller.abort();
   }
+  return checks;
+}
+
+async function checkStdioSkills(command: readonly string[], options: { readonly deadline: number; readonly signal?: AbortSignal | undefined }): Promise<Checks> {
+  const checks = new Checks("mcp-stdio skills", options.deadline, options.signal);
+  const controller = new AbortController();
+  const server = startRaw(command, orStop(controller.signal, options.signal));
+  try {
+    await checkSkills(checks, stdioChannel(server), fixture, "mcp");
+  } finally {
+    controller.abort();
+  }
+  await checks.run("the capabilities of initialize have no skills", `${RULE}`, async (signal) => {
+    const handshakeServer = startRaw(command, signal);
+    const capabilities = memberOf(memberOf(await handshake(handshakeServer), "result"), "capabilities");
+    expect(memberOf(capabilities, "resources") === undefined && memberOf(memberOf(capabilities, "extensions"), MCP_SKILLS_EXTENSION) === undefined, `the capabilities of initialize must have no skills, got ${JSON.stringify(capabilities)}`);
+  });
   return checks;
 }
 

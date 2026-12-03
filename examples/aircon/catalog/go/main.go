@@ -41,7 +41,7 @@ func airconCatalog() *catalog.Catalog {
 				"restore":      schema{"capability": "aircon.status.restore"},
 			}, "default": "status"},
 		}}).
-		Target("mcp", catalog.Target{Description: "Agents, through an MCP server.", Surfaces: []string{"mcp"}}).
+		Target("mcp", catalog.Target{Description: "Agents, through an MCP server.", Surfaces: []string{"mcp"}, Options: schema{"mcp": schema{"skills": []string{"aircon"}}}}).
 		Target("api", catalog.Target{Description: "Home-automation systems and scripts.", Surfaces: []string{"http"}})
 
 	mode := c.Type("Mode", schema{"enum": []any{"cool", "heat", "dry", "fan", "auto"}})

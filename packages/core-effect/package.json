@@ -109,7 +109,8 @@
   "dependencies": {
     "@acid-cat/catalog": "workspace:*",
     "@acid-cat/mcp-handshake": "workspace:*",
-    "@acid-cat/spec-ts": "workspace:*"
+    "@acid-cat/spec-ts": "workspace:*",
+    "yaml": "catalog:"
   },
   "peerDependencies": {
     "@effect/platform-node": "catalog:peers",

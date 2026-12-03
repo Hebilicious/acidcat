@@ -5,7 +5,8 @@ import { conform, serve } from "@acid-cat/cli";
 
 import { httpHandler, mcpHandler } from "../src/index.ts";
 import { deadline, didNotSettle, failures, timeout } from "./deadline.ts";
-import { fixture, Holds, options, WatchersThatIgnoreCancellation } from "./fixture.ts";
+import { Holds, options, WatchersThatIgnoreCancellation } from "./fixture.ts";
+import { fixture } from "./fixture-skills.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
 test("acid-cat conform fails only the cancellation checks of events of an implementation whose subscriptions ignore cancellation", { timeout }, async (t) => {

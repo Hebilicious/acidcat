@@ -1,0 +1,9 @@
+import { check, checkMcpSkills } from "@acid-cat/cli";
+import type { Catalog } from "@acid-cat/cli";
+
+const [url, text, target] = process.argv.slice(2);
+if (url === undefined || text === undefined || target === undefined) throw new TypeError("Give the URL of the MCP server, the catalog and the target.");
+const catalog: unknown = JSON.parse(text);
+const isCatalog = (value: unknown): value is Catalog => check(value).errors.length === 0;
+if (!isCatalog(catalog)) throw new TypeError(`The catalog does not conform: ${check(catalog).errors.join("; ")}`);
+process.stdout.write(JSON.stringify(await checkMcpSkills(url, catalog, target)));
