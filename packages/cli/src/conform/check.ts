@@ -30,7 +30,14 @@ export const isOutcome = (value: unknown): value is Outcome<unknown, unknown> =>
   return !("ok" in value) && CALL_FAILURE_KINDS.some((kind) => kind === value.kind) && typeof value.message === "string";
 };
 
-export const pageItems = (first: number, last: number): readonly { readonly n: number }[] => Array.from({ length: last - first + 1 }, (_, index) => ({ n: first + index }));
+export const pageItems = (first: number, last: number, keep: (n: number) => boolean = () => true): readonly { readonly n: number; readonly parity: string }[] =>
+  Array.from({ length: last - first + 1 }, (_, index) => first + index)
+    .filter(keep)
+    .map((n) => ({ n, parity: n % 2 === 0 ? "even" : "odd" }));
+
+export const isEven = (n: number): boolean => n % 2 === 0;
+
+export const EVEN_FILTER = [{ field: "parity", op: "=", values: ["even"] }] as const;
 
 export const idsOf = (target: string): string[] => Object.keys(targetCatalog(fixture, target).capabilities).sort();
 

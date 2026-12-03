@@ -9,7 +9,7 @@ Return a collection that can become large in pages:
 - **Input:** `limit` is an integer from 1 to a maximum that the capability sets. `cursor` is an optional string from a previous page.
 - **Output:** `items` is an array. Its `maxItems` is the maximum. `nextCursor` is a string, or `null` if there are no more items.
 
-The [CLI surface](../surfaces/cli.md#pages) follows the cursors of a capability that uses this convention, and writes every item in one value.
+The [CLI surface](../surfaces/cli.md#pages) follows the cursors of a capability that uses this convention, and writes every item in one value. The [filters convention](filters.md) lets a client ask only for the items whose fields have some values.
 
 If the collection changes and the cursor cannot continue, the capability returns a failure. It MUST NOT skip or repeat items.
 

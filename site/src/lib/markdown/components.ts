@@ -178,7 +178,7 @@ const components: Readonly<Record<string, Component>> = {
   },
 
   CatalogSteps: () => {
-    const steps = ["Start", "Declare a target", "Share a type", "Declare a capability", "Declare an event", "Check the rules", "Render canonical JSON"] as const;
+    const steps = ["Start", "Declare a target", "Share a type", "Declare a capability", "Declare an event", "Write the filters of an item schema", "Check the rules", "Render canonical JSON"] as const;
     type Calls = Readonly<Record<(typeof steps)[number], string>>;
     const calls: Readonly<Partial<Record<string, Calls>>> = {
       pkl: {
@@ -187,6 +187,7 @@ const components: Readonly<Record<string, Component>> = {
         "Share a type": '`types { … }`, then `module.ref("Name")`',
         "Declare a capability": "`capabilities { … }`",
         "Declare an event": "`events { … }`",
+        "Write the filters of an item schema": "`module.where(item)`",
         "Check the rules": "While you write",
         "Render canonical JSON": "`pkl eval`, then `acid-cat format`",
       },
@@ -196,6 +197,7 @@ const components: Readonly<Record<string, Component>> = {
         "Share a type": "`c.type(name, {…})`",
         "Declare a capability": "`.capability(id, {…})`",
         "Declare an event": "`.event(id, {…})`",
+        "Write the filters of an item schema": "`c.where(item)`",
         "Check the rules": "`.validate()`",
         "Render canonical JSON": "`.render()`",
       },
@@ -205,6 +207,7 @@ const components: Readonly<Record<string, Component>> = {
         "Share a type": "`c.type(name, {…})`",
         "Declare a capability": "`.capability(id, …)`",
         "Declare an event": "`.event(id, …)`",
+        "Write the filters of an item schema": "`c.where(item)`",
         "Check the rules": "`.validate()`",
         "Render canonical JSON": "`.render()`",
       },
@@ -214,6 +217,7 @@ const components: Readonly<Record<string, Component>> = {
         "Share a type": "`c.Type(name, …)`",
         "Declare a capability": "`.Capability(id, …)`",
         "Declare an event": "`.Event(id, …)`",
+        "Write the filters of an item schema": "`c.Where(item)`",
         "Check the rules": "`.Validate()`",
         "Render canonical JSON": "`.Render()`",
       },
@@ -223,6 +227,7 @@ const components: Readonly<Record<string, Component>> = {
         "Share a type": "`c.r#type(name, json!({…}))`",
         "Declare a capability": "`.capability(id, …)`",
         "Declare an event": "`.event(id, …)`",
+        "Write the filters of an item schema": "`c.r#where(&item)`",
         "Check the rules": "`.validate()`",
         "Render canonical JSON": "`.render()`",
       },

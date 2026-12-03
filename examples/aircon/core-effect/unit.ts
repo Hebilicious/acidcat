@@ -69,9 +69,10 @@ const READINGS: readonly Reading[] = Array.from({ length: 24 }, (_, hour) => ({
 
 export const readingsList = Capability.make({
   ...catalog.airconReadingsList,
-  run: ({ limit = 10, cursor = "0" }) => {
+  run: ({ limit = 10, cursor = "0", where }) => {
     const first = Number(cursor);
-    return Effect.succeed({ items: READINGS.slice(first, first + limit), nextCursor: first + limit < READINGS.length ? String(first + limit) : null });
+    const matching = READINGS.filter((reading) => App.whereMatches(where, reading));
+    return Effect.succeed({ items: matching.slice(first, first + limit), nextCursor: first + limit < matching.length ? String(first + limit) : null });
   },
 });
 

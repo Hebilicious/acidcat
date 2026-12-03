@@ -80,6 +80,18 @@ export const aircon = App.make({
 - `availability`: an optional Effect that gives a `SubscriptionRef` of availability values. Without it, the capability is always available.
 - `state`: an optional `{ schema, value }`, the [state](../../spec/invocation.md#state) schema and an Effect that gives a `SubscriptionRef`. The schema must encode synchronously, because a handle's `getSnapshot` is synchronous; otherwise `Handles.make` fails and names the capability.
 - An `identifier` annotation on a shared type makes it a named type in `$defs`.
+- A capability that takes [filters](../../spec/extensions/filters.md) has the input property `where`: an array of a union of filters, one for each filterable field of the items. Write its schema with a catalog library, such as `catalog.where(reading)` of `@acid-cat/catalog`, and [generate the declarations](#write-the-catalog): the input is then an Effect Schema with a union of structs, one for each field. `App.whereMatches(where, item)` tells whether an item matches each filter, so `run` can filter a list before it takes a page:
+
+  ```ts
+  ...catalog.airconReadingsList,
+  run: ({ limit = 10, cursor = "0", where }) => {
+    const matching = READINGS.filter((reading) => App.whereMatches(where, reading));
+    const first = Number(cursor);
+    return Effect.succeed({ items: matching.slice(first, first + limit), nextCursor: first + limit < matching.length ? String(first + limit) : null });
+  },
+  ```
+
+  A provider that reads a database gives the filters to its query.
 
 The result keeps the literal type of `id` (`typeof powerSet.id`), and requires the services that `run`, `availability` and `state` need.
 
@@ -670,6 +682,7 @@ node cli.ts status --json           # {"power": false, "mode": "cool", …}
 - In each form, a capability with no output schema writes nothing for its value, also through an alias, `call` or `Capability.forward`. A capability whose output schema allows `null` writes `null` in the JSON form.
 - A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form, through the standard output of `Stdio`: no quotes, no escapes and no line feed after it. A format of the human form does not apply to it, and `list` gives its `mediaType`. Give the keyword with `App.withJsonSchema(Schema.String, { type: "string", contentMediaType: "text/csv" })`.
 - A capability whose input has a string `cursor` and whose output has an array `items` and `nextCursor`, a [page output](../../spec/surfaces/cli.md#pages), writes every item in one value: the command line calls the capability again with the `nextCursor` of each page, until a page has no string `nextCursor`. `--limit` is the total number of items, and each call asks for the items that are still needed, up to the `maximum` of `limit`. `call` and each alias do the same. MCP, HTTP and WebMCP still give one page for each call.
+- The flag `--where` of the input property `where` is a [filter flag](../../spec/surfaces/cli.md#filters). Each value is one filter: `--where mode=cool,dry` keeps the items whose `mode` is one of the values, and `--where fan!=auto` the items whose `fan` is none of them. All the filters apply. One value that is JSON text of an array gives all the filters. The usage is `[--where <filter>...]`, and the help of a command, of an alias and of an event ends with the filter list: `Filters (--where <field>=<value>,... or <field>!=<value>,...):`, then one line such as `  mode=<cool|heat>` for each field. An operator other than `=` and `!=`, a field that has no filter schema, no values, or a value that the field schema does not accept, such as a value above its `maximum`, stops the command with exit code 3. The message names the field, and the operator or the value. For a value that the field schema does not accept, it also gives the field schema. A page output gives the same `where` to each call.
 - The value `-` reads a value from the standard input of `Stdio` ([standard input](../../spec/surfaces/cli.md#standard-input)): the value of a flag that takes JSON text, the value of the flag of a string property with `contentMediaType` (a document input, with the usage `<document>`), and the JSON input of `call`, `watch` and an alias. Give the keyword on a property with `Schema.String.annotate({ contentMediaType: "text/plain" })`. The command line reads standard input only for such a value `-`.
 - `Cli.command` throws at startup on two formats for one id, or a format for an id outside the target.
 

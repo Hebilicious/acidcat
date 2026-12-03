@@ -39,6 +39,11 @@ test("readings gives one page of readings, with the limit and the cursor of its 
   assert.deepEqual(await client().readings({ cursor: "21" }), { ok: true, value: { items: READINGS.slice(21), nextCursor: null } });
 });
 
+test("readings keeps the readings that match the filters of where", async () => {
+  const where = [{ field: "fan", op: "!=", values: ["auto"] }] as const;
+  assert.deepEqual(await client().readings({ where }), { ok: true, value: { items: READINGS.filter(({ fan }) => fan !== "auto").slice(0, 10), nextCursor: "10" } });
+});
+
 test("a call failure rejects", async () => {
   await assert.rejects(async () => await client().setTemperature(40), (error: Error) => error.message.includes("celsius"));
 });

@@ -194,3 +194,13 @@ pub(crate) const DEFAULT_HAS_RESERVED_FLAG_MESSAGE: &str =
     "{where}: the default alias {name} has the flag {flag}, which is a flag of the command line";
 pub(crate) const FLAG_OF_DEFAULT_MESSAGE: &str =
     "{where}: the alias {name} has the name of a flag of the default alias {default}";
+
+pub(crate) mod filter_messages {
+    pub const NO_OPERATOR: &str = "The filter {filter} of --where has no operator. Use = or !=.";
+    pub const OTHER_OPERATOR: &str = "The filter {filter} of --where has the operator {operator} after the field {field}. Use = or !=.";
+    pub const UNKNOWN_FIELD: &str = "The filter {filter} of --where has the field {field}, which is not a filter field. The filter fields are: {fields}.";
+    pub const NO_VALUE: &str = "The filter {filter} of --where has no value for the field {field}.";
+    pub const REFUSED_VALUE: &str = "The value {value} of the field {field} in the filter {filter} of --where does not match the schema of the field: {schema}.";
+    pub const HELP_HEADER: &str = "Filters (--where <field>=<value>,... or <field>!=<value>,...):";
+    pub const HELP_LINE: &str = "  {field}=<{value}>";
+}

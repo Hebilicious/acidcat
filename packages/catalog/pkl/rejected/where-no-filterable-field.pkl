@@ -1,0 +1,14 @@
+// pkl eval fails with: The item schema has no filterable field
+amends "../Catalog.pkl"
+
+targets { ["cli"] { surfaces { "cli" } } }
+capabilities {
+  ["notes.list"] {
+    description = "List the notes."
+    audience { "cli" }
+    input {
+      type = "object"
+      properties { where = module.where(new Dynamic { type = "object"; properties { tags { type = "array" } } }) }
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import { canonicalText } from "./canonical.ts";
+import { byCodePoint, canonicalText } from "./canonical.ts";
 
 export { canonicalText } from "./canonical.ts";
 
@@ -49,6 +49,8 @@ const ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*(\.[a-z][a-z0-9]*(-[a-z0-9]+)*)+$/;
 const NAME = /^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)?$/;
 const TYPE_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const REFERENCE = /^#\/\$defs\/([A-Za-z][A-Za-z0-9_]*)$/;
+const FILTERABLE_TYPES = new Set(["string", "integer", "number", "boolean"]);
+const WHERE_DESCRIPTION = "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).";
 
 export class Catalog {
   readonly #title: string | undefined;
@@ -74,6 +76,45 @@ export class Catalog {
     if (this.#types.has(name)) throw new Error(`The type ${name} is declared twice`);
     this.#types.set(name, schema);
     return { $ref: `#/$defs/${name}` };
+  }
+
+  /**
+   * The schema of the input property `where` (spec/extensions/filters.md): one filter schema for each filterable field
+   * of the item schema, in code point order. The item schema, and each of its properties, can reference a declared
+   * type. Throws when the item schema has no filterable field.
+   */
+  where(item: Schema): Schema {
+    const properties = this.#resolve(item).properties;
+    const fields = isJsonObject(properties)
+      ? Object.keys(properties)
+          .sort(byCodePoint)
+          .flatMap((field) => {
+            const schema = properties[field];
+            return isJsonObject(schema) && this.#isFilterable(schema) ? [[field, schema] as const] : [];
+          })
+      : [];
+    if (fields.length === 0) throw new Error("The item schema has no filterable field: an enum of strings, a string, an integer, a number or a boolean");
+    return {
+      description: WHERE_DESCRIPTION,
+      items: {
+        anyOf: fields.map(([field, schema]) => ({
+          properties: {
+            field: { const: field },
+            op: { enum: ["=", "!="] },
+            values: { items: schema, minItems: 1, type: "array" },
+          },
+          required: ["field", "op", "values"],
+          type: "object",
+        })),
+      },
+      type: "array",
+    };
+  }
+
+  #isFilterable(schema: Schema): boolean {
+    const { enum: values, type } = this.#resolve(schema);
+    const isEnumOfStrings = Array.isArray(values) && values.length > 0 && values.every((value: unknown) => typeof value === "string");
+    return isEnumOfStrings || (typeof type === "string" && FILTERABLE_TYPES.has(type));
   }
 
   capability(id: string, options: CapabilityOptions): this {

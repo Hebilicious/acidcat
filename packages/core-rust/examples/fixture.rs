@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use acid_cat_core::{
     App, Application, Availability, CapabilityDefinition, Defect, Emitted, EventDefinition,
-    Provider, Skill, Target, fail,
+    FilterOp, Provider, Skill, Target, fail,
 };
 
 type Capability = acid_cat_core::Capability<Fixture>;
@@ -266,6 +266,55 @@ struct Tick {
     n: i64,
 }
 
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Parity {
+    Even,
+    Odd,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Numbered {
+    #[schemars(range(min = 1, max = 100))]
+    n: i64,
+    parity: Parity,
+}
+
+impl Numbered {
+    fn new(n: i64) -> Self {
+        let parity = if n % 2 == 0 {
+            Parity::Even
+        } else {
+            Parity::Odd
+        };
+        Numbered { n, parity }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "field", rename_all = "lowercase")]
+enum Filter {
+    N {
+        op: FilterOp,
+        #[schemars(length(min = 1), inner(range(min = 1, max = 100)))]
+        values: Vec<i64>,
+    },
+    Parity {
+        op: FilterOp,
+        #[schemars(length(min = 1))]
+        values: Vec<Parity>,
+    },
+}
+
+impl Filter {
+    fn keeps(&self, item: &Numbered) -> bool {
+        match self {
+            Filter::N { op, values } => op.keeps(values, &item.n),
+            Filter::Parity { op, values } => op.keeps(values, &item.parity),
+        }
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct Pages {
     #[schemars(range(min = 0, max = 100))]
@@ -273,13 +322,15 @@ struct Pages {
     #[schemars(range(min = 1, max = 10))]
     limit: Option<i64>,
     cursor: Option<String>,
+    #[serde(rename = "where")]
+    filters: Option<Vec<Filter>>,
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct Page {
     #[schemars(length(max = 10))]
-    items: Vec<Tick>,
+    items: Vec<Numbered>,
     #[schemars(required, extend("type" = ["string", "null"]))]
     next_cursor: Option<String>,
 }
@@ -296,13 +347,20 @@ fn page(
         count,
         limit,
         cursor,
+        filters,
     }: Pages,
 ) -> Page {
-    let first = after(cursor.as_deref());
-    let last = count.min(first + limit.unwrap_or(10) - 1);
+    let filters = filters.unwrap_or_default();
+    let mut matching = (after(cursor.as_deref())..=count)
+        .map(Numbered::new)
+        .filter(|item| filters.iter().all(|filter| filter.keeps(item)))
+        .peekable();
+    let limit = usize::try_from(limit.unwrap_or(10)).unwrap_or_default();
+    let items: Vec<Numbered> = matching.by_ref().take(limit).collect();
+    let more = matching.peek().is_some();
     Page {
-        items: (first..=last).map(|n| Tick { n }).collect(),
-        next_cursor: (last < count).then(|| last.to_string()),
+        next_cursor: items.last().filter(|_| more).map(|item| item.n.to_string()),
+        items,
     }
 }
 
@@ -585,7 +643,7 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
             &provider,
             Capability::new(
                 "fixture.pages",
-                "Return the page of the items n = 1 to count after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
+                "Return the page of the items n = 1 to count that match where, after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
             )
             .audience(["mcp", "cli", "api"])
             .read_only()

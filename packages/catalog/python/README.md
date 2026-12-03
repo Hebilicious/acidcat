@@ -41,6 +41,7 @@ The full example, a weather station, is [`examples/weather.py`](examples/weather
 
 - `event()` declares an [event](../../../spec/events.md). Clients subscribe to it and get its payload in each occurrence. A payload is an object, or a reference to a type that is an object.
 - `read_only`, `destructive` and `idempotent` are a capability's [hints](../../../spec/catalog.md#capabilities) for clients. A hint you leave out is not in the catalog.
+- `where(item)` writes the schema of the input property `where` from an item schema, as [filters](../../../spec/extensions/filters.md) tells: one filter schema for each filterable field. The item schema, and each of its properties, can reference a type that you declared before. It raises `CatalogError` when the item schema has no filterable field.
 - `validate()` lists the rules that the catalog breaks. `render()` raises `CatalogError` for a catalog that breaks any rule.
 
 ## Tests
@@ -52,5 +53,6 @@ Run `moon run catalog-python:test`. The tests compare the library's output, byte
 | [`examples/weather.acidcat.json`](examples/weather.acidcat.json) | The weather-station catalog |
 | [`../testdata/canonical.acidcat.json`](../testdata/canonical.acidcat.json) | The canonical form of [`../testdata/canonical.json`](../testdata/canonical.json): values that languages write differently by default |
 | [`../testdata/hints.acidcat.json`](../testdata/hints.acidcat.json) | Each hint of a capability, in canonical order |
+| [`../testdata/where.acidcat.json`](../testdata/where.acidcat.json) | The [filters](../../../spec/extensions/filters.md) of an item schema: each kind of filterable field, a reference to a type, and two fields that are not filterable |
 
 The air-conditioner example writes its catalog with this library in [`examples/aircon/catalog/python.py`](../../../examples/aircon/catalog/python.py), and its test compares the output with the Pkl catalog. The root `moon run check` checks that each committed catalog file is in canonical form.

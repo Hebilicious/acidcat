@@ -11,7 +11,7 @@ import { assertHelp } from "./help.ts";
 import type { Run } from "./run.ts";
 import { endsWith } from "./run.ts";
 import type { Stoppable } from "./run.ts";
-import { assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 
 const aircon = new URL("target/debug/aircon", new URL("../core-rust/", import.meta.url)).pathname;
 
@@ -97,6 +97,10 @@ test("with AIRCON_URL, the Rust command line checks the server once, on the firs
 
 test("the Rust command line prints every reading of aircon.readings.list, and --limit forwards only the pages that it needs", async (context) => {
   await assertReadingsPages(context, [aircon]);
+});
+
+test("the Rust command line filters the readings with --where", async (context) => {
+  await assertReadingsFilters(context, [aircon]);
 });
 
 test("aircon.status.export writes a file through the command line, and through its alias export with the path as a positional argument", async (context) => {

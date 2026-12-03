@@ -188,7 +188,14 @@ def aircon_catalog() -> Catalog:
         description="List the readings of the unit, one each hour of the last day, the oldest first.",
         audience=controls,
         read_only=True,
-        input={"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 10}, "cursor": {"type": "string", "pattern": "^[0-9]+$"}}},
+        input={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10},
+                "cursor": {"type": "string", "pattern": "^[0-9]+$"},
+                "where": catalog.where(reading),
+            },
+        },
         output={
             "type": "object",
             "required": ["items", "nextCursor"],

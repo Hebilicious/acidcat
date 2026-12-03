@@ -17,7 +17,7 @@ import { serve } from "@acid-cat/core-ts/node";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
-import { assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -220,6 +220,10 @@ test("with AIRCON_URL, the TypeScript command line checks the server once, on th
 
 test("the core-ts command line prints every reading of aircon.readings.list, and --limit forwards only the pages that it needs", async (context) => {
   await assertReadingsPages(context, [process.execPath, program]);
+});
+
+test("the core-ts command line filters the readings with --where", async (context) => {
+  await assertReadingsFilters(context, [process.execPath, program]);
 });
 
 test("aircon.status.export writes a file through the command line, and through its alias export with the path as a positional argument", async (context) => {

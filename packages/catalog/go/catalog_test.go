@@ -120,6 +120,43 @@ func TestWritesTheHintsOfACapabilityInCanonicalOrder(t *testing.T) {
 	expectBytes(t, rendered, "../testdata/hints.acidcat.json")
 }
 
+func TestWritesTheFiltersOfAnItemSchema(t *testing.T) {
+	c := catalog.New("", "").Target("agents", catalog.Target{Surfaces: []string{"mcp"}})
+	size := c.Type("Size", catalog.Schema{"type": "string", "enum": []any{"small", "large"}})
+	part := c.Type("Part", catalog.Schema{
+		"type": "object",
+		"properties": catalog.Schema{
+			"name":       catalog.Schema{"type": "string"},
+			"size":       size,
+			"finish":     catalog.Schema{"enum": []any{"matte", "gloss"}},
+			"count":      catalog.Schema{"type": "integer"},
+			"weight":     catalog.Schema{"type": "number"},
+			"stocked":    catalog.Schema{"type": "boolean"},
+			"dimensions": catalog.Schema{"type": "object"},
+			"tags":       catalog.Schema{"type": "array", "items": catalog.Schema{"type": "string"}},
+		},
+	})
+	rendered, err := c.Capability("parts.list", catalog.Capability{
+		Description: "List the parts that match the filters.",
+		Audience:    []string{"agents"},
+		ReadOnly:    true,
+		Input:       catalog.Schema{"type": "object", "properties": catalog.Schema{"where": c.Where(part)}},
+		Output:      catalog.Schema{"type": "array", "items": part},
+	}).Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectBytes(t, rendered, "../testdata/where.acidcat.json")
+}
+
+func TestRefusesFiltersForAnItemSchemaWithNoFilterableField(t *testing.T) {
+	c := catalog.New("", "")
+	c.Where(catalog.Schema{"type": "object", "properties": catalog.Schema{"tags": catalog.Schema{"type": "array"}}})
+	if _, err := c.Render(); err == nil || !strings.Contains(err.Error(), "no filterable field") {
+		t.Fatalf("Render should refuse filters with no filterable field, got %v", err)
+	}
+}
+
 func expectBytes(t *testing.T, rendered, path string) {
 	t.Helper()
 	expected, err := os.ReadFile(path)

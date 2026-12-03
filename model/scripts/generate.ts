@@ -346,6 +346,10 @@ const mcpSkillMediaTypes = [
   ["MCP_SKILL_BINARY_MEDIA_TYPE", string(field(facts, "mcpSkillBinaryMediaType"))],
 ] as const;
 const mcpSkillMessages = list(field(facts, "mcpSkillMessages")).map(pair).map(([key, template]) => [string(key), string(template)] as const);
+const filterMessages = list(field(facts, "filterMessages")).map(pair).map(([key, template]) => [string(key), string(template)] as const);
+const filterHelp = field(facts, "filterHelp");
+const filterHelpHeader = string(field(filterHelp, "header"));
+const filterHelpLine = string(field(filterHelp, "line"));
 const mcpResourceNotFound = string(field(facts, "mcpResourceNotFound"));
 const mcpSkillNotFound = string(field(facts, "mcpSkillNotFound"));
 const mcpHeartbeatMinMs = integer(field(facts, "mcpHeartbeatMinMs"));
@@ -587,6 +591,66 @@ const aliasCases = {
   },
 };
 
+const filterState = modelState("cli-filter-cases.qnt", "cliFilterCases");
+const filterTemplates = new Map(filterMessages);
+
+const FILTER_FIELD_SCHEMAS: { readonly [name: string]: { readonly [keyword: string]: unknown } } = {
+  b: { type: "boolean" },
+  n: { maximum: 4, minimum: 0, type: "integer" },
+  p: { enum: ["e", "o"], type: "string" },
+  s: { maxLength: 1, type: "string" },
+};
+
+const filterSchema = (name: string): { readonly [keyword: string]: unknown } => {
+  const schema = FILTER_FIELD_SCHEMAS[name];
+  if (schema === undefined) throw new Error(`The filter field ${name} has no schema in the generator.`);
+  return schema;
+};
+
+const canonical = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (isRecord(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+  return JSON.stringify(value);
+};
+
+const filledFilter = (key: string, parts: readonly (readonly [string, string])[]): string => {
+  const template = filterTemplates.get(key);
+  if (template === undefined) throw new Error(`${key} is not a message of the filters.`);
+  const values = new Map(parts);
+  const fieldName = values.get("field");
+  if (fieldName !== undefined && key === "refusedValue") values.set("schema", canonical(filterSchema(fieldName)));
+  return template.replaceAll(/\{(\w+)\}/g, (_, name: string) => {
+    const value = values.get(name);
+    if (value === undefined) throw new Error(`The message ${key} has no part ${name}.`);
+    return value;
+  });
+};
+
+const typedValue = (fieldName: string, value: string): unknown => {
+  const { type } = filterSchema(fieldName);
+  if (type === "boolean") return value === "true";
+  return type === "integer" ? Number(value) : value;
+};
+
+const filtersRead = (value: unknown): { readonly filters: readonly unknown[] } | { readonly error: string } => {
+  const { tag, value: read } = variant(value, ["Filters", "FiltersRefused"]);
+  if (tag === "FiltersRefused") return { error: filledFilter(string(field(read, "key")), list(field(read, "parts")).map(pair).map(([name, part]) => [string(name), text(part)] as const)) };
+  return {
+    filters: list(read).map((filter) => {
+      const fieldName = text(field(filter, "field"));
+      return { field: fieldName, op: text(field(filter, "op")), values: list(field(filter, "values")).map((each) => typedValue(fieldName, text(each))) };
+    }),
+  };
+};
+
+const filterCases = {
+  fields: list(field(filterState, "filterFields")).map((each) => {
+    const name = text(field(each, "name"));
+    return { field: name, schema: filterSchema(name) };
+  }),
+  cases: list(field(filterState, "filterCases")).map((each) => ({ texts: list(field(each, "texts")).map(text), ...filtersRead(field(each, "read")) })),
+};
+
 const asciiJson = (value: unknown): string =>
   JSON.stringify(value).replaceAll(/[^\u0020-\u007E]/g, (character) => `\\u${(character.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`);
 
@@ -605,6 +669,7 @@ const casesFile = (fixture: object): string => `{\n${Object.entries(fixture)
 
 const casesJson = casesFile(cases);
 const aliasCasesJson = casesFile(aliasCases);
+const filterCasesJson = casesFile(filterCases);
 
 const typescriptList = (name: string, items: readonly string[]): string => `export const ${name}: readonly string[] = [${items.map((item) => JSON.stringify(item)).join(", ")}];`;
 
@@ -731,6 +796,10 @@ const specFacts = [
   ),
   "",
   typescriptRecord("ALIAS_MESSAGES", aliasMessages.map(([key, template]) => [key, JSON.stringify(template)] as const)),
+  "",
+  typescriptRecord("FILTER_MESSAGES", filterMessages.map(([key, template]) => [key, JSON.stringify(template)] as const)),
+  "",
+  typescriptRecord("FILTER_HELP", [["header", JSON.stringify(filterHelpHeader)], ["line", JSON.stringify(filterHelpLine)]]),
   "",
 ].join("\n");
 
@@ -877,6 +946,12 @@ const rustFacts = [
   "",
   ...aliasMessages.map(([key, template]) => rustConst(`${snake(key)}_MESSAGE`, "&str", rustString(template))),
   "",
+  "pub(crate) mod filter_messages {",
+  ...filterMessages.map(([key, template]) => rustConst(snake(key), "&str", rustString(template), "    ", "pub")),
+  rustConst("HELP_HEADER", "&str", rustString(filterHelpHeader), "    ", "pub"),
+  rustConst("HELP_LINE", "&str", rustString(filterHelpLine), "    ", "pub"),
+  "}",
+  "",
 ].join("\n");
 
 const outputs: readonly (readonly [string, string])[] = [
@@ -888,6 +963,8 @@ const outputs: readonly (readonly [string, string])[] = [
   ["packages/core-rust/tests/fixtures/cli_output_cases.json", casesJson],
   ["packages/spec-ts/test/fixtures/cli-alias-cases.json", aliasCasesJson],
   ["packages/core-rust/tests/fixtures/cli_alias_cases.json", aliasCasesJson],
+  ["packages/spec-ts/test/fixtures/cli-filter-cases.json", filterCasesJson],
+  ["packages/core-rust/tests/fixtures/cli_filter_cases.json", filterCasesJson],
 ];
 
 const read = (path: string): string | undefined => {

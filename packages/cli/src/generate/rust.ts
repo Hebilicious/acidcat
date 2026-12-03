@@ -20,6 +20,7 @@ const VALUE_ONLY_KEYWORDS = new Set([
 const SHAPE_KEYWORDS = new Set(["$ref", "type", "enum", "properties", "required", "items", "additionalProperties"]);
 
 const TAG = "_tag";
+const WHERE = "where";
 const VALUE = "serde_json::Value";
 const OBJECT = "serde_json::Map<String, serde_json::Value>";
 const DERIVE = "#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]";
@@ -101,6 +102,21 @@ function referencedName(definitionNames: ReadonlySet<string>, schema: JsonObject
   return name !== undefined && definitionNames.has(name) && isPlain(schema) && !others ? name : undefined;
 }
 
+function filterSchemas(schema: unknown): readonly (readonly [variant: string, field: string, values: unknown])[] | undefined {
+  if (!isJsonObject(schema) || schema.type !== "array" || !isJsonObject(schema.items) || !Array.isArray(schema.items.anyOf)) return undefined;
+  const filters: (readonly [string, string, unknown])[] = [];
+  const variantName = uniqueNames([...KEYWORDS]);
+  for (const filter of schema.items.anyOf) {
+    const properties = isJsonObject(filter) && isJsonObject(filter.properties) ? filter.properties : {};
+    const field = isJsonObject(properties.field) ? properties.field.const : undefined;
+    const values = isJsonObject(properties.values) ? properties.values : {};
+    if (typeof field !== "string" || values.type !== "array" || values.items === undefined) return undefined;
+    const variant = words(field);
+    filters.push([variantName(/^[A-Za-z]/u.test(variant) ? variant : `Field${variant}`), field, values.items]);
+  }
+  return filters.length === 0 ? undefined : filters;
+}
+
 function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlySet<string>, unique: (base: string) => string) {
   const blocks: string[] = [];
 
@@ -110,7 +126,7 @@ function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlyS
     const listed = Object.entries(properties).filter(([property]) => !(failure && property === TAG));
     return listed.flatMap(([property, child]) => {
       const name = fieldName(snakeCase(property));
-      const type = formOf(child, owner + words(property));
+      const type = (property === WHERE ? filtersForm(child, owner + words(property)) : undefined) ?? formOf(child, owner + words(property));
       const optional = !required.includes(property);
       return [
         ...(name === property ? [] : [`#[serde(rename = ${rustString(property)})]`]),
@@ -151,6 +167,22 @@ function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlyS
     if (type === "array") return `Vec<${schema.items === undefined ? VALUE : formOf(schema.items, `${hint}Item`)}>`;
     if (type === "object" && objectShape(schema) !== undefined && !Object.hasOwn(schema, "required")) return OBJECT;
     return VALUE;
+  }
+
+  function filtersForm(schema: unknown, hint: string): string | undefined {
+    const filters = filterSchemas(schema);
+    if (filters === undefined) return undefined;
+    const name = unique(`${hint}Item`);
+    const slot = blocks.push("") - 1;
+    const lines = filters.flatMap(([variant, field, values]) => [
+      ...(variant === field ? [] : [`#[serde(rename = ${rustString(field)})]`]),
+      `${variant} {`,
+      "    op: acid_cat_core::FilterOp,",
+      `    values: Vec<${formOf(values, name + variant)}>,`,
+      "},",
+    ]);
+    blocks[slot] = `${DERIVE}\n#[serde(tag = "field")]\n${braced(`pub enum ${name}`, lines, "")}`;
+    return `Vec<${name}>`;
   }
 
   function formOf(schema: unknown, hint: string): string {

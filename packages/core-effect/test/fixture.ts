@@ -148,19 +148,32 @@ const after = (cursor: string | undefined): number => {
   return Number.isInteger(position) && position >= 0 ? position + 1 : 1;
 };
 
+const Parity = Schema.Literals(["even", "odd"]);
+
+const Position = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
+
+const Numbered = Schema.Struct({ n: Position, parity: Parity });
+
+const filter = <const Field extends string, Value extends Schema.Top>(field: Field, values: Value) =>
+  Schema.Struct({ field: Schema.Literal(field), op: Schema.Literals(["=", "!="]), values: Schema.Array(values).check(Schema.isMinLength(1)) });
+
 const Pages = Schema.Struct({
   count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
   cursor: Schema.optionalKey(Schema.String),
+  where: Schema.optionalKey(Schema.Array(Schema.Union([filter("n", Position), filter("parity", Parity)]))),
 });
 
-const Page = Schema.Struct({ items: Schema.Array(Tick).check(Schema.isMaxLength(10)), nextCursor: Schema.NullOr(Schema.String) });
+const Page = Schema.Struct({ items: Schema.Array(Numbered).check(Schema.isMaxLength(10)), nextCursor: Schema.NullOr(Schema.String) });
 
-const page = ({ count, limit = 10, cursor }: typeof Pages.Type): typeof Page.Type => {
+const page = ({ count, limit = 10, cursor, where }: typeof Pages.Type): typeof Page.Type => {
   const first = after(cursor);
-  const last = Math.min(count, first + limit - 1);
-  const items = Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => ({ n: first + index }));
-  return { items, nextCursor: last < count ? String(last) : null };
+  const matching = Array.from({ length: Math.max(0, count - first + 1) }, (_, index) => first + index)
+    .map((n): typeof Numbered.Type => ({ n, parity: n % 2 === 0 ? "even" : "odd" }))
+    .filter((item) => App.whereMatches(where, item));
+  const items = matching.slice(0, limit);
+  const last = items.at(-1);
+  return { items, nextCursor: matching.length > limit && last !== undefined ? String(last.n) : null };
 };
 
 const Flags = Schema.Struct({
@@ -344,7 +357,7 @@ export const fixture = App.make({
     }),
     Capability.make({
       id: "fixture.pages",
-      description: "Return the page of the items n = 1 to count after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
+      description: "Return the page of the items n = 1 to count that match where, after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
       audience: ["mcp", "cli", "api"],
       readOnly: true,
       input: Pages,

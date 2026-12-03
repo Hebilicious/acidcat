@@ -57,6 +57,48 @@ function ref(name: TypeName): Dynamic =
   if (types.containsKey(name)) new Dynamic { ["$ref"] = "#/$defs/\(name)" }
   else throw("There is no type named \(name) in `types`")
 
+/// The schema of the input property `where` (spec/extensions/filters.md): one filter schema for each filterable field
+/// of [item], in code point order. [item], and each of its properties, can reference a type in [types].
+/// Fails when [item] has no filterable field.
+function where(item: Schema): Dynamic =
+  let (properties = resolved(item).getPropertyOrNull("properties"))
+    let (fields = (if (properties is Dynamic) properties.toMap() else Map())
+      .filter((_, schema) -> schema is Dynamic && isFilterable(schema)))
+      if (fields.isEmpty)
+        throw("The item schema has no filterable field: an enum of strings, a string, an integer, a number or a boolean")
+      else new Dynamic {
+        description = "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=)."
+        items {
+          anyOf {
+            for (name in fields.keys.toList().sort()) {
+              new {
+                properties {
+                  field { `const` = name }
+                  op { `enum` { "="; "!=" } }
+                  values { items = fields[name]; minItems = 1; type = "array" }
+                }
+                required { "field"; "op"; "values" }
+                type = "object"
+              }
+            }
+          }
+        }
+        type = "array"
+      }
+
+local function resolved(schema: Dynamic): Dynamic =
+  let (reference = schema.toMap().getOrNull("$ref"))
+    if (reference is String && reference.startsWith("#/$defs/") && types.containsKey(reference.drop(8)))
+      types[reference.drop(8)]
+    else schema
+
+local function isFilterable(schema: Dynamic): Boolean =
+  let (values = resolved(schema).getPropertyOrNull("enum"))
+    let (type = resolved(schema).getPropertyOrNull("type"))
+      let (enumValues = if (values is Dynamic || values is Listing) values.toList() else List())
+        (!enumValues.isEmpty && enumValues.every((value) -> value is String))
+          || (type is String && List("string", "integer", "number", "boolean").contains(type))
+
 class Target {
   /// The surfaces that serve this target, such as `"typescript"` and `"webmcp"`.
   surfaces: Listing<TargetName>(!isEmpty, isDistinct)

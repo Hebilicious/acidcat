@@ -12,7 +12,7 @@ import type { FailureOffline, FailurePoweredOff } from "../core-ts/catalog.gener
 import { forbidden, foreignOrigin, httpSurface, openSession } from "./shared.ts";
 import type { ApiOptions } from "./shared.ts";
 
-const Page = z.object({ limit: z.coerce.number().int().optional(), cursor: z.string().optional() });
+const Page = z.object({ limit: z.coerce.number().int().optional(), cursor: z.string().optional(), where: z.array(z.unknown()).optional() });
 
 const Settings = z.object({
   power: z.boolean().optional(),

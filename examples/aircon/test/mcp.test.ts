@@ -61,6 +61,13 @@ test("list_readings gives one page of readings, with the limit and the cursor of
   assert.deepEqual(last.structuredContent, { items: READINGS.slice(21), nextCursor: null });
 });
 
+test("list_readings keeps the readings that match the filters of where", async () => {
+  const client = await connect("/mcp");
+  const where = [{ field: "mode", op: "=", values: ["cool"] }];
+  const result = await client.callTool({ name: "list_readings", arguments: { where } });
+  assert.deepEqual(result.structuredContent, { items: READINGS.filter(({ mode }) => mode === "cool"), nextCursor: null });
+});
+
 test("the MCP surface serves one tool for each capability, on the same unit", async () => {
   const application = await connect("/mcp");
   await application.callTool({ name: "set_controls", arguments: { power: true, mode: "heat", fan: "high", targetCelsius: 24 } });

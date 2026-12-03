@@ -47,6 +47,7 @@ The full example, a greenhouse, is [`examples/greenhouse.pkl`](examples/greenhou
 
 - `readOnly`, `destructive` and `idempotent` on a capability are its [hints](../../../spec/catalog.md#capabilities) for clients.
 - `events` declares the [events](../../../spec/events.md) that clients can subscribe to. The module checks that each audience names a target, that each input and payload is an object or a reference, and that no event id is also a capability id.
+- `module.where(item)` writes the schema of the input property `where` from an item schema, as [filters](../../../spec/extensions/filters.md) tells: one filter schema for each filterable field. The item schema, and each of its properties, can be a `module.ref(...)`. Evaluation fails when the item schema has no filterable field. For example: `properties { where = module.where(module.ref("Part")) }`, as in [`../testdata/where.pkl`](../testdata/where.pkl).
 - `cli` on a target gives the options of the [command line](../../../spec/surfaces/cli.md#aliases) and renders as `options.cli`. The classes `CliOptions` and `CliAlias` reject a misspelled member name. `arguments` of an alias lists the properties that it takes as [positional arguments](../../../spec/surfaces/cli.md#positional-arguments), in order. `acid-cat check` checks the alias rules.
 
 A target with three aliases and a default:
@@ -67,6 +68,6 @@ A target with three aliases and a default:
 
 ## Tests
 
-`moon run catalog-pkl:test` packages the module into `.out/`, then evaluates the example, which checks the example's catalog rules. The package does not contain the example. Then the task evaluates each catalog in [`rejected/`](rejected). Each one breaks one catalog rule, and its first line names the error that Pkl must give.
+`moon run catalog-pkl:test` packages the module into `.out/`, then evaluates the example and [`../testdata/where.pkl`](../testdata/where.pkl), which checks their catalog rules. The package does not contain them. Then the task evaluates each catalog in [`rejected/`](rejected). Each one breaks one catalog rule, and its first line names the error that Pkl must give.
 
-The root `moon run check` renders each `.pkl` catalog that has an `.acidcat.json` file beside it and compares the two. It also checks that each committed catalog file is in canonical form.
+The root `moon run check` renders each `.pkl` catalog that has an `.acidcat.json` file beside it and compares the two. Thus it compares the output of `module.where` with [`../testdata/where.acidcat.json`](../testdata/where.acidcat.json), byte for byte. It also checks that each committed catalog file is in canonical form.

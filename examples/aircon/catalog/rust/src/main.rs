@@ -129,6 +129,8 @@ fn aircon_catalog() -> Catalog {
         }),
     );
 
+    let reading_filters = catalog.r#where(&reading);
+
     let everywhere = strings(&["app", "taskbar", "cli", "mcp", "api"]);
     let controls = strings(&["app", "cli", "mcp", "api"]);
     let setting = |name: &str, property: Schema| json!({ "type": "object", "required": [name], "properties": { name: property } });
@@ -235,7 +237,8 @@ fn aircon_catalog() -> Catalog {
                 "type": "object",
                 "properties": {
                     "limit": { "type": "integer", "minimum": 1, "maximum": 10 },
-                    "cursor": { "type": "string", "pattern": "^[0-9]+$" }
+                    "cursor": { "type": "string", "pattern": "^[0-9]+$" },
+                    "where": reading_filters
                 }
             })),
             output: Some(json!({
