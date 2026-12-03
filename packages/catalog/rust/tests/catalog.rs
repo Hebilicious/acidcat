@@ -58,6 +58,66 @@ fn writes_the_hints_of_a_capability_in_canonical_order() {
 }
 
 #[test]
+fn writes_the_filters_of_an_item_schema() {
+    let mut catalog = Catalog::new(None, None);
+    catalog.target(
+        "agents",
+        Target {
+            surfaces: vec!["mcp".into()],
+            ..Target::default()
+        },
+    );
+    let size = catalog.r#type(
+        "Size",
+        json!({ "type": "string", "enum": ["small", "large"] }),
+    );
+    let part = catalog.r#type(
+        "Part",
+        json!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string" },
+                "size": size,
+                "finish": { "enum": ["matte", "gloss"] },
+                "count": { "type": "integer" },
+                "weight": { "type": "number" },
+                "stocked": { "type": "boolean" },
+                "dimensions": { "type": "object" },
+                "tags": { "type": "array", "items": { "type": "string" } }
+            }
+        }),
+    );
+    let filters = catalog.r#where(&part);
+    catalog.capability(
+        "parts.list",
+        Capability {
+            description: "List the parts that match the filters.".into(),
+            audience: vec!["agents".into()],
+            read_only: true,
+            input: Some(json!({ "type": "object", "properties": { "where": filters } })),
+            output: Some(json!({ "type": "array", "items": part })),
+            ..Capability::default()
+        },
+    );
+    assert_eq!(
+        catalog.render().expect("the catalog conforms"),
+        testdata("where.acidcat.json")
+    );
+}
+
+#[test]
+fn refuses_filters_for_an_item_schema_with_no_filterable_field() {
+    let mut catalog = Catalog::new(None, None);
+    catalog.r#where(&json!({ "type": "object", "properties": { "tags": { "type": "array" } } }));
+    let problems = catalog.render().expect_err("the catalog does not conform");
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("no filterable field"))
+    );
+}
+
+#[test]
 fn reports_the_rules_a_catalog_breaks() {
     let mut catalog = Catalog::new(None, None);
     catalog

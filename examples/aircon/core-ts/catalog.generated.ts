@@ -409,7 +409,7 @@ function checkAirconPowerSetInput(value: unknown, path: Path, issues: Issues): v
 }
 export const AirconPowerSetInput = standard(checkAirconPowerSetInput, { "properties":{"on":{"type":"boolean","x-mcp-header":"On"}},"required":["on"],"type":"object", $defs });
 
-export type AirconReadingsListInput = { readonly "cursor"?: string; readonly "limit"?: number };
+export type AirconReadingsListInput = { readonly "cursor"?: string; readonly "limit"?: number; readonly "where"?: ReadonlyArray<{ readonly "field": "at"; readonly "op": "=" | "!="; readonly "values": ReadonlyArray<string> } | { readonly "field": "celsius"; readonly "op": "=" | "!="; readonly "values": ReadonlyArray<number> } | { readonly "field": "fan"; readonly "op": "=" | "!="; readonly "values": ReadonlyArray<FanSpeed> } | { readonly "field": "mode"; readonly "op": "=" | "!="; readonly "values": ReadonlyArray<Mode> }> };
 function checkAirconReadingsListInput(value: unknown, path: Path, issues: Issues): value is AirconReadingsListInput {
   const count = issues.length;
   if (!isJsonObject(value)) report(issues, path, "must be an object");
@@ -429,10 +429,132 @@ function checkAirconReadingsListInput(value: unknown, path: Path, issues: Issues
         if (value2 > 10) report(issues, [...path, "limit"], "must be at most 10");
       }
     }
+    if (Object.hasOwn(value, "where")) {
+      const value3 = value["where"];
+      if (!Array.isArray(value3)) report(issues, [...path, "where"], "must be an array");
+      if (Array.isArray(value3)) {
+        for (const [index4, item5] of value3.entries()) {
+          let matched6 = 0;
+          {
+            const issues7: Issues = [];
+            if (!isJsonObject(item5)) report(issues7, [...path, "where", index4], "must be an object");
+            if (isJsonObject(item5)) {
+              if (!Object.hasOwn(item5, "field")) report(issues7, [...path, "where", index4], "must have the property \"field\"");
+              if (!Object.hasOwn(item5, "op")) report(issues7, [...path, "where", index4], "must have the property \"op\"");
+              if (!Object.hasOwn(item5, "values")) report(issues7, [...path, "where", index4], "must have the property \"values\"");
+              if (Object.hasOwn(item5, "field")) {
+                const value8 = item5["field"];
+                if (!equalsOneOf(value8, ["at"])) report(issues7, [...path, "where", index4, "field"], "must be \"at\"");
+              }
+              if (Object.hasOwn(item5, "op")) {
+                const value9 = item5["op"];
+                if (!equalsOneOf(value9, ["=","!="])) report(issues7, [...path, "where", index4, "op"], "must be one of \"=\", \"!=\"");
+              }
+              if (Object.hasOwn(item5, "values")) {
+                const value10 = item5["values"];
+                if (!Array.isArray(value10)) report(issues7, [...path, "where", index4, "values"], "must be an array");
+                if (Array.isArray(value10)) {
+                  if (value10.length < 1) report(issues7, [...path, "where", index4, "values"], "must have at least 1 items");
+                  for (const [index11, item12] of value10.entries()) {
+                    if (!(typeof item12 === "string")) report(issues7, [...path, "where", index4, "values", index11], "must be a string");
+                  }
+                }
+              }
+            }
+            if (issues7.length === 0) matched6 += 1;
+          }
+          {
+            const issues13: Issues = [];
+            if (!isJsonObject(item5)) report(issues13, [...path, "where", index4], "must be an object");
+            if (isJsonObject(item5)) {
+              if (!Object.hasOwn(item5, "field")) report(issues13, [...path, "where", index4], "must have the property \"field\"");
+              if (!Object.hasOwn(item5, "op")) report(issues13, [...path, "where", index4], "must have the property \"op\"");
+              if (!Object.hasOwn(item5, "values")) report(issues13, [...path, "where", index4], "must have the property \"values\"");
+              if (Object.hasOwn(item5, "field")) {
+                const value14 = item5["field"];
+                if (!equalsOneOf(value14, ["celsius"])) report(issues13, [...path, "where", index4, "field"], "must be \"celsius\"");
+              }
+              if (Object.hasOwn(item5, "op")) {
+                const value15 = item5["op"];
+                if (!equalsOneOf(value15, ["=","!="])) report(issues13, [...path, "where", index4, "op"], "must be one of \"=\", \"!=\"");
+              }
+              if (Object.hasOwn(item5, "values")) {
+                const value16 = item5["values"];
+                if (!Array.isArray(value16)) report(issues13, [...path, "where", index4, "values"], "must be an array");
+                if (Array.isArray(value16)) {
+                  if (value16.length < 1) report(issues13, [...path, "where", index4, "values"], "must have at least 1 items");
+                  for (const [index17, item18] of value16.entries()) {
+                    if (!Number.isFinite(item18)) report(issues13, [...path, "where", index4, "values", index17], "must be a number");
+                  }
+                }
+              }
+            }
+            if (issues13.length === 0) matched6 += 1;
+          }
+          {
+            const issues19: Issues = [];
+            if (!isJsonObject(item5)) report(issues19, [...path, "where", index4], "must be an object");
+            if (isJsonObject(item5)) {
+              if (!Object.hasOwn(item5, "field")) report(issues19, [...path, "where", index4], "must have the property \"field\"");
+              if (!Object.hasOwn(item5, "op")) report(issues19, [...path, "where", index4], "must have the property \"op\"");
+              if (!Object.hasOwn(item5, "values")) report(issues19, [...path, "where", index4], "must have the property \"values\"");
+              if (Object.hasOwn(item5, "field")) {
+                const value20 = item5["field"];
+                if (!equalsOneOf(value20, ["fan"])) report(issues19, [...path, "where", index4, "field"], "must be \"fan\"");
+              }
+              if (Object.hasOwn(item5, "op")) {
+                const value21 = item5["op"];
+                if (!equalsOneOf(value21, ["=","!="])) report(issues19, [...path, "where", index4, "op"], "must be one of \"=\", \"!=\"");
+              }
+              if (Object.hasOwn(item5, "values")) {
+                const value22 = item5["values"];
+                if (!Array.isArray(value22)) report(issues19, [...path, "where", index4, "values"], "must be an array");
+                if (Array.isArray(value22)) {
+                  if (value22.length < 1) report(issues19, [...path, "where", index4, "values"], "must have at least 1 items");
+                  for (const [index23, item24] of value22.entries()) {
+                    checkFanSpeed(item24, [...path, "where", index4, "values", index23], issues19);
+                  }
+                }
+              }
+            }
+            if (issues19.length === 0) matched6 += 1;
+          }
+          {
+            const issues25: Issues = [];
+            if (!isJsonObject(item5)) report(issues25, [...path, "where", index4], "must be an object");
+            if (isJsonObject(item5)) {
+              if (!Object.hasOwn(item5, "field")) report(issues25, [...path, "where", index4], "must have the property \"field\"");
+              if (!Object.hasOwn(item5, "op")) report(issues25, [...path, "where", index4], "must have the property \"op\"");
+              if (!Object.hasOwn(item5, "values")) report(issues25, [...path, "where", index4], "must have the property \"values\"");
+              if (Object.hasOwn(item5, "field")) {
+                const value26 = item5["field"];
+                if (!equalsOneOf(value26, ["mode"])) report(issues25, [...path, "where", index4, "field"], "must be \"mode\"");
+              }
+              if (Object.hasOwn(item5, "op")) {
+                const value27 = item5["op"];
+                if (!equalsOneOf(value27, ["=","!="])) report(issues25, [...path, "where", index4, "op"], "must be one of \"=\", \"!=\"");
+              }
+              if (Object.hasOwn(item5, "values")) {
+                const value28 = item5["values"];
+                if (!Array.isArray(value28)) report(issues25, [...path, "where", index4, "values"], "must be an array");
+                if (Array.isArray(value28)) {
+                  if (value28.length < 1) report(issues25, [...path, "where", index4, "values"], "must have at least 1 items");
+                  for (const [index29, item30] of value28.entries()) {
+                    checkMode(item30, [...path, "where", index4, "values", index29], issues25);
+                  }
+                }
+              }
+            }
+            if (issues25.length === 0) matched6 += 1;
+          }
+          if (matched6 === 0) report(issues, [...path, "where", index4], "must match at least one schema of anyOf");
+        }
+      }
+    }
   }
   return issues.length === count;
 }
-export const AirconReadingsListInput = standard(checkAirconReadingsListInput, { "properties":{"cursor":{"pattern":"^[0-9]+$","type":"string"},"limit":{"maximum":10,"minimum":1,"type":"integer"}},"type":"object", $defs });
+export const AirconReadingsListInput = standard(checkAirconReadingsListInput, { "properties":{"cursor":{"pattern":"^[0-9]+$","type":"string"},"limit":{"maximum":10,"minimum":1,"type":"integer"},"where":{"description":"Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).","items":{"anyOf":[{"properties":{"field":{"const":"at"},"op":{"enum":["=","!="]},"values":{"items":{"format":"date-time","type":"string"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"celsius"},"op":{"enum":["=","!="]},"values":{"items":{"type":"number"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"fan"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/FanSpeed"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"mode"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/Mode"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"}]},"type":"array"}},"type":"object", $defs });
 
 export type AirconReadingsListOutput = { readonly "items": ReadonlyArray<Reading>; readonly "nextCursor": string | null };
 function checkAirconReadingsListOutput(value: unknown, path: Path, issues: Issues): value is AirconReadingsListOutput {

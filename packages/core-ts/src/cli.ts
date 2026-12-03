@@ -11,6 +11,8 @@ import {
   cliCommandList,
   cliEventUsage,
   cliExitCode,
+  cliFilterFields,
+  cliFilters,
   cliFirstPage,
   cliHelp,
   cliInputSchema,
@@ -33,7 +35,7 @@ import {
   MISSING_CAPABILITY_MESSAGE,
   unavailable,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, JsonObject, Outcome } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, CliFilterField, JsonObject, Outcome } from "@acid-cat/spec-ts";
 
 import { checkCommandPaths, takenFlags } from "@acid-cat/shared-ts/cli-commands";
 import { autoForm, filled, outputErrors, outputFlagHelp, outputRun, ui as cliUi } from "@acid-cat/shared-ts/cli-output";
@@ -261,7 +263,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     if (event === undefined) return await follow(id, {}, {});
     const schema = cliInputSchema(event.input ?? { type: "object" }, types);
     if (isHelp(args)) {
-      io.stdout(cliHelp(cliEventUsage(options.name, id, event.input === undefined ? undefined : schema), event.description));
+      io.stdout(cliHelp(cliEventUsage(options.name, id, event.input === undefined ? undefined : schema), event.description, schema));
       return CLI_EXIT_CODES.value;
     }
     const { flagArgs, resume } = resumeFlags(flagsAndValues({ kind: "event" }, schema, args));
@@ -301,7 +303,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const entry = alias.kind === "event" ? catalog.events?.[alias.id] : catalog.capabilities[alias.id];
     if (entry === undefined) throw new Error(`The catalog of the session has no ${alias.kind} ${alias.id}.`);
     if (isHelp(rest)) {
-      io.stdout(cliHelp(aliasUsage(alias), entry.description));
+      io.stdout(cliHelp(aliasUsage(alias), entry.description, cliAliasInput(catalog, alias)));
       return CLI_EXIT_CODES.value;
     }
     const schema = cliAliasInput(catalog, alias) ?? NO_FLAGS;
@@ -440,7 +442,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const schema = cliInputSchema(capability.input ?? { type: "object" }, types);
     const flagArgs = args.slice(match.path.length);
     if (isHelp(flagArgs)) {
-      io.stdout(cliHelp(usageOf(match.id), capability.description));
+      io.stdout(cliHelp(usageOf(match.id), capability.description, schema));
       return CLI_EXIT_CODES.value;
     }
     return await invoke(match.id, await flagsInput(flagArgs, schema));
@@ -503,6 +505,8 @@ function parseFlags(args: readonly string[], schema: JsonObject): ParsedFlags {
   const input = new Map<string, unknown>();
   let fromStandardInput: ParsedFlags["fromStandardInput"];
   const repeated = new Map<string, { readonly items: JsonObject; readonly values: string[] }>();
+  const filterValues: string[] = [];
+  let filterFields: readonly CliFilterField[] | undefined;
   const flagsAndValues = args.values();
   for (const arg of flagsAndValues) {
     if (!arg.startsWith("--")) throw new UsageError(`Unexpected argument ${arg}.`, CLI_EXIT_CODES["invalid-input"]);
@@ -516,6 +520,12 @@ function parseFlags(args: readonly string[], schema: JsonObject): ParsedFlags {
     }
     const text = inline ?? flagsAndValues.next().value;
     if (text === undefined) throw new UsageError(`The flag --${name} needs a value.`, CLI_EXIT_CODES["invalid-input"]);
+    const fields = cliFilterFields(name, objectOrEmpty(property), definitions);
+    if (fields !== undefined) {
+      filterFields = fields;
+      filterValues.push(text);
+      continue;
+    }
     const items = cliRepeatedItems(type, definitions);
     if (text === "-" && cliStandardInput(objectOrEmpty(property), definitions) !== "none") {
       if (fromStandardInput !== undefined) throw new UsageError(MESSAGES.twoStandardInputs, CLI_EXIT_CODES["invalid-input"]);
@@ -531,6 +541,11 @@ function parseFlags(args: readonly string[], schema: JsonObject): ParsedFlags {
   }
   for (const [name, { items, values }] of repeated) {
     input.set(name, cliJsonArray(values) ?? values.map((text) => valueOf(name, text, items)));
+  }
+  if (filterFields !== undefined) {
+    const read = cliFilters(filterValues, filterFields);
+    if ("error" in read) throw new UsageError(read.error, CLI_EXIT_CODES["invalid-input"]);
+    input.set("where", read.filters);
   }
   const required = Array.isArray(schema.required) ? schema.required.filter((name): name is string => typeof name === "string") : [];
   for (const name of required) {

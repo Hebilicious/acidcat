@@ -131,6 +131,15 @@ export async function assertReadingsPages(context: TestContext, program: readonl
   assert.deepEqual(proxy.requests, ["GET /api/capabilities", page, page]);
 }
 
+export async function assertReadingsFilters(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
+  const [cool, notAuto] = await Promise.all([
+    runCommand(context, program[0], [...program.slice(1), "readings", "--where", "mode=cool"]),
+    runCommand(context, program[0], [...program.slice(1), "readings", "--where", "fan!=auto"]),
+  ]);
+  assert.deepEqual([cool.code, JSON.parse(cool.stdout)], [0, { items: READINGS.filter(({ mode }) => mode === "cool"), nextCursor: null }]);
+  assert.deepEqual([notAuto.code, JSON.parse(notAuto.stdout)], [0, { items: READINGS.filter(({ fan }) => fan !== "auto"), nextCursor: null }]);
+}
+
 export function firstLine(child: ChildProcess, output: Readable, context: TestContext): Promise<string> {
   context.after(() => child.kill());
   return new Promise((resolve, reject) => {

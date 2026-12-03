@@ -30,6 +30,37 @@ test("the library writes the hints of a capability in canonical order", () => {
   assert.equal(catalog.render(), expected("../testdata/hints.acidcat.json"));
 });
 
+test("the library writes the filters of an item schema", () => {
+  const catalog = new Catalog().target("agents", { surfaces: ["mcp"] });
+  const size = catalog.type("Size", { type: "string", enum: ["small", "large"] });
+  const part = catalog.type("Part", {
+    type: "object",
+    properties: {
+      name: { type: "string" },
+      size,
+      finish: { enum: ["matte", "gloss"] },
+      count: { type: "integer" },
+      weight: { type: "number" },
+      stocked: { type: "boolean" },
+      dimensions: { type: "object" },
+      tags: { type: "array", items: { type: "string" } },
+    },
+  });
+  catalog.capability("parts.list", {
+    description: "List the parts that match the filters.",
+    audience: ["agents"],
+    readOnly: true,
+    input: { type: "object", properties: { where: catalog.where(part) } },
+    output: { type: "array", items: part },
+  });
+  assert.equal(catalog.render(), expected("../testdata/where.acidcat.json"));
+});
+
+test("the library refuses filters for an item schema with no filterable field", () => {
+  const catalog = new Catalog();
+  assert.throws(() => catalog.where({ type: "object", properties: { tags: { type: "array" } } }), /no filterable field/);
+});
+
 test("the library reports the catalog rules a catalog breaks", () => {
   const catalog = new Catalog()
     .target("cli", { surfaces: ["cli"] })

@@ -18,6 +18,7 @@ use crate::subscription::Occurrence;
 
 #[cfg(test)]
 mod alias_cases;
+mod filters;
 mod human;
 #[cfg(unix)]
 mod interrupts;
@@ -25,6 +26,7 @@ mod output;
 mod output_generated;
 mod pages;
 
+use filters::{WHERE, filter_list, filters, input_filter_fields};
 pub(crate) use output::filled;
 use output_generated::{
     GENERIC_COMMAND_MESSAGE, PROGRAM_FLAGS, RESERVED_FLAGS, RESUME_FLAGS, RESUME_PROPERTY_MESSAGE,
@@ -936,7 +938,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                 let schema = schema_of(&entry).unwrap_or_else(|| json!({ "type": "object" }));
                 let flags = &args[path.len()..];
                 if is_help(flags) {
-                    (io.stdout)(&help(&usage_of(id), description_of(&entry)));
+                    (io.stdout)(&help(&usage_of(id), description_of(&entry), Some(&schema)));
                     return Ok(exit::VALUE);
                 }
                 let input = parse_flags(flags, &schema, io)?;
@@ -1075,7 +1077,7 @@ async fn run_alias(
     let schema = alias_input(catalog, alias);
     if is_help(args) {
         let usage = alias_usage(program, alias, schema.as_ref());
-        (io.stdout)(&help(&usage, description_of(&entry)));
+        (io.stdout)(&help(&usage, description_of(&entry), schema.as_ref()));
         return Ok(exit::VALUE);
     }
     let schema = schema.unwrap_or_else(no_flags);
@@ -1154,7 +1156,7 @@ async fn watch(
     );
     if is_help(args) {
         let usage = event_usage(program, id, event.get("input").map(|_| &schema));
-        (io.stdout)(&help(&usage, description_of(event)));
+        (io.stdout)(&help(&usage, description_of(event), Some(&schema)));
         return Ok(exit::VALUE);
     }
     let Resume {
@@ -1483,7 +1485,9 @@ fn cli_flags(input: &Value) -> Vec<String> {
         .chain(second)
         .map(|name| {
             let property = resolve(&properties[name], definitions);
-            let flag = if let Some(items) = repeated_items(property, definitions) {
+            let flag = if name == WHERE && input_filter_fields(input).is_some() {
+                format!("--{name} <filter>...")
+            } else if let Some(items) = repeated_items(property, definitions) {
                 format!("--{name} <{}>...", flag_value(&items))
             } else if property.get("type") == Some(&json!("boolean")) {
                 format!("--{name}")
@@ -1512,8 +1516,11 @@ fn description_of(entry: &Value) -> &str {
         .unwrap_or_default()
 }
 
-fn help(usage: &str, description: &str) -> String {
-    format!("Usage: {usage}\n\n{description}")
+fn help(usage: &str, description: &str, input: Option<&Value>) -> String {
+    match input.and_then(filter_list) {
+        Some(filters) => format!("Usage: {usage}\n\n{description}\n\n{filters}"),
+        None => format!("Usage: {usage}\n\n{description}"),
+    }
 }
 
 fn command_list<'a>(
@@ -2238,6 +2245,8 @@ fn parse_flags(
     let mut input = Map::new();
     let mut from_standard_input: Option<(&str, &Value)> = None;
     let mut repeated: Vec<(String, Value, Vec<String>)> = Vec::new();
+    let filter_fields = input_filter_fields(schema);
+    let mut filter_texts: Vec<String> = Vec::new();
     let mut remaining = args.iter();
     while let Some(arg) = remaining.next() {
         let Some((name, inline)) = split_flag(arg) else {
@@ -2269,6 +2278,10 @@ fn parse_flags(
                     exit::INVALID_INPUT,
                 )
             })?;
+        if name == WHERE && filter_fields.is_some() {
+            filter_texts.push(text);
+            continue;
+        }
         if text == FROM_STANDARD_INPUT
             && standard_input(declared, definitions) != StandardInput::None
         {
@@ -2309,6 +2322,9 @@ fn parse_flags(
             ),
         };
         input.insert(name, value);
+    }
+    if let Some(fields) = filter_fields.filter(|_| !filter_texts.is_empty()) {
+        input.insert(WHERE.to_owned(), filters(&fields, &filter_texts)?);
     }
     let from_standard_input = from_standard_input.filter(|(name, _)| !input.contains_key(*name));
     for name in schema

@@ -1,4 +1,4 @@
-import { AVAILABLE, capabilitiesFor, defineApp, eventsFor, fail, ok, unavailable } from "@acid-cat/core-ts";
+import { AVAILABLE, capabilitiesFor, defineApp, eventsFor, fail, ok, unavailable, whereMatches } from "@acid-cat/core-ts";
 import type { App, Availability, Observable } from "@acid-cat/core-ts";
 
 import * as catalog from "./catalog.generated.ts";
@@ -126,10 +126,11 @@ const READINGS: readonly Reading[] = Array.from({ length: 24 }, (_, hour) => ({
 
 export const readingsList = capability({
   ...catalog.airconReadingsList,
-  run: ({ limit = 10, cursor = "0" }) => {
+  run: ({ limit = 10, cursor = "0", where }) => {
     const first = Number(cursor);
-    const items = READINGS.slice(first, first + limit);
-    return ok({ items, nextCursor: first + limit < READINGS.length ? String(first + limit) : null });
+    const matching = READINGS.filter((reading) => whereMatches(where, reading));
+    const items = matching.slice(first, first + limit);
+    return ok({ items, nextCursor: first + limit < matching.length ? String(first + limit) : null });
   },
 });
 

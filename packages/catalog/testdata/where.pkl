@@ -1,0 +1,33 @@
+amends "../pkl/Catalog.pkl"
+
+targets { ["agents"] { surfaces { "mcp" } } }
+
+types {
+  ["Size"] { type = "string"; `enum` { "small"; "large" } }
+  ["Part"] {
+    type = "object"
+    properties {
+      name { type = "string" }
+      size = module.ref("Size")
+      finish { `enum` { "matte"; "gloss" } }
+      count { type = "integer" }
+      weight { type = "number" }
+      stocked { type = "boolean" }
+      dimensions { type = "object" }
+      tags { type = "array"; items { type = "string" } }
+    }
+  }
+}
+
+capabilities {
+  ["parts.list"] {
+    description = "List the parts that match the filters."
+    audience { "agents" }
+    readOnly = true
+    input {
+      type = "object"
+      properties { where = module.where(module.ref("Part")) }
+    }
+    output { type = "array"; items = module.ref("Part") }
+  }
+}

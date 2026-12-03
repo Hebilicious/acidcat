@@ -1,0 +1,241 @@
+{
+  "acidcat": "0.1",
+  "targets": {
+    "agents": {
+      "surfaces": [
+        "mcp"
+      ]
+    }
+  },
+  "$defs": {
+    "Part": {
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "dimensions": {
+          "type": "object"
+        },
+        "finish": {
+          "enum": [
+            "matte",
+            "gloss"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "$ref": "#/$defs/Size"
+        },
+        "stocked": {
+          "type": "boolean"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "weight": {
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "Size": {
+      "enum": [
+        "small",
+        "large"
+      ],
+      "type": "string"
+    }
+  },
+  "capabilities": {
+    "parts.list": {
+      "description": "List the parts that match the filters.",
+      "audience": [
+        "agents"
+      ],
+      "input": {
+        "properties": {
+          "where": {
+            "description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+            "items": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "field": {
+                      "const": "count"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "type": "integer"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "finish"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "enum": [
+                          "matte",
+                          "gloss"
+                        ]
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "name"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "size"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "$ref": "#/$defs/Size"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "stocked"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "type": "boolean"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "weight"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "type": "number"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "output": {
+        "items": {
+          "$ref": "#/$defs/Part"
+        },
+        "type": "array"
+      },
+      "readOnly": true
+    }
+  }
+}

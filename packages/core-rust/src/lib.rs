@@ -3,6 +3,7 @@
 mod app;
 mod client;
 mod facts_generated;
+mod filter;
 mod http_client;
 mod outcome;
 mod provider;
@@ -15,6 +16,7 @@ pub use app::{
     App, Application, Call, Capability, CapabilityDefinition, Declarations, Emitted, Event,
     EventDefinition, NoInput, NoPayload, StateWatch, Subscription, Target,
 };
+pub use filter::FilterOp;
 pub use outcome::{
     Availability, CallFailure, Defect, Kind, NoFailure, Outcome, RunError, RunResult, fail,
     fail_call,

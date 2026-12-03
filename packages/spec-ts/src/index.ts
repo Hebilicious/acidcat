@@ -253,6 +253,130 @@ export function cliAfterPage(pages: CliPages, input: unknown, gathered: readonly
   return { next: { ...objectOrEmpty(cliPageInput(pages, input, items.length)), cursor: page.nextCursor }, gathered: items };
 }
 
+/** One filter of the input property `where` (spec/extensions/filters.md). */
+export interface Filter {
+  readonly field: string;
+  readonly op: "=" | "!=";
+  readonly values: readonly unknown[];
+}
+
+const isFilterable = (schema: JsonObject): boolean =>
+  isStringEnum(schema.enum) || schema.type === "string" || schema.type === "integer" || schema.type === "number" || schema.type === "boolean";
+
+/** Whether an item matches each filter of `where` (spec/extensions/filters.md). With no `where`, each item matches. */
+export function whereMatches(where: readonly Filter[] | undefined, item: object): boolean {
+  return (where ?? []).every(({ field, op, values }) => {
+    const value: unknown = Object.hasOwn(item, field) ? Reflect.get(item, field) : undefined;
+    return values.some((each) => jsonEqual(each, value)) === (op === "=");
+  });
+}
+
+function jsonEqual(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) && Array.isArray(right)) return left.length === right.length && left.every((each, index) => jsonEqual(each, right[index]));
+  if (isJsonObject(left) && isJsonObject(right)) {
+    const keys = Object.keys(left);
+    return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && jsonEqual(left[key], right[key]));
+  }
+  return left === right;
+}
+
+/** A field that a filter flag reads, with its field schema (spec/surfaces/cli.md#filters). */
+export interface CliFilterField {
+  readonly field: string;
+  readonly schema: JsonObject;
+}
+
+/**
+ * The filter fields of a property, or `undefined` when the property does not give a filter flag
+ * (spec/surfaces/cli.md#filters). `definitions` holds the types that a `$ref` refers to.
+ */
+export function cliFilterFields(name: string, property: JsonObject, definitions: JsonObject): readonly CliFilterField[] | undefined {
+  if (name !== "where") return undefined;
+  const array = cliResolve(property, definitions);
+  const items = isJsonObject(array.items) ? cliResolve(array.items, definitions) : {};
+  const union = items.anyOf ?? items.oneOf;
+  if (array.type !== "array" || !Array.isArray(union)) return undefined;
+  const fields: CliFilterField[] = [];
+  for (const member of union) {
+    const properties = objectOrEmpty(cliResolve(objectOrEmpty(member), definitions).properties);
+    const field = cliResolve(objectOrEmpty(properties.field), definitions);
+    const values = cliResolve(objectOrEmpty(properties.values), definitions);
+    const named = typeof field.const === "string" ? field.const : Array.isArray(field.enum) && field.enum.length === 1 && typeof field.enum[0] === "string" ? field.enum[0] : undefined;
+    if (named === undefined || values.type !== "array" || !isJsonObject(values.items)) return undefined;
+    const schema = cliResolve(values.items, definitions);
+    if (isFilterable(schema)) fields.push({ field: named, schema });
+  }
+  return fields;
+}
+
+/** The filter fields of the property `where` of an input schema from `cliInputSchema`, or `undefined` with no filter flag. */
+export function cliInputFilterFields(input: JsonObject | undefined): readonly CliFilterField[] | undefined {
+  const where = ownMember(objectOrEmpty(input?.properties), "where");
+  return isJsonObject(where) ? cliFilterFields("where", where, objectOrEmpty(input?.$defs)) : undefined;
+}
+
+const FILTER_OPERATOR = /[!<=>~]+/u;
+
+/**
+ * The filters that the values of a filter flag give (spec/surfaces/cli.md#filters), or the error of the first value that
+ * is not valid. `values` are the values of the flag, in the order of the flags.
+ */
+export function cliFilters(values: readonly string[], fields: readonly CliFilterField[]): { readonly filters: readonly unknown[] } | { readonly error: string } {
+  const array = cliJsonArray(values);
+  if (array !== undefined) return { filters: array };
+  const filters: Filter[] = [];
+  for (const text of values) {
+    const read = cliFilter(text, fields);
+    if ("error" in read) return read;
+    filters.push(read.filter);
+  }
+  return { filters };
+}
+
+function cliFilter(text: string, fields: readonly CliFilterField[]): { readonly filter: Filter } | { readonly error: string } {
+  const operator = FILTER_OPERATOR.exec(text);
+  if (operator === null) return { error: `The filter ${text} of --where has no operator. Use = or !=.` };
+  const op = operator[0];
+  const field = text.slice(0, operator.index);
+  const list = text.slice(operator.index + op.length);
+  if (op !== "=" && op !== "!=") return { error: `The filter ${text} of --where has the operator ${op} after the field ${field}. Use = or !=.` };
+  const known = fields.find((each) => each.field === field);
+  if (known === undefined) {
+    return { error: `The filter ${text} of --where has the field ${field}, which is not a filter field. The filter fields are: ${fields.map((each) => each.field).join(", ")}.` };
+  }
+  if (list === "") return { error: `The filter ${text} of --where has no value for the field ${field}.` };
+  const parsed: unknown[] = [];
+  for (const value of list.split(",")) {
+    const read = filterValue(value, known.schema);
+    if (read === undefined) return { error: `The value ${value} of the field ${field} in the filter ${text} of --where must be ${filterValueKind(known.schema)}.` };
+    parsed.push(read.value);
+  }
+  return { filter: { field, op, values: parsed } };
+}
+
+function filterValue(text: string, schema: JsonObject): { readonly value: unknown } | undefined {
+  if (isStringEnum(schema.enum)) return schema.enum.includes(text) ? { value: text } : undefined;
+  if (schema.type === "boolean") return text === "true" || text === "false" ? { value: text === "true" } : undefined;
+  if (schema.type === "integer" || schema.type === "number") {
+    const number = Number(text);
+    const valid = text.trim() !== "" && Number.isFinite(number) && (schema.type === "number" || Number.isInteger(number));
+    return valid ? { value: number } : undefined;
+  }
+  return { value: text };
+}
+
+function filterValueKind(schema: JsonObject): string {
+  if (isStringEnum(schema.enum)) return `one of: ${schema.enum.join(", ")}`;
+  if (schema.type === "boolean") return "true or false";
+  return schema.type === "integer" ? "an integer" : "a number";
+}
+
+/** The filter list of a command (spec/surfaces/cli.md#filters). */
+export function cliFilterList(fields: readonly CliFilterField[]): string {
+  const value = (schema: JsonObject): string => (schema.type === "boolean" ? "true|false" : flagValue(schema));
+  return ["Filters (--where <field>=<value>,... or <field>!=<value>,...):", ...fields.map(({ field, schema }) => `  ${field}=<${value(schema)}>`)].join("\n");
+}
+
 /**
  * The flags of a command, as `usage` writes them (spec/surfaces/cli.md#commands): required flags first, each group in
  * code point order of the names. `input` is from `cliInputSchema`.
@@ -267,7 +391,14 @@ export function cliFlags(input: JsonObject): string[] {
     const property = cliResolve(declared, definitions);
     const items = cliRepeatedItems(property, definitions);
     const value = cliStandardInput(declared, definitions) === "document" ? "document" : flagValue(property);
-    const flag = items !== undefined ? `--${name} <${flagValue(items)}>...` : property.type === "boolean" ? `--${name}` : `--${name} <${value}>`;
+    const flag =
+      cliFilterFields(name, declared, definitions) !== undefined
+        ? `--${name} <filter>...`
+        : items !== undefined
+          ? `--${name} <${flagValue(items)}>...`
+          : property.type === "boolean"
+            ? `--${name}`
+            : `--${name} <${value}>`;
     return required.has(name) ? flag : `[${flag}]`;
   });
 }
@@ -333,8 +464,14 @@ export function cliEventUsage(program: string, id: string, input: JsonObject | u
   return [program, "watch", id, ...(input === undefined ? [] : cliFlags(input)), resume].join(" ");
 }
 
-/** The help of a capability, an alias or an event (spec/surfaces/cli.md#commands). */
-export const cliHelp = (usage: string, description: string): string => `Usage: ${usage}\n\n${description}`;
+/**
+ * The help of a capability, an alias or an event (spec/surfaces/cli.md#commands), with the filter list when its flags
+ * have a filter flag. `input` is the schema of its flags, from `cliInputSchema` or `cliAliasInput`.
+ */
+export function cliHelp(usage: string, description: string, input?: JsonObject): string {
+  const filters = cliInputFilterFields(input);
+  return [`Usage: ${usage}`, "", description, ...(filters === undefined ? [] : ["", cliFilterList(filters)])].join("\n");
+}
 
 /**
  * The command list of a shared prefix (spec/surfaces/cli.md#commands): the usage of each capability under the prefix,

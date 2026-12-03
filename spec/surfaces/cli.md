@@ -14,6 +14,7 @@ A protocol surface that serves the catalog of a target as a command line. The co
   | `boolean` | A switch |
   | `string` | The text |
   | `array` with simple items | One item, or JSON text of the array. The flag is a repeated flag |
+  | A [filter flag](#filters) | One filter, such as `mode=cool,dry`, or JSON text of the array. The flag is a repeated flag |
   | Other | JSON text |
 
   The items of an `array` are simple if its `items` schema is an `enum` of strings, `integer`, `number` or `string`. If the `items` schema is a `$ref`, use the type that it refers to. A repeated flag gives the array in one of two forms:
@@ -40,6 +41,7 @@ A protocol surface that serves the catalog of a target as a command line. The co
   | A [document input](#standard-input) | `--name <document>` | `[--name <document>]` |
   | Other `string` | `--name <string>` | `[--name <string>]` |
   | `array` with simple items | `--name <value>...`, with `<value>` as for the `items` schema, for example `--name <integer>...` or `--name <a\|b>...` | `[--name <value>...]` |
+  | A [filter flag](#filters) | `--where <filter>...` | `[--where <filter>...]` |
   | Other | `--name <json>` | `[--name <json>]` |
 
   If a property schema or an `items` schema is a `$ref`, use the type that it refers to. A value shown as `<json>` or `<document>`, and the input `'<json>'`, also take the value `-`, which reads [standard input](#standard-input). A capability with no input schema, or with `"properties": {}`, has no flags. For example, with the program name `aircon`: `aircon power set --on`, `aircon fan set --speed <auto|low|medium|high>`, `aircon schedule set --days <mon|tue|wed|thu|fri|sat|sun>... [--hours <integer>...]` and `aircon status get`.
@@ -50,6 +52,8 @@ A protocol surface that serves the catalog of a target as a command line. The co
   3. The description.
 
   For example: `aircon power set --help` writes `Usage: aircon power set --on`, an empty line, and `Turn the unit on or off.`
+
+  When the flags of the usage have a [filter flag](#filters), the help has two more parts, each on its own line: an empty line, and the [filter list](#filters).
 
   A program MAY take the argument `-h` as `--help` in each rule of this surface, unless a flag that the application adds has the name `-h`.
 - **Shared prefix.** The **command list** of a shared prefix has the line `Commands:`, then one line for each capability whose path starts with the words of the shared prefix. Each of these lines is two spaces and the usage of the capability. The capabilities are in the order of `list`. For example, `aircon status` has the command list `Commands:`, `  aircon status get`, `  aircon status report` and `  aircon status export --path <string>`.
@@ -256,6 +260,39 @@ The first call always occurs: `--limit 0` gives the provider the limit 0, and th
 
 A failure or a call failure of any call is the outcome of the command, as [Outcomes](#outcomes) tells: the program writes no item. An interrupt cancels the call in progress, as **Cancellation** in [Commands](#commands) tells. A forwarded capability makes one forwarded call for each page. The other surfaces do not change: through MCP, HTTP, WebMCP and the language surfaces, each call gives one page.
 
+### Filters
+
+A **filter flag** is the flag of the top-level input property `where` of the [filters convention](../extensions/filters.md). The command line reads its values as filters. Thus `aircon readings --where mode=cool,dry --where fan!=auto` gives the input `{ "where": [{ "field": "mode", "op": "=", "values": ["cool", "dry"] }, { "field": "fan", "op": "!=", "values": ["auto"] }] }`. A property `where` gives a filter flag when these rules are true. If a schema is a `$ref`, use the type that it refers to.
+
+- **Array.** The property schema has `type: "array"`, and its `items` schema has `anyOf` or `oneOf`: a list of **filter schemas**.
+- **Field.** The `properties` of each filter schema has `field`, with a `const` that is a string, or an `enum` with one string. This string is the name of the field.
+- **Values.** The `properties` of each filter schema has `values`, with `type: "array"` and an `items` schema: the **field schema**.
+
+The **filter fields** of the flag are the fields whose field schema is an `enum` of strings, or has the `type` `string`, `integer`, `number` or `boolean`, in the order of the filter schemas. The command line reads no other field.
+
+A filter flag is a repeated flag. If it occurs exactly once, and its value is JSON text of an array, the array is that value, as for each repeated flag. If not, each occurrence gives one filter, in the order of the flags. The program reads the value of each occurrence in this order:
+
+1. The **operator** is the first run of the characters `!`, `<`, `=`, `>` and `~` in the value. The text before it is the field, and the text after it is the list of values.
+2. The operator MUST be `=` or `!=`. It gives `op`.
+3. The field MUST be a filter field. It gives `field`.
+4. The list of values MUST NOT be empty. Each `,` separates two values. Each value has the flag value of the field schema in the table of [Commands](#commands), except a `boolean`: its value is `true` or `false`. The values give `values`, in their order.
+
+For example, `--where n=3,5` gives `{ "field": "n", "op": "=", "values": [3, 5] }`. A value cannot contain a `,`. Give such a value as JSON text of the array, or with `call`.
+
+If a value of a filter flag breaks a rule, the input is not valid: the program writes the error to standard error and does not call the capability, and the exit code is 3, as [Outcomes](#outcomes) tells. The error names the field, and the operator or the value that is not valid. For example, `--where n>=3`, `--where color=red`, `--where parity=` and `--where parity=blue` are each not valid. The provider validates each other rule of the schema, such as a `minimum` of the field schema.
+
+The **filter list** of a command has the line `Filters (--where <field>=<value>,... or <field>!=<value>,...):`, then one line for each filter field: two spaces, the name of the field, `=`, and `<value>`. `<value>` is `<a|b>` for an `enum` of strings, with the strings in the order of the `enum`, `<true|false>` for a `boolean`, and `<integer>`, `<number>` or `<string>` for the other types. For example, the help of `aircon readings` ends with:
+
+```
+Filters (--where <field>=<value>,... or <field>!=<value>,...):
+  at=<string>
+  celsius=<number>
+  fan=<auto|low|medium|high>
+  mode=<cool|heat|dry|fan|auto>
+```
+
+A capability with a [page output](#pages) gives the same `where` to each call.
+
 ## Server
 
 The command line can run some capabilities and events in its own process, and [forward](../invocation.md#forwarding) the others to the application on a server. For the capabilities and events that it forwards, the command line is a client of the [HTTP surface](http.md) of the server, at a base URL that the deployment gives.
@@ -294,6 +331,8 @@ A group gives a short path to a few related operations, such as `inbox adopt` an
 An alias is in the catalog, and not only in the code of the program. Thus `acid-cat check` tests it, `list` gives it to agents, and each core serves the same aliases. A flag alias, such as `--on`, gives a command line the form of a switch, which the commands of the capabilities cannot have, because each id has two or more segments.
 
 Positional arguments let a command take its main values with no flag names, as `check <catalog>...` or `show ABC-12` do. The catalog declares them, and not the code of the program. Thus `acid-cat check` tests them, `list` gives their usage to agents, and each core reads them the same way. A property of a positional argument stays a flag, so a script can give each value with its name, and a value that starts with `-` has a form. An argument that starts with `-` is never a positional value, so a mistyped flag stops with an error and does not become a value. A flag that takes a value takes the next argument, also when it starts with `-`, as in most command lines. Thus `--count -5` and `--key --cursor` have one reading, with or without positional arguments. A word after a prefix default, or after the one-word alias of a group with two-word aliases, is a command, so these aliases take no positional arguments: a mistyped command, such as `inbox adpot`, stops with exit code 2 and does not run the alias with the value `adpot`. For the same reason, the default alias takes no positional arguments: with them, each mistyped command would be a value of the default alias.
+
+A filter flag gives a query of a collection the form of a command line: `--where mode=cool,dry` is shorter than the JSON of the filter, and the help tells which fields a filter can use. The command line checks the form of each filter, so a mistyped field or operator stops with exit code 3 before the call. The catalog decides the filters, so each surface serves the same `where`, and an agent through MCP gives the same filters as JSON.
 
 A repeated flag is easier to type than JSON text, and it needs fewer quotes in a shell. A repeated flag also takes JSON text of the whole array. Thus a script can give JSON text to each array flag, with simple items or not.
 

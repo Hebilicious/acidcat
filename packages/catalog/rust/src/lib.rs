@@ -108,6 +108,59 @@ impl Catalog {
         json!({ "$ref": format!("#/$defs/{name}") })
     }
 
+    /// The schema of the input property `where` (spec/extensions/filters.md): one filter schema for each filterable
+    /// field of the item schema, in code point order. The item schema, and each of its properties, can reference a type
+    /// declared before. When the item schema has no filterable field, `validate` and `render` report it.
+    pub fn r#where(&mut self, item: &Schema) -> Schema {
+        let mut fields: Vec<(&String, &Value)> = self
+            .resolve(item)
+            .get("properties")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(_, schema)| self.is_filterable(schema))
+            .collect();
+        fields.sort_by_key(|(field, _)| *field);
+        let filters: Vec<Value> = fields
+            .into_iter()
+            .map(|(field, schema)| {
+                json!({
+                    "properties": {
+                        "field": { "const": field },
+                        "op": { "enum": ["=", "!="] },
+                        "values": { "items": schema, "minItems": 1, "type": "array" }
+                    },
+                    "required": ["field", "op", "values"],
+                    "type": "object"
+                })
+            })
+            .collect();
+        if filters.is_empty() {
+            self.duplicates.push(
+                "the item schema of r#where has no filterable field: an enum of strings, a string, an integer, a number or a boolean"
+                    .to_owned(),
+            );
+        }
+        json!({
+            "description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+            "items": { "anyOf": filters },
+            "type": "array"
+        })
+    }
+
+    fn is_filterable(&self, schema: &Value) -> bool {
+        let resolved = self.resolve(schema);
+        let enum_of_strings = resolved
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|values| !values.is_empty() && values.iter().all(Value::is_string));
+        let filterable_type = resolved
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| ["string", "integer", "number", "boolean"].contains(&kind));
+        enum_of_strings || filterable_type
+    }
+
     pub fn capability(&mut self, id: &str, capability: Capability) -> &mut Self {
         if self.capabilities.iter().any(|(existing, _)| existing == id) {
             self.duplicates

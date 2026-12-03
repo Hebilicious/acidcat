@@ -41,6 +41,7 @@ The full example, a lending library, is [`examples/library.ts`](examples/library
 
 - `event()` declares an [event](../../../spec/events.md). Clients subscribe to it and get its payload in each occurrence. A payload is an object, or a reference to a type that is an object.
 - `readOnly`, `destructive` and `idempotent` are a capability's [hints](../../../spec/catalog.md#capabilities) for clients. A hint you leave out is not in the catalog.
+- `where(item)` writes the schema of the input property `where` from an item schema, as [filters](../../../spec/extensions/filters.md) tells: one filter schema for each filterable field. The item schema, and each of its properties, can reference a type that you declared before. It throws when the item schema has no filterable field.
 - `validate()` lists the rules that the catalog breaks. `render()` refuses to render a catalog that breaks any rule.
 
 ## Tests
@@ -52,5 +53,6 @@ Run `moon run catalog-typescript:test`. The tests compare the library's output, 
 | [`examples/library.acidcat.json`](examples/library.acidcat.json) | The lending-library catalog |
 | [`../testdata/canonical.acidcat.json`](../testdata/canonical.acidcat.json) | The canonical form of [`../testdata/canonical.json`](../testdata/canonical.json): values that languages write differently by default |
 | [`../testdata/hints.acidcat.json`](../testdata/hints.acidcat.json) | Each hint of a capability, in canonical order |
+| [`../testdata/where.acidcat.json`](../testdata/where.acidcat.json) | The [filters](../../../spec/extensions/filters.md) of an item schema: each kind of filterable field, a reference to a type, and two fields that are not filterable |
 
 The air-conditioner example writes its catalog with this library in [`examples/aircon/catalog/typescript.ts`](../../../examples/aircon/catalog/typescript.ts), and its test compares the output with the Pkl catalog. The root `moon run check` checks that each committed catalog file is in canonical form.

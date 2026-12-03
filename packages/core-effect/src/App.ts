@@ -163,6 +163,9 @@ export function forwardRest<R, RProvider>(app: App<R>, declarations: Declaration
 
 const jsonSchemaKey = "acidcat/jsonSchema";
 
+/** Whether an item matches each filter of `where` (spec/extensions/filters.md). With no `where`, each item matches. */
+export { whereMatches } from "@acid-cat/spec-ts";
+
 /**
  * Give a schema the JSON Schema that the catalog writes for it in place of the one that Effect derives, for example a
  * schema of a catalog file. The schema still decodes and encodes the values. Put the types that `jsonSchema` refers to

@@ -38,6 +38,40 @@ class CatalogTest(unittest.TestCase):
         expected = (TESTDATA / "hints.acidcat.json").read_text(encoding="utf-8")
         self.assertEqual(catalog.render(), expected)
 
+    def test_writes_the_filters_of_an_item_schema(self) -> None:
+        catalog = Catalog().target("agents", surfaces=["mcp"])
+        size = catalog.type("Size", {"type": "string", "enum": ["small", "large"]})
+        part = catalog.type(
+            "Part",
+            {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "size": size,
+                    "finish": {"enum": ["matte", "gloss"]},
+                    "count": {"type": "integer"},
+                    "weight": {"type": "number"},
+                    "stocked": {"type": "boolean"},
+                    "dimensions": {"type": "object"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+        )
+        catalog.capability(
+            "parts.list",
+            description="List the parts that match the filters.",
+            audience=["agents"],
+            read_only=True,
+            input={"type": "object", "properties": {"where": catalog.where(part)}},
+            output={"type": "array", "items": part},
+        )
+        expected = (TESTDATA / "where.acidcat.json").read_text(encoding="utf-8")
+        self.assertEqual(catalog.render(), expected)
+
+    def test_refuses_filters_for_an_item_schema_with_no_filterable_field(self) -> None:
+        with self.assertRaisesRegex(CatalogError, "no filterable field"):
+            Catalog().where({"type": "object", "properties": {"tags": {"type": "array"}}})
+
     def test_reports_the_rules_a_catalog_breaks(self) -> None:
         catalog = (
             Catalog()

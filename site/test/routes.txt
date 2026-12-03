@@ -33,6 +33,7 @@
 /spec/events/
 /spec/extensions/
 /spec/extensions/attachments/
+/spec/extensions/filters/
 /spec/extensions/pagination/
 /spec/invocation/
 /spec/surfaces/

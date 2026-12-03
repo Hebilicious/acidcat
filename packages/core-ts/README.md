@@ -104,6 +104,17 @@ No type parameter is required: the types come from the schemas. The only one you
 - `availability` is an optional function that returns an observable. The session reads it with `getSnapshot` when a call arrives, and subscribes only while something listens.
 - `state` is an optional `{ schema, source }` for [state](../../spec/invocation.md#state). The handle exposes it as `snapshot`.
 - `run`, `availability` and `state` get the same `Context`.
+- A capability that takes [filters](../../spec/extensions/filters.md) has the input property `where`. Write its schema with a catalog library, such as `catalog.where(reading)` of `@acid-cat/catalog`, and [generate the declarations](#generate-the-declarations-from-a-catalog-file): the type of `where` is an array of a union with one member for each field, such as `{ field: "mode"; op: "=" | "!="; values: ReadonlyArray<Mode> }`. `whereMatches(where, item)` tells whether an item matches each filter, so a handler can filter a list before it takes a page:
+
+  ```ts
+  run: ({ limit = 10, cursor = "0", where }) => {
+    const matching = READINGS.filter((reading) => whereMatches(where, reading));
+    const first = Number(cursor);
+    return ok({ items: matching.slice(first, first + limit), nextCursor: first + limit < matching.length ? String(first + limit) : null });
+  },
+  ```
+
+  A provider that reads a database gives the filters to its query. The type `Filter` is one filter of any field.
 - The second argument of `run` has the `context`, the `signal`, the `target` of the session, and `application`: the application of the session. Give `application` to `httpHandler`, `mcpHandler` or `runMcpStdio` in place of an application and its context: the surface serves the application of the session with the context of the session, for example to [serve another target](#run-some-capabilities-forward-the-others). For another function that takes an application, such as `createSession`, `application.use((app, context) => …)` gives it the application and the context of the session. The context has the type of the application, which a capability does not know, so a capability can give only the context of the session. The `subscribe` of an event also gets `target` and `application`.
 - `defineCapability` and `capabilitiesFor` keep the literal type of `id`. An application lists only capabilities made by them.
 
@@ -496,6 +507,8 @@ In each form, a capability with no output schema prints nothing for its value, a
 A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form: no quotes, no escapes and no line feed after it. A formatter of the human form does not apply to it, and `list` gives its `mediaType`. With Zod, give the keyword with `meta`: `output: z.string().meta({ contentMediaType: "text/csv" })`. `main` writes the string with `process.stdout.write`; `runCli` writes it with `write` of `CliIo`, or with `stdout` when `write` is not given. `cliOutputKind` and `cliWritten` of `@acid-cat/spec-ts` make these choices.
 
 A capability whose input has a string `cursor` and whose output has an array `items` and `nextCursor`, a [page output](../../spec/surfaces/cli.md#pages), writes every item in one value: the command line calls the capability again with the `nextCursor` of each page, until a page has no string `nextCursor`. `--limit` is the total number of items, and each call asks for the items that are still needed, up to the `maximum` of `limit`. `call` and each alias do the same. MCP, HTTP and WebMCP still give one page for each call. `cliPages`, `cliFirstPage` and `cliAfterPage` of `@acid-cat/spec-ts` make these choices.
+
+The flag `--where` of the input property `where` is a [filter flag](../../spec/surfaces/cli.md#filters). Each value is one filter: `--where mode=cool,dry` keeps the items whose `mode` is one of the values, and `--where fan!=auto` the items whose `fan` is none of them. All the filters apply. One value that is JSON text of an array gives all the filters. The usage is `[--where <filter>...]`, and the help of a command, of an alias and of an event ends with the filter list: `Filters (--where <field>=<value>,... or <field>!=<value>,...):`, then one line such as `  mode=<cool|heat>` for each field. An operator other than `=` and `!=`, a field that has no filter schema, no values, or a value that is not valid for the field stops the command with exit code 3, and the message names the field. A page output gives the same `where` to each call. `cliInputFilterFields`, `cliFilters` and `cliFilterList` of `@acid-cat/spec-ts` make these choices.
 
 The value `-` reads a value from [standard input](../../spec/surfaces/cli.md#standard-input): the value of a flag that takes JSON text, the value of the flag of a string property with `contentMediaType` (a document input, with the usage `<document>`), and the JSON input of `call`, `watch` and an alias. With Zod, give the keyword with `meta`: `text: z.string().meta({ contentMediaType: "text/plain" })`. `main` reads the standard input of the process; `runCli` reads `stdin` of `CliIo`, or no bytes when `stdin` is not given. The command line reads standard input only for such a value `-`. `cliStandardInput` of `@acid-cat/spec-ts` makes this choice.
 

@@ -193,6 +193,24 @@ acid-cat format --write greenhouse.acidcat.json
 </TabItem>
 </EcosystemTabs>
 
+## Filters
+
+A capability that returns a collection can take [filters](/spec/extensions/filters/) on the fields of its items, in the input property `where`. Each catalog library writes the schema of `where` from the item schema, with the same bytes in every language: the step "Write the filters of an item schema" in the table above. Do not write it by hand.
+
+The item schema can be a reference to a type, such as `module.ref("Reading")`. The schema has one filter schema for each filterable field: a property that is an `enum` of strings, or a `string`, an `integer`, a `number` or a `boolean`. A library fails when the item schema has no filterable field. In Pkl:
+
+```pkl
+input {
+  properties {
+    limit { type = "integer"; minimum = 1; maximum = 10 }
+    cursor { type = "string" }
+    where = module.where(module.ref("Reading"))
+  }
+}
+```
+
+The command line then reads `--where mode=cool --where fan!=auto`, and each other surface takes `where` as JSON.
+
 ## One catalog in every language
 
 The air conditioner writes one catalog in each supported language, and its test checks that each language gives the same bytes. Here is the capability `aircon.power.set` in each source, with the helper `setting` that it calls, and the JSON that each source writes. Each source first declares the shared type `Offline` and the list of targets `everywhere`.

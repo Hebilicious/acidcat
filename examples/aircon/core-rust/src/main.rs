@@ -15,11 +15,11 @@ mod catalog;
 
 use catalog::{
     AirconFanSetInput, AirconMcpServeInput, AirconModeSetInput, AirconPowerSetInput,
-    AirconReadingsListInput, AirconReadingsListOutput, AirconScheduleSetInput,
-    AirconServerRunInput, AirconStatusExportInput, AirconStatusRestoreInput,
-    AirconTemperatureSetInput, FailureOffline, FailureOfflineOrPoweredOff,
-    FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed, Mode, Offline, Reading,
-    Schedule, Status,
+    AirconReadingsListInput, AirconReadingsListInputWhereItem, AirconReadingsListOutput,
+    AirconScheduleSetInput, AirconServerRunInput, AirconStatusExportInput,
+    AirconStatusRestoreInput, AirconTemperatureSetInput, FailureOffline,
+    FailureOfflineOrPoweredOff, FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed,
+    Mode, Offline, Reading, Schedule, Status,
 };
 
 pub struct Unit {
@@ -167,6 +167,17 @@ fn readings() -> Vec<Reading> {
         .collect()
 }
 
+fn keeps(filter: &AirconReadingsListInputWhereItem, reading: &Reading) -> bool {
+    match filter {
+        AirconReadingsListInputWhereItem::At { op, values } => op.keeps(values, &reading.at),
+        AirconReadingsListInputWhereItem::Celsius { op, values } => {
+            op.keeps(values, &reading.celsius)
+        }
+        AirconReadingsListInputWhereItem::Fan { op, values } => op.keeps(values, &reading.fan),
+        AirconReadingsListInputWhereItem::Mode { op, values } => op.keeps(values, &reading.mode),
+    }
+}
+
 fn report(status: &Status) -> String {
     format!(
         "power: {}\nmode: {}\nfan: {}\ntarget: {}°C\nroom: {}°C\n",
@@ -265,8 +276,17 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
             },
         ))
         .capability(catalog::aircon_readings_list::<Unit>().run(
-            |AirconReadingsListInput { limit, cursor }, _| async move {
-                let readings = readings();
+            |AirconReadingsListInput {
+                 limit,
+                 cursor,
+                 r#where,
+             },
+             _| async move {
+                let filters = r#where.unwrap_or_default();
+                let readings: Vec<Reading> = readings()
+                    .into_iter()
+                    .filter(|reading| filters.iter().all(|filter| keeps(filter, reading)))
+                    .collect();
                 let first = cursor.map_or(0, |cursor| cursor.parse().unwrap_or(usize::MAX));
                 let limit = usize::try_from(limit.unwrap_or(10)).unwrap_or(0);
                 let next = first.saturating_add(limit);

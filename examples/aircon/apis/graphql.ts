@@ -9,7 +9,7 @@ import type { WebSocketServer } from "ws";
 import { fanSet, modeSet, powerSet, readingsList, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
 import type { Context as AirconContext } from "../core-ts/aircon.ts";
 import { $defs } from "../core-ts/catalog.generated.ts";
-import type { AirconReadingsListOutput, FailureOffline, FailurePoweredOff, Reading, Status } from "../core-ts/catalog.generated.ts";
+import type { AirconReadingsListInput, AirconReadingsListOutput, FailureOffline, FailurePoweredOff, Reading, Status } from "../core-ts/catalog.generated.ts";
 import { forbidden, foreignOrigin, httpSurface, openSession } from "./shared.ts";
 import type { ApiOptions } from "./shared.ts";
 
@@ -35,6 +35,48 @@ const StatusType = builder.objectRef<Status>("Status").implement({
     roomCelsius: t.exposeFloat("roomCelsius"),
   }),
 });
+
+const FilterOpType = builder.enumType("FilterOp", {
+  description: "ONE_OF keeps the readings whose field has one of the values. NONE_OF keeps the readings whose field has none of the values.",
+  values: { ONE_OF: { value: "=" }, NONE_OF: { value: "!=" } } as const,
+});
+
+const StringFilterType = builder.inputType("StringFilter", {
+  fields: (t) => ({ op: t.field({ type: FilterOpType, required: true }), values: t.stringList({ required: true }) }),
+});
+
+const FloatFilterType = builder.inputType("FloatFilter", {
+  fields: (t) => ({ op: t.field({ type: FilterOpType, required: true }), values: t.floatList({ required: true }) }),
+});
+
+const ModeFilterType = builder.inputType("ModeFilter", {
+  fields: (t) => ({ op: t.field({ type: FilterOpType, required: true }), values: t.field({ type: [ModeType], required: true }) }),
+});
+
+const FanSpeedFilterType = builder.inputType("FanSpeedFilter", {
+  fields: (t) => ({ op: t.field({ type: FilterOpType, required: true }), values: t.field({ type: [FanSpeedType], required: true }) }),
+});
+
+const ReadingFilterType = builder.inputType("ReadingFilter", {
+  description: "A filter on one field of a reading.",
+  isOneOf: true,
+  fields: (t) => ({
+    at: t.field({ type: StringFilterType }),
+    celsius: t.field({ type: FloatFilterType }),
+    fan: t.field({ type: FanSpeedFilterType }),
+    mode: t.field({ type: ModeFilterType }),
+  }),
+});
+
+type ReadingFilter = typeof ReadingFilterType.$inferInput;
+
+function filterOf(filter: ReadingFilter): NonNullable<AirconReadingsListInput["where"]>[number] {
+  if (filter.at) return { field: "at", ...filter.at };
+  if (filter.celsius) return { field: "celsius", ...filter.celsius };
+  if (filter.fan) return { field: "fan", ...filter.fan };
+  if (filter.mode) return { field: "mode", ...filter.mode };
+  throw new GraphQLError("A filter must have one field.");
+}
 
 const ReadingType = builder.objectRef<Reading>("Reading").implement({
   description: "The room temperature, the mode and the fan speed of the unit at one time.",
@@ -96,9 +138,13 @@ builder.queryType({
     readings: t.field({
       type: ReadingsType,
       description: readingsList.description,
-      args: { limit: t.arg.int(), cursor: t.arg.string() },
-      resolve: async (_, { limit, cursor }, { session }) => {
-        const result = await session.call(readingsList, { ...(limit === null || limit === undefined ? {} : { limit }), ...(cursor === null || cursor === undefined ? {} : { cursor }) });
+      args: { limit: t.arg.int(), cursor: t.arg.string(), where: t.arg({ type: [ReadingFilterType] }) },
+      resolve: async (_, { limit, cursor, where }, { session }) => {
+        const result = await session.call(readingsList, {
+          ...(limit === null || limit === undefined ? {} : { limit }),
+          ...(cursor === null || cursor === undefined ? {} : { cursor }),
+          ...(where === null || where === undefined ? {} : { where: where.map(filterOf) }),
+        });
         return result.ok ? result.value : result.error;
       },
     }),

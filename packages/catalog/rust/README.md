@@ -40,6 +40,7 @@ The full example, a music player, is [`examples/player.rs`](examples/player.rs).
 
 - `event()` declares an [event](../../../spec/events.md). Clients subscribe to it and get its payload in each occurrence. A payload is an object, or a reference to a type that is an object.
 - `read_only`, `destructive` and `idempotent` are a capability's [hints](../../../spec/catalog.md#capabilities) for clients. `destructive` and `idempotent` are `Option<bool>`. A hint you leave out is not in the catalog.
+- `r#where(&item)` writes the schema of the input property `where` from an item schema, as [filters](../../../spec/extensions/filters.md) tells: one filter schema for each filterable field. The item schema, and each of its properties, can reference a type that you declared before. When the item schema has no filterable field, `validate()` and `render()` report it.
 - `validate()` lists the rules that the catalog breaks. `render()` returns them as an error.
 - `canonical_text()` writes a catalog that you have as a `serde_json::Value` in canonical form. `canonical_json()` writes any value as [canonical JSON](../../../spec/surfaces/mcp.md#canonical-json): no spaces, and every key sorted. [`acid-cat-core`](../../core-rust/README.md) uses it for its lease and subscription keys.
 
@@ -52,5 +53,6 @@ Run `moon run catalog-rust:test`. The tests compare the library's output, byte f
 | [`examples/player.acidcat.json`](examples/player.acidcat.json) | The music-player catalog |
 | [`../testdata/canonical.acidcat.json`](../testdata/canonical.acidcat.json) | The canonical form of [`../testdata/canonical.json`](../testdata/canonical.json): values that languages write differently by default |
 | [`../testdata/hints.acidcat.json`](../testdata/hints.acidcat.json) | Each hint of a capability, in canonical order |
+| [`../testdata/where.acidcat.json`](../testdata/where.acidcat.json) | The [filters](../../../spec/extensions/filters.md) of an item schema: each kind of filterable field, a reference to a type, and two fields that are not filterable |
 
 The air-conditioner example writes its catalog with this library in [`examples/aircon/catalog/rust`](../../../examples/aircon/catalog/rust), and its test compares the output with the Pkl catalog. The root `moon run check` checks that each committed catalog file is in canonical form.

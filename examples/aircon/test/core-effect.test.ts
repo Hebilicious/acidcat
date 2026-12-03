@@ -20,7 +20,7 @@ import { bundledProgram } from "./bundled-program.ts";
 import { assertHelp } from "./help.ts";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { endsWith, run } from "./run.ts";
-import { assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import type { Run } from "./run.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -204,6 +204,10 @@ test("with AIRCON_URL, the Effect command line checks the server once, on the fi
 
 test("the Effect command line prints every reading of aircon.readings.list, and --limit forwards only the pages that it needs", async (context) => {
   await assertReadingsPages(context, [process.execPath, cliPath]);
+});
+
+test("the Effect command line filters the readings with --where", async (context) => {
+  await assertReadingsFilters(context, [process.execPath, cliPath]);
 });
 
 test("aircon.status.export writes a file through the command line, and through its alias export with the path as a positional argument", async (context) => {

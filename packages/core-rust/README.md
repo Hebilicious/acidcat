@@ -118,6 +118,26 @@ Capability::new("app.serve", "Serve the API until the call is cancelled.")
 
 Through the command line, an interrupt then ends the call with the value of the work, with exit code 0. Give the command line enough time with `CliOptions::interrupt_grace`. `remote::serve_until_cancelled` does this work for a server, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows.
 
+A capability that takes [filters](../../spec/extensions/filters.md) types `where` as a list of an enum with `#[serde(tag = "field")]` and one variant for each filterable field. Each variant has `op: FilterOp` and the values of the field, with at least one item in the schema. `FilterOp` is `OneOf` (`"="`) or `NoneOf` (`"!="`), and its schema is the `op` of the filter schema. `op.keeps(&values, &value)` tells if the filter keeps an item whose field has `value`:
+
+```rust,ignore
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "field", rename_all = "lowercase")]
+enum Filter {
+    Mode {
+        op: FilterOp,
+        #[schemars(length(min = 1))]
+        values: Vec<Mode>,
+    },
+}
+
+let keeps = |reading: &Reading| filters.iter().all(|filter| match filter {
+    Filter::Mode { op, values } => op.keeps(values, &reading.mode),
+});
+```
+
+schemars writes `oneOf` for this enum, and the command line reads it as well as the `anyOf` of the catalog libraries. [`acid-cat generate`](#declarations-from-a-catalog-file) writes this enum from a catalog file.
+
 An optional `Option` field takes the value of its type, not `null`, so add `#[serde(skip_serializing_if = "Option::is_none")]` to such fields on value types. Integers and numbers have no `format` in the catalog.
 
 ## Events
@@ -325,6 +345,8 @@ In each form, a capability with no output schema writes nothing for its value, a
 A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form, through `write` of `CliIo`: no quotes, no escapes and no line feed after it. A format of the human form does not apply to it, and `list` gives its `mediaType`. Give the keyword in the output schema: `.output_schema::<String>(json!({ "type": "string", "contentMediaType": "text/csv" }))`. `cli::output_kind` and `cli::written` make these choices.
 
 A capability whose input has a string `cursor` and whose output has an array `items` and `nextCursor`, a [page output](../../spec/surfaces/cli.md#pages), writes every item in one value: the command line calls the capability again with the `nextCursor` of each page, until a page has no string `nextCursor`. `--limit` is the total number of items, and each call asks for the items that are still needed, up to the `maximum` of `limit`. `call` and each alias do the same, also when the program forwards the capability. MCP, HTTP and the Rust surface still give one page for each call. `cli::pages`, `cli::first_page` and `cli::after_page` make these choices.
+
+The flag `--where` of the input property `where` of the [filters convention](../../spec/extensions/filters.md) is a [filter flag](../../spec/surfaces/cli.md#filters). Each value is one filter: `--where mode=cool,dry` keeps the items whose `mode` is one of the values, and `--where fan!=auto` the items whose `fan` is none of them. One value that is JSON text of an array gives all the filters. The usage is `[--where <filter>...]`. The help of a command, of an alias and of an event ends with the filter list: an empty line, `Filters (--where <field>=<value>,... or <field>!=<value>,...):`, and one line such as `  mode=<cool|heat>` for each field. An operator other than `=` and `!=`, a field that has no filter schema, no values, or a value that is not valid for the field stops the command with exit code 3, and the message names the field. The value `-` is the text `-`. A page output gives the same `where` to each call.
 
 The value `-` reads a value from [standard input](../../spec/surfaces/cli.md#standard-input): the value of a flag that takes JSON text, the value of the flag of a string property with `contentMediaType` (a document input, with the usage `<document>`), and the JSON input of `call`, `watch` and an alias. With schemars, give the keyword on the field: `#[schemars(extend("contentMediaType" = "text/plain"))]`. The command line reads the bytes through `stdin` of `CliIo`, only for such a value `-`. `CliIo::standard` reads the standard input of the process; a `CliIo` that a program builds itself gives `stdin`, for example `Box::new(|| Ok(Vec::new()))`. `cli::standard_input` makes this choice.
 

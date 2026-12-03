@@ -16,6 +16,8 @@ _ID = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*(\.[a-z][a-z0-9]*(-[a-z0-9]+)*)+")
 _NAME = re.compile(r"[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)?")
 _TYPE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _REFERENCE = re.compile(r"#/\$defs/([A-Za-z][A-Za-z0-9_]*)")
+_FILTERABLE_TYPES = {"string", "integer", "number", "boolean"}
+_WHERE_DESCRIPTION = "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=)."
 
 
 class CatalogError(ValueError):
@@ -50,6 +52,47 @@ class Catalog:
             raise CatalogError(f"The type {name} is declared twice")
         self._types[name] = schema
         return {"$ref": f"#/$defs/{name}"}
+
+    def where(self, item: Schema) -> Schema:
+        """The schema of the input property `where` (spec/extensions/filters.md).
+
+        It has one filter schema for each filterable field of `item`, in code point order. `item`, and each of its
+        properties, can reference a declared type. Raises CatalogError when `item` has no filterable field.
+        """
+        properties = self._resolve(item).get("properties")
+        if not isinstance(properties, dict):
+            properties = {}
+        fields = [(field, properties[field]) for field in sorted(properties) if self._is_filterable(properties[field])]
+        if not fields:
+            raise CatalogError("The item schema has no filterable field: an enum of strings, a string, an integer, a number or a boolean")
+        return {
+            "description": _WHERE_DESCRIPTION,
+            "items": {
+                "anyOf": [
+                    {
+                        "properties": {
+                            "field": {"const": field},
+                            "op": {"enum": ["=", "!="]},
+                            "values": {"items": schema, "minItems": 1, "type": "array"},
+                        },
+                        "required": ["field", "op", "values"],
+                        "type": "object",
+                    }
+                    for field, schema in fields
+                ]
+            },
+            "type": "array",
+        }
+
+    def _is_filterable(self, schema: Any) -> bool:
+        if not isinstance(schema, dict):
+            return False
+        resolved = self._resolve(schema)
+        values = resolved.get("enum")
+        if isinstance(values, list) and values and all(isinstance(value, str) for value in values):
+            return True
+        kind = resolved.get("type")
+        return isinstance(kind, str) and kind in _FILTERABLE_TYPES
 
     def capability(
         self,

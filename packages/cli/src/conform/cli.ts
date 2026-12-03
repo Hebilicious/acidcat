@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { isArrayOf, isObject, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { abortable, Checks, eventIdsOf, expect, expectEqual, expectOccurrence, idsOf, orStop, pageItems, sorted, until } from "./check.ts";
+import { abortable, Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, idsOf, isEven, orStop, pageItems, sorted, until } from "./check.ts";
 import type { Define } from "./check.ts";
 
 const RULE = "spec/surfaces/cli.md";
@@ -20,7 +20,7 @@ const USAGES: { readonly [id: string]: string } = {
   "fixture.held": "fixture held",
   "fixture.hold": "fixture hold --key <string> [--marker <string>]",
   "fixture.note": "fixture note --text <string> [--loud]",
-  "fixture.pages": "fixture pages --count <integer> [--cursor <string>] [--limit <integer>]",
+  "fixture.pages": "fixture pages --count <integer> [--cursor <string>] [--limit <integer>] [--where <filter>...]",
   "fixture.raw": "call fixture.raw '<json>'",
   "fixture.read": "fixture read --text <document> [--data <json>]",
   "fixture.refuse": "fixture refuse",
@@ -48,7 +48,7 @@ const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
     "steps [<steps>...] [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--tags <string>...] [--verbose]",
   ],
   "fixture.held": ["held-keys"],
-  "fixture.pages": ["pages --count <integer> [--cursor <string>] [--limit <integer>]"],
+  "fixture.pages": ["pages --count <integer> [--cursor <string>] [--limit <integer>] [--where <filter>...]"],
   "fixture.note": ["fixed-note [--loud]", "notes add --text <string> [--loud]", "notes loud --text <string>"],
   "fixture.raw": ["notes '<json>'", "raw '<json>'"],
   "fixture.read": ["read <text> [--data <json>]"],
@@ -67,6 +67,8 @@ const EVENT_ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
 const ALIASES = `${RULE}#aliases`;
 const DOCUMENTS = `${RULE}#documents`;
 const PAGES = `${RULE}#pages`;
+const FILTERS = `${RULE}#filters`;
+const FILTER_LIST = "Filters (--where <field>=<value>,... or <field>!=<value>,...):\n  n=<integer>\n  parity=<even|odd>";
 const STANDARD_INPUT = `${RULE}#standard-input`;
 
 const DOCUMENT = 'a "quote", a \\ backslash,\na second line: été, 日本';
@@ -179,6 +181,38 @@ export async function checkCli(command: readonly string[], options: { readonly d
           const result = await run(signal, ...args);
           expectEqual(result.code, 0, `exit code of ${args.join(" ")}, with standard error ${JSON.stringify(result.stderr)}`);
           expectEqual(parseJson(result.stdout), expected, `standard output of ${args.join(" ")}`);
+        }),
+      );
+    });
+    check("each value of --where gives a filter, and the filters go with each page, through its command, an alias and call", FILTERS, async (signal) => {
+      const calls: readonly (readonly [readonly string[], readonly { readonly n: number }[]])[] = [
+        [["fixture", "pages", "--count", "25", "--where", "parity=even"], pageItems(1, 25, isEven)],
+        [["fixture", "pages", "--count", "25", "--where=parity!=even"], pageItems(1, 25, (n) => !isEven(n))],
+        [["fixture", "pages", "--count", "25", "--where", "n=3,5"], pageItems(3, 5, (n) => n !== 4)],
+        [["pages", "--count", "25", "--where", "parity=odd", "--where", "n!=1,3"], pageItems(5, 25, (n) => !isEven(n))],
+        [["fixture", "pages", "--count", "25", "--where", JSON.stringify(EVEN_FILTER)], pageItems(1, 25, isEven)],
+        [["call", "fixture.pages", JSON.stringify({ count: 25, where: EVEN_FILTER })], pageItems(1, 25, isEven)],
+      ];
+      await Promise.all(
+        calls.map(async ([args, items]) => {
+          const result = await run(signal, ...args);
+          expectEqual(result.code, 0, `exit code of ${args.join(" ")}, with standard error ${JSON.stringify(result.stderr)}`);
+          expectEqual(parseJson(result.stdout), { items, nextCursor: null }, `standard output of ${args.join(" ")}`);
+        }),
+      );
+    });
+    check("a value of --where that is not valid writes nothing to standard output, names the field or the operator on standard error, and exits with code 3", FILTERS, async (signal) => {
+      const values: readonly (readonly [value: string, named: string])[] = [
+        ["color=red", "color"],
+        ["n>=3", ">="],
+        ["parity=blue", "parity"],
+        ["parity=", "parity"],
+      ];
+      await Promise.all(
+        values.map(async ([value, named]) => {
+          const result = await run(signal, "fixture", "pages", "--count", "25", "--where", value);
+          await expectUsageError(Promise.resolve(result), 3);
+          expect(result.stderr.includes(named), `standard error of --where ${value} must name ${named}, got ${JSON.stringify(result.stderr)}`);
         }),
       );
     });
@@ -419,6 +453,19 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
         expectHelp(await run(signal, ...name.split(" "), ...values, "--help"), usage, description);
       }),
     );
+  });
+  check("the help of a command and of an alias with a filter flag ends with the filter list", FILTERS, async (signal) => {
+    const { usage, description, aliases } = entry(await listed(signal), "fixture.pages");
+    const [alias] = aliases;
+    expect(alias !== undefined, "list must give the usage of the alias pages of fixture.pages");
+    for (const [args, expected] of [
+      [["fixture", "pages", "--help"], usage],
+      [["pages", "--help"], alias],
+    ] as const) {
+      const result = await run(signal, ...args);
+      expectEqual(result.code, 0, `exit code of ${args.join(" ")}, with standard error ${JSON.stringify(result.stderr)}`);
+      expectEqual(result.stdout, `Usage: ${expected}\n\n${description}\n\n${FILTER_LIST}\n`, `standard output of ${args.join(" ")}`);
+    }
   });
   check("--help after watch and the id of an event writes the help of the event", `${RULE}#events`, async (signal) => {
     const { usage, description } = entry(await listed(signal), "fixture.ticks");

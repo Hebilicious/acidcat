@@ -31,10 +31,12 @@ test("the routes of the application call the capabilities", async () => {
   assert.deepEqual(await (await app.handle(request("/status"))).json(), unit.status.getSnapshot());
 });
 
-test("GET /readings gives one page of readings, and its query gives the limit and the cursor", async () => {
+test("GET /readings gives one page of readings, and its query gives the limit, the cursor and the filters as JSON text", async () => {
   const app = elysiaApi({ unit: new Unit() });
   assert.deepEqual(await (await app.handle(request("/readings?limit=3"))).json(), { items: READINGS.slice(0, 3), nextCursor: "3" });
   assert.deepEqual(await (await app.handle(request("/readings?limit=3&cursor=21"))).json(), { items: READINGS.slice(21), nextCursor: null });
+  const where = encodeURIComponent(JSON.stringify([{ field: "mode", op: "=", values: ["cool"] }]));
+  assert.deepEqual(await (await app.handle(request(`/readings?where=${where}`))).json(), { items: READINGS.filter(({ mode }) => mode === "cool"), nextCursor: null });
 });
 
 test("a failure gives 409, a call failure its status, and a bad body 422", async () => {

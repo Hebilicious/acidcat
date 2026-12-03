@@ -20,6 +20,12 @@ function folderOf(t: TestContext) {
 const generate = (file: string, core: string, out: string, ...flags: string[]) =>
   spawnSync(process.execPath, [bundledProgram("src/main.ts"), "generate", file, "--core", core, "--out", out, ...flags], { encoding: "utf-8" });
 
+const filter = (field: string, values: object) => ({
+  properties: { field: { const: field }, op: { enum: ["=", "!="] }, values: { items: values, minItems: 1, type: "array" } },
+  required: ["field", "op", "values"],
+  type: "object",
+});
+
 const runInExample = (source: string) =>
   spawnSync(process.execPath, ["--input-type=module-typescript"], { cwd: new URL("../../../examples/aircon/", import.meta.url), input: source, encoding: "utf-8" });
 
@@ -344,6 +350,96 @@ async fn main() {
 }
 `);
   assert.equal(program.status, 0, program.stderr);
+});
+
+test("generate --core rust types the filters of where as an enum tagged by field, with the typed op and values of each field", (t) => {
+  const { folder, file } = folderOf(t);
+  const out = join(folder, "src", "catalog.rs");
+  mkdirSync(join(folder, "src"));
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["rust"] } },
+    $defs: { Mode: { type: "string", enum: ["cool", "heat"] } },
+    capabilities: { "rooms.count": {
+      description: "Count the rooms that match where.",
+      audience: ["app"],
+      input: { type: "object", properties: { where: { type: "array", items: { anyOf: [
+        filter("mode", { $ref: "#/$defs/Mode" }),
+        filter("size", { type: "string", enum: ["small", "large"] }),
+        filter("floor", { type: "integer" }),
+      ] } } } },
+      output: { type: "integer" },
+    } },
+  }));
+  const written = generate(file, "rust", out);
+  assert.equal(written.status, 0, written.stderr);
+  assert.match(readFileSync(out, "utf-8"), /pub r#where: Option<Vec<RoomsCountInputWhereItem>>,/u);
+
+  const program = runRust(folder, `mod catalog;
+
+use std::sync::Arc;
+
+use acid_cat_core::{Outcome, Session};
+use catalog::{Mode, RoomsCountInputWhereItem, RoomsCountInputWhereItemSize};
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+#[tokio::main]
+async fn main() {
+    let rooms = [(Mode::Cool, RoomsCountInputWhereItemSize::Small, 1), (Mode::Heat, RoomsCountInputWhereItemSize::Large, 2), (Mode::Cool, RoomsCountInputWhereItemSize::Large, 3)];
+    let count = catalog::rooms_count::<()>().run(move |catalog::RoomsCountInput { r#where }, _| async move {
+        let filters = r#where.unwrap_or_default();
+        let keeps = |(mode, size, floor): &(Mode, RoomsCountInputWhereItemSize, i64)| filters.iter().all(|filter| match filter {
+            RoomsCountInputWhereItem::Mode { op, values } => op.keeps(values, mode),
+            RoomsCountInputWhereItem::Size { op, values } => op.keeps(values, size),
+            RoomsCountInputWhereItem::Floor { op, values } => op.keeps(values, floor),
+        });
+        Ok(rooms.iter().filter(|room| keeps(room)).count() as i64)
+    });
+    let app = catalog::application().capability(count).build().expect("the application conforms");
+    let session = Session::open(&app, "app", Arc::new(()));
+    let cancel = CancellationToken::new();
+    let filters = json!({ "where": [
+        { "field": "mode", "op": "=", "values": ["cool"] },
+        { "field": "size", "op": "!=", "values": ["small"] },
+        { "field": "floor", "op": "=", "values": [2, 3] },
+    ] });
+    assert_eq!(session.invoke("rooms.count", filters, &cancel).await, Outcome::Value(json!(1)));
+    assert_eq!(session.invoke("rooms.count", json!({}), &cancel).await, Outcome::Value(json!(3)));
+}
+`);
+  assert.equal(program.status, 0, program.stderr);
+});
+
+test("generate --core ts and --core effect type the filters of where as a union by field, with the type of the values of each field", (t) => {
+  const { folder, file } = folderOf(t);
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["typescript"] } },
+    $defs: { Mode: { type: "string", enum: ["cool", "heat"] } },
+    capabilities: { "rooms.count": {
+      description: "Count the rooms that match where.",
+      audience: ["app"],
+      input: { type: "object", properties: { where: { type: "array", items: { anyOf: [filter("mode", { $ref: "#/$defs/Mode" }), filter("floor", { type: "integer" })] } } } },
+      output: { type: "integer" },
+    } },
+  }));
+  for (const core of ["ts", "effect"]) {
+    const written = generate(file, core, join(folder, `${core}.ts`));
+    assert.equal(written.status, 0, written.stderr);
+    writeFileSync(join(folder, `use-${core}.ts`), `import type { RoomsCountInput } from "./${core}.ts";
+
+export const filters: RoomsCountInput = { where: [{ field: "mode", op: "=", values: ["cool"] }, { field: "floor", op: "!=", values: [1, 2] }] };
+// @ts-expect-error The values of the field mode are modes, not numbers.
+export const wrongValue: RoomsCountInput = { where: [{ field: "mode", op: "=", values: [1] }] };
+// @ts-expect-error The op of a filter is = or !=.
+export const wrongOp: RoomsCountInput = { where: [{ field: "floor", op: ">=", values: [1] }] };
+`);
+  }
+  symlinkSync(fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url)), join(folder, "node_modules"));
+  writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ extends: fileURLToPath(new URL("../../../tsconfig.base.json", import.meta.url)), include: ["ts.ts", "effect.ts", "use-ts.ts", "use-effect.ts"] }));
+  const compiler = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)), "-p", folder], { encoding: "utf-8" });
+  assert.equal(compiler.status, 0, compiler.stdout + compiler.stderr);
 });
 
 test("generate --core rust leaves out the _tag property of a failure schema, inline and through $defs, gives each empty failure type its own struct, and the failures keep their _tag", (t) => {

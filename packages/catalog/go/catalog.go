@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -97,6 +98,60 @@ func (c *Catalog) Type(name string, schema Schema) Schema {
 	}
 	c.types = append(c.types, named[Schema]{name, schema})
 	return Schema{"$ref": "#/$defs/" + name}
+}
+
+var filterableTypes = []string{"string", "integer", "number", "boolean"}
+
+// Where returns the schema of the input property where (spec/extensions/filters.md): one filter schema for each
+// filterable field of the item schema, in code point order. The item schema, and each of its properties, can
+// reference a type declared before. When the item schema has no filterable field, Validate and Render report it.
+func (c *Catalog) Where(item Schema) Schema {
+	properties, _ := c.resolve(item)["properties"].(map[string]any)
+	filters := []any{}
+	for _, field := range sortedKeys(properties) {
+		schema, ok := properties[field].(map[string]any)
+		if !ok || !c.filterable(schema) {
+			continue
+		}
+		filters = append(filters, Schema{
+			"properties": Schema{
+				"field":  Schema{"const": field},
+				"op":     Schema{"enum": []any{"=", "!="}},
+				"values": Schema{"items": schema, "minItems": 1, "type": "array"},
+			},
+			"required": []any{"field", "op", "values"},
+			"type":     "object",
+		})
+	}
+	if len(filters) == 0 {
+		c.duplicates = append(c.duplicates, "the item schema of Where has no filterable field: an enum of strings, a string, an integer, a number or a boolean")
+	}
+	return Schema{
+		"description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+		"items":       Schema{"anyOf": filters},
+		"type":        "array",
+	}
+}
+
+func (c *Catalog) filterable(schema Schema) bool {
+	resolved := c.resolve(schema)
+	if values, ok := resolved["enum"].([]any); ok && len(values) > 0 && allStrings(values) {
+		return true
+	}
+	if values, ok := resolved["enum"].([]string); ok && len(values) > 0 {
+		return true
+	}
+	kind, ok := resolved["type"].(string)
+	return ok && slices.Contains(filterableTypes, kind)
+}
+
+func allStrings(values []any) bool {
+	for _, value := range values {
+		if _, ok := value.(string); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Catalog) Capability(id string, capability Capability) *Catalog {

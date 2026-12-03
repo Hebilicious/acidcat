@@ -402,7 +402,7 @@
       }
     },
     "fixture.pages": {
-      "description": "Return the page of the items n = 1 to count after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
+      "description": "Return the page of the items n = 1 to count that match where, after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
       "audience": [
         "mcp",
         "cli",
@@ -422,6 +422,70 @@
             "maximum": 10,
             "minimum": 1,
             "type": "integer"
+          },
+          "where": {
+            "description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+            "items": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "field": {
+                      "const": "n"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "type": "integer"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "parity"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "enum": [
+                          "even",
+                          "odd"
+                        ],
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -436,10 +500,18 @@
               "properties": {
                 "n": {
                   "type": "integer"
+                },
+                "parity": {
+                  "enum": [
+                    "even",
+                    "odd"
+                  ],
+                  "type": "string"
                 }
               },
               "required": [
-                "n"
+                "n",
+                "parity"
               ],
               "type": "object"
             },

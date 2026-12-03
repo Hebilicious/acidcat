@@ -14,6 +14,8 @@ import {
   cliCommandList,
   cliEventUsage,
   cliExitCode,
+  cliFilterFields,
+  cliFilters,
   cliFirstPage,
   cliHelp,
   cliInputSchema,
@@ -35,7 +37,7 @@ import {
   ownMember,
   unavailable,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogDocument, CliPosition, CliStandardInput, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CatalogDocument, CliFilterField, CliPosition, CliStandardInput, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Console, Context, Effect, Exit, Logger, Option, Predicate, Schema, Scope, Stdio, Stream } from "effect";
 import { Argument, CliConfig, CliError, CliOutput, Command, CommandSpec, Flag, Primitive } from "effect/cli";
 import type { HelpDoc } from "effect/cli";
@@ -136,7 +138,7 @@ const OutputSettings = Context.Reference<Output | undefined>("@acid-cat/core-eff
 interface AliasEntry {
   readonly name: string;
   readonly usage: string;
-  readonly description: string;
+  readonly help: string;
   readonly default: boolean;
   readonly flags: readonly string[];
   readonly positions: readonly CliPosition[];
@@ -280,7 +282,7 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
     }
     const runAlias = (alias: AliasEntry, rest: readonly string[]) =>
       Effect.gen(function* () {
-        if (isHelp(rest)) return yield* Console.log(cliHelp(alias.usage, alias.description));
+        if (isHelp(rest)) return yield* Console.log(alias.help);
         const subcommand = aliasSubcommandName(alias.name);
         if (alias.positions.length === 0) return yield* runWith([subcommand, ...withFlagValuesJoined(rest, alias.valueFlags)]);
         const read = cliReadArguments(rest, alias.positions, alias.valueFlags);
@@ -525,7 +527,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     if (name === undefined) throw new Error(`The capability id ${id} has no words.`);
     const leaf: AppCommand<R> = Command.make(name, flags, (parsed: Record<string, unknown>) => withStandardInput(inputFrom(parsed), (input) => invoke(id, input))).pipe(
       Command.withDescription(capability.description),
-      Command.annotate(HelpText, cliHelp(usageOf(id, capability.input), capability.description)),
+      Command.annotate(HelpText, cliHelp(usageOf(id, capability.input), capability.description, capability.input === undefined ? undefined : cliInputSchema(capability.input, types))),
     );
     const valueFlags = cliValueFlags({ kind: "capability" }, capability.input === undefined ? undefined : cliInputSchema(capability.input, types));
     return { path, leaf, valueFlags };
@@ -666,7 +668,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     for (const name of CLI_RESUME_FLAGS) {
       if (name in properties) throw new Error(filled(MESSAGES.resumeProperty, { id, flag: name }));
     }
-    const help = cliHelp(cliEventUsage(options.name, id, schema), event.description);
+    const help = cliHelp(cliEventUsage(options.name, id, schema), event.description, schema);
     const watcher = followCommand(id, id, schema, undefined, (made) => made.pipe(Command.withDescription(event.description), Command.annotate(HelpText, help)));
     return { watcher, path: ["watch", id], valueFlags: cliValueFlags({ kind: "event" }, schema) };
   });
@@ -689,7 +691,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     const entry: AliasEntry = {
       name: alias.name,
       usage: cliAliasUsage(options.name, alias, schema),
-      description: described.description,
+      help: cliHelp(cliAliasUsage(options.name, alias, schema), described.description, schema),
       default: alias.name === defaultAlias?.name,
       flags: cliAliasFlagNames(catalog, alias),
       positions: cliPositions(alias, schema),
@@ -776,8 +778,10 @@ function schemasIn(value: unknown): { readonly [name: string]: JsonObject } {
 function flagFor(name: string, declared: JsonObject, definitions: JsonObject, required: boolean) {
   const property = cliResolve(declared, definitions);
   const items = cliRepeatedItems(property, definitions);
+  const filterFields = cliFilterFields(name, declared, definitions);
   const reads = cliStandardInput(declared, definitions);
-  const flag = describe(items === undefined ? scalarFlag(name, property, reads) : repeatedFlag(name, items), property);
+  const read = filterFields !== undefined ? filterFlag(name, filterFields) : items === undefined ? scalarFlag(name, property, reads) : repeatedFlag(name, items);
+  const flag = describe(read, property);
   return required ? flag : flag.pipe(Flag.optional);
 }
 
@@ -824,6 +828,19 @@ function repeatedFlag(name: string, items: JsonObject): Flag.Flag<unknown> {
     Flag.mapEffect((values) => {
       const array = cliJsonArray(values);
       return array === undefined ? Effect.forEach(values, item) : Effect.succeed(array);
+    }),
+  );
+}
+
+function filterFlag(name: string, fields: readonly CliFilterField[]): Flag.Flag<unknown> {
+  return Flag.String(name).pipe(
+    Flag.withMetavar("filter"),
+    Flag.atLeast(1),
+    Flag.mapEffect((values) => {
+      const read = cliFilters(values, fields);
+      return "error" in read
+        ? Effect.fail(new CliError.InvalidValue({ option: name, value: values.join(" "), expected: read.error, kind: "flag" }))
+        : Effect.succeed(read.filters);
     }),
   );
 }

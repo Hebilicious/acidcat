@@ -5,12 +5,35 @@ enum FanSpeed {
   medium
 }
 
+input FanSpeedFilter {
+  op: FilterOp!
+  values: [FanSpeed!]!
+}
+
+"""
+ONE_OF keeps the readings whose field has one of the values. NONE_OF keeps the readings whose field has none of the values.
+"""
+enum FilterOp {
+  NONE_OF
+  ONE_OF
+}
+
+input FloatFilter {
+  op: FilterOp!
+  values: [Float!]!
+}
+
 enum Mode {
   auto
   cool
   dry
   fan
   heat
+}
+
+input ModeFilter {
+  op: FilterOp!
+  values: [Mode!]!
 }
 
 type Mutation {
@@ -42,7 +65,7 @@ type Query {
   """
   List the readings of the unit, one each hour of the last day, the oldest first.
   """
-  readings(cursor: String, limit: Int): Readings!
+  readings(cursor: String, limit: Int, where: [ReadingFilter!]): Readings!
 
   """
   Read the unit's power, mode, fan speed, target temperature and room temperature.
@@ -58,6 +81,14 @@ type Reading {
   celsius: Float!
   fan: FanSpeed!
   mode: Mode!
+}
+
+"""A filter on one field of a reading."""
+input ReadingFilter @oneOf {
+  at: StringFilter
+  celsius: FloatFilter
+  fan: FanSpeedFilter
+  mode: ModeFilter
 }
 
 """One page of readings, and the cursor of the next page."""
@@ -82,6 +113,11 @@ type Status {
 
 """The status of the unit, or the failure that stops the call."""
 union StatusResult = Offline | Status
+
+input StringFilter {
+  op: FilterOp!
+  values: [String!]!
+}
 
 type Subscription {
   """The status of the unit changed."""

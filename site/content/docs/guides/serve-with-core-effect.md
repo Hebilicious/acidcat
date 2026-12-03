@@ -245,7 +245,7 @@ node cli.ts           # the default alias: node cli.ts status
 node cli.ts export status.json  # the same call as: node cli.ts aircon status export --path status.json
 ```
 
-A capability whose input has a string `cursor` and whose output has an array `items` and `nextCursor` writes every item of every page in one value, and `--limit` caps the total, such as `aircon readings --limit 13` in [the example](/examples/core-effect/) ([page outputs](/spec/surfaces/cli/#pages)).
+A capability whose input has a string `cursor` and whose output has an array `items` and `nextCursor` writes every item of every page in one value, and `--limit` caps the total, such as `aircon readings --limit 13` in [the example](/examples/core-effect/) ([page outputs](/spec/surfaces/cli/#pages)). The flag `--where` of the input property `where` is a [filter flag](/spec/surfaces/cli/#filters): `aircon readings --where mode=cool --where fan!=auto` keeps the readings whose mode is `cool` and whose fan speed is not `auto`, the help lists the fields that a filter can use, a filter that is not valid stops with exit code 3, and a page output gives the same `where` to each call.
 
 The value `-` of a flag that takes JSON text, or of a string input property with `contentMediaType`, reads the standard input of `Stdio` ([standard input](/spec/surfaces/cli/#standard-input)): `node cli.ts restore --status - < status.json`.
 

@@ -101,6 +101,33 @@ pub struct AirconReadingsListInput {
     pub cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<Vec<AirconReadingsListInputWhereItem>>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "field")]
+pub enum AirconReadingsListInputWhereItem {
+    #[serde(rename = "at")]
+    At {
+        op: acid_cat_core::FilterOp,
+        values: Vec<String>,
+    },
+    #[serde(rename = "celsius")]
+    Celsius {
+        op: acid_cat_core::FilterOp,
+        values: Vec<f64>,
+    },
+    #[serde(rename = "fan")]
+    Fan {
+        op: acid_cat_core::FilterOp,
+        values: Vec<FanSpeed>,
+    },
+    #[serde(rename = "mode")]
+    Mode {
+        op: acid_cat_core::FilterOp,
+        values: Vec<Mode>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -318,6 +345,119 @@ pub fn aircon_readings_list<C>() -> acid_cat_core::Capability<C, AirconReadingsL
                     "maximum": 10,
                     "minimum": 1,
                     "type": "integer"
+                },
+                "where": {
+                    "description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+                    "items": {
+                        "anyOf": [
+                            {
+                                "properties": {
+                                    "field": {
+                                        "const": "at"
+                                    },
+                                    "op": {
+                                        "enum": [
+                                            "=",
+                                            "!="
+                                        ]
+                                    },
+                                    "values": {
+                                        "items": {
+                                            "format": "date-time",
+                                            "type": "string"
+                                        },
+                                        "minItems": 1,
+                                        "type": "array"
+                                    }
+                                },
+                                "required": [
+                                    "field",
+                                    "op",
+                                    "values"
+                                ],
+                                "type": "object"
+                            },
+                            {
+                                "properties": {
+                                    "field": {
+                                        "const": "celsius"
+                                    },
+                                    "op": {
+                                        "enum": [
+                                            "=",
+                                            "!="
+                                        ]
+                                    },
+                                    "values": {
+                                        "items": {
+                                            "type": "number"
+                                        },
+                                        "minItems": 1,
+                                        "type": "array"
+                                    }
+                                },
+                                "required": [
+                                    "field",
+                                    "op",
+                                    "values"
+                                ],
+                                "type": "object"
+                            },
+                            {
+                                "properties": {
+                                    "field": {
+                                        "const": "fan"
+                                    },
+                                    "op": {
+                                        "enum": [
+                                            "=",
+                                            "!="
+                                        ]
+                                    },
+                                    "values": {
+                                        "items": {
+                                            "$ref": "#/$defs/FanSpeed"
+                                        },
+                                        "minItems": 1,
+                                        "type": "array"
+                                    }
+                                },
+                                "required": [
+                                    "field",
+                                    "op",
+                                    "values"
+                                ],
+                                "type": "object"
+                            },
+                            {
+                                "properties": {
+                                    "field": {
+                                        "const": "mode"
+                                    },
+                                    "op": {
+                                        "enum": [
+                                            "=",
+                                            "!="
+                                        ]
+                                    },
+                                    "values": {
+                                        "items": {
+                                            "$ref": "#/$defs/Mode"
+                                        },
+                                        "minItems": 1,
+                                        "type": "array"
+                                    }
+                                },
+                                "required": [
+                                    "field",
+                                    "op",
+                                    "values"
+                                ],
+                                "type": "object"
+                            }
+                        ]
+                    },
+                    "type": "array"
                 }
             },
             "type": "object"

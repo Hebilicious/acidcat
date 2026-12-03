@@ -178,6 +178,7 @@ func airconCatalog() *catalog.Catalog {
 			Input: schema{"type": "object", "properties": schema{
 				"limit":  schema{"type": "integer", "minimum": 1, "maximum": 10},
 				"cursor": schema{"type": "string", "pattern": "^[0-9]+$"},
+				"where":  c.Where(reading),
 			}},
 			Output: schema{
 				"type":     "object",
