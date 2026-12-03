@@ -67,12 +67,6 @@ Verify each change against what it must do. Do not hunt for edge cases until a r
 
 Give each round of work to a new subagent, with the full scope in its brief: what the user asked for, the acceptance checks, the earlier findings, and the branch. Do not add work to a subagent that already returned.
 
-| Role | Model |
-| --- | --- |
-| Adversarial panel | Codex `gpt-6.1-sol` with reasoning `high`, and Claude Opus 5.5, through `delegate_task` |
-| Implementer | Claude Opus 5.5 with medium effort: the `opus-medium` agent |
-| Verifier | A model that did not write the code |
-
 ## Branches and pull requests
 
 - Never work directly on `main`. GitHub blocks pushes to `main`. Changes go in through a pull request that is merged with a squash merge.
