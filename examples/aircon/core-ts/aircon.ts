@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 
 import { capabilitiesFor, cliFormat, defineApp, fail, forwardRest, httpHandler, ok, runMcpStdio } from "@acid-cat/core-ts";
 import type { App, CliOutput, CliUi, Provider } from "@acid-cat/core-ts";
-import { serveUntilCancelled } from "@acid-cat/core-ts/node";
+import { readSkill, serveUntilCancelled } from "@acid-cat/core-ts/node";
 
 import * as catalog from "./catalog.generated.ts";
 import type { Status } from "./catalog.generated.ts";
@@ -47,7 +47,9 @@ const mcpServe = capability({
   },
 });
 
-export const aircon: App<Context> = defineApp<Context>({ ...unitApp, capabilities: [...unitApp.capabilities, statusExport, serverRun, mcpServe] });
+const skills = { aircon: await readSkill(new URL("./", import.meta.resolve("#skills/aircon/SKILL.md"))) };
+
+export const aircon: App<Context> = defineApp<Context>({ ...unitApp, capabilities: [...unitApp.capabilities, statusExport, serverRun, mcpServe], skills });
 
 export function forwardedTo(provider: Provider): App<Context> {
   const statusExportOfServer = capability({
@@ -58,7 +60,7 @@ export function forwardedTo(provider: Provider): App<Context> {
       return status.ok ? written(path, status.value) : fail({ _tag: "Offline" });
     },
   });
-  const app = defineApp<Context>({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe] });
+  const app = defineApp<Context>({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe], skills });
   return forwardRest(app, catalog.declarations, () => provider);
 }
 

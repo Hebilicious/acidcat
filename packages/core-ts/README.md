@@ -279,6 +279,23 @@ await serve({ "/mcp": mcp });
 
 Verifications are kept in memory while the process runs. The server checks the endpoint's TLS certificate, never logs or returns a secret, and never passes on the endpoint's response text: `lastError` and `CallbackEndpointError` carry only a category such as `http_4xx`.
 
+### MCP skills
+
+A target names its [skills](../../spec/surfaces/mcp.md#skills) in `options.mcp.skills`, and the `skills` member of the application gives the files of each skill: a path, relative to the directory of the skill, with its bytes or its text. `readSkill(directory)` from `@acid-cat/core-ts/node` reads the files of a directory. `mcpHandler` and `runMcpStdio` then serve `skills/list`, `skills/get`, `resources/list` and `resources/read` in revision `2026-07-28`. They read the YAML frontmatter of each `SKILL.md`, and compute the SHA-256 digest of each file with Web Crypto, so `mcpHandler` also serves skills in a Cloudflare Worker.
+
+```ts
+import { defineApp, mcpHandler } from "@acid-cat/core-ts";
+import { readSkill } from "@acid-cat/core-ts/node";
+
+const aircon = defineApp({
+  targets: { mcp: { surfaces: ["mcp"], options: { mcp: { skills: ["aircon"] } } } },
+  capabilities: [statusGet, powerSet],
+  skills: { aircon: await readSkill(new URL("./skills/aircon/", import.meta.url)) },
+});
+```
+
+`mcpHandler` and `runMcpStdio` throw a `TypeError` when a skill of their target has no files, a path that is not valid, no `SKILL.md`, a frontmatter with no string `name` and `description`, a `name` that is not the name of the skill, more than 512 files, or more than 16 MiB of files.
+
 ### MCP Server Card
 
 `mcpHandler` serves an MCP [Server Card](../../spec/surfaces/mcp.md#server-card) at the URL of the server and `/server-card`, for example `/mcp/server-card`. It is on by default. `serverCard: false` turns it off.

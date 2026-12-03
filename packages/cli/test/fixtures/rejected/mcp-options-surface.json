@@ -1,0 +1,18 @@
+{
+  "acidcat": "0.1",
+  "targets": {
+    "shop": {
+      "surfaces": [
+        "cli"
+      ],
+      "options": {
+        "mcp": {
+          "skills": [
+            "shop-guide"
+          ]
+        }
+      }
+    }
+  },
+  "capabilities": {}
+}

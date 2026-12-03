@@ -53,6 +53,18 @@ export const MCP_HEADER_MISMATCH = -32020;
 
 export const MCP_NAMED_METHODS = ["tools/call", "events/stream", "events/poll", "events/subscribe", "events/unsubscribe"] as const;
 
+export const MCP_URI_NAMED_METHODS = ["resources/read"] as const;
+
+export const MCP_SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
+
+export const MCP_SKILL_MAX_FILES = 512;
+
+export const MCP_SKILL_MAX_BYTES = 16777216;
+
+export const MCP_RESOURCE_NOT_FOUND = "Resource not found: {uri}";
+
+export const MCP_SKILL_NOT_FOUND = "No skill is served at {uri}";
+
 export const MCP_HEARTBEAT_MIN_MS = 1000;
 
 export const MCP_HEARTBEAT_MAX_MS = 60000;

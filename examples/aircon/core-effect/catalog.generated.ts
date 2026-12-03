@@ -429,7 +429,14 @@ export const application = {
       "surfaces": [
         "mcp"
       ],
-      "description": "Agents, through an MCP server."
+      "description": "Agents, through an MCP server.",
+      "options": {
+        "mcp": {
+          "skills": [
+            "aircon"
+          ]
+        }
+      }
     },
     "taskbar": {
       "surfaces": [

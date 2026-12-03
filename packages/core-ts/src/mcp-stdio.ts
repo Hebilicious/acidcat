@@ -1,8 +1,10 @@
+import { mergeMcpCapabilities } from "@acid-cat/shared-ts/skills";
+import type { McpSkills } from "@acid-cat/shared-ts/skills";
 import { isJsonObject, KEEPALIVE_MS, MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_KEY, MCP_SUBSCRIPTION_ID, MCP_UNKNOWN_TOOL, mcpToolResult } from "@acid-cat/spec-ts";
 import type { JsonObject } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
-import { hasObjectOutput, listTools } from "./mcp.ts";
+import { hasObjectOutput, listTools, skillsOrThrow } from "./mcp.ts";
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
 import { eventCapabilities, listEvents, servesEvents, startEventStream, unsupportedWebhook } from "./mcp-events.ts";
@@ -86,6 +88,7 @@ export function runMcpStdio<Context>(app: App<Context>, options: McpStdioOptions
 export async function runMcpStdio<Context>(app: App<Context> | Application, options: McpStdioOptions<Context> | McpStdioSettings, io: McpStdioIo = processStdio()): Promise<void> {
   if (isApplication(app)) return app.use((served, context) => runMcpStdio(served, { ...options, context }, io));
   if (!("context" in options)) throw new TypeError("Give the option context.");
+  const skills = skillsOrThrow(app, options.target ?? "mcp");
   const session = createSession(app, {
     target: options.target ?? "mcp",
     context: options.context,
@@ -103,7 +106,7 @@ export async function runMcpStdio<Context>(app: App<Context> | Application, opti
     return Promise.resolve({ session: own, close: own.dispose });
   };
   const leases = new PollLeases(options.poll, options.clock);
-  const server = new StdioServer(session, { name: options.name, version: options.version, instructions, textOnly: options.textOnly === true, heartbeatMs: options.heartbeatMs ?? KEEPALIVE_MS, clock: options.clock ?? systemClock }, io.write, { leases, open });
+  const server = new StdioServer(session, { name: options.name, version: options.version, instructions, textOnly: options.textOnly === true, heartbeatMs: options.heartbeatMs ?? KEEPALIVE_MS, clock: options.clock ?? systemClock }, io.write, { leases, open }, skills);
   try {
     for await (const line of lines(io.input)) server.receive(line);
   } finally {
@@ -156,9 +159,11 @@ class StdioServer {
   #listed: string;
   readonly #changes: { unsubscribe(): void };
   readonly #poll: { readonly leases: PollLeases; readonly open: OpenSession };
+  readonly #skills: McpSkills;
 
-  constructor(session: Session, options: ServerInfo, write: (text: string) => void, poll: { readonly leases: PollLeases; readonly open: OpenSession }) {
+  constructor(session: Session, options: ServerInfo, write: (text: string) => void, poll: { readonly leases: PollLeases; readonly open: OpenSession }, skills: McpSkills) {
     this.#session = session;
+    this.#skills = skills;
     this.#poll = poll;
     this.#options = options;
     this.#write = write;
@@ -229,7 +234,7 @@ class StdioServer {
         return complete(
           {
             supportedVersions: SUPPORTED_VERSIONS,
-            capabilities: { tools: { listChanged: true }, ...eventCapabilities(this.#session) },
+            capabilities: mergeMcpCapabilities({ tools: { listChanged: true } }, eventCapabilities(this.#session), this.#skills.capabilities),
             ...(this.#options.instructions === undefined ? {} : { instructions: this.#options.instructions }),
           },
           true,
@@ -264,6 +269,8 @@ class StdioServer {
           }
       }
     }
+    const answered = modern && method !== undefined ? await this.#skills.answer(method, message.params) : undefined;
+    if (answered !== undefined) return "error" in answered ? this.#error(id, answered.error.code, answered.error.message) : complete(answered.result, true);
     return this.#error(id, -32601, `Method not found: ${method}`);
   }
 

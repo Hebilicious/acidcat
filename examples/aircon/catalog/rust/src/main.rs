@@ -55,6 +55,7 @@ fn aircon_catalog() -> Catalog {
             Target {
                 description: Some("Agents, through an MCP server.".into()),
                 surfaces: strings(&["mcp"]),
+                options: Some(json!({ "mcp": { "skills": ["aircon"] } })),
                 ..Target::default()
             },
         )

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeMcpHeaderValue, encodeMcpHeaderValue, mcpHeaderMismatch, mcpHeaderProperties, mcpParamHeaders } from "../src/index.ts";
+import { decodeMcpHeaderValue, encodeMcpHeaderValue, mcpHeaderMismatch, mcpHeaderProperties, mcpParamHeaders, mcpWrappedRequest } from "../src/index.ts";
 
 test("a header value is the text, or the base64 sentinel form, as the examples of the Streamable HTTP transport show", () => {
   for (const [text, encoded] of [
@@ -58,4 +58,13 @@ test("the headers of a request must agree with its method, its name and its anno
   assert.match(check({ ...named, "Mcp-Param-Region": "eu" }, {}) ?? "", /Mcp-Param-Region/);
   assert.match(check({ ...named, "Mcp-Param-Count": "4x" }, { count: 4 }) ?? "", /Mcp-Param-Count/);
   assert.equal(check({ "Mcp-Method": "events/list" }, {}, "events/list", undefined), undefined);
+});
+
+test("the Mcp-Name header of resources/read mirrors params.uri", () => {
+  const check = (headers: Record<string, string>, uri: unknown) => mcpHeaderMismatch((header) => new Headers(headers).get(header), "resources/read", { uri }, undefined);
+  const uri = "skill://guide/SKILL.md";
+  assert.equal(check({ "Mcp-Method": "resources/read", "Mcp-Name": uri }, uri), undefined);
+  assert.match(check({ "Mcp-Method": "resources/read", "Mcp-Name": "skill://other/SKILL.md" }, uri) ?? "", /params\.uri/);
+  assert.match(check({ "Mcp-Method": "resources/read" }, uri) ?? "", /params\.uri/);
+  assert.deepEqual(mcpWrappedRequest("resources/read", { uri }).headers["Mcp-Name"], uri);
 });

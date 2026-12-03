@@ -79,6 +79,12 @@ pub(crate) const MCP_NAMED_METHODS: [&str; 5] = [
     "events/subscribe",
     "events/unsubscribe",
 ];
+pub(crate) const MCP_URI_NAMED_METHODS: [&str; 1] = ["resources/read"];
+pub(crate) const MCP_SKILLS_EXTENSION: &str = "io.modelcontextprotocol/skills";
+pub(crate) const MCP_SKILL_MAX_FILES: usize = 512;
+pub(crate) const MCP_SKILL_MAX_BYTES: usize = 16777216;
+pub(crate) const MCP_RESOURCE_NOT_FOUND: &str = "Resource not found: {uri}";
+pub(crate) const MCP_SKILL_NOT_FOUND: &str = "No skill is served at {uri}";
 pub(crate) const MCP_HEARTBEAT_MIN_MS: u64 = 1000;
 pub(crate) const MCP_HEARTBEAT_MAX_MS: u64 = 60000;
 pub(crate) const MCP_SERVER_CARD_PATH: &str = "/server-card";

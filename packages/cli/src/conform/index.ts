@@ -1,9 +1,10 @@
-import { Checks, DEADLINE, orStop } from "./check.ts";
+import { Checks, DEADLINE, fixture, orStop } from "./check.ts";
 import type { Check } from "./check.ts";
 import { checkCli } from "./cli.ts";
 import { checkHttp } from "./http.ts";
 import { checkMcp, httpChannel } from "./mcp.ts";
 import { checkMcpStdio } from "./mcp-stdio.ts";
+import { checkMcpSkills } from "./mcp-skills.ts";
 import { checkProperties, httpInvoke, mcpInvoke } from "./properties.ts";
 import { browserDriver, checkWebMcp, processDriver } from "./webmcp.ts";
 import type { WebMcpInstall } from "./webmcp.ts";
@@ -13,6 +14,8 @@ import type { WebhookSettings } from "./webhook.ts";
 
 export type { Check } from "./check.ts";
 export { DEADLINE, fixture } from "./check.ts";
+export { checkMcpSkills } from "./mcp-skills.ts";
+export type { McpSkillsOptions } from "./mcp-skills.ts";
 export { serve } from "./serve.ts";
 export type { Routes, Served, WebHandler } from "./serve.ts";
 export { createTestHost } from "./webmcp.ts";
@@ -83,6 +86,8 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
   signal?.throwIfAborted();
   if (options.mcp !== undefined) {
     results.push(...(await checkMcp(options.mcp, { maximumBytes, deadline, signal, handshake: options.mcpHandshake === true, poll, webhook: options.webhook })).results);
+    signal?.throwIfAborted();
+    results.push(...(await checkMcpSkills(options.mcp, fixture, "mcp", { deadline, signal })));
     signal?.throwIfAborted();
     const mcp = await mcpInvoke(options.mcp, orStop(AbortSignal.timeout(deadline), signal)).catch(() => undefined);
     if (mcp !== undefined) {

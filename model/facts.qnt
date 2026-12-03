@@ -59,6 +59,18 @@ module facts {
 
   pure val MCP_NAMED_METHODS: List[str] = ["tools/call", "events/stream", "events/poll", "events/subscribe", "events/unsubscribe"]
 
+  pure val MCP_URI_NAMED_METHODS: List[str] = ["resources/read"]
+
+  pure val MCP_SKILLS_EXTENSION: str = "io.modelcontextprotocol/skills"
+
+  pure val MCP_SKILL_MAX_FILES: int = 512
+
+  pure val MCP_SKILL_MAX_BYTES: int = 16777216
+
+  pure val MCP_RESOURCE_NOT_FOUND: str = "Resource not found: {uri}"
+
+  pure val MCP_SKILL_NOT_FOUND: str = "No skill is served at {uri}"
+
   pure val MCP_HEARTBEAT_MIN_MS: int = 1000
 
   pure val MCP_HEARTBEAT_MAX_MS: int = 60000
@@ -166,6 +178,12 @@ module factsData {
     mcpUnknownTool: int,
     mcpHeaderMismatch: int,
     mcpNamedMethods: List[str],
+    mcpUriNamedMethods: List[str],
+    mcpSkillsExtension: str,
+    mcpSkillMaxFiles: int,
+    mcpSkillMaxBytes: int,
+    mcpResourceNotFound: str,
+    mcpSkillNotFound: str,
     mcpHeartbeatMinMs: int,
     mcpHeartbeatMaxMs: int,
     mcpServerCardPath: str,
@@ -203,6 +221,12 @@ module factsData {
     mcpUnknownTool: MCP_UNKNOWN_TOOL,
     mcpHeaderMismatch: MCP_HEADER_MISMATCH,
     mcpNamedMethods: MCP_NAMED_METHODS,
+    mcpUriNamedMethods: MCP_URI_NAMED_METHODS,
+    mcpSkillsExtension: MCP_SKILLS_EXTENSION,
+    mcpSkillMaxFiles: MCP_SKILL_MAX_FILES,
+    mcpSkillMaxBytes: MCP_SKILL_MAX_BYTES,
+    mcpResourceNotFound: MCP_RESOURCE_NOT_FOUND,
+    mcpSkillNotFound: MCP_SKILL_NOT_FOUND,
     mcpHeartbeatMinMs: MCP_HEARTBEAT_MIN_MS,
     mcpHeartbeatMaxMs: MCP_HEARTBEAT_MAX_MS,
     mcpServerCardPath: MCP_SERVER_CARD_PATH,

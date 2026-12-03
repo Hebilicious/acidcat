@@ -35,6 +35,10 @@ for (const outcome of outcomes) {
 | `cliAliases`, `cliAliasOfArgs`, `cliAliasUsage` | Check a target's [aliases](../../spec/surfaces/cli.md#aliases), find the alias that the command-line arguments name, and write an alias's usage. See below |
 | `cliPositions`, `cliValueFlags`, `cliReadArguments` | Read the arguments of an alias or of `watch` from left to right, with the [positional arguments](../../spec/surfaces/cli.md#positional-arguments) of an alias: its positions, the flags that take a value (also of a command), and the arguments with each positional value, and each flag that takes a value with its value, in the flag form `--name=value`. See below |
 | `byCodePoint` | Sort strings by Unicode code point, as the [canonical form](../../spec/catalog.md#canonical-form) sorts keys |
+| `mcpOptionsErrors`, `mcpTargetSkills`, `isMcpSkillName` | Check `options.mcp` of a target, and read the names of its [skills](../../spec/surfaces/mcp.md#skills-of-a-target) |
+| `mcpSkillPathError`, `mcpSkillUri`, `mcpSkillMediaType`, `mcpSkillFrontmatterText` | The rules of the files of a skill: a valid path, the `skill://` URI, the media type, and the YAML text of the frontmatter of a `SKILL.md`. See [Methods](../../spec/surfaces/mcp.md#methods) |
+| `mcpResourceNotFound`, `mcpSkillNotFound`, `McpSkillEntry`, `McpSkillResource` | The messages of the errors of `resources/read` and `skills/get`, and the types of the entry of a skill |
+| `mcpNameParam` | The member of `params` that the `Mcp-Name` header of a method mirrors: `name`, or `uri` for `resources/read` |
 
 The remaining exports give each [surface](../../spec/surfaces/README.md)'s names, flags, exit codes and tool shapes.
 

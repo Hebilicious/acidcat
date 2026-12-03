@@ -7,11 +7,13 @@ import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
 
-import { check } from "@acid-cat/cli";
+import { check, checkMcpSkills } from "@acid-cat/cli";
+import type { Catalog } from "@acid-cat/cli";
 
 import { aircon, fanSet, powerSet, output, statusChanged, statusGet, Unit } from "../core-ts/aircon.ts";
 import type { Status } from "../core-ts/catalog.generated.ts";
-import { createSession, renderCatalog, runCli } from "@acid-cat/core-ts";
+import { createSession, mcpHandler, renderCatalog, runCli } from "@acid-cat/core-ts";
+import { serve } from "@acid-cat/core-ts/node";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
@@ -25,6 +27,16 @@ test("the code writes a catalog that conforms and agrees with the Pkl catalog", 
   const text = renderCatalog(aircon);
   assert.deepEqual(check(JSON.parse(text), text), { errors: [], warnings: [] });
   assert.equal(text, writtenText);
+});
+
+test("the MCP server serves the skill aircon, and passes the skill checks of acid-cat conform", async (t) => {
+  const catalog: unknown = JSON.parse(writtenText);
+  const isCatalog = (value: unknown): value is Catalog => check(value).errors.length === 0;
+  assert.ok(isCatalog(catalog));
+  await using served = await serve({ "/mcp": mcpHandler(aircon, { name: "aircon", version: "0.1.0", context: { unit: new Unit() } }) }, { port: 0 });
+  const results = await checkMcpSkills(`${served.url}/mcp`, catalog, "mcp", { signal: t.signal });
+  assert.deepEqual(results.filter((result) => !result.passed), []);
+  assert.ok(results.some((result) => result.name.startsWith("the size and the digest")));
 });
 
 test("aircon.status.changed gives the new status after each change, and nothing for a change to the same status", async () => {

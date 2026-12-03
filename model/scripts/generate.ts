@@ -236,6 +236,12 @@ const mcpSubscriptionId = string(field(facts, "mcpSubscriptionId"));
 const mcpUnknownTool = integer(field(facts, "mcpUnknownTool"));
 const mcpHeaderMismatch = integer(field(facts, "mcpHeaderMismatch"));
 const mcpNamedMethods = list(field(facts, "mcpNamedMethods")).map(string);
+const mcpUriNamedMethods = list(field(facts, "mcpUriNamedMethods")).map(string);
+const mcpSkillsExtension = string(field(facts, "mcpSkillsExtension"));
+const mcpSkillMaxFiles = integer(field(facts, "mcpSkillMaxFiles"));
+const mcpSkillMaxBytes = integer(field(facts, "mcpSkillMaxBytes"));
+const mcpResourceNotFound = string(field(facts, "mcpResourceNotFound"));
+const mcpSkillNotFound = string(field(facts, "mcpSkillNotFound"));
 const mcpHeartbeatMinMs = integer(field(facts, "mcpHeartbeatMinMs"));
 const mcpHeartbeatMaxMs = integer(field(facts, "mcpHeartbeatMaxMs"));
 const mcpServerCardPath = string(field(facts, "mcpServerCardPath"));
@@ -564,6 +570,18 @@ const specFacts = [
   "",
   typescriptTuple("MCP_NAMED_METHODS", mcpNamedMethods),
   "",
+  typescriptTuple("MCP_URI_NAMED_METHODS", mcpUriNamedMethods),
+  "",
+  `export const MCP_SKILLS_EXTENSION = ${JSON.stringify(mcpSkillsExtension)};`,
+  "",
+  `export const MCP_SKILL_MAX_FILES = ${mcpSkillMaxFiles};`,
+  "",
+  `export const MCP_SKILL_MAX_BYTES = ${mcpSkillMaxBytes};`,
+  "",
+  `export const MCP_RESOURCE_NOT_FOUND = ${JSON.stringify(mcpResourceNotFound)};`,
+  "",
+  `export const MCP_SKILL_NOT_FOUND = ${JSON.stringify(mcpSkillNotFound)};`,
+  "",
   `export const MCP_HEARTBEAT_MIN_MS = ${mcpHeartbeatMinMs};`,
   "",
   `export const MCP_HEARTBEAT_MAX_MS = ${mcpHeartbeatMaxMs};`,
@@ -703,6 +721,12 @@ const rustFacts = [
   rustConst("MCP_UNKNOWN_TOOL", "i64", String(mcpUnknownTool)),
   rustConst("MCP_HEADER_MISMATCH", "i64", String(mcpHeaderMismatch)),
   rustList("MCP_NAMED_METHODS", mcpNamedMethods),
+  rustList("MCP_URI_NAMED_METHODS", mcpUriNamedMethods),
+  rustConst("MCP_SKILLS_EXTENSION", "&str", rustString(mcpSkillsExtension)),
+  rustConst("MCP_SKILL_MAX_FILES", "usize", String(mcpSkillMaxFiles)),
+  rustConst("MCP_SKILL_MAX_BYTES", "usize", String(mcpSkillMaxBytes)),
+  rustConst("MCP_RESOURCE_NOT_FOUND", "&str", rustString(mcpResourceNotFound)),
+  rustConst("MCP_SKILL_NOT_FOUND", "&str", rustString(mcpSkillNotFound)),
   rustConst("MCP_HEARTBEAT_MIN_MS", "u64", String(mcpHeartbeatMinMs)),
   rustConst("MCP_HEARTBEAT_MAX_MS", "u64", String(mcpHeartbeatMaxMs)),
   rustConst("MCP_SERVER_CARD_PATH", "&str", rustString(mcpServerCardPath)),

@@ -14,6 +14,9 @@ import {
   MCP_PROTOCOL_VERSION,
   MCP_PROTOCOL_VERSION_KEY,
   MCP_REJECTIONS as REJECTIONS,
+  MCP_RESOURCE_NOT_FOUND,
+  MCP_SKILL_NOT_FOUND,
+  MCP_URI_NAMED_METHODS,
   MCP_SERVER_CARD_CACHE_CONTROL,
   MCP_SERVER_CARD_CORS_HEADERS,
   MCP_SERVER_CARD_DESCRIPTION_MAX_LENGTH,
@@ -49,6 +52,9 @@ export {
   MCP_SERVER_CARD_MEDIA_TYPE,
   MCP_SERVER_CARD_PATH,
   MCP_SERVER_CARD_SCHEMA,
+  MCP_SKILL_MAX_BYTES,
+  MCP_SKILL_MAX_FILES,
+  MCP_SKILLS_EXTENSION,
   MCP_SUBSCRIPTION_ID,
   MCP_UNKNOWN_TOOL,
   MISSING_CAPABILITY_MESSAGE,
@@ -714,6 +720,14 @@ export function mcpHeartbeatGrant(suggestion: number | null | undefined, deploym
 }
 
 const NAMED_METHODS: ReadonlySet<string> = new Set(MCP_NAMED_METHODS);
+const URI_NAMED_METHODS: ReadonlySet<string> = new Set(MCP_URI_NAMED_METHODS);
+
+/** The member of `params` that the `Mcp-Name` header of a method mirrors, or `undefined` when the method has no `Mcp-Name` header. */
+export function mcpNameParam(method: string): "name" | "uri" | undefined {
+  if (NAMED_METHODS.has(method)) return "name";
+  if (URI_NAMED_METHODS.has(method)) return "uri";
+  return undefined;
+}
 
 const BASE64_PREFIX = "=?base64?";
 const BASE64_SUFFIX = "?=";
@@ -848,9 +862,10 @@ function paramAgrees(header: string | null, value: unknown): boolean {
  */
 export function mcpHeaderMismatch(header: (name: string) => string | null, method: string, params: JsonObject, inputSchema: unknown): string | undefined {
   if (header("Mcp-Method") !== method) return "The Mcp-Method header does not agree with the method of the request.";
-  if (NAMED_METHODS.has(method)) {
+  const named = mcpNameParam(method);
+  if (named !== undefined) {
     const name = header("Mcp-Name");
-    if (typeof params["name"] !== "string" || name === null || decodeMcpHeaderValue(name) !== params["name"]) return "The Mcp-Name header does not agree with params.name.";
+    if (typeof params[named] !== "string" || name === null || decodeMcpHeaderValue(name) !== params[named]) return `The Mcp-Name header does not agree with params.${named}.`;
   }
   for (const { header: name, path } of mcpHeaderProperties(inputSchema)) {
     if (!paramAgrees(header(`Mcp-Param-${name}`), argumentAt(params["arguments"], path))) return `The Mcp-Param-${name} header does not agree with params.arguments.${path.join(".")}.`;
@@ -1249,12 +1264,13 @@ const MCP_SERVER_INFO_KEY = "io.modelcontextprotocol/serverInfo";
  * `Content-Type`, so that the server still rejects the media type of a request that is not JSON.
  */
 export function mcpWrappedRequest(method: string, params: JsonObject = {}): { readonly headers: { readonly [name: string]: string }; readonly body: string } {
-  const name = params["name"];
+  const named = mcpNameParam(method);
+  const name = named === undefined ? undefined : params[named];
   const headers = {
     Accept: `application/json, ${SSE_MEDIA_TYPE}`,
     "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
     "Mcp-Method": method,
-    ...(NAMED_METHODS.has(method) && typeof name === "string" ? { "Mcp-Name": encodeMcpHeaderValue(name) } : {}),
+    ...(typeof name === "string" ? { "Mcp-Name": encodeMcpHeaderValue(name) } : {}),
   };
   const given = params["_meta"];
   const meta = { ...(isJsonObject(given) ? given : {}), [MCP_PROTOCOL_VERSION_KEY]: MCP_PROTOCOL_VERSION, [MCP_CLIENT_CAPABILITIES_KEY]: {} };
@@ -1622,4 +1638,85 @@ export function targetCatalog(catalog: CatalogDocument, target: string): Catalog
     capabilities,
     ...(Object.keys(events).length > 0 ? { events } : {}),
   };
+}
+
+export const MCP_SKILL_SCHEME = "skill";
+
+const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SKILL_NAME_MAX_LENGTH = 64;
+
+/** A skill name has 1 to 64 characters, and matches `[a-z0-9]+(-[a-z0-9]+)*` (spec/surfaces/mcp.md#skills-of-a-target). */
+export const isMcpSkillName = (name: unknown): name is string => typeof name === "string" && name.length <= SKILL_NAME_MAX_LENGTH && SKILL_NAME.test(name);
+
+/**
+ * The errors of `options.mcp` of a target of a catalog (spec/surfaces/mcp.md#skills-of-a-target): the target has the
+ * surface `mcp`, and `options.mcp.skills` is a list of skill names, each one time.
+ */
+export function mcpOptionsErrors(name: string, target: JsonObject): string[] {
+  const options = isJsonObject(target["options"]) ? target["options"]["mcp"] : undefined;
+  if (options === undefined) return [];
+  const where = `target ${name}`;
+  if (!isJsonObject(options)) return [`${where}: options.mcp must be an object`];
+  const errors: string[] = [];
+  const surfaces = target["surfaces"];
+  if (!Array.isArray(surfaces) || !surfaces.includes("mcp")) errors.push(`${where}: has options.mcp, but not the surface mcp`);
+  const skills = options["skills"];
+  if (skills === undefined) return errors;
+  if (!Array.isArray(skills)) return [...errors, `${where}: options.mcp.skills must be a list of skill names`];
+  const seen = new Set<unknown>();
+  for (const skill of skills) {
+    if (!isMcpSkillName(skill)) errors.push(`${where}: the skill name ${JSON.stringify(skill)} must have 1 to ${SKILL_NAME_MAX_LENGTH} characters, with the letters a-z, the digits 0-9 and single hyphens between them`);
+    else if (seen.has(skill)) errors.push(`${where}: the skill ${skill} is in options.mcp.skills two times`);
+    seen.add(skill);
+  }
+  return errors;
+}
+
+/** The names of the skills of a target, in the order of `options.mcp.skills`. A target with no skill gives an empty list. */
+export function mcpTargetSkills(target: JsonObject | undefined): readonly string[] {
+  const options = isJsonObject(target?.["options"]) ? target["options"]["mcp"] : undefined;
+  const skills = isJsonObject(options) ? options["skills"] : undefined;
+  return Array.isArray(skills) ? skills.filter((skill) => typeof skill === "string") : [];
+}
+
+export function mcpSkillPathError(path: string): string | undefined {
+  const bad = path.split("/").find((segment) => segment === "" || segment === "." || segment === ".." || segment.includes("\\"));
+  if (bad === undefined) return undefined;
+  return `the path ${JSON.stringify(path)} has the segment ${JSON.stringify(bad)}. Each segment between the / characters is not empty, . or .., and has no \\`;
+}
+
+export const mcpSkillUri = (name: string, path = "SKILL.md"): string => `${MCP_SKILL_SCHEME}://${name}/${path}`;
+
+export function mcpSkillMediaType(path: string, utf8: boolean): string {
+  if (path.endsWith(".md")) return "text/markdown";
+  return utf8 ? "text/plain" : "application/octet-stream";
+}
+
+/**
+ * The YAML text of the frontmatter at the start of a `SKILL.md`: the lines between a first line `---` and the next line
+ * `---`. `undefined` when the text does not start with frontmatter.
+ */
+export function mcpSkillFrontmatterText(text: string): string | undefined {
+  const opening = /^---\r?\n/.exec(text);
+  if (opening === null) return undefined;
+  const rest = text.slice(opening[0].length);
+  const closing = /^---\r?$/m.exec(rest);
+  return closing === null ? undefined : rest.slice(0, closing.index);
+}
+
+export const mcpResourceNotFound = (uri: string): string => MCP_RESOURCE_NOT_FOUND.replace("{uri}", () => uri);
+
+export const mcpSkillNotFound = (uri: string): string => MCP_SKILL_NOT_FOUND.replace("{uri}", () => uri);
+
+/** `digest` is `sha256:` and the SHA-256 hash of the bytes in lowercase hexadecimal digits. */
+export interface McpSkillResource {
+  readonly uri: string;
+  readonly digest: string;
+  readonly size: number;
+}
+
+export interface McpSkillEntry {
+  readonly uri: string;
+  readonly frontmatter: JsonObject & { readonly name: string; readonly description: string };
+  readonly resources: readonly McpSkillResource[];
 }

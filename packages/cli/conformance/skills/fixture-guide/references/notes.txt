@@ -1,0 +1,2 @@
+fixture.refuse always fails with Refused.
+fixture.crash always fails with an internal call failure.

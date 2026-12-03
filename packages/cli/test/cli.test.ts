@@ -70,6 +70,9 @@ const rejected: Readonly<Record<string, readonly string[]>> = {
     'shop.order.place input: the x-mcp-header at /properties/shop is "Shop Name", which is not an HTTP token',
     'shop.order.place input: the x-mcp-header at /properties/address/properties/region is "region", which the x-mcp-header at /properties/region already names without regard to case',
   ],
+  "mcp-options-surface.json": ["target shop: has options.mcp, but not the surface mcp"],
+  "mcp-skill-name.json": ['["targets"]["shop"]["options"]["mcp"]["skills"][1]: Expected a string matching the RegExp ^[a-z0-9]+(-[a-z0-9]+)*$'],
+  "mcp-skill-twice.json": ['["targets"]["shop"]["options"]["mcp"]["skills"]: Expected an array with unique items'],
   "event-payload-schema.json": ['["events"]["shop.order.ready"]["payload"]["$ref"]: Missing key'],
   "output-boolean.json": ['["capabilities"]["shop.item.get"]["output"]: Expected schema'],
   "reference-inherited-name.json": ["shop.item.get output references #/$defs/toString, which is not a type"],
@@ -107,7 +110,7 @@ test("a catalog that does not match the catalog schema gets an error with its pa
 test("an unknown member of the catalog, an event or options.cli without an x- prefix gets a warning, and other members of options get none", () => {
   const events = { "bakery.order.ready": { description: "x", audience: ["shop"], "x-icon": "bell", icon: "bell" } };
   const cli = { aliases: { start: { capability: "bakery.oven.start" } }, default: "start", "x-color": "red", defualt: "start" };
-  const kitchen = { ...bakery.targets.kitchen, options: { cli, mcp: { color: "red" } } };
+  const kitchen = { ...bakery.targets.kitchen, options: { cli, http: { color: "red" } } };
   const extended = { ...bakery, "x-logo": "wheat", logo: "wheat", events, targets: { ...bakery.targets, kitchen } };
   assert.deepEqual(check(extended), {
     errors: [],

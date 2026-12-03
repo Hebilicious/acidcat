@@ -137,11 +137,52 @@ The server sends occurrences in HTTP `POST` requests to a URL of the client. Web
 
 The canonical JSON of a value is its JSON text with no spaces, with the keys of each object in code point order, and with strings and numbers as the [canonical form](../catalog.md#canonical-form) writes them.
 
+
+## Skills
+
+A target can serve [skills](../README.md#vocabulary) to the agents of its MCP clients, so that an application ships the instructions for its tools with its server. The server serves skills through the MCP Skills extension, `io.modelcontextprotocol/skills`. The extension is the text [`specification/beta/skills.mdx`](https://github.com/modelcontextprotocol/ext-skills/blob/ff22433/specification/beta/skills.mdx) at commit `ff22433` of its repository. The rules of the extension apply, with the choices below. The [Agent Skills specification](https://agentskills.io/specification) gives the form of a skill.
+
+### Skills of a target
+
+The catalog names the skills of a target in the options of the target, in `options.mcp.skills`: a list of skill names. The application gives the files of each skill. The catalog has no files, because a skill is text for agents, not part of the contract.
+
+```json
+{
+  "targets": {
+    "mcp": {
+      "surfaces": ["mcp"],
+      "options": { "mcp": { "skills": ["aircon"] } }
+    }
+  }
+}
+```
+
+- **Target.** A target that has `options.mcp` MUST have the surface `mcp`.
+- **Names.** Each name has 1 to 64 characters, and matches `[a-z0-9]+(-[a-z0-9]+)*`, as the Agent Skills specification tells. A name is in the list one time only.
+- **Files.** The files of a skill are a set of paths, each with its bytes. A path is relative to the directory of the skill. It has segments with `/` between them. A segment is not empty, `.` or `..`, and has no `\`. A skill has the file `SKILL.md`. The `SKILL.md` starts with YAML frontmatter, with a string `name` and a string `description`. The `name` is the name of the skill in the catalog.
+- **Startup.** A server fails when it starts if a skill of its target has no files from the application, or files that break the rules above. It also fails if a skill has more than 512 files, or more than 16 MiB (16 777 216 bytes) of files in total, the limits of the extension.
+- **Other targets.** The server serves only the skills of its target. A client MUST NOT get information about a skill of another target: a request about it gets the same answer as a request about a skill that does not exist.
+
+### Methods
+
+The server serves the extension only in revision `2026-07-28`, and only if its target has a skill. It does not serve `resources/directory/read`.
+
+- **Capabilities.** The result of `server/discover` has `"resources": {}`, and `"io.modelcontextprotocol/skills": {}` in `extensions`. A server whose target has no skill has neither.
+- **URIs.** The URI of a file is `skill://<name>/<path>`, with the name of the skill and the path of the file. The URI of a skill is the URI of its `SKILL.md`.
+- **Entry.** The entry of a skill has `uri`, the URI of the skill; `frontmatter`, the YAML frontmatter of its `SKILL.md` as a JSON object; and `resources`, one item for each file, in the code point order of the paths. Each item has `uri`, `digest` and `size`. `digest` is `sha256:` and the SHA-256 hash of the bytes of the file, in 64 lowercase hexadecimal digits. `size` is the number of bytes. The server parses the frontmatter as YAML 1.2 with the core schema.
+- **`skills/list`.** The result has one entry for each skill of the target, in the order of `options.mcp.skills`, and no `nextCursor`.
+- **`skills/get`.** `params.uri` is the URI of a skill. The result has its entry in `skill`. Another URI gets the error `-32602`.
+- **`resources/list`.** The result has one resource for each file of each skill of the target, in the order of the entries and of their `resources`, and no `nextCursor`. Each resource has `uri`, `name`, `mimeType` and `size`. The `name` of a `SKILL.md` is the name of the skill, and its resource also has `description`, the description of the skill. The `name` of another file is its path.
+- **`resources/read`.** `params.uri` is the URI of a file of a skill of the target. The result has one item in `contents`, with `uri`, `mimeType`, and the bytes of the file. If the bytes are UTF-8, the item gives them as `text`. If not, it gives them as `blob`, in base64. Another URI gets the error `-32602`, with the message `Resource not found: <uri>`.
+- **Media types.** The `mimeType` of a file whose path ends with `.md` is `text/markdown`. The `mimeType` of another file is `text/plain` if its bytes are UTF-8, and `application/octet-stream` if not.
+- **Results.** Each result has `resultType: "complete"`, `ttlMs: 0` and `cacheScope: "private"`.
+- **Earlier revisions.** A client that opens the session with the `initialize` handshake gets no skills. The capabilities of `initialize` have no `resources` member and no `extensions` member for skills.
+
 ## HTTP
 
 - The server uses one URL. It SHOULD be `/mcp` on the origin of the application.
 - The server uses MCP revision `2026-07-28`. This revision keeps no state on the server between requests. The server rejects revisions that keep state. Poll leases and webhook subscriptions are the only state that the server keeps between requests (see [Subscriptions that outlive a request](#subscriptions-that-outlive-a-request)).
-- The server answers `server/discover`, `tools/list` and `tools/call`. If the target has events, it also answers `events/list`, `events/stream`, `events/poll`, `events/subscribe` and `events/unsubscribe`.
+- The server answers `server/discover`, `tools/list` and `tools/call`. If the target has events, it also answers `events/list`, `events/stream`, `events/poll`, `events/subscribe` and `events/unsubscribe`. If the target has skills, it also answers `skills/list`, `skills/get`, `resources/list` and `resources/read`.
 - Each request has its own session. The session closes when the response is complete.
 - When the client closes the request of a call, the call is cancelled.
 - The server accepts requests that have no `Origin` header.
@@ -162,7 +203,7 @@ The server rejects requests as follows. Each rejection has the header `Cache-Con
 The client mirrors parts of the body of each request of revision `2026-07-28` into headers, as the Streamable HTTP transport of MCP tells. The server checks each header against the body. A header that does not agree gets the HTTP status 400 and the JSON-RPC error `HeaderMismatch` (`-32020`). The server makes these checks after the checks of the revision, and before it answers the request. A notification has no checks.
 
 - **`Mcp-Method`.** The header MUST be equal to the method of the request.
-- **`Mcp-Name`.** For `tools/call`, `events/stream`, `events/poll`, `events/subscribe` and `events/unsubscribe`, `params.name` MUST be a string, and the header MUST be equal to it after decoding.
+- **`Mcp-Name`.** For `tools/call`, `events/stream`, `events/poll`, `events/subscribe` and `events/unsubscribe`, `params.name` MUST be a string, and the header MUST be equal to it after decoding. For `resources/read`, `params.uri` MUST be a string, and the header MUST be equal to it after decoding.
 - **`Mcp-Param-{Name}`.** For `tools/call`, the server takes the bundled input schema of the tool. For the four requests of the events extension that name an event, it takes the bundled input schema of the event. Each property that a chain of `properties` members reaches from the root of the schema, and that has a string `x-mcp-header`, names the header `Mcp-Param-` and that string. Header names are case-insensitive. A catalog has no `x-mcp-header` member at other locations ([Header annotations](#header-annotations)). For each such property:
   - If the argument at the path of the property is absent or `null`, the request MUST NOT have the header.
   - If not, the request MUST have the header, and its decoded value MUST agree with the argument. A string agrees with the same text. A boolean agrees with `true` or `false`. An integer agrees with a decimal text of the same number. A value of another type agrees with no header.
@@ -224,7 +265,7 @@ The client starts the server as a process. The client writes JSON-RPC messages t
 - **One session.** The process is one session. The session opens when the process starts. When standard input ends, the session closes: the server cancels the calls in progress, and the process exits. The server does not have to answer the requests that it did not answer before.
 - **Revisions.** The server MUST serve MCP revision `2026-07-28`, and the `initialize` handshake of revision `2025-11-25`. It MAY serve the `initialize` handshake of earlier revisions. A request of revision `2026-07-28` gives its revision in `params._meta["io.modelcontextprotocol/protocolVersion"]`. A client of an earlier revision opens the session with `initialize`.
 - **Version negotiation.** `server/discover` gives each revision that the server serves in `supportedVersions`. `initialize` gives the revision of the client if the server serves it. If not, it gives the latest revision that the server serves with that handshake.
-- **Methods.** The server serves `server/discover`, `subscriptions/listen`, `initialize`, `ping`, `tools/list` and `tools/call`. If the target has events, it also serves `events/list`, `events/stream`, `events/poll`, `events/subscribe` and `events/unsubscribe` in revision `2026-07-28`.
+- **Methods.** The server serves `server/discover`, `subscriptions/listen`, `initialize`, `ping`, `tools/list` and `tools/call`. If the target has events, it also serves `events/list`, `events/stream`, `events/poll`, `events/subscribe` and `events/unsubscribe` in revision `2026-07-28`. If the target has skills, it also serves `skills/list`, `skills/get`, `resources/list` and `resources/read` in revision `2026-07-28`.
 - **Changes of the tools.** The server declares `"tools": { "listChanged": true }` in its capabilities. When the set of available capabilities changes, the server MUST send `notifications/tools/list_changed`:
   - after an `initialize` handshake, to the client;
   - in revision `2026-07-28`, on each `subscriptions/listen` request that asks for `toolsListChanged`.
