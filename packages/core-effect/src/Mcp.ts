@@ -375,8 +375,8 @@ export const eventsExtensions: { readonly [name: string]: JsonObject } = McpEven
  * Your server declares the extension: give it `eventsExtensions` as the `extensions` of its capabilities, so that
  * `server/discover` tells clients that the server serves events. `dispose` ends the poll leases and the webhook
  * subscriptions, and releases the shared services. It does not dispose `server`. With `"per-request"`, the layer can
- * read `Remote.IncomingRequest` and refuse a request of the events extension with a `Remote.Refusal`, as in
- * `toWebHandler`.
+ * read `Remote.IncomingRequest` and refuse a request of the events extension or of the skills with a
+ * `Remote.Refusal`, as in `toWebHandler`.
  *
  * The result serves a Server Card for `server`, unless `options.serverCard` is `false`. For each request of the card, it
  * sends `server/discover` of revision 2026-07-28 to `server`, and takes from its answer the version, the revisions,

@@ -98,7 +98,6 @@ function readSkill(name: string, given: SkillFiles | undefined): Skill | string 
   return { name, uri: skillMd.uri, frontmatter, files };
 }
 
-/** The frontmatter of the text of a `SKILL.md`, or the message of the rule that it breaks. */
 export function mcpSkillFrontmatter(text: string): McpSkillEntry["frontmatter"] | string {
   const yaml = mcpSkillFrontmatterText(text);
   if (yaml === undefined) return MCP_SKILL_MESSAGES.noFrontmatter;
