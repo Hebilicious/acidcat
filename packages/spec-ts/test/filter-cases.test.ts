@@ -34,3 +34,9 @@ test("cliFilters gives the filters or the error of the model in each case", () =
     assert.deepEqual(cliFilters(items(member(testCase, "texts")).map(text), fields), expected, JSON.stringify(testCase));
   }
 });
+
+test("cliFilters accepts a decimal multiple of a decimal multipleOf", () => {
+  const fields = [{ field: "step", schema: { type: "number", multipleOf: 0.1 } }];
+  assert.deepEqual(cliFilters(["step=0.3,0.7"], fields), { filters: [{ field: "step", op: "=", values: [0.3, 0.7] }] });
+  assert.ok("error" in cliFilters(["step=0.35"], fields));
+});

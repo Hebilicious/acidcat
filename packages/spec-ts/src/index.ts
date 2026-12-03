@@ -372,6 +372,21 @@ function matchesPattern(pattern: unknown, text: string): boolean {
   }
 }
 
+function decimalPlaces(number: number): number | undefined {
+  const text = String(number);
+  if (text.includes("e")) return undefined;
+  return text.split(".")[1]?.length ?? 0;
+}
+
+/** Binary floating point gives 0.3 / 0.1 = 2.9999999999999996, so a decimal step is compared on scaled integers. */
+function isMultipleOf(value: number, step: number): boolean {
+  if (Number.isInteger(value / step)) return true;
+  const places = Math.max(decimalPlaces(value) ?? Infinity, decimalPlaces(step) ?? Infinity);
+  if (places > 15) return true;
+  const scale = 10 ** places;
+  return Math.round(value * scale) % Math.round(step * scale) === 0;
+}
+
 function filterFieldAccepts(schema: JsonObject, value: unknown): boolean {
   const types: readonly unknown[] = Array.isArray(schema.type) ? schema.type : schema.type === undefined ? [] : [schema.type];
   if (types.length > 0 && !types.some((type) => hasType(value, type))) return false;
@@ -380,7 +395,7 @@ function filterFieldAccepts(schema: JsonObject, value: unknown): boolean {
   const below = (bound: unknown, inclusive: boolean) => typeof bound !== "number" || typeof value !== "number" || (inclusive ? value <= bound : value < bound);
   const above = (bound: unknown, inclusive: boolean) => typeof bound !== "number" || typeof value !== "number" || (inclusive ? value >= bound : value > bound);
   if (!below(schema.maximum, true) || !below(schema.exclusiveMaximum, false) || !above(schema.minimum, true) || !above(schema.exclusiveMinimum, false)) return false;
-  if (typeof schema.multipleOf === "number" && typeof value === "number" && !Number.isInteger(value / schema.multipleOf)) return false;
+  if (typeof schema.multipleOf === "number" && typeof value === "number" && !isMultipleOf(value, schema.multipleOf)) return false;
   if (typeof value !== "string") return true;
   const length = Array.from(value).length;
   const longEnough = typeof schema.minLength !== "number" || length >= schema.minLength;
