@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 
+import { mcpSkills, mergeMcpCapabilities } from "@acid-cat/shared-ts/skills";
 import { MCP_PROTOCOL_VERSION, MCP_SERVER_CARD_PATH } from "@acid-cat/spec-ts";
+import type { CatalogDocument } from "@acid-cat/spec-ts";
 
 import { Checks } from "../src/conform/check.ts";
 import { conform, serve } from "../src/conform/index.ts";
+import { checkSkills } from "../src/conform/mcp-skills.ts";
 import type { Served } from "../src/conform/index.ts";
 import { isObject } from "../src/json.ts";
 
@@ -112,4 +115,29 @@ test("with no signal, conform gives the report of its checks", async () => {
       "webmcp: a tool is removed while its capability is unavailable, and registered again after",
     ],
   );
+});
+
+test("the skill checks pass for a catalog that names a skill no-such-skill", async () => {
+  const target = { surfaces: ["mcp"], options: { mcp: { skills: ["no-such-skill"] } } };
+  const catalog: CatalogDocument = { acidcat: "0.1", targets: { mcp: target }, capabilities: {} };
+  const served = mcpSkills("mcp", target, { "no-such-skill": { "SKILL.md": "---\nname: no-such-skill\ndescription: A skill with the name of an unknown skill.\n---\n" } });
+  if (!served.ok) throw new Error(served.error);
+  const skills = served.value;
+  const checks = new Checks("mcp skills", 1_000);
+  await checkSkills(
+    checks,
+    {
+      request: async (method, params) => {
+        const complete = { resultType: "complete", ttlMs: 0, cacheScope: "private" };
+        if (method === "server/discover") return { result: { ...complete, capabilities: mergeMcpCapabilities({ tools: {} }, skills.capabilities) } };
+        const answer = await skills.answer(method, params);
+        if (answer === undefined) return { error: { code: -32601, message: `Method not found: ${method}` } };
+        return "error" in answer ? { error: answer.error } : { result: { ...complete, ...answer.result } };
+      },
+      stream: () => Promise.reject(new Error("The skill checks open no stream.")),
+    },
+    catalog,
+    "mcp",
+  );
+  assert.deepEqual(checks.results.filter((check) => !check.passed), []);
 });

@@ -64,6 +64,7 @@
     }
   },
   "devDependencies": {
+    "@acid-cat/shared-ts": "workspace:*",
     "@types/node": "catalog:",
     "playwright": "catalog:",
     "tsdown": "catalog:",

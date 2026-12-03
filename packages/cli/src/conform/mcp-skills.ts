@@ -11,7 +11,6 @@ import { EVENTS_REVISION, httpChannel, META } from "./mcp.ts";
 import type { Channel } from "./mcp.ts";
 
 const RULE = "spec/surfaces/mcp.md#methods";
-const UNKNOWN_SKILL = "no-such-skill";
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 
@@ -54,6 +53,13 @@ const isEntry = (value: unknown): value is Entry =>
   isObject(value) && typeof value.uri === "string" && isObject(value.frontmatter) && isArrayOf(value.resources, isResource);
 
 const sha256 = (bytes: Uint8Array): string => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+
+function unknownSkillOf(catalog: CatalogDocument): string {
+  const named = new Set(Object.values(catalog.targets).flatMap((each) => mcpTargetSkills(each)));
+  let unknown = "no-such-skill";
+  while (named.has(unknown)) unknown = `${unknown}-x`;
+  return unknown;
+}
 
 export async function checkSkills(checks: Checks, channel: Channel, catalog: CatalogDocument, target: string): Promise<void> {
   const names = mcpTargetSkills(catalog.targets[target]);
@@ -160,7 +166,7 @@ export async function checkSkills(checks: Checks, channel: Channel, catalog: Cat
     others.length > 0 ? "a skill of another target is not served, and gets the answer of a skill that does not exist" : "a skill that does not exist gets the error -32602",
     `spec/surfaces/mcp.md#skills-of-a-target`,
     async (signal) => {
-      const unknown = mcpSkillUri(UNKNOWN_SKILL);
+      const unknown = mcpSkillUri(unknownSkillOf(catalog));
       const read = await errorOf("resources/read", { uri: unknown }, signal);
       expectEqual(read, { code: INVALID_PARAMS, message: mcpResourceNotFound(unknown) }, `the error of resources/read ${unknown}`);
       const get = await errorOf("skills/get", { uri: unknown }, signal);
@@ -193,7 +199,7 @@ async function checkNameHeader(checks: Checks, url: string, catalog: CatalogDocu
   await checks.run("resources/read with an Mcp-Name header that is not params.uri gets 400 and HeaderMismatch", "spec/surfaces/mcp.md#headers", async (signal) => {
     const response = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": EVENTS_REVISION, "Mcp-Method": "resources/read", "Mcp-Name": mcpSkillUri(UNKNOWN_SKILL) },
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": EVENTS_REVISION, "Mcp-Method": "resources/read", "Mcp-Name": mcpSkillUri(unknownSkillOf(catalog)) },
       body: JSON.stringify({ jsonrpc: "2.0", id: "conform-skill-header", method: "resources/read", params: { uri: mcpSkillUri(name), _meta: META } }),
       signal,
     });
