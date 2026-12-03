@@ -44,6 +44,7 @@ When a design decision is made for something that does not exist yet, build it. 
 - Write a comment only for what the code cannot say, such as the behavior of a runtime or a protocol. Before review, run [`no-comments`](.agents/skills/no-comments/SKILL.md) on the change.
 - A capability description says what it does, and an event description says what happens and when, in one sentence. It does not repeat the audience, the schemas or the failures.
 - Test the new behavior once in each core and once in each API of the examples. Do not add a test for a path that an existing test already covers.
+- A test in spec-ts or shared-ts does not repeat what `acid-cat conform` checks against the cores. Test there only what conform cannot reach, such as startup failures and parser rules.
 - Fix the cause of a problem, not its symptom.
 - Commits have no AI attribution.
 - Each published package has the license file of the repository, and a task in `moon run verify` that builds or packages it the way that its registry receives it.
