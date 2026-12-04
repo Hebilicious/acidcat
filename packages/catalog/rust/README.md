@@ -53,6 +53,6 @@ Run `moon run catalog-rust:test`. The tests compare the library's output, byte f
 | [`examples/player.acidcat.json`](examples/player.acidcat.json) | The music-player catalog |
 | [`../testdata/canonical.acidcat.json`](../testdata/canonical.acidcat.json) | The canonical form of [`../testdata/canonical.json`](../testdata/canonical.json): values that languages write differently by default |
 | [`../testdata/hints.acidcat.json`](../testdata/hints.acidcat.json) | Each hint of a capability, in canonical order |
-| [`../testdata/where.acidcat.json`](../testdata/where.acidcat.json) | The [filters](../../../spec/extensions/filters.md) of an item schema: each kind of filterable field, a reference to a type, and two fields that are not filterable |
+| [`../testdata/where.acidcat.json`](../testdata/where.acidcat.json) | The [filters](../../../spec/extensions/filters.md) of an item schema: each kind of filterable field (scalar and array), a reference to a type, and three fields that are not filterable |
 
 The air-conditioner example writes its catalog with this library in [`examples/aircon/catalog/rust`](../../../examples/aircon/catalog/rust), and its test compares the output with the Pkl catalog. The root `moon run check` checks that each committed catalog file is in canonical form.

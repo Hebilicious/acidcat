@@ -286,6 +286,7 @@ The **filter list** of a command has the line `Filters (--where <field>=<value>,
 
 ```
 Filters (--where <field>=<value>,... or <field>!=<value>,...):
+  alerts=<filter|frost>
   at=<string>
   celsius=<number>
   fan=<auto|low|medium|high>

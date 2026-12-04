@@ -118,7 +118,10 @@ impl Catalog {
             .and_then(Value::as_object)
             .into_iter()
             .flatten()
-            .filter(|(_, schema)| self.is_filterable(schema))
+            .filter_map(|(field, schema)| {
+                self.filter_value_schema(schema)
+                    .map(|values| (field, values))
+            })
             .collect();
         fields.sort_by_key(|(field, _)| *field);
         let filters: Vec<Value> = fields
@@ -137,18 +140,28 @@ impl Catalog {
             .collect();
         if filters.is_empty() {
             self.duplicates.push(
-                "the item schema of r#where has no filterable field: an enum of strings, a string, an integer, a number or a boolean"
+                "the item schema of r#where has no filterable field: an enum of strings, a string, an integer, a number, a boolean, or an array of one of them"
                     .to_owned(),
             );
         }
         json!({
-            "description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+            "description": "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
             "items": { "anyOf": filters },
             "type": "array"
         })
     }
 
-    fn is_filterable(&self, schema: &Value) -> bool {
+    fn filter_value_schema<'a>(&'a self, schema: &'a Value) -> Option<&'a Value> {
+        if self.is_filterable_scalar(schema) {
+            return Some(schema);
+        }
+        let resolved = self.resolve(schema);
+        let items = resolved.get("items").filter(|items| items.is_object())?;
+        (resolved.get("type") == Some(&json!("array")) && self.is_filterable_scalar(items))
+            .then_some(items)
+    }
+
+    fn is_filterable_scalar(&self, schema: &Value) -> bool {
         let resolved = self.resolve(schema);
         let enum_of_strings = resolved
             .get("enum")

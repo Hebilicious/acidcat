@@ -24,6 +24,7 @@ const builder = new SchemaBuilder<{ Context: Context; DefaultFieldNullability: f
 
 const ModeType = builder.enumType("Mode", { values: $defs.Mode.enum });
 const FanSpeedType = builder.enumType("FanSpeed", { values: $defs.FanSpeed.enum });
+const AlertType = builder.enumType("Alert", { values: $defs.Alert.enum });
 
 const StatusType = builder.objectRef<Status>("Status").implement({
   description: "The power, mode, fan speed, target temperature and room temperature of the unit.",
@@ -37,8 +38,12 @@ const StatusType = builder.objectRef<Status>("Status").implement({
 });
 
 const FilterOpType = builder.enumType("FilterOp", {
-  description: "ONE_OF keeps the readings whose field has one of the values. NONE_OF keeps the readings whose field has none of the values.",
+  description: "ONE_OF keeps the readings whose field is or contains one of the values. NONE_OF keeps the readings whose field is or contains none of the values.",
   values: { ONE_OF: { value: "=" }, NONE_OF: { value: "!=" } } as const,
+});
+
+const AlertFilterType = builder.inputType("AlertFilter", {
+  fields: (t) => ({ op: t.field({ type: FilterOpType, required: true }), values: t.field({ type: [AlertType], required: true }) }),
 });
 
 const StringFilterType = builder.inputType("StringFilter", {
@@ -61,6 +66,7 @@ const ReadingFilterType = builder.inputType("ReadingFilter", {
   description: "A filter on one field of a reading.",
   isOneOf: true,
   fields: (t) => ({
+    alerts: t.field({ type: AlertFilterType }),
     at: t.field({ type: StringFilterType }),
     celsius: t.field({ type: FloatFilterType }),
     fan: t.field({ type: FanSpeedFilterType }),
@@ -71,6 +77,7 @@ const ReadingFilterType = builder.inputType("ReadingFilter", {
 type ReadingFilter = typeof ReadingFilterType.$inferInput;
 
 function filterOf(filter: ReadingFilter): NonNullable<AirconReadingsListInput["where"]>[number] {
+  if (filter.alerts) return { field: "alerts", ...filter.alerts };
   if (filter.at) return { field: "at", ...filter.at };
   if (filter.celsius) return { field: "celsius", ...filter.celsius };
   if (filter.fan) return { field: "fan", ...filter.fan };
@@ -79,12 +86,13 @@ function filterOf(filter: ReadingFilter): NonNullable<AirconReadingsListInput["w
 }
 
 const ReadingType = builder.objectRef<Reading>("Reading").implement({
-  description: "The room temperature, the mode and the fan speed of the unit at one time.",
+  description: "The room temperature, the mode, the fan speed and the alerts of the unit at one time.",
   fields: (t) => ({
     at: t.exposeString("at"),
     celsius: t.exposeFloat("celsius"),
     mode: t.field({ type: ModeType, resolve: (reading) => reading.mode }),
     fan: t.field({ type: FanSpeedType, resolve: (reading) => reading.fan }),
+    alerts: t.field({ type: [AlertType], resolve: (reading) => [...reading.alerts] }),
   }),
 });
 

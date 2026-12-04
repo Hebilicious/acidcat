@@ -22,11 +22,29 @@
             "gloss"
           ]
         },
+        "matrix": {
+          "items": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
         "name": {
           "type": "string"
         },
+        "notes": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
         "size": {
           "$ref": "#/$defs/Size"
+        },
+        "sizes": {
+          "$ref": "#/$defs/Sizes"
         },
         "stocked": {
           "type": "boolean"
@@ -49,6 +67,12 @@
         "large"
       ],
       "type": "string"
+    },
+    "Sizes": {
+      "items": {
+        "$ref": "#/$defs/Size"
+      },
+      "type": "array"
     }
   },
   "capabilities": {
@@ -60,7 +84,7 @@
       "input": {
         "properties": {
           "where": {
-            "description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+            "description": "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
             "items": {
               "anyOf": [
                 {
@@ -173,6 +197,32 @@
                 {
                   "properties": {
                     "field": {
+                      "const": "sizes"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "$ref": "#/$defs/Size"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
                       "const": "stocked"
                     },
                     "op": {
@@ -184,6 +234,32 @@
                     "values": {
                       "items": {
                         "type": "boolean"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "tags"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "type": "string"
                       },
                       "minItems": 1,
                       "type": "array"

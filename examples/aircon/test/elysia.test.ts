@@ -37,6 +37,11 @@ test("GET /readings gives one page of readings, and its query gives the limit, t
   assert.deepEqual(await (await app.handle(request("/readings?limit=3&cursor=21"))).json(), { items: READINGS.slice(21), nextCursor: null });
   const where = encodeURIComponent(JSON.stringify([{ field: "mode", op: "=", values: ["cool"] }]));
   assert.deepEqual(await (await app.handle(request(`/readings?where=${where}`))).json(), { items: READINGS.filter(({ mode }) => mode === "cool"), nextCursor: null });
+  const alerts = encodeURIComponent(JSON.stringify([{ field: "alerts", op: "=", values: ["filter"] }]));
+  assert.deepEqual(await (await app.handle(request(`/readings?where=${alerts}`))).json(), {
+    items: READINGS.filter(({ alerts: list }) => list.includes("filter")),
+    nextCursor: null,
+  });
 });
 
 test("a failure gives 409, a call failure its status, and a bad body 422", async () => {

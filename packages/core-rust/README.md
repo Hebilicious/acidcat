@@ -118,7 +118,7 @@ Capability::new("app.serve", "Serve the API until the call is cancelled.")
 
 Through the command line, an interrupt then ends the call with the value of the work, with exit code 0. Give the command line enough time with `CliOptions::interrupt_grace`. `remote::serve_until_cancelled` does this work for a server, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows.
 
-A capability that takes [filters](../../spec/extensions/filters.md) types `where` as a list of an enum with `#[serde(tag = "field")]` and one variant for each filterable field. Each variant has `op: FilterOp` and the values of the field, with at least one item in the schema. `FilterOp` is `OneOf` (`"="`) or `NoneOf` (`"!="`), and its schema is the `op` of the filter schema. `op.keeps(&values, &value)` tells if the filter keeps an item whose field has `value`:
+A capability that takes [filters](../../spec/extensions/filters.md) types `where` as a list of an enum with `#[serde(tag = "field")]` and one variant for each filterable field. Each variant has `op: FilterOp` and the values of the field, with at least one item in the schema. `FilterOp` is `OneOf` (`"="`) or `NoneOf` (`"!="`), and its schema is the `op` of the filter schema. `op.keeps(&values, &value)` tells if the filter keeps an item whose scalar field has `value`, and `op.keeps_list(&values, &items)` tells if the filter keeps an item whose array field has `items` (`OneOf` keeps at least one match; `NoneOf` keeps none):
 
 ```rust,ignore
 #[derive(Deserialize, JsonSchema)]

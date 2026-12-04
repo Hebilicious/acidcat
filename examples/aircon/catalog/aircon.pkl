@@ -49,6 +49,7 @@ types {
   ["Mode"] { enum { "cool"; "heat"; "dry"; "fan"; "auto" } }
   ["FanSpeed"] { enum { "auto"; "low"; "medium"; "high" } }
   ["Day"] { enum { "mon"; "tue"; "wed"; "thu"; "fri"; "sat"; "sun" } }
+  ["Alert"] { enum { "filter"; "frost" } }
   ["Status"] {
     type = "object"
     required { "power"; "mode"; "fan"; "targetCelsius"; "roomCelsius" }
@@ -76,12 +77,13 @@ types {
   }
   ["Reading"] {
     type = "object"
-    required { "at"; "celsius"; "mode"; "fan" }
+    required { "at"; "celsius"; "mode"; "fan"; "alerts" }
     properties {
       at { type = "string"; format = "date-time" }
       celsius { type = "number" }
       mode = module.ref("Mode")
       fan = module.ref("FanSpeed")
+      alerts { type = "array"; items = module.ref("Alert") }
     }
   }
 }

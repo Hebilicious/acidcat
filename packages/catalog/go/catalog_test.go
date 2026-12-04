@@ -123,17 +123,21 @@ func TestWritesTheHintsOfACapabilityInCanonicalOrder(t *testing.T) {
 func TestWritesTheFiltersOfAnItemSchema(t *testing.T) {
 	c := catalog.New("", "").Target("agents", catalog.Target{Surfaces: []string{"mcp"}})
 	size := c.Type("Size", catalog.Schema{"type": "string", "enum": []any{"small", "large"}})
+	sizes := c.Type("Sizes", catalog.Schema{"type": "array", "items": size})
 	part := c.Type("Part", catalog.Schema{
 		"type": "object",
 		"properties": catalog.Schema{
 			"name":       catalog.Schema{"type": "string"},
 			"size":       size,
+			"sizes":      sizes,
 			"finish":     catalog.Schema{"enum": []any{"matte", "gloss"}},
 			"count":      catalog.Schema{"type": "integer"},
 			"weight":     catalog.Schema{"type": "number"},
 			"stocked":    catalog.Schema{"type": "boolean"},
 			"dimensions": catalog.Schema{"type": "object"},
 			"tags":       catalog.Schema{"type": "array", "items": catalog.Schema{"type": "string"}},
+			"notes":      catalog.Schema{"type": "array", "items": catalog.Schema{"type": "object"}},
+			"matrix":     catalog.Schema{"type": "array", "items": catalog.Schema{"type": "array", "items": catalog.Schema{"type": "integer"}}},
 		},
 	})
 	rendered, err := c.Capability("parts.list", catalog.Capability{

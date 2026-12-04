@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, idsOf, isEven, pageItems, sorted, until } from "./check.ts";
+import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until } from "./check.ts";
 import { sseReader } from "./sse.ts";
 
 const RULE = "spec/surfaces/http.md";
@@ -45,6 +45,8 @@ export async function checkHttp(base: string, options: { readonly maximumBytes: 
   await checks.run("a page output with filters answers one page of the items that match", "spec/extensions/filters.md", async (signal) => {
     const response = await post(signal, "fixture.pages", { count: 25, where: EVEN_FILTER });
     expectEqual(await readJson(response), { ok: true, value: { items: pageItems(1, 20, isEven), nextCursor: "20" } }, "body");
+    const tagged = await post(signal, "fixture.pages", { count: 25, where: TAGS_FILTER });
+    expectEqual(await readJson(tagged), { ok: true, value: { items: pageItems(1, 21, isThreeOrFive), nextCursor: "21" } }, "body with list filter");
   });
   await checks.run("a failure has the status 200 and ok: false", `${RULE}#requests`, async (signal) => {
     const response = await post(signal, "fixture.refuse", {});

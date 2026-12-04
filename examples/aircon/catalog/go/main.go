@@ -48,6 +48,7 @@ func airconCatalog() *catalog.Catalog {
 	mode := c.Type("Mode", schema{"enum": []any{"cool", "heat", "dry", "fan", "auto"}})
 	fanSpeed := c.Type("FanSpeed", schema{"enum": []any{"auto", "low", "medium", "high"}})
 	day := c.Type("Day", schema{"enum": []any{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}})
+	alert := c.Type("Alert", schema{"enum": []any{"filter", "frost"}})
 	hour := schema{"type": "integer", "minimum": 0, "maximum": 23}
 	status := c.Type("Status", schema{
 		"type":     "object",
@@ -74,12 +75,13 @@ func airconCatalog() *catalog.Catalog {
 	})
 	reading := c.Type("Reading", schema{
 		"type":     "object",
-		"required": []any{"at", "celsius", "mode", "fan"},
+		"required": []any{"at", "celsius", "mode", "fan", "alerts"},
 		"properties": schema{
 			"at":      schema{"type": "string", "format": "date-time"},
 			"celsius": schema{"type": "number"},
 			"mode":    mode,
 			"fan":     fanSpeed,
+			"alerts":  schema{"type": "array", "items": alert},
 		},
 	})
 

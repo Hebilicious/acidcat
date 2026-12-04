@@ -4,17 +4,21 @@ targets { ["agents"] { surfaces { "mcp" } } }
 
 types {
   ["Size"] { type = "string"; `enum` { "small"; "large" } }
+  ["Sizes"] { type = "array"; items = module.ref("Size") }
   ["Part"] {
     type = "object"
     properties {
       name { type = "string" }
       size = module.ref("Size")
+      sizes = module.ref("Sizes")
       finish { `enum` { "matte"; "gloss" } }
       count { type = "integer" }
       weight { type = "number" }
       stocked { type = "boolean" }
       dimensions { type = "object" }
       tags { type = "array"; items { type = "string" } }
+      notes { type = "array"; items { type = "object" } }
+      matrix { type = "array"; items { type = "array"; items { type = "integer" } } }
     }
   }
 }

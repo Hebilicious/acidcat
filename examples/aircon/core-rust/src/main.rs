@@ -17,7 +17,7 @@ use catalog::{
     AirconFanSetInput, AirconMcpServeInput, AirconModeSetInput, AirconPowerSetInput,
     AirconReadingsListInput, AirconReadingsListInputWhereItem, AirconReadingsListOutput,
     AirconScheduleSetInput, AirconServerRunInput, AirconStatusExportInput,
-    AirconStatusRestoreInput, AirconTemperatureSetInput, FailureOffline,
+    AirconStatusRestoreInput, AirconTemperatureSetInput, Alert, FailureOffline,
     FailureOfflineOrPoweredOff, FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed,
     Mode, Offline, Reading, Schedule, Status,
 };
@@ -158,17 +158,30 @@ fn readings() -> Vec<Reading> {
         FanSpeed::High,
     ];
     (0..24)
-        .map(|hour: usize| Reading {
-            at: format!("2026-01-01T{hour:02}:00:00Z"),
-            celsius: 20.0 + (hour % 6) as f64 / 2.0,
-            mode: MODES[hour % MODES.len()],
-            fan: FAN_SPEEDS[hour % FAN_SPEEDS.len()],
+        .map(|hour: usize| {
+            let mut alerts = Vec::new();
+            if hour % 6 == 0 {
+                alerts.push(Alert::Filter);
+            }
+            if hour % 4 == 0 {
+                alerts.push(Alert::Frost);
+            }
+            Reading {
+                at: format!("2026-01-01T{hour:02}:00:00Z"),
+                celsius: 20.0 + (hour % 6) as f64 / 2.0,
+                mode: MODES[hour % MODES.len()],
+                fan: FAN_SPEEDS[hour % FAN_SPEEDS.len()],
+                alerts,
+            }
         })
         .collect()
 }
 
 fn keeps(filter: &AirconReadingsListInputWhereItem, reading: &Reading) -> bool {
     match filter {
+        AirconReadingsListInputWhereItem::Alerts { op, values } => {
+            op.keeps_list(values, &reading.alerts)
+        }
         AirconReadingsListInputWhereItem::At { op, values } => op.keeps(values, &reading.at),
         AirconReadingsListInputWhereItem::Celsius { op, values } => {
             op.keeps(values, &reading.celsius)

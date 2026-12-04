@@ -40,7 +40,7 @@ const SetControls = Tool.make("set_controls", {
 
 const ListReadings = Tool.make("list_readings", {
   description:
-    "List the readings of the air conditioner, one each hour of the last day, the oldest first. Each filter in where keeps the readings whose field has one of the values (op =), or none of them (op !=). Gives one page: give its nextCursor as the cursor to get the next page.",
+    "List the readings of the air conditioner, one each hour of the last day, the oldest first. Each filter in where keeps the readings whose field is or contains one of the values (op =), or none of them (op !=). Gives one page: give its nextCursor as the cursor to get the next page.",
   parameters: Schema.Struct({
     limit: Schema.optionalKey(airconReadingsList.input.schema.fields.limit),
     cursor: Schema.optionalKey(airconReadingsList.input.schema.fields.cursor),

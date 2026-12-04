@@ -17,7 +17,7 @@ _NAME = re.compile(r"[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)?")
 _TYPE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _REFERENCE = re.compile(r"#/\$defs/([A-Za-z][A-Za-z0-9_]*)")
 _FILTERABLE_TYPES = {"string", "integer", "number", "boolean"}
-_WHERE_DESCRIPTION = "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=)."
+_WHERE_DESCRIPTION = "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=)."
 
 
 class CatalogError(ValueError):
@@ -62,9 +62,15 @@ class Catalog:
         properties = self._resolve(item).get("properties")
         if not isinstance(properties, dict):
             properties = {}
-        fields = [(field, properties[field]) for field in sorted(properties) if self._is_filterable(properties[field])]
+        fields = [
+            (field, values)
+            for field in sorted(properties)
+            if (values := self._filter_value_schema(properties[field])) is not None
+        ]
         if not fields:
-            raise CatalogError("The item schema has no filterable field: an enum of strings, a string, an integer, a number or a boolean")
+            raise CatalogError(
+                "The item schema has no filterable field: an enum of strings, a string, an integer, a number, a boolean, or an array of one of them"
+            )
         return {
             "description": _WHERE_DESCRIPTION,
             "items": {
@@ -84,7 +90,18 @@ class Catalog:
             "type": "array",
         }
 
-    def _is_filterable(self, schema: Any) -> bool:
+    def _filter_value_schema(self, schema: Any) -> Schema | None:
+        if not isinstance(schema, dict):
+            return None
+        if self._is_filterable_scalar(schema):
+            return schema
+        resolved = self._resolve(schema)
+        items = resolved.get("items")
+        if resolved.get("type") == "array" and isinstance(items, dict) and self._is_filterable_scalar(items):
+            return items
+        return None
+
+    def _is_filterable_scalar(self, schema: Any) -> bool:
         if not isinstance(schema, dict):
             return False
         resolved = self._resolve(schema)

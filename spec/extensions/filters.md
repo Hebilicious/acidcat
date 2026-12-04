@@ -1,6 +1,6 @@
 # Filters
 
-A capability that returns a collection can take **filters** on the fields of its items. A filter keeps the items whose field has one of the values, or none of the values. The provider applies the filters in its query, so a client does not read the whole collection to find a few items.
+A capability that returns a collection can take **filters** on the fields of its items. A filter keeps the items whose field is or contains one of the values, or none of the values. The provider applies the filters in its query, so a client does not read the whole collection to find a few items.
 
 ## Convention
 
@@ -9,18 +9,18 @@ The input schema has a top-level property `where`. Its value is an array of filt
 | Member | Value |
 | --- | --- |
 | `field` | The name of a property of the item schema |
-| `op` | `"="`: the item matches when its field has one of the values. `"!="`: the item matches when its field has none of the values |
-| `values` | One or more values of the field |
+| `op` | `"="`: for a scalar field, the item matches when its field equals one of `values`; for an array field, the item matches when its field contains at least one of `values`. `"!="`: for a scalar field, the item matches when its field equals none of `values`; for an array field, the item matches when its field contains none of `values` |
+| `values` | One or more values of the field (or of the items of an array field) |
 
-An item matches the input when it matches each filter. With no `where`, or an empty `where`, each item matches. Two values are the same when they are equal as JSON values.
+An item matches the input when it matches each filter. Thus, for an array field, one filter with two values matches an item that contains either value, and two filters on the same field match an item that contains both. An absent field or an empty array matches `"!="` and does not match `"="`. With no `where`, or an empty `where`, each item matches. Two values are the same when they are equal as JSON values.
 
-The **filterable fields** of an item schema are its properties whose schema, or the type that its `$ref` refers to, is an `enum` of strings, or has the `type` `string`, `integer`, `number` or `boolean`. If the item schema is a `$ref`, use the type that it refers to.
+A **filterable scalar** is a schema whose schema, or the type that its `$ref` refers to, is an `enum` of strings, or has the `type` `string`, `integer`, `number` or `boolean`. The **filterable fields** of an item schema are its properties that are a filterable scalar, or whose schema, or the type that its `$ref` refers to, has `type: "array"` with an `items` schema that is a filterable scalar. If the item schema is a `$ref`, use the type that it refers to.
 
-The schema of `where` has one **filter schema** for each filterable field, in code point order of the names of the fields. For the field `mode`, whose property schema is `{ "$ref": "#/$defs/Mode" }`:
+The schema of `where` has one **filter schema** for each filterable field, in code point order of the names of the fields. For the scalar field `mode`, whose property schema is `{ "$ref": "#/$defs/Mode" }`, and the array field `tags`, whose property schema is `{ "items": { "type": "string" }, "type": "array" }`:
 
 ```json
 {
-  "description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+  "description": "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
   "items": {
     "anyOf": [
       {
@@ -31,6 +31,15 @@ The schema of `where` has one **filter schema** for each filterable field, in co
         },
         "required": ["field", "op", "values"],
         "type": "object"
+      },
+      {
+        "properties": {
+          "field": { "const": "tags" },
+          "op": { "enum": ["=", "!="] },
+          "values": { "items": { "type": "string" }, "minItems": 1, "type": "array" }
+        },
+        "required": ["field", "op", "values"],
+        "type": "object"
       }
     ]
   },
@@ -38,7 +47,7 @@ The schema of `where` has one **filter schema** for each filterable field, in co
 }
 ```
 
-The `items` of `values` is the property schema of the field, as the item schema has it. Thus the provider validates each value against the schema of the field.
+For a scalar field, the `items` of `values` is the property schema of the field, as the item schema has it. For an array field, the `items` of `values` is the `items` schema of the array property (after resolving the property's `$ref`, if any). Thus the provider validates each value against the schema of the field or of its items.
 
 Each [catalog library](../../packages/catalog/README.md) and the Pkl module write this schema from an item schema, with the same bytes. Write the schema with them, and do not write it by hand.
 

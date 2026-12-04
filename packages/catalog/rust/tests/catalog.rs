@@ -71,6 +71,7 @@ fn writes_the_filters_of_an_item_schema() {
         "Size",
         json!({ "type": "string", "enum": ["small", "large"] }),
     );
+    let sizes = catalog.r#type("Sizes", json!({ "type": "array", "items": size }));
     let part = catalog.r#type(
         "Part",
         json!({
@@ -78,12 +79,15 @@ fn writes_the_filters_of_an_item_schema() {
             "properties": {
                 "name": { "type": "string" },
                 "size": size,
+                "sizes": sizes,
                 "finish": { "enum": ["matte", "gloss"] },
                 "count": { "type": "integer" },
                 "weight": { "type": "number" },
                 "stocked": { "type": "boolean" },
                 "dimensions": { "type": "object" },
-                "tags": { "type": "array", "items": { "type": "string" } }
+                "tags": { "type": "array", "items": { "type": "string" } },
+                "notes": { "type": "array", "items": { "type": "object" } },
+                "matrix": { "type": "array", "items": { "type": "array", "items": { "type": "integer" } } }
             }
         }),
     );

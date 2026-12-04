@@ -5,7 +5,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, fixture, FORBIDDEN_ORIGIN, idsOf, isEven, pageItems, sorted, until } from "./check.ts";
+import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, fixture, FORBIDDEN_ORIGIN, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until } from "./check.ts";
 import { checkPoll } from "./poll.ts";
 import type { PollSettings } from "./poll.ts";
 import { sseReader } from "./sse.ts";
@@ -257,6 +257,8 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
   await checks.run("a page output with filters answers one page of the items that match", "spec/extensions/filters.md", async (signal) => {
     const result = await call(signal, "fixture.pages", { count: 25, where: EVEN_FILTER });
     expectEqual(result.structuredContent, { items: pageItems(1, 20, isEven), nextCursor: "20" }, "structuredContent");
+    const tagged = await call(signal, "fixture.pages", { count: 25, where: TAGS_FILTER });
+    expectEqual(tagged.structuredContent, { items: pageItems(1, 21, isThreeOrFive), nextCursor: "21" }, "structuredContent with list filter");
   });
 
   await checks.run("a failure is an error result with ok: false", `${RULE}#tools`, async (signal) => {

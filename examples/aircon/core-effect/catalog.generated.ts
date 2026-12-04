@@ -2,6 +2,12 @@ import * as app from "@acid-cat/core-effect/App";
 import { Schema } from "effect";
 
 export const $defs = {
+  "Alert": {
+    "enum": [
+      "filter",
+      "frost"
+    ]
+  },
   "Day": {
     "enum": [
       "mon",
@@ -41,6 +47,12 @@ export const $defs = {
   },
   "Reading": {
     "properties": {
+      "alerts": {
+        "items": {
+          "$ref": "#/$defs/Alert"
+        },
+        "type": "array"
+      },
       "at": {
         "format": "date-time",
         "type": "string"
@@ -59,7 +71,8 @@ export const $defs = {
       "at",
       "celsius",
       "mode",
-      "fan"
+      "fan",
+      "alerts"
     ],
     "type": "object"
   },
@@ -115,6 +128,12 @@ export const $defs = {
   }
 } as const;
 
+export type Alert = "filter" | "frost";
+export const Alert = app.withJsonSchema(
+  Schema.Literals(["filter", "frost"]).annotate({ "identifier": "Alert" }),
+  { "$ref":"#/$defs/Alert", $defs },
+);
+
 export type Day = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 export const Day = app.withJsonSchema(
   Schema.Literals(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]).annotate({ "identifier": "Day" }),
@@ -145,9 +164,9 @@ export const Schedule = app.withJsonSchema(
   { "$ref":"#/$defs/Schedule", $defs },
 );
 
-export type Reading = { readonly "at": string, readonly "celsius": number, readonly "fan": FanSpeed, readonly "mode": Mode } & { readonly [x: string]: Schema.Json };
+export type Reading = { readonly "alerts": ReadonlyArray<Alert>, readonly "at": string, readonly "celsius": number, readonly "fan": FanSpeed, readonly "mode": Mode } & { readonly [x: string]: Schema.Json };
 export const Reading = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "at": Schema.String.annotate({ "format": "date-time" }), "celsius": Schema.Finite, "fan": FanSpeed, "mode": Mode }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "identifier": "Reading" }),
+  Schema.StructWithRest(Schema.Struct({ "alerts": Schema.Array(Alert), "at": Schema.String.annotate({ "format": "date-time" }), "celsius": Schema.Finite, "fan": FanSpeed, "mode": Mode }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "identifier": "Reading" }),
   { "$ref":"#/$defs/Reading", $defs },
 );
 
@@ -200,8 +219,8 @@ export const AirconPowerSetInput = app.withJsonSchema(
 export type AirconPowerSetInput = typeof AirconPowerSetInput.Type;
 
 export const AirconReadingsListInput = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "cursor": Schema.optionalKey(Schema.String.check(Schema.isPattern(new globalThis.RegExp("^[0-9]+$", "u")).annotate({ "expected": "a string matching the RegExp ^[0-9]+$" }))), "limit": Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(10).annotate({ "expected": "a value less than or equal to 10" }))), "where": Schema.optionalKey(Schema.Array(Schema.Union([Schema.StructWithRest(Schema.Struct({ "field": Schema.Literal("at"), "op": Schema.Literals(["=", "!="]), "values": Schema.Array(Schema.String.annotate({ "format": "date-time" })).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]), Schema.StructWithRest(Schema.Struct({ "field": Schema.Literal("celsius"), "op": Schema.Literals(["=", "!="]), "values": Schema.Array(Schema.Finite).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]), Schema.StructWithRest(Schema.Struct({ "field": Schema.Literal("fan"), "op": Schema.Literals(["=", "!="]), "values": Schema.Array(FanSpeed).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]), Schema.StructWithRest(Schema.Struct({ "field": Schema.Literal("mode"), "op": Schema.Literals(["=", "!="]), "values": Schema.Array(Mode).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))])])).annotate({ "description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=)." })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
-  { "properties":{"cursor":{"pattern":"^[0-9]+$","type":"string"},"limit":{"maximum":10,"minimum":1,"type":"integer"},"where":{"description":"Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).","items":{"anyOf":[{"properties":{"field":{"const":"at"},"op":{"enum":["=","!="]},"values":{"items":{"format":"date-time","type":"string"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"celsius"},"op":{"enum":["=","!="]},"values":{"items":{"type":"number"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"fan"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/FanSpeed"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"mode"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/Mode"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"}]},"type":"array"}},"type":"object", $defs },
+  Schema.StructWithRest(Schema.Struct({ "cursor": Schema.optionalKey(Schema.String.check(Schema.isPattern(new globalThis.RegExp("^[0-9]+$", "u")).annotate({ "expected": "a string matching the RegExp ^[0-9]+$" }))), "limit": Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1).annotate({ "expected": "a value greater than or equal to 1" })).check(Schema.isLessThanOrEqualTo(10).annotate({ "expected": "a value less than or equal to 10" }))), "where": Schema.optionalKey(Schema.Array(Schema.Union([Schema.StructWithRest(Schema.Struct({ "field": Schema.Literal("alerts"), "op": Schema.Literals(["=", "!="]), "values": Schema.Array(Alert).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]), Schema.StructWithRest(Schema.Struct({ "field": Schema.Literal("at"), "op": Schema.Literals(["=", "!="]), "values": Schema.Array(Schema.String.annotate({ "format": "date-time" })).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]), Schema.StructWithRest(Schema.Struct({ "field": Schema.Literal("celsius"), "op": Schema.Literals(["=", "!="]), "values": Schema.Array(Schema.Finite).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]), Schema.StructWithRest(Schema.Struct({ "field": Schema.Literal("fan"), "op": Schema.Literals(["=", "!="]), "values": Schema.Array(FanSpeed).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]), Schema.StructWithRest(Schema.Struct({ "field": Schema.Literal("mode"), "op": Schema.Literals(["=", "!="]), "values": Schema.Array(Mode).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))])])).annotate({ "description": "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=)." })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"cursor":{"pattern":"^[0-9]+$","type":"string"},"limit":{"maximum":10,"minimum":1,"type":"integer"},"where":{"description":"Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).","items":{"anyOf":[{"properties":{"field":{"const":"alerts"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/Alert"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"at"},"op":{"enum":["=","!="]},"values":{"items":{"format":"date-time","type":"string"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"celsius"},"op":{"enum":["=","!="]},"values":{"items":{"type":"number"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"fan"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/FanSpeed"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"mode"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/Mode"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"}]},"type":"array"}},"type":"object", $defs },
 );
 export type AirconReadingsListInput = typeof AirconReadingsListInput.Type;
 
