@@ -273,11 +273,19 @@ enum Parity {
     Odd,
 }
 
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Tag {
+    Three,
+    Five,
+}
+
 #[derive(Serialize, JsonSchema)]
 struct Numbered {
     #[schemars(range(min = 1, max = 100))]
     n: i64,
     parity: Parity,
+    tags: Vec<Tag>,
 }
 
 impl Numbered {
@@ -287,7 +295,14 @@ impl Numbered {
         } else {
             Parity::Odd
         };
-        Numbered { n, parity }
+        let mut tags = Vec::new();
+        if n % 3 == 0 {
+            tags.push(Tag::Three);
+        }
+        if n % 5 == 0 {
+            tags.push(Tag::Five);
+        }
+        Numbered { n, parity, tags }
     }
 }
 
@@ -304,6 +319,11 @@ enum Filter {
         #[schemars(length(min = 1))]
         values: Vec<Parity>,
     },
+    Tags {
+        op: FilterOp,
+        #[schemars(length(min = 1))]
+        values: Vec<Tag>,
+    },
 }
 
 impl Filter {
@@ -311,6 +331,7 @@ impl Filter {
         match self {
             Filter::N { op, values } => op.keeps(values, &item.n),
             Filter::Parity { op, values } => op.keeps(values, &item.parity),
+            Filter::Tags { op, values } => op.keeps_list(values, &item.tags),
         }
     }
 }

@@ -22,6 +22,7 @@ import {
   webhookSecretBytes,
   webhookSignature,
   webhookSubscriptionId,
+  whereMatches,
   cliJsonArray,
   cliUsage,
   cliCommandList,
@@ -297,4 +298,9 @@ test("the default description of a Server Card is the first text that is not emp
   assert.equal(mcpServerCardDescription([undefined, ""]), "MCP server");
   assert.equal(mcpServerCardDescription(["é".repeat(100)]), "é".repeat(100));
   assert.equal(mcpServerCardDescription(["🙂".repeat(101)]), `${"🙂".repeat(99)}…`);
+});
+
+test("whereMatches treats an absent field as matching != and not matching =", () => {
+  assert.equal(whereMatches([{ field: "tags", op: "=", values: ["bug"] }], {}), false);
+  assert.equal(whereMatches([{ field: "tags", op: "!=", values: ["bug"] }], {}), true);
 });

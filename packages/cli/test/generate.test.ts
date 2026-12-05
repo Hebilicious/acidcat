@@ -369,6 +369,7 @@ test("generate --core rust types the filters of where as an enum tagged by field
         filter("floor", { type: "integer" }),
         filter("self", { type: "boolean" }),
         filter("2nd", { type: "string" }),
+        filter("tags", { type: "string" }),
       ] } } } },
       output: { type: "integer" },
     } },
@@ -388,15 +389,20 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::main]
 async fn main() {
-    let rooms = [(Mode::Cool, RoomsCountInputWhereItemSize::Small, 1), (Mode::Heat, RoomsCountInputWhereItemSize::Large, 2), (Mode::Cool, RoomsCountInputWhereItemSize::Large, 3)];
     let count = catalog::rooms_count::<()>().run(move |catalog::RoomsCountInput { r#where }, _| async move {
+        let rooms: Vec<(Mode, RoomsCountInputWhereItemSize, i64, Vec<String>)> = vec![
+            (Mode::Cool, RoomsCountInputWhereItemSize::Small, 1, vec!["corner".into()]),
+            (Mode::Heat, RoomsCountInputWhereItemSize::Large, 2, vec!["quiet".into()]),
+            (Mode::Cool, RoomsCountInputWhereItemSize::Large, 3, vec!["corner".into(), "quiet".into()]),
+        ];
         let filters = r#where.unwrap_or_default();
-        let keeps = |(mode, size, floor): &(Mode, RoomsCountInputWhereItemSize, i64)| filters.iter().all(|filter| match filter {
+        let keeps = |(mode, size, floor, tags): &(Mode, RoomsCountInputWhereItemSize, i64, Vec<String>)| filters.iter().all(|filter| match filter {
             RoomsCountInputWhereItem::Mode { op, values } => op.keeps(values, mode),
             RoomsCountInputWhereItem::Size { op, values } => op.keeps(values, size),
             RoomsCountInputWhereItem::Floor { op, values } => op.keeps(values, floor),
             RoomsCountInputWhereItem::Self2 { op, values } => op.keeps(values, &(*floor > 1)),
             RoomsCountInputWhereItem::Field2nd { op, values } => op.keeps(values, &floor.to_string()),
+            RoomsCountInputWhereItem::Tags { op, values } => op.keeps_list(values, tags),
         });
         Ok(rooms.iter().filter(|room| keeps(room)).count() as i64)
     });
@@ -409,6 +415,7 @@ async fn main() {
         { "field": "floor", "op": "=", "values": [2, 3] },
         { "field": "self", "op": "=", "values": [true] },
         { "field": "2nd", "op": "!=", "values": ["2"] },
+        { "field": "tags", "op": "=", "values": ["quiet"] },
     ] });
     assert_eq!(session.invoke("rooms.count", filters, &cancel).await, Outcome::Value(json!(1)));
     assert_eq!(session.invoke("rooms.count", json!({}), &cancel).await, Outcome::Value(json!(3)));

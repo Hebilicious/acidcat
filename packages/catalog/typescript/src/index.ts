@@ -50,7 +50,7 @@ const NAME = /^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)?$/;
 const TYPE_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const REFERENCE = /^#\/\$defs\/([A-Za-z][A-Za-z0-9_]*)$/;
 const FILTERABLE_TYPES = new Set(["string", "integer", "number", "boolean"]);
-const WHERE_DESCRIPTION = "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).";
+const WHERE_DESCRIPTION = "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).";
 
 export class Catalog {
   readonly #title: string | undefined;
@@ -90,10 +90,11 @@ export class Catalog {
           .sort(byCodePoint)
           .flatMap((field) => {
             const schema = properties[field];
-            return isJsonObject(schema) && this.#isFilterable(schema) ? [[field, schema] as const] : [];
+            const values = isJsonObject(schema) ? this.#filterValueSchema(schema) : undefined;
+            return values === undefined ? [] : [[field, values] as const];
           })
       : [];
-    if (fields.length === 0) throw new Error("The item schema has no filterable field: an enum of strings, a string, an integer, a number or a boolean");
+    if (fields.length === 0) throw new Error("The item schema has no filterable field: an enum of strings, a string, an integer, a number, a boolean, or an array of one of them");
     return {
       description: WHERE_DESCRIPTION,
       items: {
@@ -111,7 +112,14 @@ export class Catalog {
     };
   }
 
-  #isFilterable(schema: Schema): boolean {
+  #filterValueSchema(schema: Schema): Schema | undefined {
+    if (this.#isFilterableScalar(schema)) return schema;
+    const resolved = this.#resolve(schema);
+    if (resolved.type === "array" && isJsonObject(resolved.items) && this.#isFilterableScalar(resolved.items)) return resolved.items;
+    return undefined;
+  }
+
+  #isFilterableScalar(schema: Schema): boolean {
     const { enum: values, type } = this.#resolve(schema);
     const isEnumOfStrings = Array.isArray(values) && values.length > 0 && values.every((value: unknown) => typeof value === "string");
     return isEnumOfStrings || (typeof type === "string" && FILTERABLE_TYPES.has(type));

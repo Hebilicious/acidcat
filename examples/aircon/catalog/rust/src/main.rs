@@ -81,6 +81,7 @@ fn aircon_catalog() -> Catalog {
         "Day",
         json!({ "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }),
     );
+    let alert = catalog.r#type("Alert", json!({ "enum": ["filter", "frost"] }));
     let hour = json!({ "type": "integer", "minimum": 0, "maximum": 23 });
     let schedule = catalog.r#type(
         "Schedule",
@@ -119,12 +120,13 @@ fn aircon_catalog() -> Catalog {
         "Reading",
         json!({
             "type": "object",
-            "required": ["at", "celsius", "mode", "fan"],
+            "required": ["at", "celsius", "mode", "fan", "alerts"],
             "properties": {
                 "at": { "type": "string", "format": "date-time" },
                 "celsius": { "type": "number" },
                 "mode": mode,
-                "fan": fan_speed
+                "fan": fan_speed,
+                "alerts": { "type": "array", "items": alert }
             }
         }),
     );

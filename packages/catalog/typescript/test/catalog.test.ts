@@ -33,17 +33,21 @@ test("the library writes the hints of a capability in canonical order", () => {
 test("the library writes the filters of an item schema", () => {
   const catalog = new Catalog().target("agents", { surfaces: ["mcp"] });
   const size = catalog.type("Size", { type: "string", enum: ["small", "large"] });
+  const sizes = catalog.type("Sizes", { type: "array", items: size });
   const part = catalog.type("Part", {
     type: "object",
     properties: {
       name: { type: "string" },
       size,
+      sizes,
       finish: { enum: ["matte", "gloss"] },
       count: { type: "integer" },
       weight: { type: "number" },
       stocked: { type: "boolean" },
       dimensions: { type: "object" },
       tags: { type: "array", items: { type: "string" } },
+      notes: { type: "array", items: { type: "object" } },
+      matrix: { type: "array", items: { type: "array", items: { type: "integer" } } },
     },
   });
   catalog.capability("parts.list", {

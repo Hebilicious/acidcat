@@ -1,4 +1,12 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Alert {
+    #[serde(rename = "filter")]
+    Filter,
+    #[serde(rename = "frost")]
+    Frost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Day {
     #[serde(rename = "mon")]
     Mon,
@@ -50,6 +58,7 @@ pub struct Offline {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Reading {
+    pub alerts: Vec<Alert>,
     pub at: String,
     pub celsius: f64,
     pub fan: FanSpeed,
@@ -108,6 +117,11 @@ pub struct AirconReadingsListInput {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "field")]
 pub enum AirconReadingsListInputWhereItem {
+    #[serde(rename = "alerts")]
+    Alerts {
+        op: acid_cat_core::FilterOp,
+        values: Vec<Alert>,
+    },
     #[serde(rename = "at")]
     At {
         op: acid_cat_core::FilterOp,
@@ -347,9 +361,35 @@ pub fn aircon_readings_list<C>() -> acid_cat_core::Capability<C, AirconReadingsL
                     "type": "integer"
                 },
                 "where": {
-                    "description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+                    "description": "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
                     "items": {
                         "anyOf": [
+                            {
+                                "properties": {
+                                    "field": {
+                                        "const": "alerts"
+                                    },
+                                    "op": {
+                                        "enum": [
+                                            "=",
+                                            "!="
+                                        ]
+                                    },
+                                    "values": {
+                                        "items": {
+                                            "$ref": "#/$defs/Alert"
+                                        },
+                                        "minItems": 1,
+                                        "type": "array"
+                                    }
+                                },
+                                "required": [
+                                    "field",
+                                    "op",
+                                    "values"
+                                ],
+                                "type": "object"
+                            },
                             {
                                 "properties": {
                                     "field": {
@@ -791,6 +831,12 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                 options: None,
             },
         )
+        .r#type("Alert", serde_json::json!({
+            "enum": [
+                "filter",
+                "frost"
+            ]
+        }))
         .r#type("Day", serde_json::json!({
             "enum": [
                 "mon",
@@ -830,6 +876,12 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
         }))
         .r#type("Reading", serde_json::json!({
             "properties": {
+                "alerts": {
+                    "items": {
+                        "$ref": "#/$defs/Alert"
+                    },
+                    "type": "array"
+                },
                 "at": {
                     "format": "date-time",
                     "type": "string"
@@ -848,7 +900,8 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                 "at",
                 "celsius",
                 "mode",
-                "fan"
+                "fan",
+                "alerts"
             ],
             "type": "object"
         }))

@@ -42,6 +42,8 @@ test("readings gives one page of readings, with the limit and the cursor of its 
 test("readings keeps the readings that match the filters of where", async () => {
   const where = [{ field: "fan", op: "!=", values: ["auto"] }] as const;
   assert.deepEqual(await client().readings({ where }), { ok: true, value: { items: READINGS.filter(({ fan }) => fan !== "auto").slice(0, 10), nextCursor: "10" } });
+  const alerts = [{ field: "alerts", op: "=", values: ["filter"] }] as const;
+  assert.deepEqual(await client().readings({ where: alerts }), { ok: true, value: { items: READINGS.filter(({ alerts: list }) => list.includes("filter")), nextCursor: null } });
 });
 
 test("a call failure rejects", async () => {

@@ -109,6 +109,12 @@
     }
   },
   "$defs": {
+    "Alert": {
+      "enum": [
+        "filter",
+        "frost"
+      ]
+    },
     "Day": {
       "enum": [
         "mon",
@@ -148,6 +154,12 @@
     },
     "Reading": {
       "properties": {
+        "alerts": {
+          "items": {
+            "$ref": "#/$defs/Alert"
+          },
+          "type": "array"
+        },
         "at": {
           "format": "date-time",
           "type": "string"
@@ -166,7 +178,8 @@
         "at",
         "celsius",
         "mode",
-        "fan"
+        "fan",
+        "alerts"
       ],
       "type": "object"
     },
@@ -365,9 +378,35 @@
             "type": "integer"
           },
           "where": {
-            "description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+            "description": "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
             "items": {
               "anyOf": [
+                {
+                  "properties": {
+                    "field": {
+                      "const": "alerts"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "$ref": "#/$defs/Alert"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
                 {
                   "properties": {
                     "field": {

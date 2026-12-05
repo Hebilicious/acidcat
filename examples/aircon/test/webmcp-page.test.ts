@@ -105,6 +105,10 @@ for (const core of ["core-ts", "core-effect"]) {
       assert.deepEqual(await call(page, "aircon.readings.list", { limit: 2 }), { resolved: { ok: true, value: { items: READINGS.slice(0, 2), nextCursor: "2" } } });
       const where = [{ field: "mode", op: "=", values: ["heat"] }];
       assert.deepEqual(await call(page, "aircon.readings.list", { where }), { resolved: { ok: true, value: { items: READINGS.filter(({ mode }) => mode === "heat"), nextCursor: null } } });
+      const alerts = [{ field: "alerts", op: "=", values: ["filter"] }];
+      assert.deepEqual(await call(page, "aircon.readings.list", { where: alerts }), {
+        resolved: { ok: true, value: { items: READINGS.filter(({ alerts: list }) => list.includes("filter")), nextCursor: null } },
+      });
 
       assert.deepEqual(await call(page, "aircon.firmware.update", {}), { resolved: { ok: false, error: { _tag: "UpToDate", version: "1.0.0" } } });
       const invalid = await call(page, "aircon.temperature.set", { celsius: 40 });

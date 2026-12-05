@@ -63,11 +63,12 @@ function ref(name: TypeName): Dynamic =
 function where(item: Schema): Dynamic =
   let (properties = resolved(item).getPropertyOrNull("properties"))
     let (fields = (if (properties is Dynamic) properties.toMap() else Map())
-      .filter((_, schema) -> schema is Dynamic && isFilterable(schema)))
+      .mapValues((_, schema) -> if (schema is Dynamic) filterValueSchema(schema) else null)
+      .filter((_, schema) -> schema != null))
       if (fields.isEmpty)
-        throw("The item schema has no filterable field: an enum of strings, a string, an integer, a number or a boolean")
+        throw("The item schema has no filterable field: an enum of strings, a string, an integer, a number, a boolean, or an array of one of them")
       else new Dynamic {
-        description = "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=)."
+        description = "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=)."
         items {
           anyOf {
             for (name in fields.keys.toList().sort()) {
@@ -92,7 +93,14 @@ local function resolved(schema: Dynamic): Dynamic =
       types[reference.drop(8)]
     else schema
 
-local function isFilterable(schema: Dynamic): Boolean =
+local function filterValueSchema(schema: Dynamic): Dynamic? =
+  if (isFilterableScalar(schema)) schema
+  else let (target = resolved(schema))
+    let (items = target.getPropertyOrNull("items"))
+      if (target.getPropertyOrNull("type") == "array" && items is Dynamic && isFilterableScalar(items)) items
+      else null
+
+local function isFilterableScalar(schema: Dynamic): Boolean =
   let (values = resolved(schema).getPropertyOrNull("enum"))
     let (type = resolved(schema).getPropertyOrNull("type"))
       let (enumValues = if (values is Dynamic || values is Listing) values.toList() else List())

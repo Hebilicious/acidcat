@@ -41,6 +41,7 @@ class CatalogTest(unittest.TestCase):
     def test_writes_the_filters_of_an_item_schema(self) -> None:
         catalog = Catalog().target("agents", surfaces=["mcp"])
         size = catalog.type("Size", {"type": "string", "enum": ["small", "large"]})
+        sizes = catalog.type("Sizes", {"type": "array", "items": size})
         part = catalog.type(
             "Part",
             {
@@ -48,12 +49,15 @@ class CatalogTest(unittest.TestCase):
                 "properties": {
                     "name": {"type": "string"},
                     "size": size,
+                    "sizes": sizes,
                     "finish": {"enum": ["matte", "gloss"]},
                     "count": {"type": "integer"},
                     "weight": {"type": "number"},
                     "stocked": {"type": "boolean"},
                     "dimensions": {"type": "object"},
                     "tags": {"type": "array", "items": {"type": "string"}},
+                    "notes": {"type": "array", "items": {"type": "object"}},
+                    "matrix": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
                 },
             },
         )

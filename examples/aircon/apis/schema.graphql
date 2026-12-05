@@ -1,3 +1,13 @@
+enum Alert {
+  filter
+  frost
+}
+
+input AlertFilter {
+  op: FilterOp!
+  values: [Alert!]!
+}
+
 enum FanSpeed {
   auto
   high
@@ -11,7 +21,7 @@ input FanSpeedFilter {
 }
 
 """
-ONE_OF keeps the readings whose field has one of the values. NONE_OF keeps the readings whose field has none of the values.
+ONE_OF keeps the readings whose field is or contains one of the values. NONE_OF keeps the readings whose field is or contains none of the values.
 """
 enum FilterOp {
   NONE_OF
@@ -74,9 +84,10 @@ type Query {
 }
 
 """
-The room temperature, the mode and the fan speed of the unit at one time.
+The room temperature, the mode, the fan speed and the alerts of the unit at one time.
 """
 type Reading {
+  alerts: [Alert!]!
   at: String!
   celsius: Float!
   fan: FanSpeed!
@@ -85,6 +96,7 @@ type Reading {
 
 """A filter on one field of a reading."""
 input ReadingFilter @oneOf {
+  alerts: AlertFilter
   at: StringFilter
   celsius: FloatFilter
   fan: FanSpeedFilter

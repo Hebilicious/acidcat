@@ -45,6 +45,7 @@ export function airconCatalog(): Catalog {
   const mode = catalog.type("Mode", { enum: ["cool", "heat", "dry", "fan", "auto"] });
   const fanSpeed = catalog.type("FanSpeed", { enum: ["auto", "low", "medium", "high"] });
   const day = catalog.type("Day", { enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] });
+  const alert = catalog.type("Alert", { enum: ["filter", "frost"] });
   const hour = { type: "integer", minimum: 0, maximum: 23 };
   const status = catalog.type("Status", {
     type: "object",
@@ -68,8 +69,8 @@ export function airconCatalog(): Catalog {
   });
   const reading = catalog.type("Reading", {
     type: "object",
-    required: ["at", "celsius", "mode", "fan"],
-    properties: { at: { type: "string", format: "date-time" }, celsius: { type: "number" }, mode, fan: fanSpeed },
+    required: ["at", "celsius", "mode", "fan", "alerts"],
+    properties: { at: { type: "string", format: "date-time" }, celsius: { type: "number" }, mode, fan: fanSpeed, alerts: { type: "array", items: alert } },
   });
 
   const everywhere = ["app", "taskbar", "cli", "mcp", "api"];

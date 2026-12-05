@@ -424,7 +424,7 @@
             "type": "integer"
           },
           "where": {
-            "description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+            "description": "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
             "items": {
               "anyOf": [
                 {
@@ -484,6 +484,36 @@
                     "values"
                   ],
                   "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "tags"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "enum": [
+                          "three",
+                          "five"
+                        ],
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
                 }
               ]
             },
@@ -511,11 +541,22 @@
                     "odd"
                   ],
                   "type": "string"
+                },
+                "tags": {
+                  "items": {
+                    "enum": [
+                      "three",
+                      "five"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
                 "n",
-                "parity"
+                "parity",
+                "tags"
               ],
               "type": "object"
             },

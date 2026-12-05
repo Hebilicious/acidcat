@@ -269,7 +269,10 @@ const isFilterable = (schema: JsonObject): boolean =>
 export function whereMatches(where: readonly Filter[] | undefined, item: object): boolean {
   return (where ?? []).every(({ field, op, values }) => {
     const value: unknown = Object.hasOwn(item, field) ? Reflect.get(item, field) : undefined;
-    return values.some((each) => jsonEqual(each, value)) === (op === "=");
+    const matched = Array.isArray(value)
+      ? value.some((element) => values.some((each) => jsonEqual(each, element)))
+      : values.some((each) => jsonEqual(each, value));
+    return matched === (op === "=");
   });
 }
 

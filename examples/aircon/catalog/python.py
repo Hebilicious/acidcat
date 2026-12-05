@@ -55,6 +55,7 @@ def aircon_catalog() -> Catalog:
     mode = catalog.type("Mode", {"enum": ["cool", "heat", "dry", "fan", "auto"]})
     fan_speed = catalog.type("FanSpeed", {"enum": ["auto", "low", "medium", "high"]})
     day = catalog.type("Day", {"enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]})
+    alert = catalog.type("Alert", {"enum": ["filter", "frost"]})
     hour = {"type": "integer", "minimum": 0, "maximum": 23}
     status = catalog.type(
         "Status",
@@ -86,8 +87,14 @@ def aircon_catalog() -> Catalog:
         "Reading",
         {
             "type": "object",
-            "required": ["at", "celsius", "mode", "fan"],
-            "properties": {"at": {"type": "string", "format": "date-time"}, "celsius": {"type": "number"}, "mode": mode, "fan": fan_speed},
+            "required": ["at", "celsius", "mode", "fan", "alerts"],
+            "properties": {
+                "at": {"type": "string", "format": "date-time"},
+                "celsius": {"type": "number"},
+                "mode": mode,
+                "fan": fan_speed,
+                "alerts": {"type": "array", "items": alert},
+            },
         },
     )
 

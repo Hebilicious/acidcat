@@ -110,30 +110,47 @@ func (c *Catalog) Where(item Schema) Schema {
 	filters := []any{}
 	for _, field := range sortedKeys(properties) {
 		schema, ok := properties[field].(map[string]any)
-		if !ok || !c.filterable(schema) {
+		if !ok {
+			continue
+		}
+		values := c.filterValueSchema(schema)
+		if values == nil {
 			continue
 		}
 		filters = append(filters, Schema{
 			"properties": Schema{
 				"field":  Schema{"const": field},
 				"op":     Schema{"enum": []any{"=", "!="}},
-				"values": Schema{"items": schema, "minItems": 1, "type": "array"},
+				"values": Schema{"items": values, "minItems": 1, "type": "array"},
 			},
 			"required": []any{"field", "op", "values"},
 			"type":     "object",
 		})
 	}
 	if len(filters) == 0 {
-		c.duplicates = append(c.duplicates, "the item schema of Where has no filterable field: an enum of strings, a string, an integer, a number or a boolean")
+		c.duplicates = append(c.duplicates, "the item schema of Where has no filterable field: an enum of strings, a string, an integer, a number, a boolean, or an array of one of them")
 	}
 	return Schema{
-		"description": "Each filter keeps the items whose field has one of the values (op =), or none of the values (op !=).",
+		"description": "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
 		"items":       Schema{"anyOf": filters},
 		"type":        "array",
 	}
 }
 
-func (c *Catalog) filterable(schema Schema) bool {
+func (c *Catalog) filterValueSchema(schema Schema) Schema {
+	if c.filterableScalar(schema) {
+		return schema
+	}
+	resolved := c.resolve(schema)
+	if resolved["type"] == "array" {
+		if items, ok := resolved["items"].(map[string]any); ok && c.filterableScalar(items) {
+			return items
+		}
+	}
+	return nil
+}
+
+func (c *Catalog) filterableScalar(schema Schema) bool {
 	resolved := c.resolve(schema)
 	if values, ok := resolved["enum"].([]any); ok && len(values) > 0 && allStrings(values) {
 		return true

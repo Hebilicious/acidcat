@@ -50,11 +50,15 @@ test("queries and mutations call the capabilities", async () => {
 
 test("the query readings gives one page of readings, with the limit, the cursor and the filters of its arguments", async () => {
   const api = graphqlApi({ unit: new Unit() });
-  const fields = "items { at celsius mode fan } nextCursor";
+  const fields = "items { at celsius mode fan alerts } nextCursor";
   assert.deepEqual((await post(api, `{ readings(limit: 3) { ${fields} } }`)).body, { data: { readings: { items: READINGS.slice(0, 3), nextCursor: "3" } } });
   assert.deepEqual((await post(api, `{ readings(cursor: "21") { ${fields} } }`)).body, { data: { readings: { items: READINGS.slice(21), nextCursor: null } } });
   const filtered = await post(api, `{ readings(where: [{ mode: { op: ONE_OF, values: [cool] } }, { fan: { op: NONE_OF, values: [high] } }]) { ${fields} } }`);
   assert.deepEqual(filtered.body, { data: { readings: { items: READINGS.filter(({ mode, fan }) => mode === "cool" && fan !== "high"), nextCursor: null } } });
+  const alerted = await post(api, `{ readings(where: [{ alerts: { op: ONE_OF, values: [filter] } }, { alerts: { op: NONE_OF, values: [frost] } }]) { ${fields} } }`);
+  assert.deepEqual(alerted.body, {
+    data: { readings: { items: READINGS.filter(({ alerts }) => alerts.includes("filter") && !alerts.includes("frost")), nextCursor: null } },
+  });
 });
 
 test("a failure is data with its type, and a call failure is an error with its kind", async () => {
