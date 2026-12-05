@@ -51,9 +51,11 @@ export const EVEN_FILTER = [{ field: "parity", op: "=", values: ["even"] }] as c
 
 export const TAGS_FILTER = [{ field: "tags", op: "=", values: ["three", "five"] }] as const;
 
-export const WHOLE_NUMBER_PAGES = { count: 25, limit: 1, where: [{ field: "n", op: "=", values: [2, 4] }] } as const;
+export const WHOLE_NUMBER_CHECK = "a whole number written as a decimal, such as 2.0, is an integer, and 2.5 is not";
 
-/** WHOLE_NUMBER_PAGES with each number written as a decimal. JSON Schema counts `2.0` as an integer. */
+export const WHOLE_NUMBER_RULE = "spec/catalog.md#schemas";
+
+/** An input with each number written as a decimal. `JSON.parse` gives the same input with integers. */
 export const WHOLE_DECIMAL_PAGES = '{"count": 25.0, "limit": 1.0, "where": [{"field": "n", "op": "=", "values": [2.0, 4.0]}]}';
 
 export const WHOLE_NUMBER_PAGE = { items: pageItems(2, 2), nextCursor: "2" } as const;

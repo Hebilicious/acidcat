@@ -274,17 +274,14 @@ fn whole_numbers_as_integers(value: Value) -> Value {
     const U64_END: f64 = 18_446_744_073_709_551_616.0;
     match value {
         Value::Number(number) => match number.as_f64() {
-            Some(float)
-                if number.is_f64()
-                    && float.fract() == 0.0
-                    && (-I64_END..I64_END).contains(&float) =>
-            {
-                Value::from(float as i64)
-            }
-            Some(float)
-                if number.is_f64() && float.fract() == 0.0 && (0.0..U64_END).contains(&float) =>
-            {
-                Value::from(float as u64)
+            Some(whole) if number.is_f64() && whole.fract() == 0.0 => {
+                if (-I64_END..I64_END).contains(&whole) {
+                    Value::from(whole as i64)
+                } else if (0.0..U64_END).contains(&whole) {
+                    Value::from(whole as u64)
+                } else {
+                    Value::Number(number)
+                }
             }
             _ => Value::Number(number),
         },

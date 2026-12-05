@@ -5,7 +5,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_PAGE } from "./check.ts";
+import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
 import { checkPoll } from "./poll.ts";
 import type { PollSettings } from "./poll.ts";
 import { sseReader } from "./sse.ts";
@@ -81,14 +81,8 @@ export async function checkMcp(url: string, options: McpCheckOptions): Promise<C
     await rejection(await post(signal, { body: new Uint8Array([0x7b, 0xff, 0x7d]) }), 400);
   });
 
-  const callWithArguments = async (signal: AbortSignal, name: string, args: string) => {
-    const response = await post(signal, {
-      headers: { Accept: "application/json, text/event-stream", "MCP-Protocol-Version": EVENTS_REVISION, ...mcpRequestHeaders("tools/call", { name }) },
-      body: `{"jsonrpc": "2.0", "id": "conform-${randomUUID()}", "method": "tools/call", "params": {"name": ${JSON.stringify(name)}, "arguments": ${args}, "_meta": ${JSON.stringify(META)}}}`,
-    });
-    return memberOf(await messagesOf(response, () => undefined).next(), "result");
-  };
-  await checks.run("a whole number written as a decimal, such as 2.0, is an integer, and 2.5 is not", "spec/catalog.md#schemas", async (signal) => {
+  const callWithArguments = async (signal: AbortSignal, name: string, args: string) => memberOf(await httpChannel(url).callTool(name, args, signal), "result");
+  await checks.run(WHOLE_NUMBER_CHECK, WHOLE_NUMBER_RULE, async (signal) => {
     expectEqual(memberOf(await callWithArguments(signal, "fixture.pages", WHOLE_DECIMAL_PAGES), "structuredContent"), WHOLE_NUMBER_PAGE, "structuredContent with decimals");
     const fraction = await callWithArguments(signal, "fixture.pages", FRACTION_PAGES);
     expect(memberOf(fraction, "isError") === true, `2.5 must give an error result, got ${JSON.stringify(fraction)}`);
@@ -357,9 +351,15 @@ function messagesOf(response: Response, close: () => void): EventStream {
   };
 }
 
-export function httpChannel(url: string, headers: Readonly<Record<string, string>> = {}): Channel {
-  const post = (id: string, method: string, params: JsonObject, signal: AbortSignal) =>
-    fetch(url, {
+export interface HttpChannel extends Channel {
+  /** Calls a tool with its arguments as JSON text, because `JSON.stringify` writes `2.0` as `2`. */
+  callTool(name: string, argumentsJson: string, signal: AbortSignal): Promise<Message>;
+}
+
+export function httpChannel(url: string, headers: Readonly<Record<string, string>> = {}): HttpChannel {
+  const post = (id: string, method: string, params: JsonObject, signal: AbortSignal, argumentsJson?: string) => {
+    const envelope = JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta: META } });
+    return fetch(url, {
       method: "POST",
       headers: {
         ...headers,
@@ -368,17 +368,20 @@ export function httpChannel(url: string, headers: Readonly<Record<string, string
         "MCP-Protocol-Version": EVENTS_REVISION,
         ...mcpRequestHeaders(method, params),
       },
-      body: JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta: META } }),
+      body: argumentsJson === undefined ? envelope : `${envelope.slice(0, -"}}".length)},"arguments":${argumentsJson}}}`,
       signal,
     });
+  };
   let next = 0;
+  const request = async (method: string, params: JsonObject, signal: AbortSignal, argumentsJson?: string) => {
+    const response = await post(`conform-${(next += 1)}`, method, params, signal, argumentsJson);
+    const message = await messagesOf(response, () => undefined).next();
+    if (message === undefined) throw new Error(`the response to ${method} has no message`);
+    return message;
+  };
   return {
-    async request(method, params, signal) {
-      const response = await post(`conform-${(next += 1)}`, method, params, signal);
-      const message = await messagesOf(response, () => undefined).next();
-      if (message === undefined) throw new Error(`the response to ${method} has no message`);
-      return message;
-    },
+    request: (method, params, signal) => request(method, params, signal),
+    callTool: (name, argumentsJson, signal) => request("tools/call", { name }, signal, argumentsJson),
     async stream(id, params, signal) {
       const controller = new AbortController();
       const response = await post(id, "events/stream", params, AbortSignal.any([signal, controller.signal]));
