@@ -86,7 +86,7 @@ export async function checkMcp(url: string, options: McpCheckOptions): Promise<C
       headers: { Accept: "application/json, text/event-stream", "MCP-Protocol-Version": EVENTS_REVISION, ...mcpRequestHeaders("tools/call", { name }) },
       body: `{"jsonrpc": "2.0", "id": "conform-${randomUUID()}", "method": "tools/call", "params": {"name": ${JSON.stringify(name)}, "arguments": ${args}, "_meta": ${JSON.stringify(META)}}}`,
     });
-    return memberOf(await readJson(response), "result");
+    return memberOf(await messagesOf(response, () => undefined).next(), "result");
   };
   await checks.run("a whole number written as a decimal, such as 2.0, is an integer, and 2.5 is not", "spec/catalog.md#schemas", async (signal) => {
     expectEqual(memberOf(await callWithArguments(signal, "fixture.pages", WHOLE_DECIMAL_PAGES), "structuredContent"), WHOLE_NUMBER_PAGE, "structuredContent with decimals");
@@ -330,6 +330,33 @@ export interface Channel {
   stream(id: string, params: JsonObject, signal: AbortSignal): Promise<EventStream>;
 }
 
+function messagesOf(response: Response, close: () => void): EventStream {
+  if (response.headers.get("Content-Type")?.startsWith("text/event-stream") !== true) {
+    let read = false;
+    return {
+      next: async () => {
+        if (read) return undefined;
+        read = true;
+        const message = await readJson(response);
+        expect(isObject(message), `expected a JSON-RPC message, got ${JSON.stringify(message)}`);
+        return message;
+      },
+      cancel: async () => close(),
+    };
+  }
+  const reader = sseReader(response);
+  return {
+    next: async () => {
+      const event = await reader.next();
+      if (event === undefined) return undefined;
+      const message = parseJson(event.data);
+      expect(isObject(message), `each server-sent event must hold one JSON-RPC message, got ${JSON.stringify(event.data)}`);
+      return message;
+    },
+    cancel: async () => close(),
+  };
+}
+
 export function httpChannel(url: string, headers: Readonly<Record<string, string>> = {}): Channel {
   const post = (id: string, method: string, params: JsonObject, signal: AbortSignal) =>
     fetch(url, {
@@ -344,32 +371,6 @@ export function httpChannel(url: string, headers: Readonly<Record<string, string
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta: META } }),
       signal,
     });
-  const messagesOf = (response: Response, close: () => void): EventStream => {
-    if (response.headers.get("Content-Type")?.startsWith("text/event-stream") !== true) {
-      let read = false;
-      return {
-        next: async () => {
-          if (read) return undefined;
-          read = true;
-          const message = await readJson(response);
-          expect(isObject(message), `expected a JSON-RPC message, got ${JSON.stringify(message)}`);
-          return message;
-        },
-        cancel: async () => close(),
-      };
-    }
-    const reader = sseReader(response);
-    return {
-      next: async () => {
-        const event = await reader.next();
-        if (event === undefined) return undefined;
-        const message = parseJson(event.data);
-        expect(isObject(message), `each server-sent event must hold one JSON-RPC message, got ${JSON.stringify(event.data)}`);
-        return message;
-      },
-      cancel: async () => close(),
-    };
-  };
   let next = 0;
   return {
     async request(method, params, signal) {

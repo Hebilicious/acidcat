@@ -263,9 +263,10 @@ impl Validator {
 }
 
 /// Decodes a value that agrees with the schema of `T`. JSON Schema counts a number with a zero fraction, such as `2.0`,
-/// as an integer, but serde refuses it for an integer type, so each whole number becomes an integer first.
+/// as an integer, but serde refuses it for an integer type. When the value does not decode as it is, each whole number
+/// becomes an integer, and the decode runs again.
 pub(crate) fn decode<T: DeserializeOwned>(value: Value) -> serde_json::Result<T> {
-    serde_json::from_value(whole_numbers_as_integers(value))
+    T::deserialize(&value).or_else(|_| serde_json::from_value(whole_numbers_as_integers(value)))
 }
 
 fn whole_numbers_as_integers(value: Value) -> Value {
