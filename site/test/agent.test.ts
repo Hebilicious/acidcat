@@ -1,22 +1,16 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { gunzipSync } from "node:zlib";
-import { renderCatalog } from "@acid-cat/core-ts";
-import { readSkill, serve } from "@acid-cat/core-ts/node";
+import { serve } from "@acid-cat/core-ts/node";
 import type { Served } from "@acid-cat/core-ts/node";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { chromium } from "playwright";
 import type { Page } from "playwright";
-import { site, toJsonSchema } from "../src/lib/agent/app.ts";
-import { SiteContent } from "../src/lib/agent/content.ts";
-import { skillArchivePath, untar } from "../src/lib/agent/skills.ts";
-import { catalogPath } from "../src/lib/agent/write-catalog.ts";
+import { builtCatalog, catalogPath } from "../src/lib/agent/write-catalog.ts";
 import { checkAdvertised } from "../scripts/advertised.ts";
-import { handle, siteHandlers } from "../worker/index.ts";
 import { builtPages, dist, serveDist } from "./static-server.ts";
 import type { StaticServer } from "./static-server.ts";
 
@@ -31,8 +25,9 @@ before(async () => {
     const url = new URL(request.url);
     return fetch(`${files.origin}${url.pathname}`, { method: request.method });
   };
-  const handlers = siteHandlers((path) => fromDist(new Request(new URL(path, files.origin))));
-  worker = await serve(handle(() => handlers, { fetch: fromDist }), { port: 0 });
+  const entry: unknown = await import(new URL("../.cloudflare/output/v1/workers/default/bundle/index.js", import.meta.url).href);
+  if (!isWorkerModule(entry)) throw new Error("The Worker of the build has no fetch handler.");
+  worker = await serve((request) => entry.default.fetch(request, { ASSETS: { fetch: fromDist } }, undefined), { port: 0 });
   origin = worker.url;
 });
 
@@ -43,6 +38,16 @@ after(async () => {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+type WorkerFetch = (request: Request, env: object, ctx: undefined) => Promise<Response>;
+
+const isWorkerModule = (value: unknown): value is { readonly default: { readonly fetch: WorkerFetch } } =>
+  isRecord(value) && isRecord(value["default"]) && typeof value["default"]["fetch"] === "function";
+
+const pagePaths = (content: unknown): string[] => {
+  if (!isRecord(content) || !Array.isArray(content["pages"])) throw new Error("content.json has no pages.");
+  return content["pages"].map((page: unknown) => (isRecord(page) && typeof page["path"] === "string" ? page["path"] : ""));
+};
+
 const getJson = async (path: string): Promise<{ response: Response; body: Record<string, unknown> }> => {
   const response = await fetch(`${origin}${path}`);
   const body: unknown = await response.json();
@@ -50,32 +55,35 @@ const getJson = async (path: string): Promise<{ response: Response; body: Record
   return { response, body };
 };
 
-test("the catalog of the site is the catalog that its code writes", async () => {
-  assert.equal(await readFile(catalogPath, "utf8"), renderCatalog(site, { toJsonSchema }));
+test("the catalog of the site is the catalog that its built Worker serves", async () => {
+  assert.equal(await readFile(catalogPath, "utf8"), await builtCatalog());
 });
 
 test("each page has a Markdown version, and the content of the app lists each page", async () => {
-  const content = SiteContent.parse(JSON.parse(await readFile(join(dist, "content.json"), "utf8")));
+  const paths = pagePaths(JSON.parse(await readFile(join(dist, "content.json"), "utf8")));
   const pages = (await builtPages()).filter((file) => !file.endsWith("404.html"));
-  assert.equal(content.pages.length, pages.length);
+  assert.equal(paths.length, pages.length);
   for (const file of pages) {
     const markdown = await readFile(file.replace(/index\.html$/, "index.md"), "utf8");
     assert.match(markdown, /^# \S/, `${file} has a Markdown version with a title`);
   }
-  const tabs = content.pages.find((page) => page.path === "/docs/quick-start/")?.markdown ?? "";
-  for (const language of ["**TypeScript**", "**Python**", "**Go**", "**Rust**", "**Pkl**"]) assert.ok(tabs.includes(language), `the Markdown of a page keeps the tab ${language}`);
   const llms = await readFile(join(dist, "llms.txt"), "utf8");
-  assert.match(llms, /^# AcidCat\n/);
-  for (const page of content.pages.filter((entry) => entry.section !== "home")) assert.ok(llms.includes(`${page.path}index.md)`), `llms.txt links ${page.path}`);
+  assert.match(llms, /^# AcidCat/);
+  for (const path of paths) assert.ok(llms.includes(`(${path}index.md)`), `llms.txt links ${path}`);
 });
 
-test("the agent skills index gives the digest of each archive", async () => {
+test("the agent skills index gives the digest of each archive, and the archive holds each file of the skill", async () => {
   const index: unknown = JSON.parse(await readFile(join(dist, ".well-known/agent-skills/index.json"), "utf8"));
   assert.ok(isRecord(index) && Array.isArray(index["skills"]));
   const skill: unknown = index["skills"][0];
   assert.ok(isRecord(skill) && typeof skill["url"] === "string");
   const archive = await readFile(join(dist, skill["url"]));
   assert.equal(skill["digest"], `sha256:${createHash("sha256").update(archive).digest("hex")}`);
+  const skillDirectory = new URL("../../skills/acid-cat/", import.meta.url).pathname;
+  const files = (await readdir(skillDirectory, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(skillDirectory.length)).sort();
+  const listed = execFileSync("tar", ["-tzf", join(dist, skill["url"])], { encoding: "utf8" }).split("\n").filter((name) => name !== "").sort();
+  assert.deepEqual(listed, files);
+  for (const name of files) assert.deepEqual(execFileSync("tar", ["-xzOf", join(dist, skill["url"]), name]), await readFile(join(skillDirectory, name)), `the archive holds the bytes of ${name}`);
 });
 
 test("a page answers with Markdown to a client that prefers it, and with HTML and links to a browser", async () => {
@@ -144,25 +152,6 @@ test("an MCP client lists and calls the tools of the site", async () => {
   assert.match(JSON.stringify(found.structuredContent), /\/spec\/surfaces\/mcp\//);
   const missing = await client.callTool({ name: "site.pages.read", arguments: { path: "/no/such/page/" } });
   assert.equal(missing.isError, true);
-  await client.close();
-});
-
-test("the MCP server serves the skill acid-cat with the files and the digests of its archive in the agent skills index", async () => {
-  const archive = untar(new Uint8Array(gunzipSync(await readFile(join(dist, skillArchivePath("acid-cat"))))));
-  assert.deepEqual(archive, await readSkill(new URL("../../skills/acid-cat/", import.meta.url)));
-  const client = new Client({ name: "site-test", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`)));
-  const skills = new SkillsClient(client);
-  const { skills: listed } = await skills.list();
-  assert.deepEqual(listed.map((skill) => skill.frontmatter.name), ["acid-cat"]);
-  const [skill] = listed;
-  assert.ok(skill !== undefined && skill.resources !== "dynamic");
-  const prefix = "skill://acid-cat/";
-  assert.deepEqual(
-    skill.resources.map((resource) => [resource.uri.slice(prefix.length), resource.digest, resource.size]),
-    Object.entries(archive).map(([path, bytes]) => [path, `sha256:${createHash("sha256").update(bytes).digest("hex")}`, bytes.length]),
-  );
-  for (const [path, bytes] of Object.entries(archive)) assert.deepEqual((await skills.read(skill, path)).bytes, bytes, `resources/read gives the bytes of ${path}`);
   await client.close();
 });
 

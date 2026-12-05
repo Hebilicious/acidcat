@@ -12,6 +12,5 @@ export default defineSite({
   enhance: ({ router }) => {
     if (import.meta.env.SSR) return;
     useRouteStyles(router);
-    if ("modelContext" in document || "modelContext" in navigator) void import("../lib/agent/page.ts");
   },
 });

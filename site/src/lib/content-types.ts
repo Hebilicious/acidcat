@@ -12,6 +12,7 @@ export const contentTypes: Readonly<Record<string, string>> = {
   ".webp": "image/webp",
   ".avif": "image/avif",
   ".jpg": "image/jpeg",
+  ".png": "image/png",
   ".txt": "text/plain",
   ".md": "text/markdown",
   ".xml": "application/xml",
