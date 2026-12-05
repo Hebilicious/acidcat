@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.6.0...acid-cat-catalog@0.7.0) (2026-12-05)
+
+
+### Features
+
+* **filters:** filter list fields of scalar or string-enum items with where ([#312](https://github.com/Hebilicious/acidcat/issues/312)) ([53f5f58](https://github.com/Hebilicious/acidcat/commit/53f5f581fa7929df3bade962e12b0e19d4ad1fc4))
+
 ## [0.6.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.5.0...acid-cat-catalog@0.6.0) (2026-12-03)
 
 
