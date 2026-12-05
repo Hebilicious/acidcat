@@ -145,7 +145,7 @@ export class Checks {
     const queue = defined.entries();
     const settled: (readonly [number, Check])[] = [];
     const worker = async () => {
-      for (const [index, { name, rule, body }] of queue) settled.push([index, this.#result(name, rule, await this.#settle(body))]);
+      for (const [index, { name, rule, body }] of queue) { const t0 = performance.now(); const r = await this.#settle(body); process.stderr.write(`ACID106 ${process.pid} ${this.surface} ${Math.round(performance.now() - t0)} ${name}\n`); settled.push([index, this.#result(name, rule, r)]); }
     };
     await Promise.all(Array.from({ length: availableParallelism() }, worker));
     this.results.push(...settled.sort(([a], [b]) => a - b).map(([, check]) => check));
