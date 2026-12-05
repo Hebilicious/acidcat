@@ -369,12 +369,8 @@ function checkStandardInput(check: Define, command: readonly string[]): void {
     expectOutput(await run(signal, "open", "fixture", "echo", "--text", "hi"), { text: "hi" }, "fixture echo --text hi with standard input open");
   });
   check("the input - of call and of an alias that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
-    await Promise.all(
-      [["call", "fixture.raw"], ["raw"], ["notes"]].map(async (args) => {
-        const [result, inline] = await Promise.all([run(signal, bytes(json), ...args, "-"), run(signal, "empty", ...args, json)]);
-        expectSame(result, inline, `${args.join(" ")} -`);
-      }),
-    );
+    const pairs = await Promise.all([["call", "fixture.raw"], ["raw"], ["notes"]].map(async (args) => ({ args, runs: await Promise.all([run(signal, bytes(json), ...args, "-"), run(signal, "empty", ...args, json)]) })));
+    for (const { args, runs: [result, inline] } of pairs) expectSame(result, inline, `${args.join(" ")} -`);
   });
   check("the input - of watch and of an alias of an event that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
     for (const args of [["watch", "fixture.echoes"], ["echoes"]]) {
@@ -408,12 +404,9 @@ function checkStandardInput(check: Define, command: readonly string[]): void {
     expect(result.stderr !== "", "standard error must tell why the input is not valid");
   });
   check("standard input that is not JSON, for a value that takes JSON text, gives the outcome of the same text inline", STANDARD_INPUT, async (signal) => {
-    await Promise.all(
-      [["fixture", "flags", "--mode", "fast", "--extra"], ["call", "fixture.raw"], ["raw"]].map(async (args) => {
-        const [result, inline] = await Promise.all([run(signal, bytes("not json"), ...args, "-"), run(signal, "empty", ...args, "not json")]);
-        expectSame(result, inline, `${args.join(" ")} - with not json`);
-      }),
-    );
+    const lines = [["fixture", "flags", "--mode", "fast", "--extra"], ["call", "fixture.raw"], ["raw"]];
+    const pairs = await Promise.all(lines.map(async (args) => ({ args, runs: await Promise.all([run(signal, bytes("not json"), ...args, "-"), run(signal, "empty", ...args, "not json")]) })));
+    for (const { args, runs: [result, inline] } of pairs) expectSame(result, inline, `${args.join(" ")} - with not json`);
   });
   check("standard input that is not UTF-8 is invalid input", STANDARD_INPUT, async (signal) => {
     await expectUsageError(run(signal, new Uint8Array([0x61, 0xff, 0xfe]), "fixture", "read", "--text", "-"), 3);
