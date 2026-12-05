@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.27.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.27.0...@acid-cat/cli@0.27.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **conform:** read server-sent events whose lines end with CR alone ([#315](https://github.com/Hebilicious/acidcat/issues/315)) ([880e8d3](https://github.com/Hebilicious/acidcat/commit/880e8d36af275f28d166094ea84b37e579b95b3b))
+* **core-rust:** accept a whole number such as 2.0 for an integer ([#314](https://github.com/Hebilicious/acidcat/issues/314)) ([94063dd](https://github.com/Hebilicious/acidcat/commit/94063dd6d24a73be1c304fddda85e2b988b72656))
+
 ## [0.27.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.26.0...@acid-cat/cli@0.27.0) (2026-12-05)
 
 

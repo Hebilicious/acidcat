@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.1](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.17.0...crates-core/v0.17.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **core-rust:** accept a whole number such as 2.0 for an integer ([#314](https://github.com/Hebilicious/acidcat/issues/314)) ([94063dd](https://github.com/Hebilicious/acidcat/commit/94063dd6d24a73be1c304fddda85e2b988b72656))
+
 ## [0.17.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.16.0...crates-core/v0.17.0) (2026-12-05)
 
 
