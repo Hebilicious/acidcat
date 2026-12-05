@@ -27,3 +27,16 @@ test("the SSE reader gives the same messages for lines that end with CRLF, LF or
     assert.deepEqual(await messagesOf(Array.from(text)), expected, `${JSON.stringify(ending)} one character in each chunk`);
   }
 });
+
+test("the SSE reader gives an event that ends with CR before more bytes arrive", async () => {
+  const encoder = new TextEncoder();
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const enqueue = (text: string) => void writer.write(encoder.encode(text));
+  const reader = sseReader(new Response(readable));
+  enqueue("data: first\r\r");
+  assert.deepEqual(await reader.next(), { data: "first" });
+  enqueue("\ndata: second\r\n\r\n");
+  assert.deepEqual(await reader.next(), { data: "second" });
+  await reader.cancel();
+});

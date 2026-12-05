@@ -11,7 +11,7 @@ export function sseReader(response: Response) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let text = "";
-  let pendingCr = false;
+  let skipLf = false;
   const read = async (): Promise<SseFrame | undefined> => {
     for (;;) {
       const end = text.indexOf("\n\n");
@@ -22,14 +22,15 @@ export function sseReader(response: Response) {
       }
       const chunk = await reader.read();
       if (chunk.done) {
-        const rest = text + (pendingCr ? "\n" : "");
+        const rest = text;
         text = "";
-        pendingCr = false;
         return rest.trim() === "" ? undefined : parse(rest);
       }
-      const decoded = (pendingCr ? "\r" : "") + decoder.decode(chunk.value, { stream: true });
-      pendingCr = decoded.endsWith("\r");
-      text += toLineFeeds(pendingCr ? decoded.slice(0, -1) : decoded);
+      const decoded = decoder.decode(chunk.value, { stream: true });
+      if (decoded === "") continue;
+      const lines = skipLf && decoded.startsWith("\n") ? decoded.slice(1) : decoded;
+      skipLf = decoded.endsWith("\r");
+      text += toLineFeeds(lines);
     }
   };
   return {
@@ -61,7 +62,7 @@ function parse(raw: string): SseFrame {
   return { type: "message", message };
 }
 
-/** An SSE line ends with CRLF, LF or CR. A CR at the end of a chunk waits for the next chunk, which can start with LF. */
+/** An SSE line ends with CRLF, LF or CR. A CR ends its line at once, and an LF at the start of the next chunk belongs to it. */
 function toLineFeeds(text: string): string {
   return text.replace(/\r\n?/g, "\n");
 }
