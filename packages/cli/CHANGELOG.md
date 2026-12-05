@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.2](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.27.1...@acid-cat/cli@0.27.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **conform:** start the runs of each standard input and document check of the command line at once ([#320](https://github.com/Hebilicious/acidcat/issues/320)) ([26ae9de](https://github.com/Hebilicious/acidcat/commit/26ae9de27a9b22aff8850a4f5f6a9ca23ff4f0ee))
+
 ## [0.27.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.27.0...@acid-cat/cli@0.27.1) (2026-12-05)
 
 
