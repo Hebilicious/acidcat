@@ -1,7 +1,7 @@
 export const MCP_PATH = "/mcp";
 export const API_BASE = "/api";
 const SERVER_CARD_PATH = `${MCP_PATH}/server-card`;
-const SKILLS_INDEX_PATH = "/.well-known/agent-skills/index.json";
+export const SKILLS_INDEX_PATH = "/.well-known/agent-skills/index.json";
 
 export const linkHeader = (path: string): string =>
   [
@@ -18,24 +18,6 @@ export const linkHeader = (path: string): string =>
 export const markdownPath = (path: string): string => `${path.endsWith("/") ? path : `${path}/`}index.md`;
 
 export const isPagePath = (path: string): boolean => !/\.[a-z0-9]+$/i.test(path) && !path.startsWith("/.well-known/");
-
-const weightsOf = (accept: string): Map<string, number> => {
-  const weights = new Map<string, number>();
-  for (const part of accept.toLowerCase().split(",")) {
-    const [range = "", ...parameters] = part.split(";").map((piece) => piece.trim());
-    const quality = parameters.find((parameter) => parameter.startsWith("q="));
-    const weight = quality === undefined ? 1 : Number(quality.slice(2));
-    weights.set(range, Number.isFinite(weight) ? weight : 0);
-  }
-  return weights;
-};
-
-export const prefersMarkdown = (accept: string | null): boolean => {
-  if (accept === null) return false;
-  const weights = weightsOf(accept);
-  const markdown = weights.get("text/markdown") ?? 0;
-  return markdown > 0 && markdown >= (weights.get("text/html") ?? 0);
-};
 
 /** The API Catalog of RFC 9727. */
 export const apiCatalog = (origin: string): object => ({

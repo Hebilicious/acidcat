@@ -19,7 +19,9 @@ const stringsOf = (value: unknown): string[] => {
 };
 
 export const advertisedPaths = (document: string, contentType: string, origin: string): string[] => {
-  const candidates = contentType.includes("json") ? stringsOf(JSON.parse(document)) : (document.match(/https?:\/\/[^\s)<>"]+/g) ?? []).map((url) => url.replace(/[.,;:]+$/, ""));
+  const links = [...document.matchAll(/\]\((\/[^\s)]*)\)/g)].flatMap(([, path]) => (path === undefined ? [] : [path]));
+  const urls = (document.match(/https?:\/\/[^\s)<>"]+/g) ?? []).map((url) => url.replace(/[.,;:]+$/, ""));
+  const candidates = contentType.includes("json") ? stringsOf(JSON.parse(document)) : [...links, ...urls];
   const paths = candidates.flatMap((candidate) => {
     if (candidate.startsWith("/") && !candidate.startsWith("//")) return [candidate];
     if (!/^https?:\/\//.test(candidate)) return [];

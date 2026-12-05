@@ -1,7 +1,7 @@
 {
   "acidcat": "0.1",
-  "title": "AcidCat site",
-  "description": "Read the documentation, the specification and the packages of AcidCat.",
+  "title": "AcidCat — Application Capability Identification Catalog",
+  "description": "Describe what your application can do once. Serve it as a CLI, an MCP server, an HTTP API and typed client code.",
   "targets": {
     "agents": {
       "surfaces": [
@@ -9,14 +9,7 @@
         "mcp",
         "webmcp"
       ],
-      "description": "Agents that read the site: MCP clients, HTTP clients and WebMCP hosts in a browser.",
-      "options": {
-        "mcp": {
-          "skills": [
-            "acid-cat"
-          ]
-        }
-      }
+      "description": "Agents that read the site: MCP clients, HTTP clients and WebMCP hosts in a browser."
     }
   },
   "$defs": {
@@ -61,41 +54,6 @@
         "url"
       ],
       "type": "object"
-    },
-    "PageSummary": {
-      "additionalProperties": false,
-      "properties": {
-        "description": {
-          "type": "string"
-        },
-        "path": {
-          "description": "The path of the page on the site, for example /docs/quick-start/.",
-          "type": "string"
-        },
-        "section": {
-          "$ref": "#/$defs/Section"
-        },
-        "title": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "path",
-        "title",
-        "description",
-        "section"
-      ],
-      "type": "object"
-    },
-    "Section": {
-      "enum": [
-        "home",
-        "docs",
-        "examples",
-        "spec",
-        "packages"
-      ],
-      "type": "string"
     }
   },
   "capabilities": {
@@ -123,16 +81,16 @@
       "idempotent": true
     },
     "site.pages.list": {
-      "description": "List the pages of the site, or the pages of one section.",
+      "description": "List the pages of the site, or the pages under one path.",
       "audience": [
         "agents"
       ],
       "input": {
         "additionalProperties": false,
         "properties": {
-          "section": {
-            "$ref": "#/$defs/Section",
-            "description": "Only the pages of this section."
+          "under": {
+            "description": "Only the pages whose path starts with this path, for example /guide/.",
+            "type": "string"
           }
         },
         "type": "object"
@@ -142,7 +100,25 @@
         "properties": {
           "pages": {
             "items": {
-              "$ref": "#/$defs/PageSummary"
+              "additionalProperties": false,
+              "properties": {
+                "description": {
+                  "type": "string"
+                },
+                "path": {
+                  "description": "The path of the page on the site, for example /guide/.",
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "title",
+                "description"
+              ],
+              "type": "object"
             },
             "type": "array"
           }
@@ -164,7 +140,7 @@
         "additionalProperties": false,
         "properties": {
           "path": {
-            "description": "The path or the URL of the page, for example /spec/catalog/.",
+            "description": "The path or the URL of the page, for example /guide/.",
             "minLength": 1,
             "type": "string"
           }

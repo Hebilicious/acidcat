@@ -25,10 +25,17 @@ const unselectablePrompt: ShikiTransformer = {
   },
 };
 
+const languageClass: ShikiTransformer = {
+  name: "acidcat:language-class",
+  code(node) {
+    if (this.options.lang !== "text") this.addClassToHast(node, `language-${this.options.lang}`);
+  },
+};
+
 const colored = async (code: string, language: string): Promise<string> => {
   const lang = isBundledLanguage(language) ? language : "text";
   if (lang !== "text") await highlighter.loadLanguage(lang);
-  return highlighter.codeToHtml(code.replace(/\n$/, ""), { lang, theme: codeTheme.name ?? "acidcat", transformers: [unselectablePrompt] }).replace(/^<pre /, '<pre dir="ltr" ');
+  return highlighter.codeToHtml(code.replace(/\n$/, ""), { lang, theme: codeTheme.name ?? "acidcat", transformers: [unselectablePrompt, languageClass] }).replace(/^<pre /, '<pre dir="ltr" ');
 };
 
 export const highlightBlock = async (code: string, language: string, meta: string): Promise<string> => codeFrame(await colored(code, language), language, frameTitle(meta));
@@ -45,7 +52,7 @@ export const headingAnchors = defineHastPlugin({
       context.appendChild(node, {
         type: "element",
         tagName: "a",
-        properties: { className: ["header-anchor"], href: `#${id}`, ariaLabel: `Permalink to “${hastText(node).trim()}”` },
+        properties: { className: ["header-anchor"], href: `#${id}`, dataSearchIgnore: "", ariaLabel: `Permalink to “${hastText(node).trim()}”` },
         children: [],
       });
     },

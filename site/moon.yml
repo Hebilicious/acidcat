@@ -32,7 +32,6 @@ tasks:
       - "content/**/*"
       - "public/**/*"
       - "vite.config.ts"
-      - "/vaporpress/src/**/*"
       - "/patches/**/*"
       - "cssforge.config.ts"
       - "package.json"
@@ -51,29 +50,33 @@ tasks:
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/mcp-handshake/src/**/*.ts"
       - "/packages/catalog/typescript/src/**/*.ts"
-    outputs: ["dist/**/*"]
+    outputs: ["dist/**/*", ".cloudflare/output/**/*", "node_modules/.vaporpress/worker/**/*"]
 
   catalog:
-    description: "Write the catalog of the AcidCat app of the site, site.acidcat.json, from its code."
+    deps: ["build"]
+    description: "Write the catalog of the AcidCat app of the site, site.acidcat.json, from the catalog that the built Worker serves."
     command: "node"
     args: ["src/lib/agent/write-catalog.ts"]
-    inputs: ["src/lib/agent/app.ts", "src/lib/agent/content.ts"]
+    inputs: ["src/lib/agent/write-catalog.ts"]
     outputs: ["site.acidcat.json"]
     options:
       runInCI: false
 
   deploy:
     deps: ["build"]
-    description: "Bundle the Worker, and deploy it with dist/ as its assets, with the cf command. Set CLOUDFLARE_ACCOUNT_ID first."
-    script: "node scripts/worker-output.ts && cf deploy --prebuilt"
+    description: "Deploy the Worker and its assets, which the build writes into .cloudflare/output/, with the cf command. Set CLOUDFLARE_ACCOUNT_ID first."
+    command: "cf"
+    args: ["deploy", "--prebuilt"]
     options:
       cache: false
       runInCI: false
 
   preview:
-    deps: ["build"]
-    description: "Bundle the Worker, and deploy it with dist/ as a Worker Preview named after the Git branch. Production does not change. Set CLOUDFLARE_ACCOUNT_ID first."
-    script: "node scripts/worker-output.ts --preview && cf previews deploy --prebuilt"
+    deps: ["fonts"]
+    description: "Build the site for a Worker Preview, and deploy it as a Worker Preview named after the Git branch. Production does not change. Set CLOUDFLARE_ACCOUNT_ID first."
+    script: "vite build && cf previews deploy --prebuilt"
+    env:
+      CLOUDFLARE_PREVIEW_BUILD: "true"
     options:
       cache: false
       runInCI: false
@@ -91,13 +94,13 @@ tasks:
     description: "Test the geometry of the art, render the homepage in Chromium at desktop and phone widths, and call the AcidCat app of the site through the Worker, MCP, HTTP and WebMCP."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*", "content/**/*", "vite.config.ts", "cssforge.config.ts", "test/**/*.ts", "test/routes.txt", "worker/**/*.ts", "site.acidcat.json", "/skills/**/*", "/vaporpress/src/**/*"]
+    inputs: ["src/**/*", "content/**/*", "vite.config.ts", "cssforge.config.ts", "test/**/*.ts", "test/routes.txt", "worker/**/*.ts", "site.acidcat.json", "/skills/**/*"]
 
   typecheck:
     description: "Type-check the art geometry, the tests and the configuration."
     command: "tsc"
     args: ["-p", "."]
-    inputs: ["src/lib/**/*.ts", "src/app/**/*.ts", "test/**/*.ts", "worker/**/*.ts", "scripts/**/*.ts", "cssforge.config.ts", "cloudflare.config.ts", "vite.config.ts", "tsconfig.json", "/tsconfig.base.json"]
+    inputs: ["src/lib/**/*.ts", "src/app/**/*.ts", "test/**/*.ts", "worker/**/*.ts", "scripts/**/*.ts", "cssforge.config.ts", "vite.config.ts", "tsconfig.json", "/tsconfig.base.json"]
 
   lighthouse:
     deps: ["build"]
