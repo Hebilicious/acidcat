@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use crate::cli::CliAliases;
 use crate::outcome::{Availability, CallFailure, Defect, Kind, NoFailure, RunError, RunResult};
 use crate::provider::{Provider, ProviderOf};
-use crate::schema::{Validator, schema_of, target_catalog};
+use crate::schema::{Validator, decode, schema_of, target_catalog};
 use crate::session::SubscribeOptions;
 use crate::skill::{ServedSkill, Skill, served_skill, target_skills};
 
@@ -483,7 +483,7 @@ where
         let has_input = self.input.is_some();
         let has_output = self.output.is_some();
         let run: ErasedRun<C> = Arc::new(move |input: Value, call: Call<C>| {
-            let input: I = serde_json::from_value(if has_input { input } else { Value::Null })
+            let input: I = decode(if has_input { input } else { Value::Null })
                 .map_err(|error| error.to_string())?;
             let work = run(input, call);
             Ok(Box::pin(async move {
@@ -751,7 +751,7 @@ where
         let has_input = self.input.is_some();
         let subscribe: ErasedSubscribe<C> =
             Arc::new(move |input: Value, subscription: Subscription<C>| {
-                let input: I = serde_json::from_value(if has_input { input } else { Value::Null })
+                let input: I = decode(if has_input { input } else { Value::Null })
                     .map_err(|error| CallFailure::new(Kind::InvalidInput, error.to_string()))?;
                 let stream = provider(input, subscription)?.map(|item| {
                     let emitted = item?;

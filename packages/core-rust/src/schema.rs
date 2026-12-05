@@ -1,5 +1,6 @@
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 pub(crate) fn schema_of<T: JsonSchema>() -> (Value, Map<String, Value>) {
@@ -258,5 +259,41 @@ impl Validator {
         } else {
             Some(issues.join("; "))
         }
+    }
+}
+
+/// Decodes a value that agrees with the schema of `T`. JSON Schema counts a number with a zero fraction, such as `2.0`,
+/// as an integer, but serde refuses it for an integer type. When the value does not decode as it is, each whole number
+/// becomes an integer, and the decode runs again.
+pub(crate) fn decode<T: DeserializeOwned>(value: Value) -> serde_json::Result<T> {
+    T::deserialize(&value).or_else(|_| serde_json::from_value(whole_numbers_as_integers(value)))
+}
+
+fn whole_numbers_as_integers(value: Value) -> Value {
+    const I64_END: f64 = 9_223_372_036_854_775_808.0;
+    const U64_END: f64 = 18_446_744_073_709_551_616.0;
+    match value {
+        Value::Number(number) => match number.as_f64() {
+            Some(whole) if number.is_f64() && whole.fract() == 0.0 => {
+                if (-I64_END..I64_END).contains(&whole) {
+                    Value::from(whole as i64)
+                } else if (0.0..U64_END).contains(&whole) {
+                    Value::from(whole as u64)
+                } else {
+                    Value::Number(number)
+                }
+            }
+            _ => Value::Number(number),
+        },
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(whole_numbers_as_integers).collect())
+        }
+        Value::Object(members) => Value::Object(
+            members
+                .into_iter()
+                .map(|(key, member)| (key, whole_numbers_as_integers(member)))
+                .collect(),
+        ),
+        other => other,
     }
 }

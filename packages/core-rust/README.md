@@ -6,7 +6,7 @@
 cargo add acid-cat-core
 ```
 
-The core runs on [Tokio](https://tokio.rs). Each input, value, failure and payload is a Rust type that derives `serde` and `schemars::JsonSchema`, and the core checks each one against that type's schema.
+The core runs on [Tokio](https://tokio.rs). Each input, value, failure and payload is a Rust type that derives `serde` and `schemars::JsonSchema`, and the core checks each one against that type's schema. A whole number with a zero fraction, such as `2.0`, decodes into an integer type such as `i64`, as JSON Schema counts it as an integer.
 
 ## Example
 
