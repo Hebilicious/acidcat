@@ -154,12 +154,10 @@ export async function checkCli(command: readonly string[], options: { readonly d
       }
     });
     check("a document is written as it is, with exit code 0, through its command, an alias and call", DOCUMENTS, async (signal) => {
-      for (const text of [DOCUMENT, ""]) {
-        const calls = [["fixture", "document", "--text", text], ["call", "fixture.document", JSON.stringify({ text })], ["page", text]];
-        for (const result of await Promise.all(calls.map((args) => run(signal, ...args)))) {
-          expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
-          expectEqual(result.stdout, text, "standard output");
-        }
+      const calls = [DOCUMENT, ""].flatMap((text) => [["fixture", "document", "--text", text], ["call", "fixture.document", JSON.stringify({ text })], ["page", text]].map((args) => ({ text, args })));
+      for (const { text, result } of await Promise.all(calls.map(async ({ text, args }) => ({ text, result: await run(signal, ...args) })))) {
+        expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
+        expectEqual(result.stdout, text, "standard output");
       }
     });
     check("list gives the media type of a capability whose output schema is a document, and only of it", DOCUMENTS, async (signal) => {
@@ -350,14 +348,18 @@ function checkStandardInput(check: Define, command: readonly string[]): void {
   const json = '{"a":[1,"two"]}';
 
   check("the value - of a flag that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
-    const inline = await run(signal, "empty", "fixture", "flags", "--mode", "fast", "--extra", json);
-    expectSame(await run(signal, bytes(json), "fixture", "flags", "--mode", "fast", "--extra", "-"), inline, "--extra -");
-    expectSame(await run(signal, bytes(json), "fixture", "flags", "--mode", "fast", "--extra=-"), inline, "--extra=-");
+    const [inline, separate, joined] = await Promise.all([
+      run(signal, "empty", "fixture", "flags", "--mode", "fast", "--extra", json),
+      run(signal, bytes(json), "fixture", "flags", "--mode", "fast", "--extra", "-"),
+      run(signal, bytes(json), "fixture", "flags", "--mode", "fast", "--extra=-"),
+    ]);
+    expectSame(separate, inline, "--extra -");
+    expectSame(joined, inline, "--extra=-");
   });
   check("the value - of a document flag is the text of standard input, as it is", STANDARD_INPUT, async (signal) => {
-    for (const text of ['a "q" \\ \né', "x\n", ""]) {
-      expectOutput(await run(signal, bytes(text), "fixture", "read", "--text", "-"), { text }, `fixture read --text - with ${JSON.stringify(text)}`);
-      expectOutput(await run(signal, bytes(text), "read", "--text=-"), { text }, `read --text=- with ${JSON.stringify(text)}`);
+    const reads = ['a "q" \\ \né', "x\n", ""].flatMap((text) => [["fixture", "read", "--text", "-"], ["read", "--text=-"]].map((args) => ({ text, args })));
+    for (const { text, args, result } of await Promise.all(reads.map(async ({ text, args }) => ({ text, args, result: await run(signal, bytes(text), ...args) })))) {
+      expectOutput(result, { text }, `${args.join(" ")} with ${JSON.stringify(text)}`);
     }
   });
   check("the value - of a plain string flag is the text -, and the program does not read standard input", STANDARD_INPUT, async (signal) => {
@@ -367,9 +369,12 @@ function checkStandardInput(check: Define, command: readonly string[]): void {
     expectOutput(await run(signal, "open", "fixture", "echo", "--text", "hi"), { text: "hi" }, "fixture echo --text hi with standard input open");
   });
   check("the input - of call and of an alias that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
-    for (const args of [["call", "fixture.raw"], ["raw"], ["notes"]]) {
-      expectSame(await run(signal, bytes(json), ...args, "-"), await run(signal, "empty", ...args, json), `${args.join(" ")} -`);
-    }
+    await Promise.all(
+      [["call", "fixture.raw"], ["raw"], ["notes"]].map(async (args) => {
+        const [result, inline] = await Promise.all([run(signal, bytes(json), ...args, "-"), run(signal, "empty", ...args, json)]);
+        expectSame(result, inline, `${args.join(" ")} -`);
+      }),
+    );
   });
   check("the input - of watch and of an alias of an event that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
     for (const args of [["watch", "fixture.echoes"], ["echoes"]]) {
@@ -403,9 +408,12 @@ function checkStandardInput(check: Define, command: readonly string[]): void {
     expect(result.stderr !== "", "standard error must tell why the input is not valid");
   });
   check("standard input that is not JSON, for a value that takes JSON text, gives the outcome of the same text inline", STANDARD_INPUT, async (signal) => {
-    for (const args of [["fixture", "flags", "--mode", "fast", "--extra"], ["call", "fixture.raw"], ["raw"]]) {
-      expectSame(await run(signal, bytes("not json"), ...args, "-"), await run(signal, "empty", ...args, "not json"), `${args.join(" ")} - with not json`);
-    }
+    await Promise.all(
+      [["fixture", "flags", "--mode", "fast", "--extra"], ["call", "fixture.raw"], ["raw"]].map(async (args) => {
+        const [result, inline] = await Promise.all([run(signal, bytes("not json"), ...args, "-"), run(signal, "empty", ...args, "not json")]);
+        expectSame(result, inline, `${args.join(" ")} - with not json`);
+      }),
+    );
   });
   check("standard input that is not UTF-8 is invalid input", STANDARD_INPUT, async (signal) => {
     await expectUsageError(run(signal, new Uint8Array([0x61, 0xff, 0xfe]), "fixture", "read", "--text", "-"), 3);
