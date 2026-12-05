@@ -213,8 +213,8 @@ The MCP server of the site, `https://acidcat.hebilicious.workers.dev/mcp`, also 
 - [x] Cores in TypeScript: `@acid-cat/core-ts` and `@acid-cat/core-effect`
 - [x] A core in Rust: `acid-cat-core`
 - [ ] Cores in more languages
-- [x] Documentation site at [acidcat.hebilicious.workers.dev](https://acidcat.hebilicious.workers.dev) ([`site/`](site/README.md)), built with [vaporpress](vaporpress/README.md) and served to agents through AcidCat
-- [ ] Move vaporpress to a repository of its own
+- [x] Documentation site at [acidcat.hebilicious.workers.dev](https://acidcat.hebilicious.workers.dev) ([`site/`](site/README.md)), built with [vaporpress](https://github.com/Hebilicious/vaporpress) and served to agents through [`@vaporpress/acidcat`](https://www.npmjs.com/package/@vaporpress/acidcat)
+- [x] vaporpress in a repository of its own: [Hebilicious/vaporpress](https://github.com/Hebilicious/vaporpress), published to npm
 
 ## 🛠️ Development
 

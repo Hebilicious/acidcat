@@ -44,7 +44,7 @@ Each table cell is the median of all the runs of all the jobs, and between brack
 
   | App | Setup | Tabs | Search |
   | --- | --- | --- | --- |
-  | [`apps/framework`](apps/framework/) | vaporpress, with a layout written for the benchmark in the way that a vaporpress site builds one (`site/src/app/` of the AcidCat site is the model), Shiki for code | Static HTML from Markdown, made interactive with `onPageUpdated` | The index and the engine of vaporpress, in a dialog that is in the HTML of each page. An inline script opens it before the app hydrates, with `openDialogOnInput` of `joki-ui/early` |
+  | [`apps/framework`](apps/framework/) | vaporpress, the package [`vaporpress`](https://www.npmjs.com/package/vaporpress) from npm with its default plugins, with a layout written for the benchmark in the way that a vaporpress site builds one (`site/src/app/` of the AcidCat site is the model), Shiki for code | Static HTML from Markdown, made interactive with `onPageUpdated` | The index and the engine of vaporpress, in a dialog that is in the HTML of each page. An inline script opens it before the app hydrates, with `openDialogOnInput` of `joki-ui/early` |
   | [`apps/vitepress`](apps/vitepress/) | VitePress 2 with its default theme | `::: code-group` | Local search |
   | [`apps/starlight`](apps/starlight/) | Astro and Starlight | `<Tabs>` in MDX | Pagefind |
   | [`apps/nuxt`](apps/nuxt/) | Nuxt, Nuxt Content and the Docus theme, statically generated with `nuxt generate` | `::code-group` | Docus search |
@@ -89,7 +89,7 @@ Where vaporpress is not the best:
 
 vaporpress is the best, or tied, on the other rows: the scores of the docs pages and of the fixture, CLS, the requests of the fixture, when a tab and the search button respond, the search field, and the page changes and Back in both suites.
 
-**Search before hydration.** On vaporpress, the search dialog is in the HTML of each page, and a small inline script opens it before the app hydrates (see [A control that answers before hydration](../vaporpress/README.md#a-control-that-answers-before-hydration)). On the AcidCat site, the search button responds after 414 ms, against 1,697 ms for Astro and 2,340 ms for VitePress, and the search field shows 66 ms after a press. Four runs of the same workflow on `main` at `672eb8d0`, before this behavior ([45721115411](https://github.com/Hebilicious/acidcat/actions/runs/45721115411), [45723908094](https://github.com/Hebilicious/acidcat/actions/runs/45723908094), [45745017060](https://github.com/Hebilicious/acidcat/actions/runs/45745017060) and [45746846747](https://github.com/Hebilicious/acidcat/actions/runs/45746846747)), give 2,412 ms and 82 ms.
+**Search before hydration.** On vaporpress, the search dialog is in the HTML of each page, and a small inline script opens it before the app hydrates (see [A control that answers before hydration](https://github.com/Hebilicious/vaporpress/tree/main/packages/vaporpress#a-control-that-answers-before-hydration)). On the AcidCat site, the search button responds after 414 ms, against 1,697 ms for Astro and 2,340 ms for VitePress, and the search field shows 66 ms after a press. Four runs of the same workflow on `main` at `672eb8d0`, before this behavior ([45721115411](https://github.com/Hebilicious/acidcat/actions/runs/45721115411), [45723908094](https://github.com/Hebilicious/acidcat/actions/runs/45723908094), [45745017060](https://github.com/Hebilicious/acidcat/actions/runs/45745017060) and [45746846747](https://github.com/Hebilicious/acidcat/actions/runs/45746846747)), give 2,412 ms and 82 ms.
 
 **Rows where the AcidCat site on vaporpress is slower than on `main`:**
 
@@ -246,7 +246,7 @@ A simulated value is what Lighthouse computes for a slow phone (slow 4G, 4× CPU
 
 ## Run
 
-On GitHub: run the workflow **Benchmark** (`gh workflow run benchmark.yml`), or push a change to `benchmarks/`. A pull request that changes `benchmarks/` (except this README), `vaporpress/src/` or the workflow runs it too. Read the tables in the summary of the run, or download the artifact `summary`.
+On GitHub: run the workflow **Benchmark** (`gh workflow run benchmark.yml`), or push a change to `benchmarks/`. A pull request that changes `benchmarks/` (except this README) or the workflow runs it too. Read the tables in the summary of the run, or download the artifact `summary`.
 
 On this machine, for a test of the probes, not for numbers to compare:
 
