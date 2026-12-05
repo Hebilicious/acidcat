@@ -1,5 +1,0 @@
-// One module for each behavior, so a bundler puts each in the chunk that uses it.
-export { observeActiveHeading } from "./active-heading.ts";
-export { copyCodeOnClick } from "./copy-code.ts";
-export type { CopyButtons } from "./copy-code.ts";
-export { isSearchShortcut, isTextField } from "./search-shortcut.ts";

@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
-    "framework": "workspace:vaporpress@*",
+    "vaporpress": "catalog:",
     "joki-ui": "catalog:",
     "shiki": "catalog:",
     "vite": "catalog:",

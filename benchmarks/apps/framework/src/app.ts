@@ -1,5 +1,5 @@
-import { copyCodeOnClick } from "framework/behaviors";
-import { defineSite } from "framework/client";
+import { copyCodeOnClick } from "vaporpress/behaviors";
+import { defineSite } from "vaporpress/client";
 import Layout from "./Layout.vue";
 import { listenToTabGroups } from "./tabs.ts";
 import "./style.css";

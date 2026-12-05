@@ -1,4 +1,4 @@
-import { markText } from "framework/search";
+import { markText } from "vaporpress/search";
 
 const radius = 80;
 
