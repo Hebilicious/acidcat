@@ -5,7 +5,6 @@ on:
     paths:
       - "benchmarks/**"
       - "!benchmarks/README.md"
-      - "vaporpress/src/**"
       - ".github/workflows/benchmark.yml"
   workflow_dispatch:
     inputs:

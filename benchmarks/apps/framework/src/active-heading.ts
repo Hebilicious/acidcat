@@ -1,7 +1,7 @@
 import { onMounted, onUnmounted, ref } from "vue";
 import type { Ref } from "vue";
-import { observeActiveHeading } from "framework/behaviors";
-import { onPageUpdated } from "framework/client";
+import { observeActiveHeading } from "vaporpress/behaviors";
+import { onPageUpdated } from "vaporpress/client";
 
 /** The heading of the section that the reader is in: the last heading above a line near the top of the window. */
 export const useActiveHeading = (): Ref<string> => {

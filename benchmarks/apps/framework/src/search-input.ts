@@ -1,6 +1,6 @@
 import { openDialogOnInput } from "joki-ui/early";
-import { isSearchShortcut } from "framework/behaviors";
-import { preloadSearchIndex } from "framework/search";
+import { isSearchShortcut } from "vaporpress/behaviors";
+import { preloadSearchIndex } from "vaporpress/search";
 
 openDialogOnInput({
   control: ".search-button",

@@ -9,7 +9,6 @@ packages:
   - "examples/aircon"
   - "model"
   - "site"
-  - "vaporpress"
   - "benchmarks"
   - "benchmarks/apps/*"
 
@@ -83,6 +82,8 @@ catalog:
   "@vitejs/plugin-vue": 6.0.11
   "@vue/compiler-sfc": 3.6.0-rc.17
   satteri: 0.11.7
+  vaporpress: 0.1.0
+  "@vaporpress/cloudflare": 0.1.0
   vue-router: 5.5.1
   joki-ui: 0.3.2
   xstate: 6.0.0-alpha.61
