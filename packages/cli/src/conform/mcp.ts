@@ -5,7 +5,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, fixture, FORBIDDEN_ORIGIN, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until } from "./check.ts";
+import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_PAGE } from "./check.ts";
 import { checkPoll } from "./poll.ts";
 import type { PollSettings } from "./poll.ts";
 import { sseReader } from "./sse.ts";
@@ -79,6 +79,19 @@ export async function checkMcp(url: string, options: McpCheckOptions): Promise<C
   });
   await checks.run("a body that is not UTF-8 is rejected with 400", `${RULE}#http`, async (signal) => {
     await rejection(await post(signal, { body: new Uint8Array([0x7b, 0xff, 0x7d]) }), 400);
+  });
+
+  const callWithArguments = async (signal: AbortSignal, name: string, args: string) => {
+    const response = await post(signal, {
+      headers: { Accept: "application/json, text/event-stream", "MCP-Protocol-Version": EVENTS_REVISION, ...mcpRequestHeaders("tools/call", { name }) },
+      body: `{"jsonrpc": "2.0", "id": "conform-${randomUUID()}", "method": "tools/call", "params": {"name": ${JSON.stringify(name)}, "arguments": ${args}, "_meta": ${JSON.stringify(META)}}}`,
+    });
+    return memberOf(await readJson(response), "result");
+  };
+  await checks.run("a whole number written as a decimal, such as 2.0, is an integer, and 2.5 is not", "spec/catalog.md#schemas", async (signal) => {
+    expectEqual(memberOf(await callWithArguments(signal, "fixture.pages", WHOLE_DECIMAL_PAGES), "structuredContent"), WHOLE_NUMBER_PAGE, "structuredContent with decimals");
+    const fraction = await callWithArguments(signal, "fixture.pages", FRACTION_PAGES);
+    expect(memberOf(fraction, "isError") === true, `2.5 must give an error result, got ${JSON.stringify(fraction)}`);
   });
 
   await checkHeaders(checks, url);

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until } from "./check.ts";
+import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_PAGES } from "./check.ts";
 import { sseReader } from "./sse.ts";
 
 const RULE = "spec/surfaces/http.md";
@@ -47,6 +47,14 @@ export async function checkHttp(base: string, options: { readonly maximumBytes: 
     expectEqual(await readJson(response), { ok: true, value: { items: pageItems(1, 20, isEven), nextCursor: "20" } }, "body");
     const tagged = await post(signal, "fixture.pages", { count: 25, where: TAGS_FILTER });
     expectEqual(await readJson(tagged), { ok: true, value: { items: pageItems(1, 21, isThreeOrFive), nextCursor: "21" } }, "body with list filter");
+  });
+  await checks.run("a whole number written as a decimal, such as 2.0, is an integer, and 2.5 is not", "spec/catalog.md#schemas", async (signal) => {
+    const expected = { ok: true, value: WHOLE_NUMBER_PAGE };
+    expectEqual(await readJson(await post(signal, "fixture.pages", WHOLE_NUMBER_PAGES)), expected, "body with integers");
+    expectEqual(await readJson(await post(signal, "fixture.pages", WHOLE_DECIMAL_PAGES)), expected, "body with decimals");
+    const fraction = await post(signal, "fixture.pages", FRACTION_PAGES);
+    expectEqual(fraction.status, 422, "status with 2.5");
+    expectEqual(await kindOf(fraction), "invalid-input", "kind with 2.5");
   });
   await checks.run("a failure has the status 200 and ok: false", `${RULE}#requests`, async (signal) => {
     const response = await post(signal, "fixture.refuse", {});

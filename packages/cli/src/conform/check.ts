@@ -51,6 +51,15 @@ export const EVEN_FILTER = [{ field: "parity", op: "=", values: ["even"] }] as c
 
 export const TAGS_FILTER = [{ field: "tags", op: "=", values: ["three", "five"] }] as const;
 
+export const WHOLE_NUMBER_PAGES = { count: 25, limit: 1, where: [{ field: "n", op: "=", values: [2, 4] }] } as const;
+
+/** WHOLE_NUMBER_PAGES with each number written as a decimal. JSON Schema counts `2.0` as an integer. */
+export const WHOLE_DECIMAL_PAGES = '{"count": 25.0, "limit": 1.0, "where": [{"field": "n", "op": "=", "values": [2.0, 4.0]}]}';
+
+export const WHOLE_NUMBER_PAGE = { items: pageItems(2, 2), nextCursor: "2" } as const;
+
+export const FRACTION_PAGES = '{"count": 2.5}';
+
 export const idsOf = (target: string): string[] => Object.keys(targetCatalog(fixture, target).capabilities).sort();
 
 export const eventIdsOf = (target: string): string[] => Object.keys(targetCatalog(fixture, target).events ?? {}).sort();

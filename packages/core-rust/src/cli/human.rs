@@ -192,7 +192,7 @@ impl CliFormats {
             of,
             id: id.to_owned(),
             format: Arc::new(move |value, ui| {
-                let decoded = serde_json::from_value::<T>(value.clone()).ok()?;
+                let decoded = crate::schema::decode::<T>(value.clone()).ok()?;
                 Some(format(&decoded, ui))
             }),
         });
