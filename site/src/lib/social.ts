@@ -26,6 +26,7 @@ export const socialImage = (section: Section): Record<string, string>[] => {
     { property: "og:image:width", content: "1200" },
     { property: "og:image:height", content: "630" },
     { property: "og:image:alt", content: alt[section] },
+    { name: "twitter:card", content: "summary_large_image" },
     { name: "twitter:image", content: image },
     { name: "twitter:image:alt", content: alt[section] },
   ];

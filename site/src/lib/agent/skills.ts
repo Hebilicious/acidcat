@@ -1,10 +1,9 @@
 
-export const skillArchivePath = (name: string): string => `/.well-known/agent-skills/${name}.tar.gz`;
+import type { SkillFiles } from "@acid-cat/core-ts";
 
-export interface SkillFile {
-  readonly name: string;
-  readonly data: Uint8Array;
-}
+export const fileBytes = (content: Uint8Array | string): Uint8Array => (typeof content === "string" ? new TextEncoder().encode(content) : content);
+
+export const skillArchivePath = (name: string): string => `/.well-known/agent-skills/${name}.tar.gz`;
 
 const BLOCK = 512;
 const NAME = { offset: 0, length: 100 };
@@ -31,9 +30,11 @@ const tarHeader = (name: string, size: number): Uint8Array => {
 
 const padding = (size: number): number => (BLOCK - (size % BLOCK)) % BLOCK;
 
-/** A tar of the files, each at the root of the archive, as the archive type of the Agent Skills Discovery index wants. */
-export const tar = (files: readonly SkillFile[]): Uint8Array => {
-  const parts = files.flatMap(({ name, data }) => [tarHeader(name, data.length), data, new Uint8Array(padding(data.length))]);
+export const tar = (files: SkillFiles): Uint8Array => {
+  const parts = Object.entries(files)
+    .sort(([left], [right]) => (left < right ? -1 : 1))
+    .map(([name, content]) => [name, fileBytes(content)] as const)
+    .flatMap(([name, data]) => [tarHeader(name, data.length), data, new Uint8Array(padding(data.length))]);
   const archive = new Uint8Array(parts.reduce((total, part) => total + part.length, 0) + 2 * BLOCK);
   let offset = 0;
   for (const part of parts) {
