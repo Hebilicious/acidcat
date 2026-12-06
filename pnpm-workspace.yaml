@@ -82,8 +82,8 @@ catalog:
   "@vitejs/plugin-vue": 6.0.11
   "@vue/compiler-sfc": 3.6.0-rc.17
   satteri: 0.11.7
-  vaporpress: 0.1.0
-  "@vaporpress/cloudflare": 0.1.0
+  vaporpress: 0.3.0
+  "@vaporpress/cloudflare": 0.3.0
   vue-router: 5.5.1
   joki-ui: 0.3.2
   xstate: 6.0.0-alpha.61
@@ -108,6 +108,14 @@ minimumReleaseAgeExclude:
   - zod@4.6.7
   - cf@1.0.0-rc.4
   - joki-ui@0.3.2
+  - "@acid-cat/catalog@0.27.2"
+  - "@acid-cat/core-ts@0.27.2"
+  - "@acid-cat/mcp-handshake@0.27.2"
+  - "@acid-cat/spec-ts@0.27.2"
+  - "@vaporpress/acidcat@0.3.0"
+  - "@vaporpress/cloudflare@0.3.0"
+  - "@vaporpress/core@0.3.0"
+  - vaporpress@0.3.0
 
 patchedDependencies:
   "@vue/runtime-vapor@3.6.0-rc.17": patches/@vue__runtime-vapor@3.6.0-rc.17.patch

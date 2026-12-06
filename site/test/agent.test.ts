@@ -4,9 +4,10 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { serve } from "@acid-cat/core-ts/node";
+import { readSkill, serve } from "@acid-cat/core-ts/node";
 import type { Served } from "@acid-cat/core-ts/node";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { chromium } from "playwright";
 import type { Page } from "playwright";
 import { builtCatalog, catalogPath } from "../src/lib/agent/write-catalog.ts";
@@ -67,6 +68,8 @@ test("each page has a Markdown version, and the content of the app lists each pa
     const markdown = await readFile(file.replace(/index\.html$/, "index.md"), "utf8");
     assert.match(markdown, /^# \S/, `${file} has a Markdown version with a title`);
   }
+  const tabs = await readFile(join(dist, "docs/quick-start/index.md"), "utf8");
+  for (const language of ["**TypeScript**", "**Python**", "**Go**", "**Rust**", "**Pkl**"]) assert.ok(tabs.includes(language), `the Markdown of a page keeps the tab ${language}`);
   const llms = await readFile(join(dist, "llms.txt"), "utf8");
   assert.match(llms, /^# AcidCat/);
   for (const path of paths) assert.ok(llms.includes(`(${path}index.md)`), `llms.txt links ${path}`);
@@ -152,6 +155,25 @@ test("an MCP client lists and calls the tools of the site", async () => {
   assert.match(JSON.stringify(found.structuredContent), /\/spec\/surfaces\/mcp\//);
   const missing = await client.callTool({ name: "site.pages.read", arguments: { path: "/no/such/page/" } });
   assert.equal(missing.isError, true);
+  await client.close();
+});
+
+test("the MCP server serves the skill acid-cat with the files of the skill", async () => {
+  const files = await readSkill(new URL("../../skills/acid-cat/", import.meta.url));
+  const client = new Client({ name: "site-test", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`)));
+  const skills = new SkillsClient(client);
+  const { skills: listed } = await skills.list();
+  assert.deepEqual(listed.map((skill) => skill.frontmatter.name), ["acid-cat"]);
+  const [skill] = listed;
+  assert.ok(skill !== undefined && skill.resources !== "dynamic");
+  const prefix = "skill://acid-cat/";
+  const byPath = (left: readonly [string, ...unknown[]], right: readonly [string, ...unknown[]]): number => (left[0] < right[0] ? -1 : 1);
+  assert.deepEqual(
+    skill.resources.map((resource) => [resource.uri.slice(prefix.length), resource.digest, resource.size] as const).sort(byPath),
+    Object.entries(files).map(([path, bytes]) => [path, `sha256:${createHash("sha256").update(bytes).digest("hex")}`, bytes.length] as const).sort(byPath),
+  );
+  for (const [path, bytes] of Object.entries(files)) assert.deepEqual((await skills.read(skill, path)).bytes, bytes, `resources/read gives the bytes of ${path}`);
   await client.close();
 });
 

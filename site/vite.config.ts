@@ -3,7 +3,7 @@ import { relative } from "node:path";
 import cssforge from "@hebilicious/cssforge-unplugin/vite";
 import { cloudflare } from "@vaporpress/cloudflare";
 import { defineConfig } from "vite";
-import { inlineScript, vaporpress } from "vaporpress/vite";
+import { inlineScript, siteFiles, vaporpress } from "vaporpress/vite";
 import { agentPlugins } from "./src/lib/agent/plugin.ts";
 import { writeExampleFragments } from "./src/lib/example-fragments.ts";
 import { readFavicon } from "./src/lib/favicon.ts";
@@ -40,7 +40,6 @@ const specMarkdown = (file: string): string | undefined => {
   return ["---", `title: ${JSON.stringify(page.title)}`, `description: ${JSON.stringify(page.description)}`, `source: ${JSON.stringify(page.source)}`, "---", "", page.body].join("\n");
 };
 
-/** The AcidCat site on vaporpress. */
 export default defineConfig({
   build: {
     outDir,
@@ -61,7 +60,8 @@ export default defineConfig({
       extraPages: () => specPages.map((page) => ({ path: `/${page.id}`, file: fileURLToPath(new URL(`../${page.source}`, import.meta.url)) })),
       site: siteUrl,
       plugins: [
-        ...agentPlugins(repositoryRoot),
+        siteFiles({ cards: false }),
+        ...(await agentPlugins(repositoryRoot)),
         cloudflare({ worker: { name: "acidcat", compatibilityDate: "2026-11-01", workersDev: true } }),
       ],
       search: true,
