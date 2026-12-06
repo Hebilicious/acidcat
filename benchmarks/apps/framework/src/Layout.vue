@@ -1,8 +1,8 @@
 <script setup lang="ts" vapor>
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { isSearchShortcut } from "framework/behaviors";
-import { RouterView, usePage } from "framework/client";
+import { isSearchShortcut } from "vaporpress/behaviors";
+import { RouterView, usePage } from "vaporpress/client";
 import { useActiveHeading } from "./active-heading.ts";
 import { data as groups } from "./sidebar.data.ts";
 import Search from "./Search.vue";

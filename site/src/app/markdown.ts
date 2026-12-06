@@ -45,7 +45,7 @@ export const headingAnchors = defineHastPlugin({
       context.appendChild(node, {
         type: "element",
         tagName: "a",
-        properties: { className: ["header-anchor"], href: `#${id}`, ariaLabel: `Permalink to “${hastText(node).trim()}”` },
+        properties: { className: ["header-anchor"], href: `#${id}`, dataSearchIgnore: "", ariaLabel: `Permalink to “${hastText(node).trim()}”` },
         children: [],
       });
     },

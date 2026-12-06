@@ -9,7 +9,6 @@ packages:
   - "examples/aircon"
   - "model"
   - "site"
-  - "vaporpress"
   - "benchmarks"
   - "benchmarks/apps/*"
 
@@ -45,8 +44,6 @@ catalog:
   "@types/node": 26.6.6
   "@types/subset-font": 2.3.0
   "@types/three": 0.187.0
-  "@types/hast": 3.0.5
-  "@types/mdast": 4.0.4
   "@types/ws": 8.18.2
   axe-core: 4.14.0
   capnweb: 0.12.0
@@ -56,12 +53,8 @@ catalog:
   elysia: 1.4.30
   fast-check: 4.10.2
   graphql: 17.1.0
-  hast-util-from-html: 2.0.3
   lighthouse: 13.6.0
   minisearch: 7.2.0
-  hast-util-to-mdast: 10.1.2
-  mdast-util-gfm: 3.1.0
-  mdast-util-to-markdown: 2.2.2
   graphql-sse: 2.6.3
   graphql-ws: 6.4.1
   graphql-yoga: 6.0.1
@@ -83,6 +76,8 @@ catalog:
   "@vitejs/plugin-vue": 6.0.11
   "@vue/compiler-sfc": 3.6.0-rc.17
   satteri: 0.11.7
+  vaporpress: 0.3.0
+  "@vaporpress/cloudflare": 0.3.0
   vue-router: 5.5.1
   joki-ui: 0.3.2
   xstate: 6.0.0-alpha.61
@@ -107,6 +102,14 @@ minimumReleaseAgeExclude:
   - zod@4.6.7
   - cf@1.0.0-rc.4
   - joki-ui@0.3.2
+  - "@acid-cat/catalog@0.27.2"
+  - "@acid-cat/core-ts@0.27.2"
+  - "@acid-cat/mcp-handshake@0.27.2"
+  - "@acid-cat/spec-ts@0.27.2"
+  - "@vaporpress/acidcat@0.3.0"
+  - "@vaporpress/cloudflare@0.3.0"
+  - "@vaporpress/core@0.3.0"
+  - vaporpress@0.3.0
 
 patchedDependencies:
   "@vue/runtime-vapor@3.6.0-rc.17": patches/@vue__runtime-vapor@3.6.0-rc.17.patch

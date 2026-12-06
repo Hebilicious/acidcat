@@ -1,12 +1,9 @@
-import type { SkillFiles, Skills } from "@acid-cat/core-ts";
-import type { ReadPath } from "./content.ts";
+
+import type { SkillFiles } from "@acid-cat/core-ts";
+
+export const fileBytes = (content: Uint8Array | string): Uint8Array => (typeof content === "string" ? new TextEncoder().encode(content) : content);
 
 export const skillArchivePath = (name: string): string => `/.well-known/agent-skills/${name}.tar.gz`;
-
-export interface SkillFile {
-  readonly name: string;
-  readonly data: Uint8Array;
-}
 
 const BLOCK = 512;
 const NAME = { offset: 0, length: 100 };
@@ -33,9 +30,11 @@ const tarHeader = (name: string, size: number): Uint8Array => {
 
 const padding = (size: number): number => (BLOCK - (size % BLOCK)) % BLOCK;
 
-/** A tar of the files, each at the root of the archive, as the archive type of the Agent Skills Discovery index wants. */
-export const tar = (files: readonly SkillFile[]): Uint8Array => {
-  const parts = files.flatMap(({ name, data }) => [tarHeader(name, data.length), data, new Uint8Array(padding(data.length))]);
+export const tar = (files: SkillFiles): Uint8Array => {
+  const parts = Object.entries(files)
+    .sort(([left], [right]) => (left < right ? -1 : 1))
+    .map(([name, content]) => [name, fileBytes(content)] as const)
+    .flatMap(([name, data]) => [tarHeader(name, data.length), data, new Uint8Array(padding(data.length))]);
   const archive = new Uint8Array(parts.reduce((total, part) => total + part.length, 0) + 2 * BLOCK);
   let offset = 0;
   for (const part of parts) {
@@ -44,30 +43,3 @@ export const tar = (files: readonly SkillFile[]): Uint8Array => {
   }
   return archive;
 };
-
-/** The files of a tar that `tar` writes. */
-export const untar = (archive: Uint8Array): SkillFiles => {
-  const files: Record<string, Uint8Array> = {};
-  const text = (offset: number, length: number): string => new TextDecoder().decode(archive.subarray(offset, offset + length)).replace(/\0.*$/s, "");
-  for (let offset = 0; offset + BLOCK <= archive.length && archive[offset] !== 0; ) {
-    const size = Number.parseInt(text(offset + SIZE.offset, SIZE.length), 8);
-    const start = offset + BLOCK;
-    files[text(offset + NAME.offset, NAME.length)] = archive.slice(start, start + size);
-    offset = start + size + padding(size);
-  }
-  return files;
-};
-
-/** The files of each skill, from the archives that the build of the site writes. */
-export const readSkills = async (names: readonly string[], read: ReadPath): Promise<Skills> =>
-  Object.fromEntries(
-    await Promise.all(
-      names.map(async (name) => {
-        const path = skillArchivePath(name);
-        const response = await read(path);
-        if (!response.ok || response.body === null) throw new Error(`${path} answered ${response.status}.`);
-        const archive = await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-        return [name, untar(new Uint8Array(archive))] as const;
-      }),
-    ),
-  );

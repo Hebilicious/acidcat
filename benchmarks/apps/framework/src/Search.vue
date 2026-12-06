@@ -2,9 +2,9 @@
 import { nextTick, ref, useTemplateRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { JokiCommand, JokiCommandEmpty, JokiCommandInput, JokiCommandItem, JokiCommandList, JokiDialog, JokiDialogContent } from "joki-ui";
-import { fieldValueBeforeHydration } from "framework/client";
-import { loadExcerpt, loadSearch, markText } from "framework/search";
-import type { SearchResult, SiteSearch } from "framework/search";
+import { fieldValueBeforeHydration } from "vaporpress/client";
+import { loadExcerpt, loadSearch, markText } from "vaporpress/search";
+import type { SearchResult, SiteSearch } from "vaporpress/search";
 import { excerptAround } from "./excerpt.ts";
 
 const props = defineProps<{ open: boolean }>();
