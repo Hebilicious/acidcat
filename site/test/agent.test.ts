@@ -11,6 +11,7 @@ import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { chromium } from "playwright";
 import type { Page } from "playwright";
 import { builtCatalog, catalogPath } from "../src/lib/agent/write-catalog.ts";
+import { siteUrl } from "../src/lib/social.ts";
 import { checkAdvertised } from "../scripts/advertised.ts";
 import { builtPages, dist, serveDist } from "./static-server.ts";
 import type { StaticServer } from "./static-server.ts";
@@ -74,7 +75,7 @@ test("each page has a Markdown version, and the content of the app lists each pa
   assert.ok(catalog.includes("`pkl eval aircon.pkl --output-path aircon.acidcat.json` `acid-cat format --write aircon.acidcat.json`"), "the Markdown of a table cell keeps each command apart");
   const llms = await readFile(join(dist, "llms.txt"), "utf8");
   assert.match(llms, /^# AcidCat/);
-  for (const path of paths) assert.ok(llms.includes(`(${path}index.md)`), `llms.txt links ${path}`);
+  for (const path of paths.filter((path) => path !== "/")) assert.ok(llms.includes(`(${siteUrl}${path}index.md)`), `llms.txt links ${path}`);
 });
 
 test("the agent skills index gives the digest of each archive, and the archive holds each file of the skill", async () => {

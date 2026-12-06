@@ -255,7 +255,7 @@ The plugin takes the title and the description of the app from the homepage. The
 | `/api/` | The HTTP surface of the app: `GET /api/capabilities`, `POST /api/capabilities/{id}` and `GET /api/catalog` | `acidcat` |
 | `/api` | A redirect (302) to `/api/capabilities`. `/api` is the anchor of the API Catalog | `acidcat-site` |
 | Each page | WebMCP tools, in a browser with WebMCP. Chromium has WebMCP with `--enable-features=WebMCP` | `acidcat` |
-| Each page, with `Accept: text/markdown` | The Markdown of the page, with `Content-Type: text/markdown` and `Vary: Accept`. A browser gets the HTML. Each page also has its Markdown at `<path>/index.md`, from `site-files` | `acidcat` |
+| Each page, with `Accept: text/markdown` | The Markdown of the page, with `Content-Type: text/markdown`, `Vary: Accept`, an `ETag` and `Cache-Control: public, max-age=0, must-revalidate`. A request with the same `ETag` in `If-None-Match` gets 304. A browser gets the HTML. Each page also has its Markdown at `<path>/index.md`, from `site-files` | `acidcat` |
 | Each HTML page | `Vary: Accept`. When the page exists, also a `Link` header (RFC 8288) to the API Catalog, the catalog of the HTTP API, the Server Card, the docs, `llms.txt`, the agent skills, the sitemap and the Markdown of the page | `acidcat-site-pages` |
 | `/llms.txt`, `/llms-full.txt` | An index of the pages for language models, with the sections of the plugins, and the Markdown of every page in one file | `site-files` |
 | `/.well-known/api-catalog` | The API Catalog of RFC 9727: the HTTP API and the MCP server, with their descriptions and docs | `acidcat-site` |
