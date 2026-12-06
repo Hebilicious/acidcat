@@ -26,9 +26,9 @@ test("every link to another website opens in a new tab", async () => {
   assert.deepEqual(offenders, []);
 });
 
-test("every page but the 404 page has an absolute social image of 1200 by 630 that exists in the build", async () => {
+test("every page has an absolute social image of 1200 by 630 that exists in the build", async () => {
   const offenders: string[] = [];
-  for (const file of (await builtPages()).filter((path) => !path.endsWith("/404.html"))) {
+  for (const file of await builtPages()) {
     const html = await readFile(file, "utf8");
     const image = /<meta property="og:image" content="([^"]+)"/.exec(html)?.[1];
     const card = /<meta name="twitter:card" content="summary_large_image"/.test(html);

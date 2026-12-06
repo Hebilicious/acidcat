@@ -70,6 +70,8 @@ test("each page has a Markdown version, and the content of the app lists each pa
   }
   const tabs = await readFile(join(dist, "docs/quick-start/index.md"), "utf8");
   for (const language of ["**TypeScript**", "**Python**", "**Go**", "**Rust**", "**Pkl**"]) assert.ok(tabs.includes(language), `the Markdown of a page keeps the tab ${language}`);
+  const catalog = await readFile(join(dist, "examples/catalog/index.md"), "utf8");
+  assert.ok(catalog.includes("`pkl eval aircon.pkl --output-path aircon.acidcat.json` `acid-cat format --write aircon.acidcat.json`"), "the Markdown of a table cell keeps each command apart");
   const llms = await readFile(join(dist, "llms.txt"), "utf8");
   assert.match(llms, /^# AcidCat/);
   for (const path of paths) assert.ok(llms.includes(`(${path}index.md)`), `llms.txt links ${path}`);
@@ -102,6 +104,10 @@ test("a page answers with Markdown to a client that prefers it, and with HTML an
   for (const relation of ['rel="api-catalog"', 'rel="service-desc"', 'rel="service-doc"', 'rel="describedby"', '</index.md>; rel="alternate"; type="text/markdown"']) {
     assert.ok(links.includes(relation), `the Link header has ${relation}`);
   }
+
+  const notFound = await fetch(`${origin}/404`);
+  assert.equal(notFound.status, 200);
+  assert.doesNotMatch(notFound.headers.get("Link") ?? "", /rel="alternate"/, "the 404 page has no Markdown version to link");
 
   for (const accept of ["text/html", "text/markdown"]) {
     const missing = await fetch(`${origin}/docs/no-such-page/`, { headers: { Accept: accept } });
