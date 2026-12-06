@@ -172,7 +172,7 @@ const components: Readonly<Record<string, Component>> = {
     const rows = catalogLanguages.map((language) => {
       if (!language.example.startsWith(prefix)) throw new Error(`site/src/lib/ecosystem.ts gives ${language.example} for ${language.label}, which is not in ${prefix}.`);
       const file = requireExampleFile("aircon", language.example.slice(prefix.length), context.page, context.repositoryRoot);
-      return `<tr><td>${language.label}</td><td>${fileLink(file)}</td><td>${language.write.map((command) => `<code>${escapeHtml(command)}</code>`).join("")}</td></tr>`;
+      return `<tr><td>${language.label}</td><td>${fileLink(file)}</td><td>${language.write.map((command) => `<code>${escapeHtml(command)}</code>`).join("<br>")}</td></tr>`;
     });
     return `<table><thead><tr><th>Language</th><th>Source</th><th>Write the JSON, from <code>catalog/</code></th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
   },

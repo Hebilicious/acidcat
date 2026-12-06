@@ -3,7 +3,7 @@ export const API_BASE = "/api";
 const SERVER_CARD_PATH = `${MCP_PATH}/server-card`;
 export const SKILLS_INDEX_PATH = "/.well-known/agent-skills/index.json";
 
-export const linkHeader = (path: string): string =>
+export const linkHeader = (markdown: string | undefined): string =>
   [
     `</.well-known/api-catalog>; rel="api-catalog"`,
     `<${API_BASE}/catalog>; rel="service-desc"; type="application/json"`,
@@ -12,7 +12,7 @@ export const linkHeader = (path: string): string =>
     `</llms.txt>; rel="describedby"; type="text/plain"`,
     `<${SKILLS_INDEX_PATH}>; rel="describedby"; type="application/json"`,
     `</sitemap-index.xml>; rel="sitemap"; type="application/xml"`,
-    `<${markdownPath(path)}>; rel="alternate"; type="text/markdown"`,
+    ...(markdown === undefined ? [] : [`<${markdown}>; rel="alternate"; type="text/markdown"`]),
   ].join(", ");
 
 export const markdownPath = (path: string): string => `${path.endsWith("/") ? path : `${path}/`}index.md`;
