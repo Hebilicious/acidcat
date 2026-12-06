@@ -44,8 +44,6 @@ catalog:
   "@types/node": 26.6.6
   "@types/subset-font": 2.3.0
   "@types/three": 0.187.0
-  "@types/hast": 3.0.5
-  "@types/mdast": 4.0.4
   "@types/ws": 8.18.2
   axe-core: 4.14.0
   capnweb: 0.12.0
@@ -55,12 +53,8 @@ catalog:
   elysia: 1.4.30
   fast-check: 4.10.2
   graphql: 17.1.0
-  hast-util-from-html: 2.0.3
   lighthouse: 13.6.0
   minisearch: 7.2.0
-  hast-util-to-mdast: 10.1.2
-  mdast-util-gfm: 3.1.0
-  mdast-util-to-markdown: 2.2.2
   graphql-sse: 2.6.3
   graphql-ws: 6.4.1
   graphql-yoga: 6.0.1

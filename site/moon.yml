@@ -32,6 +32,7 @@ tasks:
       - "content/**/*"
       - "public/**/*"
       - "vite.config.ts"
+      - "worker/**/*"
       - "/patches/**/*"
       - "cssforge.config.ts"
       - "package.json"
