@@ -10,10 +10,12 @@
   },
   "dependencies": {
     "@acid-cat/spec-ts": "workspace:*",
+    "ws": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "@types/ws": "catalog:",
     "typescript": "catalog:",
     "zod": "catalog:"
   }

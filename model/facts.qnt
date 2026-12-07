@@ -45,6 +45,32 @@ module facts {
 
   pure val SSE_MEDIA_TYPE: str = "text/event-stream"
 
+  pure val HTTP_WS_SUBPROTOCOL: str = "acidcat.events.v1"
+
+  pure val HTTP_WS_INIT_TIMEOUT_MS: int = 5000
+
+  pure val HTTP_WS_PING_TYPE: str = "ping"
+
+  pure val HTTP_WS_PONG_TYPE: str = "pong"
+
+  pure val HTTP_WS_REFUSAL_CODE_OFFSET: int = 4000
+
+  pure val HTTP_WS_CLOSE_REASON_MAX_BYTES: int = 123
+
+  pure val HTTP_WS_CLOSE_CODES: List[(str, int)] = [
+    ("normal", 1000),
+    ("messageTooBig", 1009),
+    ("badRequest", 4400),
+    ("unauthorized", 4401),
+    ("initTimeout", 4408),
+    ("subscriberAlreadyExists", 4409),
+    ("tooManyInits", 4429),
+  ]
+
+  pure val HTTP_WS_PROTECTED_HEADERS: List[str] = ["host", "origin", "cookie", "upgrade", "connection"]
+
+  pure val HTTP_WS_PROTECTED_HEADER_PREFIX: str = "sec-websocket-"
+
   pure val MCP_PROTOCOL_VERSION: str = "2026-07-28"
 
   pure val MCP_PROTOCOL_VERSION_KEY: str = "io.modelcontextprotocol/protocolVersion"
@@ -216,6 +242,15 @@ module factsData {
     interruptGraceMs: int,
     missingCapabilityMessage: str,
     sseMediaType: str,
+    httpWsSubprotocol: str,
+    httpWsInitTimeoutMs: int,
+    httpWsPing: str,
+    httpWsPong: str,
+    httpWsRefusalCodeOffset: int,
+    httpWsCloseReasonMaxBytes: int,
+    httpWsCloseCodes: List[(str, int)],
+    httpWsProtectedHeaders: List[str],
+    httpWsProtectedHeaderPrefix: str,
     mcpProtocolVersion: str,
     mcpProtocolVersionKey: str,
     mcpEventsExtension: str,
@@ -269,6 +304,15 @@ module factsData {
     interruptGraceMs: INTERRUPT_GRACE_MS,
     missingCapabilityMessage: "The server does not serve this capability.",
     sseMediaType: SSE_MEDIA_TYPE,
+    httpWsSubprotocol: HTTP_WS_SUBPROTOCOL,
+    httpWsInitTimeoutMs: HTTP_WS_INIT_TIMEOUT_MS,
+    httpWsPing: HTTP_WS_PING_TYPE,
+    httpWsPong: HTTP_WS_PONG_TYPE,
+    httpWsRefusalCodeOffset: HTTP_WS_REFUSAL_CODE_OFFSET,
+    httpWsCloseReasonMaxBytes: HTTP_WS_CLOSE_REASON_MAX_BYTES,
+    httpWsCloseCodes: HTTP_WS_CLOSE_CODES,
+    httpWsProtectedHeaders: HTTP_WS_PROTECTED_HEADERS,
+    httpWsProtectedHeaderPrefix: HTTP_WS_PROTECTED_HEADER_PREFIX,
     mcpProtocolVersion: MCP_PROTOCOL_VERSION,
     mcpProtocolVersionKey: MCP_PROTOCOL_VERSION_KEY,
     mcpEventsExtension: MCP_EVENTS_EXTENSION,

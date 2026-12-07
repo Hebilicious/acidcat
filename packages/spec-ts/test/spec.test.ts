@@ -11,8 +11,20 @@ import {
   typesUsedBy,
   decodePollCursor,
   encodePollCursor,
+  HTTP_WS_PING,
+  HTTP_WS_PONG,
+  HTTP_WS_SUBPROTOCOL,
+  httpWsClientMessage,
+  httpWsCloseCode,
+  httpWsCloseReason,
+  httpWsServerMessage,
+  httpWsSubprotocol,
   isGloballyRoutable,
+  isHttpWsProtectedHeader,
   isVersionRange,
+  mergeHttpWsHeaders,
+  parseHttpWsClientMessage,
+  parseHttpWsServerMessage,
   mcpServerCard,
   mcpServerCardDescription,
   mcpServerCardIdentity,
@@ -303,4 +315,72 @@ test("the default description of a Server Card is the first text that is not emp
 test("whereMatches treats an absent field as matching != and not matching =", () => {
   assert.equal(whereMatches([{ field: "tags", op: "=", values: ["bug"] }], {}), false);
   assert.equal(whereMatches([{ field: "tags", op: "!=", values: ["bug"] }], {}), true);
+});
+
+test("HTTP WebSocket protocol messages parse, format, merge headers safely and truncate close reasons by UTF-8 bytes", () => {
+  assert.equal(HTTP_WS_PING, '{"type":"ping"}');
+  assert.equal(HTTP_WS_PONG, '{"type":"pong"}');
+  assert.equal(httpWsSubprotocol(`other, ${HTTP_WS_SUBPROTOCOL}`), HTTP_WS_SUBPROTOCOL);
+  assert.equal(httpWsSubprotocol("other"), undefined);
+  assert.equal(httpWsSubprotocol(null), undefined);
+
+  assert.deepEqual(parseHttpWsClientMessage(httpWsClientMessage.connectionInit()), { type: "connection_init" });
+  assert.deepEqual(parseHttpWsClientMessage(httpWsClientMessage.connectionInit({ Authorization: "Bearer tok" })), {
+    type: "connection_init",
+    headers: { Authorization: "Bearer tok" },
+  });
+  assert.equal(parseHttpWsClientMessage('{"type":"connection_init","headers":{"Bad Name":"x"}}'), undefined);
+  assert.equal(parseHttpWsClientMessage('{"type":"connection_init","headers":{"Authorization":"bad\\nval"}}'), undefined);
+  assert.equal(parseHttpWsClientMessage('{"type":"connection_init","headers":"nope"}'), undefined);
+
+  assert.deepEqual(parseHttpWsClientMessage(httpWsClientMessage.subscribe("1", "a.b", undefined, { cursor: "c1", maxAgeMs: 1000 })), {
+    type: "subscribe",
+    id: "1",
+    event: "a.b",
+    input: {},
+    cursor: "c1",
+    maxAgeMs: 1000,
+  });
+  assert.equal(parseHttpWsClientMessage('{"type":"subscribe","id":"","event":"a.b"}'), undefined);
+  assert.equal(parseHttpWsClientMessage('{"type":"complete","id":""}'), undefined);
+  assert.equal(parseHttpWsClientMessage('{"type":"unknown"}'), undefined);
+  assert.equal(parseHttpWsClientMessage("not json"), undefined);
+
+  const occurrence = { eventId: "1", name: "a.b", timestamp: "2026-01-01T00:00:00.000Z", data: { n: 1 }, cursor: "1" };
+  assert.deepEqual(parseHttpWsServerMessage(httpWsServerMessage.connectionAck()), { type: "connection_ack" });
+  assert.deepEqual(parseHttpWsServerMessage(httpWsServerMessage.subscribed("1")), { type: "subscribed", id: "1" });
+  assert.deepEqual(parseHttpWsServerMessage(httpWsServerMessage.next("1", occurrence)), { type: "next", id: "1", payload: occurrence });
+  assert.deepEqual(parseHttpWsServerMessage(httpWsServerMessage.complete("1")), { type: "complete", id: "1" });
+  assert.deepEqual(parseHttpWsServerMessage(httpWsServerMessage.error("1", { kind: "invalid-input", message: "Bad." })), {
+    type: "error",
+    id: "1",
+    payload: { kind: "invalid-input", message: "Bad." },
+  });
+  assert.equal(parseHttpWsServerMessage('{"type":"next","id":"1","payload":{}}'), undefined);
+  assert.equal(parseHttpWsServerMessage('{"type":"error","id":"1","payload":{"kind":"nope","message":"x"}}'), undefined);
+
+  assert.equal(isHttpWsProtectedHeader("Origin"), true);
+  assert.equal(isHttpWsProtectedHeader("Sec-WebSocket-Key"), true);
+  assert.equal(isHttpWsProtectedHeader("Cookie"), true);
+  assert.equal(isHttpWsProtectedHeader("Authorization"), false);
+
+  const merged = mergeHttpWsHeaders(new Headers({ Origin: "https://a.example", "X-Proxy": "trusted" }), {
+    Authorization: "Bearer tok",
+    Origin: "https://evil.example",
+    Cookie: "a=b",
+    "Sec-WebSocket-Key": "spoof",
+    "X-Proxy": "spoof",
+  });
+  assert.equal(merged.get("Authorization"), "Bearer tok");
+  assert.equal(merged.get("Origin"), "https://a.example");
+  assert.equal(merged.get("Cookie"), null);
+  assert.equal(merged.get("Sec-WebSocket-Key"), null);
+  assert.equal(merged.get("X-Proxy"), "trusted");
+
+  assert.equal(httpWsCloseCode(401), 4401);
+  assert.equal(httpWsCloseCode(403), 4403);
+  const emoji = "🙂".repeat(40);
+  const truncated = httpWsCloseReason(emoji);
+  assert.ok(new TextEncoder().encode(truncated).byteLength <= 123);
+  assert.equal(truncated, "🙂".repeat(30));
 });

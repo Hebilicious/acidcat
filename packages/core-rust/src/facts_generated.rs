@@ -65,6 +65,25 @@ pub(crate) const KEEPALIVE_MS: u64 = 15000;
 pub(crate) const MISSING_CAPABILITY_MESSAGE: &str = "The server does not serve this capability.";
 pub(crate) const INTERRUPT_GRACE_MS: u64 = 1000;
 pub(crate) const SSE_MEDIA_TYPE: &str = "text/event-stream";
+pub(crate) const HTTP_WS_SUBPROTOCOL: &str = "acidcat.events.v1";
+pub(crate) const HTTP_WS_INIT_TIMEOUT_MS: u64 = 5000;
+pub(crate) const HTTP_WS_PING: &str = "{\"type\":\"ping\"}";
+pub(crate) const HTTP_WS_PONG: &str = "{\"type\":\"pong\"}";
+pub(crate) const HTTP_WS_REFUSAL_CODE_OFFSET: u16 = 4000;
+pub(crate) const HTTP_WS_CLOSE_REASON_MAX_BYTES: usize = 123;
+pub(crate) const HTTP_WS_PROTECTED_HEADERS: [&str; 5] =
+    ["host", "origin", "cookie", "upgrade", "connection"];
+pub(crate) const HTTP_WS_PROTECTED_HEADER_PREFIX: &str = "sec-websocket-";
+
+pub(crate) mod http_ws_close_codes {
+    pub const NORMAL: u16 = 1000;
+    pub const MESSAGE_TOO_BIG: u16 = 1009;
+    pub const BAD_REQUEST: u16 = 4400;
+    pub const UNAUTHORIZED: u16 = 4401;
+    pub const INIT_TIMEOUT: u16 = 4408;
+    pub const SUBSCRIBER_ALREADY_EXISTS: u16 = 4409;
+    pub const TOO_MANY_INITS: u16 = 4429;
+}
 
 pub(crate) const MCP_PROTOCOL_VERSION: &str = "2026-07-28";
 pub(crate) const MCP_PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";

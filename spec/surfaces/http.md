@@ -11,7 +11,7 @@ The deployment chooses a base URL. All paths are relative to it.
 | `GET {base}/capabilities` | A JSON array. Each item has the `id` of a capability in the target, `available`, and `reason` if the capability is unavailable |
 | `POST {base}/capabilities/{id}` with the input as the body | The outcome |
 | `GET {base}/catalog` | The catalog of the target. A deployment MAY serve this request |
-| `GET {base}/events` | A JSON array. Each item has the `id` of an event in the target |
+| `GET {base}/events` | A JSON array. Each item has the `id` of an event in the target. With `Upgrade: websocket`, a [WebSocket](#websocket-events) for event subscriptions |
 | `POST {base}/events/{id}` with the input as the body | A stream of [server-sent events](#events) |
 
 - **Names.** The id is in the path without change.
@@ -46,4 +46,60 @@ The deployment chooses a base URL. All paths are relative to it.
 - **Cancellation.** When the client closes the stream, the subscription is cancelled.
 - **Rejected requests.** The rules of [Requests](#requests) apply. The media type of the request is `application/json`.
 
+## WebSocket events
+
+`GET {base}/events` with `Upgrade: websocket` upgrades the connection to a WebSocket (RFC 6455) that carries any number of concurrent subscriptions on one connection.
+
+- **Screening.** Before it upgrades the connection, the surface checks the method (`GET`, else 405), the `Origin` header (403 if the deployment does not allow it; requests with no `Origin` header are accepted), and the WebSocket upgrade headers (`Sec-WebSocket-Key` and `Sec-WebSocket-Version: 13`, else 400). A WebSocket upgrade request to another path gets 404.
+- **Subprotocol.** The subprotocol name is `acidcat.events.v1`. If the client offers `acidcat.events.v1` in `Sec-WebSocket-Protocol`, the surface MUST select `acidcat.events.v1` in the upgrade response. If the client offers no subprotocol, the surface MAY accept the upgrade with no `Sec-WebSocket-Protocol` header.
+- **Messages.** Every message is a UTF-8 JSON object in a WebSocket text frame with a string `type` member. If a client sends a frame larger than the deployment's size limit, the surface MUST close the connection with code `1009`. If a client sends a binary frame, invalid JSON, or a message whose shape breaks these rules, the surface MUST close the connection with code `4400`.
+- **Initialisation and authentication.** After the upgrade, the client MUST send one `connection_init` message before it subscribes:
+
+  ```json
+  { "type": "connection_init", "headers": { "Authorization": "Bearer …" } }
+  ```
+
+  `headers` is optional. When present, it MUST be a JSON object whose keys are valid HTTP header names and whose values are valid HTTP header values; otherwise the surface MUST close the connection with code `4400`. The surface builds the request head for the connection's session from the HTTP upgrade request, and adds each header from `connection_init.headers` that is not already present on the upgrade request and whose name (without regard to case) is not `host`, `origin`, `cookie`, `upgrade`, `connection`, and does not start with `sec-websocket-`. The deployment then authenticates the connection and opens one session for it.
+
+  - If the deployment refuses the connection with status `S` (400 to 599) and a message, the surface MUST open no session and MUST close the connection with code `4000 + S` (for example `4401` for 401, `4403` for 403) and the refusal message as the close reason (truncated to at most 123 UTF-8 bytes).
+  - If authentication succeeds, the surface sends `{ "type": "connection_ack" }`.
+  - If the client does not send `connection_init` within the deployment's initialisation timeout (5000 ms by default; 0 disables the timeout), the surface MUST close the connection with code `4408`.
+  - If the client sends `subscribe` or `complete` before `connection_ack`, the surface MUST close the connection with code `4401`.
+  - If the client sends a second `connection_init`, the surface MUST close the connection with code `4429`.
+
+- **Subscribing.** After `connection_ack`, the client starts a subscription with:
+
+  ```json
+  { "type": "subscribe", "id": "sub-1", "event": "aircon.status.changed", "input": {}, "cursor": "1", "maxAgeMs": 60000 }
+  ```
+
+  - `id` MUST be a non-empty string that is not the id of an active subscription on this connection. If an active subscription already has `id`, the surface MUST close the connection with code `4409`. Once a subscription ends, the client MAY reuse its `id`.
+  - `event` MUST be a string: the id of the event.
+  - `input` is optional and defaults to `{}`.
+  - `cursor` is optional. When present, it MUST be a string; another value fails that subscription as `invalid-input`.
+  - `maxAgeMs` is optional. When present, it MUST be an integer that is 0 or more; another value fails that subscription as `invalid-input`.
+  - A failure to start a subscription sends an `error` message for that `id` and does not close the connection or affect other subscriptions.
+
+- **Server messages.**
+
+  | Message | JSON |
+  | --- | --- |
+  | Started | `{ "type": "subscribed", "id": "<id>" }` |
+  | An occurrence | `{ "type": "next", "id": "<id>", "payload": <occurrence> }` |
+  | Complete | `{ "type": "complete", "id": "<id>" }` |
+  | Call failure | `{ "type": "error", "id": "<id>", "payload": { "kind", "message" } }` |
+
+  When a subscription starts, the surface MUST send `subscribed` for its `id` before any `next`, `complete` or `error` for that `id`. If the subscription fails before it starts, the surface sends `error` with no `subscribed`. After the surface sends `complete` or `error` for an `id`, that subscription has ended and the surface sends no more messages for that `id`.
+
+- **Cancellation.** The client cancels one subscription by sending `{ "type": "complete", "id": "<id>" }`. The surface cancels only that subscription and sends no reply for it. If `id` is not active, the surface ignores the message. When the client closes the connection, the surface closes the session and cancels every active subscription on it.
+- **Keepalive.** Either peer MAY send `{"type":"ping"}` at any time (including before `connection_ack`). On receiving a `ping`, a peer MUST reply with `{"type":"pong"}`. A peer ignores `pong`. When the deployment's keepalive interval is greater than 0 (15 000 ms by default), the surface SHOULD send `{"type":"ping"}` when it has sent nothing on the connection for that interval. A deployment MAY set the keepalive interval to 0 to send no unsolicited pings, for example on a server that hibernates idle WebSockets.
+- **Server close.** When the server stops, the surface closes the connection's session, sends `{ "type": "complete", "id": "<id>" }` for each active subscription, and closes the WebSocket with code `1000`.
+
 A deployment MAY add routes that come from the ids. For example, `GET` with the input in the query string for a `readOnly` capability. These routes give the same answers as the `POST` route.
+
+## Design notes
+
+*This section is not normative.*
+
+- **Why `connection_init` for authentication.** Browser `WebSocket` clients cannot set custom `Authorization` headers on the HTTP upgrade request. Passing credentials in the query string leaks them into URL logs, and encoding them in `Sec-WebSocket-Protocol` leaks them into HTTP header logs and breaks proxies. Sending headers in `connection_init` keeps credentials out of URLs and upgrade headers, lets deployments reuse their existing HTTP authentication hooks, and still accepts cookies or headers sent on the upgrade request.
+- **Why compact `ping` and `pong` text messages.** Hibernating WebSocket runtimes can register an exact static request-response pair (`{"type":"ping"}` -> `{"type":"pong"}`) so the runtime answers client keepalives without waking application code, while setting the server keepalive interval to `0` avoids timer wakeups.
