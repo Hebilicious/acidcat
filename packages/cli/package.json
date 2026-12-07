@@ -53,7 +53,8 @@
     "@effect/platform-node-shared": "catalog:",
     "@modelcontextprotocol/client": "catalog:",
     "effect": "catalog:",
-    "fast-check": "catalog:"
+    "fast-check": "catalog:",
+    "ws": "catalog:"
   },
   "peerDependencies": {
     "playwright": "catalog:peers"
@@ -66,6 +67,7 @@
   "devDependencies": {
     "@acid-cat/shared-ts": "workspace:*",
     "@types/node": "catalog:",
+    "@types/ws": "catalog:",
     "playwright": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:"

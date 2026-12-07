@@ -101,7 +101,7 @@ A problem in the source of the event is not a call failure. Put it in the payloa
 | --- | --- |
 | CLI | `watch <id>` writes one line of JSON for each occurrence. In the air conditioner, the alias `follow` does the same |
 | MCP | The MCP events extension: push, poll and webhook delivery |
-| HTTP | `POST {base}/events/{id}` gives a stream of server-sent events |
+| HTTP | `POST {base}/events/{id}` gives a stream of server-sent events; `GET {base}/events` with `Upgrade: websocket` multiplexes subscriptions on one WebSocket connection |
 | TypeScript | An event handle gives an async iterable |
 | WebMCP | None. The page follows events through the TypeScript surface |
 

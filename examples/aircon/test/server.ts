@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import type { TestContext } from "node:test";
 
+import { httpClient } from "@acid-cat/core-ts";
 import { withId } from "../../../test-support/with-id.ts";
 import { runCommand } from "./run.ts";
 
@@ -51,6 +52,36 @@ export async function assertStatusRestoredFromStandardInput(context: TestContext
   assert.deepEqual(await remote(JSON.stringify(saved), "restore", "--status", "-"), { code: 0, stdout: "", stderr: "" });
   const status = await remote(undefined, "status");
   assert.deepEqual([status.code, JSON.parse(status.stdout)], [0, { ...saved, roomCelsius: 25 }]);
+}
+
+export async function assertWebSocketEvents(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
+  const server = await startServer(context, program);
+  const client = httpClient(server.url, { events: "websocket" });
+  const firstStream = await client.subscribe("aircon.status.changed", {});
+  assert.ok(!("kind" in firstStream));
+  const secondStream = await client.subscribe("aircon.status.changed", {});
+  assert.ok(!("kind" in secondStream));
+  const first = firstStream[Symbol.asyncIterator]();
+  const second = secondStream[Symbol.asyncIterator]();
+
+  assert.deepEqual(await client.invoke("aircon.power.set", { on: true }), { ok: true, value: null });
+  const [one, two] = await Promise.all([first.next(), second.next()]);
+  assert.equal(one.done, false);
+  assert.equal(two.done, false);
+  if (one.done || two.done) assert.fail("expected occurrences");
+  assert.partialDeepStrictEqual(one.value, { name: "aircon.status.changed", data: { power: true } });
+  assert.partialDeepStrictEqual(two.value, { name: "aircon.status.changed", data: { power: true } });
+
+  await first.return?.();
+  assert.deepEqual(await client.invoke("aircon.fan.set", { speed: "high" }), { ok: true, value: null });
+  const after = await second.next();
+  assert.equal(after.done, false);
+  if (after.done) assert.fail("expected occurrence on remaining subscription");
+  assert.partialDeepStrictEqual(after.value, { name: "aircon.status.changed", data: { power: true, fan: "high" } });
+
+  assert.equal(await server.interrupt(), 0);
+  const ended = await second.next();
+  assert.equal(ended.done, true);
 }
 
 const SERVE_HELP = "Usage: aircon serve [--port <integer>]\n\nServe the unit to the command lines of other machines, until the program stops.\n";

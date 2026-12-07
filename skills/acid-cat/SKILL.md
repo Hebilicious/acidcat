@@ -83,7 +83,7 @@ Each target of the catalog lists its surfaces. Each surface serves the **catalog
 | `rust` | The functions of a session in Rust code | None | None | `Session::open`, then `invoke`, `subscribe`, `availability`, `state` |
 | `mcp` through HTTP | An MCP server at `/mcp` | `mcpHandler` | `Mcp.toWebHandler` | `mcp::McpSurface` |
 | `mcp` through stdio | A local MCP server that a client starts | `mcpStdioMain` | `NodeMcp.main` | `mcp::serve_stdio` |
-| `http` | JSON at `POST /capabilities/<id>` | `httpHandler` | `Http.toWebHandler` | `http::HttpSurface` |
+| `http` | JSON at `POST /capabilities/<id>`, SSE at `POST /events/<id>`, WebSockets at `GET /events` | `httpHandler` | `Http.toWebHandler` | `http::HttpSurface` |
 | `cli` | A command for each capability, and the aliases of the target | `cliMain` | `NodeCli.main` | `cli::cli_main` |
 | `webmcp` | Tools of a web page for the agents of the browser | `installWebMcp` | `WebMcp.install` | None |
 

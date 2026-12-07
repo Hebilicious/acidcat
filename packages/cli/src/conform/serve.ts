@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { attachNodeWebSockets } from "@acid-cat/shared-ts/node-ws";
+
 export interface Served {
   /** The base URL, for example `http://127.0.0.1:40123`. */
   readonly url: string;
@@ -27,13 +29,22 @@ export function serve(handler: WebHandler | Routes): Promise<Served> {
     outgoing.on("finish", closeIfIdle);
     void answer(incoming, outgoing, prefixes, routes);
   });
+  const route = (pathname: string) => {
+    const prefix = prefixes.find((candidate) => candidate === "/" || pathname === candidate || pathname.startsWith(`${candidate}/`));
+    return prefix === undefined ? undefined : routes[prefix];
+  };
+  const closing = new AbortController();
+  const ws = attachNodeWebSockets(server, route, closing.signal);
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       const port = typeof address === "object" && address !== null ? address.port : 0;
       resolve({
         url: `http://127.0.0.1:${port}`,
-        close: () => new Promise((done) => server.close(() => done())),
+        close: async () => {
+          closing.abort();
+          await Promise.all([new Promise<void>((done) => server.close(() => done())), ws.waitForClose()]);
+        },
       });
     });
   });

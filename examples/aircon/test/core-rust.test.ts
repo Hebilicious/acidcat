@@ -11,7 +11,7 @@ import { assertHelp } from "./help.ts";
 import type { Run } from "./run.ts";
 import { endsWith } from "./run.ts";
 import type { Stoppable } from "./run.ts";
-import { assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
 
 const aircon = new URL("target/debug/aircon", new URL("../core-rust/", import.meta.url)).pathname;
 
@@ -123,4 +123,8 @@ test("aircon serve and aircon mcp are capabilities of the Rust command line, and
 
 test("the command line of a server restores the status that it reads from standard input", async (context) => {
   await assertStatusRestoredFromStandardInput(context, [aircon]);
+});
+
+test("aircon serve streams aircon.status.changed over HTTP WebSockets", async (context) => {
+  await assertWebSocketEvents(context, [aircon]);
 });
