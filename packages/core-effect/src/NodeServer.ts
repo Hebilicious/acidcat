@@ -5,8 +5,11 @@ import { Data, Effect, Exit, FiberSet, Layer } from "effect";
 import type { Scope } from "effect";
 
 import { baseUrl, nodeServer, outgoingHeaders, portInUse, requestOf, router } from "@acid-cat/shared-ts/node-server";
+import { attachNodeWebSockets, unixSocketWebSocket } from "@acid-cat/shared-ts/node-ws";
 
 import * as Session from "./Session.ts";
+
+export { unixSocketWebSocket };
 
 export type WebHandler = (request: Request) => Promise<Response> | Response;
 
@@ -80,8 +83,11 @@ const serveOn = Effect.fnUntraced(function* (handler: WebHandler | Routes, optio
   const run = yield* FiberSet.makeRuntime();
   const closing = new AbortController();
   const server = nodeServer((incoming, outgoing) => run(answer(incoming, outgoing, route, closing.signal)));
+  const ws = attachNodeWebSockets(server, route, closing.signal);
   const listenOn = "path" in options ? { path: options.path } : { port: options.port ?? 3000, host: options.hostname ?? "127.0.0.1" };
-  yield* Effect.acquireRelease(listen(server, listenOn), () => Effect.andThen(Effect.sync(() => closing.abort()), close(server)));
+  yield* Effect.acquireRelease(listen(server, listenOn), () =>
+    Effect.andThen(Effect.sync(() => closing.abort()), Effect.all([close(server), Effect.promise(() => ws.waitForClose())], { concurrency: "unbounded" })),
+  );
   if ("path" in listenOn) {
     const address: UnixAddress = { url: "http://localhost", path: listenOn.path };
     return address;

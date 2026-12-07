@@ -1,20 +1,39 @@
-use std::collections::VecDeque;
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
+use futures::SinkExt;
 use futures::stream::{BoxStream, StreamExt};
 use http::{HeaderName, HeaderValue, Method, Request, Uri, header};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-use crate::facts_generated::SSE_MEDIA_TYPE;
+use crate::facts_generated::{HTTP_WS_SUBPROTOCOL, SSE_MEDIA_TYPE, http_ws_close_codes};
+use crate::http_ws::{self, ServerMessage};
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
+use crate::remote::OnDrop;
 use crate::subscription::Occurrence;
 
 const MAXIMUM_ANSWER: usize = 64 * 1024 * 1024;
 
-/// A client of an HTTP surface at a base URL, for example `http://pi.local:8080/api`. Clones share the settings.
+/// How [`HttpClient::subscribe`] connects to events on the HTTP surface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EventTransport {
+    /// Server-sent events (`POST {base}/events/{id}`).
+    #[default]
+    Sse,
+    /// Multiplexed WebSocket (`GET {base}/events` with `Upgrade: websocket`).
+    WebSocket,
+}
+
+/// A client of an HTTP surface at a base URL, for example `http://pi.local:8080/api`. Clones share the settings and
+/// any multiplexed WebSocket connection.
 #[derive(Clone)]
 pub struct HttpClient {
     base: String,
@@ -22,6 +41,8 @@ pub struct HttpClient {
     trusted_certificates: Vec<String>,
     tls: Arc<rustls::ClientConfig>,
     unix_socket: Option<std::path::PathBuf>,
+    events: EventTransport,
+    ws_pool: Arc<WsPool>,
 }
 
 impl std::fmt::Debug for HttpClient {
@@ -68,7 +89,16 @@ impl HttpClient {
             trusted_certificates: Vec::new(),
             tls: Arc::new(crate::client::tls_config(&[])),
             unix_socket: None,
+            events: EventTransport::Sse,
+            ws_pool: Arc::new(WsPool::default()),
         })
+    }
+
+    /// Choose how `subscribe` connects to events: [`EventTransport::Sse`] (default) or
+    /// [`EventTransport::WebSocket`] (multiplexed over one WebSocket connection).
+    pub fn events(mut self, transport: EventTransport) -> Self {
+        self.events = transport;
+        self
     }
 
     /// Send a header with each request, for example `Authorization`. The error tells which part is not valid.
@@ -155,9 +185,9 @@ impl HttpClient {
         }
     }
 
-    /// Subscribe to an event: `POST {base}/events/{id}`. The result is the occurrences, then a call failure if the
-    /// subscription ends with one, or the call failure before the first occurrence. Drop the stream to cancel the
-    /// subscription.
+    /// Subscribe to an event: `POST {base}/events/{id}` (SSE) or multiplexed over `GET {base}/events` (WebSocket).
+    /// The result is the occurrences, then a call failure if the subscription ends with one, or the call failure before
+    /// the first occurrence. Drop the stream to cancel the subscription.
     pub async fn subscribe(
         &self,
         id: &str,
@@ -165,6 +195,9 @@ impl HttpClient {
         cursor: Option<&str>,
         max_age_ms: Option<u64>,
     ) -> Result<BoxStream<'static, Result<Occurrence, CallFailure>>, CallFailure> {
+        if self.events == EventTransport::WebSocket {
+            return self.subscribe_ws(id, input, cursor, max_age_ms).await;
+        }
         let path = match max_age_ms {
             Some(age) => format!("/events/{}?maxAgeMs={age}", path_segment(id)),
             None => format!("/events/{}", path_segment(id)),
@@ -242,6 +275,357 @@ impl HttpClient {
             .await
             .map_err(|_| unreachable())
     }
+
+    async fn subscribe_ws(
+        &self,
+        event: &str,
+        input: &Value,
+        cursor: Option<&str>,
+        max_age_ms: Option<u64>,
+    ) -> Result<BoxStream<'static, Result<Occurrence, CallFailure>>, CallFailure> {
+        let conn = self.acquire_ws().await?;
+        let (sub_id, start_rx, items_rx) = {
+            let mut state = conn.state.lock().unwrap();
+            state.pending_opens = state.pending_opens.saturating_sub(1);
+            if state.closed {
+                return Err(broken());
+            }
+            state.next_id += 1;
+            let sub_id = state.next_id.to_string();
+            let (start_tx, start_rx) = oneshot::channel();
+            let (items_tx, items_rx) = mpsc::unbounded_channel();
+            state.subscribers.insert(
+                sub_id.clone(),
+                WsSubscriber {
+                    start: Some(start_tx),
+                    items: items_tx,
+                },
+            );
+            (sub_id, start_rx, items_rx)
+        };
+
+        let mut map = Map::from_iter([
+            ("type".into(), json!("subscribe")),
+            ("id".into(), json!(sub_id)),
+            ("event".into(), json!(event)),
+            ("input".into(), input.clone()),
+        ]);
+        if let Some(cursor) = cursor {
+            map.insert("cursor".into(), json!(cursor));
+        }
+        if let Some(max_age) = max_age_ms {
+            map.insert("maxAgeMs".into(), json!(max_age));
+        }
+
+        let (cancel_pool, cancel_conn, cancel_id) =
+            (self.ws_pool.clone(), conn.clone(), sub_id.clone());
+        let guard = OnDrop(move || {
+            if cancel_conn
+                .state
+                .lock()
+                .unwrap()
+                .subscribers
+                .remove(&cancel_id)
+                .is_some()
+            {
+                let _ = cancel_conn
+                    .out_tx
+                    .send(Message::Text(http_ws::complete_frame(&cancel_id).into()));
+                cancel_pool.close_if_idle(&cancel_conn);
+            }
+        });
+
+        conn.out_tx
+            .send(Message::Text(Value::Object(map).to_string().into()))
+            .map_err(|_| broken())?;
+        start_rx.await.map_err(|_| broken())??;
+
+        Ok(
+            futures::stream::unfold((items_rx, guard), |(mut rx, guard)| async move {
+                rx.recv().await.map(|item| (item, (rx, guard)))
+            })
+            .boxed(),
+        )
+    }
+
+    async fn acquire_ws(&self) -> Result<Arc<WsConnection>, CallFailure> {
+        let _connect_guard = self.ws_pool.connecting.lock().await;
+        if let Some(existing) = self.ws_pool.current.lock().unwrap().as_ref() {
+            let mut state = existing.state.lock().unwrap();
+            if !state.closed {
+                state.pending_opens += 1;
+                return Ok(existing.clone());
+            }
+        }
+
+        let unreachable = || {
+            CallFailure::new(
+                Kind::Unavailable,
+                format!("The server at {} does not answer.", self.base),
+            )
+        };
+        let ws_url = self
+            .base
+            .strip_prefix("https://")
+            .map(|rest| format!("wss://{rest}/events"))
+            .or_else(|| {
+                self.base
+                    .strip_prefix("http://")
+                    .map(|rest| format!("ws://{rest}/events"))
+            })
+            .ok_or_else(unreachable)?;
+        let uri: Uri = ws_url.parse().map_err(|_| unreachable())?;
+        let stream = match &self.unix_socket {
+            Some(path) => crate::client::connect_unix_stream(path).await,
+            None => crate::client::connect_stream(&uri, &self.tls, &|_| true).await,
+        }
+        .map_err(|_| unreachable())?;
+
+        let mut request = ws_url
+            .as_str()
+            .into_client_request()
+            .map_err(|_| unreachable())?;
+        request.headers_mut().insert(
+            "sec-websocket-protocol",
+            HeaderValue::from_static(HTTP_WS_SUBPROTOCOL),
+        );
+        for (name, value) in &self.headers {
+            request.headers_mut().insert(name, value.clone());
+        }
+
+        let (ws, _) = tokio_tungstenite::client_async(request, stream)
+            .await
+            .map_err(|_| unreachable())?;
+        let (mut ws_sink, mut ws_stream) = ws.split();
+
+        let init_headers: Map<String, Value> = self
+            .headers
+            .iter()
+            .filter_map(|(k, v)| v.to_str().ok().map(|s| (k.as_str().to_owned(), json!(s))))
+            .collect();
+        let init_text = if init_headers.is_empty() {
+            r#"{"type":"connection_init"}"#.to_owned()
+        } else {
+            json!({ "type": "connection_init", "headers": init_headers }).to_string()
+        };
+        ws_sink
+            .send(Message::Text(init_text.into()))
+            .await
+            .map_err(|_| broken())?;
+
+        loop {
+            match ws_stream.next().await {
+                Some(Ok(Message::Text(text))) => match http_ws::parse_server_message(&text) {
+                    Some(ServerMessage::ConnectionAck) => break,
+                    Some(ServerMessage::Ping) => {
+                        ws_sink
+                            .send(Message::Text(http_ws::HTTP_WS_PONG.into()))
+                            .await
+                            .map_err(|_| broken())?;
+                    }
+                    Some(ServerMessage::Pong) => {}
+                    _ => return Err(not_an_answer()),
+                },
+                Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
+                Some(Ok(Message::Close(frame))) => return Err(close_refusal(frame.as_ref())),
+                Some(Ok(Message::Binary(_))) => return Err(not_an_answer()),
+                Some(Err(_)) | None => return Err(broken()),
+            }
+        }
+
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
+        let conn = Arc::new(WsConnection {
+            out_tx: out_tx.clone(),
+            state: Arc::new(Mutex::new(WsConnectionState {
+                pending_opens: 1,
+                ..WsConnectionState::default()
+            })),
+        });
+        *self.ws_pool.current.lock().unwrap() = Some(conn.clone());
+
+        let writer = tokio::spawn(async move {
+            while let Some(msg) = out_rx.recv().await {
+                let closing = matches!(msg, Message::Close(_));
+                if ws_sink.send(msg).await.is_err() || closing {
+                    break;
+                }
+            }
+            let _ = ws_sink.close().await;
+        });
+
+        let (reader_pool, reader_conn) = (self.ws_pool.clone(), conn.clone());
+        tokio::spawn(async move {
+            let mut fail_all = broken();
+            while let Some(frame) = ws_stream.next().await {
+                match frame {
+                    Ok(Message::Text(text)) => {
+                        let Some(message) = http_ws::parse_server_message(&text) else {
+                            fail_all = not_an_answer();
+                            break;
+                        };
+                        match message {
+                            ServerMessage::Ping => {
+                                let _ = reader_conn
+                                    .out_tx
+                                    .send(Message::Text(http_ws::HTTP_WS_PONG.into()));
+                            }
+                            ServerMessage::Pong | ServerMessage::ConnectionAck => {}
+                            ServerMessage::Subscribed { id } => {
+                                if let Some(sub) =
+                                    reader_conn.state.lock().unwrap().subscribers.get_mut(&id)
+                                {
+                                    sub.mark_started();
+                                }
+                            }
+                            ServerMessage::Next { id, payload } => {
+                                if let Some(sub) =
+                                    reader_conn.state.lock().unwrap().subscribers.get_mut(&id)
+                                {
+                                    sub.mark_started();
+                                    let _ = sub.items.send(Ok(payload));
+                                }
+                            }
+                            ServerMessage::Complete { id } => {
+                                if let Some(mut sub) =
+                                    reader_conn.state.lock().unwrap().subscribers.remove(&id)
+                                {
+                                    sub.mark_started();
+                                }
+                                if reader_pool.close_if_idle(&reader_conn) {
+                                    break;
+                                }
+                            }
+                            ServerMessage::Error { id, payload } => {
+                                if let Some(sub) =
+                                    reader_conn.state.lock().unwrap().subscribers.remove(&id)
+                                {
+                                    sub.fail(payload);
+                                }
+                                if reader_pool.close_if_idle(&reader_conn) {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {}
+                    Ok(Message::Binary(_)) => {
+                        fail_all = not_an_answer();
+                        break;
+                    }
+                    Ok(Message::Close(_)) | Err(_) => break,
+                }
+            }
+
+            {
+                let mut locked = reader_conn.state.lock().unwrap();
+                locked.closed = true;
+                for (_, sub) in locked.subscribers.drain() {
+                    sub.fail(fail_all.clone());
+                }
+            }
+            reader_pool.detach(&reader_conn);
+            let _ = reader_conn.out_tx.send(normal_close());
+            let _ = writer.await;
+        });
+
+        Ok(conn)
+    }
+}
+
+fn normal_close() -> Message {
+    Message::Close(Some(CloseFrame {
+        code: CloseCode::from(http_ws_close_codes::NORMAL),
+        reason: "".into(),
+    }))
+}
+
+fn close_refusal(frame: Option<&CloseFrame>) -> CallFailure {
+    frame
+        .filter(|f| (4400..=4599).contains(&u16::from(f.code)))
+        .map(|f| {
+            let reason = f.reason.as_str();
+            CallFailure::new(
+                Kind::Internal,
+                if reason.is_empty() {
+                    "The server refused the WebSocket connection."
+                } else {
+                    reason
+                },
+            )
+        })
+        .unwrap_or_else(broken)
+}
+
+#[derive(Default)]
+struct WsPool {
+    connecting: tokio::sync::Mutex<()>,
+    current: Mutex<Option<Arc<WsConnection>>>,
+}
+
+impl WsPool {
+    fn detach(&self, conn: &Arc<WsConnection>) {
+        let mut current = self.current.lock().unwrap();
+        if current
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, conn))
+        {
+            *current = None;
+        }
+    }
+
+    fn close_if_idle(&self, conn: &Arc<WsConnection>) -> bool {
+        let idle = {
+            let mut locked = conn.state.lock().unwrap();
+            if !locked.closed && locked.subscribers.is_empty() && locked.pending_opens == 0 {
+                locked.closed = true;
+                true
+            } else {
+                false
+            }
+        };
+        if idle {
+            self.detach(conn);
+            let _ = conn.out_tx.send(normal_close());
+        }
+        idle
+    }
+}
+
+struct WsSubscriber {
+    start: Option<oneshot::Sender<Result<(), CallFailure>>>,
+    items: mpsc::UnboundedSender<Result<Occurrence, CallFailure>>,
+}
+
+impl WsSubscriber {
+    fn mark_started(&mut self) {
+        if let Some(start) = self.start.take() {
+            let _ = start.send(Ok(()));
+        }
+    }
+
+    fn fail(mut self, failure: CallFailure) {
+        match self.start.take() {
+            Some(start) => {
+                let _ = start.send(Err(failure));
+            }
+            None => {
+                let _ = self.items.send(Err(failure));
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct WsConnectionState {
+    next_id: u64,
+    pending_opens: usize,
+    closed: bool,
+    subscribers: HashMap<String, WsSubscriber>,
+}
+
+struct WsConnection {
+    out_tx: mpsc::UnboundedSender<Message>,
+    state: Arc<Mutex<WsConnectionState>>,
 }
 
 /// An id as one segment of a path: each byte that is not unreserved (RFC 3986) is percent-encoded.

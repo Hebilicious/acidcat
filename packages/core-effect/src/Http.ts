@@ -1,7 +1,9 @@
+import { createHttpWebSocket, serveHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
+import type { HttpWebSocket, WsSession } from "@acid-cat/shared-ts/http-ws";
 import { admitted, jsonResponse, pathUnder } from "@acid-cat/shared-ts/remote";
-import { callFailure, HTTP_STATUS, httpEventMessage, httpStatus, isCallFailure, KEEPALIVE_MS } from "@acid-cat/spec-ts";
+import { callFailure, HTTP_STATUS, httpEventMessage, httpStatus, isCallFailure, isHttpWsUpgrade, KEEPALIVE_MS } from "@acid-cat/spec-ts";
 import type { CallFailure } from "@acid-cat/spec-ts";
-import { Effect, Exit, Layer, Scope, Stream } from "effect";
+import { Cause, Effect, Exit, Layer, Scope, Stream } from "effect";
 
 import type * as App from "./App.ts";
 import { cancelOnAbort } from "./internal/cancel.ts";
@@ -11,6 +13,9 @@ import type { IncomingRequest } from "./Remote.ts";
 import { answerWith, closeUnlessStreaming, closeWithServer, eventStream } from "./internal/web.ts";
 import type { Streaming } from "./internal/web.ts";
 import * as Session from "./Session.ts";
+
+export type { HttpWebSocket } from "@acid-cat/shared-ts/http-ws";
+export type { HttpClientWebSocket, HttpEventTransport, WebSocketFactory } from "./internal/httpClient.ts";
 
 export interface Options {
   /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
@@ -24,7 +29,7 @@ export interface Options {
   readonly base?: string | undefined;
   /** Serve `GET {base}/catalog`. The default is `true`. */
   readonly serveCatalog?: boolean | undefined;
-  /** The maximum size of a request body, in bytes. The default is 1 MiB. */
+  /** The maximum size of a request body or WebSocket message, in bytes. The default is 1 MiB. */
   readonly maximumBytes?: number | undefined;
   /**
    * When `toWebHandler` builds the services from `layer`. With `"shared"`, the default, it builds them once, for the
@@ -36,12 +41,23 @@ export interface Options {
    */
   readonly services?: "shared" | "per-request" | undefined;
   /**
-   * The time in milliseconds with no message on a stream of server-sent events after which the surface sends a comment
-   * line as a keepalive. The default is 15 000.
+   * The time in milliseconds with no message on a stream of server-sent events or a WebSocket after which the surface
+   * sends a keepalive. The default is 15 000. Set to `0` on a WebSocket to send no unsolicited pings.
    */
   readonly keepaliveMs?: number | undefined;
+  /**
+   * The time in milliseconds to wait for `connection_init` after a WebSocket upgrades. The default is 5000.
+   * Set to `0` to disable the timeout.
+   */
+  readonly connectionInitTimeoutMs?: number | undefined;
   /** The number of occurrences of one subscription that the session keeps for a slow client. See `Session.Options`. */
   readonly eventBuffer?: number | undefined;
+}
+
+export interface WebHandler {
+  (request: Request): Promise<Response>;
+  /** Serve an already-upgraded WebSocket connection for `request`. */
+  readonly webSocket: (request: Request, socket: HttpWebSocket) => Promise<void>;
 }
 
 /**
@@ -69,7 +85,7 @@ export const client = (base: string, options?: ClientOptions): Client => HttpCli
 /**
  * A web request handler for the API. Each request has its own session. `layer` gives the services that the
  * capabilities and the events need. `options.services` tells when the handler builds them. The session of a
- * subscription, and its services with `"per-request"`, stay open until the stream of server-sent events ends. An
+ * subscription, and its services with `"per-request"`, stay open until the stream or WebSocket ends. An
  * application that needs no services, for example `yield* Session.Application` in a capability, needs no layer.
  *
  * With `"per-request"`, the layer can read the head of the request from `Remote.IncomingRequest`, for example to
@@ -80,23 +96,139 @@ export function toWebHandler<R, E>(
   app: App.App<R>,
   layer: Layer.Layer<R, E, IncomingRequest>,
   options: Options & { readonly services: "per-request" },
-): (request: Request) => Promise<Response>;
-export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, options: Options): (request: Request) => Promise<Response>;
-export function toWebHandler(app: App.App<never>, options: Options): (request: Request) => Promise<Response>;
+): WebHandler;
+export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, options: Options): WebHandler;
+export function toWebHandler(app: App.App<never>, options: Options): WebHandler;
 export function toWebHandler<R, E>(
   ...args: [app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options] | [app: App.App<never>, options: Options]
-): (request: Request) => Promise<Response> {
+): WebHandler {
   return args.length === 2 ? webHandler(args[0], Layer.empty, args[1]) : webHandler(...args);
 }
 
-function webHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options) {
-  const { answer } = answerWith(layer, options.services);
-  return async (request: Request): Promise<Response> => {
+function webHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options): WebHandler {
+  const { answer, openContext } = answerWith(layer, options.services);
+  const ws = createHttpWebSocket(
+    {
+      async open(initRequest) {
+        const opened = await openContext(initRequest);
+        if ("refusal" in opened) return { refusal: opened.refusal };
+        return { session: await opened.run(openWsSession(app, options, opened.release)) };
+      },
+    },
+    options,
+  );
+
+  const handleRequest = async (request: Request): Promise<Response> => {
+    if (isHttpWsUpgrade(request)) return ws.handleUpgrade(request);
     const body = await admitted("http", request, options);
     if (body instanceof Response) return body;
     return answer(request, (scope) => respond(app, request, body.text, options, scope));
   };
+
+  const handler: WebHandler = Object.assign(handleRequest, { webSocket: ws.serve });
+  ws.register(handler);
+  return handler;
 }
+
+/**
+ * Serve an already-upgraded WebSocket connection for `request` using the services in the Effect context.
+ * The services must stay open until this Effect completes.
+ */
+export const handleWebSocket = <R>(app: App.App<R>, request: Request, socket: HttpWebSocket, options: Options): Effect.Effect<void, never, R> =>
+  Effect.flatMap(Effect.context<R>(), (context) =>
+    Effect.promise(() =>
+      serveHttpWebSocket(
+        request,
+        socket,
+        {
+          open: async () => ({
+            session: await Effect.runPromise(openWsSession(app, options, () => Promise.resolve()).pipe(Effect.provideContext(context))),
+          }),
+        },
+        {
+          maximumBytes: options.maximumBytes,
+          keepaliveMs: options.keepaliveMs,
+          connectionInitTimeoutMs: options.connectionInitTimeoutMs,
+        },
+      ),
+    ),
+  );
+
+const openWsSession = <R>(app: App.App<R>, options: Options, release: () => Promise<void>): Effect.Effect<WsSession, never, R> =>
+  Effect.gen(function* () {
+    const context = yield* Effect.context<R>();
+    const sessionScope = yield* Scope.make();
+    const session = yield* Session.make(app, { target: options.target ?? "api", eventBuffer: options.eventBuffer }).pipe(Scope.provide(sessionScope));
+    const run = <A, E>(effect: Effect.Effect<A, E, R>) => Effect.runPromise(Effect.provideContext(effect, context));
+    let sessionClosed = false;
+
+    const wsSession: WsSession = {
+      async subscribe(event, input, resume, sink, signal) {
+        const subScope = Effect.runSync(Scope.make());
+        const closeSubScope = () => Effect.runPromise(Scope.close(subScope, Exit.void));
+        if (resume.cursor !== undefined && typeof resume.cursor !== "string") {
+          await closeSubScope();
+          if (sessionClosed || signal.aborted) return callFailure("cancelled", "The subscription was cancelled.");
+          const served = (app.events ?? []).some((each) => each.id === event && each.audience.includes(session.target));
+          return served
+            ? callFailure("invalid-input", "cursor must be a string.")
+            : callFailure("unknown-capability", `There is no event ${event}.`);
+        }
+        const maxAgeMs =
+          resume.maxAgeMs === undefined ? undefined : typeof resume.maxAgeMs === "number" ? resume.maxAgeMs : Number.NaN;
+        const started = await run(
+          Effect.result(
+            session
+              .subscribe(event, input, {
+                ...(resume.cursor === undefined ? {} : { cursor: resume.cursor }),
+                ...(maxAgeMs === undefined ? {} : { maxAgeMs }),
+              })
+              .pipe(Scope.provide(subScope)),
+          ),
+        );
+        if (started._tag === "Failure") {
+          await closeSubScope();
+          return callFailure(started.failure.kind, started.failure.message);
+        }
+        const stream = started.success;
+        return {
+          cancel: () => void closeSubScope(),
+          start: async () => {
+            try {
+              const result = await run(
+                Effect.exit(
+                  Stream.runForEach(stream, (occurrence) =>
+                    Effect.sync(() => {
+                      if (!signal.aborted) sink.onNext(occurrence);
+                    }),
+                  ),
+                ).pipe(cancelOnAbort(signal)),
+              );
+              if (signal.aborted || !Exit.isExit(result)) return;
+              if (Exit.isSuccess(result)) {
+                sink.onComplete();
+              } else {
+                const error = Cause.findErrorOption(result.cause);
+                if (error._tag === "Some" && error.value instanceof Session.CallFailed) {
+                  sink.onError(callFailure(error.value.kind, error.value.message));
+                } else {
+                  sink.onError(callFailure("internal", "The event failed."));
+                }
+              }
+            } finally {
+              await closeSubScope();
+            }
+          },
+        };
+      },
+      close: async () => {
+        sessionClosed = true;
+        await Effect.runPromise(Scope.close(sessionScope, Exit.void));
+      },
+      release,
+    };
+    return wsSession;
+  });
 
 /**
  * Answer one API request with a new session. The request is screened and its body is bounded, as in `toWebHandler`.
@@ -199,4 +331,3 @@ const subscribe = <R>(
     );
     return eventStream(body, request, scope);
   });
-

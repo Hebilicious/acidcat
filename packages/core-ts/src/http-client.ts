@@ -1,8 +1,14 @@
 import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
+import { HttpWsPool } from "@acid-cat/shared-ts/http-ws-client";
+import type { WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
 import { AVAILABLE, CALL_FAILURE_KINDS, CallFailureError, callFailure, isJsonObject, isOccurrence, SSE_MEDIA_TYPE, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CallFailureKind, Occurrence } from "@acid-cat/spec-ts";
 
 import type { Provider, SubscribeOptions } from "./provider.ts";
+
+export type { HttpClientWebSocket, WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
+
+export type HttpEventTransport = "sse" | "websocket";
 
 export interface HttpClientOptions {
   /**
@@ -12,6 +18,10 @@ export interface HttpClientOptions {
   readonly headers?: Readonly<Record<string, string>> | undefined;
   /** The function that sends the requests. The default is the global `fetch`. */
   readonly fetch?: typeof fetch | undefined;
+  /** How `subscribe` connects to events: `"sse"` (default) or `"websocket"` (multiplexed over `GET {base}/events`). */
+  readonly events?: HttpEventTransport | undefined;
+  /** The factory that opens a WebSocket when `events` is `"websocket"`. The default uses the global `WebSocket`. */
+  readonly webSocket?: WebSocketFactory | undefined;
 }
 
 /**
@@ -47,6 +57,9 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
     }
   }
   const send = options.fetch ?? fetch;
+  const headerEntries: Record<string, string> = {};
+  for (const [name, value] of Object.entries(options.headers ?? {})) headerEntries[name] = value;
+  const wsPool = options.events === "websocket" ? new HttpWsPool({ base, headers: headerEntries, webSocket: options.webSocket }) : undefined;
   const notAnswering = () => callFailure("unavailable", `The server at ${base} does not answer.`);
 
   async function request(method: "GET" | "POST", path: string, init: { readonly body?: unknown; readonly signal?: AbortSignal | undefined; readonly lastEventId?: string | undefined }): Promise<Response | CallFailure> {
@@ -111,6 +124,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       return notAnAnswer;
     },
     async subscribe(id, input, subscribeOptions = {}) {
+      if (wsPool !== undefined) return subscribeWebSocket(wsPool, id, input, subscribeOptions);
       const query = subscribeOptions.maxAgeMs === undefined ? "" : `?maxAgeMs=${encodeURIComponent(String(subscribeOptions.maxAgeMs))}`;
       const response = await request("POST", `/events/${encodeURIComponent(id)}${query}`, {
         body: input,
@@ -268,5 +282,78 @@ async function* occurrencesOf(body: ReadableStream<Uint8Array>, signal: AbortSig
   } finally {
     await reader.cancel().catch(() => undefined);
   }
+}
+
+type WsEvent =
+  | { readonly kind: "next"; readonly occurrence: Occurrence }
+  | { readonly kind: "complete" }
+  | { readonly kind: "error"; readonly failure: CallFailure };
+
+async function subscribeWebSocket(
+  pool: HttpWsPool,
+  id: string,
+  input: unknown,
+  options: SubscribeOptions,
+): Promise<AsyncGenerator<Occurrence> | CallFailure> {
+  const queue: WsEvent[] = [];
+  let wake: (() => void) | undefined;
+  let ended = false;
+  const push = (event: WsEvent) => {
+    if (ended) return;
+    if (event.kind !== "next") ended = true;
+    queue.push(event);
+    const resume = wake;
+    wake = undefined;
+    resume?.();
+  };
+
+  const started = await pool.subscribe(
+    id,
+    input,
+    {
+      ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
+      ...(options.maxAgeMs === undefined ? {} : { maxAgeMs: options.maxAgeMs }),
+    },
+    {
+      onNext: (occurrence) => push({ kind: "next", occurrence }),
+      onComplete: () => push({ kind: "complete" }),
+      onError: (failure) => push({ kind: "error", failure }),
+    },
+    options.signal,
+  );
+  if ("kind" in started) return started;
+
+  const { cancel } = started;
+  const onAbort = () => {
+    cancel();
+    push({ kind: "complete" });
+  };
+  options.signal?.addEventListener("abort", onAbort, { once: true });
+
+  async function* stream(): AsyncGenerator<Occurrence> {
+    try {
+      for (;;) {
+        while (queue.length === 0) {
+          if (aborted(options.signal)) return;
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+        }
+        const event = queue.shift();
+        if (event === undefined) continue;
+        if (event.kind === "next") yield event.occurrence;
+        else if (event.kind === "complete") return;
+        else {
+          if (aborted(options.signal)) return;
+          throw new CallFailureError(event.failure);
+        }
+      }
+    } finally {
+      options.signal?.removeEventListener("abort", onAbort);
+      cancel();
+    }
+  }
+
+  return stream();
 }
 

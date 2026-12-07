@@ -313,6 +313,23 @@ impl<C: Send + Sync + 'static> Contexts<C> {
 #[derive(Clone)]
 struct ServerClosing(CancellationToken);
 
+#[derive(Clone)]
+struct ServerTasks(TaskTracker);
+
+pub(crate) fn server_closing(parts: &http::request::Parts) -> Option<CancellationToken> {
+    parts
+        .extensions
+        .get::<ServerClosing>()
+        .map(|closing| closing.0.clone())
+}
+
+pub(crate) fn server_tasks(parts: &http::request::Parts) -> Option<TaskTracker> {
+    parts
+        .extensions
+        .get::<ServerTasks>()
+        .map(|tasks| tasks.0.clone())
+}
+
 /// Close the session of a subscription request when its server starts to close, so that its subscriptions end as
 /// complete (spec/surfaces/README.md#remote-surfaces).
 pub(crate) fn close_with_server<C: Send + Sync + 'static>(
@@ -530,7 +547,12 @@ fn run(listener: impl Listener, routes: Routes) -> Running {
                 accepted = listener.accept() => accepted,
             };
             let Ok(stream) = accepted else { continue };
-            connections.spawn(serve_connection(stream, routes.clone(), stopped.clone()));
+            connections.spawn(serve_connection(
+                stream,
+                routes.clone(),
+                stopped.clone(),
+                connections.clone(),
+            ));
         }
         drop(listener);
         connections.close();
@@ -543,11 +565,14 @@ async fn serve_connection(
     stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
     routes: Arc<Routes>,
     stopped: CancellationToken,
+    tasks: TaskTracker,
 ) {
     let (opened, mut open_responses) = watch::channel(0_usize);
     let closing = ServerClosing(stopped.clone());
+    let server_tasks = ServerTasks(tasks);
     let service = hyper::service::service_fn(move |mut request: Request<hyper::body::Incoming>| {
         request.extensions_mut().insert(closing.clone());
+        request.extensions_mut().insert(server_tasks.clone());
         let routes = routes.clone();
         opened.send_modify(|open| *open += 1);
         let opened = opened.clone();
@@ -558,7 +583,8 @@ async fn serve_connection(
         }
     });
     let connection = hyper::server::conn::http1::Builder::new()
-        .serve_connection(hyper_util::rt::TokioIo::new(stream), service);
+        .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+        .with_upgrades();
     tokio::pin!(connection);
     let closed_with_no_open_response = async {
         stopped.cancelled().await;

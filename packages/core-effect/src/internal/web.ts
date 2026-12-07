@@ -15,22 +15,33 @@ export function servedLike(copy: Request, request: Request): Request {
 
 export function answerWith<R, E>(layer: Layer.Layer<R, E, IncomingRequest>, services: "shared" | "per-request" | undefined) {
   const runtime = services === "per-request" ? undefined : ManagedRuntime.make(Layer.provide(layer, Layer.succeed(IncomingRequest, noRequest)));
-  const answer = async <AE>(request: Request, answer: (scope: Scope.Closeable, keep: Keep) => Effect.Effect<Response, AE, R>): Promise<Response> => {
-    const scope = Effect.runSync(Scope.make());
-    if (runtime !== undefined) return runtime.runPromise(answer(scope, keepNothing));
+  const buildPerRequest = async (request: Request) => {
     const servicesScope = Effect.runSync(Scope.make());
     const built = await Effect.runPromiseExit(Layer.buildWithScope(layer, servicesScope).pipe(Effect.provideService(IncomingRequest, headOf(request))));
     if (Exit.isFailure(built)) {
       await Effect.runPromise(Scope.close(servicesScope, built));
-      await Effect.runPromise(Scope.close(scope, built));
       const failure = Cause.findErrorOption(built.cause);
-      if (failure._tag === "Some" && failure.value instanceof Refusal) return refusalResponse(failure.value);
-      return Effect.runPromise(Effect.failCause(built.cause));
+      if (failure._tag === "Some" && failure.value instanceof Refusal) return { refusal: failure.value } as const;
+      return { cause: built.cause } as const;
+    }
+    return { servicesScope, context: built.value } as const;
+  };
+  const answer = async <AE>(request: Request, answer: (scope: Scope.Closeable, keep: Keep) => Effect.Effect<Response, AE, R>): Promise<Response> => {
+    const scope = Effect.runSync(Scope.make());
+    if (runtime !== undefined) return runtime.runPromise(answer(scope, keepNothing));
+    const opened = await buildPerRequest(request);
+    if ("refusal" in opened) {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+      return refusalResponse(opened.refusal);
+    }
+    if ("cause" in opened) {
+      await Effect.runPromise(Scope.close(scope, Exit.failCause(opened.cause)));
+      return Effect.runPromise(Effect.failCause(opened.cause));
     }
     let holders = 1;
     const release = Effect.suspend(() => {
       holders -= 1;
-      return holders === 0 ? Scope.close(servicesScope, Exit.void) : Effect.void;
+      return holders === 0 ? Scope.close(opened.servicesScope, Exit.void) : Effect.void;
     });
     Effect.runSync(Scope.addFinalizer(scope, release));
     const keep: Keep = (holder) =>
@@ -38,12 +49,29 @@ export function answerWith<R, E>(layer: Layer.Layer<R, E, IncomingRequest>, serv
         holders += 1;
         return Scope.addFinalizer(holder, release);
       });
-    return Effect.runPromise(Effect.provideContext(answer(scope, keep), built.value));
+    return Effect.runPromise(Effect.provideContext(answer(scope, keep), opened.context));
+  };
+  const openContext = async (
+    request: Request,
+  ): Promise<{ readonly refusal: Refusal } | { readonly run: <A, AE>(effect: Effect.Effect<A, AE, R>) => Promise<A>; readonly release: () => Promise<void> }> => {
+    if (runtime !== undefined) {
+      return {
+        run: (effect) => runtime.runPromise(effect),
+        release: () => Promise.resolve(),
+      };
+    }
+    const opened = await buildPerRequest(request);
+    if ("refusal" in opened) return { refusal: opened.refusal };
+    if ("cause" in opened) return Effect.runPromise(Effect.failCause(opened.cause));
+    return {
+      run: (effect) => Effect.runPromise(Effect.provideContext(effect, opened.context)),
+      release: () => Effect.runPromise(Scope.close(opened.servicesScope, Exit.void)),
+    };
   };
   const dispose = async (): Promise<void> => {
     if (runtime !== undefined) await runtime.dispose();
   };
-  return { answer, dispose };
+  return { answer, openContext, dispose };
 }
 
 const noRequest = { method: "", url: "", headers: new Headers() };

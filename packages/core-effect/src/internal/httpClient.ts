@@ -1,7 +1,9 @@
 import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
+import { HttpWsPool } from "@acid-cat/shared-ts/http-ws-client";
+import type { WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
 import { CALL_FAILURE_KINDS, callFailure, isOccurrence, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import type { CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
-import { Context, Effect, Layer, Option, Result, Schema, Stream } from "effect";
+import { Cause, Context, Effect, Layer, Option, Queue, Result, Schema, Scope, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { HttpClientResponse } from "effect/http";
 
@@ -9,6 +11,9 @@ import type { Listed, Shape } from "../Provider.ts";
 import { CallFailed } from "../Session.ts";
 
 export type { Listed } from "../Provider.ts";
+export type { HttpClientWebSocket, WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
+
+export type HttpEventTransport = "sse" | "websocket";
 
 /**
  * A client of the HTTP surface of a server. It is a provider of the target of the server: `capabilities` is
@@ -36,6 +41,10 @@ export interface ClientOptions {
    * Unix socket. The client builds the layer for each request, and keeps it until the response is read.
    */
   readonly layer?: Layer.Layer<HttpClient.HttpClient> | undefined;
+  /** How `subscribe` connects to events: `"sse"` (default) or `"websocket"` (multiplexed over `GET {base}/events`). */
+  readonly events?: HttpEventTransport | undefined;
+  /** The factory that opens a WebSocket when `events` is `"websocket"`. The default uses the global `WebSocket`. */
+  readonly webSocket?: WebSocketFactory | undefined;
 }
 
 export function make(base: string, options: ClientOptions = {}): Client {
@@ -49,6 +58,9 @@ export function make(base: string, options: ClientOptions = {}): Client {
     }
   }
   const layer = options.layer ?? FetchHttpClient.layer;
+  const headerEntries: Record<string, string> = {};
+  for (const [name, value] of Object.entries(options.headers ?? {})) headerEntries[name] = value;
+  const wsPool = options.events === "websocket" ? new HttpWsPool({ base: root, headers: headerEntries, webSocket: options.webSocket }) : undefined;
   const unreachable = callFailure("unavailable", `The server at ${root} does not answer.`);
 
   const send = (method: "GET" | "POST", path: string, body: unknown, extra: Readonly<Record<string, string>> = {}) =>
@@ -84,6 +96,7 @@ export function make(base: string, options: ClientOptions = {}): Client {
 
   const subscribe = (id: string, input: unknown, resume: Resume = {}) =>
     Effect.gen(function* () {
+      if (wsPool !== undefined) return yield* subscribeWebSocket(wsPool, id, input, resume);
       if (resume.cursor !== undefined && !isHeaderValue(resume.cursor)) {
         return yield* new CallFailed(callFailure("invalid-input", "The cursor must contain only visible ASCII characters, spaces and tabs."));
       }
@@ -97,6 +110,40 @@ export function make(base: string, options: ClientOptions = {}): Client {
 
   return { base: root, capabilities, invoke, subscribe };
 }
+
+const subscribeWebSocket = (
+  pool: HttpWsPool,
+  id: string,
+  input: unknown,
+  resume: Resume,
+): Effect.Effect<Stream.Stream<Occurrence, CallFailed>, CallFailed, Scope.Scope> =>
+  Effect.gen(function* () {
+    const queue = yield* Queue.unbounded<Occurrence, CallFailed | Cause.Done>();
+    const started = yield* Effect.tryPromise({
+      try: (signal) =>
+        pool.subscribe(
+          id,
+          input,
+          resume,
+          {
+            onNext: (occurrence) => {
+              Queue.offerUnsafe(queue, occurrence);
+            },
+            onComplete: () => {
+              Effect.runSync(Queue.end(queue));
+            },
+            onError: (failure) => {
+              Effect.runSync(Queue.fail(queue, new CallFailed(failure)));
+            },
+          },
+          signal,
+        ),
+      catch: () => new CallFailed(broken),
+    });
+    if ("kind" in started) return yield* new CallFailed(started);
+    yield* Effect.addFinalizer(() => Effect.sync(() => started.cancel()));
+    return Stream.fromQueue(queue).pipe(Stream.ensuring(Effect.sync(() => started.cancel())));
+  });
 
 const CallFailureSchema = Schema.Struct({ kind: Schema.Literals(CALL_FAILURE_KINDS), message: Schema.String });
 

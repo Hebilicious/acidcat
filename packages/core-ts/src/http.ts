@@ -1,14 +1,18 @@
+import { createHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
+import type { HttpWebSocket, WsSession } from "@acid-cat/shared-ts/http-ws";
 import { admitted, jsonResponse, pathUnder, refusalResponse } from "@acid-cat/shared-ts/remote";
-import { CallFailureError, callFailure, httpEventMessage, httpStatus, isCallFailure, KEEPALIVE_MS, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
+import { CallFailureError, callFailure, httpEventMessage, httpStatus, isCallFailure, isHttpWsUpgrade, KEEPALIVE_MS, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import type { CallFailure } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
 import { openContext } from "./context.ts";
 import type { ContextOption } from "./context.ts";
-import { createSession, isApplication, maxAgeOfText, subscribeWithMaxAge } from "./session.ts";
+import { createSession, isApplication, maxAgeOf, maxAgeOfText, subscribeWithMaxAge } from "./session.ts";
 import type { Session } from "./session.ts";
 import { closeWithServer } from "./server-closing.ts";
 import { idlePuller, textStream } from "./stream.ts";
+
+export type { HttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 
 export type HttpOptions<Context> = HttpSettings & ContextOption<Context>;
 
@@ -22,12 +26,26 @@ export interface HttpSettings {
   readonly base?: string | undefined;
   /** Serve `GET {base}/catalog`. The default is `true`. */
   readonly serveCatalog?: boolean | undefined;
-  /** The maximum size of a request body, in bytes. The default is 1 MiB. */
+  /** The maximum size of a request body or WebSocket message, in bytes. The default is 1 MiB. */
   readonly maximumBytes?: number | undefined;
-  /** The time with nothing sent on the stream of a subscription after which the surface sends a comment line, in milliseconds. The default is 15 seconds. */
+  /**
+   * The time with nothing sent on a subscription stream or WebSocket after which the surface sends a keepalive, in
+   * milliseconds. The default is 15 seconds. Set to `0` on a WebSocket to send no unsolicited pings.
+   */
   readonly keepaliveMs?: number | undefined;
+  /**
+   * The time in milliseconds to wait for `connection_init` after a WebSocket upgrades. The default is 5000 ms.
+   * Set to `0` to disable the timeout.
+   */
+  readonly connectionInitTimeoutMs?: number | undefined;
   /** The number of occurrences that each subscription keeps for a client that reads slowly. The default is 256. */
   readonly bufferLimit?: number | undefined;
+}
+
+export interface HttpHandler {
+  (request: Request): Promise<Response>;
+  /** Serve an already-upgraded WebSocket connection for `request`. */
+  readonly webSocket: (request: Request, socket: HttpWebSocket) => Promise<void>;
 }
 
 /**
@@ -35,24 +53,29 @@ export interface HttpSettings {
  * `createContext` can refuse a request: then the handler answers with the refusal, and opens no session. Give the
  * `application` of a call or a subscription to serve the application of its session, with the context of its session.
  */
-export function httpHandler(application: Application, settings: HttpSettings): (request: Request) => Promise<Response>;
-export function httpHandler<Context>(app: App<Context>, options: HttpOptions<Context>): (request: Request) => Promise<Response>;
-export function httpHandler<Context>(app: App<Context> | Application, options: HttpOptions<Context> | HttpSettings): (request: Request) => Promise<Response> {
+export function httpHandler(application: Application, settings: HttpSettings): HttpHandler;
+export function httpHandler<Context>(app: App<Context>, options: HttpOptions<Context>): HttpHandler;
+export function httpHandler<Context>(app: App<Context> | Application, options: HttpOptions<Context> | HttpSettings): HttpHandler {
   if (isApplication(app)) return app.use((served, context) => httpHandler(served, { ...options, context, createContext: undefined }));
   if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
-  return async (request: Request): Promise<Response> => {
-    const body = await admitted("http", request, options);
+  const resolved = options;
+  const ws = createHttpWebSocket(wsBackend(app, resolved), resolved);
+
+  const handle = async (request: Request): Promise<Response> => {
+    if (isHttpWsUpgrade(request)) return ws.handleUpgrade(request);
+
+    const body = await admitted("http", request, resolved);
     if (body instanceof Response) return body;
 
     const url = new URL(request.url);
-    const path = pathUnder(url.pathname, options.base ?? "");
-    const opened = await openContext<Context>(options, request);
+    const path = pathUnder(url.pathname, resolved.base ?? "");
+    const opened = await openContext<Context>(resolved, request);
     if ("refusal" in opened) return refusalResponse(opened.refusal);
     const session = createSession(app, {
-      target: options.target ?? "api",
+      target: resolved.target ?? "api",
       context: opened.context,
-      toJsonSchema: options.toJsonSchema,
-      ...(options.bufferLimit === undefined ? {} : { bufferLimit: options.bufferLimit }),
+      toJsonSchema: resolved.toJsonSchema,
+      ...(resolved.bufferLimit === undefined ? {} : { bufferLimit: resolved.bufferLimit }),
     });
     const close = async () => {
       await session.dispose();
@@ -67,7 +90,7 @@ export function httpHandler<Context>(app: App<Context> | Application, options: H
         );
       }
       if (request.method === "GET" && path === "/events") return jsonResponse(200, [...session.eventHandles.keys()].map((id) => ({ id })));
-      if (request.method === "GET" && path === "/catalog" && options.serveCatalog !== false) return jsonResponse(200, session.catalog);
+      if (request.method === "GET" && path === "/catalog" && resolved.serveCatalog !== false) return jsonResponse(200, session.catalog);
       const route = request.method === "POST" && path !== undefined ? postRoute(path) : undefined;
       if (route === undefined) return jsonResponse(404, callFailure("unknown-capability", "There is no such route."));
 
@@ -84,13 +107,72 @@ export function httpHandler<Context>(app: App<Context> | Application, options: H
         const outcome = await session.invoke(id, input, { signal: request.signal });
         return jsonResponse(httpStatus(outcome), isCallFailure(outcome) ? failureBody(outcome) : outcome);
       }
-      const subscribed = await subscribe(session, id, input, url, request, { keepaliveMs: options.keepaliveMs ?? KEEPALIVE_MS, close });
+      const subscribed = await subscribe(session, id, input, url, request, { keepaliveMs: resolved.keepaliveMs ?? KEEPALIVE_MS, close });
       streamOwnsClose = subscribed.streamOwnsClose;
       return subscribed.response;
     } finally {
       if (!streamOwnsClose) await close();
     }
   };
+
+  const handler: HttpHandler = Object.assign(handle, { webSocket: ws.serve });
+  ws.register(handler);
+  return handler;
+}
+
+function wsBackend<Context>(app: App<Context>, options: HttpOptions<Context>) {
+  return {
+    async open(initRequest: Request) {
+      const opened = await openContext<Context>(options, initRequest);
+      if ("refusal" in opened) return { refusal: opened.refusal };
+      const session = createSession(app, {
+        target: options.target ?? "api",
+        context: opened.context,
+        toJsonSchema: options.toJsonSchema,
+        ...(options.bufferLimit === undefined ? {} : { bufferLimit: options.bufferLimit }),
+      });
+      const wsSession: WsSession = {
+        async subscribe(event, input, resume, sink, signal) {
+          if (resume.cursor !== undefined && typeof resume.cursor !== "string") {
+            return invalidResumeFailure(session, event, signal, "cursor must be a string.");
+          }
+          const maxAge =
+            resume.maxAgeMs === undefined ? { kind: "absent" as const } : resume.maxAgeMs === null ? { kind: "invalid" as const } : maxAgeOf(resume.maxAgeMs);
+          const subscribed = await subscribeWithMaxAge(session, event, input, {
+            signal,
+            cursor: resume.cursor,
+            maxAge,
+          });
+          if ("kind" in subscribed) return subscribed;
+          return {
+            cancel: () => void subscribed.return(),
+            start: async () => {
+              try {
+                for await (const occurrence of subscribed) {
+                  if (signal.aborted) return;
+                  sink.onNext(occurrence);
+                }
+                if (!signal.aborted) sink.onComplete();
+              } catch (error) {
+                if (!signal.aborted) sink.onError(callFailureOf(error));
+              } finally {
+                await subscribed.return();
+              }
+            },
+          };
+        },
+        close: () => session.dispose(),
+        release: () => opened.release(),
+      };
+      return { session: wsSession };
+    },
+  };
+}
+
+function invalidResumeFailure(session: Session, id: string, signal: AbortSignal, message: string): CallFailure {
+  if (session.signal.aborted || signal.aborted) return callFailure("cancelled", "The subscription was cancelled.");
+  if (!session.eventHandles.has(id)) return callFailure("unknown-capability", `There is no event ${id}.`);
+  return callFailure("invalid-input", message);
 }
 
 function postRoute(path: string): { readonly kind: "capability" | "event"; readonly id: string } | undefined {
@@ -166,4 +248,3 @@ function callFailureOf(error: unknown): CallFailure {
 }
 
 const failureBody = (failure: CallFailure) => ({ kind: failure.kind, message: failure.message });
-

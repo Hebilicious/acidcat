@@ -110,6 +110,7 @@
     "@acid-cat/catalog": "workspace:*",
     "@acid-cat/mcp-handshake": "workspace:*",
     "@acid-cat/spec-ts": "workspace:*",
+    "ws": "catalog:",
     "yaml": "catalog:"
   },
   "peerDependencies": {
@@ -126,6 +127,7 @@
     "@acid-cat/shared-ts": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@types/node": "catalog:",
+    "@types/ws": "catalog:",
     "effect": "catalog:",
     "esbuild": "catalog:",
     "playwright": "catalog:",
