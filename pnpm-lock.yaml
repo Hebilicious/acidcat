@@ -222,8 +222,8 @@ catalogs:
       specifier: 8.18.2
       version: 8.18.2
     '@vaporpress/cloudflare':
-      specifier: 0.4.0
-      version: 0.4.0
+      specifier: 0.4.1
+      version: 0.4.1
     '@xstate/vue':
       specifier: 6.0.0-alpha.3
       version: 6.0.0-alpha.3
@@ -306,8 +306,8 @@ catalogs:
       specifier: 7.0.2
       version: 7.0.2
     vaporpress:
-      specifier: 0.4.0
-      version: 0.4.0
+      specifier: 0.4.1
+      version: 0.4.1
     vite:
       specifier: 8.3.8
       version: 8.3.8
@@ -423,7 +423,7 @@ importers:
         version: 4.6.0
       vaporpress:
         specifier: 'catalog:'
-        version: 0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
+        version: 0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       vite:
         specifier: 'catalog:'
         version: 8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)
@@ -813,7 +813,7 @@ importers:
         version: 0.187.0
       vaporpress:
         specifier: 'catalog:'
-        version: 0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
+        version: 0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       vue:
         specifier: 'catalog:'
         version: 3.6.0-rc.17(typescript@7.0.2)
@@ -853,7 +853,7 @@ importers:
         version: 0.187.0
       '@vaporpress/cloudflare':
         specifier: 'catalog:'
-        version: 0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
+        version: 0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       axe-core:
         specifier: 'catalog:'
         version: 4.14.0
@@ -4852,18 +4852,18 @@ packages:
       webpack:
         optional: true
 
-  '@vaporpress/acidcat@0.4.0':
-    resolution: {integrity: sha512-oD05uggKhkL9eH7yPluyKxHc2kVRKui7rv4266IoV3WVGwNLAAjv/3buhEBFfId6oQpOVSyYXHeHY4mlFKdfXw==}
+  '@vaporpress/acidcat@0.4.1':
+    resolution: {integrity: sha512-ZfChrvlBZi0bjDNL+HUAeJw0opekF6/k9h+J6MUTsh1Fl7zi9fmfg+AhNan0PiKmaXMXgXmVjc0Hq9HhFrocag==}
     engines: {node: '>=26'}
 
-  '@vaporpress/cloudflare@0.4.0':
-    resolution: {integrity: sha512-UkMRSr78ns7opLR3NH/oubW4MLScEj/mB3Os5rht4BntYmhrXkDeiSR/YnPeBvSGRmm+Dcj/Ph+o/jwEZlaNMw==}
+  '@vaporpress/cloudflare@0.4.1':
+    resolution: {integrity: sha512-vJzwgzIINyPldaCRWRgwD9nOEvVePGWHim/pscF1bfu6SC6i5+RJZ8U6i2TfYQXkmHty4NqGl51j/17cP0iGmQ==}
     engines: {node: '>=26'}
     peerDependencies:
       vite: ^8.3.8
 
-  '@vaporpress/core@0.4.0':
-    resolution: {integrity: sha512-3mQxY1Wgt4gfR2OIy0OriPj14VOFdb9FU16obVt1GtJHq/1CiUK7TUJyMHQ08lTqvBvsJoJ2e2v7+JpioB086g==}
+  '@vaporpress/core@0.4.1':
+    resolution: {integrity: sha512-GBmyITy/p28xVwPamIY6ZdGJvtJ+66cwL2tj4B0yvpJsfIUhZ3V/DGJU0B4RPT9+DALuSfGviEDzvVZDLNImSw==}
     engines: {node: '>=26'}
     peerDependencies:
       vite: ^8.3.8
@@ -9163,8 +9163,8 @@ packages:
   utopia-core@1.6.0:
     resolution: {integrity: sha512-1t74XWRugoMxwbPufCBlBRBfp4ebwXh9dLRoEEywAroO3prOQUyGykX4G4o5kHyX5PbfB3Zly1AjP2epeq6ycA==}
 
-  vaporpress@0.4.0:
-    resolution: {integrity: sha512-oezgec96rv3+my/8ijB2Cs8Iar0h4mj/zn1piQkabHO15xEEK8tbOp2RvbEdmoKuplF5lKoxd4UxjeqvJqTebg==}
+  vaporpress@0.4.1:
+    resolution: {integrity: sha512-e6HnCfc3bQRubdFQHPGf/9vqyxAQCvhPu1nKJRl68P+JQMQVooDY2oqWuu29J5fh61T9+MrH4thwzp0wF133Rg==}
     engines: {node: '>=26'}
     peerDependencies:
       vite: ^8.3.8
@@ -13688,10 +13688,10 @@ snapshots:
       - rollup
       - unloader
 
-  '@vaporpress/acidcat@0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))':
+  '@vaporpress/acidcat@0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))':
     dependencies:
       '@acid-cat/core-ts': 0.27.2
-      '@vaporpress/core': 0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
+      '@vaporpress/core': 0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       zod: 4.6.7
     transitivePeerDependencies:
       - '@farmfe/core'
@@ -13709,10 +13709,10 @@ snapshots:
       - vue
       - webpack
 
-  '@vaporpress/acidcat@0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))':
+  '@vaporpress/acidcat@0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))':
     dependencies:
       '@acid-cat/core-ts': 0.27.2
-      '@vaporpress/core': 0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
+      '@vaporpress/core': 0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       zod: 4.6.7
     transitivePeerDependencies:
       - '@farmfe/core'
@@ -13730,9 +13730,9 @@ snapshots:
       - vue
       - webpack
 
-  '@vaporpress/cloudflare@0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))':
+  '@vaporpress/cloudflare@0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))':
     dependencies:
-      '@vaporpress/core': 0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
+      '@vaporpress/core': 0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       cf: 1.0.0-rc.7(@types/node@26.6.6)
       vite: 8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)
     transitivePeerDependencies:
@@ -13753,7 +13753,7 @@ snapshots:
       - vue
       - webpack
 
-  '@vaporpress/core@0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))':
+  '@vaporpress/core@0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))':
     dependencies:
       '@vitejs/plugin-vue': 6.0.11(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       '@vue/compiler-sfc': 3.6.0-rc.17
@@ -13783,7 +13783,7 @@ snapshots:
       - unloader
       - webpack
 
-  '@vaporpress/core@0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))':
+  '@vaporpress/core@0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))':
     dependencies:
       '@vitejs/plugin-vue': 6.0.11(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       '@vue/compiler-sfc': 3.6.0-rc.17
@@ -19600,10 +19600,10 @@ snapshots:
 
   utopia-core@1.6.0: {}
 
-  vaporpress@0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2)):
+  vaporpress@0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2)):
     dependencies:
-      '@vaporpress/acidcat': 0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
-      '@vaporpress/core': 0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
+      '@vaporpress/acidcat': 0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
+      '@vaporpress/core': 0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       vite: 8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)
       vue: 3.6.0-rc.17(typescript@7.0.2)
     transitivePeerDependencies:
@@ -19620,10 +19620,10 @@ snapshots:
       - unloader
       - webpack
 
-  vaporpress@0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2)):
+  vaporpress@0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2)):
     dependencies:
-      '@vaporpress/acidcat': 0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
-      '@vaporpress/core': 0.4.0(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
+      '@vaporpress/acidcat': 0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
+      '@vaporpress/core': 0.4.1(@types/node@26.6.6)(rolldown@1.3.1)(rollup@4.68.8)(supports-color@7.2.0)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       vite: 8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)
       vue: 3.6.0-rc.17(typescript@7.0.2)
     transitivePeerDependencies:

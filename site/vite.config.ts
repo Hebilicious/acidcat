@@ -60,7 +60,7 @@ export default defineConfig({
       extraPages: () => specPages.map((page) => ({ path: `/${page.id}`, file: fileURLToPath(new URL(`../${page.source}`, import.meta.url)) })),
       site: siteUrl,
       plugins: [
-        siteFiles({ cards: false }),
+        siteFiles({ cards: false, llmsSections: { "/docs/": "Documentation", "/spec/": "Specification" } }),
         ...(await agentPlugins(repositoryRoot)),
         cloudflare({ worker: { name: "acidcat", compatibilityDate: "2026-11-01", workersDev: true } }),
       ],
