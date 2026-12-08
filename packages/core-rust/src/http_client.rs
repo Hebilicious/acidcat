@@ -243,6 +243,16 @@ impl HttpClient {
                 format!("The server at {} does not answer.", self.base),
             )
         };
+        if let Some(cursor) = last_event_id
+            && !cursor
+                .bytes()
+                .all(|b| b == b'\t' || (0x20..=0x7e).contains(&b))
+        {
+            return Err(CallFailure::new(
+                Kind::InvalidInput,
+                "The cursor must contain only visible ASCII characters, spaces and tabs.",
+            ));
+        }
         let url: Uri = format!("{}{path}", self.base)
             .parse()
             .map_err(|_| CallFailure::new(Kind::InvalidInput, format!("{path} is not a path.")))?;

@@ -3,9 +3,9 @@ import { test } from "node:test";
 
 import { Context, Effect, Layer, Schema, Stream } from "effect";
 
-import { App, Capability, Event, Http, Mcp, Remote, Session } from "../src/index.ts";
+import { App, Capability, Event, Http, Remote, Session } from "../src/index.ts";
 import { decodeBody } from "./decode.ts";
-import { json, mcpRequest, ORIGIN } from "./mcp-client.ts";
+import { ORIGIN } from "./mcp-client.ts";
 
 class Caller extends Context.Service<Caller, { readonly name: string }>()("request-services/Caller") {}
 
@@ -56,46 +56,6 @@ function callerLayer() {
   return { counts, layer };
 }
 
-const Refused = Schema.Struct({ message: Schema.String });
-
-test("through HTTP, the capability gets the caller of the request and the target", async () => {
-  const { counts, layer } = callerLayer();
-  const handler = Http.toWebHandler(app, layer, { allowedOrigins: [ORIGIN], services: "per-request" });
-  const post = (headers: Record<string, string>) =>
-    handler(new Request(`${ORIGIN}/capabilities/who.get`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: "{}" }));
-
-  const answer = await post({ Authorization: "Bearer dashboard" });
-  assert.equal(answer.status, 200);
-  assert.deepEqual(await answer.json(), { ok: true, value: { caller: "dashboard", target: "api" } });
-  assert.deepEqual(counts, { built: 1, released: 1 }, "the services are released after the answer");
-
-  const refused = await post({});
-  assert.equal(refused.status, 401);
-  assert.equal(refused.headers.get("WWW-Authenticate"), "Bearer");
-  assert.equal(refused.headers.get("Content-Type"), "application/json");
-  assert.deepEqual(await decodeBody(Refused, refused), { message: "Give a token." });
-  assert.deepEqual(counts, { built: 1, released: 1 });
-});
-
-test("through MCP, the capability gets the caller of the request and the target", async () => {
-  const { counts, layer } = callerLayer();
-  const handler = Mcp.toWebHandler(app, layer, { name: "who", version: "0.0.0", allowedOrigins: [ORIGIN], services: "per-request" });
-  const call = (headers: Record<string, string>) => handler(mcpRequest("tools/call", { name: "who.get", arguments: {} }, { headers }));
-
-  const answer = await call({ Authorization: "Bearer bank-agent" });
-  assert.equal(answer.status, 200);
-  const result = Schema.decodeUnknownSync(Schema.Struct({ structuredContent: Who }))((await json(answer)).result);
-  assert.deepEqual(result.structuredContent, { caller: "bank-agent", target: "mcp" });
-  assert.deepEqual(counts, { built: 1, released: 1 }, "the services are released after the answer");
-
-  const refused = await call({});
-  assert.equal(refused.status, 401);
-  assert.equal(refused.headers.get("WWW-Authenticate"), "Bearer");
-  assert.deepEqual(await decodeBody(Refused, refused), { message: "Give a token." });
-  assert.deepEqual(counts, { built: 1, released: 1 });
-  await handler.dispose();
-});
-
 test("the provider of an event reads the target of its session", async () => {
   const data = await Effect.runPromise(
     Effect.gen(function* () {
@@ -105,14 +65,6 @@ test("the provider of an event reads the target of its session", async () => {
     }).pipe(Effect.scoped, Effect.provideService(Caller, { name: "nobody" })),
   );
   assert.deepEqual(data, [{ target: "app" }]);
-
-  const { layer } = callerLayer();
-  const handler = Http.toWebHandler(app, layer, { allowedOrigins: [ORIGIN], services: "per-request" });
-  const stream = await handler(
-    new Request(`${ORIGIN}/events/who.targeted`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer reader" }, body: "{}" }),
-  );
-  assert.equal(stream.status, 200);
-  assert.match(await stream.text(), /"target":"api"/);
 });
 
 test("a capability and the provider of an event serve another target of the application of their session, with the services of the session or other services", async () => {

@@ -2,7 +2,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use acid_cat_core::http::{HttpOptions, HttpSurface};
-use acid_cat_core::mcp::{McpOptions, McpSurface, PROTOCOL_VERSION};
 use acid_cat_core::remote::{Refusal, request_body};
 use acid_cat_core::{App, CapabilityDefinition, NoInput};
 use http::Request;
@@ -123,115 +122,10 @@ fn call_who(token: Option<&str>) -> Request<acid_cat_core::remote::RequestBody> 
     )
 }
 
-#[tokio::test]
-async fn through_http_the_capability_gets_the_caller_of_the_request_and_the_target() {
-    let alive = Arc::new(AtomicUsize::new(0));
-    let surface = HttpSurface::with_request_context(app(), caller(&alive), HttpOptions::default());
-
-    let (status, body) = answer(surface.handle(call_who(Some("dashboard"))).await).await;
-    assert_eq!(status, 200);
-    assert_eq!(
-        body,
-        json!({ "ok": true, "value": { "caller": "dashboard", "target": "api" } })
-    );
-    assert_eq!(
-        alive.load(Ordering::SeqCst),
-        0,
-        "the context is dropped after the answer"
-    );
-
-    let refused = surface.handle(call_who(None)).await;
-    assert_eq!(refused.headers()["www-authenticate"], "Bearer");
-    let types: Vec<_> = refused.headers().get_all("content-type").iter().collect();
-    assert_eq!(types, ["application/json"]);
-    let (status, body) = answer(refused).await;
-    assert_eq!(status, 401);
-    assert_eq!(body, json!({ "message": "Give a token." }));
-}
-
-#[tokio::test]
-async fn through_mcp_the_capability_gets_the_caller_of_the_request_and_the_target() {
-    let alive = Arc::new(AtomicUsize::new(0));
-    let surface =
-        McpSurface::with_request_context(app(), caller(&alive), McpOptions::new("who", "0.0.0"));
-    let call = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "who.get",
-            "arguments": {},
-            "_meta": { "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION },
-        },
-    });
-    let request = |token: Option<&str>| {
-        request_body(
-            post("/", token)
-                .header("accept", "application/json, text/event-stream")
-                .header("mcp-protocol-version", PROTOCOL_VERSION)
-                .header("mcp-method", "tools/call")
-                .header("mcp-name", "who.get")
-                .body(Full::new(bytes::Bytes::from(call.to_string())))
-                .expect("a request"),
-        )
-    };
-
-    let (status, body) = answer(surface.handle(request(Some("bank-agent"))).await).await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(
-        body["result"]["structuredContent"],
-        json!({ "caller": "bank-agent", "target": "mcp" })
-    );
-    assert_eq!(
-        alive.load(Ordering::SeqCst),
-        0,
-        "the context is dropped after the answer"
-    );
-
-    let refused = surface.handle(request(None)).await;
-    assert_eq!(refused.headers()["www-authenticate"], "Bearer");
-    let types: Vec<_> = refused.headers().get_all("content-type").iter().collect();
-    assert_eq!(types, ["application/json"]);
-    let (status, body) = answer(refused).await;
-    assert_eq!(status, 401);
-    assert_eq!(body, json!({ "message": "Give a token." }));
-}
-
 #[test]
 #[should_panic(expected = "from 400 to 599")]
 fn a_refusal_needs_a_status_from_400_to_599() {
     let _ = Refusal::new(200, "Not a refusal.");
-}
-
-#[tokio::test]
-async fn through_http_an_event_gets_the_target_and_the_context_lives_until_the_stream_ends() {
-    let alive = Arc::new(AtomicUsize::new(0));
-    let surface = HttpSurface::with_request_context(app(), caller(&alive), HttpOptions::default());
-    let response = surface
-        .handle(request_body(
-            post("/events/who.seen", Some("dashboard"))
-                .body(Full::new(bytes::Bytes::from("{}")))
-                .expect("a request"),
-        ))
-        .await;
-    assert_eq!(response.status(), 200);
-    let bytes = response
-        .into_body()
-        .collect()
-        .await
-        .expect("the stream")
-        .to_bytes();
-    let text = String::from_utf8_lossy(&bytes);
-    assert!(
-        text.contains(r#""caller":"dashboard""#) && text.contains(r#""target":"api""#),
-        "{text}"
-    );
-    assert!(text.contains("event: complete"), "{text}");
-    assert_eq!(
-        alive.load(Ordering::SeqCst),
-        0,
-        "the context is dropped when the stream ends"
-    );
 }
 
 #[tokio::test]

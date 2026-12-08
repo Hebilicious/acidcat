@@ -6,6 +6,8 @@ import * as App from "../src/App.ts";
 import * as Capability from "../src/Capability.ts";
 import * as Event from "../src/Event.ts";
 import type * as Provider from "../src/Provider.ts";
+import * as Remote from "../src/Remote.ts";
+import * as Session from "../src/Session.ts";
 
 export class Switch extends Context.Service<Switch, SubscriptionRef.SubscriptionRef<Availability>>()("fixture/Switch") {}
 
@@ -131,6 +133,39 @@ export const startsLayer = Layer.sync(Starts, () => {
   };
 });
 
+export interface ContextCounts {
+  acquired: number;
+  released: number;
+}
+
+export const ContextInfo = Context.Reference<{ readonly caller: string; readonly counts: ContextCounts }>("fixture/ContextInfo", {
+  defaultValue: () => ({ caller: "", counts: { acquired: 0, released: 0 } }),
+});
+
+export const CONTEXT_TOKEN = "conform-token";
+export const CONTEXT_CALLER = "conform-caller";
+
+export function requestContextFixtureLayer() {
+  const counts: ContextCounts = { acquired: 0, released: 0 };
+  const infoLayer = Layer.effect(
+    ContextInfo,
+    Effect.gen(function* () {
+      const request = yield* Remote.IncomingRequest;
+      if (request.headers.get("Authorization") !== `Bearer ${CONTEXT_TOKEN}`) {
+        return yield* Remote.refuse(401, "Give a valid token.", { "WWW-Authenticate": "Bearer" });
+      }
+      return yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          counts.acquired += 1;
+          return { caller: CONTEXT_CALLER, counts };
+        }),
+        () => Effect.sync(() => void (counts.released += 1)),
+      );
+    }),
+  );
+  return Layer.mergeAll(fixtureLayer, infoLayer);
+}
+
 export const POLL = { bufferLimit: 5 } as const;
 
 export const POLL_LEASE_MS = 1000;
@@ -188,6 +223,8 @@ const Pages = Schema.Struct({
 const Page = Schema.Struct({ items: Schema.Array(Numbered).check(Schema.isMaxLength(10)), nextCursor: Schema.NullOr(Schema.String) });
 const StartsOutput = Schema.Struct({ echo: Schema.Int, ticks: Schema.Int });
 const Repeat = Schema.Struct({ items: Schema.Array(Schema.String) });
+const ContextOutput = Schema.Struct({ caller: Schema.String, target: Schema.String, acquired: Schema.Int, released: Schema.Int });
+const ContextPayload = Schema.Struct({ caller: Schema.String, target: Schema.String });
 
 const page = ({ count, limit = 10, cursor, where }: typeof Pages.Type): typeof Page.Type => {
   const first = after(cursor);
@@ -427,6 +464,19 @@ export const fixture = App.make({
       output: Repeat,
       run: (input) => Effect.succeed(input),
     }),
+    Capability.make({
+      id: "fixture.context",
+      description: "Return the caller, target, and per-request context counts.",
+      audience: everywhere,
+      readOnly: true,
+      output: ContextOutput,
+      run: () =>
+        Effect.gen(function* () {
+          const info = yield* ContextInfo;
+          const target = yield* Session.Target;
+          return { caller: info.caller, target, acquired: info.counts.acquired, released: info.counts.released };
+        }),
+    }),
   ],
   events: [
     Event.make({
@@ -483,6 +533,20 @@ export const fixture = App.make({
       description: "Only the app target can follow this event. It never gives an occurrence.",
       audience: ["app"],
       subscribe: () => Stream.never,
+    }),
+    Event.make({
+      id: "fixture.context.stream",
+      description: "Give one occurrence with the caller and the target of the subscription, then end.",
+      audience: everywhere,
+      payload: ContextPayload,
+      subscribe: () =>
+        Stream.fromEffect(
+          Effect.gen(function* () {
+            const info = yield* ContextInfo;
+            const target = yield* Session.Target;
+            return { data: { caller: info.caller, target } };
+          }),
+        ),
     }),
   ],
 });

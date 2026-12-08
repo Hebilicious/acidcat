@@ -82,6 +82,11 @@ Through MCP, `conform` also tests poll delivery, and webhook delivery when you g
 | `--poll-buffer <n>` | The size of the poll buffer, from 1 to 97 |
 | `--poll-lease-mcp <url>`, `--poll-lease-ms <ms>` | A second MCP server with a lease time shorter than the deadline, and that lease time |
 | `--stop-server "<command>"` | Start a fresh server that writes `{ "http": "...", "mcp": "..." }` to standard output and stops cleanly on `SIGTERM` or `SIGINT`, to test that server stop ends open subscriptions as complete |
+| `--mcp-text-only <url>`, `--mcp-stdio-text-only "<command>"` | Test MCP servers mounted with `textOnly` enabled (no `outputSchema` or `structuredContent`) |
+| `--mcp-heartbeat-ms <ms>` | The default heartbeat interval of the MCP server, in milliseconds (15 000 by default) |
+| `--forwarded-cli "<command>"` | Test a forwarded CLI against a controlled upstream server (closed/broken upstream, header secrecy, interrupt propagation, bad cursor) |
+| `--cli-blocking "<command>"` | Test the interrupt grace period and second-interrupt rule with a blocking CLI fixture |
+| `--context-http <url>`, `--context-mcp <url>`, `--context-token <token>`, `--context-caller <name>` | Test per-request context caller, target, 401/4401 refusal and release through HTTP and MCP |
 | `--webhook-principal <name>`, `--webhook-cert <file>`, `--webhook-key <file>` | Turn on the webhook checks. Give all three together |
 | `--webhook-min-ttl-ms <ms>`, `--webhook-max-ttl-ms <ms>` | The webhook lifetimes of the deployment |
 | `--webhook-max-subscriptions <n>` | The limit of webhook subscriptions for one principal |

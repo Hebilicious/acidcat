@@ -27,14 +27,6 @@ func httpTestApp(t *testing.T) *acidcat.Application[string] {
 	app, err := acidcat.NewApp[string]().
 		Title("HTTP Test").
 		Target("api", "http").
-		Capability(
-			acidcat.NewCapability[string, acidcat.NoInput, map[string]any, acidcat.NoFailure]("test.who", "Return caller.").
-				Audience("api").
-				ReadOnly().
-				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[string, acidcat.NoFailure]) (map[string]any, error) {
-					return map[string]any{"caller": call.Context()}, nil
-				}),
-		).
 		Event(
 			acidcat.NewEvent[string, tickInput, tickPayload]("test.ticks", "Emit ticks.").
 				Audience("api").
@@ -54,7 +46,7 @@ func httpTestApp(t *testing.T) *acidcat.Application[string] {
 	return app
 }
 
-func TestHTTPClientSSEAndWebSocketAndAuth(t *testing.T) {
+func TestHTTPClientSSEAndWebSocket(t *testing.T) {
 	app := httpTestApp(t)
 	surface := httpapi.WithRequestContext(app, func(r *http.Request) (string, *remote.Refusal) {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -71,17 +63,9 @@ func TestHTTPClientSSEAndWebSocketAndAuth(t *testing.T) {
 	defer srv.Close()
 
 	unauth, _ := httpapi.NewClient(srv.URL() + "/api")
-	if _, cf := unauth.Capabilities(context.Background()); cf == nil {
-		t.Fatal("expected refusal for unauthenticated client")
-	}
-
 	authed, err := unauth.Header("Authorization", "Bearer valid-token")
 	if err != nil {
 		t.Fatalf("Header: %v", err)
-	}
-	out := authed.Invoke(context.Background(), "test.who", map[string]any{})
-	if out.Kind != acidcat.OutcomeValue || out.Value.(map[string]any)["caller"] != "alice" {
-		t.Fatalf("expected caller alice, got %+v", out)
 	}
 
 	for _, transport := range []httpapi.EventTransport{httpapi.EventTransportSSE, httpapi.EventTransportWebSocket} {

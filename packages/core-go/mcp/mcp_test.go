@@ -132,24 +132,11 @@ func TestServerCardDefaults(t *testing.T) {
 	}
 }
 
-func TestTextOnlyAndSkillsAndConcurrentPollLease(t *testing.T) {
+func TestConcurrentPollLeaseSharesOneSubscription(t *testing.T) {
 	var subscribes atomic.Int32
-	skill := acidcat.NewSkill("guide").File("SKILL.md", []byte("---\nname: guide\ndescription: The guide.\n---\n# Guide\n"))
 	app, err := acidcat.NewApp[struct{}]().
 		Title("MCP Test").
-		TargetWith("mcp", acidcat.Target{
-			Surfaces: []string{"mcp"},
-			Options:  map[string]any{"mcp": map[string]any{"skills": []string{"guide"}}},
-		}).
-		Skill(skill).
-		Capability(
-			acidcat.NewCapability[struct{}, acidcat.NoInput, map[string]any, acidcat.NoFailure]("test.info", "Info.").
-				Audience("mcp").
-				ReadOnly().
-				Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (map[string]any, error) {
-					return map[string]any{"ok": true}, nil
-				}),
-		).
+		Target("mcp", "mcp").
 		Event(
 			acidcat.NewEvent[struct{}, acidcat.NoInput, acidcat.NoPayload]("test.quiet", "Quiet.").
 				Audience("mcp").
@@ -167,9 +154,7 @@ func TestTextOnlyAndSkillsAndConcurrentPollLease(t *testing.T) {
 		t.Fatalf("build: %v", err)
 	}
 
-	opts := NewOptions("test", "1.0.0")
-	opts.TextOnly = true
-	surface := NewSurface(app, struct{}{}, opts)
+	surface := NewSurface(app, struct{}{}, NewOptions("test", "1.0.0"))
 	defer surface.Close()
 
 	postMCP := func(method string, params map[string]any) map[string]any {
@@ -185,29 +170,11 @@ func TestTextOnlyAndSkillsAndConcurrentPollLease(t *testing.T) {
 		if name, ok := params["name"].(string); ok {
 			req.Header.Set("Mcp-Name", name)
 		}
-		if uri, ok := params["uri"].(string); ok && method == "resources/read" {
-			req.Header.Set("Mcp-Name", uri)
-		}
 		rec := httptest.NewRecorder()
 		surface.ServeHTTP(rec, req)
 		var out map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		return out
-	}
-
-	listed := postMCP("tools/list", nil)["result"].(map[string]any)["tools"].([]any)
-	tool := listed[0].(map[string]any)
-	if _, hasOut := tool["outputSchema"]; hasOut {
-		t.Fatalf("expected no outputSchema with TextOnly, got %v", tool)
-	}
-	called := postMCP("tools/call", map[string]any{"name": "test.info", "arguments": map[string]any{}})["result"].(map[string]any)
-	if _, hasSC := called["structuredContent"]; hasSC {
-		t.Fatalf("expected no structuredContent with TextOnly, got %v", called)
-	}
-
-	skillsResp := postMCP("skills/list", nil)["result"].(map[string]any)["skills"].([]any)
-	if len(skillsResp) != 1 {
-		t.Fatalf("expected 1 skill, got %v", skillsResp)
 	}
 
 	var wg sync.WaitGroup

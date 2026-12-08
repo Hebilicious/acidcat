@@ -9,7 +9,7 @@ import type { McpHandler } from "../src/index.ts";
 import { serve, webhookDelivery } from "../src/node.ts";
 import type { Served } from "../src/node.ts";
 import { fileMarker } from "./file-marker.ts";
-import { Holds, options, POLL, POLL_LEASE_MS, principalOf, Watchers, WEBHOOK_LIMITS } from "./fixture.ts";
+import { CONTEXT_CALLER, CONTEXT_TOKEN, Holds, options, POLL, POLL_LEASE_MS, principalOf, requestContextOptions, Watchers, WEBHOOK_LIMITS } from "./fixture.ts";
 import { fixture } from "./fixture-skills.ts";
 import { testCertificate, testSigningKey } from "./webhook-receiver.ts";
 import { bundledProgram } from "./bundled-program.ts";
@@ -27,10 +27,12 @@ function assertConforms(results: readonly Check[], minimum: number) {
   assert.ok(results.length >= minimum, `${results.length} checks, expected ${minimum} or more`);
 }
 
-describe("the TypeScript core passes acid-cat conform", { concurrency: true }, () => {
+describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () => {
   const certificate = testCertificate();
   let mcp: McpHandler | undefined;
   let mcpLease: McpHandler | undefined;
+  let mcpTextOnly: McpHandler | undefined;
+  let contextMcp: McpHandler | undefined;
   let served: Served | undefined;
   let url = "";
 
@@ -45,8 +47,22 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: true }, (
     });
     mcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...options(), poll: POLL, principal: principalOf, webhooks });
     mcpLease = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...options(), poll: { leaseMs: POLL_LEASE_MS } });
+    mcpTextOnly = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...options(), textOnly: true });
+    contextMcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...requestContextOptions() });
+    const contextApi = httpHandler(fixture, { allowedOrigins: [], base: "/context-api", ...requestContextOptions() });
     const cli = httpHandler(fixture, { allowedOrigins: [], target: "cli", base: "/cli", ...options(new Holds(fileMarker), new Watchers(fileMarker, { keepAlive: false })) });
-    served = await serve({ "/mcp": mcpHandshake(mcp), "/mcp-lease": mcpLease, "/api": httpHandler(fixture, { allowedOrigins: [], base: "/api", ...options() }), "/cli": cli }, { port: 0 });
+    served = await serve(
+      {
+        "/mcp": mcpHandshake(mcp),
+        "/mcp-lease": mcpLease,
+        "/mcp-text-only": mcpTextOnly,
+        "/context-mcp": contextMcp,
+        "/context-api": contextApi,
+        "/api": httpHandler(fixture, { allowedOrigins: [], base: "/api", ...options() }),
+        "/cli": cli,
+      },
+      { port: 0 },
+    );
     url = served.url;
   });
 
@@ -54,28 +70,64 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: true }, (
     await served?.close();
     await mcp?.close();
     await mcpLease?.close();
+    await mcpTextOnly?.close();
+    await contextMcp?.close();
   });
 
   test("through MCP over HTTP, with the handshake, poll and webhook delivery", { timeout }, async (t) => {
-    const results = await conform({ signal: t.signal, mcp: `${url}/mcp`, mcpHandshake: true, poll: POLL, pollLease: { mcp: `${url}/mcp-lease`, leaseMs: POLL_LEASE_MS }, webhook: { principal: "conform", otherPrincipal: "conform-other", ...certificate, ...WEBHOOK_LIMITS } });
+    const results = await conform({
+      signal: t.signal,
+      mcp: `${url}/mcp`,
+      mcpHandshake: true,
+      mcpTextOnly: `${url}/mcp-text-only`,
+      poll: POLL,
+      pollLease: { mcp: `${url}/mcp-lease`, leaseMs: POLL_LEASE_MS },
+      webhook: { principal: "conform", otherPrincipal: "conform-other", ...certificate, ...WEBHOOK_LIMITS },
+    });
     assertConforms(results, 60);
     assert.ok(results.some((result) => result.rule === "spec/surfaces/mcp.md#server-card"), "the default Server Card is checked");
   });
 
   test("through MCP over stdio", { timeout }, async (t) => {
-    assertConforms(await conform({ signal: t.signal, mcpStdio: [process.execPath, bundledProgram("test/fixture-mcp-stdio.ts")], poll: POLL }), 50);
+    assertConforms(
+      await conform({
+        signal: t.signal,
+        mcpStdio: [process.execPath, bundledProgram("test/fixture-mcp-stdio.ts")],
+        mcpStdioTextOnly: [process.execPath, bundledProgram("test/fixture-mcp-stdio.ts"), "--text-only"],
+        poll: POLL,
+      }),
+      50,
+    );
   });
 
   test("through HTTP", { timeout }, async (t) => {
     assertConforms(await conform({ signal: t.signal, http: `${url}/api` }), 20);
   });
 
+  test("with per-request contexts through HTTP and MCP", { timeout }, async (t) => {
+    assertConforms(
+      await conform({
+        signal: t.signal,
+        requestContext: { http: `${url}/context-api`, mcp: `${url}/context-mcp`, token: CONTEXT_TOKEN, caller: CONTEXT_CALLER },
+      }),
+      5,
+    );
+  });
+
   test("through the command line", { timeout }, async (t) => {
     assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli.ts")] }), 20);
   });
 
+  test("on repeated interrupts through the command line", { timeout }, async (t) => {
+    assertConforms(await conform({ signal: t.signal, cliBlocking: [process.execPath, bundledProgram("test/fixture-cli-blocking.ts")] }), 2);
+  });
+
   test("through the command line that forwards each capability and event to a server", { timeout }, async (t) => {
     assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts"), `${url}/cli`] }), 20);
+  });
+
+  test("when forwarding through the command line to a controlled upstream", { timeout }, async (t) => {
+    assertConforms(await conform({ signal: t.signal, forwardedCli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts")] }), 5);
   });
 
   test("when the server stops, open subscriptions end as complete", { timeout }, async (t) => {

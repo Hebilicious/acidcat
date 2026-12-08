@@ -114,10 +114,6 @@ name = "mcp_skills"
 required-features = ["native"]
 
 [[test]]
-name = "mcp_text_only"
-required-features = ["native"]
-
-[[test]]
 name = "poll_lease"
 required-features = ["native"]
 

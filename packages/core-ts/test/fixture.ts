@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-import { AVAILABLE, capabilitiesFor, defineApp, defineCapability, eventsFor, fail, forwardCapability, forwardEvent, ok, unavailable, whereMatches } from "../src/index.ts";
-import type { App, Availability, Observable, Provider } from "../src/index.ts";
+import { AVAILABLE, capabilitiesFor, defineApp, defineCapability, eventsFor, fail, forwardCapability, forwardEvent, ok, refuse, unavailable, whereMatches } from "../src/index.ts";
+import type { App, Availability, Observable, Provider, Refusal } from "../src/index.ts";
 
 export class Switch implements Observable<Availability> {
   #on = true;
@@ -176,11 +176,18 @@ export class Starts {
   ticks = 0;
 }
 
+export interface ContextCounts {
+  acquired: number;
+  released: number;
+}
+
 export interface Context {
   readonly switch: Switch;
   readonly holds: Holds;
   readonly watchers: Watchers;
   readonly starts: Starts;
+  readonly caller?: string | undefined;
+  readonly contextCounts?: ContextCounts | undefined;
 }
 
 export const toJsonSchema = (schema: unknown) => {
@@ -219,6 +226,8 @@ const Pages = z.object({
 const Page = z.object({ items: z.array(Numbered).max(10), nextCursor: z.string().nullable() });
 const StartsOutput = z.object({ echo: z.number().int(), ticks: z.number().int() });
 const Repeat = z.object({ items: z.array(z.string()) });
+const ContextOutput = z.object({ caller: z.string(), target: z.string(), acquired: z.number().int(), released: z.number().int() });
+const ContextPayload = z.object({ caller: z.string(), target: z.string() });
 const Note = z.object({ text: z.string(), loud: z.boolean().optional() }).meta({ id: "Note" });
 
 const everywhere = ["app", "mcp", "cli", "api"];
@@ -453,6 +462,20 @@ export const fixture = defineApp<Context>({
       output: Repeat,
       run: (input) => ok(input),
     }),
+    capability({
+      id: "fixture.context",
+      description: "Return the caller, target, and per-request context counts.",
+      audience: everywhere,
+      readOnly: true,
+      output: ContextOutput,
+      run: (_input, { context, target }) =>
+        ok({
+          caller: context.caller ?? "",
+          target,
+          acquired: context.contextCounts?.acquired ?? 0,
+          released: context.contextCounts?.released ?? 0,
+        }),
+    }),
   ],
   events: [
     event({
@@ -526,6 +549,15 @@ export const fixture = defineApp<Context>({
         }),
       }),
     }),
+    event({
+      id: "fixture.context.stream",
+      description: "Give one occurrence with the caller and the target of the subscription, then end.",
+      audience: everywhere,
+      payload: ContextPayload,
+      async *subscribe(_input, { context, target }) {
+        yield { data: { caller: context.caller ?? "", target } };
+      },
+    }),
   ],
 });
 
@@ -537,7 +569,33 @@ export const WEBHOOK_LIMITS = { minTtlMs: 1000, maxSubscriptions: 3 } as const;
 
 export const principalOf = (request: Request): string | undefined => /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
 
-export const options = (holds = new Holds(), watchers = new Watchers(), starts = new Starts()) => ({ context: { switch: new Switch(), holds, watchers, starts }, toJsonSchema, onDefect: () => undefined });
+export const options = (holds = new Holds(), watchers = new Watchers(), starts = new Starts()) => ({
+  context: { switch: new Switch(), holds, watchers, starts, caller: "", contextCounts: { acquired: 0, released: 0 } },
+  toJsonSchema,
+  onDefect: () => undefined,
+});
+
+export const CONTEXT_TOKEN = "conform-token";
+export const CONTEXT_CALLER = "conform-caller";
+
+export function requestContextOptions(counts: ContextCounts = { acquired: 0, released: 0 }) {
+  const shared = { switch: new Switch(), holds: new Holds(), watchers: new Watchers(), starts: new Starts() };
+  const createContext = (request: Request): (Context & AsyncDisposable) | Refusal => {
+    if (request.headers.get("Authorization") !== `Bearer ${CONTEXT_TOKEN}`) {
+      return refuse(401, "Give a valid token.", { "WWW-Authenticate": "Bearer" });
+    }
+    counts.acquired += 1;
+    return {
+      ...shared,
+      caller: CONTEXT_CALLER,
+      contextCounts: counts,
+      [Symbol.asyncDispose]: async () => {
+        counts.released += 1;
+      },
+    };
+  };
+  return { createContext, toJsonSchema, onDefect: () => undefined };
+}
 
 export const forwardedFixture = (provider: Provider): App<Context> =>
   defineApp<Context>({

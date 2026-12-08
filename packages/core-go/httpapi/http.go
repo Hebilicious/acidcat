@@ -114,11 +114,12 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rawPath := r.URL.EscapedPath()
 	path := stripBase(rawPath, s.options.Base)
 
-	appCtx, refusal := s.context.Open(r)
+	appCtx, release, refusal := s.context.Open(r)
 	if refusal != nil {
 		refusal.Write(w)
 		return
 	}
+	defer release()
 
 	session := acidcat.OpenSession(s.app, s.options.Target, appCtx, acidcat.WithBufferLimit(s.options.BufferLimit))
 	defer session.Close()

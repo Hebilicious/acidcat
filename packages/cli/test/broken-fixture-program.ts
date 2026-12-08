@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { writeFileSync } from "node:fs";
 
-import { cliMain, mcpStdioMain } from "../../core-ts/src/index.ts";
+import { cliMain, httpClient, mcpStdioMain, runCli } from "../../core-ts/src/index.ts";
 import { fileMarker } from "../../core-ts/test/file-marker.ts";
+import { forwardedFixture, HoldsThatIgnoreCancellation, options, WatchersThatIgnoreCancellation } from "../../core-ts/test/fixture.ts";
 import { fixture } from "../../core-ts/test/fixture-skills.ts";
 import { isObject } from "../src/json.ts";
 import { faultOptions, isFault } from "./broken-fixture.ts";
@@ -27,8 +28,49 @@ function cliArguments(args: readonly string[]): readonly string[] {
 
 if (mode === "cli") {
   cliMain(fixture, { name: "fixture", version: "0.0.0", ...faultOptions(fault, { marker: fileMarker }) }, cliArguments(rest));
+} else if (mode === "cli-forwarded") {
+  const [url = "", ...args] = rest;
+  const authorization = process.env["FIXTURE_AUTHORIZATION"];
+  const headers = authorization !== undefined && authorization !== "" ? { Authorization: authorization } : undefined;
+  const start = async () => {
+    if (fault === "forwarded-bad-cursor-sends-request" && args.includes("--cursor")) {
+      await fetch(url).catch(() => undefined);
+    }
+    cliMain(forwardedFixture(httpClient(url, headers === undefined ? undefined : { headers })), { name: "fixture", version: "0.0.0", ...options() }, args);
+  };
+  void start();
+} else if (mode === "cli-blocking") {
+  const graceText = process.env["FIXTURE_INTERRUPT_GRACE_MS"];
+  const interruptGraceMs = graceText !== undefined && graceText !== "" ? Number(graceText) : undefined;
+  const blockingOptions = options(new HoldsThatIgnoreCancellation(fileMarker), new WatchersThatIgnoreCancellation(fileMarker, { keepAlive: true }));
+  if (fault === "blocking-ignores-second-interrupt" && interruptGraceMs !== undefined) {
+    const controller = new AbortController();
+    let interrupted = false;
+    process.on("SIGINT", () => {
+      if (interrupted) return;
+      interrupted = true;
+      controller.abort();
+      setTimeout(() => process.exit(130), 5_500).unref();
+    });
+    void runCli(fixture, { name: "fixture", version: "0.0.0", ...blockingOptions }, rest, {
+      stdout: (line) => process.stdout.write(`${line}\n`),
+      stderr: (line) => process.stderr.write(`${line}\n`),
+      signal: controller.signal,
+    }).then((code) => {
+      process.exitCode = code;
+    });
+  } else {
+    cliMain(fixture, {
+      name: "fixture",
+      version: "0.0.0",
+      ...blockingOptions,
+      ...(interruptGraceMs === undefined ? {} : { interruptGraceMs }),
+    }, rest);
+  }
 } else if (mode === "mcp-stdio") {
   mcpStdioMain(fixture, { name: "fixture", version: "0.0.0", ...faultOptions(fault) });
+} else if (mode === "mcp-stdio-text-only") {
+  mcpStdioMain(fixture, { name: "fixture", version: "0.0.0", ...faultOptions(fault), textOnly: fault !== "text-only-keeps-schema" });
 } else {
   throw new Error(`Unknown mode: ${mode ?? "(none)"}`);
 }

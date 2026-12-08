@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { bundle, encodeMcpHeaderValue, MCP_EVENTS_EXTENSION, MCP_HEADER_MISMATCH, MCP_HEARTBEAT_MAX_MS, MCP_HEARTBEAT_MIN_MS, MCP_PROTOCOL_VERSION_KEY, MCP_SKILLS_EXTENSION, MCP_SUBSCRIPTION_ID, mcpNameParam, mcpParamHeaders, targetCatalog } from "@acid-cat/spec-ts";
+import { bundle, encodeMcpHeaderValue, KEEPALIVE_MS, MCP_EVENTS_EXTENSION, MCP_HEADER_MISMATCH, MCP_HEARTBEAT_MAX_MS, MCP_HEARTBEAT_MIN_MS, MCP_PROTOCOL_VERSION_KEY, MCP_SKILLS_EXTENSION, MCP_SUBSCRIPTION_ID, mcpNameParam, mcpParamHeaders, targetCatalog } from "@acid-cat/spec-ts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
@@ -38,6 +38,7 @@ export interface McpCheckOptions {
   readonly handshake: boolean;
   readonly poll: PollSettings;
   readonly webhook: WebhookSettings | undefined;
+  readonly heartbeatMs?: number | undefined;
 }
 
 export async function checkMcp(url: string, options: McpCheckOptions): Promise<Checks> {
@@ -96,7 +97,7 @@ export async function checkMcp(url: string, options: McpCheckOptions): Promise<C
 
   await checkHeaders(checks, url);
   const card = await checkServerCard(checks, url, httpChannel(url));
-  await checkEvents(checks, httpChannel(url), { transport: "http", poll: options.poll, webhook: options.webhook !== undefined });
+  await checkEvents(checks, httpChannel(url), { transport: "http", poll: options.poll, webhook: options.webhook !== undefined, heartbeatMs: options.heartbeatMs });
   if (options.webhook !== undefined) await checkWebhook(checks, url, options.webhook, card === undefined ? [] : signingKeysOf(card));
   if (options.handshake) await checkHandshake(checks, url, options.deadline);
   return checks;
@@ -434,6 +435,7 @@ export interface EventsOptions {
   readonly transport: "http" | "stdio";
   readonly poll: PollSettings;
   readonly webhook: boolean;
+  readonly heartbeatMs?: number | undefined;
 }
 
 const DELIVERY_ORDER = ["push", "poll", "webhook"];
@@ -520,7 +522,6 @@ export async function checkEvents(checks: Checks, channel: Channel, options: Eve
     ["events/stream of the id of a capability is NotFound", { name: "fixture.echo", arguments: { text: "x" } }, -32023, "event"],
     ["events/stream with invalid input is the error -32602", { name: "fixture.ticks", arguments: { count: 101 } }, -32602, undefined],
     ["events/stream with a maxAgeMs that is not valid is the error -32602", { name: "fixture.ticks", arguments: { count: 1 }, maxAgeMs: -1 }, -32602, undefined],
-    ["events/stream with a heartbeatMs that is not a positive integer is the error -32602", { name: "fixture.ticks", arguments: { count: 1 }, heartbeatMs: 0 }, -32602, undefined],
   ] as const) {
     await checks.run(name, RULE_EVENTS, async (signal) => {
       const stream = await channel.stream(streamId(), params, signal);
@@ -533,6 +534,20 @@ export async function checkEvents(checks: Checks, channel: Channel, options: Eve
       }
     });
   }
+  await checks.run("events/stream with an invalid heartbeatMs is the error -32602 and opens no stream", `${RULE}#push`, async (signal) => {
+    const before = startsOf(await tool("fixture.starts", {}, signal));
+    for (const heartbeatMs of [0, -1, 1.5, "x"]) {
+      const stream = await channel.stream(streamId(), { name: "fixture.ticks", arguments: { count: 1 }, heartbeatMs }, signal);
+      try {
+        const error = errorOf(await stream.next());
+        expectEqual(error.code, -32602, `the JSON-RPC error code for heartbeatMs=${JSON.stringify(heartbeatMs)}`);
+        expectEqual(await stream.next(), undefined, `no further messages for heartbeatMs=${JSON.stringify(heartbeatMs)}`);
+      } finally {
+        await stream.cancel();
+      }
+    }
+    expectEqual(startsOf(await tool("fixture.starts", {}, signal)).ticks, before.ticks, "fixture.ticks start count after invalid heartbeatMs");
+  });
   await checks.run("input is validated before a subscription starts", "spec/events.md#subscribing", async (signal) => {
     const before = startsOf(await tool("fixture.starts", {}, signal));
     const stream = await channel.stream(streamId(), { name: "fixture.ticks", arguments: { count: 101 } }, signal);
@@ -577,6 +592,18 @@ export async function checkEvents(checks: Checks, channel: Channel, options: Eve
       await complete(stream, id);
     } finally {
       await stream.cancel();
+    }
+  });
+  const expectedHeartbeatMs = options.heartbeatMs ?? KEEPALIVE_MS;
+  await checks.run("events/stream with absent or null heartbeatMs grants the default heartbeatMs of the deployment", `${RULE}#push`, async (signal) => {
+    for (const extra of [{}, { heartbeatMs: null }] as const) {
+      const id = streamId();
+      const stream = await channel.stream(id, { name: "fixture.watch", arguments: { key: randomUUID() }, ...extra }, signal);
+      try {
+        await active(stream, id, expectedHeartbeatMs);
+      } finally {
+        await stream.cancel();
+      }
     }
   });
   for (const [suggested, granted] of [
