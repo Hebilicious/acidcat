@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.19.0...crates-core/v0.19.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **cli:** validate failure schemas with or without _tag across all cores ([#358](https://github.com/Hebilicious/acidcat/issues/358)) ([d8e3996](https://github.com/Hebilicious/acidcat/commit/d8e3996424e4aa9369e59ed3ae50f79e84309c4f))
+
 ## [0.19.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.18.0...crates-core/v0.19.0) (2026-12-08)
 
 
