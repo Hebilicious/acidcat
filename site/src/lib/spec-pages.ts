@@ -14,7 +14,7 @@ export interface SpecPage {
   readonly order: number;
 }
 
-const order = ["README.md", "catalog.md", "invocation.md", "events.md", "surfaces/README.md", "surfaces/programmatic.md", "surfaces/typescript.md", "surfaces/rust.md", "surfaces/webmcp.md", "surfaces/mcp.md", "surfaces/cli.md", "surfaces/http.md", "extensions/README.md", "extensions/attachments.md", "extensions/pagination.md", "extensions/filters.md", "conformance.md"];
+const order = ["README.md", "catalog.md", "invocation.md", "events.md", "surfaces/README.md", "surfaces/programmatic.md", "surfaces/typescript.md", "surfaces/rust.md", "surfaces/go.md", "surfaces/webmcp.md", "surfaces/mcp.md", "surfaces/cli.md", "surfaces/http.md", "extensions/README.md", "extensions/attachments.md", "extensions/pagination.md", "extensions/filters.md", "conformance.md"];
 
 const toPosix = (path: string): string => path.split(sep).join(posix.sep);
 

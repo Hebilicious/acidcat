@@ -166,6 +166,7 @@ The bounds are `MOST_SEGMENTS`, `MOST_AFTER` and `MOST_NAMES` in each module, wi
 | `@acid-cat/spec-ts` | `packages/spec-ts/src/facts.generated.ts` | `packages/spec-ts/test/fixtures/cli-alias-cases.json`, `packages/spec-ts/test/fixtures/cli-filter-cases.json` |
 | `@acid-cat/core-ts` and `@acid-cat/core-effect`, through `@acid-cat/shared-ts` | `packages/shared-ts/src/cli-output.generated.ts` | `packages/shared-ts/test/fixtures/cli-output-cases.json` |
 | `acid-cat-core` | `packages/core-rust/src/facts_generated.rs`, `packages/core-rust/src/cli/output_generated.rs` | `packages/core-rust/tests/fixtures/cli_output_cases.json`, `packages/core-rust/tests/fixtures/cli_alias_cases.json`, `packages/core-rust/tests/fixtures/cli_filter_cases.json` |
+| `github.com/Hebilicious/acidcat/packages/core-go` | `packages/core-go/internal/facts/facts_generated.go`, `packages/core-go/internal/facts/cli_output_generated.go` | `packages/core-go/testdata/cli_output_cases.json`, `packages/core-go/testdata/cli_alias_cases.json`, `packages/core-go/testdata/cli_filter_cases.json` |
 
 The data holds the variables, false values and trim characters of the automatic form, the program, `watch` and reserved flags, the bad-value exit code, every message and help template, the messages of standard input, the form names, and the list words. The generator fails on a model value it does not know, such as a new variant.
 
