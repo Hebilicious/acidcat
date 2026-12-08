@@ -27,6 +27,7 @@ test("acid-cat conform fails only the cancellation checks of events of an implem
     assert.deepEqual(failed.map((result) => `${result.surface}: ${result.name}`).sort(), [
       "cli: an interrupt cancels watch with exit code 130",
       "http: each subscription gets the things that happen, and closing one stream cancels only its subscription",
+      "http: two WebSocket subscriptions share one connection, complete cancels only one, and closing cancels the rest",
       "mcp-stdio events: two subscriptions at the same time each get their own messages, and cancelling one leaves the other",
       "mcp: two subscriptions at the same time each get their own messages, and cancelling one leaves the other",
     ], failures(failed));

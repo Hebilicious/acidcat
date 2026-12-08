@@ -15,7 +15,7 @@ The specification defines these surfaces:
 | --- | --- | --- | --- |
 | `cli` | Protocol | A command line | `watch`, with one line of JSON for each occurrence |
 | `mcp` | Protocol | An MCP server through HTTP, or through standard input and output | The MCP events extension |
-| `http` | Protocol | JSON through HTTP | Server-sent events |
+| `http` | Protocol | JSON through HTTP | Server-sent events and multiplexed WebSockets |
 | `webmcp` | Protocol | WebMCP tools in a web page | None |
 | `typescript` | Language | Handles in TypeScript and JavaScript | Async iterables |
 | `rust` | Language | The functions of a session in Rust | `Occurrences`, read with `next` |
@@ -30,7 +30,7 @@ The MCP surface serves the catalog of a target as a Model Context Protocol serve
 
 ## HTTP
 
-The HTTP surface serves the catalog of a target as JSON through HTTP, for any HTTP client. `GET {base}/capabilities` lists the capabilities, and `POST {base}/capabilities/{id}` calls one with the input as the body. A result has the status 200. Each kind of call failure has its own status, for example 422 for `invalid-input`. `POST {base}/events/{id}` subscribes to an event, as a stream of server-sent events. See the [HTTP surface](/spec/surfaces/http/).
+The HTTP surface serves the catalog of a target as JSON through HTTP, for any HTTP client. `GET {base}/capabilities` lists the capabilities, and `POST {base}/capabilities/{id}` calls one with the input as the body. A result has the status 200. Each kind of call failure has its own status, for example 422 for `invalid-input`. `POST {base}/events/{id}` subscribes to an event as a stream of server-sent events, and `GET {base}/events` with `Upgrade: websocket` multiplexes subscriptions over one WebSocket connection. See the [HTTP surface](/spec/surfaces/http/).
 
 ## WebMCP
 

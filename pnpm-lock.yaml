@@ -617,6 +617,9 @@ importers:
       fast-check:
         specifier: 'catalog:'
         version: 4.10.2
+      ws:
+        specifier: 'catalog:'
+        version: 8.22.2
     devDependencies:
       '@acid-cat/shared-ts':
         specifier: workspace:*
@@ -624,6 +627,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
+      '@types/ws':
+        specifier: 'catalog:'
+        version: 8.18.2
       playwright:
         specifier: 'catalog:'
         version: 1.65.0

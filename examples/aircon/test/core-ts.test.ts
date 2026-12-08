@@ -17,7 +17,7 @@ import { serve } from "@acid-cat/core-ts/node";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
-import { assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -246,4 +246,8 @@ test("aircon serve and aircon mcp are capabilities of the TypeScript command lin
 
 test("the command line of a server restores the status that it reads from standard input", async (context) => {
   await assertStatusRestoredFromStandardInput(context, [process.execPath, program]);
+});
+
+test("aircon serve streams aircon.status.changed over HTTP WebSockets", async (context) => {
+  await assertWebSocketEvents(context, [process.execPath, program]);
 });

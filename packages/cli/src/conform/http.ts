@@ -4,6 +4,7 @@ import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } fro
 import type { JsonObject } from "../json.ts";
 import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
 import { sseReader } from "./sse.ts";
+import { checkWebSocketEvents } from "./ws.ts";
 
 const RULE = "spec/surfaces/http.md";
 
@@ -243,4 +244,6 @@ async function checkEvents(checks: Checks, base: string): Promise<void> {
       for (const stream of [first, second]) void stream.then((opened) => opened.close(), () => undefined);
     }
   });
+
+  await checkWebSocketEvents(checks, base, watching, signalKey);
 }

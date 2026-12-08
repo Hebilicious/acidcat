@@ -233,7 +233,8 @@ Options that tune event delivery:
 | Option | Of | Default | Meaning |
 | --- | --- | --- | --- |
 | `bufferLimit` | `createSession`, `httpHandler`, `mcpHandler`, `runMcpStdio` | 256 | Occurrences kept per subscription for a [slow client](../../spec/events.md#slow-clients) |
-| `keepaliveMs` | `httpHandler` | 15 seconds | Idle time before a comment line on an event stream |
+| `keepaliveMs` | `httpHandler` | 15 seconds | Idle time before a comment line on a server-sent events stream, or a `ping` frame on a WebSocket (`0` disables unsolicited WebSocket pings for hibernating runtimes) |
+| `connectionInitTimeoutMs` | `httpHandler` | 5 seconds | Maximum wait for `connection_init` after a WebSocket upgrades (`0` disables the timeout) |
 | `heartbeatMs` | `mcpHandler`, `runMcpStdio` | 15 seconds | Heartbeat interval of `events/stream` when the request suggests none. A suggestion in `params.heartbeatMs` gets a grant from 1 to 60 seconds ([Push](../../spec/surfaces/mcp.md#push)) |
 | `clock` | `mcpHandler`, `runMcpStdio`, `webhookDelivery` | System clock | Time and timers for leases, heartbeats, lifetimes, retries and the wait for each webhook answer. Tests pass their own |
 
@@ -611,7 +612,7 @@ const quiet: Provider = {
 
 ### Run some capabilities, forward the others
 
-A program runs some capabilities itself, and [forwards](#forward-to-a-provider) the others to the HTTP surface of a server with `httpClient(url, { headers?, fetch? })`. The commands, the flags and the help come from the catalog of the target in the program, as [Server](../../spec/surfaces/cli.md#server) describes. `httpClient` throws if the URL is not `http` or `https`, or has credentials, a query or a fragment, or if a header is invalid; the error never contains a header value.
+A program runs some capabilities itself, and [forwards](#forward-to-a-provider) the others to the HTTP surface of a server with `httpClient(url, { headers?, fetch?, events?, webSocket? })`. Set `events: "websocket"` to multiplex subscriptions over one `GET {base}/events` WebSocket connection instead of server-sent events; `httpHandler` also serves `handler.webSocket(request, socket)` for runtimes that hand upgraded WebSockets to the handler directly (and upgrades via `WebSocketPair` on Cloudflare Workers and Durable Objects). The commands, the flags and the help come from the catalog of the target in the program, as [Server](../../spec/surfaces/cli.md#server) describes. `httpClient` throws if the URL is not `http` or `https`, or has credentials, a query or a fragment, or if a header is invalid; the error never contains a header value.
 
 The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. `serveUntilCancelled(handler, options)` from `@acid-cat/core-ts/node` is its work: it serves as `serve` does, calls `listening` with the server when it listens, waits until `signal` aborts, closes the server, and ends with the value `null`. When the port is in use, it ends the call with the call failure `unavailable` and the message `The port <port> is in use.`, so the process exits with 4. With `finishAfterCancel: true`, Ctrl+C cancels the call, the server closes, and the call ends with its value, so the process exits with 0. `close` ends the open subscriptions at once, so the default grace period of one second is enough. `httpHandler(application, settings)` serves the application of the session with the context of the session, so the same capability serves the application that runs the capabilities and the application that forwards them. This excerpt of [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts) serves the target `api`:
 
@@ -645,7 +646,7 @@ cliMain(app, { name: "aircon", version: "0.1.0", context: { unit: new Unit() }, 
 
 The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it. A program can also wrap a forwarded call with logic of its own: in [`examples/aircon/core-ts/aircon.ts`](../../examples/aircon/core-ts/aircon.ts), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line. The client also works alone, as a [provider](#forward-to-a-provider).
 
-To reach a server on a Unix socket, give the fetch of `unixSocketFetch(path)` from `@acid-cat/core-ts/node`. It sends plain HTTP/1.1 through the socket, and the URL gives the path and the `Host` header. A socket that does not exist gives `unavailable`. With `AIRCON_SOCKET` set, the program of the example serves and connects this way:
+To reach a server on a Unix socket, give the fetch of `unixSocketFetch(path)` from `@acid-cat/core-ts/node`, and `webSocket: unixSocketWebSocket(path)` when `events` is `"websocket"`. It sends plain HTTP/1.1 through the socket, and the URL gives the path and the `Host` header. A socket that does not exist gives `unavailable`. With `AIRCON_SOCKET` set, the program of the example serves and connects this way:
 
 ```ts
 import { unixSocketFetch } from "@acid-cat/core-ts/node";
