@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.32.0...@acid-cat/cli@0.33.0) (2026-12-08)
+
+
+### Features
+
+* **surfaces:** handle CORS preflight and headers on HTTP and MCP ([#359](https://github.com/Hebilicious/acidcat/issues/359)) ([632b6e4](https://github.com/Hebilicious/acidcat/commit/632b6e49d9bf0b161cee0cec9e8148c7c40fc444))
+
 ## [0.32.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.31.2...@acid-cat/cli@0.32.0) (2026-12-08)
 
 
