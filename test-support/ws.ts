@@ -47,6 +47,15 @@ export class WsTestClient {
     return new Promise((resolve) => this.#waiters.push(resolve));
   }
 
+  /** The server sends a keepalive ping each time it sends nothing for its keepalive time, so a ping can come before any message. */
+  async nextAfterPings(): Promise<HttpWsServerMessage> {
+    let message: HttpWsServerMessage;
+    do {
+      message = await this.next();
+    } while (message.type === "ping");
+    return message;
+  }
+
   close(): void {
     this.socket.close();
   }

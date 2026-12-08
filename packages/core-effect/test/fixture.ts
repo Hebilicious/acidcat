@@ -91,11 +91,12 @@ export const watchersLayer = (marker?: Marker, { ignoreInterruption = false }: {
                 }),
                 ({ entry }) => Effect.sync(() => watching.delete(entry)),
               );
-              if (path !== undefined && marker !== undefined) yield* Effect.acquireRelease(marker.write(path), () => marker.remove(path));
               if (ignoreInterruption) {
-                const cancelled = path === undefined || marker === undefined ? Effect.void : marker.write(`${path}.cancelled`);
-                return Stream.fromEffect(Effect.never.pipe(Effect.interruptible, Effect.onInterrupt(() => cancelled), Effect.exit, Effect.andThen(Effect.never), Effect.uninterruptible));
+                const mark = (suffix: string) => (path === undefined || marker === undefined ? Effect.void : marker.write(`${path}${suffix}`));
+                const ignored = Effect.never.pipe(Effect.interruptible, Effect.onInterrupt(() => mark(".cancelled")), Effect.exit, Effect.andThen(Effect.never));
+                return Stream.fromEffect(Effect.andThen(mark(""), ignored).pipe(Effect.uninterruptible));
               }
+              if (path !== undefined && marker !== undefined) yield* Effect.acquireRelease(marker.write(path), () => marker.remove(path));
               return Stream.fromSubscription(subscription.subscription).pipe(
                 Stream.filter((signal) => signal.key === key),
                 Stream.map((signal) => signal.value),
