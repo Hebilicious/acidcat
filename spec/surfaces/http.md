@@ -9,6 +9,8 @@ The deployment chooses a base URL. All paths are relative to it.
 | Request | Answer |
 | --- | --- |
 | `GET {base}/capabilities` | A JSON array. Each item has the `id` of a capability in the target, `available`, and `reason` if the capability is unavailable |
+| `GET {base}/capabilities/stream` | A stream of [server-sent events](#availability-and-state) with availability and state snapshots and updates |
+| `GET {base}/capabilities/{id}/state` | The JSON value of the current [state](../invocation.md#state) of the capability |
 | `POST {base}/capabilities/{id}` with the input as the body | The outcome |
 | `GET {base}/catalog` | The catalog of the target. A deployment MAY serve this request |
 | `GET {base}/events` | A JSON array. Each item has the `id` of an event in the target. With `Upgrade: websocket`, a [WebSocket](#websocket-events) for event subscriptions |
@@ -28,6 +30,29 @@ The deployment chooses a base URL. All paths are relative to it.
 - **Cancellation.** When the client closes the request, the call is cancelled.
 - **Rejected requests.** The surface uses 405, 403, 415, 413 and 400 for the problems in [Remote surfaces](README.md#remote-surfaces), in that order. The media type is `application/json`. The surface accepts requests that have no `Origin` header.
 - **CORS.** The surface follows the CORS rules of [Remote surfaces](README.md#remote-surfaces). On an `OPTIONS` preflight from an allowed origin, `Access-Control-Allow-Methods` is `GET, POST`, the default `Access-Control-Allow-Headers` when `Access-Control-Request-Headers` is absent is `Content-Type, Authorization, Last-Event-ID`, and `Access-Control-Expose-Headers` is `*`. Normal responses from an allowed origin include `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin`.
+
+## Availability and state
+
+`GET {base}/capabilities/{id}/state` reads the current [state](../invocation.md#state) of one capability.
+
+- **Answer.** If `{id}` is in the target and has state, the answer has the status 200, the media type `application/json`, and the current state in its JSON form. A capability that is currently unavailable still gives its state.
+- **Missing state.** If `{id}` is not in the target, or has no state, the surface MUST answer with the status 404 and the call failure `unknown-capability`.
+
+`GET {base}/capabilities/stream` follows the [availability](../invocation.md#availability) and the [state](../invocation.md#state) of every capability in the target on one stream.
+
+- **Stream.** The answer has the status 200, the media type `text/event-stream`, and the header `Cache-Control: no-store`. It uses the server-sent events framing of [Events](#events): `event: next` with one JSON object on one line, `event: complete` with an empty `data:` field when the session closes (such as when the server stops), and `event: error` with `{ "kind": "internal", "message" }` when reading state fails.
+- **Messages.** Each `event: next` message carries a JSON object with a string `type` member:
+
+  | Type | JSON |
+  | --- | --- |
+  | `availability` | `{ "type": "availability", "capabilities": [ ... ] }`. Each item has the form of `GET {base}/capabilities`: `id`, `available`, and `reason` if the capability is unavailable |
+  | `state` | `{ "type": "state", "id": "<id>", "value": <state> }`. `value` is the state of capability `<id>` in its JSON form |
+
+- **Initial snapshots.** When the stream opens, the surface MUST send one `availability` message for every capability in the target, followed by one `state` message for each capability in the target that has state.
+- **Updates.** After the initial snapshots, the surface sends an `availability` message after the availability of a capability changes, and a `state` message after the state of a capability changes. The surface MAY coalesce rapid changes and MAY omit an update whose value equals the last sent value.
+- **Keepalive.** The surface SHOULD send a comment line (`:`) when it has sent nothing for 15 seconds. The client ignores comment lines.
+- **Cancellation.** When the client closes the stream, the surface closes the session and stops following availability and state.
+- **Rejected requests.** The rules of [Requests](#requests) apply.
 
 ## Events
 
@@ -104,3 +129,4 @@ A deployment MAY add routes that come from the ids. For example, `GET` with the 
 
 - **Why `connection_init` for authentication.** Browser `WebSocket` clients cannot set custom `Authorization` headers on the HTTP upgrade request. Passing credentials in the query string leaks them into URL logs, and encoding them in `Sec-WebSocket-Protocol` leaks them into HTTP header logs and breaks proxies. Sending headers in `connection_init` keeps credentials out of URLs and upgrade headers, lets deployments reuse their existing HTTP authentication hooks, and still accepts cookies or headers sent on the upgrade request.
 - **Why compact `ping` and `pong` text messages.** Hibernating WebSocket runtimes can register an exact static request-response pair (`{"type":"ping"}` -> `{"type":"pong"}`) so the runtime answers client keepalives without waking application code, while setting the server keepalive interval to `0` avoids timer wakeups.
+- **Why `/capabilities/stream` instead of `Accept` negotiation or one stream per capability.** HTTP clients send `Accept: application/json, text/event-stream` on requests, so negotiating server-sent events on `GET {base}/capabilities` through `Accept` conflicts with clients that ask for the JSON array. Carrying availability and every capability's state on one stream avoids opening one HTTP/1.1 connection per capability in browsers, where each origin allows only six concurrent connections. `GET {base}/capabilities/{id}/state` serves one-shot reads without opening a stream.

@@ -325,6 +325,9 @@ const keepaliveMs = integer(field(facts, "keepaliveMs"));
 const missingCapabilityMessage = string(field(facts, "missingCapabilityMessage"));
 const interruptGraceMs = integer(field(facts, "interruptGraceMs"));
 const sseMediaType = string(field(facts, "sseMediaType"));
+const httpCapabilitiesStreamPath = string(field(facts, "httpCapabilitiesStreamPath"));
+const httpCapabilityStateSuffix = string(field(facts, "httpCapabilityStateSuffix"));
+const httpCapabilityUpdateTypes = list(field(facts, "httpCapabilityUpdateTypes")).map(string);
 const httpWsSubprotocol = string(field(facts, "httpWsSubprotocol"));
 const httpWsInitTimeoutMs = integer(field(facts, "httpWsInitTimeoutMs"));
 const httpWsPing = JSON.stringify({ type: string(field(facts, "httpWsPing")) });
@@ -750,6 +753,12 @@ const specFacts = [
   "",
   `export const SSE_MEDIA_TYPE = ${JSON.stringify(sseMediaType)};`,
   "",
+  `export const HTTP_CAPABILITIES_STREAM_PATH = ${JSON.stringify(httpCapabilitiesStreamPath)};`,
+  "",
+  `export const HTTP_CAPABILITY_STATE_SUFFIX = ${JSON.stringify(httpCapabilityStateSuffix)};`,
+  "",
+  typescriptTuple("HTTP_CAPABILITY_UPDATE_TYPES", httpCapabilityUpdateTypes),
+  "",
   `export const HTTP_WS_SUBPROTOCOL = ${JSON.stringify(httpWsSubprotocol)};`,
   "",
   `export const HTTP_WS_INIT_TIMEOUT_MS = ${httpWsInitTimeoutMs};`,
@@ -950,6 +959,9 @@ const rustFacts = [
   rustConst("MISSING_CAPABILITY_MESSAGE", "&str", rustString(missingCapabilityMessage)),
   rustConst("INTERRUPT_GRACE_MS", "u64", String(interruptGraceMs)),
   rustConst("SSE_MEDIA_TYPE", "&str", rustString(sseMediaType)),
+  rustConst("HTTP_CAPABILITIES_STREAM_PATH", "&str", rustString(httpCapabilitiesStreamPath)),
+  rustConst("HTTP_CAPABILITY_STATE_SUFFIX", "&str", rustString(httpCapabilityStateSuffix)),
+  rustList("HTTP_CAPABILITY_UPDATE_TYPES", httpCapabilityUpdateTypes),
   rustConst("HTTP_WS_SUBPROTOCOL", "&str", rustString(httpWsSubprotocol)),
   rustConst("HTTP_WS_INIT_TIMEOUT_MS", "u64", String(httpWsInitTimeoutMs)),
   rustConst("HTTP_WS_PING", "&str", rustString(httpWsPing)),
@@ -1129,6 +1141,8 @@ const goFacts = [
     ["MissingCapabilityMessage", goString(missingCapabilityMessage)],
     ["InterruptGraceMs", String(interruptGraceMs)],
     ["SSEMediaType", goString(sseMediaType)],
+    ["HTTPCapabilitiesStreamPath", goString(httpCapabilitiesStreamPath)],
+    ["HTTPCapabilityStateSuffix", goString(httpCapabilityStateSuffix)],
     ["HTTPWSSubprotocol", goString(httpWsSubprotocol)],
     ["HTTPWSInitTimeoutMs", String(httpWsInitTimeoutMs)],
     ["HTTPWSPing", goString(httpWsPing)],
@@ -1139,6 +1153,8 @@ const goFacts = [
   ]),
   "",
   goList("HTTPWSProtectedHeaders", httpWsProtectedHeaders),
+  "",
+  goList("HTTPCapabilityUpdateTypes", httpCapabilityUpdateTypes),
   "",
   goConstBlock(httpWsCloseCodes.map(([name, code]) => [`HTTPWSClose${goExported(name)}`, String(code)] as const)),
   "",

@@ -7,6 +7,7 @@ import {
   CLI_GENERIC_COMMANDS,
   CLI_RESERVED_FLAGS,
   CLI_RESUME_FLAGS,
+  HTTP_CAPABILITY_STATE_SUFFIX,
   HTTP_STATUS,
   HTTP_WS_CLOSE_REASON_MAX_BYTES,
   HTTP_WS_PING,
@@ -58,6 +59,9 @@ export {
   CORS_EXPOSE_HEADERS,
   HTTP_CORS_ALLOW_METHODS,
   HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+  HTTP_CAPABILITIES_STREAM_PATH,
+  HTTP_CAPABILITY_STATE_SUFFIX,
+  HTTP_CAPABILITY_UPDATE_TYPES,
   HTTP_STATUS,
   HTTP_WS_CLOSE_CODES,
   HTTP_WS_CLOSE_REASON_MAX_BYTES,
@@ -192,6 +196,9 @@ export type Availability = { readonly available: true } | { readonly available: 
 export const AVAILABLE: Availability = { available: true };
 
 export const unavailable = (reason: string): Availability => ({ available: false, reason });
+
+export const sameAvailability = (left: Availability, right: Availability): boolean =>
+  left.available === right.available && (left.available || (!right.available && left.reason === right.reason));
 
 export const ID_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*(\.[a-z][a-z0-9]*(-[a-z0-9]+)*)+$/;
 
@@ -950,6 +957,65 @@ export const httpEventMessage = {
   error: (failure: CallFailure): string => sseMessage({ event: "error", data: JSON.stringify({ kind: failure.kind, message: failure.message }) }),
   keepalive: (): string => ":\n\n",
 } as const;
+
+export type ListedCapability = { readonly id: string } & Availability;
+
+export type CapabilityUpdate =
+  | { readonly type: "availability"; readonly capabilities: readonly ListedCapability[] }
+  | { readonly type: "state"; readonly id: string; readonly value: unknown };
+
+export function parseListedCapability(value: unknown): ListedCapability | undefined {
+  if (!isJsonObject(value) || typeof value.id !== "string") return undefined;
+  if (value.available === true) return { id: value.id, available: true };
+  if (value.available === false && typeof value.reason === "string") return { id: value.id, available: false, reason: value.reason };
+  return undefined;
+}
+
+export function parseCapabilityUpdate(value: unknown): CapabilityUpdate | undefined {
+  if (!isJsonObject(value) || typeof value.type !== "string") return undefined;
+  if (value.type === "availability") {
+    if (!Array.isArray(value.capabilities)) return undefined;
+    const capabilities: ListedCapability[] = [];
+    for (const item of value.capabilities) {
+      const parsed = parseListedCapability(item);
+      if (parsed === undefined) return undefined;
+      capabilities.push(parsed);
+    }
+    return { type: "availability", capabilities };
+  }
+  if (value.type === "state" && typeof value.id === "string" && value.id.length > 0 && "value" in value) {
+    return { type: "state", id: value.id, value: value.value };
+  }
+  return undefined;
+}
+
+/** The messages of `GET {base}/capabilities/stream` (spec/surfaces/http.md#availability-and-state). */
+export const httpCapabilityStreamMessage = {
+  availability: (capabilities: readonly ListedCapability[]): string =>
+    sseMessage({ event: "next", data: JSON.stringify({ type: "availability", capabilities }) }),
+  state: (id: string, value: unknown): string =>
+    sseMessage({ event: "next", data: JSON.stringify({ type: "state", id, value }) }),
+  next: (update: CapabilityUpdate): string =>
+    update.type === "availability"
+      ? httpCapabilityStreamMessage.availability(update.capabilities)
+      : httpCapabilityStreamMessage.state(update.id, update.value),
+  complete: httpEventMessage.complete,
+  error: httpEventMessage.error,
+  keepalive: httpEventMessage.keepalive,
+} as const;
+
+/** The capability id of `GET {base}/capabilities/{id}/state`, or `undefined` when `path` is not that route. */
+export function httpCapabilityStateId(path: string): string | undefined {
+  const prefix = "/capabilities/";
+  if (!path.startsWith(prefix) || !path.endsWith(HTTP_CAPABILITY_STATE_SUFFIX)) return undefined;
+  const encoded = path.slice(prefix.length, -HTTP_CAPABILITY_STATE_SUFFIX.length);
+  if (encoded === "" || encoded.includes("/")) return undefined;
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return undefined;
+  }
+}
 
 export type HttpWsClientMessage =
   | { readonly type: "connection_init"; readonly headers?: Readonly<Record<string, string>> }
