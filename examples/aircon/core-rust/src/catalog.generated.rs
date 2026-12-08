@@ -63,6 +63,7 @@ pub struct Reading {
     pub celsius: f64,
     pub fan: FanSpeed,
     pub mode: Mode,
+    pub note: serde_json::Value,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -141,6 +142,11 @@ pub enum AirconReadingsListInputWhereItem {
     Mode {
         op: acid_cat_core::FilterOp,
         values: Vec<Mode>,
+    },
+    #[serde(rename = "note")]
+    Note {
+        op: acid_cat_core::FilterOp,
+        values: Vec<serde_json::Value>,
     },
 }
 
@@ -483,6 +489,35 @@ pub fn aircon_readings_list<C>() -> acid_cat_core::Capability<C, AirconReadingsL
                                     "values": {
                                         "items": {
                                             "$ref": "#/$defs/Mode"
+                                        },
+                                        "minItems": 1,
+                                        "type": "array"
+                                    }
+                                },
+                                "required": [
+                                    "field",
+                                    "op",
+                                    "values"
+                                ],
+                                "type": "object"
+                            },
+                            {
+                                "properties": {
+                                    "field": {
+                                        "const": "note"
+                                    },
+                                    "op": {
+                                        "enum": [
+                                            "=",
+                                            "!="
+                                        ]
+                                    },
+                                    "values": {
+                                        "items": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
                                         },
                                         "minItems": 1,
                                         "type": "array"
@@ -894,6 +929,12 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                 },
                 "mode": {
                     "$ref": "#/$defs/Mode"
+                },
+                "note": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 }
             },
             "required": [
@@ -901,7 +942,8 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                 "celsius",
                 "mode",
                 "fan",
-                "alerts"
+                "alerts",
+                "note"
             ],
             "type": "object"
         }))

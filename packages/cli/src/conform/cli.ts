@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { isArrayOf, isObject, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { abortable, Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, idsOf, isEven, isThreeOrFive, orStop, pageItems, sorted, until } from "./check.ts";
+import { abortable, Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, idsOf, isEven, isFour, isThreeOrFive, NON_NULL_NOTE_FILTER, NULL_NOTE_FILTER, orStop, pageItems, sorted, until } from "./check.ts";
 import type { Define } from "./check.ts";
 
 const RULE = "spec/surfaces/cli.md";
@@ -68,7 +68,7 @@ const ALIASES = `${RULE}#aliases`;
 const DOCUMENTS = `${RULE}#documents`;
 const PAGES = `${RULE}#pages`;
 const FILTERS = `${RULE}#filters`;
-const FILTER_LIST = "Filters (--where <field>=<value>,... or <field>!=<value>,...):\n  n=<integer>\n  parity=<even|odd>\n  tags=<three|five>";
+const FILTER_LIST = "Filters (--where <field>=<value>,... or <field>!=<value>,...):\n  n=<integer>\n  note=<string>\n  parity=<even|odd>\n  tags=<three|five>";
 const STANDARD_INPUT = `${RULE}#standard-input`;
 
 const DOCUMENT = 'a "quote", a \\ backslash,\na second line: été, 日本';
@@ -193,6 +193,10 @@ export async function checkCli(command: readonly string[], options: { readonly d
         [["fixture", "pages", "--count", "25", "--where", "tags=three", "--where", "tags=five"], pageItems(1, 25, (n) => n % 15 === 0)],
         [["fixture", "pages", "--count", "25", "--where", "tags!=three"], pageItems(1, 25, (n) => n % 3 !== 0)],
         [["fixture", "pages", "--count", "25", "--where", "tags!=three,five"], pageItems(1, 25, (n) => !isThreeOrFive(n))],
+        [["fixture", "pages", "--count", "25", "--where", "note=four"], pageItems(1, 25, isFour)],
+        [["fixture", "pages", "--count", "25", "--where", "note!=four"], pageItems(1, 25, (n) => !isFour(n))],
+        [["fixture", "pages", "--count", "25", "--where", JSON.stringify(NULL_NOTE_FILTER)], pageItems(1, 25, (n) => !isFour(n))],
+        [["fixture", "pages", "--count", "25", "--where", JSON.stringify(NON_NULL_NOTE_FILTER)], pageItems(1, 25, isFour)],
         [["fixture", "pages", "--count", "25", "--where", JSON.stringify(EVEN_FILTER)], pageItems(1, 25, isEven)],
         [["call", "fixture.pages", JSON.stringify({ count: 25, where: EVEN_FILTER })], pageItems(1, 25, isEven)],
       ];

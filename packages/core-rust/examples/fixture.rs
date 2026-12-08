@@ -284,12 +284,15 @@ enum Tag {
 struct Numbered {
     #[schemars(range(min = 1, max = 100))]
     n: i64,
+    #[schemars(required, extend("type" = ["string", "null"]))]
+    note: Option<String>,
     parity: Parity,
     tags: Vec<Tag>,
 }
 
 impl Numbered {
     fn new(n: i64) -> Self {
+        let note = (n % 4 == 0).then(|| "four".to_owned());
         let parity = if n % 2 == 0 {
             Parity::Even
         } else {
@@ -302,7 +305,12 @@ impl Numbered {
         if n % 5 == 0 {
             tags.push(Tag::Five);
         }
-        Numbered { n, parity, tags }
+        Numbered {
+            n,
+            note,
+            parity,
+            tags,
+        }
     }
 }
 
@@ -313,6 +321,11 @@ enum Filter {
         op: FilterOp,
         #[schemars(length(min = 1), inner(range(min = 1, max = 100)))]
         values: Vec<i64>,
+    },
+    Note {
+        op: FilterOp,
+        #[schemars(length(min = 1))]
+        values: Vec<Option<String>>,
     },
     Parity {
         op: FilterOp,
@@ -330,6 +343,7 @@ impl Filter {
     fn keeps(&self, item: &Numbered) -> bool {
         match self {
             Filter::N { op, values } => op.keeps(values, &item.n),
+            Filter::Note { op, values } => op.keeps(values, &item.note),
             Filter::Parity { op, values } => op.keeps(values, &item.parity),
             Filter::Tags { op, values } => op.keeps_list(values, &item.tags),
         }

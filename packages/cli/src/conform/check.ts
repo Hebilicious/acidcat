@@ -34,20 +34,29 @@ export const pageItems = (
   first: number,
   last: number,
   keep: (n: number) => boolean = () => true,
-): readonly { readonly n: number; readonly parity: string; readonly tags: readonly string[] }[] =>
+): readonly { readonly n: number; readonly note: string | null; readonly parity: string; readonly tags: readonly string[] }[] =>
   Array.from({ length: last - first + 1 }, (_, index) => first + index)
     .filter(keep)
     .map((n) => ({
       n,
+      note: n % 4 === 0 ? "four" : null,
       parity: n % 2 === 0 ? "even" : "odd",
       tags: [...(n % 3 === 0 ? ["three"] : []), ...(n % 5 === 0 ? ["five"] : [])],
     }));
 
 export const isEven = (n: number): boolean => n % 2 === 0;
 
+export const isFour = (n: number): boolean => n % 4 === 0;
+
 export const isThreeOrFive = (n: number): boolean => n % 3 === 0 || n % 5 === 0;
 
 export const EVEN_FILTER = [{ field: "parity", op: "=", values: ["even"] }] as const;
+
+export const NOTE_FILTER = [{ field: "note", op: "=", values: ["four"] }] as const;
+
+export const NULL_NOTE_FILTER = [{ field: "note", op: "=", values: [null] }] as const;
+
+export const NON_NULL_NOTE_FILTER = [{ field: "note", op: "!=", values: [null] }] as const;
 
 export const TAGS_FILTER = [{ field: "tags", op: "=", values: ["three", "five"] }] as const;
 

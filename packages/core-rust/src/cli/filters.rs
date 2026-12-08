@@ -10,19 +10,32 @@ use crate::schema::{Validator, resolve};
 /// The name of the input property that gives a filter flag (spec/surfaces/cli.md#filters).
 pub(super) const WHERE: &str = "where";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FilterScalar {
+    Enum(Vec<String>),
+    String,
+    Integer,
+    Number,
+    Boolean,
+}
+
 pub(super) struct FilterField {
     name: String,
     schema: Value,
+    scalar: FilterScalar,
     validator: Option<Arc<Validator>>,
 }
 
 impl FilterField {
     #[cfg(test)]
     pub(super) fn new(name: &str, schema: Value) -> Self {
-        let validator = Validator::new(&schema, &Map::new()).ok().map(Arc::new);
+        let defs = Map::new();
+        let scalar = filterable_scalar(&schema, &defs).unwrap_or(FilterScalar::String);
+        let validator = Validator::new(&schema, &defs).ok().map(Arc::new);
         FilterField {
             name: name.to_owned(),
             schema,
+            scalar,
             validator,
         }
     }
@@ -44,15 +57,84 @@ fn field_name(field: &Value) -> Option<&str> {
     }
 }
 
-fn is_filter_field(schema: &Value) -> bool {
-    is_string_enum(schema).is_some()
-        || matches!(
-            schema.get("type").and_then(Value::as_str),
-            Some("string" | "integer" | "number" | "boolean")
-        )
+fn scalar_kind(name: &str) -> Option<FilterScalar> {
+    match name {
+        "string" => Some(FilterScalar::String),
+        "integer" => Some(FilterScalar::Integer),
+        "number" => Some(FilterScalar::Number),
+        "boolean" => Some(FilterScalar::Boolean),
+        _ => None,
+    }
 }
 
-/// The filter fields of the property `where`, or `None` when the property is not a filter flag.
+fn scalar_filter_schema(schema: &Value, definitions: &Map<String, Value>) -> Option<FilterScalar> {
+    let resolved = resolve(schema, definitions);
+    if let Some(strings) = is_string_enum(resolved) {
+        return Some(FilterScalar::Enum(
+            strings.into_iter().map(str::to_owned).collect(),
+        ));
+    }
+    resolved
+        .get("type")
+        .and_then(Value::as_str)
+        .and_then(scalar_kind)
+}
+
+fn is_null_schema(schema: &Value, definitions: &Map<String, Value>) -> bool {
+    resolve(schema, definitions)
+        .get("type")
+        .and_then(Value::as_str)
+        == Some("null")
+}
+
+fn filterable_scalar(schema: &Value, definitions: &Map<String, Value>) -> Option<FilterScalar> {
+    if let Some(scalar) = scalar_filter_schema(schema, definitions) {
+        return Some(scalar);
+    }
+    let resolved = resolve(schema, definitions);
+    if let Some(values) = resolved.get("enum").and_then(Value::as_array)
+        && !values.is_empty()
+        && values.iter().all(|v| v.is_string() || v.is_null())
+    {
+        let strings: Vec<String> = values
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        if !strings.is_empty() {
+            return Some(FilterScalar::Enum(strings));
+        }
+    }
+    if let Some(types) = resolved.get("type").and_then(Value::as_array)
+        && types.len() == 2
+        && types.iter().any(|kind| kind.as_str() == Some("null"))
+    {
+        for kind in types {
+            if let Some(name) = kind.as_str().filter(|name| *name != "null")
+                && let Some(scalar) = scalar_kind(name)
+            {
+                return Some(scalar);
+            }
+        }
+    }
+    let union = match (resolved.get("anyOf"), resolved.get("oneOf")) {
+        (Some(branches), None) | (None, Some(branches)) => branches.as_array(),
+        _ => None,
+    };
+    if let Some([first, second]) = union.map(Vec::as_slice)
+        && first.is_object()
+        && second.is_object()
+    {
+        if is_null_schema(first, definitions) {
+            return scalar_filter_schema(second, definitions);
+        }
+        if is_null_schema(second, definitions) {
+            return scalar_filter_schema(first, definitions);
+        }
+    }
+    None
+}
+
 pub(super) fn filter_fields(
     property: &Value,
     definitions: &Map<String, Value>,
@@ -78,10 +160,11 @@ pub(super) fn filter_fields(
             values.get("items").filter(|items| items.is_object())?,
             definitions,
         );
-        if is_filter_field(schema) {
+        if let Some(scalar) = filterable_scalar(schema, definitions) {
             fields.push(FilterField {
                 name: name.to_owned(),
                 schema: schema.clone(),
+                scalar,
                 validator: Validator::new(schema, definitions).ok().map(Arc::new),
             });
         }
@@ -89,7 +172,6 @@ pub(super) fn filter_fields(
     Some(fields)
 }
 
-/// The filter fields of an input schema whose property `where` is a filter flag.
 pub(super) fn input_filter_fields(input: &Value) -> Option<Vec<FilterField>> {
     filter_fields(
         object_at(input, "properties").get(WHERE)?,
@@ -97,18 +179,16 @@ pub(super) fn input_filter_fields(input: &Value) -> Option<Vec<FilterField>> {
     )
 }
 
-fn placeholder(schema: &Value) -> String {
-    if let Some(strings) = is_string_enum(schema) {
-        return strings.join("|");
-    }
-    match schema.get("type").and_then(Value::as_str) {
-        Some("boolean") => "true|false".to_owned(),
-        Some(kind) => kind.to_owned(),
-        None => "json".to_owned(),
+fn placeholder(scalar: &FilterScalar) -> String {
+    match scalar {
+        FilterScalar::Enum(strings) => strings.join("|"),
+        FilterScalar::Boolean => "true|false".to_owned(),
+        FilterScalar::String => "string".to_owned(),
+        FilterScalar::Integer => "integer".to_owned(),
+        FilterScalar::Number => "number".to_owned(),
     }
 }
 
-/// The filter list of the help of a command whose input has a filter flag.
 pub(super) fn filter_list(input: &Value) -> Option<String> {
     let fields = input_filter_fields(input)?;
     let lines = fields.iter().map(|field| {
@@ -116,7 +196,7 @@ pub(super) fn filter_list(input: &Value) -> Option<String> {
             filter_messages::HELP_LINE,
             &[
                 ("field", &field.name),
-                ("value", &placeholder(&field.schema)),
+                ("value", &placeholder(&field.scalar)),
             ],
         )
     });
@@ -132,10 +212,12 @@ fn invalid(template: &str, parts: &[(&str, &str)]) -> UsageError {
     usage_error(filled(template, parts), exit::INVALID_INPUT)
 }
 
-fn filter_value(schema: &Value, text: &str) -> Value {
-    match schema.get("type").and_then(Value::as_str) {
-        Some("boolean") if text == "true" || text == "false" => json!(text == "true"),
-        Some("integer" | "number") => number_value(text).unwrap_or_else(|| json!(text)),
+fn filter_value(scalar: &FilterScalar, text: &str) -> Value {
+    match scalar {
+        FilterScalar::Boolean if text == "true" || text == "false" => json!(text == "true"),
+        FilterScalar::Integer | FilterScalar::Number => {
+            number_value(text).unwrap_or_else(|| json!(text))
+        }
         _ => json!(text),
     }
 }
@@ -177,7 +259,7 @@ fn filter(fields: &[FilterField], text: &str) -> Result<Value, UsageError> {
     let values = list
         .split(',')
         .map(|value| {
-            let parsed = filter_value(&found.schema, value);
+            let parsed = filter_value(&found.scalar, value);
             if found.accepts(&parsed) {
                 Ok(parsed)
             } else {
@@ -196,7 +278,6 @@ fn filter(fields: &[FilterField], text: &str) -> Result<Value, UsageError> {
     Ok(json!({ "field": field, "op": op, "values": values }))
 }
 
-/// The value of `where` from the values of each occurrence of the filter flag.
 pub(super) fn filters(fields: &[FilterField], texts: &[String]) -> Result<Value, UsageError> {
     if let [only] = texts
         && let Ok(array @ Value::Array(_)) = serde_json::from_str::<Value>(only)

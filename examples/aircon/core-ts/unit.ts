@@ -123,6 +123,7 @@ const READINGS: readonly Reading[] = Array.from({ length: 24 }, (_, hour) => ({
   mode: MODES[hour % MODES.length] ?? "cool",
   fan: FAN_SPEEDS[hour % FAN_SPEEDS.length] ?? "auto",
   alerts: [...(hour % 6 === 0 ? (["filter"] as const) : []), ...(hour % 4 === 0 ? (["frost"] as const) : [])],
+  note: hour % 8 === 0 ? "defrost" : null,
 }));
 
 export const readingsList = capability({

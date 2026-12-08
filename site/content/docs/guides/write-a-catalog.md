@@ -197,7 +197,7 @@ acid-cat format --write greenhouse.acidcat.json
 
 A capability that returns a collection can take [filters](/spec/extensions/filters/) on the fields of its items, in the input property `where`. Each catalog library writes the schema of `where` from the item schema, with the same bytes in every language: the step "Write the filters of an item schema" in the table above. Do not write it by hand.
 
-The item schema can be a reference to a type, such as `module.ref("Reading")`. The schema has one filter schema for each filterable field: a property that is an `enum` of strings, a `string`, an `integer`, a `number`, a `boolean`, or an `array` whose `items` are one of them. A library fails when the item schema has no filterable field. In Pkl:
+The item schema can be a reference to a type, such as `module.ref("Reading")`. The schema has one filter schema for each filterable field: a property that is an `enum` of strings, a `string`, an `integer`, a `number`, a `boolean`, a nullable form of one of them (such as `type: ["string", "null"]` or `anyOf` / `oneOf` with `{ "type": "null" }`), or an `array` whose `items` are one of them. A library fails when the item schema has no filterable field. In Pkl:
 
 ```pkl
 input {

@@ -261,12 +261,17 @@ func (tagValue) AcidCatSchema() map[string]any {
 }
 
 type numbered struct {
-	N      int64      `json:"n" acidcat:"min=1,max=100"`
-	Parity parity     `json:"parity"`
-	Tags   []tagValue `json:"tags"`
+	N      int64                    `json:"n" acidcat:"min=1,max=100"`
+	Note   acidcat.Nullable[string] `json:"note"`
+	Parity parity                   `json:"parity"`
+	Tags   []tagValue               `json:"tags"`
 }
 
 func makeNumbered(n int64) numbered {
+	note := acidcat.Null[string]()
+	if n%4 == 0 {
+		note = acidcat.Some("four")
+	}
 	p := parityOdd
 	if n%2 == 0 {
 		p = parityEven
@@ -278,16 +283,17 @@ func makeNumbered(n int64) numbered {
 	if n%5 == 0 {
 		tags = append(tags, tagFive)
 	}
-	return numbered{N: n, Parity: p, Tags: tags}
+	return numbered{N: n, Note: note, Parity: p, Tags: tags}
 }
 
 type pageFilter struct {
-	Field     string            `json:"field"`
-	Op        acidcat.FilterOp  `json:"op"`
-	RawValues []json.RawMessage `json:"values"`
-	NValues   []int64           `json:"-"`
-	PValues   []parity          `json:"-"`
-	TValues   []tagValue        `json:"-"`
+	Field      string                     `json:"field"`
+	Op         acidcat.FilterOp           `json:"op"`
+	RawValues  []json.RawMessage          `json:"values"`
+	NValues    []int64                    `json:"-"`
+	NoteValues []acidcat.Nullable[string] `json:"-"`
+	PValues    []parity                   `json:"-"`
+	TValues    []tagValue                 `json:"-"`
 }
 
 func (f *pageFilter) UnmarshalJSON(data []byte) error {
@@ -307,6 +313,13 @@ func (f *pageFilter) UnmarshalJSON(data []byte) error {
 		f.NValues = make([]int64, len(raw.Values))
 		for i, v := range raw.Values {
 			if err := json.Unmarshal(v, &f.NValues[i]); err != nil {
+				return err
+			}
+		}
+	case "note":
+		f.NoteValues = make([]acidcat.Nullable[string], len(raw.Values))
+		for i, v := range raw.Values {
+			if err := json.Unmarshal(v, &f.NoteValues[i]); err != nil {
 				return err
 			}
 		}
@@ -332,6 +345,8 @@ func (f pageFilter) keeps(item numbered) bool {
 	switch f.Field {
 	case "n":
 		return acidcat.Keeps(f.Op, f.NValues, item.N)
+	case "note":
+		return acidcat.Keeps(f.Op, f.NoteValues, item.Note)
 	case "parity":
 		return acidcat.Keeps(f.Op, f.PValues, item.Parity)
 	case "tags":
@@ -532,6 +547,20 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 									"type":     "array",
 									"minItems": float64(1),
 									"items":    map[string]any{"type": "integer", "minimum": float64(1), "maximum": float64(100)},
+								},
+							},
+						},
+						map[string]any{
+							"type":                 "object",
+							"additionalProperties": false,
+							"required":             []any{"field", "op", "values"},
+							"properties": map[string]any{
+								"field": map[string]any{"const": "note"},
+								"op":    filterOpSchema,
+								"values": map[string]any{
+									"type":     "array",
+									"minItems": float64(1),
+									"items":    map[string]any{"type": []any{"string", "null"}},
 								},
 							},
 						},

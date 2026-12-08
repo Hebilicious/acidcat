@@ -458,6 +458,35 @@
                 {
                   "properties": {
                     "field": {
+                      "const": "note"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
                       "const": "parity"
                     },
                     "op": {
@@ -535,6 +564,12 @@
                   "minimum": 1,
                   "type": "integer"
                 },
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "parity": {
                   "enum": [
                     "even",
@@ -555,6 +590,7 @@
               },
               "required": [
                 "n",
+                "note",
                 "parity",
                 "tags"
               ],

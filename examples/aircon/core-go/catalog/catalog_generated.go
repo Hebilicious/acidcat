@@ -52,11 +52,12 @@ type Offline struct {
 }
 
 type Reading struct {
-	Alerts  []Alert  `json:"alerts"`
-	At      string   `json:"at"`
-	Celsius float64  `json:"celsius"`
-	Fan     FanSpeed `json:"fan"`
-	Mode    Mode     `json:"mode"`
+	Alerts  []Alert                  `json:"alerts"`
+	At      string                   `json:"at"`
+	Celsius float64                  `json:"celsius"`
+	Fan     FanSpeed                 `json:"fan"`
+	Mode    Mode                     `json:"mode"`
+	Note    acidcat.Nullable[string] `json:"note"`
 }
 
 type Schedule struct {
@@ -133,6 +134,13 @@ type AirconReadingsListInputWhereItemMode struct {
 
 func (AirconReadingsListInputWhereItemMode) isAirconReadingsListInputWhereFilter() {}
 
+type AirconReadingsListInputWhereItemNote struct {
+	Op     acidcat.FilterOp           `json:"op"`
+	Values []acidcat.Nullable[string] `json:"values"`
+}
+
+func (AirconReadingsListInputWhereItemNote) isAirconReadingsListInputWhereFilter() {}
+
 type AirconReadingsListInputWhereItem struct {
 	Filter AirconReadingsListInputWhereFilter
 }
@@ -175,6 +183,12 @@ func (w *AirconReadingsListInputWhereItem) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		w.Filter = v
+	case "note":
+		var v AirconReadingsListInputWhereItemNote
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		w.Filter = v
 	default:
 		return fmt.Errorf("unknown filter field %q", head.Field)
 	}
@@ -213,6 +227,12 @@ func (w AirconReadingsListInputWhereItem) MarshalJSON() ([]byte, error) {
 			Op     acidcat.FilterOp `json:"op"`
 			Values []Mode           `json:"values"`
 		}{Field: "mode", Op: v.Op, Values: v.Values})
+	case AirconReadingsListInputWhereItemNote:
+		return json.Marshal(struct {
+			Field  string                     `json:"field"`
+			Op     acidcat.FilterOp           `json:"op"`
+			Values []acidcat.Nullable[string] `json:"values"`
+		}{Field: "note", Op: v.Op, Values: v.Values})
 	default:
 		return nil, fmt.Errorf("unknown filter type %T", w.Filter)
 	}
@@ -666,6 +686,35 @@ func AirconReadingsList[C any]() *acidcat.Capability[C, AirconReadingsListInput,
 								},
 								"type": "object",
 							},
+							map[string]any{
+								"properties": map[string]any{
+									"field": map[string]any{
+										"const": "note",
+									},
+									"op": map[string]any{
+										"enum": []any{
+											"=",
+											"!=",
+										},
+									},
+									"values": map[string]any{
+										"items": map[string]any{
+											"type": []any{
+												"string",
+												"null",
+											},
+										},
+										"minItems": float64(1),
+										"type":     "array",
+									},
+								},
+								"required": []any{
+									"field",
+									"op",
+									"values",
+								},
+								"type": "object",
+							},
 						},
 					},
 					"type": "array",
@@ -1061,6 +1110,12 @@ func Application[C any]() *acidcat.App[C] {
 				"mode": map[string]any{
 					"$ref": "#/$defs/Mode",
 				},
+				"note": map[string]any{
+					"type": []any{
+						"string",
+						"null",
+					},
+				},
 			},
 			"required": []any{
 				"at",
@@ -1068,6 +1123,7 @@ func Application[C any]() *acidcat.App[C] {
 				"mode",
 				"fan",
 				"alerts",
+				"note",
 			},
 			"type": "object",
 		}).

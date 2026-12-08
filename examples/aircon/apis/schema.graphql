@@ -60,6 +60,11 @@ type Mutation {
   setTemperature(celsius: Float!): StatusResult!
 }
 
+input NullableStringFilter {
+  op: FilterOp!
+  values: [String]!
+}
+
 """The unit is not on the network."""
 type Offline {
   _tag: String!
@@ -92,6 +97,7 @@ type Reading {
   celsius: Float!
   fan: FanSpeed!
   mode: Mode!
+  note: String
 }
 
 """A filter on one field of a reading."""
@@ -101,6 +107,7 @@ input ReadingFilter @oneOf {
   celsius: FloatFilter
   fan: FanSpeedFilter
   mode: ModeFilter
+  note: NullableStringFilter
 }
 
 """One page of readings, and the cursor of the next page."""

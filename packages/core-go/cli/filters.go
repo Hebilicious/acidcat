@@ -11,17 +11,28 @@ import (
 
 const whereFlag = "where"
 
+type filterScalar struct {
+	kind       string
+	enumValues []string
+}
+
 type FilterField struct {
 	Field     string
 	Schema    map[string]any
+	scalar    filterScalar
 	validator *acidcat.Validator
 }
 
 func NewFilterField(name string, schema map[string]any, defs map[string]map[string]any) FilterField {
 	v, _ := acidcat.NewValidator(schema, defs)
+	scalar, ok := filterableScalarKind(schema, defs)
+	if !ok {
+		scalar = filterScalar{kind: "string"}
+	}
 	return FilterField{
 		Field:     name,
 		Schema:    schema,
+		scalar:    scalar,
 		validator: v,
 	}
 }
@@ -46,12 +57,106 @@ func filterFieldName(field map[string]any) (string, bool) {
 	return "", false
 }
 
-func isFilterFieldSchema(schema map[string]any) bool {
-	if _, ok := stringEnumOf(schema); ok {
-		return true
-	}
-	kind, _ := schema["type"].(string)
+func isScalarTypeName(kind string) bool {
 	return kind == "string" || kind == "integer" || kind == "number" || kind == "boolean"
+}
+
+func scalarFilterKind(schema map[string]any, defs map[string]map[string]any) (filterScalar, bool) {
+	resolved := acidcat.Resolve(schema, defs)
+	if values, ok := stringEnumOf(resolved); ok {
+		return filterScalar{kind: "enum", enumValues: values}, true
+	}
+	if kind, ok := resolved["type"].(string); ok && isScalarTypeName(kind) {
+		return filterScalar{kind: kind}, true
+	}
+	return filterScalar{}, false
+}
+
+func isNullSchema(schema map[string]any, defs map[string]map[string]any) bool {
+	kind, _ := acidcat.Resolve(schema, defs)["type"].(string)
+	return kind == "null"
+}
+
+func typePair(raw any) ([]string, bool) {
+	switch types := raw.(type) {
+	case []string:
+		return types, len(types) == 2
+	case []any:
+		if len(types) != 2 {
+			return nil, false
+		}
+		out := make([]string, 2)
+		for i, item := range types {
+			text, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out[i] = text
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func filterableScalarKind(schema map[string]any, defs map[string]map[string]any) (filterScalar, bool) {
+	if scalar, ok := scalarFilterKind(schema, defs); ok {
+		return scalar, true
+	}
+	resolved := acidcat.Resolve(schema, defs)
+	if rawEnum, ok := resolved["enum"].([]any); ok && len(rawEnum) > 0 {
+		stringsOut := make([]string, 0, len(rawEnum))
+		valid := true
+		for _, item := range rawEnum {
+			if item == nil {
+				continue
+			}
+			text, ok := item.(string)
+			if !ok {
+				valid = false
+				break
+			}
+			stringsOut = append(stringsOut, text)
+		}
+		if valid && len(stringsOut) > 0 {
+			return filterScalar{kind: "enum", enumValues: stringsOut}, true
+		}
+	}
+	if types, ok := typePair(resolved["type"]); ok {
+		hasNull := false
+		scalarKind := ""
+		for _, text := range types {
+			if text == "null" {
+				hasNull = true
+			} else if isScalarTypeName(text) {
+				scalarKind = text
+			}
+		}
+		if hasNull && scalarKind != "" {
+			return filterScalar{kind: scalarKind}, true
+		}
+	}
+	anyOf, hasAnyOf := resolved["anyOf"]
+	oneOf, hasOneOf := resolved["oneOf"]
+	if hasAnyOf != hasOneOf {
+		raw := anyOf
+		if hasOneOf {
+			raw = oneOf
+		}
+		if branches, ok := raw.([]any); ok && len(branches) == 2 {
+			first, ok0 := branches[0].(map[string]any)
+			second, ok1 := branches[1].(map[string]any)
+			if ok0 && ok1 {
+				if isNullSchema(first, defs) {
+					return scalarFilterKind(second, defs)
+				}
+				if isNullSchema(second, defs) {
+					return scalarFilterKind(first, defs)
+				}
+			}
+		}
+	}
+	return filterScalar{}, false
 }
 
 func FilterFieldsOf(property map[string]any, defs map[string]map[string]any) ([]FilterField, bool) {
@@ -103,7 +208,7 @@ func FilterFieldsOf(property map[string]any, defs map[string]map[string]any) ([]
 			return nil, false
 		}
 		valueSchema := acidcat.Resolve(rawValueItems, defs)
-		if isFilterFieldSchema(valueSchema) {
+		if _, ok := filterableScalarKind(valueSchema, defs); ok {
 			fields = append(fields, NewFilterField(name, acidcat.DeepCopyMap(valueSchema), defs))
 		}
 	}
@@ -122,18 +227,17 @@ func InputFilterFields(input map[string]any) ([]FilterField, bool) {
 	return FilterFieldsOf(rawWhere, defsMap(input))
 }
 
-func filterPlaceholder(schema map[string]any) string {
-	if values, ok := stringEnumOf(schema); ok {
-		return strings.Join(values, "|")
+func filterPlaceholder(scalar filterScalar) string {
+	if scalar.kind == "enum" {
+		return strings.Join(scalar.enumValues, "|")
 	}
-	kind, _ := schema["type"].(string)
-	switch kind {
+	switch scalar.kind {
 	case "boolean":
 		return "true|false"
 	case "":
 		return "json"
 	default:
-		return kind
+		return scalar.kind
 	}
 }
 
@@ -147,15 +251,14 @@ func FilterList(input map[string]any) (string, bool) {
 	for _, field := range fields {
 		lines = append(lines, template.Fill(facts.FilterHelpLine, map[string]string{
 			"field": field.Field,
-			"value": filterPlaceholder(field.Schema),
+			"value": filterPlaceholder(field.scalar),
 		}))
 	}
 	return strings.Join(lines, "\n"), true
 }
 
-func parseFilterValue(schema map[string]any, text string) any {
-	kind, _ := schema["type"].(string)
-	switch kind {
+func parseFilterValue(scalar filterScalar, text string) any {
+	switch scalar.kind {
 	case "boolean":
 		if text == "true" {
 			return true
@@ -227,7 +330,7 @@ func parseOneFilter(fields []FilterField, text string) (map[string]any, *usageEr
 	parts := strings.Split(list, ",")
 	values := make([]any, 0, len(parts))
 	for _, rawVal := range parts {
-		parsed := parseFilterValue(found.Schema, rawVal)
+		parsed := parseFilterValue(found.scalar, rawVal)
 		if !found.accepts(parsed) {
 			schemaText := marshalJSON(found.Schema, false)
 			return nil, newUsageError(template.Fill(facts.FilterMessageRefusedValue, map[string]string{

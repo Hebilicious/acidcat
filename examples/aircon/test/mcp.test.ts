@@ -68,6 +68,8 @@ test("list_readings keeps the readings that match the filters of where", async (
   assert.deepEqual(result.structuredContent, { items: READINGS.filter(({ mode }) => mode === "cool"), nextCursor: null });
   const alerted = await client.callTool({ name: "list_readings", arguments: { where: [{ field: "alerts", op: "=", values: ["filter"] }] } });
   assert.deepEqual(alerted.structuredContent, { items: READINGS.filter(({ alerts }) => alerts.includes("filter")), nextCursor: null });
+  const noted = await client.callTool({ name: "list_readings", arguments: { where: [{ field: "note", op: "=", values: ["defrost"] }] } });
+  assert.deepEqual(noted.structuredContent, { items: READINGS.filter(({ note }) => note === "defrost"), nextCursor: null });
 });
 
 test("the MCP surface serves one tool for each capability, on the same unit", async () => {

@@ -184,12 +184,17 @@ func makeReadings() []catalog.Reading {
 		if hour%4 == 0 {
 			alerts = append(alerts, catalog.AlertFrost)
 		}
+		note := acidcat.Null[string]()
+		if hour%8 == 0 {
+			note = acidcat.Some("defrost")
+		}
 		out[hour] = catalog.Reading{
 			At:      fmt.Sprintf("2026-01-01T%02d:00:00Z", hour),
 			Celsius: 20 + float64(hour%6)/2,
 			Mode:    modes[hour%len(modes)],
 			Fan:     fans[hour%len(fans)],
 			Alerts:  alerts,
+			Note:    note,
 		}
 	}
 	return out
@@ -207,6 +212,8 @@ func keepsReading(item catalog.AirconReadingsListInputWhereItem, r catalog.Readi
 		return acidcat.Keeps(f.Op, f.Values, r.Fan)
 	case catalog.AirconReadingsListInputWhereItemMode:
 		return acidcat.Keeps(f.Op, f.Values, r.Mode)
+	case catalog.AirconReadingsListInputWhereItemNote:
+		return acidcat.Keeps(f.Op, f.Values, r.Note)
 	default:
 		return false
 	}

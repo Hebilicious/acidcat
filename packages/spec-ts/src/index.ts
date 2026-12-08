@@ -278,8 +278,46 @@ export interface Filter {
   readonly values: readonly unknown[];
 }
 
-const isFilterable = (schema: JsonObject): boolean =>
-  isStringEnum(schema.enum) || schema.type === "string" || schema.type === "integer" || schema.type === "number" || schema.type === "boolean";
+type FilterScalar =
+  | { readonly kind: "enum"; readonly values: readonly string[] }
+  | { readonly kind: "string" | "integer" | "number" | "boolean" };
+
+function scalarFilterKind(schema: JsonObject, definitions: JsonObject): FilterScalar | undefined {
+  const resolved = cliResolve(schema, definitions);
+  if (isStringEnum(resolved.enum)) return { kind: "enum", values: resolved.enum };
+  if (resolved.type === "string" || resolved.type === "integer" || resolved.type === "number" || resolved.type === "boolean") {
+    return { kind: resolved.type };
+  }
+  return undefined;
+}
+
+const isNullSchema = (schema: JsonObject, definitions: JsonObject): boolean => cliResolve(schema, definitions).type === "null";
+
+function filterableScalarKind(schema: JsonObject, definitions: JsonObject): FilterScalar | undefined {
+  const base = scalarFilterKind(schema, definitions);
+  if (base !== undefined) return base;
+  const resolved = cliResolve(schema, definitions);
+  if (
+    Array.isArray(resolved.enum)
+    && resolved.enum.length > 0
+    && resolved.enum.every((value: unknown) => typeof value === "string" || value === null)
+  ) {
+    const strings = resolved.enum.filter((value): value is string => typeof value === "string");
+    if (strings.length > 0) return { kind: "enum", values: strings };
+  }
+  if (Array.isArray(resolved.type) && resolved.type.length === 2 && resolved.type.includes("null")) {
+    const other: unknown = resolved.type.find((entry) => entry !== "null");
+    if (other === "string" || other === "integer" || other === "number" || other === "boolean") return { kind: other };
+  }
+  const hasAnyOf = Object.hasOwn(resolved, "anyOf");
+  const hasOneOf = Object.hasOwn(resolved, "oneOf");
+  const union = hasAnyOf !== hasOneOf ? (hasAnyOf ? resolved.anyOf : resolved.oneOf) : undefined;
+  if (Array.isArray(union) && union.length === 2 && isJsonObject(union[0]) && isJsonObject(union[1])) {
+    if (isNullSchema(union[0], definitions)) return scalarFilterKind(union[1], definitions);
+    if (isNullSchema(union[1], definitions)) return scalarFilterKind(union[0], definitions);
+  }
+  return undefined;
+}
 
 /** Whether an item matches each filter of `where` (spec/extensions/filters.md). With no `where`, each item matches. */
 export function whereMatches(where: readonly Filter[] | undefined, item: object): boolean {
@@ -305,6 +343,7 @@ function jsonEqual(left: unknown, right: unknown): boolean {
 export interface CliFilterField {
   readonly field: string;
   readonly schema: JsonObject;
+  readonly definitions?: JsonObject;
 }
 
 /**
@@ -325,7 +364,9 @@ export function cliFilterFields(name: string, property: JsonObject, definitions:
     const named = typeof field.const === "string" ? field.const : Array.isArray(field.enum) && field.enum.length === 1 && typeof field.enum[0] === "string" ? field.enum[0] : undefined;
     if (named === undefined || values.type !== "array" || !isJsonObject(values.items)) return undefined;
     const schema = cliResolve(values.items, definitions);
-    if (isFilterable(schema)) fields.push({ field: named, schema });
+    if (filterableScalarKind(schema, definitions) !== undefined) {
+      fields.push(Object.keys(definitions).length > 0 ? { field: named, schema, definitions } : { field: named, schema });
+    }
   }
   return fields;
 }
@@ -364,18 +405,20 @@ function cliFilter(text: string, fields: readonly CliFilterField[]): { readonly 
   const known = fields.find((each) => each.field === field);
   if (known === undefined) return { error: filled(FILTER_MESSAGES.unknownField, { filter: text, field, fields: fields.map((each) => each.field).join(", ") }) };
   if (list === "") return { error: filled(FILTER_MESSAGES.noValue, { filter: text, field }) };
-  const values = list.split(",").map((value) => ({ text: value, value: filterValue(value, known.schema) }));
-  const refused = values.find((each) => !filterFieldAccepts(known.schema, each.value));
+  const definitions = known.definitions ?? {};
+  const values = list.split(",").map((value) => ({ text: value, value: filterValue(value, known.schema, definitions) }));
+  const refused = values.find((each) => !filterFieldAccepts(known.schema, each.value, definitions));
   if (refused !== undefined) {
     return { error: filled(FILTER_MESSAGES.refusedValue, { filter: text, field, value: refused.text, schema: canonicalJson(known.schema) }) };
   }
   return { filter: { field, op, values: values.map((each) => each.value) } };
 }
 
-function filterValue(text: string, schema: JsonObject): unknown {
-  if (schema.type === "boolean" && (text === "true" || text === "false")) return text === "true";
+function filterValue(text: string, schema: JsonObject, definitions: JsonObject): unknown {
+  const scalar = filterableScalarKind(schema, definitions);
+  if (scalar?.kind === "boolean" && (text === "true" || text === "false")) return text === "true";
   const number = Number(text);
-  const numeric = (schema.type === "integer" || schema.type === "number") && text.trim() !== "" && Number.isFinite(number);
+  const numeric = (scalar?.kind === "integer" || scalar?.kind === "number") && text.trim() !== "" && Number.isFinite(number);
   return numeric ? number : text;
 }
 
@@ -406,26 +449,36 @@ function isMultipleOf(value: number, step: number): boolean {
   return Math.round(value * scale) % Math.round(step * scale) === 0;
 }
 
-function filterFieldAccepts(schema: JsonObject, value: unknown): boolean {
-  const types: readonly unknown[] = Array.isArray(schema.type) ? schema.type : schema.type === undefined ? [] : [schema.type];
+function filterFieldAccepts(schema: JsonObject, value: unknown, definitions: JsonObject): boolean {
+  const resolved = cliResolve(schema, definitions);
+  const types: readonly unknown[] = Array.isArray(resolved.type) ? resolved.type : resolved.type === undefined ? [] : [resolved.type];
   if (types.length > 0 && !types.some((type) => hasType(value, type))) return false;
-  if (Array.isArray(schema.enum) && !schema.enum.some((each) => jsonEqual(each, value))) return false;
-  if (Object.hasOwn(schema, "const") && !jsonEqual(schema.const, value)) return false;
+  if (Array.isArray(resolved.enum) && !resolved.enum.some((each) => jsonEqual(each, value))) return false;
+  if (Object.hasOwn(resolved, "const") && !jsonEqual(resolved.const, value)) return false;
   const below = (bound: unknown, inclusive: boolean) => typeof bound !== "number" || typeof value !== "number" || (inclusive ? value <= bound : value < bound);
   const above = (bound: unknown, inclusive: boolean) => typeof bound !== "number" || typeof value !== "number" || (inclusive ? value >= bound : value > bound);
-  if (!below(schema.maximum, true) || !below(schema.exclusiveMaximum, false) || !above(schema.minimum, true) || !above(schema.exclusiveMinimum, false)) return false;
-  if (typeof schema.multipleOf === "number" && typeof value === "number" && !isMultipleOf(value, schema.multipleOf)) return false;
-  if (typeof value !== "string") return true;
-  const length = Array.from(value).length;
-  const longEnough = typeof schema.minLength !== "number" || length >= schema.minLength;
-  const shortEnough = typeof schema.maxLength !== "number" || length <= schema.maxLength;
-  return longEnough && shortEnough && matchesPattern(schema.pattern, value);
+  if (!below(resolved.maximum, true) || !below(resolved.exclusiveMaximum, false) || !above(resolved.minimum, true) || !above(resolved.exclusiveMinimum, false)) return false;
+  if (typeof resolved.multipleOf === "number" && typeof value === "number" && !isMultipleOf(value, resolved.multipleOf)) return false;
+  if (typeof value === "string") {
+    const length = Array.from(value).length;
+    const longEnough = typeof resolved.minLength !== "number" || length >= resolved.minLength;
+    const shortEnough = typeof resolved.maxLength !== "number" || length <= resolved.maxLength;
+    if (!longEnough || !shortEnough || !matchesPattern(resolved.pattern, value)) return false;
+  }
+  if (Array.isArray(resolved.anyOf) && !resolved.anyOf.some((branch) => isJsonObject(branch) && filterFieldAccepts(branch, value, definitions))) return false;
+  if (Array.isArray(resolved.oneOf) && resolved.oneOf.filter((branch) => isJsonObject(branch) && filterFieldAccepts(branch, value, definitions)).length !== 1) return false;
+  return true;
 }
 
 /** The filter list of a command (spec/surfaces/cli.md#filters). */
 export function cliFilterList(fields: readonly CliFilterField[]): string {
-  const value = (schema: JsonObject): string => (schema.type === "boolean" ? "true|false" : flagValue(schema));
-  return [FILTER_HELP.header, ...fields.map(({ field, schema }) => filled(FILTER_HELP.line, { field, value: value(schema) }))].join("\n");
+  const value = ({ schema, definitions = {} }: CliFilterField): string => {
+    const scalar = filterableScalarKind(schema, definitions);
+    if (scalar === undefined) return flagValue(schema);
+    if (scalar.kind === "enum") return scalar.values.join("|");
+    return scalar.kind === "boolean" ? "true|false" : scalar.kind;
+  };
+  return [FILTER_HELP.header, ...fields.map((each) => filled(FILTER_HELP.line, { field: each.field, value: value(each) }))].join("\n");
 }
 
 /**

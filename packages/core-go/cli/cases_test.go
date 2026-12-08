@@ -486,6 +486,87 @@ func TestCLIFilterModelCases(t *testing.T) {
 	}
 }
 
+func TestCLINullableScalarFilters(t *testing.T) {
+	filterOf := func(field string, items map[string]any) map[string]any {
+		return map[string]any{
+			"type":     "object",
+			"required": []any{"field", "op", "values"},
+			"properties": map[string]any{
+				"field":  map[string]any{"const": field},
+				"op":     map[string]any{"enum": []any{"=", "!="}},
+				"values": map[string]any{"type": "array", "minItems": float64(1), "items": items},
+			},
+		}
+	}
+	input := map[string]any{
+		"type": "object",
+		"$defs": map[string]any{
+			"Size":          map[string]any{"type": "string", "enum": []any{"small", "large"}},
+			"NullableCount": map[string]any{"type": []any{"null", "integer"}, "maximum": float64(10)},
+		},
+		"properties": map[string]any{
+			"where": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"anyOf": []any{
+						filterOf("active", map[string]any{"type": []any{"boolean", "null"}}),
+						filterOf("backupSize", map[string]any{"anyOf": []any{map[string]any{"$ref": "#/$defs/Size"}, map[string]any{"type": "null"}}}),
+						filterOf("code", map[string]any{"type": []any{"string", "null"}, "maxLength": float64(4)}),
+						filterOf("count", map[string]any{"$ref": "#/$defs/NullableCount"}),
+						filterOf("finish", map[string]any{"enum": []any{"matte", "gloss", nil}}),
+						filterOf("label", map[string]any{"anyOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "null"}}}),
+						filterOf("meta", map[string]any{"anyOf": []any{map[string]any{"type": "object"}, map[string]any{"type": "null"}}}),
+						filterOf("mixed", map[string]any{"type": []any{"string", "integer"}}),
+						filterOf("nothing", map[string]any{"type": "null"}),
+						filterOf("rank", map[string]any{"oneOf": []any{map[string]any{"type": "integer", "minimum": float64(1)}, map[string]any{"type": "null"}}}),
+					},
+				},
+			},
+		},
+	}
+	fields, ok := InputFilterFields(input)
+	if !ok {
+		t.Fatal("expected filter fields")
+	}
+	list, ok := FilterList(input)
+	if !ok {
+		t.Fatal("expected filter list")
+	}
+	wantList := "Filters (--where <field>=<value>,... or <field>!=<value>,...):\n  active=<true|false>\n  backupSize=<small|large>\n  code=<string>\n  count=<integer>\n  finish=<matte|gloss>\n  label=<string>\n  rank=<integer>"
+	if list != wantList {
+		t.Fatalf("filter list:\n got: %q\nwant: %q", list, wantList)
+	}
+	parsed, uErr := ParseFilters(fields, []string{
+		"active=true",
+		"backupSize=small",
+		"code=null",
+		"count=5",
+		"finish!=gloss",
+		"label=hi",
+		"rank=2,3",
+	})
+	if uErr != nil {
+		t.Fatalf("unexpected error: %s", uErr.message)
+	}
+	want := []any{
+		map[string]any{"field": "active", "op": "=", "values": []any{true}},
+		map[string]any{"field": "backupSize", "op": "=", "values": []any{"small"}},
+		map[string]any{"field": "code", "op": "=", "values": []any{"null"}},
+		map[string]any{"field": "count", "op": "=", "values": []any{float64(5)}},
+		map[string]any{"field": "finish", "op": "!=", "values": []any{"gloss"}},
+		map[string]any{"field": "label", "op": "=", "values": []any{"hi"}},
+		map[string]any{"field": "rank", "op": "=", "values": []any{float64(2), float64(3)}},
+	}
+	if !acidcat.JSONEqual(parsed, want) {
+		t.Fatalf("parsed:\n got: %s\nwant: %s", marshalJSON(parsed, true), marshalJSON(want, true))
+	}
+	for _, invalid := range []string{"active=null", "backupSize=medium", "code=12345", "count=11", "count=null", "finish=satin", "rank=0"} {
+		if _, err := ParseFilters(fields, []string{invalid}); err == nil {
+			t.Fatalf("%s must be refused", invalid)
+		}
+	}
+}
+
 func TestGenericLayout(t *testing.T) {
 	if Layout(nil) != "" {
 		t.Fatalf("expected empty string for nil")

@@ -5,7 +5,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, expectToolHints, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, expectToolHints, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
 import { checkPoll } from "./poll.ts";
 import type { PollSettings } from "./poll.ts";
 import { sseReader } from "./sse.ts";
@@ -257,6 +257,10 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
     expectEqual(result.structuredContent, { items: pageItems(1, 20, isEven), nextCursor: "20" }, "structuredContent");
     const tagged = await call(signal, "fixture.pages", { count: 25, where: TAGS_FILTER });
     expectEqual(tagged.structuredContent, { items: pageItems(1, 21, isThreeOrFive), nextCursor: "21" }, "structuredContent with list filter");
+    const noted = await call(signal, "fixture.pages", { count: 25, where: NOTE_FILTER });
+    expectEqual(noted.structuredContent, { items: pageItems(1, 25, isFour), nextCursor: null }, "structuredContent with nullable scalar filter");
+    const unnoted = await call(signal, "fixture.pages", { count: 25, where: NULL_NOTE_FILTER });
+    expectEqual(unnoted.structuredContent, { items: pageItems(1, 13, (n) => !isFour(n)), nextCursor: "13" }, "structuredContent with null filter");
   });
 
   await checks.run("a failure is an error result with ok: false", `${RULE}#tools`, async (signal) => {

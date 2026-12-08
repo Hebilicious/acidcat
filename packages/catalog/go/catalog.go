@@ -150,7 +150,7 @@ func (c *Catalog) filterValueSchema(schema Schema) Schema {
 	return nil
 }
 
-func (c *Catalog) filterableScalar(schema Schema) bool {
+func (c *Catalog) scalarFilterSchema(schema Schema) bool {
 	resolved := c.resolve(schema)
 	if values, ok := resolved["enum"].([]any); ok && len(values) > 0 && allStrings(values) {
 		return true
@@ -162,6 +162,40 @@ func (c *Catalog) filterableScalar(schema Schema) bool {
 	return ok && slices.Contains(filterableTypes, kind)
 }
 
+func (c *Catalog) nullSchema(schema Schema) bool {
+	return c.resolve(schema)["type"] == "null"
+}
+
+func (c *Catalog) filterableScalar(schema Schema) bool {
+	if c.scalarFilterSchema(schema) {
+		return true
+	}
+	resolved := c.resolve(schema)
+	if values, ok := resolved["enum"].([]any); ok && len(values) > 0 && allStringsOrNullWithString(values) {
+		return true
+	}
+	if types, ok := stringSlice(resolved["type"]); ok && len(types) == 2 && slices.Contains(types, "null") {
+		for _, kind := range types {
+			if kind != "null" && slices.Contains(filterableTypes, kind) {
+				return true
+			}
+		}
+	}
+	anyOf, hasAnyOf := resolved["anyOf"]
+	oneOf, hasOneOf := resolved["oneOf"]
+	if hasAnyOf != hasOneOf {
+		raw := anyOf
+		if hasOneOf {
+			raw = oneOf
+		}
+		if branches, ok := schemaSlice(raw); ok && len(branches) == 2 {
+			return (c.nullSchema(branches[0]) && c.scalarFilterSchema(branches[1])) ||
+				(c.nullSchema(branches[1]) && c.scalarFilterSchema(branches[0]))
+		}
+	}
+	return false
+}
+
 func allStrings(values []any) bool {
 	for _, value := range values {
 		if _, ok := value.(string); !ok {
@@ -169,6 +203,55 @@ func allStrings(values []any) bool {
 		}
 	}
 	return true
+}
+
+func allStringsOrNullWithString(values []any) bool {
+	hasString := false
+	for _, value := range values {
+		if value == nil {
+			continue
+		}
+		if _, ok := value.(string); !ok {
+			return false
+		}
+		hasString = true
+	}
+	return hasString
+}
+
+func stringSlice(value any) ([]string, bool) {
+	switch values := value.(type) {
+	case []string:
+		return values, true
+	case []any:
+		out := make([]string, len(values))
+		for i, item := range values {
+			text, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out[i] = text
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func schemaSlice(value any) ([]Schema, bool) {
+	values, ok := value.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]Schema, len(values))
+	for i, item := range values {
+		branch, ok := item.(map[string]any)
+		if !ok || branch == nil {
+			return nil, false
+		}
+		out[i] = branch
+	}
+	return out, true
 }
 
 func (c *Catalog) Capability(id string, capability Capability) *Catalog {

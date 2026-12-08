@@ -42,6 +42,7 @@ class CatalogTest(unittest.TestCase):
         catalog = Catalog().target("agents", surfaces=["mcp"])
         size = catalog.type("Size", {"type": "string", "enum": ["small", "large"]})
         sizes = catalog.type("Sizes", {"type": "array", "items": size})
+        nullable_count = catalog.type("NullableCount", {"type": ["null", "integer"]})
         part = catalog.type(
             "Part",
             {
@@ -54,7 +55,16 @@ class CatalogTest(unittest.TestCase):
                     "count": {"type": "integer"},
                     "weight": {"type": "number"},
                     "stocked": {"type": "boolean"},
+                    "code": {"type": ["string", "null"]},
+                    "label": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                    "rank": {"oneOf": [{"type": "integer"}, {"type": "null"}]},
+                    "backupSize": {"anyOf": [size, {"type": "null"}]},
+                    "nullableFinish": {"enum": ["matte", "gloss", None]},
+                    "nullableCount": nullable_count,
                     "dimensions": {"type": "object"},
+                    "meta": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+                    "mixed": {"type": ["string", "integer"]},
+                    "nothing": {"type": "null"},
                     "tags": {"type": "array", "items": {"type": "string"}},
                     "notes": {"type": "array", "items": {"type": "object"}},
                     "matrix": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},

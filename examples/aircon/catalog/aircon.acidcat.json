@@ -173,6 +173,12 @@
         },
         "mode": {
           "$ref": "#/$defs/Mode"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -180,7 +186,8 @@
         "celsius",
         "mode",
         "fan",
-        "alerts"
+        "alerts",
+        "note"
       ],
       "type": "object"
     },
@@ -501,6 +508,35 @@
                     "values": {
                       "items": {
                         "$ref": "#/$defs/Mode"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "note"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
                       "minItems": 1,
                       "type": "array"

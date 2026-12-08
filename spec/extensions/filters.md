@@ -14,7 +14,13 @@ The input schema has a top-level property `where`. Its value is an array of filt
 
 An item matches the input when it matches each filter. Thus, for an array field, one filter with two values matches an item that contains either value, and two filters on the same field match an item that contains both. An absent field or an empty array matches `"!="` and does not match `"="`. With no `where`, or an empty `where`, each item matches. Two values are the same when they are equal as JSON values.
 
-A **filterable scalar** is a schema whose schema, or the type that its `$ref` refers to, is an `enum` of strings, or has the `type` `string`, `integer`, `number` or `boolean`. The **filterable fields** of an item schema are its properties that are a filterable scalar, or whose schema, or the type that its `$ref` refers to, has `type: "array"` with an `items` schema that is a filterable scalar. If the item schema is a `$ref`, use the type that it refers to.
+A **scalar filter schema** is a schema whose schema, or the type that its `$ref` refers to, is an `enum` of strings, or has the `type` `string`, `integer`, `number` or `boolean`. A **filterable scalar** is a scalar filter schema, or a nullable form of one. A schema, or the type that its `$ref` refers to, is a nullable filterable scalar when one of these is true:
+
+- Its `type` is a list of two strings: `"null"` and one of `"string"`, `"integer"`, `"number"` or `"boolean"`.
+- Its `enum` is a list of strings and `null`, with at least one string.
+- It has `anyOf` or `oneOf` (not both) with two schemas: one whose schema, or the type that its `$ref` refers to, has `type: "null"`, and one that is a scalar filter schema.
+
+The **filterable fields** of an item schema are its properties that are a filterable scalar, or whose schema, or the type that its `$ref` refers to, has `type: "array"` with an `items` schema that is a filterable scalar. If the item schema is a `$ref`, use the type that it refers to.
 
 The schema of `where` has one **filter schema** for each filterable field, in code point order of the names of the fields. For the scalar field `mode`, whose property schema is `{ "$ref": "#/$defs/Mode" }`, and the array field `tags`, whose property schema is `{ "items": { "type": "string" }, "type": "array" }`:
 
@@ -47,7 +53,7 @@ The schema of `where` has one **filter schema** for each filterable field, in co
 }
 ```
 
-For a scalar field, the `items` of `values` is the property schema of the field, as the item schema has it. For an array field, the `items` of `values` is the `items` schema of the array property (after resolving the property's `$ref`, if any). Thus the provider validates each value against the schema of the field or of its items.
+For a scalar field, the `items` of `values` is the property schema of the field, as the item schema has it. For an array field, the `items` of `values` is the `items` schema of the array property (after resolving the property's `$ref`, if any). Thus the provider validates each value against the schema of the field or of its items, and a nullable field accepts `null` in `values`.
 
 Each [catalog library](../../packages/catalog/README.md) and the Pkl module write this schema from an item schema, with the same bytes. Write the schema with them, and do not write it by hand.
 

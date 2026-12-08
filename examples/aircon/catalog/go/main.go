@@ -75,13 +75,14 @@ func airconCatalog() *catalog.Catalog {
 	})
 	reading := c.Type("Reading", schema{
 		"type":     "object",
-		"required": []any{"at", "celsius", "mode", "fan", "alerts"},
+		"required": []any{"at", "celsius", "mode", "fan", "alerts", "note"},
 		"properties": schema{
 			"at":      schema{"type": "string", "format": "date-time"},
 			"celsius": schema{"type": "number"},
 			"mode":    mode,
 			"fan":     fanSpeed,
 			"alerts":  schema{"type": "array", "items": alert},
+			"note":    schema{"type": []any{"string", "null"}},
 		},
 	})
 
