@@ -1,6 +1,8 @@
 import { refusalResponse as sharedRefusalResponse } from "@acid-cat/shared-ts/remote";
 import { Context, Data, Effect } from "effect";
 
+export type { AllowedOrigins } from "@acid-cat/spec-ts";
+
 export interface RequestHead {
   readonly method: string;
   readonly url: string;

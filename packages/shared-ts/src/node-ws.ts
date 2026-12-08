@@ -42,7 +42,7 @@ export function attachNodeWebSockets(
       writeHttpRejection(socket, new Response(null, { status: 404 }));
       return;
     }
-    const screened = wsHandler.screenUpgrade(request);
+    const screened = wsHandler.screenWebSocket(request);
     if (screened instanceof Response) {
       writeHttpRejection(socket, screened);
       return;
@@ -54,7 +54,7 @@ export function attachNodeWebSockets(
     });
     wss.handleUpgrade(incoming, socket, head, (ws) => {
       const done = wsHandler
-        .serve(request, ws)
+        .webSocket(request, ws)
         .catch(() => undefined)
         .finally(() => {
           active.delete(done);

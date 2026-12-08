@@ -169,6 +169,7 @@ See [`acid-cat generate`](packages/cli/README.md#generate) for the generated out
 - The [command line](spec/surfaces/cli.md) has aliases, positional arguments, JSON or human output, Ctrl+C cancellation, [document outputs](spec/surfaces/cli.md#documents), automatic [pagination](spec/surfaces/cli.md#pages), [`--where` filters](spec/surfaces/cli.md#filters), and `-` for [standard input](spec/surfaces/cli.md#standard-input).
 - A program can run some capabilities locally and [forward](spec/invocation.md#forwarding) the rest to another provider, such as an HTTP client, a session, or a lazy provider.
 - Servers are CLI capabilities themselves (such as `aircon serve` and `aircon mcp` in the [example](examples/aircon/README.md#serve-the-unit)). They listen on a TCP port or a Unix socket, finish accepted calls on shutdown, and end open subscriptions as complete.
+- TypeScript web handlers embed in frameworks and edge runtimes with public WebSocket upgrade screening (`screenWebSocket`), `closing` shutdown signals, origin predicates, and `await using` disposal ([core-ts](packages/core-ts/README.md#serve-on-nodejs), [core-effect](packages/core-effect/README.md#serve-on-nodejs)).
 - Sessions give capability and event handles through the [programmatic surface](spec/surfaces/programmatic.md) ([TypeScript](spec/surfaces/typescript.md), [Rust](spec/surfaces/rust.md), [Go](spec/surfaces/go.md)).
 - Custom APIs, such as GraphQL, call the same capabilities through a session ([examples](examples/aircon/README.md#apis)).
 

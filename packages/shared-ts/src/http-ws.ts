@@ -6,14 +6,15 @@ import {
   httpWsCloseReason,
   httpWsServerMessage,
   httpWsSubprotocol,
+  isAllowedOrigin,
   KEEPALIVE_MS,
   mergeHttpWsHeaders,
   parseHttpWsClientMessage,
 } from "@acid-cat/spec-ts";
-import type { CallFailure, Occurrence } from "@acid-cat/spec-ts";
+import type { AllowedOrigins, CallFailure, Occurrence } from "@acid-cat/spec-ts";
 
 import { jsonResponse, pathUnder } from "./remote.ts";
-import { serverClosing } from "./server-closing.ts";
+import { closingSignal } from "./server-closing.ts";
 
 /** Minimal WebSocket connection interface compatible with Node `ws`, browsers, Deno, Bun, and Cloudflare Workers. */
 export interface HttpWebSocket {
@@ -24,31 +25,34 @@ export interface HttpWebSocket {
   addEventListener(type: "error", listener: () => void): void;
 }
 
-export interface ScreenedWsUpgrade {
+export interface HttpWebSocketUpgrade {
   readonly subprotocol?: string | undefined;
   readonly maximumBytes: number;
 }
 
 export interface HttpWebSocketHandler {
-  readonly screenUpgrade: (request: Request) => Response | ScreenedWsUpgrade;
-  readonly serve: (request: Request, socket: HttpWebSocket) => Promise<void>;
+  readonly screenWebSocket: (request: Request) => Response | HttpWebSocketUpgrade;
+  readonly webSocket: (request: Request, socket: HttpWebSocket) => Promise<void>;
 }
 
-const webSocketHandlers = new WeakMap<object, HttpWebSocketHandler>();
+const isHttpWebSocketHandler = (value: unknown): value is HttpWebSocketHandler =>
+  (typeof value === "function" || (typeof value === "object" && value !== null)) &&
+  typeof Reflect.get(value, "screenWebSocket") === "function" &&
+  typeof Reflect.get(value, "webSocket") === "function";
 
-export const registerHttpWebSocket = (handler: object, ws: HttpWebSocketHandler): void => void webSocketHandlers.set(handler, ws);
-export const httpWebSocketOf = (handler: object): HttpWebSocketHandler | undefined => webSocketHandlers.get(handler);
+export const httpWebSocketOf = (handler: object): HttpWebSocketHandler | undefined =>
+  isHttpWebSocketHandler(handler) ? handler : undefined;
 
 export interface WsUpgradeOptions {
   readonly base?: string | undefined;
-  readonly allowedOrigins?: readonly string[] | undefined;
+  readonly allowedOrigins?: AllowedOrigins | undefined;
   readonly maximumBytes?: number | undefined;
 }
 
-export function screenHttpWsUpgrade(request: Request, options: WsUpgradeOptions): Response | ScreenedWsUpgrade {
+export function screenHttpWsUpgrade(request: Request, options: WsUpgradeOptions): Response | HttpWebSocketUpgrade {
   if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET, POST", "Cache-Control": "no-store" } });
   const origin = request.headers.get("Origin");
-  if (origin !== null && !(options.allowedOrigins ?? []).includes(origin)) return new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
+  if (origin !== null && !isAllowedOrigin(origin, request, options.allowedOrigins ?? [])) return new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
   if (pathUnder(new URL(request.url).pathname, options.base ?? "") !== "/events") {
     return jsonResponse(404, callFailure("unknown-capability", "There is no such route."));
   }
@@ -82,7 +86,7 @@ const isConstructor = (value: unknown): value is new () => unknown => typeof val
 
 export function tryCloudflareWebSocketPair(
   request: Request,
-  screened: ScreenedWsUpgrade,
+  screened: HttpWebSocketUpgrade,
   serve: (request: Request, socket: HttpWebSocket) => Promise<void>,
 ): Response | undefined {
   const Pair: unknown = "WebSocketPair" in globalThis ? Reflect.get(globalThis, "WebSocketPair") : undefined;
@@ -125,6 +129,7 @@ export interface WsServeSettings {
   readonly maximumBytes?: number | undefined;
   readonly keepaliveMs?: number | undefined;
   readonly connectionInitTimeoutMs?: number | undefined;
+  readonly closing?: AbortSignal | undefined;
 }
 
 export interface WsHandlerOptions extends WsUpgradeOptions, WsServeSettings {}
@@ -134,22 +139,22 @@ export function createHttpWebSocket(
   options: WsHandlerOptions,
 ): {
   readonly handleUpgrade: (request: Request) => Response;
+  readonly screenWebSocket: (request: Request) => Response | HttpWebSocketUpgrade;
   readonly serve: (request: Request, socket: HttpWebSocket) => Promise<void>;
-  readonly register: (handler: object) => void;
 } {
-  const screenUpgrade = (request: Request) => screenHttpWsUpgrade(request, options);
+  const screenWebSocket = (request: Request) => screenHttpWsUpgrade(request, options);
   const serve = (request: Request, socket: HttpWebSocket) => serveHttpWebSocket(request, socket, backend, options);
   return {
     handleUpgrade(request) {
-      const screened = screenUpgrade(request);
+      const screened = screenWebSocket(request);
       if (screened instanceof Response) return screened;
       return (
         tryCloudflareWebSocketPair(request, screened, serve) ??
         new Response(null, { status: 426, headers: { Upgrade: "websocket", "Cache-Control": "no-store" } })
       );
     },
+    screenWebSocket,
     serve,
-    register: (handler) => registerHttpWebSocket(handler, { screenUpgrade, serve }),
   };
 }
 
@@ -162,7 +167,7 @@ export async function serveHttpWebSocket(
   const maximumBytes = settings.maximumBytes ?? 1_048_576;
   const keepaliveMs = settings.keepaliveMs ?? KEEPALIVE_MS;
   const initTimeoutMs = settings.connectionInitTimeoutMs ?? HTTP_WS_INIT_TIMEOUT_MS;
-  const closing = serverClosing(upgradeRequest);
+  const closing = closingSignal(upgradeRequest, settings.closing);
 
   let phase: "waiting-init" | "initializing" | "ready" | "closed" = "waiting-init";
   const isClosed = (): boolean => phase === "closed";

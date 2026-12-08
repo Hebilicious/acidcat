@@ -6,7 +6,7 @@ import { callFailure, HTTP_WS_CLOSE_CODES, HTTP_WS_SUBPROTOCOL, httpWsServerMess
 import type { CallFailure, Occurrence } from "@acid-cat/spec-ts";
 import { WebSocket as NodeWebSocket } from "ws";
 
-import { httpWebSocketUrl, registerHttpWebSocket, screenHttpWsUpgrade, textFrameOf } from "../src/http-ws.ts";
+import { httpWebSocketUrl, screenHttpWsUpgrade, textFrameOf } from "../src/http-ws.ts";
 import type { HttpWebSocket } from "../src/http-ws.ts";
 import { HttpWsPool } from "../src/http-ws-client.ts";
 import { nodeServer, router } from "../src/node-server.ts";
@@ -18,6 +18,24 @@ test("screenHttpWsUpgrade checks method, origin, path and upgrade headers", () =
   const statusOf = (result: ReturnType<typeof screenHttpWsUpgrade>) => (result instanceof Response ? result.status : undefined);
   assert.equal(statusOf(screenHttpWsUpgrade(new Request(base, { method: "POST", headers }), { base: "/api" })), 405);
   assert.equal(statusOf(screenHttpWsUpgrade(new Request(base, { headers: { ...headers, Origin: "https://evil.example" } }), { base: "/api", allowedOrigins: [] })), 403);
+  assert.equal(
+    statusOf(
+      screenHttpWsUpgrade(new Request(base, { headers: { ...headers, Origin: "http://localhost" } }), {
+        base: "/api",
+        allowedOrigins: (origin, request) => origin === new URL(request.url).origin,
+      }),
+    ),
+    undefined,
+  );
+  assert.equal(
+    statusOf(
+      screenHttpWsUpgrade(new Request(base, { headers: { ...headers, Origin: "https://evil.example" } }), {
+        base: "/api",
+        allowedOrigins: (origin, request) => origin === new URL(request.url).origin,
+      }),
+    ),
+    403,
+  );
   assert.equal(statusOf(screenHttpWsUpgrade(new Request("http://localhost/api/other", { headers }), { base: "/api" })), 404);
   assert.equal(statusOf(screenHttpWsUpgrade(new Request(base, { headers: { Upgrade: "websocket" } }), { base: "/api" })), 400);
   assert.deepEqual(
@@ -33,10 +51,9 @@ test("screenHttpWsUpgrade checks method, origin, path and upgrade headers", () =
 test("attachNodeWebSockets routes upgrades, multiplexes via HttpWsPool, and closes cleanly when the last subscription ends", async () => {
   let connections = 0;
   const activeSubs = new Map<string, HttpWebSocket>();
-  const handler = () => new Response(null, { status: 200 });
-  registerHttpWebSocket(handler, {
-    screenUpgrade: (request) => screenHttpWsUpgrade(request, { base: "/api", allowedOrigins: [] }),
-    serve: (_request, socket) =>
+  const handler = Object.assign(() => new Response(null, { status: 200 }), {
+    screenWebSocket: (request: Request) => screenHttpWsUpgrade(request, { base: "/api", allowedOrigins: [] }),
+    webSocket: (_request: Request, socket: HttpWebSocket) =>
       new Promise<void>((resolve) => {
         connections += 1;
         socket.addEventListener("message", (event) => {
@@ -111,10 +128,9 @@ test("attachNodeWebSockets routes upgrades, multiplexes via HttpWsPool, and clos
 });
 
 test("HttpWsPool reports pre-start errors, refusal without leaking secrets, and unavailable when unreachable", async () => {
-  const handler = () => new Response(null, { status: 200 });
-  registerHttpWebSocket(handler, {
-    screenUpgrade: (request) => screenHttpWsUpgrade(request, { base: "/api" }),
-    serve: (_request, socket) =>
+  const handler = Object.assign(() => new Response(null, { status: 200 }), {
+    screenWebSocket: (request: Request) => screenHttpWsUpgrade(request, { base: "/api" }),
+    webSocket: (_request: Request, socket: HttpWebSocket) =>
       new Promise<void>((resolve) => {
         socket.addEventListener("message", (event) => {
           const frame = textFrameOf(event.data);

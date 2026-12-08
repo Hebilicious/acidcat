@@ -1125,19 +1125,25 @@ export const httpWsClientMessage = {
 
 export type Rejection = "method" | "origin" | "media-type" | "too-large" | "not-utf8";
 
+export type AllowedOrigins = readonly string[] | ((origin: string, request: Request) => boolean);
+
+export function isAllowedOrigin(origin: string, request: Request, allowedOrigins: AllowedOrigins): boolean {
+  return typeof allowedOrigins === "function" ? allowedOrigins(origin, request) : allowedOrigins.includes(origin);
+}
+
 /** The first rule that a request breaks, before its body is read: method, origin, media type, declared length. */
 export function screenRequest(
   request: Request,
   rules: {
     readonly methods: readonly string[];
-    readonly allowedOrigins: readonly string[];
+    readonly allowedOrigins: AllowedOrigins;
     readonly mediaType: string;
     readonly maximumBytes: number;
   },
 ): Rejection | undefined {
   if (!rules.methods.includes(request.method)) return "method";
   const origin = request.headers.get("Origin");
-  if (origin !== null && !rules.allowedOrigins.includes(origin)) return "origin";
+  if (origin !== null && !isAllowedOrigin(origin, request, rules.allowedOrigins)) return "origin";
   if (request.method === "GET" || request.method === "HEAD") return undefined;
   const mediaType = ((request.headers.get("Content-Type") ?? "").split(";")[0] ?? "").trim().toLowerCase();
   if (mediaType !== rules.mediaType) return "media-type";

@@ -21,12 +21,14 @@ import {
   httpWsCloseReason,
   httpWsServerMessage,
   httpWsSubprotocol,
+  isAllowedOrigin,
   isGloballyRoutable,
   isHttpWsProtectedHeader,
   isVersionRange,
   mergeHttpWsHeaders,
   parseHttpWsClientMessage,
   parseHttpWsServerMessage,
+  screenRequest,
   mcpServerCard,
   mcpServerCardDescription,
   mcpServerCardIdentity,
@@ -394,4 +396,26 @@ test("CORS header helpers filter invalid tokens and merge Vary without duplicate
   assert.equal(corsAllowHeaders("not valid, also/bad", "Content-Type"), "Content-Type");
   assert.equal(mergeVaryHeader(null, ["Origin"]), "Origin");
   assert.equal(mergeVaryHeader("Accept-Encoding, origin", ["Origin", "Access-Control-Request-Headers"]), "Accept-Encoding, origin, Access-Control-Request-Headers");
+});
+
+test("isAllowedOrigin and screenRequest accept an origin predicate", () => {
+  const seen: string[] = [];
+  const sameOrigin = (origin: string, request: Request) => {
+    seen.push(`${origin}@${new URL(request.url).pathname}`);
+    return origin === new URL(request.url).origin;
+  };
+  const matching = new Request("https://app.example/api/capabilities", { headers: { Origin: "https://app.example" } });
+  const foreign = new Request("https://app.example/api/capabilities", { headers: { Origin: "https://evil.example" } });
+  const absent = new Request("https://app.example/api/capabilities");
+  const rules = { methods: ["GET", "POST"], allowedOrigins: sameOrigin, mediaType: "application/json", maximumBytes: 1024 };
+
+  assert.equal(isAllowedOrigin("https://app.example", matching, sameOrigin), true);
+  assert.equal(screenRequest(matching, rules), undefined);
+  assert.equal(screenRequest(foreign, rules), "origin");
+  assert.equal(screenRequest(absent, rules), undefined);
+  assert.deepEqual(seen, [
+    "https://app.example@/api/capabilities",
+    "https://app.example@/api/capabilities",
+    "https://evil.example@/api/capabilities",
+  ]);
 });

@@ -4,13 +4,14 @@ import {
   HTTP_CORS_ALLOW_METHODS,
   HTTP_CORS_DEFAULT_ALLOW_HEADERS,
   httpRejectionStatus,
+  isAllowedOrigin,
   MCP_CORS_ALLOW_METHODS,
   MCP_CORS_DEFAULT_ALLOW_HEADERS,
   MCP_REJECTIONS,
   mergeVaryHeader,
   screenRequest,
 } from "@acid-cat/spec-ts";
-import type { Rejection } from "@acid-cat/spec-ts";
+import type { AllowedOrigins, Rejection } from "@acid-cat/spec-ts";
 
 import { readBounded } from "./request-body.ts";
 
@@ -29,16 +30,16 @@ export function refusalResponse(refusal: { readonly status: number; readonly mes
 }
 
 export interface Screening {
-  readonly allowedOrigins?: readonly string[] | undefined;
+  readonly allowedOrigins?: AllowedOrigins | undefined;
   readonly maximumBytes?: number | undefined;
 }
 
-export function corsPreflight(surface: "http" | "mcp", request: Request, allowedOrigins: readonly string[] | undefined): Response | undefined {
+export function corsPreflight(surface: "http" | "mcp", request: Request, allowedOrigins: AllowedOrigins | undefined): Response | undefined {
   if (request.method !== "OPTIONS") return undefined;
   const origin = request.headers.get("Origin");
   if (origin === null) return undefined;
   const allowed = allowedOrigins ?? [];
-  if (!allowed.includes(origin)) return new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
+  if (!isAllowedOrigin(origin, request, allowed)) return new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
   const allowMethods = surface === "http" ? HTTP_CORS_ALLOW_METHODS : MCP_CORS_ALLOW_METHODS;
   const defaultHeaders = surface === "http" ? HTTP_CORS_DEFAULT_ALLOW_HEADERS : MCP_CORS_DEFAULT_ALLOW_HEADERS;
   return new Response(null, {
@@ -53,11 +54,11 @@ export function corsPreflight(surface: "http" | "mcp", request: Request, allowed
   });
 }
 
-export function withCorsHeaders(request: Request, allowedOrigins: readonly string[] | undefined, response: Response): Response {
+export function withCorsHeaders(request: Request, allowedOrigins: AllowedOrigins | undefined, response: Response): Response {
   const allowed = allowedOrigins ?? [];
-  if (allowed.length === 0) return response;
+  if (typeof allowed !== "function" && allowed.length === 0) return response;
   const origin = request.headers.get("Origin");
-  if (origin !== null && !allowed.includes(origin)) return response;
+  if (origin !== null && !isAllowedOrigin(origin, request, allowed)) return response;
   const headers = new Headers(response.headers);
   if (origin !== null) {
     headers.set("Access-Control-Allow-Origin", origin);
