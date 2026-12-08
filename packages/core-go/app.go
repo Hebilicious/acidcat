@@ -113,6 +113,10 @@ func (d *CapabilityDefinition[C]) HasInput() bool {
 	return d.input != nil
 }
 
+func (d *CapabilityDefinition[C]) AliasOf() (string, string) {
+	return "capability", d.id
+}
+
 func (d *CapabilityDefinition[C]) Forward(provider func(C) Provider) *CapabilityDefinition[C] {
 	copied := *d
 	copied.run = nil
@@ -173,6 +177,10 @@ func (c *Capability[C, I, O, F]) addTypes(defs map[string]map[string]any) {
 		}
 		c.def.types[name] = s
 	}
+}
+
+func (c *Capability[C, I, O, F]) AliasOf() (string, string) {
+	return "capability", c.def.id
 }
 
 func (c *Capability[C, I, O, F]) Audience(targets ...string) *Capability[C, I, O, F] {
@@ -361,6 +369,10 @@ func (d *EventDefinition[C]) HasInput() bool {
 	return d.input != nil
 }
 
+func (d *EventDefinition[C]) AliasOf() (string, string) {
+	return "event", d.id
+}
+
 func (d *EventDefinition[C]) Forward(provider func(C) Provider) *EventDefinition[C] {
 	copied := *d
 	copied.subscribe = forwardedSubscribe(d.id, d.input != nil, provider)
@@ -403,6 +415,10 @@ func (e *Event[C, I, P]) addTypes(defs map[string]map[string]any) {
 		}
 		e.def.types[name] = s
 	}
+}
+
+func (e *Event[C, I, P]) AliasOf() (string, string) {
+	return "event", e.def.id
 }
 
 func (e *Event[C, I, P]) Audience(targets ...string) *Event[C, I, P] {

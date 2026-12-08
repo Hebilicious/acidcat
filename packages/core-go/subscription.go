@@ -317,15 +317,13 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 		}
 	}()
 
-	errCh := make(chan error, 1)
-	go func() {
+	runSource := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				d := DefectFromPanic(r)
-				errCh <- d
+				err = DefectFromPanic(r)
 			}
 		}()
-		err := parts.source.ready(runCtx, func(em erasedEmitted) error {
+		return parts.source.ready(runCtx, func(em erasedEmitted) error {
 			select {
 			case <-runCtx.Done():
 				return runCtx.Err()
@@ -361,41 +359,33 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 			}, parts.limit)
 			return nil
 		})
-		errCh <- err
-	}()
+	}
 
-	select {
-	case <-parts.ctx.Done():
+	err := runSource()
+	if parts.ctx.Err() != nil {
 		return
+	}
+	select {
 	case <-parts.closing:
-		runCancel()
 		occ.end(nil)
 		return
-	case err := <-errCh:
-		if err == nil {
-			occ.end(nil)
-			return
-		}
-		select {
-		case <-parts.ctx.Done():
-			return
-		case <-parts.closing:
-			occ.end(nil)
-			return
-		default:
-		}
-		var cf *CallFailure
-		if errors.As(err, &cf) {
-			occ.end(NewCallFailure(KindInternal, cf.Message))
-			return
-		}
-		var defect Defect
-		if errors.As(err, &defect) {
-			fail(defect)
-			return
-		}
-		fail(Defect{Err: err})
+	default:
 	}
+	if err == nil {
+		occ.end(nil)
+		return
+	}
+	var cf *CallFailure
+	if errors.As(err, &cf) {
+		occ.end(NewCallFailure(KindInternal, cf.Message))
+		return
+	}
+	var defect Defect
+	if errors.As(err, &defect) {
+		fail(defect)
+		return
+	}
+	fail(Defect{Err: err})
 }
 
 func newUUIDv4() string {

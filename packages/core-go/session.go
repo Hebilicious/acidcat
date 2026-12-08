@@ -324,20 +324,9 @@ func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 		return res
 	}
 
-	resCh := make(chan workResult, 1)
-	go func() {
-		resCh <- runWork()
-	}()
-
-	var res workResult
-	if cap.definition.finishAfterCancel {
-		res = <-resCh
-	} else {
-		select {
-		case <-callCtx.Done():
-			return CallFailureOutcome(CancelledCallFailure())
-		case res = <-resCh:
-		}
+	res := runWork()
+	if !cap.definition.finishAfterCancel && callCtx.Err() != nil {
+		return CallFailureOutcome(CancelledCallFailure())
 	}
 
 	if res.decodeErr != "" {

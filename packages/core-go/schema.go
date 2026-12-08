@@ -319,15 +319,15 @@ func applyAcidCatTag(schema map[string]any, tag string, hasNoProps bool) (bool, 
 			if hasVal {
 				schema["format"] = val
 			}
-		case "mediaType":
+		case "mediaType", "contentMediaType":
 			if hasVal {
 				schema["contentMediaType"] = val
 			}
-		case "encoding":
+		case "encoding", "contentEncoding":
 			if hasVal {
 				schema["contentEncoding"] = val
 			}
-		case "mcpHeader":
+		case "mcpHeader", "x-mcp-header":
 			if hasVal {
 				schema["x-mcp-header"] = val
 			}
@@ -423,12 +423,19 @@ func ReferenceName(schema any) (string, bool) {
 }
 
 func Resolve(schema map[string]any, types map[string]map[string]any) map[string]any {
-	if name, ok := ReferenceName(schema); ok {
-		if target, exists := types[name]; exists {
-			return target
+	current := schema
+	for range 32 {
+		name, ok := ReferenceName(current)
+		if !ok {
+			return current
 		}
+		target, exists := types[name]
+		if !exists {
+			return current
+		}
+		current = target
 	}
-	return schema
+	return current
 }
 
 func TypesUsedBy(schema any, types map[string]map[string]any) map[string]map[string]any {

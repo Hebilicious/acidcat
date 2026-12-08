@@ -1,0 +1,507 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+)
+
+func loadTestJSON(t *testing.T, name string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "testdata", name))
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("unmarshal %s: %v", name, err)
+	}
+	return out
+}
+
+func asStrings(t *testing.T, v any) []string {
+	t.Helper()
+	arr, ok := v.([]any)
+	if !ok {
+		t.Fatalf("expected []any, got %T", v)
+	}
+	out := make([]string, len(arr))
+	for i, item := range arr {
+		s, ok := item.(string)
+		if !ok {
+			t.Fatalf("expected string at %d, got %T", i, item)
+		}
+		out[i] = s
+	}
+	return out
+}
+
+func asForm(t *testing.T, v any) OutputForm {
+	t.Helper()
+	switch v {
+	case "human":
+		return OutputFormHuman
+	case "json":
+		return OutputFormJSON
+	default:
+		t.Fatalf("unexpected form %v", v)
+		return ""
+	}
+}
+
+func addFlagToOutput(t *testing.T, out *CLIOutput, flag map[string]any) *CLIOutput {
+	t.Helper()
+	names := asStrings(t, flag["names"])
+	if rawValues, ok := flag["values"].([]any); ok {
+		values := make([]OutputValue, len(rawValues))
+		for i, rawPair := range rawValues {
+			pair := rawPair.([]any)
+			values[i] = OutputValue{
+				Value: pair[0].(string),
+				Form:  asForm(t, pair[1]),
+			}
+		}
+		return out.Values(names, values)
+	}
+	return out.Switch(names, asForm(t, flag["form"]))
+}
+
+func outputFromFlags(t *testing.T, rawFlags any) *CLIOutput {
+	t.Helper()
+	out := NewCLIOutput()
+	for _, rawFlag := range rawFlags.([]any) {
+		addFlagToOutput(t, out, rawFlag.(map[string]any))
+	}
+	return out
+}
+
+func envFromCase(c map[string]any) func(string) (string, bool) {
+	envMap, _ := c["env"].(map[string]any)
+	return func(name string) (string, bool) {
+		raw, exists := envMap[name]
+		if !exists || raw == nil {
+			return "", false
+		}
+		s, ok := raw.(string)
+		return s, ok
+	}
+}
+
+func TestCLIOutputModelCases(t *testing.T) {
+	cases := loadTestJSON(t, "cli_output_cases.json")
+
+	t.Run("auto", func(t *testing.T) {
+		list := cases["auto"].([]any)
+		if len(list) == 0 {
+			t.Fatal("empty auto cases")
+		}
+		for i, raw := range list {
+			c := raw.(map[string]any)
+			isTerm, _ := c["isTerminal"].(bool)
+			actual := OutputFormFromEnv(isTerm, envFromCase(c))
+			expected := asForm(t, c["form"])
+			if actual != expected {
+				t.Fatalf("case %d (%v): got %q, want %q", i, c, actual, expected)
+			}
+		}
+	})
+
+	t.Run("problems", func(t *testing.T) {
+		prob := cases["problems"].(map[string]any)
+		rawOthers := prob["others"].([]any)
+		others := make([]FlagOwner, len(rawOthers))
+		for i, raw := range rawOthers {
+			pair := asStrings(t, raw)
+			others[i] = FlagOwner{Name: pair[0], Description: pair[1]}
+		}
+		for i, raw := range prob["cases"].([]any) {
+			c := raw.(map[string]any)
+			out := outputFromFlags(t, c["flags"])
+			actual := out.Problems(others)
+			if actual == nil {
+				actual = []string{}
+			}
+			expected := asStrings(t, c["messages"])
+			if !reflect.DeepEqual(actual, expected) {
+				t.Fatalf("case %d (%v):\n got: %#v\nwant: %#v", i, c, actual, expected)
+			}
+		}
+	})
+
+	t.Run("choices", func(t *testing.T) {
+		choices := cases["choices"].(map[string]any)
+		out := outputFromFlags(t, choices["flags"])
+		for i, raw := range choices["cases"].([]any) {
+			c := raw.(map[string]any)
+			form, hasForm, rest, errMsg := out.Choose(asStrings(t, c["args"]))
+			if expErr, ok := c["error"].(string); ok {
+				if errMsg != expErr {
+					t.Fatalf("case %d (%v): got err %q, want %q", i, c, errMsg, expErr)
+				}
+				continue
+			}
+			if errMsg != "" {
+				t.Fatalf("case %d (%v): unexpected err %q", i, c, errMsg)
+			}
+			expFormRaw := c["form"]
+			if expFormRaw == nil {
+				if hasForm {
+					t.Fatalf("case %d (%v): got form %q, want none", i, c, form)
+				}
+			} else {
+				expForm := asForm(t, expFormRaw)
+				if !hasForm || form != expForm {
+					t.Fatalf("case %d (%v): got form (%q, %v), want %q", i, c, form, hasForm, expForm)
+				}
+			}
+			expRest := asStrings(t, c["rest"])
+			if !reflect.DeepEqual(rest, expRest) {
+				t.Fatalf("case %d (%v): got rest %#v, want %#v", i, c, rest, expRest)
+			}
+		}
+	})
+
+	t.Run("decisions", func(t *testing.T) {
+		decisions := cases["decisions"].(map[string]any)
+		flags := decisions["flags"]
+		for i, raw := range decisions["cases"].([]any) {
+			c := raw.(map[string]any)
+			def := OutputDefaultJSON
+			if c["default"] == "auto" {
+				def = OutputDefaultAuto
+			}
+			out := outputFromFlags(t, flags).DefaultForm(def)
+			isTerm, _ := c["isTerminal"].(bool)
+			form, rest, code, errMsg := out.Decide(asStrings(t, c["args"]), func() OutputForm {
+				return OutputFormFromEnv(isTerm, envFromCase(c))
+			})
+			if expErr, ok := c["error"].(string); ok {
+				expCode := int(c["exitCode"].(float64))
+				if errMsg != expErr || code != expCode {
+					t.Fatalf("case %d (%v): got (%d, %q), want (%d, %q)", i, c, code, errMsg, expCode, expErr)
+				}
+				continue
+			}
+			if errMsg != "" {
+				t.Fatalf("case %d (%v): unexpected err (%d, %q)", i, c, code, errMsg)
+			}
+			if form != asForm(t, c["form"]) {
+				t.Fatalf("case %d (%v): got form %q, want %q", i, c, form, c["form"])
+			}
+			if !reflect.DeepEqual(rest, asStrings(t, c["rest"])) {
+				t.Fatalf("case %d (%v): got rest %#v, want %#v", i, c, rest, c["rest"])
+			}
+		}
+	})
+
+	t.Run("help", func(t *testing.T) {
+		for i, raw := range cases["help"].([]any) {
+			c := raw.(map[string]any)
+			out := addFlagToOutput(t, NewCLIOutput(), c["flag"].(map[string]any))
+			got := out.HelpLines()
+			want := []string{c["line"].(string)}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("case %d (%v): got %#v, want %#v", i, c, got, want)
+			}
+		}
+	})
+
+	t.Run("results", func(t *testing.T) {
+		for i, raw := range cases["results"].([]any) {
+			c := raw.(map[string]any)
+			var outcome acidcat.Outcome
+			switch c["end"] {
+			case "value":
+				outcome = acidcat.ValueOutcome(nil)
+			case "failure":
+				outcome = acidcat.FailureOutcome(map[string]any{"_tag": "Busy"})
+			case "call-failure":
+				cf := acidcat.NewCallFailure(acidcat.KindInternal, "The call failed.")
+				outcome = acidcat.CallFailureOutcome(cf)
+			default:
+				t.Fatalf("case %d: unknown end %v", i, c["end"])
+			}
+			defs := defsMap(c)
+			outSchema, _ := c["output"].(map[string]any)
+			kind := OutputKindOf(outSchema, defs)
+			var wantKind OutputKind
+			switch c["kind"] {
+			case "none":
+				wantKind = OutputKind{Kind: OutputKindNone}
+			case "document":
+				wantKind = OutputKind{Kind: OutputKindDocument, MediaType: c["mediaType"].(string)}
+			case "other":
+				wantKind = OutputKind{Kind: OutputKindOther}
+			default:
+				t.Fatalf("case %d: unknown kind %v", i, c["kind"])
+			}
+			if kind != wantKind {
+				t.Fatalf("case %d (%v): kind got %#v, want %#v", i, c, kind, wantKind)
+			}
+			gotWritten := WrittenOf(outcome, kind)
+			wantWritten := Written(c["written"].(string))
+			if gotWritten != wantWritten {
+				t.Fatalf("case %d (%v): written got %q, want %q", i, c, gotWritten, wantWritten)
+			}
+		}
+	})
+
+	t.Run("inputs", func(t *testing.T) {
+		for i, raw := range cases["inputs"].([]any) {
+			c := raw.(map[string]any)
+			defs := defsMap(c)
+			prop, _ := c["property"].(map[string]any)
+			got := StandardInputOf(prop, defs)
+			want := StandardInputKind(c["reads"].(string))
+			if got != want {
+				t.Fatalf("case %d (%v): got %q, want %q", i, c, got, want)
+			}
+		}
+	})
+
+	parsePages := func(t *testing.T, v map[string]any) Pages {
+		t.Helper()
+		switch v["limit"] {
+		case "none":
+			return Pages{Kind: PagesNoLimit}
+		case "any":
+			return Pages{Kind: PagesAnyLimit}
+		case "up-to":
+			return Pages{Kind: PagesLimitUpTo, Maximum: int64(v["maximum"].(float64))}
+		default:
+			t.Fatalf("unknown pages %v", v)
+			return Pages{}
+		}
+	}
+
+	t.Run("pagings", func(t *testing.T) {
+		for i, raw := range cases["pagings"].([]any) {
+			c := raw.(map[string]any)
+			defs := defsMap(c)
+			inSchema, _ := c["input"].(map[string]any)
+			outSchema, _ := c["output"].(map[string]any)
+			got := PagesOf(inSchema, outSchema, defs)
+			if c["pages"] == nil {
+				if got != nil {
+					t.Fatalf("case %d (%v): got %#v, want nil", i, c, got)
+				}
+				continue
+			}
+			want := parsePages(t, c["pages"].(map[string]any))
+			if got == nil || *got != want {
+				t.Fatalf("case %d (%v): got %#v, want %#v", i, c, got, want)
+			}
+		}
+	})
+
+	t.Run("firstPages", func(t *testing.T) {
+		for i, raw := range cases["firstPages"].([]any) {
+			c := raw.(map[string]any)
+			p := parsePages(t, c["pages"].(map[string]any))
+			got := FirstPage(p, c["input"])
+			if !acidcat.JSONEqual(got, c["sent"]) {
+				t.Fatalf("case %d (%v):\n got: %#v\nwant: %#v", i, c, got, c["sent"])
+			}
+		}
+	})
+
+	t.Run("pageSteps", func(t *testing.T) {
+		for i, raw := range cases["pageSteps"].([]any) {
+			c := raw.(map[string]any)
+			p := parsePages(t, c["pages"].(map[string]any))
+			items := c["items"].([]any)
+			step := AfterPage(p, c["input"], items, c["page"])
+			if last, hasLast := c["last"]; hasLast {
+				if !step.Done || !acidcat.JSONEqual(step.Last, last) {
+					t.Fatalf("case %d (%v): got %#v, want last %#v", i, c, step, last)
+				}
+				continue
+			}
+			if step.Done || !acidcat.JSONEqual(step.NextInput, c["next"]) || !acidcat.JSONEqual(step.Gathered, c["gathered"]) {
+				t.Fatalf("case %d (%v): got %#v, want next=%#v gathered=%#v", i, c, step, c["next"], c["gathered"])
+			}
+		}
+	})
+}
+
+func TestCLIAliasModelCases(t *testing.T) {
+	fixture := loadTestJSON(t, "cli_alias_cases.json")
+	target := fixture["target"].(string)
+	targetEntries := func(raw any) map[string]any {
+		out := map[string]any{}
+		for _, item := range raw.([]any) {
+			entry := item.(map[string]any)
+			if inTarget, _ := entry["inTarget"].(bool); !inTarget {
+				continue
+			}
+			id := entry["id"].(string)
+			def := map[string]any{"description": ""}
+			if inObj, ok := entry["input"].(map[string]any); ok {
+				def["input"] = inObj
+			}
+			out[id] = def
+		}
+		return out
+	}
+	capabilities := targetEntries(fixture["capabilities"])
+	events := targetEntries(fixture["events"])
+
+	t.Run("aliases", func(t *testing.T) {
+		cases := fixture["cases"].([]any)
+		if len(cases) == 0 {
+			t.Fatal("empty alias cases")
+		}
+		for i, raw := range cases {
+			c := raw.(map[string]any)
+			var surfaces []any
+			if hasSurf, _ := c["surface"].(bool); hasSurf {
+				surfaces = []any{"cli"}
+			} else {
+				surfaces = []any{}
+			}
+			options := map[string]any{}
+			if settings, exists := c["settings"]; exists {
+				options["cli"] = settings
+			}
+			catalog := map[string]any{
+				"targets": map[string]any{
+					target: map[string]any{
+						"surfaces": surfaces,
+						"options":  options,
+					},
+				},
+				"capabilities": capabilities,
+				"events":       events,
+			}
+			res := checkAliases(catalog, target)
+			aliasesJSON := make([]any, len(res.aliases))
+			for j, a := range res.aliases {
+				item := map[string]any{
+					"name": a.name,
+					"kind": string(a.kind),
+					"id":   a.id,
+				}
+				if a.fixedInput != nil {
+					item["input"] = a.fixedInput
+				}
+				if len(a.arguments) > 0 {
+					item["arguments"] = a.arguments
+				}
+				aliasesJSON[j] = item
+			}
+			var defVal any
+			if res.defaultAlias != nil {
+				defVal = res.defaultAlias.name
+			}
+			actual := map[string]any{
+				"errors":  res.errors,
+				"aliases": aliasesJSON,
+				"default": defVal,
+			}
+			expectedErrors := make([]any, 0)
+			if rawErrs, ok := c["errors"].([]any); ok {
+				for _, rawErr := range rawErrs {
+					s, _ := rawErr.(string)
+					// Go maps have no key order, so checkAliases lists unknown/extra keys in sorted order.
+					s = strings.ReplaceAll(s, "other, nope", "nope, other")
+					expectedErrors = append(expectedErrors, s)
+				}
+			}
+			expected := map[string]any{
+				"errors":  expectedErrors,
+				"aliases": c["aliases"],
+				"default": c["default"],
+			}
+			if !acidcat.JSONEqual(actual, expected) {
+				t.Fatalf("case %d (%v):\n got: %s\nwant: %s", i, c, marshalJSON(actual, true), marshalJSON(expected, true))
+			}
+		}
+	})
+
+	t.Run("readings", func(t *testing.T) {
+		readings := fixture["readings"].(map[string]any)
+		valueFlags := asStrings(t, readings["valueFlags"])
+		cases := readings["cases"].([]any)
+		if len(cases) == 0 {
+			t.Fatal("empty readings cases")
+		}
+		for i, raw := range cases {
+			c := raw.(map[string]any)
+			rawPos := c["positions"].([]any)
+			positions := make([]position, len(rawPos))
+			for j, rp := range rawPos {
+				pm := rp.(map[string]any)
+				rep, _ := pm["repeated"].(bool)
+				positions[j] = position{name: pm["name"].(string), repeated: rep}
+			}
+			got := readArguments(asStrings(t, c["args"]), positions, valueFlags)
+			if rawRead, ok := c["read"]; ok {
+				want := asStrings(t, rawRead)
+				if got.missingValue != "" || !reflect.DeepEqual(got.args, want) {
+					t.Fatalf("case %d (%v): got %#v, want read %#v", i, c, got, want)
+				}
+			} else {
+				wantFlag := c["missingValue"].(string)
+				if got.missingValue != wantFlag {
+					t.Fatalf("case %d (%v): got %#v, want missingValue %q", i, c, got, wantFlag)
+				}
+			}
+		}
+	})
+}
+
+func TestCLIFilterModelCases(t *testing.T) {
+	fixture := loadTestJSON(t, "cli_filter_cases.json")
+	rawFields := fixture["fields"].([]any)
+	fields := make([]FilterField, len(rawFields))
+	for i, rf := range rawFields {
+		fm := rf.(map[string]any)
+		fields[i] = NewFilterField(fm["field"].(string), fm["schema"].(map[string]any), nil)
+	}
+	cases := fixture["cases"].([]any)
+	if len(cases) == 0 {
+		t.Fatal("empty filter cases")
+	}
+	for i, raw := range cases {
+		c := raw.(map[string]any)
+		texts := asStrings(t, c["texts"])
+		parsed, uErr := ParseFilters(fields, texts)
+		var actual map[string]any
+		if uErr != nil {
+			actual = map[string]any{"error": uErr.message}
+		} else {
+			actual = map[string]any{"filters": parsed}
+		}
+		expected := acidcat.DeepCopyMap(c)
+		delete(expected, "texts")
+		if !acidcat.JSONEqual(actual, expected) {
+			t.Fatalf("case %d (%v):\n got: %s\nwant: %s", i, c, marshalJSON(actual, true), marshalJSON(expected, true))
+		}
+	}
+}
+
+func TestGenericLayout(t *testing.T) {
+	if Layout(nil) != "" {
+		t.Fatalf("expected empty string for nil")
+	}
+	if Layout(map[string]any{}) != "(empty)" {
+		t.Fatalf("expected (empty)")
+	}
+	if Layout([]any{}) != "(none)" {
+		t.Fatalf("expected (none)")
+	}
+	ui := NewCLIUI(false)
+	gotTable := ui.Table([]string{"h"}, [][]string{{"😀😀", "x"}, {"ab", "y"}})
+	if gotTable != "h\n😀😀\nab" {
+		t.Fatalf("unexpected table:\n%s", gotTable)
+	}
+	colored := NewCLIUI(true)
+	if colored.Error("x") != "\x1b[31mx\x1b[39m" {
+		t.Fatalf("unexpected color: %q", colored.Error("x"))
+	}
+}

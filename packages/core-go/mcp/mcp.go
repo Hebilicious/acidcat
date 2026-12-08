@@ -527,18 +527,33 @@ func (s *eventStream) completeResult() map[string]any {
 	}
 }
 
+type activeNotificationParams struct {
+	Truncated   bool           `json:"truncated"`
+	HeartbeatMs int64          `json:"heartbeatMs"`
+	Cursor      string         `json:"cursor,omitempty"`
+	Meta        map[string]any `json:"_meta"`
+}
+
+func (s *eventStream) activeNotification(truncated bool, cursor string) map[string]any {
+	return map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "notifications/events/active",
+		"params": activeNotificationParams{
+			Truncated:   truncated,
+			HeartbeatMs: s.heartbeatMs(),
+			Cursor:      cursor,
+			Meta:        map[string]any{subIDKey: s.id},
+		},
+	}
+}
+
 func (s *eventStream) next(ctx context.Context) ([]map[string]any, bool) {
 	if s.state == 2 {
 		return nil, false
 	}
 	if s.state == 0 {
 		s.state = 1
-		return []map[string]any{
-			s.notification("active", map[string]any{
-				"truncated":   false,
-				"heartbeatMs": s.heartbeatMs(),
-			}),
-		}, true
+		return []map[string]any{s.activeNotification(false, "")}, true
 	}
 
 	hbCtx, hbCancel := context.WithTimeout(ctx, s.heartbeat)
@@ -590,14 +605,7 @@ func (s *eventStream) next(ctx context.Context) ([]map[string]any, bool) {
 	if !occ.Truncated {
 		return []map[string]any{ev}, true
 	}
-	active := map[string]any{
-		"truncated":   true,
-		"heartbeatMs": s.heartbeatMs(),
-	}
-	if occ.Cursor != "" {
-		active["cursor"] = occ.Cursor
-	}
-	return []map[string]any{s.notification("active", active), ev}, true
+	return []map[string]any{s.activeNotification(true, occ.Cursor), ev}, true
 }
 
 func canonicalJSON(value any) string {

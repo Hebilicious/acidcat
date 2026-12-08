@@ -1,0 +1,1696 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/template"
+)
+
+const (
+	ExitValue             = facts.ExitValue
+	ExitFailure           = facts.ExitFailure
+	ExitUnknownCapability = facts.ExitUnknownCapability
+	ExitInvalidInput      = facts.ExitInvalidInput
+	ExitUnavailable       = facts.ExitUnavailable
+	ExitInternal          = facts.ExitInternal
+	ExitCancelled         = facts.ExitCancelled
+)
+
+type StandardInputKind string
+
+const (
+	StandardInputNone     StandardInputKind = "none"
+	StandardInputDocument StandardInputKind = "document"
+	StandardInputJSON     StandardInputKind = "json"
+)
+
+const fromStandardInput = "-"
+
+func StandardInputOf(property map[string]any, defs map[string]map[string]any) StandardInputKind {
+	resolved := acidcat.Resolve(property, defs)
+	_, isEnum := stringEnumOf(resolved)
+	kind, _ := resolved["type"].(string)
+	_, isRepeated := repeatedItemsOf(resolved, defs)
+	if isEnum || kind == "boolean" || kind == "integer" || kind == "number" || isRepeated {
+		return StandardInputNone
+	}
+	if kind != "string" {
+		return StandardInputJSON
+	}
+	if OutputKindOf(property, defs).Kind == OutputKindDocument {
+		return StandardInputDocument
+	}
+	return StandardInputNone
+}
+
+type CLIIO struct {
+	Stdout func(string)
+	Stderr func(string)
+	Write  func(string)
+	Stdin  func() ([]byte, error)
+	Ctx    context.Context
+}
+
+func StandardIO(ctx context.Context) *CLIIO {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return &CLIIO{
+		Stdout: func(text string) {
+			_, _ = fmt.Fprintln(os.Stdout, text)
+		},
+		Stderr: func(text string) {
+			_, _ = fmt.Fprintln(os.Stderr, text)
+		},
+		Write: func(text string) {
+			_, _ = io.WriteString(os.Stdout, text)
+		},
+		Stdin: func() ([]byte, error) {
+			return io.ReadAll(os.Stdin)
+		},
+		Ctx: ctx,
+	}
+}
+
+type CLIOptions struct {
+	Name           string
+	Version        string
+	Target         string
+	Description    string
+	Output         *CLIOutput
+	AutoForm       *OutputForm
+	Color          *bool
+	Pretty         *bool
+	InterruptGrace time.Duration
+}
+
+func NewCLIOptions(name, version string) CLIOptions {
+	return CLIOptions{
+		Name:           name,
+		Version:        version,
+		Target:         "cli",
+		InterruptGrace: InterruptGrace,
+	}
+}
+
+func (o CLIOptions) WithOutput(output *CLIOutput) CLIOptions {
+	o.Output = output
+	return o
+}
+
+func (o CLIOptions) WithInterruptGrace(grace time.Duration) CLIOptions {
+	o.InterruptGrace = grace
+	return o
+}
+
+func CLIMain[C any](app *acidcat.Application[C], appCtx C, options CLIOptions) {
+	code := RunCLIProcess(app, appCtx, options, os.Args[1:])
+	os.Exit(code)
+}
+
+func RunCLIProcess[C any](app *acidcat.Application[C], appCtx C, options CLIOptions, args []string) int {
+	fi, err := os.Stdout.Stat()
+	isTerminal := err == nil && (fi.Mode()&os.ModeCharDevice) != 0
+	env := os.LookupEnv
+	if options.AutoForm == nil {
+		f := OutputFormFromEnv(isTerminal, env)
+		options.AutoForm = &f
+	}
+	if options.Color == nil {
+		c := OutputColorFromEnv(isTerminal, env)
+		options.Color = &c
+	}
+	if options.Pretty == nil {
+		p := isTerminal
+		options.Pretty = &p
+	}
+	grace := options.InterruptGrace
+	if grace <= 0 {
+		grace = InterruptGrace
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := listenForInterrupt(cancel, grace)
+	defer stop()
+
+	ioCfg := StandardIO(ctx)
+	code, problem := RunCLI(app, appCtx, options, args, ioCfg)
+	if problem != "" {
+		ioCfg.Stderr(problem)
+		return ExitInternal
+	}
+	return code
+}
+
+type usageError struct {
+	message string
+	code    int
+}
+
+func newUsageError(message string, code int) *usageError {
+	return &usageError{message: message, code: code}
+}
+
+func RunCLI[C any](
+	app *acidcat.Application[C],
+	appCtx C,
+	options CLIOptions,
+	args []string,
+	ioCfg *CLIIO,
+) (int, string) {
+	target := options.Target
+	if target == "" {
+		target = "cli"
+	}
+	if ioCfg == nil {
+		ioCfg = StandardIO(context.Background())
+	}
+	if ioCfg.Ctx == nil {
+		ioCfg.Ctx = context.Background()
+	}
+
+	catalog := app.TargetCatalog(target)
+	session := acidcat.OpenSession(app, target, appCtx)
+	defer session.Close()
+	var provider acidcat.Provider = session
+
+	capabilities := objectAt(catalog, "capabilities")
+	events := objectAt(catalog, "events")
+	capabilityIDs := sortedKeys(capabilities)
+	eventIDs := sortedKeys(events)
+	types := defsMap(catalog)
+
+	type commandEntry struct {
+		id   string
+		path []string
+	}
+	commands := make([]commandEntry, len(capabilityIDs))
+	paths := make([][]string, len(capabilityIDs))
+	for i, id := range capabilityIDs {
+		p := strings.Split(id, ".")
+		commands[i] = commandEntry{id: id, path: p}
+		paths[i] = p
+	}
+
+	for _, cmd := range commands {
+		if slices.Contains(facts.GenericCommands, cmd.path[0]) {
+			return 0, template.Fill(facts.GenericCommandMessage, map[string]string{
+				"command": strings.Join(cmd.path, " "),
+			})
+		}
+		for _, other := range commands {
+			if len(other.path) > len(cmd.path) && sliceStartsWith(other.path, cmd.path) {
+				return 0, template.Fill(facts.SharedPrefixMessage, map[string]string{
+					"command": strings.Join(cmd.path, " "),
+					"longer":  strings.Join(other.path, " "),
+				})
+			}
+		}
+	}
+
+	resumeWords := resumeFlagWords()
+	for _, id := range eventIDs {
+		ev, _ := events[id].(map[string]any)
+		rawIn, ok := ev["input"].(map[string]any)
+		if !ok {
+			continue
+		}
+		schema := acidcat.CLIInputSchema(rawIn, types)
+		props, ok := schema["properties"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, flag := range resumeWords {
+			if _, exists := props[flag]; exists {
+				return 0, template.Fill(facts.ResumePropertyMessage, map[string]string{
+					"id":   id,
+					"flag": flag,
+				})
+			}
+		}
+	}
+
+	aliasRes := checkAliases(catalog, target)
+	if len(aliasRes.errors) > 0 {
+		return 0, strings.Join(aliasRes.errors, "\n")
+	}
+
+	formats := NewCLIFormats()
+	if options.Output != nil && options.Output.formats != nil {
+		formats = options.Output.formats
+	}
+	if formatErrors := formats.Problems(target, capabilityIDs, eventIDs); len(formatErrors) > 0 {
+		return 0, strings.Join(formatErrors, "\n")
+	}
+	if options.Output != nil {
+		if outputErrors := options.Output.Problems(takenFlags(catalog, aliasRes.aliases)); len(outputErrors) > 0 {
+			return 0, strings.Join(outputErrors, "\n")
+		}
+	}
+
+	var form OutputForm
+	var restArgs []string
+	if options.Output == nil {
+		form = OutputFormJSON
+		restArgs = append([]string(nil), programArguments(args)...)
+	} else {
+		autoFn := func() OutputForm {
+			if options.AutoForm != nil {
+				return *options.AutoForm
+			}
+			return OutputFormJSON
+		}
+		chosenForm, chosenArgs, errCode, errMsg := options.Output.Decide(args, autoFn)
+		if errMsg != "" {
+			ioCfg.Stderr(errMsg)
+			return errCode, ""
+		}
+		form = chosenForm
+		restArgs = chosenArgs
+	}
+
+	useColor := options.Color != nil && *options.Color
+	usePretty := options.Pretty != nil && *options.Pretty
+	p := &printer{
+		form:    form,
+		catalog: catalog,
+		formats: formats,
+		ui:      NewCLIUI(useColor),
+		pretty:  usePretty,
+	}
+
+	schemaOf := func(entry map[string]any) map[string]any {
+		rawIn, ok := entry["input"].(map[string]any)
+		if !ok {
+			return nil
+		}
+		return acidcat.CLIInputSchema(rawIn, types)
+	}
+	capabilityEntry := func(id string) map[string]any {
+		if e, ok := capabilities[id].(map[string]any); ok {
+			return e
+		}
+		return map[string]any{}
+	}
+	usageOf := func(id string) string {
+		return capabilityUsage(options.Name, id, schemaOf(capabilityEntry(id)))
+	}
+	aliasUsageOf := func(a *aliasEntry) string {
+		return aliasUsage(options.Name, a, aliasInputSchema(catalog, a))
+	}
+	aliasUsages := func(kind aliasKind, id string) []string {
+		var out []string
+		for i := range aliasRes.aliases {
+			a := &aliasRes.aliases[i]
+			if a.kind == kind && a.id == id {
+				out = append(out, aliasUsageOf(a))
+			}
+		}
+		return out
+	}
+
+	run := func() (int, *usageError) {
+		effectiveArgs := argsWithDefaultAlias(restArgs, aliasRes.defaultAlias, aliasRes.aliases)
+		if len(effectiveArgs) == 0 || effectiveArgs[0] == "--help" || effectiveArgs[0] == "-h" {
+			desc := options.Description
+			if desc == "" {
+				desc = app.Description()
+			}
+			if desc == "" {
+				desc = options.Name
+			}
+			lines := []string{
+				desc,
+				"",
+				fmt.Sprintf("Usage: %s <command> [flags]", options.Name),
+				"",
+				"Commands:",
+			}
+			for _, cmd := range commands {
+				lines = append(lines, "  "+strings.Join(cmd.path, " "))
+			}
+			lines = append(lines, "  call <id> [input]")
+			lines = append(lines, "  list")
+			if len(eventIDs) > 0 {
+				lines = append(lines, "  watch <id> [flags] [--cursor <string>] [--max-age-ms <integer>]")
+			}
+			if len(aliasRes.aliases) > 0 {
+				lines = append(lines, "", "Aliases:")
+				for i := range aliasRes.aliases {
+					u := aliasUsageOf(&aliasRes.aliases[i])
+					lines = append(lines, "  "+strings.TrimPrefix(u, options.Name+" "))
+				}
+			}
+			if options.Output != nil {
+				outLines := options.Output.HelpLines()
+				if len(outLines) > 0 {
+					lines = append(lines, "", "Output:")
+					for _, l := range outLines {
+						lines = append(lines, "  "+l)
+					}
+				}
+			}
+			ioCfg.Stdout(strings.Join(lines, "\n"))
+			return ExitValue, nil
+		}
+
+		first := effectiveArgs[0]
+		if first == "--version" || first == "-v" {
+			ioCfg.Stdout(options.Version)
+			return ExitValue, nil
+		}
+
+		if first == "list" {
+			availability, cf := provider.Capabilities(ioCfg.Ctx)
+			if cf != nil {
+				return p.callFailure(ioCfg, cf), nil
+			}
+			if ioCfg.Ctx.Err() != nil {
+				return p.callFailure(ioCfg, acidcat.CancelledCallFailure()), nil
+			}
+			entries := make([]any, 0, len(capabilityIDs)+len(eventIDs))
+			var capRows [][2]string
+			var evRows [][2]string
+			for _, id := range capabilityIDs {
+				avail := availabilityOf(availability, id)
+				entry := capabilityEntry(id)
+				desc := descriptionOf(entry)
+				descRow := desc
+				if !avail.Available {
+					descRow = fmt.Sprintf("%s (unavailable: %s)", desc, avail.Reason)
+				}
+				capRows = append(capRows, [2]string{strings.ReplaceAll(id, ".", " "), descRow})
+				item := map[string]any{
+					"kind":        "capability",
+					"id":          id,
+					"description": entry["description"],
+					"available":   avail.Available,
+					"usage":       usageOf(id),
+				}
+				if !avail.Available {
+					item["reason"] = avail.Reason
+				}
+				if kind := p.outputKind(id); kind.Kind == OutputKindDocument {
+					item["mediaType"] = kind.MediaType
+				}
+				if usages := aliasUsages(aliasCapability, id); len(usages) > 0 {
+					item["aliases"] = usages
+				}
+				entries = append(entries, item)
+			}
+			for _, id := range eventIDs {
+				ev, _ := events[id].(map[string]any)
+				evRows = append(evRows, [2]string{"watch " + id, descriptionOf(ev)})
+				item := map[string]any{
+					"kind":        "event",
+					"id":          id,
+					"description": ev["description"],
+					"usage":       eventUsage(options.Name, id, schemaOf(ev)),
+				}
+				if usages := aliasUsages(aliasEvent, id); len(usages) > 0 {
+					item["aliases"] = usages
+				}
+				entries = append(entries, item)
+			}
+			if p.form == OutputFormHuman {
+				ioCfg.Stdout(humanList(capRows, evRows))
+			} else {
+				ioCfg.Stdout(p.json(entries))
+			}
+			return ExitValue, nil
+		}
+
+		if first == "call" {
+			if len(effectiveArgs) < 2 {
+				return 0, newUsageError("Give the id of a capability.", ExitInvalidInput)
+			}
+			id := effectiveArgs[1]
+			if !slices.Contains(capabilityIDs, id) {
+				cf := acidcat.NewCallFailure(acidcat.KindUnknownCapability, fmt.Sprintf("There is no capability %s.", id))
+				return p.callFailure(ioCfg, cf), nil
+			}
+			var givenArg *string
+			if len(effectiveArgs) >= 3 {
+				s := effectiveArgs[2]
+				givenArg = &s
+			}
+			text, uErr := jsonText(givenArg, ioCfg)
+			if uErr != nil {
+				return 0, uErr
+			}
+			var input any
+			if err := json.Unmarshal([]byte(text), &input); err != nil {
+				var cf *acidcat.CallFailure
+				if ioCfg.Ctx.Err() != nil {
+					cf = acidcat.CancelledCallFailure()
+				} else {
+					cf = invalidJSONFailure(ioCfg.Ctx, provider, id)
+				}
+				return p.callFailure(ioCfg, cf), nil
+			}
+			outcome := invokePages(ioCfg.Ctx, provider, catalog, id, input)
+			return p.outcome(ioCfg, id, outcome), nil
+		}
+
+		if first == "watch" {
+			return runWatch(provider, p, catalog, types, options.Name, effectiveArgs[1:], ioCfg)
+		}
+
+		aliasMatch, aliasWords, unknownCmd := aliasOfArgs(effectiveArgs, aliasRes.aliases, paths)
+		if len(unknownCmd) > 0 {
+			return 0, newUsageError(fmt.Sprintf("There is no command %s.", strings.Join(unknownCmd, " ")), ExitUnknownCapability)
+		}
+		if aliasMatch != nil {
+			return runAlias(provider, p, catalog, aliasMatch, options.Name, effectiveArgs[aliasWords:], ioCfg)
+		}
+
+		var matched *commandEntry
+		for i := range commands {
+			cmd := &commands[i]
+			if len(cmd.path) <= len(effectiveArgs) && sliceStartsWith(effectiveArgs, cmd.path) {
+				if matched == nil || len(cmd.path) > len(matched.path) {
+					matched = cmd
+				}
+			}
+		}
+		if matched == nil {
+			for length := len(effectiveArgs); length >= 1; length-- {
+				prefix := effectiveArgs[:length]
+				rest := effectiveArgs[length:]
+				list := commandList(prefix, func(yield func([]string, string)) {
+					for _, cmd := range commands {
+						yield(cmd.path, usageOf(cmd.id))
+					}
+				})
+				if list != "" {
+					if isHelp(rest) {
+						ioCfg.Stdout(list)
+						return ExitValue, nil
+					}
+					return 0, newUsageError(list, ExitUnknownCapability)
+				}
+			}
+			var words []string
+			for _, arg := range effectiveArgs {
+				if !strings.HasPrefix(arg, "-") {
+					words = append(words, arg)
+				}
+			}
+			return 0, newUsageError(fmt.Sprintf("There is no command %s.", strings.Join(words, " ")), ExitUnknownCapability)
+		}
+
+		entry := capabilityEntry(matched.id)
+		schema := schemaOf(entry)
+		if schema == nil {
+			schema = map[string]any{"type": "object"}
+		}
+		flags := effectiveArgs[len(matched.path):]
+		if isHelp(flags) {
+			ioCfg.Stdout(helpText(usageOf(matched.id), descriptionOf(entry), schema))
+			return ExitValue, nil
+		}
+		inputObj, uErr := parseFlags(flags, schema, ioCfg)
+		if uErr != nil {
+			return 0, uErr
+		}
+		outcome := invokePages(ioCfg.Ctx, provider, catalog, matched.id, inputObj)
+		return p.outcome(ioCfg, matched.id, outcome), nil
+	}
+
+	code, uErr := run()
+	if uErr != nil {
+		ioCfg.Stderr(uErr.message)
+		return uErr.code, ""
+	}
+	return code, ""
+}
+
+func invokePages(ctx context.Context, provider acidcat.Provider, catalog map[string]any, id string, input any) acidcat.Outcome {
+	types := defsMap(catalog)
+	capabilities := objectAt(catalog, "capabilities")
+	capEntry, _ := capabilities[id].(map[string]any)
+	inSchema, _ := capEntry["input"].(map[string]any)
+	outSchema, _ := capEntry["output"].(map[string]any)
+	pg := PagesOf(inSchema, outSchema, types)
+	if pg == nil {
+		return provider.Invoke(ctx, id, input)
+	}
+	request := FirstPage(*pg, input)
+	var gathered []any
+	for {
+		outcome := provider.Invoke(ctx, id, request)
+		if outcome.Kind != acidcat.OutcomeValue {
+			return outcome
+		}
+		step := AfterPage(*pg, input, gathered, outcome.Value)
+		if step.Done {
+			return acidcat.ValueOutcome(step.Last)
+		}
+		request = step.NextInput
+		gathered = step.Gathered
+	}
+}
+
+func standardInputText(ioCfg *CLIIO) (string, *usageError) {
+	notText := func() *usageError {
+		return newUsageError(facts.StandardInputNotTextMessage, ExitInvalidInput)
+	}
+	if ioCfg.Stdin == nil {
+		return "", notText()
+	}
+	data, err := ioCfg.Stdin()
+	if err != nil || !utf8.Valid(data) {
+		return "", notText()
+	}
+	return string(data), nil
+}
+
+func jsonText(given *string, ioCfg *CLIIO) (string, *usageError) {
+	if given == nil {
+		return "{}", nil
+	}
+	if *given == fromStandardInput {
+		return standardInputText(ioCfg)
+	}
+	return *given, nil
+}
+
+func availabilityOf(served []acidcat.CapabilityAvailability, id string) acidcat.Availability {
+	for _, entry := range served {
+		if entry.ID == id {
+			return entry.Availability
+		}
+	}
+	return acidcat.Unavailable(facts.MissingCapabilityMessage)
+}
+
+func invalidJSONFailure(ctx context.Context, provider acidcat.Provider, id string) *acidcat.CallFailure {
+	served, cf := provider.Capabilities(ctx)
+	if cf != nil {
+		return cf
+	}
+	avail := availabilityOf(served, id)
+	if !avail.Available {
+		return acidcat.NewCallFailure(acidcat.KindUnavailable, avail.Reason)
+	}
+	return acidcat.NewCallFailure(acidcat.KindInvalidInput, "The input is not JSON.")
+}
+
+func runAlias(
+	provider acidcat.Provider,
+	p *printer,
+	catalog map[string]any,
+	alias *aliasEntry,
+	program string,
+	args []string,
+	ioCfg *CLIIO,
+) (int, *usageError) {
+	entries := objectAt(catalog, alias.kind.catalogMember())
+	entry, _ := entries[alias.id].(map[string]any)
+	schema := aliasInputSchema(catalog, alias)
+	if isHelp(args) {
+		u := aliasUsage(program, alias, schema)
+		ioCfg.Stdout(helpText(u, descriptionOf(entry), schema))
+		return ExitValue, nil
+	}
+	if schema == nil {
+		schema = noFlagsSchema()
+	}
+	isEvent := alias.kind == aliasEvent
+	normalizedArgs, uErr := flagsAndValues(alias.kind, alias.arguments, schema, args)
+	if uErr != nil {
+		return 0, uErr
+	}
+	var res resumeParsed
+	if isEvent {
+		var rErr *usageError
+		res, rErr = parseResumeFlags(normalizedArgs)
+		if rErr != nil {
+			return 0, rErr
+		}
+	} else {
+		res = resumeParsed{flags: normalizedArgs}
+	}
+
+	var input any
+	if _, hasProps := schema["properties"]; hasProps {
+		merged := map[string]any{}
+		for k, v := range alias.fixedInput {
+			merged[k] = acidcat.DeepCopy(v)
+		}
+		parsed, pErr := parseFlags(res.flags, schema, ioCfg)
+		if pErr != nil {
+			return 0, pErr
+		}
+		for k, v := range parsed {
+			merged[k] = v
+		}
+		input = merged
+	} else {
+		if len(res.flags) > 1 {
+			return 0, newUsageError(fmt.Sprintf("Unexpected argument %s.", res.flags[1]), ExitInvalidInput)
+		}
+		var firstArg *string
+		if len(res.flags) == 1 {
+			s := res.flags[0]
+			firstArg = &s
+		}
+		text, tErr := jsonText(firstArg, ioCfg)
+		if tErr != nil {
+			return 0, tErr
+		}
+		if err := json.Unmarshal([]byte(text), &input); err != nil {
+			var cf *acidcat.CallFailure
+			if isEvent {
+				cf = acidcat.NewCallFailure(acidcat.KindInvalidInput, "The input is not JSON.")
+			} else if ioCfg.Ctx.Err() != nil {
+				cf = acidcat.CancelledCallFailure()
+			} else {
+				cf = invalidJSONFailure(ioCfg.Ctx, provider, alias.id)
+			}
+			return p.callFailure(ioCfg, cf), nil
+		}
+	}
+
+	if alias.kind == aliasCapability {
+		outcome := invokePages(ioCfg.Ctx, provider, catalog, alias.id, input)
+		return p.outcome(ioCfg, alias.id, outcome), nil
+	}
+	return followEvent(provider, p, alias.id, input, res.cursor, res.maxAgeMs, ioCfg), nil
+}
+
+func runWatch(
+	provider acidcat.Provider,
+	p *printer,
+	catalog map[string]any,
+	types map[string]map[string]any,
+	program string,
+	args []string,
+	ioCfg *CLIIO,
+) (int, *usageError) {
+	if len(args) == 0 {
+		return 0, newUsageError("Give the id of an event.", ExitInvalidInput)
+	}
+	id := args[0]
+	rest := args[1:]
+	events := objectAt(catalog, "events")
+	event, exists := events[id].(map[string]any)
+	if !exists {
+		return followEvent(provider, p, id, map[string]any{}, "", nil, ioCfg), nil
+	}
+	rawIn, hasIn := event["input"].(map[string]any)
+	var schema map[string]any
+	if hasIn {
+		schema = acidcat.CLIInputSchema(rawIn, types)
+	} else {
+		schema = acidcat.CLIInputSchema(map[string]any{"type": "object"}, types)
+	}
+	if isHelp(rest) {
+		var usageSchema map[string]any
+		if hasIn {
+			usageSchema = schema
+		}
+		u := eventUsage(program, id, usageSchema)
+		ioCfg.Stdout(helpText(u, descriptionOf(event), schema))
+		return ExitValue, nil
+	}
+	normalized, uErr := flagsAndValues(aliasEvent, nil, schema, rest)
+	if uErr != nil {
+		return 0, uErr
+	}
+	res, rErr := parseResumeFlags(normalized)
+	if rErr != nil {
+		return 0, rErr
+	}
+	var input any
+	if _, hasProps := schema["properties"]; hasProps {
+		parsed, pErr := parseFlags(res.flags, schema, ioCfg)
+		if pErr != nil {
+			return 0, pErr
+		}
+		input = parsed
+	} else {
+		if len(res.flags) > 1 {
+			return 0, newUsageError(fmt.Sprintf("Unexpected argument %s.", res.flags[1]), ExitInvalidInput)
+		}
+		var firstArg *string
+		if len(res.flags) == 1 {
+			s := res.flags[0]
+			firstArg = &s
+		}
+		text, tErr := jsonText(firstArg, ioCfg)
+		if tErr != nil {
+			return 0, tErr
+		}
+		if err := json.Unmarshal([]byte(text), &input); err != nil {
+			cf := acidcat.NewCallFailure(acidcat.KindInvalidInput, "The input is not JSON.")
+			return p.callFailure(ioCfg, cf), nil
+		}
+	}
+	return followEvent(provider, p, id, input, res.cursor, res.maxAgeMs, ioCfg), nil
+}
+
+func followEvent(
+	provider acidcat.Provider,
+	p *printer,
+	id string,
+	input any,
+	cursor string,
+	maxAgeMs *float64,
+	ioCfg *CLIIO,
+) int {
+	opts := acidcat.SubscribeOptions{
+		Cursor:   cursor,
+		MaxAgeMs: maxAgeMs,
+	}
+	stream, cf := provider.Subscribe(ioCfg.Ctx, id, input, opts)
+	if cf != nil {
+		if ioCfg.Ctx.Err() != nil {
+			return ExitCancelled
+		}
+		return p.callFailure(ioCfg, cf)
+	}
+	defer func() {
+		stream.Cancel()
+		<-stream.Ended()
+	}()
+	for {
+		occ, ok, err := stream.Next(ioCfg.Ctx)
+		if err != nil {
+			if cf, isCF := err.(*acidcat.CallFailure); isCF {
+				p.callFailure(ioCfg, cf)
+			} else {
+				p.callFailure(ioCfg, acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+			}
+			return ExitInternal
+		}
+		if !ok {
+			if ioCfg.Ctx.Err() != nil {
+				return ExitCancelled
+			}
+			return ExitValue
+		}
+		p.occurrence(ioCfg, &occ)
+	}
+}
+
+type printer struct {
+	form    OutputForm
+	catalog map[string]any
+	formats *CLIFormats
+	ui      *CLIUI
+	pretty  bool
+}
+
+func (p *printer) json(v any) string {
+	return marshalJSON(v, p.pretty)
+}
+
+func marshalJSON(v any, pretty bool) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if pretty {
+		enc.SetIndent("", "  ")
+	}
+	if err := enc.Encode(v); err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+func (p *printer) human(ioCfg *CLIIO, kind formattedKind, id string, value any) {
+	text := p.formats.render(kind, id, value, p.ui)
+	if text != "" {
+		ioCfg.Stdout(text)
+	}
+}
+
+func (p *printer) outputKind(id string) OutputKind {
+	types := defsMap(p.catalog)
+	capabilities := objectAt(p.catalog, "capabilities")
+	capEntry, _ := capabilities[id].(map[string]any)
+	outSchema, _ := capEntry["output"].(map[string]any)
+	return OutputKindOf(outSchema, types)
+}
+
+func (p *printer) outcome(ioCfg *CLIIO, id string, outcome acidcat.Outcome) int {
+	w := WrittenOf(outcome, p.outputKind(id))
+	if w == WrittenNothing {
+		return ExitValue
+	}
+	if w == WrittenDocument && outcome.Kind == acidcat.OutcomeValue {
+		if text, ok := outcome.Value.(string); ok {
+			ioCfg.Write(text)
+			return ExitValue
+		}
+	}
+	switch outcome.Kind {
+	case acidcat.OutcomeValue:
+		if p.form == OutputFormHuman {
+			if outcome.Value != nil {
+				p.human(ioCfg, formattedValue, id, outcome.Value)
+			}
+			return ExitValue
+		}
+		ioCfg.Stdout(p.json(outcome.Value))
+		return ExitValue
+	case acidcat.OutcomeFailure:
+		if p.form == OutputFormHuman {
+			p.human(ioCfg, formattedFailure, id, outcome.Failure)
+			return ExitFailure
+		}
+		ioCfg.Stdout(p.json(outcome.Failure))
+		return ExitFailure
+	case acidcat.OutcomeCallFailure:
+		return p.callFailure(ioCfg, outcome.CallFailure)
+	default:
+		return ExitInternal
+	}
+}
+
+func (p *printer) callFailure(ioCfg *CLIIO, cf *acidcat.CallFailure) int {
+	if cf == nil {
+		return ExitInternal
+	}
+	if p.form == OutputFormHuman {
+		ioCfg.Stderr(fmt.Sprintf("%s (%s): %s", p.ui.Error("error"), cf.Kind, cf.Message))
+	} else {
+		ioCfg.Stderr(marshalJSON(cf.ToJSON(), false))
+	}
+	switch cf.Kind {
+	case acidcat.KindUnknownCapability:
+		return ExitUnknownCapability
+	case acidcat.KindInvalidInput:
+		return ExitInvalidInput
+	case acidcat.KindUnavailable:
+		return ExitUnavailable
+	case acidcat.KindInternal:
+		return ExitInternal
+	case acidcat.KindCancelled:
+		return ExitCancelled
+	default:
+		return ExitInternal
+	}
+}
+
+func (p *printer) occurrence(ioCfg *CLIIO, occ *acidcat.Occurrence) {
+	if p.form == OutputFormHuman {
+		if occ.Truncated {
+			ioCfg.Stdout("(some occurrences were lost)")
+		}
+		p.human(ioCfg, formattedPayload, occ.Name, occ.Data)
+		return
+	}
+	ioCfg.Stdout(marshalJSON(occ.ToJSON(), false))
+}
+
+func humanList(capabilities, events [][2]string) string {
+	section := func(title string, rows [][2]string) []string {
+		tableRows := make([][]string, len(rows))
+		for i, r := range rows {
+			tableRows[i] = []string{r[0], r[1]}
+		}
+		out := []string{title}
+		for _, line := range aligned(tableRows) {
+			out = append(out, "  "+line)
+		}
+		return out
+	}
+	lines := section("Capabilities", capabilities)
+	if len(events) > 0 {
+		lines = append(lines, section("Events", events)...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func takenFlags(catalog map[string]any, aliases []aliasEntry) []FlagOwner {
+	var taken []FlagOwner
+	take := func(name, what string) {
+		for _, existing := range taken {
+			if existing.Name == name {
+				return
+			}
+		}
+		taken = append(taken, FlagOwner{Name: name, Description: what})
+	}
+	for _, rf := range facts.ReservedFlags {
+		take(rf.Name, rf.Description)
+	}
+	for _, a := range aliases {
+		if strings.HasPrefix(a.name, "--") {
+			take(a.name, "the flag alias "+a.name)
+		}
+	}
+	types := defsMap(catalog)
+	for _, pair := range [][2]string{{"capabilities", "capability"}, {"events", "event"}} {
+		entries := objectAt(catalog, pair[0])
+		for _, id := range sortedKeys(entries) {
+			entry, _ := entries[id].(map[string]any)
+			rawIn, ok := entry["input"].(map[string]any)
+			if !ok {
+				continue
+			}
+			schema := acidcat.CLIInputSchema(rawIn, types)
+			props, ok := schema["properties"].(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, prop := range sortedKeys(props) {
+				take("--"+prop, fmt.Sprintf("a flag of the %s %s", pair[1], id))
+			}
+		}
+	}
+	return taken
+}
+
+func splitFlag(arg string) (name string, inline string, hasInline bool, ok bool) {
+	flag, cut := strings.CutPrefix(arg, "--")
+	if !cut {
+		return "", "", false, false
+	}
+	if before, after, hasEq := strings.Cut(flag, "="); hasEq {
+		return before, after, true, true
+	}
+	return flag, "", false, true
+}
+
+func resumeFlagWords() []string {
+	words := make([]string, 0, len(facts.ResumeFlags))
+	for _, f := range facts.ResumeFlags {
+		if w, ok := strings.CutPrefix(f, "--"); ok {
+			words = append(words, w)
+		}
+	}
+	return words
+}
+
+type resumeParsed struct {
+	flags    []string
+	cursor   string
+	maxAgeMs *float64
+}
+
+func parseResumeFlags(args []string) (resumeParsed, *usageError) {
+	var out resumeParsed
+	words := resumeFlagWords()
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		name, inline, hasInline, ok := splitFlag(arg)
+		if !ok || !slices.Contains(words, name) {
+			out.flags = append(out.flags, arg)
+			continue
+		}
+		var text string
+		if hasInline {
+			text = inline
+		} else if i+1 < len(args) {
+			i++
+			text = args[i]
+		} else {
+			return resumeParsed{}, newUsageError(fmt.Sprintf("The flag --%s needs a value.", name), ExitInvalidInput)
+		}
+		if name == "cursor" {
+			out.cursor = text
+		} else {
+			valid := len(text) > 0
+			for j := 0; j < len(text); j++ {
+				if text[j] < '0' || text[j] > '9' {
+					valid = false
+					break
+				}
+			}
+			val, err := strconv.ParseUint(text, 10, 64)
+			if !valid || err != nil || val > 9007199254740991 {
+				return resumeParsed{}, newUsageError("The flag --max-age-ms must be a whole number of milliseconds.", ExitInvalidInput)
+			}
+			v := float64(val)
+			out.maxAgeMs = &v
+		}
+	}
+	return out, nil
+}
+
+func objectAt(m map[string]any, key string) map[string]any {
+	if m == nil {
+		return map[string]any{}
+	}
+	if sub, ok := m[key].(map[string]any); ok {
+		return sub
+	}
+	return map[string]any{}
+}
+
+func defsMap(m map[string]any) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	rawDefs := objectAt(m, "$defs")
+	for k, v := range rawDefs {
+		if sub, ok := v.(map[string]any); ok {
+			out[k] = sub
+		}
+	}
+	return out
+}
+
+func stringEnumOf(schema map[string]any) ([]string, bool) {
+	raw, ok := schema["enum"].([]any)
+	if !ok || len(raw) == 0 {
+		return nil, false
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		s, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, s)
+	}
+	return out, true
+}
+
+func repeatedItemsOf(property map[string]any, defs map[string]map[string]any) (map[string]any, bool) {
+	if property["type"] != "array" {
+		return nil, false
+	}
+	rawItems, ok := property["items"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	items := acidcat.Resolve(rawItems, defs)
+	_, isEnum := stringEnumOf(items)
+	kind, _ := items["type"].(string)
+	if isEnum || kind == "integer" || kind == "number" || kind == "string" {
+		return acidcat.DeepCopyMap(items), true
+	}
+	return nil, false
+}
+
+func flagValuePlaceholder(property map[string]any) string {
+	if vals, ok := stringEnumOf(property); ok {
+		return strings.Join(vals, "|")
+	}
+	kind, _ := property["type"].(string)
+	switch kind {
+	case "integer", "number", "string":
+		return kind
+	default:
+		return "json"
+	}
+}
+
+func cliFlags(input map[string]any) []string {
+	props := objectAt(input, "properties")
+	defs := defsMap(input)
+	var required []string
+	if reqArr, ok := input["required"].([]any); ok {
+		for _, r := range reqArr {
+			if s, ok := r.(string); ok {
+				required = append(required, s)
+			}
+		}
+	}
+	names := sortedKeys(props)
+	var first, second []string
+	for _, name := range names {
+		if slices.Contains(required, name) {
+			first = append(first, name)
+		} else {
+			second = append(second, name)
+		}
+	}
+	ordered := append(first, second...)
+	_, hasFilterFields := InputFilterFields(input)
+	flags := make([]string, 0, len(ordered))
+	for _, name := range ordered {
+		declared, _ := props[name].(map[string]any)
+		prop := acidcat.Resolve(declared, defs)
+		var flag string
+		if name == whereFlag && hasFilterFields {
+			flag = fmt.Sprintf("--%s <filter>...", name)
+		} else if items, ok := repeatedItemsOf(prop, defs); ok {
+			flag = fmt.Sprintf("--%s <%s>...", name, flagValuePlaceholder(items))
+		} else if prop["type"] == "boolean" {
+			flag = "--" + name
+		} else if StandardInputOf(declared, defs) == StandardInputDocument {
+			flag = fmt.Sprintf("--%s <document>", name)
+		} else {
+			flag = fmt.Sprintf("--%s <%s>", name, flagValuePlaceholder(prop))
+		}
+		if slices.Contains(required, name) {
+			flags = append(flags, flag)
+		} else {
+			flags = append(flags, "["+flag+"]")
+		}
+	}
+	return flags
+}
+
+func isHelp(args []string) bool {
+	for _, arg := range args {
+		if arg == "--help" || arg == "-h" {
+			return true
+		}
+	}
+	return false
+}
+
+func descriptionOf(entry map[string]any) string {
+	s, _ := entry["description"].(string)
+	return s
+}
+
+func helpText(u, desc string, input map[string]any) string {
+	if input != nil {
+		if fl, ok := FilterList(input); ok {
+			return fmt.Sprintf("Usage: %s\n\n%s\n\n%s", u, desc, fl)
+		}
+	}
+	return fmt.Sprintf("Usage: %s\n\n%s", u, desc)
+}
+
+func commandList(prefix []string, iterate func(yield func([]string, string))) string {
+	if len(prefix) == 0 {
+		return ""
+	}
+	var lines []string
+	iterate(func(path []string, u string) {
+		if len(path) > len(prefix) && sliceStartsWith(path, prefix) {
+			lines = append(lines, "  "+u)
+		}
+	})
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(append([]string{"Commands:"}, lines...), "\n")
+}
+
+func capabilityUsage(program, id string, input map[string]any) string {
+	if input != nil {
+		if _, hasProps := input["properties"]; !hasProps {
+			return fmt.Sprintf("%s call %s '<json>'", program, id)
+		}
+	}
+	words := []string{program}
+	words = append(words, strings.Split(id, ".")...)
+	if input != nil {
+		words = append(words, cliFlags(input)...)
+	}
+	return strings.Join(words, " ")
+}
+
+func eventUsage(program, id string, input map[string]any) string {
+	resume := "[--cursor <string>] [--max-age-ms <integer>]"
+	if input != nil {
+		if _, hasProps := input["properties"]; !hasProps {
+			return fmt.Sprintf("%s watch %s '<json>' %s", program, id, resume)
+		}
+	}
+	words := []string{program, "watch", id}
+	if input != nil {
+		words = append(words, cliFlags(input)...)
+	}
+	words = append(words, resume)
+	return strings.Join(words, " ")
+}
+
+func aliasInputSchema(catalog map[string]any, alias *aliasEntry) map[string]any {
+	entries := objectAt(catalog, alias.kind.catalogMember())
+	entry, ok := entries[alias.id].(map[string]any)
+	if !ok {
+		return nil
+	}
+	rawIn, ok := entry["input"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	schema := acidcat.CLIInputSchema(rawIn, defsMap(catalog))
+	return aliasSchema(schema, alias.fixedInput)
+}
+
+func aliasFlagNames(catalog map[string]any, alias *aliasEntry) []string {
+	var out []string
+	if in := aliasInputSchema(catalog, alias); in != nil {
+		out = append(out, sortedKeys(objectAt(in, "properties"))...)
+	}
+	if alias.kind == aliasEvent {
+		out = append(out, resumeFlagWords()...)
+	}
+	return out
+}
+
+func argsWithDefaultAlias(args []string, defaultAlias *aliasEntry, aliases []aliasEntry) []string {
+	if defaultAlias == nil {
+		return append([]string(nil), args...)
+	}
+	if len(args) == 0 {
+		return strings.Split(defaultAlias.name, " ")
+	}
+	head := args[0]
+	flagOfProgram := slices.Contains(facts.ProgramFlags, head)
+	if !flagOfProgram {
+		for _, a := range aliases {
+			if a.name == head {
+				flagOfProgram = true
+				break
+			}
+		}
+	}
+	if strings.HasPrefix(head, "--") && !flagOfProgram {
+		return append(strings.Split(defaultAlias.name, " "), args...)
+	}
+	return append([]string(nil), args...)
+}
+
+func aliasOfArgs(args []string, aliases []aliasEntry, paths [][]string) (*aliasEntry, int, []string) {
+	for _, p := range paths {
+		if len(p) <= len(args) && sliceStartsWith(args, p) {
+			return nil, 0, nil
+		}
+	}
+	if len(args) == 0 {
+		return nil, 0, nil
+	}
+	first := args[0]
+	var twoWords *aliasEntry
+	if len(args) >= 2 {
+		name := first + " " + args[1]
+		for i := range aliases {
+			if aliases[i].name == name {
+				twoWords = &aliases[i]
+				break
+			}
+		}
+	}
+	matched := twoWords
+	if matched == nil {
+		for i := range aliases {
+			if aliases[i].name == first {
+				matched = &aliases[i]
+				break
+			}
+		}
+	}
+	if matched == nil {
+		return nil, 0, nil
+	}
+	words := strings.Split(matched.name, " ")
+	var under [][]string
+	for _, p := range paths {
+		if len(p) > len(words) && sliceStartsWith(p, words) {
+			under = append(under, p)
+		}
+	}
+	var next string
+	hasNext := len(args) > len(words)
+	if hasNext {
+		next = args[len(words)]
+	}
+	for _, p := range under {
+		if hasNext && p[len(words)] == next {
+			return nil, 0, nil
+		}
+	}
+	isPrefix := len(under) > 0
+	isGroup := false
+	if twoWords == nil {
+		groupPrefix := first + " "
+		for _, other := range aliases {
+			if strings.HasPrefix(other.name, groupPrefix) {
+				isGroup = true
+				break
+			}
+		}
+	}
+	if hasNext && (isPrefix || isGroup) && isWord(next) {
+		return nil, 0, append(words, next)
+	}
+	return matched, len(words), nil
+}
+
+func noFlagsSchema() map[string]any {
+	return map[string]any{
+		"type":       "object",
+		"properties": map[string]any{},
+	}
+}
+
+func aliasSchema(input map[string]any, fixed map[string]any) map[string]any {
+	if len(fixed) == 0 {
+		return acidcat.DeepCopyMap(input)
+	}
+	return withoutProperties(input, sortedKeys(fixed))
+}
+
+func withoutProperties(input map[string]any, names []string) map[string]any {
+	props, ok := input["properties"].(map[string]any)
+	if !ok || len(names) == 0 {
+		return acidcat.DeepCopyMap(input)
+	}
+	kept := map[string]any{}
+	for k, v := range props {
+		if !slices.Contains(names, k) {
+			kept[k] = acidcat.DeepCopy(v)
+		}
+	}
+	var req []any
+	if reqArr, ok := input["required"].([]any); ok {
+		for _, r := range reqArr {
+			if s, ok := r.(string); ok && !slices.Contains(names, s) {
+				req = append(req, s)
+			}
+		}
+	}
+	schema := acidcat.DeepCopyMap(input)
+	delete(schema, "required")
+	schema["properties"] = kept
+	if len(req) > 0 {
+		schema["required"] = req
+	}
+	return schema
+}
+
+func aliasUsage(program string, alias *aliasEntry, input map[string]any) string {
+	words := []string{program, alias.name}
+	if input != nil {
+		if _, hasProps := input["properties"]; !hasProps {
+			words = append(words, "'<json>'")
+		} else {
+			words = append(words, positionalUsage(input, alias.arguments)...)
+			words = append(words, cliFlags(withoutProperties(input, alias.arguments))...)
+		}
+	}
+	if alias.kind == aliasEvent {
+		words = append(words, "[--cursor <string>] [--max-age-ms <integer>]")
+	}
+	return strings.Join(words, " ")
+}
+
+func positionalUsage(input map[string]any, names []string) []string {
+	props := objectAt(input, "properties")
+	defs := defsMap(input)
+	var out []string
+	for _, name := range names {
+		declared, _ := props[name].(map[string]any)
+		prop := acidcat.Resolve(declared, defs)
+		items, isRepeated := repeatedItemsOf(prop, defs)
+		target := prop
+		if isRepeated {
+			target = items
+		}
+		label := name
+		if vals, ok := stringEnumOf(target); ok {
+			label = strings.Join(vals, "|")
+		}
+		part := "<" + label + ">"
+		if isRepeated {
+			part += "..."
+		}
+		if requiredContains(input, name) {
+			out = append(out, part)
+		} else {
+			out = append(out, "["+part+"]")
+		}
+	}
+	return out
+}
+
+func positionsOf(arguments []string, input map[string]any) []position {
+	props := objectAt(input, "properties")
+	defs := defsMap(input)
+	out := make([]position, len(arguments))
+	for i, name := range arguments {
+		declared, _ := props[name].(map[string]any)
+		prop := acidcat.Resolve(declared, defs)
+		_, isRepeated := repeatedItemsOf(prop, defs)
+		out[i] = position{name: name, repeated: isRepeated}
+	}
+	return out
+}
+
+func valueFlagsOf(kind aliasKind, input map[string]any) []string {
+	props := objectAt(input, "properties")
+	defs := defsMap(input)
+	var out []string
+	for _, name := range sortedKeys(props) {
+		declared, _ := props[name].(map[string]any)
+		if acidcat.Resolve(declared, defs)["type"] != "boolean" {
+			out = append(out, "--"+name)
+		}
+	}
+	if kind == aliasEvent {
+		out = append(out, facts.ResumeFlags...)
+	}
+	return out
+}
+
+func flagsAndValues(kind aliasKind, arguments []string, schema map[string]any, args []string) ([]string, *usageError) {
+	readsFlags := false
+	if kind == aliasEvent {
+		_, readsFlags = schema["properties"]
+	} else {
+		readsFlags = len(arguments) > 0
+	}
+	if !readsFlags {
+		return append([]string(nil), args...), nil
+	}
+	res := readArguments(args, positionsOf(arguments, schema), valueFlagsOf(kind, schema))
+	if res.missingValue != "" {
+		return nil, newUsageError(fmt.Sprintf("The flag %s needs a value.", res.missingValue), ExitInvalidInput)
+	}
+	return res.args, nil
+}
+
+func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO) (map[string]any, *usageError) {
+	props := objectAt(schema, "properties")
+	defs := defsMap(schema)
+	input := map[string]any{}
+	type stdinProp struct {
+		name string
+		prop map[string]any
+	}
+	var fromStdin *stdinProp
+	type repeatedGroup struct {
+		name   string
+		items  map[string]any
+		values []string
+	}
+	var repeated []repeatedGroup
+	filterFields, hasFilterFields := InputFilterFields(schema)
+	var filterTexts []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		name, inline, hasInline, ok := splitFlag(arg)
+		if !ok {
+			return nil, newUsageError(fmt.Sprintf("Unexpected argument %s.", arg), ExitInvalidInput)
+		}
+		rawDeclared, exists := props[name]
+		if !exists {
+			return nil, newUsageError(fmt.Sprintf("Unknown flag --%s.", name), ExitInvalidInput)
+		}
+		declared, _ := rawDeclared.(map[string]any)
+		prop := acidcat.Resolve(declared, defs)
+		if prop["type"] == "boolean" {
+			val := true
+			if hasInline {
+				val = inline == "true"
+			}
+			input[name] = val
+			continue
+		}
+		var text string
+		if hasInline {
+			text = inline
+		} else if i+1 < len(args) {
+			i++
+			text = args[i]
+		} else {
+			return nil, newUsageError(fmt.Sprintf("The flag --%s needs a value.", name), ExitInvalidInput)
+		}
+		if name == whereFlag && hasFilterFields {
+			filterTexts = append(filterTexts, text)
+			continue
+		}
+		if text == fromStandardInput && StandardInputOf(declared, defs) != StandardInputNone {
+			if fromStdin != nil {
+				return nil, newUsageError(facts.TwoStandardInputsMessage, ExitInvalidInput)
+			}
+			fromStdin = &stdinProp{name: name, prop: prop}
+			delete(input, name)
+			continue
+		}
+		items, isRepeated := repeatedItemsOf(prop, defs)
+		if !isRepeated {
+			val, vErr := valueOf(name, text, prop)
+			if vErr != nil {
+				return nil, vErr
+			}
+			input[name] = val
+		} else {
+			found := false
+			for j := range repeated {
+				if repeated[j].name == name {
+					repeated[j].values = append(repeated[j].values, text)
+					found = true
+					break
+				}
+			}
+			if !found {
+				repeated = append(repeated, repeatedGroup{
+					name:   name,
+					items:  items,
+					values: []string{text},
+				})
+			}
+		}
+	}
+
+	for _, group := range repeated {
+		var val any
+		usedJSON := false
+		if len(group.values) == 1 {
+			var parsed any
+			if err := json.Unmarshal([]byte(group.values[0]), &parsed); err == nil {
+				if arr, ok := parsed.([]any); ok {
+					val = arr
+					usedJSON = true
+				}
+			}
+		}
+		if !usedJSON {
+			arr := make([]any, len(group.values))
+			for i, raw := range group.values {
+				v, vErr := valueOf(group.name, raw, group.items)
+				if vErr != nil {
+					return nil, vErr
+				}
+				arr[i] = v
+			}
+			val = arr
+		}
+		input[group.name] = val
+	}
+
+	if hasFilterFields && len(filterTexts) > 0 {
+		parsed, fErr := ParseFilters(filterFields, filterTexts)
+		if fErr != nil {
+			return nil, fErr
+		}
+		input[whereFlag] = parsed
+	}
+
+	if fromStdin != nil {
+		if _, overwritten := input[fromStdin.name]; overwritten {
+			fromStdin = nil
+		}
+	}
+
+	if reqArr, ok := schema["required"].([]any); ok {
+		for _, r := range reqArr {
+			name, ok := r.(string)
+			if !ok {
+				continue
+			}
+			_, present := input[name]
+			if !present && (fromStdin == nil || fromStdin.name != name) {
+				return nil, newUsageError(fmt.Sprintf("The flag --%s is required.", name), ExitInvalidInput)
+			}
+		}
+	}
+
+	if fromStdin != nil {
+		text, tErr := standardInputText(ioCfg)
+		if tErr != nil {
+			return nil, tErr
+		}
+		val, vErr := valueOf(fromStdin.name, text, fromStdin.prop)
+		if vErr != nil {
+			return nil, vErr
+		}
+		input[fromStdin.name] = val
+	}
+
+	return input, nil
+}
+
+func parseJSNumber(text string) (any, bool) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || strings.ContainsRune(trimmed, '_') {
+		return nil, false
+	}
+	n, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+		return nil, false
+	}
+	if math.Trunc(n) == n && math.Abs(n) < 9007199254740992 {
+		return int64(n), true
+	}
+	return n, true
+}
+
+func valueOf(name, text string, property map[string]any) (any, *usageError) {
+	if vals, ok := stringEnumOf(property); ok {
+		if !slices.Contains(vals, text) {
+			return nil, newUsageError(fmt.Sprintf("The flag --%s must be one of: %s.", name, strings.Join(vals, ", ")), ExitInvalidInput)
+		}
+		return text, nil
+	}
+	kind, _ := property["type"].(string)
+	switch kind {
+	case "integer", "number":
+		v, ok := parseJSNumber(text)
+		if ok && kind == "integer" {
+			switch n := v.(type) {
+			case int64:
+			case float64:
+				if math.Trunc(n) != n {
+					ok = false
+				}
+			default:
+				ok = false
+			}
+		}
+		if !ok {
+			kindWord := "a number"
+			if kind == "integer" {
+				kindWord = "an integer"
+			}
+			return nil, newUsageError(fmt.Sprintf("The flag --%s must be %s.", name, kindWord), ExitInvalidInput)
+		}
+		return v, nil
+	case "string":
+		return text, nil
+	default:
+		var parsed any
+		if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+			return nil, newUsageError(fmt.Sprintf("The flag --%s must be JSON.", name), ExitInvalidInput)
+		}
+		return parsed, nil
+	}
+}
+
+func sliceStartsWith(s, prefix []string) bool {
+	if len(prefix) > len(s) {
+		return false
+	}
+	for i := range prefix {
+		if s[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
+}

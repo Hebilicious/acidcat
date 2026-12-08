@@ -587,9 +587,12 @@ func (w *webhooks) pump(sub *webhookSub, occurrences *acidcat.Occurrences) {
 			if watermark != nil {
 				wm = *watermark
 			}
-			gap, _ := json.Marshal(map[string]any{
-				"type":   "gap",
-				"cursor": wm,
+			gap, _ := json.Marshal(struct {
+				Type   string `json:"type"`
+				Cursor any    `json:"cursor"`
+			}{
+				Type:   "gap",
+				Cursor: wm,
 			})
 			if w.deliver(sub, newWebhookID("gap"), string(gap)) == sentStopped {
 				return
