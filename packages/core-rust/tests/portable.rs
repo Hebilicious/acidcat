@@ -473,7 +473,7 @@ fn http_surface_handles_requests_refusals_and_sse_without_tokio_runtime() {
             ..HttpOptions::default()
         };
         let surface = HttpSurface::with_request_context(
-            app,
+            app.clone(),
             move |parts| {
                 let allowed = parts
                     .headers
@@ -582,6 +582,105 @@ fn http_surface_handles_requests_refusals_and_sse_without_tokio_runtime() {
         let catalog_json = json_body(catalog_res).await;
         assert!(catalog_json["capabilities"]["unit.power.set"].is_object());
         assert!(catalog_json["capabilities"]["unit.drain"].is_null());
+
+        let state_req = request_body(
+            Request::builder()
+                .method("GET")
+                .uri("/api/capabilities/unit.status.get/state")
+                .header(header::AUTHORIZATION, "Bearer secret")
+                .body(Empty::<Bytes>::new())
+                .unwrap(),
+        );
+        let state_res = surface.handle(state_req).await;
+        assert_eq!(state_res.status(), 200);
+        assert_eq!(
+            json_body(state_res).await,
+            json!({ "power": false, "mode": "cool" })
+        );
+
+        let stateless_req = request_body(
+            Request::builder()
+                .method("GET")
+                .uri("/api/capabilities/unit.power.set/state")
+                .header(header::AUTHORIZATION, "Bearer secret")
+                .body(Empty::<Bytes>::new())
+                .unwrap(),
+        );
+        let stateless_res = surface.handle(stateless_req).await;
+        assert_eq!(stateless_res.status(), 404);
+        assert_eq!(json_body(stateless_res).await["kind"], "unknown-capability");
+
+        let bad_stream_origin = request_body(
+            Request::builder()
+                .method("GET")
+                .uri("/api/capabilities/stream")
+                .header(header::ORIGIN, "https://evil.example")
+                .body(Empty::<Bytes>::new())
+                .unwrap(),
+        );
+        assert_eq!(surface.handle(bad_stream_origin).await.status(), 403);
+
+        let (avail_tx, _) = watch::channel(Availability::Available);
+        let (state_tx, _) = watch::channel(Status {
+            power: true,
+            mode: Mode::Cool,
+        });
+        let shared_surface = HttpSurface::new(
+            app,
+            Arc::new(Services {
+                online: avail_tx.clone(),
+                status: state_tx.clone(),
+                defects: Arc::new(AtomicBool::new(false)),
+                events_to_emit: vec![],
+            }),
+            HttpOptions {
+                target: "api".into(),
+                base: "/api".into(),
+                ..HttpOptions::default()
+            },
+        );
+        let stream_req = request_body(
+            Request::builder()
+                .method("GET")
+                .uri("/api/capabilities/stream")
+                .body(Empty::<Bytes>::new())
+                .unwrap(),
+        );
+        let stream_res = shared_surface.handle(stream_req).await;
+        assert_eq!(stream_res.status(), 200);
+        assert_eq!(
+            stream_res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/event-stream"
+        );
+        let mut body = stream_res.into_body();
+        async fn next_frame(body: &mut acid_cat_core::remote::ResponseBody) -> String {
+            String::from_utf8(
+                body.frame()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .into_data()
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        }
+        let first = next_frame(&mut body).await;
+        assert!(first.contains("\"type\":\"availability\""), "{first}");
+        let second = next_frame(&mut body).await;
+        assert!(second.contains("\"type\":\"state\""), "{second}");
+        assert!(second.contains("\"id\":\"unit.status.get\""), "{second}");
+
+        let _ = avail_tx.send(Availability::unavailable("Standby."));
+        let _ = avail_tx.send(Availability::unavailable("Standby."));
+        let third = next_frame(&mut body).await;
+        assert!(third.contains("\"available\":false"), "{third}");
+        let _ = state_tx.send(Status {
+            power: false,
+            mode: Mode::Heat,
+        });
+        let fourth = next_frame(&mut body).await;
+        assert!(fourth.contains("\"mode\":\"heat\""), "{fourth}");
 
         #[cfg(not(feature = "native"))]
         {

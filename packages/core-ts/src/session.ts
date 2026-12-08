@@ -1,7 +1,8 @@
 import { isServedFrom } from "@acid-cat/shared-ts/forward";
 import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/shared-ts/handles";
-import { AVAILABLE, CallFailureError, callFailure, isCallFailure, targetCatalog, unavailable } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogDocument, Emitted, Outcome, Result } from "@acid-cat/spec-ts";
+import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
+import { AVAILABLE, CallFailureError, callFailure, isCallFailure, MISSING_CAPABILITY_MESSAGE, sameAvailability, targetCatalog, unavailable } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, ListedCapability, Outcome, Result } from "@acid-cat/spec-ts";
 
 import { catalogOf } from "./app.ts";
 import type {
@@ -164,6 +165,9 @@ export interface Session<Context = unknown> extends Provider {
    * each capability that the session forwards to it unavailable, with the message of the call failure.
    */
   readonly capabilities: (options?: { readonly signal?: AbortSignal | undefined }) => Promise<ReadonlyMap<string, Availability>>;
+  /** Read the current state of a capability in its JSON form. */
+  readonly state: (id: string, options?: { readonly signal?: AbortSignal | undefined }) => Promise<{ readonly ok: true; readonly value: unknown } | CallFailure>;
+  readonly observe: (options?: { readonly signal?: AbortSignal | undefined }) => Promise<AsyncIterable<CapabilityUpdate> | CallFailure>;
   /** A call with an input that is not trusted. The outcome is in its JSON form. The promise never rejects. */
   readonly invoke: (id: string, input: unknown, options?: { readonly signal?: AbortSignal | undefined }) => Promise<Outcome<unknown, unknown>>;
   /**
@@ -197,6 +201,156 @@ export interface SessionOptions<Context> {
 interface Served<Context> {
   readonly capability: AnyCapability<Context>;
   readonly availability: Observable<Availability>;
+  readonly forwardedObserver?: ForwardedObserver | undefined;
+}
+
+function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+class ForwardedObserver {
+  readonly #provider: Provider;
+  readonly #sessionSignal: AbortSignal;
+  readonly #ids = new Set<string>();
+  readonly #stateIds = new Set<string>();
+  readonly #availabilities = new Map<string, Availability>();
+  readonly #states = new Map<string, unknown>();
+  readonly #availabilityListeners = new Map<string, Set<(value: Availability) => void>>();
+  readonly #stateListeners = new Map<string, Set<(value: unknown) => void>>();
+  readonly #changeListeners = new Set<() => void>();
+  #subscribers = 0;
+  #active: AbortController | undefined;
+
+  constructor(provider: Provider, sessionSignal: AbortSignal) {
+    this.#provider = provider;
+    this.#sessionSignal = sessionSignal;
+  }
+
+  register(id: string, hasState: boolean): void {
+    this.#ids.add(id);
+    if (hasState) this.#stateIds.add(id);
+  }
+
+  availability(id: string): Observable<Availability> {
+    return this.#observable(() => this.#availabilities.get(id) ?? AVAILABLE, this.#availabilityListeners, id);
+  }
+
+  state(id: string): Observable<unknown> {
+    return this.#observable(() => this.#states.get(id), this.#stateListeners, id);
+  }
+
+  onChange(listener: () => void): { unsubscribe(): void } {
+    return this.#subscribeSet(this.#changeListeners, listener);
+  }
+
+  #observable<T>(getSnapshot: () => T, map: Map<string, Set<(value: T) => void>>, id: string): Observable<T> {
+    return {
+      getSnapshot,
+      subscribe: (listener) => {
+        let listeners = map.get(id);
+        if (listeners === undefined) {
+          listeners = new Set();
+          map.set(id, listeners);
+        }
+        return this.#subscribeSet(listeners, listener);
+      },
+    };
+  }
+
+  #subscribeSet<T>(listeners: Set<T>, listener: T): { unsubscribe(): void } {
+    listeners.add(listener);
+    this.#retain();
+    let active = true;
+    return {
+      unsubscribe: () => {
+        if (!active) return;
+        active = false;
+        listeners.delete(listener);
+        this.#release();
+      },
+    };
+  }
+
+  stop(): void {
+    this.#active?.abort();
+    this.#active = undefined;
+  }
+
+  #retain(): void {
+    this.#subscribers += 1;
+    if (this.#subscribers === 1 && !this.#sessionSignal.aborted) {
+      const controller = new AbortController();
+      this.#active = controller;
+      void this.#run(controller);
+    }
+  }
+
+  #release(): void {
+    this.#subscribers = Math.max(0, this.#subscribers - 1);
+    if (this.#subscribers === 0) this.stop();
+  }
+
+  async #run(controller: AbortController): Promise<void> {
+    const signal = AbortSignal.any([this.#sessionSignal, controller.signal]);
+    let backoffMs = OBSERVE_RETRY_BASE_MS;
+    while (!signal.aborted && this.#active === controller) {
+      const opened = await this.#provider.observe?.({ signal });
+      if (opened === undefined || signal.aborted || this.#active !== controller) return;
+      if ("kind" in opened) {
+        if (!isRetryableObserveFailure(opened)) return;
+        if (!(await waitAbortable(backoffMs, signal))) return;
+        backoffMs = Math.min(OBSERVE_RETRY_MAX_MS, backoffMs * 2);
+        continue;
+      }
+      backoffMs = OBSERVE_RETRY_BASE_MS;
+      try {
+        for await (const update of opened) {
+          if (signal.aborted || this.#active !== controller) return;
+          this.#apply(update);
+        }
+        return;
+      } catch (error) {
+        if (signal.aborted || this.#active !== controller) return;
+        if (!(error instanceof CallFailureError) || !isRetryableObserveFailure(error)) return;
+        if (!(await waitAbortable(backoffMs, signal))) return;
+        backoffMs = Math.min(OBSERVE_RETRY_MAX_MS, backoffMs * 2);
+      }
+    }
+  }
+
+  #apply(update: CapabilityUpdate): void {
+    if (update.type === "availability") {
+      const byId = new Map<string, Availability>();
+      for (const item of update.capabilities) {
+        byId.set(item.id, item.available ? AVAILABLE : unavailable(item.reason));
+      }
+      let anyChanged = false;
+      for (const id of this.#ids) {
+        const next = byId.get(id) ?? unavailable(MISSING_CAPABILITY_MESSAGE);
+        const previous = this.#availabilities.get(id) ?? AVAILABLE;
+        if (sameAvailability(previous, next)) continue;
+        this.#availabilities.set(id, next);
+        anyChanged = true;
+        this.#availabilityListeners.get(id)?.forEach((listener) => listener(next));
+      }
+      if (anyChanged) this.#changeListeners.forEach((listener) => listener());
+      return;
+    }
+    if (!this.#stateIds.has(update.id)) return;
+    this.#states.set(update.id, update.value);
+    this.#stateListeners.get(update.id)?.forEach((listener) => listener(update.value));
+  }
 }
 
 type Prepared<Context, T> = { readonly issues: readonly StandardSchemaV1.Issue[] } | { readonly start: (call: Call<Context>) => Promise<T> };
@@ -264,18 +418,38 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
   let subscriptions: { unsubscribe(): void }[] = [];
   const onDefect = options.onDefect ?? ((id, cause) => console.error(`A capability or an event failed with a defect: ${id}`, cause));
 
+  const observers = new Map<Provider, ForwardedObserver>();
+  const observerFor = (provider: Provider): ForwardedObserver | undefined => {
+    if (provider.observe === undefined) return undefined;
+    let observer = observers.get(provider);
+    if (observer === undefined) {
+      observer = new ForwardedObserver(provider, lifetime.signal);
+      observers.set(provider, observer);
+    }
+    return observer;
+  };
+
   const served = new Map<string, Served<Context>>();
   for (const capability of app.capabilities) {
     if (!capability.audience.includes(options.target)) continue;
     if (served.has(capability.id)) throw new Error(`The capability ${capability.id} is declared two times.`);
+    if (capability.forwardedTo !== undefined) {
+      const observer = observerFor(capability.forwardedTo(options.context));
+      observer?.register(capability.id, capability.state !== undefined);
+      const availability = observer?.availability(capability.id) ?? always;
+      served.set(capability.id, { capability, availability, forwardedObserver: observer });
+      continue;
+    }
     const availability = capability.availability?.(options.context) ?? always;
     served.set(capability.id, { capability, availability });
   }
 
   async function perform<T>(id: string, entry: Served<Context>, prepare: () => Promise<Prepared<Context, T>>, signal?: AbortSignal): Promise<T | CallFailure> {
     if (lifetime.signal.aborted || signal?.aborted) return callFailure("cancelled", "The call was cancelled.");
-    const availability = entry.availability.getSnapshot();
-    if (!availability.available) return callFailure("unavailable", availability.reason);
+    if (entry.capability.forwardedTo === undefined) {
+      const availability = entry.availability.getSnapshot();
+      if (!availability.available) return callFailure("unavailable", availability.reason);
+    }
 
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -354,7 +528,12 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     const entry = served.get(capability.id);
     if (entry === undefined || !isServedFrom(entry.capability, capability)) return capabilityOutsideTarget(capability);
     const forwardedTo = entry.capability.forwardedTo;
-    const state = forwardedTo === undefined ? capability.state?.source?.(options.context) : undefined;
+    const state =
+      forwardedTo === undefined
+        ? capability.state?.source?.(options.context)
+        : capability.state !== undefined && entry.forwardedObserver !== undefined
+          ? entry.forwardedObserver.state(capability.id)
+          : undefined;
     const run = async (input: never, callContext: Call<Context>): Promise<Result<unknown, unknown> | CallFailure> => {
       if (forwardedTo !== undefined) {
         const ran = await forwardedTo(callContext.context).invoke(capability.id, capability.input === undefined ? {} : input, { signal: callContext.signal });
@@ -409,9 +588,11 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
   }
 
   const handles = new Map<string, Handle>();
-  for (const [id, { capability, availability }] of served) {
+  for (const [id, { capability, availability, forwardedObserver }] of served) {
     const invokeExternal = (input: unknown, callOptions?: { readonly signal?: AbortSignal | undefined }) => settle(invoke(id, input, callOptions?.signal));
-    const state = capability.state?.source?.(options.context);
+    const state =
+      capability.state?.source?.(options.context) ??
+      (capability.state !== undefined && forwardedObserver !== undefined ? forwardedObserver.state(id) : undefined);
     handles.set(id, {
       id,
       description: capability.description,
@@ -569,12 +750,126 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     return listed;
   }
 
+  async function state(
+    id: string,
+    stateOptions: { readonly signal?: AbortSignal | undefined } = {},
+  ): Promise<{ readonly ok: true; readonly value: unknown } | CallFailure> {
+    if (lifetime.signal.aborted || stateOptions.signal?.aborted === true) return callFailure("cancelled", "The call was cancelled.");
+    const entry = served.get(id);
+    if (entry === undefined) return callFailure("unknown-capability", `There is no capability ${id}.`);
+    if (entry.capability.forwardedTo !== undefined) {
+      if (entry.capability.state === undefined) return callFailure("unknown-capability", `There is no state for capability ${id}.`);
+      const provider = entry.capability.forwardedTo(options.context);
+      if (provider.state === undefined) return callFailure("unknown-capability", `There is no state for capability ${id}.`);
+      const signal = stateOptions.signal === undefined ? lifetime.signal : AbortSignal.any([lifetime.signal, stateOptions.signal]);
+      return provider.state(id, { signal });
+    }
+    const local = handles.get(id)?.snapshot;
+    if (local === undefined) return callFailure("unknown-capability", `There is no state for capability ${id}.`);
+    try {
+      return { ok: true, value: local.getSnapshot() };
+    } catch (cause) {
+      onDefect(id, cause);
+      return callFailure("internal", "The capability failed.");
+    }
+  }
+
+  const listedCapabilities = (): ListedCapability[] =>
+    [...handles.values()].map((each) => ({ id: each.id, ...each.availability.getSnapshot() }));
+
+  const onChange = (listener: () => void): { unsubscribe(): void } => {
+    if (lifetime.signal.aborted) return { unsubscribe() {} };
+    if (listeners.size === 0) {
+      const announce = () => listeners.forEach((each) => each());
+      subscriptions = [
+        ...[...served.values()].filter(({ forwardedObserver }) => forwardedObserver === undefined).map(({ availability }) => availability.subscribe(announce)),
+        ...[...observers.values()].map((observer) => observer.onChange(announce)),
+      ];
+    }
+    listeners.add(listener);
+    return {
+      unsubscribe() {
+        if (listeners.delete(listener) && listeners.size === 0) unsubscribeAll();
+      },
+    };
+  };
+
+  async function observe(observeOptions: { readonly signal?: AbortSignal | undefined } = {}): Promise<AsyncIterable<CapabilityUpdate> | CallFailure> {
+    const signal = observeOptions.signal === undefined ? lifetime.signal : AbortSignal.any([lifetime.signal, observeOptions.signal]);
+    if (signal.aborted) return callFailure("cancelled", "The stream was cancelled.");
+    const queue: CapabilityUpdate[] = [];
+    let wake: (() => void) | undefined;
+    let closed = false;
+    let lastAvailability = "";
+    const lastState = new Map<string, string>();
+    const enqueue = (update: CapabilityUpdate) => {
+      if (closed) return;
+      queue.push(update);
+      const resume = wake;
+      wake = undefined;
+      resume?.();
+    };
+    const pushAvailability = () => {
+      const current = listedCapabilities();
+      const serialized = JSON.stringify(current);
+      if (serialized === lastAvailability) return;
+      lastAvailability = serialized;
+      enqueue({ type: "availability", capabilities: current });
+    };
+    const pushState = (id: string, value: unknown) => {
+      if (value === undefined) return;
+      const serialized = JSON.stringify(value);
+      if (lastState.get(id) === serialized) return;
+      lastState.set(id, serialized);
+      enqueue({ type: "state", id, value });
+    };
+    const activeSubs: { unsubscribe(): void }[] = [onChange(pushAvailability)];
+    for (const [id, each] of handles) {
+      if (each.snapshot !== undefined) activeSubs.push(each.snapshot.subscribe((value) => pushState(id, value)));
+    }
+    pushAvailability();
+    for (const [id, each] of handles) {
+      if (each.snapshot !== undefined) pushState(id, each.snapshot.getSnapshot());
+    }
+    const stop = () => {
+      if (closed) return;
+      closed = true;
+      for (const sub of activeSubs) sub.unsubscribe();
+      activeSubs.length = 0;
+      const resume = wake;
+      wake = undefined;
+      resume?.();
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
+
+    async function* updates(): AsyncGenerator<CapabilityUpdate> {
+      try {
+        for (;;) {
+          while (queue.length === 0) {
+            if (closed) return;
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+            });
+          }
+          const next = queue.shift();
+          if (next !== undefined) yield next;
+        }
+      } finally {
+        signal.removeEventListener("abort", stop);
+        stop();
+      }
+    }
+    return updates();
+  }
+
   let catalog: CatalogDocument | undefined;
 
   async function dispose() {
     lifetime.abort();
     listeners.clear();
     unsubscribeAll();
+    observers.forEach((observer) => observer.stop());
     await Promise.allSettled(running);
   }
 
@@ -589,22 +884,12 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     eventHandle,
     subscribe,
     capabilities,
+    state,
+    observe,
     call: (capability, input, callOptions) => call(capability, input, callOptions?.signal),
     signal: lifetime.signal,
     invoke: (id, input, callOptions) => invoke(id, input, callOptions?.signal),
-    onChange: (listener) => {
-      if (lifetime.signal.aborted) return { unsubscribe() {} };
-      if (listeners.size === 0) {
-        const announce = () => listeners.forEach((each) => each());
-        subscriptions = [...served.values()].map(({ availability }) => availability.subscribe(announce));
-      }
-      listeners.add(listener);
-      return {
-        unsubscribe() {
-          if (listeners.delete(listener) && listeners.size === 0) unsubscribeAll();
-        },
-      };
-    },
+    onChange,
     dispose,
     [Symbol.asyncDispose]: dispose,
   };

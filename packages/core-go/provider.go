@@ -2,6 +2,7 @@ package acidcat
 
 import (
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -10,10 +11,99 @@ type CapabilityAvailability struct {
 	Availability Availability
 }
 
+type CapabilityUpdate struct {
+	Type         string
+	Capabilities []CapabilityAvailability
+	ID           string
+	Value        any
+}
+
+type CapabilityUpdates struct {
+	mu      sync.Mutex
+	cond    *sync.Cond
+	queue   []CapabilityUpdate
+	closed  bool
+	failure *CallFailure
+	cancel  func()
+}
+
+func NewCapabilityUpdates(cancel func()) (*CapabilityUpdates, func(CapabilityUpdate), func(*CallFailure)) {
+	u := &CapabilityUpdates{cancel: cancel}
+	u.cond = sync.NewCond(&u.mu)
+	push := func(update CapabilityUpdate) {
+		u.mu.Lock()
+		if !u.closed {
+			u.queue = append(u.queue, update)
+			u.cond.Broadcast()
+		}
+		u.mu.Unlock()
+	}
+	end := func(cf *CallFailure) {
+		u.mu.Lock()
+		if !u.closed {
+			u.closed = true
+			u.failure = cf
+			u.cond.Broadcast()
+		}
+		u.mu.Unlock()
+	}
+	return u, push, end
+}
+
+func (u *CapabilityUpdates) Cancel() {
+	u.mu.Lock()
+	already := u.closed
+	u.closed = true
+	u.cond.Broadcast()
+	cancel := u.cancel
+	u.mu.Unlock()
+	if !already && cancel != nil {
+		cancel()
+	}
+}
+
+func (u *CapabilityUpdates) Next(ctx context.Context) (CapabilityUpdate, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	stop := context.AfterFunc(ctx, func() {
+		u.mu.Lock()
+		u.cond.Broadcast()
+		u.mu.Unlock()
+	})
+	defer stop()
+
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for len(u.queue) == 0 && !u.closed && ctx.Err() == nil {
+		u.cond.Wait()
+	}
+	if len(u.queue) > 0 {
+		next := u.queue[0]
+		u.queue = u.queue[1:]
+		return next, true, nil
+	}
+	if ctx.Err() != nil {
+		return CapabilityUpdate{}, false, nil
+	}
+	if u.failure != nil {
+		cf := u.failure
+		u.failure = nil
+		return CapabilityUpdate{}, false, cf
+	}
+	return CapabilityUpdate{}, false, nil
+}
+
 type Provider interface {
 	Capabilities(ctx context.Context) ([]CapabilityAvailability, *CallFailure)
 	Invoke(ctx context.Context, id string, input any) Outcome
 	Subscribe(ctx context.Context, id string, input any, options SubscribeOptions) (*Occurrences, *CallFailure)
+}
+
+type ObservableProvider interface {
+	Provider
+	StateValue(ctx context.Context, id string) (any, *CallFailure)
+	Observe(ctx context.Context) (*CapabilityUpdates, *CallFailure)
 }
 
 type ProviderCallKind int
@@ -22,6 +112,8 @@ const (
 	ProviderCallCapabilities ProviderCallKind = iota
 	ProviderCallInvoke
 	ProviderCallSubscribe
+	ProviderCallState
+	ProviderCallObserve
 )
 
 type ProviderCall struct {
@@ -121,4 +213,34 @@ func (l *lazyProvider[E]) Subscribe(ctx context.Context, id string, input any, o
 		return nil, cf
 	}
 	return provider.Subscribe(ctx, id, input, options)
+}
+
+func (l *lazyProvider[E]) StateValue(ctx context.Context, id string) (any, *CallFailure) {
+	provider, cf, cancelled := l.connected(ctx, ProviderCall{Kind: ProviderCallState, ID: id})
+	if cancelled {
+		return nil, CancelledCallFailure()
+	}
+	if cf != nil {
+		return nil, cf
+	}
+	obs, ok := provider.(ObservableProvider)
+	if !ok {
+		return nil, NewCallFailure(KindUnknownCapability, fmt.Sprintf("There is no state for capability %s.", id))
+	}
+	return obs.StateValue(ctx, id)
+}
+
+func (l *lazyProvider[E]) Observe(ctx context.Context) (*CapabilityUpdates, *CallFailure) {
+	provider, cf, cancelled := l.connected(ctx, ProviderCall{Kind: ProviderCallObserve})
+	if cancelled {
+		return nil, CancelledCallFailure()
+	}
+	if cf != nil {
+		return nil, cf
+	}
+	obs, ok := provider.(ObservableProvider)
+	if !ok {
+		return nil, NewCallFailure(KindUnknownCapability, "The provider does not stream capability updates.")
+	}
+	return obs.Observe(ctx)
 }

@@ -1,8 +1,16 @@
 import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
 import { HttpWsPool } from "@acid-cat/shared-ts/http-ws-client";
 import type { WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
-import { CALL_FAILURE_KINDS, callFailure, isOccurrence, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
-import type { CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
+import {
+  CALL_FAILURE_KINDS,
+  callFailure,
+  HTTP_CAPABILITIES_STREAM_PATH,
+  HTTP_CAPABILITY_STATE_SUFFIX,
+  isOccurrence,
+  parseCapabilityUpdate,
+  SSE_MEDIA_TYPE,
+} from "@acid-cat/spec-ts";
+import type { CallFailure, CapabilityUpdate, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Cause, Context, Effect, Layer, Option, Queue, Result, Schema, Scope, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { HttpClientResponse } from "effect/http";
@@ -94,6 +102,21 @@ export function make(base: string, options: ClientOptions = {}): Client {
       }),
     ).pipe(Effect.catch((failed) => Effect.succeed({ kind: failed.kind, message: failed.message })));
 
+  const openSse = <A>(
+    method: "GET" | "POST",
+    path: string,
+    body: unknown,
+    extra: Readonly<Record<string, string>>,
+    parse: (stream: Stream.Stream<Uint8Array, unknown>) => Stream.Stream<A, CallFailed>,
+  ): Effect.Effect<Stream.Stream<A, CallFailed>, CallFailed, Scope.Scope> =>
+    Effect.gen(function* () {
+      const answer = yield* send(method, path, body, extra);
+      if (answer.status !== 200) return yield* new CallFailed(failureOf(yield* readJson(answer)));
+      const mediaType = (answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
+      if (mediaType !== SSE_MEDIA_TYPE) return yield* new CallFailed(notAnAnswer);
+      return parse(answer.stream);
+    });
+
   const subscribe = (id: string, input: unknown, resume: Resume = {}) =>
     Effect.gen(function* () {
       if (wsPool !== undefined) return yield* subscribeWebSocket(wsPool, id, input, resume);
@@ -101,14 +124,34 @@ export function make(base: string, options: ClientOptions = {}): Client {
         return yield* new CallFailed(callFailure("invalid-input", "The cursor must contain only visible ASCII characters, spaces and tabs."));
       }
       const query = resume.maxAgeMs === undefined ? "" : `?maxAgeMs=${resume.maxAgeMs}`;
-      const answer = yield* send("POST", `/events/${encodeURIComponent(id)}${query}`, input, resume.cursor === undefined ? {} : { "Last-Event-ID": resume.cursor });
-      if (answer.status !== 200) return yield* new CallFailed(failureOf(yield* readJson(answer)));
-      const mediaType = (answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
-      if (mediaType !== SSE_MEDIA_TYPE) return yield* new CallFailed(notAnAnswer);
-      return occurrences(answer.stream);
+      return yield* openSse(
+        "POST",
+        `/events/${encodeURIComponent(id)}${query}`,
+        input,
+        resume.cursor === undefined ? {} : { "Last-Event-ID": resume.cursor },
+        occurrences,
+      );
     });
 
-  return { base: root, capabilities, invoke, subscribe };
+  const readState = (id: string): Effect.Effect<unknown, CallFailed> =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const answer = yield* send("GET", `/capabilities/${encodeURIComponent(id)}${HTTP_CAPABILITY_STATE_SUFFIX}`, undefined);
+        const body = yield* readJson(answer);
+        if (answer.status !== 200) return yield* new CallFailed(failureOf(body));
+        return body;
+      }),
+    );
+
+  const observe: Effect.Effect<Stream.Stream<CapabilityUpdate, CallFailed>, CallFailed, Scope.Scope> = openSse(
+    "GET",
+    HTTP_CAPABILITIES_STREAM_PATH,
+    undefined,
+    {},
+    capabilityUpdates,
+  );
+
+  return { base: root, capabilities, invoke, subscribe, readState, observe };
 }
 
 const subscribeWebSocket = (
@@ -225,15 +268,16 @@ export function readLine(fields: Fields, line: string): readonly [Fields, readon
   return [fields, []];
 }
 
-type Signal =
-  | { readonly _tag: "next"; readonly occurrence: Occurrence }
+type Signal<A> =
+  | { readonly _tag: "next"; readonly value: A }
   | { readonly _tag: "complete" }
   | { readonly _tag: "error"; readonly failure: CallFailure };
 
-function signalOf(message: Message): Signal | undefined {
+function signalOf<A>(message: Message, parse: (data: unknown) => A | undefined): Signal<A> | undefined {
   if (message.event === "next") {
-    const occurrence = Option.getOrUndefined(parseJson(message.data));
-    return isOccurrence(occurrence) ? { _tag: "next", occurrence } : { _tag: "error", failure: notAnAnswer };
+    const parsed = Option.getOrUndefined(parseJson(message.data));
+    const value = parsed === undefined ? undefined : parse(parsed);
+    return value === undefined ? { _tag: "error", failure: notAnAnswer } : { _tag: "next", value };
   }
   if (message.event === "complete") return { _tag: "complete" };
   if (message.event === "error") {
@@ -243,21 +287,27 @@ function signalOf(message: Message): Signal | undefined {
   return undefined;
 }
 
-export const occurrences = <E>(body: Stream.Stream<Uint8Array, E>): Stream.Stream<Occurrence, CallFailed> =>
+const sseMessages = <A, E>(body: Stream.Stream<Uint8Array, E>, parse: (data: unknown) => A | undefined): Stream.Stream<A, CallFailed> =>
   body.pipe(
     Stream.mapError(() => new CallFailed(broken)),
     Stream.decodeText,
     Stream.splitLines,
     Stream.mapAccum(() => noFields, readLine),
     Stream.filterMap((message) => {
-      const signal = signalOf(message);
+      const signal = signalOf(message, parse);
       return signal === undefined ? Result.failVoid : Result.succeed(signal);
     }),
-    Stream.concat(Stream.succeed<Signal>({ _tag: "error", failure: broken })),
+    Stream.concat(Stream.succeed<Signal<A>>({ _tag: "error", failure: broken })),
     Stream.takeUntil((signal) => signal._tag !== "next"),
     Stream.flatMap((signal) => {
-      if (signal._tag === "next") return Stream.succeed(signal.occurrence);
+      if (signal._tag === "next") return Stream.succeed(signal.value);
       if (signal._tag === "complete") return Stream.empty;
       return Stream.fail(new CallFailed(signal.failure));
     }),
   );
+
+export const occurrences = <E>(body: Stream.Stream<Uint8Array, E>): Stream.Stream<Occurrence, CallFailed> =>
+  sseMessages(body, (value) => (isOccurrence(value) ? value : undefined));
+
+export const capabilityUpdates = <E>(body: Stream.Stream<Uint8Array, E>): Stream.Stream<CapabilityUpdate, CallFailed> =>
+  sseMessages(body, parseCapabilityUpdate);

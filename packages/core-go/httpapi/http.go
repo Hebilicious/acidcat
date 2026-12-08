@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -129,28 +130,44 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer session.Close()
 
 	if r.Method == http.MethodGet {
-		switch path {
-		case "/capabilities":
-			ids := session.CapabilityIDs()
-			entries := make([]map[string]any, 0, len(ids))
-			for _, id := range ids {
-				entry := map[string]any{"id": id}
-				if avail, ok := session.Availability(id); ok {
-					for k, v := range avail.Members() {
-						entry[k] = v
-					}
-				}
-				entries = append(entries, entry)
+		switch {
+		case path == "/capabilities":
+			listed, cf := session.Capabilities(r.Context())
+			if cf != nil {
+				writeFailure(w, cf)
+				return
 			}
-			remote.WriteJSON(w, http.StatusOK, entries)
-		case "/events":
+			remote.WriteJSON(w, http.StatusOK, listedCapabilitiesJSON(listed))
+		case path == facts.HTTPCapabilitiesStreamPath:
+			remote.CloseWithServer(r.Context(), session)
+			updates, cf := session.Observe(r.Context())
+			if cf != nil {
+				writeFailure(w, cf)
+				return
+			}
+			defer updates.Cancel()
+			writeSSEStream(w, r, s.options.Keepalive, s.options.DisableKeepalive, updates.Next, formatCapabilityUpdate)
+		case strings.HasPrefix(path, "/capabilities/") && strings.HasSuffix(path, facts.HTTPCapabilityStateSuffix):
+			encoded := strings.TrimSuffix(strings.TrimPrefix(path, "/capabilities/"), facts.HTTPCapabilityStateSuffix)
+			id, ok := percentDecode(encoded)
+			if !ok {
+				writeNoRoute(w)
+				return
+			}
+			value, cf := session.StateValue(r.Context(), id)
+			if cf != nil {
+				writeFailure(w, cf)
+				return
+			}
+			remote.WriteJSON(w, http.StatusOK, value)
+		case path == "/events":
 			ids := session.EventIDs()
 			entries := make([]map[string]any, 0, len(ids))
 			for _, id := range ids {
 				entries = append(entries, map[string]any{"id": id})
 			}
 			remote.WriteJSON(w, http.StatusOK, entries)
-		case "/catalog":
+		case path == "/catalog":
 			if *s.options.ServeCatalog {
 				remote.WriteJSON(w, http.StatusOK, session.Catalog())
 			} else {
@@ -232,7 +249,50 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer occurrences.Cancel()
+	writeSSEStream(w, r, s.options.Keepalive, s.options.DisableKeepalive, occurrences.Next, func(occ acidcat.Occurrence) string {
+		raw, _ := json.Marshal(occ.ToJSON())
+		return remote.SSEMessage("next", occ.Cursor, string(raw))
+	})
+}
 
+func listedCapabilitiesJSON(listed []acidcat.CapabilityAvailability) []map[string]any {
+	entries := make([]map[string]any, 0, len(listed))
+	for _, item := range listed {
+		entry := map[string]any{"id": item.ID}
+		for k, v := range item.Availability.Members() {
+			entry[k] = v
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func formatCapabilityUpdate(update acidcat.CapabilityUpdate) string {
+	var payload map[string]any
+	if update.Type == facts.HTTPCapabilityUpdateTypes[0] {
+		payload = map[string]any{
+			"type":         facts.HTTPCapabilityUpdateTypes[0],
+			"capabilities": listedCapabilitiesJSON(update.Capabilities),
+		}
+	} else {
+		payload = map[string]any{
+			"type":  facts.HTTPCapabilityUpdateTypes[1],
+			"id":    update.ID,
+			"value": update.Value,
+		}
+	}
+	raw, _ := json.Marshal(payload)
+	return remote.SSEMessage("next", "", string(raw))
+}
+
+func writeSSEStream[T any](
+	w http.ResponseWriter,
+	r *http.Request,
+	keepalive time.Duration,
+	disableKeepalive bool,
+	nextFn func(context.Context) (T, bool, error),
+	formatFn func(T) string,
+) {
 	w.Header().Set("Content-Type", facts.SSEMediaType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
@@ -242,27 +302,22 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type nextItem struct {
-		occ acidcat.Occurrence
+		val T
 		ok  bool
 		err error
 	}
 
 	reqCtx := r.Context()
-	keepalive := s.options.Keepalive
 	for {
 		itemCh := make(chan nextItem, 1)
-		nextCtx, nextCancel := func() (c any, f func()) { return nil, nil }()
-		_ = nextCtx
-		_ = nextCancel
-
 		go func() {
-			occ, ok, err := occurrences.Next(reqCtx)
-			itemCh <- nextItem{occ: occ, ok: ok, err: err}
+			val, ok, err := nextFn(reqCtx)
+			itemCh <- nextItem{val: val, ok: ok, err: err}
 		}()
 
 		var timer *time.Timer
 		var timerCh <-chan time.Time
-		if !s.options.DisableKeepalive && keepalive > 0 {
+		if !disableKeepalive && keepalive > 0 {
 			timer = time.NewTimer(keepalive)
 			timerCh = timer.C
 		}
@@ -304,8 +359,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					msg = remote.SSEMessage("complete", "", "")
 					last = true
 				} else {
-					raw, _ := json.Marshal(item.occ.ToJSON())
-					msg = remote.SSEMessage("next", item.occ.Cursor, string(raw))
+					msg = formatFn(item.val)
 					last = false
 				}
 				if _, err := w.Write([]byte(msg)); err != nil {

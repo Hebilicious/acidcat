@@ -15,6 +15,20 @@ use crate::session::is_max_age_ms;
 use crate::session::{Session, SubscribeOptions};
 use crate::subscription::Occurrence;
 
+/// An update on a capability availability and state stream (`spec/surfaces/http.md#availability-and-state`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CapabilityUpdate {
+    /// The current availability of each capability in the target.
+    Availability(Vec<(String, Availability)>),
+    State {
+        id: String,
+        value: Value,
+    },
+}
+
+/// Live capability availability and state updates, then a call failure if the stream ends with one.
+pub type CapabilityUpdateStream = BoxStream<'static, Result<CapabilityUpdate, CallFailure>>;
+
 /// The occurrences of a subscription, then the call failure that ends it, if it ends with one.
 pub type OccurrenceStream = BoxStream<'static, Result<Occurrence, CallFailure>>;
 
@@ -44,6 +58,32 @@ pub trait Provider: Send + Sync {
         input: Value,
         options: SubscribeOptions,
     ) -> BoxFuture<'a, Result<OccurrenceStream, CallFailure>>;
+
+    fn state<'a>(
+        &'a self,
+        id: &'a str,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Value, CallFailure>> {
+        let message = format!("There is no state for capability {id}.");
+        async move { Err(CallFailure::new(Kind::UnknownCapability, message)) }.boxed()
+    }
+
+    fn observe<'a>(
+        &'a self,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<CapabilityUpdateStream, CallFailure>> {
+        async {
+            Err(CallFailure::new(
+                Kind::UnknownCapability,
+                "The provider does not stream capability updates.",
+            ))
+        }
+        .boxed()
+    }
+
+    fn supports_observe(&self) -> bool {
+        false
+    }
 }
 
 pub(crate) type ProviderOf<C> = Arc<dyn Fn(&C) -> Arc<dyn Provider> + Send + Sync>;
@@ -58,9 +98,19 @@ pub enum ProviderCall<'a> {
     /// A call of [`Provider::capabilities`].
     Capabilities,
     /// A call of [`Provider::invoke`] for the capability `id`.
-    Invoke { id: &'a str, input: &'a Value },
+    Invoke {
+        id: &'a str,
+        input: &'a Value,
+    },
     /// A call of [`Provider::subscribe`] for the event `id`.
-    Subscribe { id: &'a str, input: &'a Value },
+    Subscribe {
+        id: &'a str,
+        input: &'a Value,
+    },
+    State {
+        id: &'a str,
+    },
+    Observe,
 }
 
 enum Refused<E> {
@@ -191,6 +241,39 @@ impl<E: Send + Sync + 'static> Provider for LazyProvider<E> {
         }
         .boxed()
     }
+
+    fn state<'a>(
+        &'a self,
+        id: &'a str,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Value, CallFailure>> {
+        async move {
+            match self.connected(ProviderCall::State { id }, cancel).await {
+                None => Err(CallFailure::cancelled()),
+                Some(Err(failure)) => Err(failure),
+                Some(Ok(provider)) => provider.state(id, cancel).await,
+            }
+        }
+        .boxed()
+    }
+
+    fn observe<'a>(
+        &'a self,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<CapabilityUpdateStream, CallFailure>> {
+        async move {
+            match self.connected(ProviderCall::Observe, cancel).await {
+                None => Err(CallFailure::cancelled()),
+                Some(Err(failure)) => Err(failure),
+                Some(Ok(provider)) => provider.observe(cancel).await,
+            }
+        }
+        .boxed()
+    }
+
+    fn supports_observe(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(feature = "native")]
@@ -251,6 +334,41 @@ impl Provider for HttpClient {
         }
         .boxed()
     }
+
+    fn state<'a>(
+        &'a self,
+        id: &'a str,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Value, CallFailure>> {
+        async move {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err(CallFailure::cancelled()),
+                state = HttpClient::state(self, id) => state,
+            }
+        }
+        .boxed()
+    }
+
+    fn observe<'a>(
+        &'a self,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<CapabilityUpdateStream, CallFailure>> {
+        let cancel = cancel.clone();
+        async move {
+            let stream = tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(CallFailure::cancelled()),
+                stream = HttpClient::observe(self) => stream?,
+            };
+            Ok(stream.take_until(cancel.cancelled_owned()).boxed())
+        }
+        .boxed()
+    }
+
+    fn supports_observe(&self) -> bool {
+        true
+    }
 }
 
 impl<C: Send + Sync + 'static> Provider for Session<C> {
@@ -304,5 +422,24 @@ impl<C: Send + Sync + 'static> Provider for Session<C> {
             )
         }
         .boxed()
+    }
+
+    fn state<'a>(
+        &'a self,
+        id: &'a str,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Value, CallFailure>> {
+        Session::state_value(self, id, cancel).boxed()
+    }
+
+    fn observe<'a>(
+        &'a self,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<CapabilityUpdateStream, CallFailure>> {
+        Session::observe(self, cancel).boxed()
+    }
+
+    fn supports_observe(&self) -> bool {
+        true
     }
 }

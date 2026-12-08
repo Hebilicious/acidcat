@@ -1,23 +1,20 @@
-import type { Occurrence } from "@acid-cat/spec-ts";
-
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
-import type { Occurrences } from "./subscription.ts";
 
-export type Pulled<Payload> =
+export type Pulled<Value> =
   | { readonly idle: true }
-  | { readonly step: IteratorResult<Occurrence<Payload>, undefined> }
+  | { readonly step: IteratorResult<Value, unknown> }
   | { readonly error: unknown };
 
-export function idlePuller<Payload>(occurrences: Occurrences<Payload>, idleMs: number, clock: Clock = systemClock): () => Promise<Pulled<Payload>> {
-  let nextKeptAcrossIdlePulls: Promise<Pulled<Payload>> | undefined;
+export function idlePuller<Value>(iterator: AsyncIterator<Value, unknown>, idleMs: number, clock: Clock = systemClock): () => Promise<Pulled<Value>> {
+  let nextKeptAcrossIdlePulls: Promise<Pulled<Value>> | undefined;
   return async () => {
-    const next = (nextKeptAcrossIdlePulls ??= occurrences.next().then(
-      (step): Pulled<Payload> => ({ step }),
-      (error: unknown): Pulled<Payload> => ({ error }),
+    const next = (nextKeptAcrossIdlePulls ??= iterator.next().then(
+      (step): Pulled<Value> => ({ step }),
+      (error: unknown): Pulled<Value> => ({ error }),
     ));
     let cancel = () => {};
-    const idle = new Promise<Pulled<Payload>>((resolve) => {
+    const idle = new Promise<Pulled<Value>>((resolve) => {
       cancel = clock.schedule(() => resolve({ idle: true }), idleMs);
     });
     try {

@@ -9,6 +9,7 @@ import type * as Event from "./Event.ts";
 import { changesAfter, readable } from "./internal/changes.ts";
 import { runner } from "./internal/cancel.ts";
 import { refsOf } from "./internal/served.ts";
+import type { ObservedLifecycle } from "./internal/served.ts";
 import * as Session from "./Session.ts";
 import * as WebMcp from "./WebMcp.ts";
 
@@ -114,6 +115,7 @@ function observe<A, T>(
   ref: Capability.Readable<A>,
   read: (value: A) => T,
   follow: (effect: Effect.Effect<void>) => Fiber.Fiber<void>,
+  lifecycle?: ObservedLifecycle,
 ): Observable<T> {
   const listeners = new Set<(value: T) => void>();
   let follower: Fiber.Fiber<void> | undefined;
@@ -121,15 +123,18 @@ function observe<A, T>(
     getSnapshot: () => read(ref.get()),
     subscribe(listener) {
       listeners.add(listener);
-      follower ??= follow(
-        changesAfter(ref, ref.get()).pipe(
-          Stream.runForEach((value) =>
-            Effect.sync(() => {
-              const delivered = read(value);
-              listeners.forEach((each) => each(delivered));
-            }),
-          ),
+      const watch = changesAfter(ref, ref.get()).pipe(
+        Stream.runForEach((value) =>
+          Effect.sync(() => {
+            const delivered = read(value);
+            listeners.forEach((each) => each(delivered));
+          }),
         ),
+      );
+      follower ??= follow(
+        lifecycle === undefined
+          ? watch
+          : Effect.scoped(Effect.acquireRelease(lifecycle.retain, () => lifecycle.release).pipe(Effect.andThen(watch))),
       );
       return {
         unsubscribe() {
@@ -175,13 +180,17 @@ export const make = <R>(app: App.App<R>, session: Session.Session): Effect.Effec
       const id = capability.id;
 
       const availabilityRef = refs.availability(id);
-      const availability = availabilityRef === undefined ? constant(AVAILABLE) : observe(readable(availabilityRef), (value) => value, follow);
+      const availability =
+        availabilityRef === undefined ? constant(AVAILABLE) : observe(readable(availabilityRef), (value) => value, follow, refs.availabilityLifecycle(id));
 
       const stateRef = refs.state(id);
+      const forwardedState = refs.forwardedState(id);
       const snapshot =
-        stateRef === undefined || capability.state === undefined
-          ? undefined
-          : detached(observe(stateRef, synchronousEncoder(id, capability.state.schema, stateRef.get()), follow));
+        stateRef !== undefined && capability.state !== undefined
+          ? detached(observe(stateRef, synchronousEncoder(id, capability.state.schema, stateRef.get()), follow))
+          : forwardedState !== undefined
+            ? detached(observe(forwardedState.ref, (value) => Option.getOrUndefined(value), follow, forwardedState.lifecycle))
+            : undefined;
 
       handles.set(id, {
         id,
