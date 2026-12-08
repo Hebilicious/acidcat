@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.2](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.31.1...@acid-cat/core-ts@0.31.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **core-ts:** use jsonSchema.input for input schemas ([#356](https://github.com/Hebilicious/acidcat/issues/356)) ([9a1abc3](https://github.com/Hebilicious/acidcat/commit/9a1abc3db6ef8c65528f18a58e7a105060999cd2))
+
 ## [0.31.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.31.0...@acid-cat/core-ts@0.31.1) (2026-12-08)
 
 
