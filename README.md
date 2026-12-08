@@ -192,7 +192,7 @@ AcidCat is a specification first. The packages here are one implementation of it
 | [`@acid-cat/cli`](packages/cli) | 🛠️ `acid-cat check`, `format`, `generate`, `target` and `conform` |
 | [`@acid-cat/core-ts`](packages/core-ts) | 🟦 Core in plain TypeScript, with any Standard Schema library |
 | [`@acid-cat/core-effect`](packages/core-effect) | ⚡ Core in Effect, with Effect Schema |
-| [`acid-cat-core`](packages/core-rust) | 🦀 Core in Rust, on Tokio. No WebMCP |
+| [`acid-cat-core`](packages/core-rust) | 🦀 Core in Rust, on Tokio or `wasm32-unknown-unknown` (`default-features = false`). No WebMCP |
 | [`core-go`](packages/core-go) | 🐹 Core in Go. No WebMCP |
 | [Catalog libraries](packages/catalog) | ✍️ Write a catalog in TypeScript, Python, Go, Rust or Pkl |
 

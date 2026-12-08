@@ -2,19 +2,21 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::LazyLock;
 
+#[cfg(feature = "native")]
 use base64::Engine;
+#[cfg(feature = "native")]
 use base64::engine::general_purpose::STANDARD;
 use regex::Regex;
 use saphyr::{LoadableYamlNode, Scalar, Yaml};
 use serde_json::{Map, Number, Value};
 use sha2::{Digest, Sha256};
 
-use crate::cli::filled;
 use crate::facts_generated::{
     MCP_SKILL_BINARY_MEDIA_TYPE, MCP_SKILL_FILE, MCP_SKILL_MARKDOWN_MEDIA_TYPE,
     MCP_SKILL_MAX_BYTES, MCP_SKILL_MAX_FILES, MCP_SKILL_NAME_MAX_LENGTH, MCP_SKILL_NAME_PATTERN,
     MCP_SKILL_SCHEME, MCP_SKILL_TEXT_MEDIA_TYPE, skill_messages,
 };
+use crate::filled;
 
 static SKILL_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(MCP_SKILL_NAME_PATTERN).expect("the model gives a valid pattern"));
@@ -125,6 +127,7 @@ pub(crate) fn target_skills(
     skills
 }
 
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 pub(crate) struct SkillFile {
     pub(crate) path: String,
     pub(crate) uri: String,
@@ -134,11 +137,13 @@ pub(crate) struct SkillFile {
     pub(crate) content: FileContent,
 }
 
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 pub(crate) enum FileContent {
     Text(String),
     Blob(Vec<u8>),
 }
 
+#[cfg(feature = "native")]
 impl FileContent {
     pub(crate) fn member(&self) -> (&'static str, Value) {
         match self {
@@ -148,6 +153,7 @@ impl FileContent {
     }
 }
 
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 pub(crate) struct ServedSkill {
     pub(crate) name: String,
     pub(crate) uri: String,
@@ -159,6 +165,7 @@ pub(crate) fn skill_uri(name: &str, path: &str) -> String {
     format!("{MCP_SKILL_SCHEME}://{name}/{path}")
 }
 
+#[cfg(feature = "native")]
 impl ServedSkill {
     pub(crate) fn description(&self) -> &Value {
         &self.frontmatter["description"]

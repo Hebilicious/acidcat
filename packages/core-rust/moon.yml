@@ -27,6 +27,20 @@ tasks:
       - "/test-support/check-mcp-skills.ts"
     toolchains: ["system"]
 
+  wasm:
+    description: "Check that acid-cat-core builds for wasm32-unknown-unknown with default features disabled, and run the portable tests with default features disabled."
+    script: "cargo check --locked --target wasm32-unknown-unknown --no-default-features && cargo test --locked --no-default-features"
+    inputs:
+      - "src/**/*"
+      - "tests/carried_schemas.rs"
+      - "tests/portable.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "/packages/catalog/rust/src/**/*"
+      - "/packages/catalog/rust/Cargo.toml"
+      - "/test-support/carried-schemas.acidcat.json"
+    toolchains: ["system"]
+
   package:
     description: "Package the crate, and build it from the package, for crates.io. The build takes acid-cat-catalog from its directory, because the release pull request can require a version that crates.io does not have yet."
     script: "cargo package --allow-dirty --config 'patch.crates-io.acid-cat-catalog.path=\"../catalog/rust\"'"

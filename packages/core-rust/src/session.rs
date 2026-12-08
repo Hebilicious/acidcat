@@ -6,7 +6,9 @@ use std::task::{Context, Wake, Waker};
 
 use futures::FutureExt;
 use serde_json::Value;
-use tokio::sync::{mpsc, watch};
+#[cfg(feature = "native")]
+use tokio::sync::mpsc;
+use tokio::sync::watch;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
 use crate::app::{
@@ -225,6 +227,7 @@ impl<C: Send + Sync + 'static> Session<C> {
 
     /// A message after the availability of a capability changes. One message can stand for more than one change. The
     /// receiver gives `None` when the session closes, or when no availability of the session can change.
+    #[cfg(feature = "native")]
     pub fn availability_changes(&self) -> mpsc::UnboundedReceiver<()> {
         let (sender, receiver) = mpsc::unbounded_channel();
         for served in self.inner.capabilities.values() {
@@ -380,10 +383,13 @@ impl<C: Send + Sync + 'static> Session<C> {
         };
         let work = AssertUnwindSafe(work).catch_unwind();
         let ended = if capability.definition.finish_after_cancel {
+            #[cfg(feature = "native")]
             match tokio::spawn(work).await {
                 Ok(ended) => ended,
                 Err(_) => return Outcome::CallFailure(CallFailure::cancelled()),
             }
+            #[cfg(not(feature = "native"))]
+            work.await
         } else {
             tokio::select! {
                 biased;

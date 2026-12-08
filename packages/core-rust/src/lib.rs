@@ -1,9 +1,12 @@
-#![doc = include_str!("../README.md")]
+#![cfg_attr(feature = "native", doc = include_str!("../README.md"))]
 
 mod app;
+#[cfg(feature = "native")]
 mod client;
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 mod facts_generated;
 mod filter;
+#[cfg(feature = "native")]
 mod http_client;
 mod http_ws;
 mod outcome;
@@ -27,7 +30,36 @@ pub use session::{DEFAULT_BUFFER_LIMIT, Session, SubscribeOptions};
 pub use skill::Skill;
 pub use subscription::{Occurrence, Occurrences};
 
+#[cfg(feature = "native")]
 pub mod cli;
 pub mod http;
+#[cfg(feature = "native")]
 pub mod mcp;
 pub mod remote;
+
+pub(crate) fn filled(template: &str, parts: &[(&str, &str)]) -> String {
+    let mut text = String::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        let (before, from_brace) = rest.split_at(open);
+        text.push_str(before);
+        let part = from_brace.find('}').and_then(|close| {
+            parts
+                .iter()
+                .find(|(name, _)| *name == &from_brace[1..close])
+                .map(|(_, value)| (close, *value))
+        });
+        match part {
+            Some((close, value)) => {
+                text.push_str(value);
+                rest = &from_brace[close + 1..];
+            }
+            None => {
+                text.push('{');
+                rest = &from_brace[1..];
+            }
+        }
+    }
+    text.push_str(rest);
+    text
+}

@@ -27,6 +27,8 @@ jobs:
         with:
           auto-install: true
 
+      - run: rustup target add wasm32-unknown-unknown && rustup target add --toolchain "$(proto run rust -- --version | cut -d' ' -f2)" wasm32-unknown-unknown
+
       - run: pnpm install --frozen-lockfile
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

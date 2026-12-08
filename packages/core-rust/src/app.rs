@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(feature = "native")]
 use crate::cli::CliAliases;
 use crate::outcome::{Availability, CallFailure, Defect, Kind, NoFailure, RunError, RunResult};
 use crate::provider::{Provider, ProviderOf};
@@ -932,6 +933,7 @@ pub struct App<C> {
     title: Option<String>,
     description: Option<String>,
     targets: Vec<(String, Target)>,
+    #[cfg(feature = "native")]
     cli_aliases: Vec<(String, CliAliases)>,
     types: Map<String, Value>,
     capabilities: Vec<CapabilityDefinition<C>>,
@@ -952,6 +954,7 @@ impl<C: Send + Sync + 'static> App<C> {
             title: None,
             description: None,
             targets: Vec::new(),
+            #[cfg(feature = "native")]
             cli_aliases: Vec::new(),
             types: Map::new(),
             capabilities: Vec::new(),
@@ -996,6 +999,7 @@ impl<C: Send + Sync + 'static> App<C> {
     }
 
     /// The aliases of the command line of a target. The catalog writes them in `options.cli` of the target.
+    #[cfg(feature = "native")]
     pub fn cli_aliases(mut self, target: impl Into<String>, aliases: CliAliases) -> Self {
         self.cli_aliases.push((target.into(), aliases));
         self
@@ -1089,6 +1093,7 @@ impl<C: Send + Sync + 'static> App<C> {
             merge(&event.types, &mut problems);
         }
         share_types(&mut self.capabilities, &mut self.events, &mut types);
+        #[cfg(feature = "native")]
         for (name, aliases) in self.cli_aliases {
             let Some((_, target)) = self.targets.iter_mut().find(|(each, _)| *each == name) else {
                 problems.push(format!("the aliases of the command line are for the target {name}, which is not a target of the application"));
@@ -1251,6 +1256,7 @@ pub struct Application<C> {
     target_catalogs: HashMap<String, Arc<Value>>,
     pub(crate) capabilities: Vec<Arc<ServedCapability<C>>>,
     pub(crate) events: Vec<Arc<ServedEvent<C>>>,
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
     skills: HashMap<String, Vec<Arc<ServedSkill>>>,
     pub(crate) on_defect: OnDefect,
 }
@@ -1278,6 +1284,7 @@ impl<C> Application<C> {
         self.catalog.get("description").and_then(Value::as_str)
     }
 
+    #[cfg(feature = "native")]
     pub(crate) fn skills(&self, target: &str) -> &[Arc<ServedSkill>] {
         self.skills.get(target).map_or(&[], Vec::as_slice)
     }

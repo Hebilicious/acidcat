@@ -52,7 +52,7 @@ Commit the source and the JSON together. Add a check to the build that writes th
 | --- | --- | --- |
 | TypeScript | npm `@acid-cat/core-ts` | A capability returns a promise. Schemas are any Standard Schema library, for example Zod |
 | Effect | npm `@acid-cat/core-effect` | A capability is an Effect program with Effect Schema. Sessions are scopes, services are layers |
-| Rust | crates.io `acid-cat-core` | A capability is an async function on Tokio. Schemas come from types that derive `serde` and `schemars::JsonSchema`. It serves MCP, HTTP and the CLI, not WebMCP |
+| Rust | crates.io `acid-cat-core` | A capability is an async function on Tokio (default `native` feature), or portable async on `wasm32-unknown-unknown` (`default-features = false`) with `Session`, `HttpSurface`, and `http::ws` framing. Schemas come from types that derive `serde` and `schemars::JsonSchema`. It serves MCP, HTTP and the CLI, not WebMCP |
 | Go | Go `github.com/Hebilicious/acidcat/packages/core-go` | A capability is a Go function taking `context.Context`. Schemas come from Go types with `json` and `acidcat` tags, or carried JSON Schemas. It serves MCP, HTTP and the CLI, not WebMCP |
 
 A core in another language follows the specification and passes `acid-cat conform`. It does not use these packages.

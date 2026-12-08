@@ -2,8 +2,6 @@
 //! of a request, the bounded read of a body, and a server that serves handlers by path prefix.
 
 use std::convert::Infallible;
-use std::future::Future;
-use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -13,16 +11,10 @@ use bytes::Bytes;
 use futures::future::BoxFuture;
 use futures::stream::{BoxStream, StreamExt};
 use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, header};
+use http_body::Frame;
 use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Empty, Full, StreamBody};
-use hyper::body::Frame;
 use serde_json::Value;
-use tokio::net::TcpListener;
-use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
-
-use crate::outcome::{CallFailure, Kind, RunError, RunResult};
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -70,6 +62,7 @@ impl http_body::Body for Discarded {
     }
 }
 
+#[cfg(feature = "native")]
 impl Drop for Discarded {
     fn drop(&mut self) {
         if let Some(mut body) = self
@@ -196,7 +189,7 @@ pub(crate) fn sse_response(stream: BoxStream<'static, String>) -> Response<Respo
     response
 }
 
-pub(crate) fn sse_message(event: Option<&str>, id: Option<&str>, data: &str) -> String {
+pub fn sse_message(event: Option<&str>, id: Option<&str>, data: &str) -> String {
     let mut lines = Vec::new();
     if let Some(event) = event {
         lines.push(format!("event: {event}"));
@@ -310,317 +303,342 @@ impl<C: Send + Sync + 'static> Contexts<C> {
     }
 }
 
-#[derive(Clone)]
-struct ServerClosing(CancellationToken);
+#[cfg(feature = "native")]
+mod server {
+    use std::convert::Infallible;
+    use std::future::Future;
+    use std::net::SocketAddr;
+    use std::pin::Pin;
+    use std::sync::Arc;
 
-#[derive(Clone)]
-struct ServerTasks(TaskTracker);
+    use http::{Request, Response};
+    use http_body_util::BodyExt;
+    use tokio::net::TcpListener;
+    use tokio::sync::watch;
+    use tokio_util::sync::CancellationToken;
+    use tokio_util::task::TaskTracker;
 
-pub(crate) fn server_closing(parts: &http::request::Parts) -> Option<CancellationToken> {
-    parts
-        .extensions
-        .get::<ServerClosing>()
-        .map(|closing| closing.0.clone())
-}
+    use super::{Handler, OnDrop, RequestBody, ResponseBody, empty_response, request_body};
+    use crate::outcome::{CallFailure, Kind, RunError, RunResult};
 
-pub(crate) fn server_tasks(parts: &http::request::Parts) -> Option<TaskTracker> {
-    parts
-        .extensions
-        .get::<ServerTasks>()
-        .map(|tasks| tasks.0.clone())
-}
+    #[derive(Clone)]
+    struct ServerClosing(CancellationToken);
 
-/// Close the session of a subscription request when its server starts to close, so that its subscriptions end as
-/// complete (spec/surfaces/README.md#remote-surfaces).
-pub(crate) fn close_with_server<C: Send + Sync + 'static>(
-    parts: &http::request::Parts,
-    session: &crate::Session<C>,
-) {
-    let Some(ServerClosing(server)) = parts.extensions.get::<ServerClosing>().cloned() else {
-        return;
-    };
-    if server.is_cancelled() {
-        session.close();
-        return;
+    #[derive(Clone)]
+    struct ServerTasks(TaskTracker);
+
+    pub(crate) fn server_closing(parts: &http::request::Parts) -> Option<CancellationToken> {
+        parts
+            .extensions
+            .get::<ServerClosing>()
+            .map(|closing| closing.0.clone())
     }
-    let session = session.clone();
-    tokio::spawn(async move {
-        tokio::select! {
-            () = server.cancelled() => session.close(),
-            () = session.closing().cancelled() => {}
+
+    pub(crate) fn server_tasks(parts: &http::request::Parts) -> Option<TaskTracker> {
+        parts
+            .extensions
+            .get::<ServerTasks>()
+            .map(|tasks| tasks.0.clone())
+    }
+
+    /// Close the session of a subscription request when its server starts to close, so that its subscriptions end as
+    /// complete (spec/surfaces/README.md#remote-surfaces).
+    pub(crate) fn close_with_server<C: Send + Sync + 'static>(
+        parts: &http::request::Parts,
+        session: &crate::Session<C>,
+    ) {
+        let Some(ServerClosing(server)) = parts.extensions.get::<ServerClosing>().cloned() else {
+            return;
+        };
+        if server.is_cancelled() {
+            session.close();
+            return;
         }
-    });
-}
-
-/// A server that serves handlers. `close` stops it.
-pub struct Served {
-    /// The address of the server, for example `127.0.0.1:40123`.
-    pub address: SocketAddr,
-    running: Running,
-}
-
-impl Served {
-    /// The base URL of the server, for example `http://127.0.0.1:40123`.
-    pub fn url(&self) -> String {
-        format!("http://{}", self.address)
+        let session = session.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = server.cancelled() => session.close(),
+                () = session.closing().cancelled() => {}
+            }
+        });
     }
 
-    pub async fn close(self) {
-        self.running.close().await;
-    }
-}
-
-/// A server that serves handlers on a Unix socket. `close` stops it and removes the socket file.
-pub struct UnixServed {
-    pub path: std::path::PathBuf,
-    running: Running,
-}
-
-impl UnixServed {
-    /// The base URL to give with the path of the socket, `http://localhost`. Each request uses it for its path and its
-    /// `Host` header.
-    pub fn url(&self) -> String {
-        "http://localhost".to_owned()
+    /// A server that serves handlers. `close` stops it.
+    pub struct Served {
+        /// The address of the server, for example `127.0.0.1:40123`.
+        pub address: SocketAddr,
+        running: Running,
     }
 
-    pub async fn close(self) {
-        self.running.close().await;
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
-struct Running {
-    stop: CancellationToken,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl Running {
-    async fn close(self) {
-        self.stop.cancel();
-        let _ = self.task.await;
-    }
-}
-
-/// Handlers by path prefix, for example `[("/mcp", mcp), ("/api", http)]`. The longest prefix that matches gets the
-/// request.
-pub type Routes = Vec<(String, Arc<dyn Handler>)>;
-
-/// Serve handlers by path prefix on an address, for example `127.0.0.1:0` for a free port.
-pub async fn serve(address: SocketAddr, routes: Routes) -> std::io::Result<Served> {
-    let listener = TcpListener::bind(address).await?;
-    let address = listener.local_addr()?;
-    Ok(Served {
-        address,
-        running: run(listener, routes),
-    })
-}
-
-/// Serve handlers by path prefix on a new Unix socket at `path`. It fails when a file is at `path`. Give the client
-/// the path and the base URL `http://localhost`. On a system that is not Unix, it fails with an error of kind
-/// `Unsupported`.
-pub async fn serve_unix(
-    path: impl Into<std::path::PathBuf>,
-    routes: Routes,
-) -> std::io::Result<UnixServed> {
-    let path = path.into();
-    let running = run_unix(&path, routes)?;
-    Ok(UnixServed { path, running })
-}
-
-/// Where [`serve_until_cancelled`] listens: an address, or a new Unix socket at a path.
-pub enum Listen {
-    Address(SocketAddr),
-    UnixSocket(std::path::PathBuf),
-}
-
-impl From<SocketAddr> for Listen {
-    fn from(address: SocketAddr) -> Self {
-        Listen::Address(address)
-    }
-}
-
-/// The work of a capability that serves handlers until its call is cancelled, for example `aircon serve`. It listens,
-/// gives the base URL to `listening`, waits for `cancel`, and closes the server. A port in use ends the call with the
-/// call failure `unavailable` and the message "The port <port> is in use.". Each other error of the listen is a defect.
-/// If `listening` panics, the server closes before the panic goes on. Give the capability
-/// [`crate::Capability::finish_after_cancel`], so that the call ends when the server is closed.
-pub async fn serve_until_cancelled<F>(
-    listen: Listen,
-    routes: Routes,
-    cancel: &CancellationToken,
-    listening: impl FnOnce(&str),
-) -> RunResult<(), F> {
-    let in_use = |error: std::io::Error, port: u16| -> RunError<F> {
-        if error.kind() == std::io::ErrorKind::AddrInUse {
-            RunError::CallFailure(CallFailure::new(
-                Kind::Unavailable,
-                format!("The port {port} is in use."),
-            ))
-        } else {
-            error.into()
+    impl Served {
+        /// The base URL of the server, for example `http://127.0.0.1:40123`.
+        pub fn url(&self) -> String {
+            format!("http://{}", self.address)
         }
-    };
-    match listen {
-        Listen::Address(address) => {
-            let served = serve(address, routes)
+
+        pub async fn close(self) {
+            self.running.close().await;
+        }
+    }
+
+    /// A server that serves handlers on a Unix socket. `close` stops it and removes the socket file.
+    pub struct UnixServed {
+        pub path: std::path::PathBuf,
+        running: Running,
+    }
+
+    impl UnixServed {
+        /// The base URL to give with the path of the socket, `http://localhost`. Each request uses it for its path and its
+        /// `Host` header.
+        pub fn url(&self) -> String {
+            "http://localhost".to_owned()
+        }
+
+        pub async fn close(self) {
+            self.running.close().await;
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    struct Running {
+        stop: CancellationToken,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Running {
+        async fn close(self) {
+            self.stop.cancel();
+            let _ = self.task.await;
+        }
+    }
+
+    /// Handlers by path prefix, for example `[("/mcp", mcp), ("/api", http)]`. The longest prefix that matches gets the
+    /// request.
+    pub type Routes = Vec<(String, Arc<dyn Handler>)>;
+
+    /// Serve handlers by path prefix on an address, for example `127.0.0.1:0` for a free port.
+    pub async fn serve(address: SocketAddr, routes: Routes) -> std::io::Result<Served> {
+        let listener = TcpListener::bind(address).await?;
+        let address = listener.local_addr()?;
+        Ok(Served {
+            address,
+            running: run(listener, routes),
+        })
+    }
+
+    /// Serve handlers by path prefix on a new Unix socket at `path`. It fails when a file is at `path`. Give the client
+    /// the path and the base URL `http://localhost`. On a system that is not Unix, it fails with an error of kind
+    /// `Unsupported`.
+    pub async fn serve_unix(
+        path: impl Into<std::path::PathBuf>,
+        routes: Routes,
+    ) -> std::io::Result<UnixServed> {
+        let path = path.into();
+        let running = run_unix(&path, routes)?;
+        Ok(UnixServed { path, running })
+    }
+
+    /// Where [`serve_until_cancelled`] listens: an address, or a new Unix socket at a path.
+    pub enum Listen {
+        Address(SocketAddr),
+        UnixSocket(std::path::PathBuf),
+    }
+
+    impl From<SocketAddr> for Listen {
+        fn from(address: SocketAddr) -> Self {
+            Listen::Address(address)
+        }
+    }
+
+    /// The work of a capability that serves handlers until its call is cancelled, for example `aircon serve`. It listens,
+    /// gives the base URL to `listening`, waits for `cancel`, and closes the server. A port in use ends the call with the
+    /// call failure `unavailable` and the message "The port <port> is in use.". Each other error of the listen is a defect.
+    /// If `listening` panics, the server closes before the panic goes on. Give the capability
+    /// [`crate::Capability::finish_after_cancel`], so that the call ends when the server is closed.
+    pub async fn serve_until_cancelled<F>(
+        listen: Listen,
+        routes: Routes,
+        cancel: &CancellationToken,
+        listening: impl FnOnce(&str),
+    ) -> RunResult<(), F> {
+        let in_use = |error: std::io::Error, port: u16| -> RunError<F> {
+            if error.kind() == std::io::ErrorKind::AddrInUse {
+                RunError::CallFailure(CallFailure::new(
+                    Kind::Unavailable,
+                    format!("The port {port} is in use."),
+                ))
+            } else {
+                error.into()
+            }
+        };
+        match listen {
+            Listen::Address(address) => {
+                let served = serve(address, routes)
+                    .await
+                    .map_err(|error| in_use(error, address.port()))?;
+                until_cancelled(served.url(), cancel, listening, served.close()).await;
+            }
+            Listen::UnixSocket(path) => {
+                let served = serve_unix(path, routes).await?;
+                until_cancelled(served.url(), cancel, listening, served.close()).await;
+            }
+        }
+        Ok(())
+    }
+
+    async fn until_cancelled(
+        url: String,
+        cancel: &CancellationToken,
+        listening: impl FnOnce(&str),
+        close: impl Future<Output = ()>,
+    ) {
+        let listened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listening(&url)));
+        if listened.is_ok() {
+            cancel.cancelled().await;
+        }
+        close.await;
+        if let Err(panic) = listened {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    #[cfg(unix)]
+    fn run_unix(path: &std::path::Path, routes: Routes) -> std::io::Result<Running> {
+        Ok(run(tokio::net::UnixListener::bind(path)?, routes))
+    }
+
+    #[cfg(not(unix))]
+    fn run_unix(_path: &std::path::Path, _routes: Routes) -> std::io::Result<Running> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Unix sockets are not available on this system.",
+        ))
+    }
+
+    trait Listener: Send + 'static {
+        type Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static;
+
+        fn accept(&self) -> impl Future<Output = std::io::Result<Self::Stream>> + Send;
+    }
+
+    impl Listener for TcpListener {
+        type Stream = tokio::net::TcpStream;
+
+        async fn accept(&self) -> std::io::Result<Self::Stream> {
+            let (stream, _) = TcpListener::accept(self).await?;
+            // With Nagle's algorithm, the kernel holds a small message of a stream, such as an MCP notification, until
+            // the client acknowledges the last one, which can take 40 ms.
+            let _ = stream.set_nodelay(true);
+            Ok(stream)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Listener for tokio::net::UnixListener {
+        type Stream = tokio::net::UnixStream;
+
+        async fn accept(&self) -> std::io::Result<Self::Stream> {
+            tokio::net::UnixListener::accept(self)
                 .await
-                .map_err(|error| in_use(error, address.port()))?;
-            until_cancelled(served.url(), cancel, listening, served.close()).await;
-        }
-        Listen::UnixSocket(path) => {
-            let served = serve_unix(path, routes).await?;
-            until_cancelled(served.url(), cancel, listening, served.close()).await;
+                .map(|(stream, _)| stream)
         }
     }
-    Ok(())
-}
 
-async fn until_cancelled(
-    url: String,
-    cancel: &CancellationToken,
-    listening: impl FnOnce(&str),
-    close: impl Future<Output = ()>,
-) {
-    let listened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listening(&url)));
-    if listened.is_ok() {
-        cancel.cancelled().await;
+    fn run(listener: impl Listener, routes: Routes) -> Running {
+        let mut routes = routes;
+        routes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
+        let routes = Arc::new(routes);
+        let stop = CancellationToken::new();
+        let stopped = stop.clone();
+        let connections = TaskTracker::new();
+        let task = tokio::spawn(async move {
+            loop {
+                let accepted = tokio::select! {
+                    () = stopped.cancelled() => break,
+                    accepted = listener.accept() => accepted,
+                };
+                let Ok(stream) = accepted else { continue };
+                connections.spawn(serve_connection(
+                    stream,
+                    routes.clone(),
+                    stopped.clone(),
+                    connections.clone(),
+                ));
+            }
+            drop(listener);
+            connections.close();
+            connections.wait().await;
+        });
+        Running { stop, task }
     }
-    close.await;
-    if let Err(panic) = listened {
-        std::panic::resume_unwind(panic);
-    }
-}
 
-#[cfg(unix)]
-fn run_unix(path: &std::path::Path, routes: Routes) -> std::io::Result<Running> {
-    Ok(run(tokio::net::UnixListener::bind(path)?, routes))
-}
-
-#[cfg(not(unix))]
-fn run_unix(_path: &std::path::Path, _routes: Routes) -> std::io::Result<Running> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "Unix sockets are not available on this system.",
-    ))
-}
-
-trait Listener: Send + 'static {
-    type Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static;
-
-    fn accept(&self) -> impl Future<Output = std::io::Result<Self::Stream>> + Send;
-}
-
-impl Listener for TcpListener {
-    type Stream = tokio::net::TcpStream;
-
-    async fn accept(&self) -> std::io::Result<Self::Stream> {
-        let (stream, _) = TcpListener::accept(self).await?;
-        // With Nagle's algorithm, the kernel holds a small message of a stream, such as an MCP notification, until
-        // the client acknowledges the last one, which can take 40 ms.
-        let _ = stream.set_nodelay(true);
-        Ok(stream)
-    }
-}
-
-#[cfg(unix)]
-impl Listener for tokio::net::UnixListener {
-    type Stream = tokio::net::UnixStream;
-
-    async fn accept(&self) -> std::io::Result<Self::Stream> {
-        tokio::net::UnixListener::accept(self)
-            .await
-            .map(|(stream, _)| stream)
-    }
-}
-
-fn run(listener: impl Listener, routes: Routes) -> Running {
-    let mut routes = routes;
-    routes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
-    let routes = Arc::new(routes);
-    let stop = CancellationToken::new();
-    let stopped = stop.clone();
-    let connections = TaskTracker::new();
-    let task = tokio::spawn(async move {
-        loop {
-            let accepted = tokio::select! {
-                () = stopped.cancelled() => break,
-                accepted = listener.accept() => accepted,
-            };
-            let Ok(stream) = accepted else { continue };
-            connections.spawn(serve_connection(
-                stream,
-                routes.clone(),
-                stopped.clone(),
-                connections.clone(),
-            ));
+    async fn serve_connection(
+        stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+        routes: Arc<Routes>,
+        stopped: CancellationToken,
+        tasks: TaskTracker,
+    ) {
+        let (opened, mut open_responses) = watch::channel(0_usize);
+        let closing = ServerClosing(stopped.clone());
+        let server_tasks = ServerTasks(tasks);
+        let service =
+            hyper::service::service_fn(move |mut request: Request<hyper::body::Incoming>| {
+                request.extensions_mut().insert(closing.clone());
+                request.extensions_mut().insert(server_tasks.clone());
+                let routes = routes.clone();
+                opened.send_modify(|open| *open += 1);
+                let opened = opened.clone();
+                let complete = OnDrop(move || opened.send_modify(|open| *open -= 1));
+                async move {
+                    let response = route(&routes, request_body(request)).await;
+                    Ok::<_, Infallible>(response.map(|body| until_dropped(body, complete)))
+                }
+            });
+        let connection = hyper::server::conn::http1::Builder::new()
+            .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+            .with_upgrades();
+        tokio::pin!(connection);
+        let closed_with_no_open_response = async {
+            stopped.cancelled().await;
+            let _ = open_responses.wait_for(|open| *open == 0).await;
+        };
+        tokio::select! {
+            _ = connection.as_mut() => return,
+            () = closed_with_no_open_response => {}
         }
-        drop(listener);
-        connections.close();
-        connections.wait().await;
-    });
-    Running { stop, task }
-}
+        connection.as_mut().graceful_shutdown();
+        let _ = connection.await;
+    }
 
-async fn serve_connection(
-    stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
-    routes: Arc<Routes>,
-    stopped: CancellationToken,
-    tasks: TaskTracker,
-) {
-    let (opened, mut open_responses) = watch::channel(0_usize);
-    let closing = ServerClosing(stopped.clone());
-    let server_tasks = ServerTasks(tasks);
-    let service = hyper::service::service_fn(move |mut request: Request<hyper::body::Incoming>| {
-        request.extensions_mut().insert(closing.clone());
-        request.extensions_mut().insert(server_tasks.clone());
-        let routes = routes.clone();
-        opened.send_modify(|open| *open += 1);
-        let opened = opened.clone();
-        let complete = OnDrop(move || opened.send_modify(|open| *open -= 1));
-        async move {
-            let response = route(&routes, request_body(request)).await;
-            Ok::<_, Infallible>(response.map(|body| until_dropped(body, complete)))
+    fn until_dropped(body: ResponseBody, guard: impl Send + 'static) -> ResponseBody {
+        body.map_frame(move |frame| {
+            let _ = &guard;
+            frame
+        })
+        .boxed_unsync()
+    }
+
+    fn route(
+        routes: &Routes,
+        request: Request<RequestBody>,
+    ) -> Pin<Box<dyn Future<Output = Response<ResponseBody>> + Send>> {
+        let path = request.uri().path().to_owned();
+        let found = routes.iter().find(|(prefix, _)| {
+            prefix == "/" || path == *prefix || path.starts_with(&format!("{prefix}/"))
+        });
+        match found {
+            Some((_, handler)) => handler.handle(request),
+            None => Box::pin(async { empty_response(404) }),
         }
-    });
-    let connection = hyper::server::conn::http1::Builder::new()
-        .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
-        .with_upgrades();
-    tokio::pin!(connection);
-    let closed_with_no_open_response = async {
-        stopped.cancelled().await;
-        let _ = open_responses.wait_for(|open| *open == 0).await;
-    };
-    tokio::select! {
-        _ = connection.as_mut() => return,
-        () = closed_with_no_open_response => {}
-    }
-    connection.as_mut().graceful_shutdown();
-    let _ = connection.await;
-}
-
-fn until_dropped(body: ResponseBody, guard: impl Send + 'static) -> ResponseBody {
-    body.map_frame(move |frame| {
-        let _ = &guard;
-        frame
-    })
-    .boxed_unsync()
-}
-
-fn route(
-    routes: &Routes,
-    request: Request<RequestBody>,
-) -> Pin<Box<dyn Future<Output = Response<ResponseBody>> + Send>> {
-    let path = request.uri().path().to_owned();
-    let found = routes.iter().find(|(prefix, _)| {
-        prefix == "/" || path == *prefix || path.starts_with(&format!("{prefix}/"))
-    });
-    match found {
-        Some((_, handler)) => handler.handle(request),
-        None => Box::pin(async { empty_response(404) }),
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "native")]
+pub use server::{Listen, Routes, Served, UnixServed, serve, serve_unix, serve_until_cancelled};
+#[cfg(feature = "native")]
+pub(crate) use server::{close_with_server, server_closing, server_tasks};
+
+#[cfg(all(test, feature = "native"))]
 mod tests {
     use std::sync::Arc;
     use std::time::Duration;
