@@ -3,17 +3,18 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { mcpSkillFrontmatter } from "@acid-cat/shared-ts/skills";
-import type { Skills } from "@acid-cat/core-ts";
+import { mcpSkillFrontmatter } from "@acid-cat/shared-ts/skill";
 import { acidcat, definePlugin, readSkill } from "vaporpress/vite";
 import type { PluginFile, VaporpressPlugin } from "vaporpress/vite";
 import { SKILLS_INDEX_PATH } from "../../../worker/discovery.ts";
 import { fileBytes, skillArchivePath, tar } from "./skills.ts";
 
+type Skills = Record<string, Awaited<ReturnType<typeof readSkill>>>;
+
 const frontmatterDescription = (skill: string): string => {
   const frontmatter = mcpSkillFrontmatter(skill);
-  if (typeof frontmatter === "string") throw new Error(`The frontmatter of a SKILL.md: ${frontmatter}.`);
-  return frontmatter.description.trim();
+  if (!frontmatter.ok) throw new Error(`The frontmatter of a SKILL.md: ${frontmatter.error}.`);
+  return frontmatter.value.description.trim();
 };
 
 const readSkills = async (skillsRoot: string): Promise<Skills> => {

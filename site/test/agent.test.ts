@@ -170,7 +170,7 @@ test("an MCP client lists and calls the tools of the site", async () => {
 });
 
 test("the MCP server serves the skill acid-cat with the files of the skill", async () => {
-  const files = await readSkill(new URL("../../skills/acid-cat/", import.meta.url));
+  const { files } = await readSkill(new URL("../../skills/acid-cat/", import.meta.url));
   const client = new Client({ name: "site-test", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`)));
   const skills = new SkillsClient(client);
