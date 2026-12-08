@@ -59,8 +59,8 @@ tasks:
       - "**/*.go"
 
   conflict-markers:
-    description: "Check that no tracked file has a line that starts with a merge-conflict marker."
-    script: "! git grep -nE '^(<<<<<<<|>>>>>>>)( |$)' || { echo 'A tracked file has a merge-conflict marker.' >&2; exit 1; }"
+    description: "Check with `git diff --check` that the changes since `origin/main` add no merge-conflict marker. The other whitespace rules of `git diff --check` are off."
+    script: "git -c core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab diff --check \"$(git merge-base origin/main HEAD)\""
     toolchains: ["system"]
     options:
       cache: false
