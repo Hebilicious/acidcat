@@ -11,9 +11,14 @@ import type { Served } from "../src/node.ts";
 import { fileMarker } from "./file-marker.ts";
 import { Holds, options, POLL, POLL_LEASE_MS, principalOf, Watchers, WEBHOOK_LIMITS } from "./fixture.ts";
 import { fixture } from "./fixture-skills.ts";
-import { timeout } from "./deadline.ts";
 import { testCertificate, testSigningKey } from "./webhook-receiver.ts";
 import { bundledProgram } from "./bundled-program.ts";
+
+/** The `--test-timeout` of the `test` task in moon.yml. */
+const TASK_TEST_TIMEOUT_MS = 60_000;
+
+/** The test timeout of the conformance tests. A busy computer can take more than the timeout of the task. */
+const timeout = 2 * TASK_TEST_TIMEOUT_MS;
 
 function assertConforms(results: readonly Check[], minimum: number) {
   const failed = results.filter((result) => !result.passed);
