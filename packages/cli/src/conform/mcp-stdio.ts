@@ -53,8 +53,8 @@ export async function checkMcpStdio(command: readonly string[], options: { reado
     if (client === undefined) continue;
     const mcp = client;
     try {
-      await checkTools(checks, mcp);
       await checkChanges(checks, mcp, changes);
+      await checkTools(checks, mcp);
       all.push(await checkProperties(`mcp-stdio ${era.revision} properties`, clientInvoke(mcp), options.deadline, options.signal));
     } finally {
       await mcp.close();
