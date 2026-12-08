@@ -8,13 +8,14 @@ import type { Readable } from "node:stream";
 import { test } from "node:test";
 
 import { check, checkMcpSkills } from "@acid-cat/cli";
-import { App, Cli, Mcp, Session } from "@acid-cat/core-effect";
+import { App, Cli, Handles, Http, Mcp, Session } from "@acid-cat/core-effect";
 import * as NodeServer from "@acid-cat/core-effect/NodeServer";
-import { unavailable } from "@acid-cat/spec-ts";
+import { CallFailureError, unavailable } from "@acid-cat/spec-ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Console, Effect, Fiber, Layer, Stdio, Stream, SubscriptionRef } from "effect";
 
-import { aircon, Files, statusChanged, Unit, unitLayer } from "../core-effect/aircon.ts";
+import { aircon, Files, forwardedTo, statusChanged, Unit, unitLayer } from "../core-effect/aircon.ts";
+import * as catalog from "../core-effect/catalog.generated.ts";
 import { output } from "../core-effect/output.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { assertHelp } from "./help.ts";
@@ -260,4 +261,50 @@ test("the command line of a server restores the status that it reads from standa
 
 test("aircon serve streams aircon.status.changed over HTTP WebSockets", async (context) => {
   await assertWebSocketEvents(context, [process.execPath, cliPath]);
+});
+
+test("forwarded core-effect Session and Handles run typed calls, omitted input/output declarations, failures and events over HTTP", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const handler = Http.toWebHandler(aircon, Layer.fresh(unitLayer), { allowedOrigins: [], target: "app", base: "/app" });
+      const served = yield* NodeServer.serve({ "/app": handler }, { port: 0 });
+      const app = forwardedTo(Http.client(`${served.url}/app`));
+
+      const session = yield* Session.make(app, { target: "app" });
+      const firmwareError = yield* Effect.flip(session.execute(catalog.airconFirmwareUpdate, {}));
+      assert.deepEqual(firmwareError, { _tag: "UpToDate", version: "1.0.0" });
+
+      const status: catalog.Status = yield* session.execute(catalog.airconStatusGet, {});
+      assert.deepEqual(status, OFF);
+
+      const modeError = yield* Effect.flip(session.execute(catalog.airconModeSet, { mode: "heat" }));
+      assert.deepEqual(modeError, { _tag: "PoweredOff" });
+
+      const changes = yield* session.follow(catalog.airconStatusChanged, {});
+      const first = yield* changes.pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }));
+      const powered: null = yield* session.call(catalog.airconPowerSet, { on: true });
+      assert.equal(powered, null);
+      const [occurrence] = yield* Fiber.join(first);
+      assert.deepEqual(occurrence?.data, { ...OFF, power: true });
+
+      const invalid = yield* Effect.flip(session.call(catalog.airconTemperatureSet, { celsius: 99 }));
+      assert.equal("kind" in invalid && invalid.kind, "invalid-input");
+
+      yield* Effect.promise(async () => {
+        await using handles = await Handles.open(app, Layer.empty, { target: "app" });
+        const firmwareHandle: Handles.HandleOf<typeof catalog.airconFirmwareUpdate> = handles.handle(catalog.airconFirmwareUpdate);
+        assert.deepEqual(await firmwareHandle.execute({}), { ok: false, error: { _tag: "UpToDate", version: "1.0.0" } });
+        assert.deepEqual(await handles.handle(catalog.airconStatusGet).execute({}), { ok: true, value: { ...OFF, power: true } });
+        const stream = await handles.event(catalog.airconStatusChanged).subscribe({});
+        const iterator = stream[Symbol.asyncIterator]();
+        assert.deepEqual(await handles.call(catalog.airconPowerSet, { on: false }), { ok: true, value: null });
+        const next = await iterator.next();
+        assert.equal(next.done, false);
+        assert.deepEqual(next.value?.data, OFF);
+        await iterator.return?.();
+        const bad = await handles.call(catalog.airconTemperatureSet, { celsius: 99 }).catch((error: unknown) => error);
+        assert.ok(bad instanceof CallFailureError && bad.kind === "invalid-input");
+      });
+    }).pipe(Effect.scoped),
+  );
 });

@@ -2,8 +2,10 @@ import { test } from "node:test";
 
 import { z } from "zod";
 
-import { capabilitiesFor, defineCapability, fail, ok } from "../src/index.ts";
-import type { HandleOf } from "../src/index.ts";
+import { capabilitiesFor, createSession, defineApp, defineCapability, fail, forwardCapability, forwardRest, ok } from "../src/index.ts";
+import type { EmptyInput, FailuresOf, HandleOf, InputOf, OutputOf, Provider, Result, StateOf } from "../src/index.ts";
+
+type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
 test("defineCapability and capabilitiesFor keep the literal id", () => {
   const find = defineCapability({ id: "probe.find", description: "Find a record.", audience: ["mcp"], run: () => ok(null) });
@@ -56,4 +58,72 @@ test("run gets the type of its input from the input schema, and its result must 
     emptying.execute({}),
   ];
   void [fill, empty, wrong, calls];
+});
+
+test("InputOf, OutputOf, FailuresOf, StateOf and HandleOf handle declarations with omitted input or output", () => {
+  const Offline = z.object({ since: z.string().optional() });
+  const Status = z.object({ on: z.boolean() });
+  const firmwareUpdate = {
+    id: "probe.firmware.update",
+    description: "Update the firmware.",
+    audience: ["app"],
+    failures: { Offline },
+  } as const;
+  const statusGet = {
+    id: "probe.status.get",
+    description: "Read the status.",
+    audience: ["app"],
+    output: Status,
+    state: { schema: Status },
+  } as const;
+  const powerSet = {
+    id: "probe.power.set",
+    description: "Turn the unit on or off.",
+    audience: ["app"],
+    input: z.object({ on: z.boolean() }),
+    failures: { Offline },
+  } as const;
+  const provider: Provider = {
+    capabilities: async () => new Map(),
+    invoke: async () => ok(null),
+    subscribe: async () => (async function* () {})(),
+  };
+  const forwardedFirmware = forwardCapability(firmwareUpdate, () => provider);
+  const forwardedStatus = forwardCapability(statusGet, () => provider);
+
+  const checks: readonly [
+    Equals<InputOf<typeof firmwareUpdate>, EmptyInput>,
+    Equals<OutputOf<typeof firmwareUpdate>, null>,
+    Equals<FailuresOf<typeof firmwareUpdate>, { readonly _tag: "Offline" } & { since?: string | undefined }>,
+    Equals<StateOf<typeof firmwareUpdate>, never>,
+    Equals<InputOf<typeof forwardedFirmware>, EmptyInput>,
+    Equals<OutputOf<typeof forwardedFirmware>, null>,
+    Equals<InputOf<typeof statusGet>, EmptyInput>,
+    Equals<OutputOf<typeof statusGet>, { on: boolean }>,
+    Equals<FailuresOf<typeof statusGet>, never>,
+    Equals<StateOf<typeof statusGet>, { on: boolean }>,
+    Equals<OutputOf<typeof forwardedStatus>, { on: boolean }>,
+    Equals<InputOf<typeof powerSet>, { on: boolean }>,
+    Equals<OutputOf<typeof powerSet>, null>,
+  ] = [true, true, true, true, true, true, true, true, true, true, true, true, true];
+
+  const app = forwardRest(defineApp({ targets: { app: { surfaces: ["typescript"] } }, capabilities: [forwardedFirmware] }), {
+    capabilities: [firmwareUpdate, statusGet, powerSet],
+  }, () => provider);
+  const checkCalls = (firmware: HandleOf<typeof firmwareUpdate>, status: HandleOf<typeof statusGet>) => {
+    const session = createSession(app, { target: "app", context: {} });
+    const f1: Promise<Result<null, { readonly _tag: "Offline" } & { since?: string | undefined }>> = session.handle(firmwareUpdate).execute({});
+    const f2: Promise<Result<null, { readonly _tag: "Offline" } & { since?: string | undefined }>> = session.handle(forwardedFirmware).execute({});
+    const f3: Promise<Result<null, { readonly _tag: "Offline" } & { since?: string | undefined }>> = session.call(firmwareUpdate, {});
+    const s1: Promise<Result<{ on: boolean }, never>> = session.handle(statusGet).execute({});
+    const p1: Promise<Result<null, { readonly _tag: "Offline" } & { since?: string | undefined }>> = session.handle(powerSet).execute({ on: true });
+    // @ts-expect-error The input of probe.power.set requires `on: boolean`.
+    const badPower = session.handle(powerSet).execute({ on: "yes" });
+    // @ts-expect-error probe.firmware.update takes an empty input object.
+    const badFirmware = firmware.execute({ extra: 1 });
+    // @ts-expect-error probe.status.get takes an empty input object.
+    const badStatus = status.execute({ extra: 1 });
+    return [f1, f2, f3, s1, p1, badPower, badFirmware, badStatus];
+  };
+  void [checks, checkCalls];
 });

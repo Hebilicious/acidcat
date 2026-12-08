@@ -1,3 +1,4 @@
+import { derivedFrom } from "@acid-cat/shared-ts/forward";
 import type { Availability, CallFailure } from "@acid-cat/spec-ts";
 import { Effect, Schema } from "effect";
 import type { Stream, SubscriptionRef } from "effect";
@@ -123,6 +124,48 @@ export interface Any<R = unknown> {
 }
 
 export type Services<C> = C extends Any<infer R> ? R : never;
+
+type SchemaType<S, Fallback> = [S] extends [never] ? Fallback : [S] extends [AnySchema] ? S["Type"] : Fallback;
+type SchemaEncoded<S, Fallback> = [S] extends [never] ? Fallback : [S] extends [AnySchema] ? S["Encoded"] : Fallback;
+
+export type InputOf<C> = [C] extends [{ readonly input?: infer S }] ? SchemaType<NonNullable<S>, {}> : {};
+
+export type OutputOf<C> = [C] extends [{ readonly output?: infer S }] ? SchemaType<NonNullable<S>, null> : null;
+
+export type FailureOf<C> = [C] extends [{ readonly failures?: infer F }]
+  ? [NonNullable<F>] extends [never]
+    ? never
+    : [NonNullable<F>] extends [readonly (infer S)[]]
+      ? [S] extends [AnySchema]
+        ? S["Type"]
+        : never
+      : never
+  : never;
+
+export type StateOf<C> = [C] extends [{ readonly state?: infer St }]
+  ? [NonNullable<St>] extends [{ readonly schema: infer S }]
+    ? SchemaEncoded<S, never>
+    : never
+  : never;
+
+export interface Target<
+  Input extends AnySchema = Schema.Codec<{}, never>,
+  Output extends AnySchema = typeof Schema.Null,
+  Failure extends AnySchema = typeof Schema.Never,
+  R = never,
+  State extends AnySchema = typeof Schema.Never,
+> {
+  readonly id: string;
+  readonly description: string;
+  readonly audience: readonly string[];
+  readonly input?: Input | undefined;
+  readonly output?: Output | undefined;
+  readonly failures?: readonly Failure[] | undefined;
+  readonly state?: { readonly schema: State } | undefined;
+  readonly forwardedTo?: Effect.Effect<Shape, never, R> | undefined;
+  readonly run?: ((input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>) | undefined;
+  readonly prepare?: ((input: unknown) => Effect.Effect<Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>, string>) | undefined;
+}
 
 export interface Declaration<Output extends AnySchema, Failure extends AnySchema, State extends AnySchema, Id extends string, RAvailability, RState> {
   readonly id: Id;
@@ -252,17 +295,23 @@ const anyInput = decoderOf(AnyObject);
 
 export type Forwarded = Omit<Any, "pipeline" | "forwardedTo" | "availability">;
 
+export type ForwardedCapability<D extends Forwarded, R = Provider> = Omit<D, "availability"> & {
+  readonly availability?: undefined;
+  readonly forwardedTo: Effect.Effect<Shape, never, R>;
+  readonly pipeline: Pipeline<R>;
+};
+
 /**
  * A capability whose calls go to a provider: the service `Provider.Provider`, or the provider that `provider` gives,
  * for example from the services of a session. The input schema checks the input, and the provider gets the input
- * unchanged, or `{}` when there is no input schema. The outcome of the provider is the outcome of the call, and the
- * schemas do not check it: its value, its failure, or its call failure with the same kind and message. The
- * availability is the one that the provider gives in `capabilities`. The capability keeps its state schema in the
- * catalog, and has no state in a session.
+ * unchanged, or `{}` when there is no input schema. On external calls, the outcome of the provider is the outcome of
+ * the call without schema checks. Typed calls through `Session` or `Handles` encode decoded input and decode the value
+ * and failures with the declaration's Effect Schemas. The availability is the one that the provider gives in
+ * `capabilities`. The capability keeps its state schema in the catalog, and has no state in a session.
  */
-export function forward<const D extends Forwarded>(declaration: D): D & Any<Provider>;
-export function forward<const D extends Forwarded, R>(declaration: D, provider: Effect.Effect<Shape, never, R>): D & Any<R>;
-export function forward<const D extends Forwarded, R>(declaration: D, provider?: Effect.Effect<Shape, never, R>): D & Any<R | Provider> {
+export function forward<const D extends Forwarded>(declaration: D): ForwardedCapability<D, Provider>;
+export function forward<const D extends Forwarded, R>(declaration: D, provider: Effect.Effect<Shape, never, R>): ForwardedCapability<D, R>;
+export function forward<const D extends Forwarded, R>(declaration: D, provider?: Effect.Effect<Shape, never, R>): ForwardedCapability<D, R | Provider> {
   const source: Effect.Effect<Shape, never, R | Provider> = provider ?? Provider.useSync((given) => given);
   const schema = declaration.input ?? AnyObject;
   const validate = Schema.decodeUnknownEffect(schema);
@@ -274,7 +323,7 @@ export function forward<const D extends Forwarded, R>(declaration: D, provider?:
     return outcome.value;
   });
   const invalid = (error: Schema.SchemaError): PipelineError => ({ _tag: "InvalidInput", message: describe(error.issue) });
-  return {
+  return derivedFrom(declaration, {
     ...declaration,
     availability: undefined,
     forwardedTo: source,
@@ -283,7 +332,7 @@ export function forward<const D extends Forwarded, R>(declaration: D, provider?:
       invoke: (input) => validate(input).pipe(Effect.mapError(invalid), Effect.andThen(() => send(input))),
       execute: (input) => encode(input).pipe(Effect.mapError(invalid), Effect.flatMap(send)),
     },
-  };
+  });
 }
 
 const notInput = "input: The input does not agree with the input schema.";

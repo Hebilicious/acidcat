@@ -10,9 +10,11 @@ import { test } from "node:test";
 import { check, checkMcpSkills } from "@acid-cat/cli";
 import type { Catalog } from "@acid-cat/cli";
 
-import { aircon, fanSet, powerSet, output, statusChanged, statusGet, Unit } from "../core-ts/aircon.ts";
+import { aircon, fanSet, forwardedTo, output, powerSet, statusChanged, statusGet, Unit } from "../core-ts/aircon.ts";
+import * as catalog from "../core-ts/catalog.generated.ts";
 import type { Status } from "../core-ts/catalog.generated.ts";
-import { createSession, mcpHandler, renderCatalog, runCli } from "@acid-cat/core-ts";
+import { CallFailureError, createSession, httpClient, httpHandler, mcpHandler, renderCatalog, runCli } from "@acid-cat/core-ts";
+import type { HandleOf, Result } from "@acid-cat/core-ts";
 import { serve } from "@acid-cat/core-ts/node";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
@@ -250,4 +252,30 @@ test("the command line of a server restores the status that it reads from standa
 
 test("aircon serve streams aircon.status.changed over HTTP WebSockets", async (context) => {
   await assertWebSocketEvents(context, [process.execPath, program]);
+});
+
+test("forwarded core-ts session runs typed calls, omitted input/output declarations, failures and events over HTTP", async () => {
+  const unit = new Unit();
+  await using served = await serve({ "/app": httpHandler(aircon, { allowedOrigins: [], target: "app", base: "/app", context: { unit } }) }, { port: 0 });
+  await using session = createSession(forwardedTo(httpClient(`${served.url}/app`)), { target: "app", context: { unit: new Unit() } });
+
+  const firmware: HandleOf<typeof catalog.airconFirmwareUpdate> = session.handle(catalog.airconFirmwareUpdate);
+  assert.deepEqual(await firmware.execute({}), { ok: false, error: { _tag: "UpToDate", version: "1.0.0" } });
+
+  const initial: Result<Status, { readonly _tag: "Offline"; readonly since?: string }> = await session.handle(catalog.airconStatusGet).execute({});
+  assert.deepEqual(initial, { ok: true, value: OFF });
+
+  const poweredOff = await session.handle(catalog.airconModeSet).execute({ mode: "heat" });
+  assert.deepEqual(poweredOff, { ok: false, error: { _tag: "PoweredOff" } });
+
+  const occurrences = await session.eventHandle(catalog.airconStatusChanged).subscribe({});
+  const powered: Result<null, { readonly _tag: "Offline"; readonly since?: string }> = await session.call(catalog.airconPowerSet, { on: true });
+  assert.deepEqual(powered, { ok: true, value: null });
+  const next = await occurrences.next();
+  assert.equal(next.done, false);
+  assert.deepEqual(next.value?.data, { ...OFF, power: true });
+  await occurrences.return();
+
+  const bad = await session.call(catalog.airconTemperatureSet, { celsius: 99 }).catch((error: unknown) => error);
+  assert.ok(bad instanceof CallFailureError && bad.kind === "invalid-input");
 });

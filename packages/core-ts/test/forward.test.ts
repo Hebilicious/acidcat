@@ -7,9 +7,11 @@ import { z } from "zod";
 import {
   CallFailureError,
   callFailure,
+  createSession,
   defineApp,
   defineCapability,
   defineEvent,
+  fail,
   forwardCapability,
   forwardEvent,
   forwardRest,
@@ -23,7 +25,7 @@ import {
   runMcpStdio,
   unavailable,
 } from "../src/index.ts";
-import type { AnyCapability, AnyEventDefinition, App, CallFailure, Provider, ProviderCall } from "../src/index.ts";
+import type { AnyCapability, AnyEventDefinition, App, CallFailure, Provider, ProviderCall, Result } from "../src/index.ts";
 import { serve } from "../src/node.ts";
 import { fixture, options, toJsonSchema } from "./fixture.ts";
 import { mcpHeaders } from "./mcp-headers.ts";
@@ -287,5 +289,170 @@ describe("a lazy provider", () => {
       ['call fixture.echo with {"text":"hi"}', "call fixture.refuse with {}", "list", "watch fixture.ticks"].map((what) => callFailure("unavailable", `the server does not answer: ${what}`)),
     );
     assert.equal(connects, 1);
+  });
+});
+
+describe("typed calls, handles and event subscriptions on forwarded sessions", () => {
+  const Refused = z.object({ _tag: z.literal("Refused"), reason: z.string() });
+  const echoDecl = {
+    id: "fixture.echo",
+    description: "Return the text.",
+    audience: ["cli"],
+    input: z.object({ text: z.string() }),
+    output: z.object({ text: z.string() }),
+  } as const;
+  const refuseDecl = {
+    id: "fixture.refuse",
+    description: "Return a failure.",
+    audience: ["cli"],
+    failures: { Refused },
+  } as const;
+  const crashDecl = {
+    id: "fixture.crash",
+    description: "Crash.",
+    audience: ["cli"],
+  } as const;
+  const switchSetDecl = {
+    id: "fixture.switch.set",
+    description: "Set the switch.",
+    audience: ["cli"],
+    input: z.object({ on: z.boolean() }),
+  } as const;
+  const toggleDecl = {
+    id: "fixture.toggle",
+    description: "Toggle.",
+    audience: ["cli"],
+  } as const;
+  const hiddenDecl = {
+    id: "fixture.hidden",
+    description: "Hidden.",
+    audience: ["app"],
+  } as const;
+  const ticksDecl = {
+    id: "fixture.ticks",
+    description: "Emit numbered ticks.",
+    audience: ["cli"],
+    input: z.object({ count: z.number().int().optional() }),
+    payload: z.object({ n: z.number() }),
+  } as const;
+
+  const failureKind = (promise: Promise<unknown>) =>
+    promise.then(
+      () => assert.fail("expected CallFailureError"),
+      (error: unknown) => {
+        assert.ok(error instanceof CallFailureError);
+        return error.kind;
+      },
+    );
+
+  test("session.handle, session.call and session.eventHandle accept generated declarations and forwarded definitions over HTTP", async (context) => {
+    const client = httpClient(await server(context));
+    const forwardedEcho = forwardCapability(echoDecl, () => client);
+    const forwardedTicks = forwardEvent(ticksDecl, () => client);
+    const app = forwardRest(
+      defineApp({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [forwardedEcho], events: [forwardedTicks] }),
+      { capabilities: [echoDecl, refuseDecl, crashDecl, switchSetDecl, toggleDecl, hiddenDecl], events: [ticksDecl] },
+      () => client,
+    );
+    await using session = createSession(app, { target: "cli", context: {}, toJsonSchema });
+
+    const echoedFromDecl: Result<{ text: string }, never> = await session.handle(echoDecl).execute({ text: "hi" });
+    assert.deepEqual(echoedFromDecl, { ok: true, value: { text: "hi" } });
+    const echoedFromForwarded: Result<{ text: string }, never> = await session.handle(forwardedEcho).execute({ text: "again" });
+    assert.deepEqual(echoedFromForwarded, { ok: true, value: { text: "again" } });
+    const called: Result<{ text: string }, never> = await session.call(echoDecl, { text: "untrusted" });
+    assert.deepEqual(called, { ok: true, value: { text: "untrusted" } });
+    assert.equal(await failureKind(session.call(echoDecl, { text: 123 })), "invalid-input");
+
+    const refused: Result<null, { readonly _tag: "Refused"; reason: string }> = await session.handle(refuseDecl).execute({});
+    assert.deepEqual(refused, { ok: false, error: { _tag: "Refused", reason: "No." } });
+    assert.deepEqual(await session.call(refuseDecl, {}), { ok: false, error: { _tag: "Refused", reason: "No." } });
+
+    const setOff: Result<null, never> = await session.handle(switchSetDecl).execute({ on: false });
+    assert.deepEqual(setOff, { ok: true, value: null });
+    assert.equal(await failureKind(session.handle(toggleDecl).execute({})), "unavailable");
+    assert.equal(await failureKind(session.handle(crashDecl).execute({})), "internal");
+
+    const outside = session.handle(hiddenDecl);
+    assert.equal(outside.availability.getSnapshot().available, false);
+    assert.equal(await failureKind(outside.execute({})), "unknown-capability");
+    const unrelated = { ...echoDecl };
+    assert.equal(session.handle(unrelated).availability.getSnapshot().available, false);
+    assert.equal(await failureKind(session.handle(unrelated).execute({ text: "x" })), "unknown-capability");
+    assert.equal(await failureKind(session.call(unrelated, { text: "x" })), "unknown-capability");
+
+    const seen: number[] = [];
+    for await (const occurrence of await session.eventHandle(ticksDecl).subscribe({ count: 3 })) {
+      const n: number = occurrence.data.n;
+      seen.push(n);
+    }
+    assert.deepEqual(seen, [1, 2, 3]);
+
+    const resumedCursors: (string | undefined)[] = [];
+    for await (const occurrence of await session.eventHandle(forwardedTicks).subscribe({ count: 3 }, { cursor: "1" })) {
+      resumedCursors.push(occurrence.cursor);
+    }
+    assert.deepEqual(resumedCursors, ["2", "3"]);
+
+    const unrelatedEvent = { ...ticksDecl };
+    assert.equal(await failureKind(session.eventHandle(unrelatedEvent).subscribe({ count: 1 })), "unknown-capability");
+  });
+
+  test("typed forwarded calls validate output, failures and payloads against Standard Schema, turning mismatches into internal", async () => {
+    const mismatchedProvider: Provider = {
+      capabilities: async () => new Map(),
+      invoke: async (id) => {
+        if (id === "probe.bad.output") return ok({ count: "not-a-number" });
+        if (id === "probe.bad.null") return ok({ unexpected: true });
+        if (id === "probe.bad.failure") return fail({ _tag: "Unknown" });
+        if (id === "probe.transformed") return ok({ at: "2026-01-02T03:04:05.000Z" });
+        return ok(null);
+      },
+      subscribe: async (id) =>
+        (async function* () {
+          if (id === "probe.bad.event") yield { eventId: "1", name: id, timestamp: "2026-01-02T03:04:05.000Z", data: { n: "wrong" } };
+          if (id === "probe.empty.event") yield { eventId: "2", name: id, timestamp: "2026-01-02T03:04:05.000Z", data: {} };
+        })(),
+    };
+    const badOutput = { id: "probe.bad.output", description: "Bad output.", audience: ["app"], output: z.object({ count: z.number() }) } as const;
+    const badNull = { id: "probe.bad.null", description: "Expects null.", audience: ["app"] } as const;
+    const badFailure = { id: "probe.bad.failure", description: "Bad failure.", audience: ["app"], failures: { Known: z.object({ _tag: z.literal("Known") }) } } as const;
+    const transformed = {
+      id: "probe.transformed",
+      description: "Decodes output.",
+      audience: ["app"],
+      output: z.object({ at: z.string().transform((text) => new Date(text)) }),
+    } as const;
+    const badEvent = { id: "probe.bad.event", description: "Bad payload.", audience: ["app"], payload: z.object({ n: z.number() }) } as const;
+    const emptyEvent = { id: "probe.empty.event", description: "Empty payload.", audience: ["app"] } as const;
+
+    const app = forwardRest(
+      defineApp({ targets: { app: { surfaces: ["typescript"] } }, capabilities: [] }),
+      { capabilities: [badOutput, badNull, badFailure, transformed], events: [badEvent, emptyEvent] },
+      () => mismatchedProvider,
+    );
+    const defects: string[] = [];
+    await using session = createSession(app, { target: "app", context: {}, toJsonSchema, onDefect: (id) => defects.push(id) });
+
+    assert.equal(await failureKind(session.handle(badOutput).execute({})), "internal");
+    assert.equal(await failureKind(session.call(badOutput, {})), "internal");
+    assert.equal(await failureKind(session.handle(badNull).execute({})), "internal");
+    assert.equal(await failureKind(session.handle(badFailure).execute({})), "internal");
+
+    const decoded = await session.handle(transformed).execute({});
+    assert.equal(decoded.ok, true);
+    if (decoded.ok) assert.ok(decoded.value.at instanceof Date);
+
+    // External invoke passes remote outcomes unchanged per spec/invocation.md#forwarding.
+    assert.deepEqual(await session.invoke("probe.bad.output", {}), ok({ count: "not-a-number" }));
+
+    const badStream = await session.eventHandle(badEvent).subscribe({});
+    assert.equal(await failureKind(badStream.next()), "internal");
+
+    const emptyOccurrences = [];
+    for await (const occurrence of await session.eventHandle(emptyEvent).subscribe({})) emptyOccurrences.push(occurrence.data);
+    assert.deepEqual(emptyOccurrences, [{}]);
+    assert.ok(defects.includes("probe.bad.output"));
+    assert.ok(defects.includes("probe.bad.event"));
   });
 });

@@ -167,7 +167,7 @@ power.availability.subscribe(render);
 await power.execute({ on: true });
 ```
 
-`session.eventHandle(event)` gives a typed event handle. Its `subscribe` gives an async iterable of occurrences.
+`session.handle`, `session.call` and `session.eventHandle` accept a local definition, a forwarded definition, or the generated declaration that the session forwarded from. `session.eventHandle(event)` gives a typed event handle whose `subscribe` gives an async iterable of occurrences.
 
 ### WebMCP
 
@@ -260,7 +260,7 @@ export function forwardedTo(provider: Provider): App<Context> {
 }
 ```
 
-The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
+On external calls and subscriptions, the client gets the outcome and occurrences of the server without change: the value, the failure, or the call failure with its kind and its message. On typed calls (`session.handle` and `session.call`) and typed subscriptions (`session.eventHandle`), the session accepts the generated declarations that were forwarded and validates remote values, failures and payloads against their Standard Schemas. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
 
 ## Read more
 

@@ -24,9 +24,9 @@ export type {
   ToJsonSchema,
 } from "./app.ts";
 export { forwardCapability, forwardEvent, forwardRest, lazyProvider, lazyProviderWith } from "./provider.ts";
-export type { Declarations, ForwardedCapability, ForwardedEvent, Provider, ProviderCall } from "./provider.ts";
+export type { Declarations, ForwardedCapability, ForwardedCapabilityDefinition, ForwardedEvent, ForwardedEventDefinition, Provider, ProviderCall } from "./provider.ts";
 export { createSession } from "./session.ts";
-export type { EventHandle, EventHandleOf, Handle, HandleOf, Session, SessionOptions, SubscribeOptions } from "./session.ts";
+export type { EventHandle, EventHandleOf, FailuresOf, Handle, HandleOf, InputOf, OutputOf, PayloadOf, Session, SessionCapability, SessionEvent, SessionOptions, StateOf, SubscribeOptions } from "./session.ts";
 export { DEFAULT_BUFFER_LIMIT } from "./subscription.ts";
 export type { Occurrences } from "./subscription.ts";
 export type { Skill, SkillFiles, Skills } from "@acid-cat/shared-ts/skills";

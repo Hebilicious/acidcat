@@ -382,12 +382,12 @@ The process is one session with one `context`, and behaves as [Stdio](../../spec
 
 ### Typed calls and handles
 
-`createSession` returns a `Session<Context>`, which is async-disposable. Both typed entry points take the capability object, so the types come from its schemas:
+`createSession` returns a `Session<Context>`, which is async-disposable. Both typed entry points take a local capability, a forwarded capability, or the generated declaration that the session forwarded from, so the types come from its schemas:
 
 - `session.call(capability, input)` validates an untrusted input. A mismatch rejects as `invalid-input`.
 - `session.handle(capability)` returns its [handle](../../spec/surfaces/typescript.md#handles): `availability`, `snapshot`, and `execute` for an input the types already check.
 
-The session must serve that exact object. Any other capability, even with the same id, rejects as `unknown-capability` and its handle is unavailable. `session.handles` maps ids to handles for surfaces; their input type is `never`, so call them with `invokeExternal`.
+The session must serve that object, or have forwarded it from that declaration. Any other capability, even with the same id, rejects as `unknown-capability` and its handle is unavailable. `session.handles` maps ids to handles for surfaces; their input type is `never`, so call them with `invokeExternal`. `InputOf`, `OutputOf`, `FailuresOf`, `StateOf`, `PayloadOf`, `HandleOf` and `EventHandleOf` infer types from local definitions and generated declarations, defaulting omitted `input` to `EmptyInput` (`Record<string, never>`) and omitted `output` to `null`.
 
 ```ts
 import { createSession } from "@acid-cat/core-ts";
@@ -403,7 +403,7 @@ await power.execute({ on: true });
 
 ### Event handles
 
-`session.eventHandle(event)` returns a typed [event handle](../../spec/surfaces/typescript.md#event-handles). `session.eventHandles` maps ids to event handles for surfaces; call them with `subscribeExternal`. Failures reject with a `CallFailureError`.
+`session.eventHandle(event)` returns a typed [event handle](../../spec/surfaces/typescript.md#event-handles). It accepts a local event, a forwarded event, or the generated declaration that the session forwarded from. `session.eventHandles` maps ids to event handles for surfaces; call them with `subscribeExternal`. Failures reject with a `CallFailureError`.
 
 ```ts
 const status = session.eventHandle(statusChanged);
@@ -572,8 +572,8 @@ A [provider](../../spec/README.md#vocabulary) does the operations of a target. I
 To [forward](../../spec/invocation.md#forwarding) a capability or an event is to give its calls or its subscriptions to a provider:
 
 - Input: the session validates the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
-- Outcome: the outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas.
-- Occurrences: a forwarded event gives the occurrences of the provider, with their cursors, and the session does not check them against the payload schema. The cursor and `maxAgeMs` of the client go to the provider. A refusal of the provider refuses the subscription with its kind. If the occurrences end with a call failure, the client gets `internal` with its message.
+- Outcome: on external calls (`session.invoke` and `invokeExternal`), the outcome of the provider reaches the client without change: the value, the failure, or the call failure with its kind and its message. On typed calls (`session.handle(declaration).execute` and `session.call(declaration, input)`), the session validates the value and failures with the declaration's Standard Schemas (or checks `null` when `output` is omitted); a mismatch rejects as `internal`.
+- Occurrences: on external subscriptions (`session.subscribe` and `subscribeExternal`), a forwarded event gives the occurrences of the provider with their cursors without payload checks. On typed subscriptions (`session.eventHandle(declaration).subscribe`), the session validates each payload with the declaration's payload schema (or checks `{}` when `payload` is omitted); a mismatch ends the iterator with `internal`. The cursor and `maxAgeMs` of the client go to the provider. A refusal of the provider refuses the subscription with its kind. If the occurrences end with a call failure, the client gets `internal` with its message.
 - Cancellation: the signal of the call or the subscription goes to the provider.
 - Availability: `session.capabilities()` and `list` of the command line show the availability that the provider gives, and a capability that the provider does not serve is unavailable there. The handles, MCP and HTTP show a forwarded capability as available. If the provider refuses a call as `unavailable`, the call fails as `unavailable`. A forwarded capability has no availability of its own: an `availability` of the declaration is dropped.
 - State: a forwarded capability keeps its state schema in the catalog, and has no state in a session.
