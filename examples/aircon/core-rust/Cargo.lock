@@ -27,6 +27,7 @@ dependencies = [
  "humantime",
  "hyper",
  "hyper-util",
+ "js-sys",
  "jsonschema",
  "libc",
  "rand 0.9.5",

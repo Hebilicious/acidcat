@@ -12,14 +12,29 @@ use tokio_util::sync::CancellationToken;
 use crate::app::Application;
 use crate::http_ws;
 use crate::outcome::{CallFailure, Kind, Outcome};
+#[cfg(feature = "native")]
+use crate::remote::close_with_server;
 use crate::remote::{
     Contexts, DEFAULT_MAXIMUM_BYTES, Handler, KEEPALIVE, OnDrop, Refusal, Rejection, RequestBody,
-    ResponseBody, Rules, close_with_server, empty_response, header_text, json_response,
-    read_request, screen, sse_message, sse_response,
+    ResponseBody, Rules, empty_response, header_text, json_response, read_request, screen,
+    sse_message, sse_response,
 };
 use crate::session::{DEFAULT_BUFFER_LIMIT, Session, SubscribeOptions};
+use crate::subscription::Occurrence;
 
+#[cfg(feature = "native")]
 pub use crate::http_client::{EventTransport, HttpClient};
+
+/// Transport-agnostic WebSocket event framing (`spec/surfaces/http.md#websocket-events`).
+pub mod ws {
+    pub use crate::http_ws::{
+        ACK, CLOSE_REASON_MAX_BYTES, ClientMessage, DEFAULT_INIT_TIMEOUT, PING, PONG,
+        REFUSAL_CODE_OFFSET, SUBPROTOCOL, ServerMessage, SubscribeRequest, close_codes,
+        close_reason, complete_frame, error_frame, is_protected_header, is_ws_upgrade,
+        merge_init_headers, next_frame, parse_client_message, parse_server_message,
+        selected_subprotocol, subscribed_frame,
+    };
+}
 
 #[derive(Clone, Debug)]
 pub struct HttpOptions {
@@ -123,12 +138,21 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
             if path != "/events" {
                 return no_route();
             }
+            #[cfg(feature = "native")]
             return http_ws::handle_upgrade(
                 self.app.clone(),
                 self.context.clone(),
                 self.options.clone(),
                 request,
             );
+            #[cfg(not(feature = "native"))]
+            {
+                let mut response = empty_response(501);
+                response
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                return response;
+            }
         }
         let (parts, text) = match read_request(request, &rules).await {
             Ok(read) => read,
@@ -224,8 +248,9 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
                         })
                 });
                 let cursor = header_text(&parts.headers, "last-event-id").map(str::to_owned);
+                #[cfg(feature = "native")]
                 close_with_server(&parts, &session);
-                let mut occurrences = match session
+                let occurrences = match session
                     .open_subscription(
                         &id,
                         input,
@@ -240,36 +265,42 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
                     Ok(occurrences) => occurrences,
                     Err(failure) => return failure_response(&failure),
                 };
-                let keepalive = options.keepalive;
-                let stream = async_stream(move |sender| async move {
-                    let _guard = guard;
-                    loop {
-                        let next = match tokio::time::timeout(keepalive, occurrences.next()).await {
-                            Err(_) => {
-                                if sender.send(":\n\n".to_owned()).await.is_err() {
-                                    return;
-                                }
-                                continue;
+                #[cfg(feature = "native")]
+                let stream = {
+                    let mut occurrences = occurrences;
+                    let keepalive = options.keepalive;
+                    async_stream(move |sender| async move {
+                        let _guard = guard;
+                        loop {
+                            let next =
+                                match tokio::time::timeout(keepalive, occurrences.next()).await {
+                                    Err(_) => {
+                                        if sender.send(":\n\n".to_owned()).await.is_err() {
+                                            return;
+                                        }
+                                        continue;
+                                    }
+                                    Ok(next) => next,
+                                };
+                            let (message, last) = sse_event_message(next);
+                            if sender.send(message).await.is_err() || last {
+                                return;
                             }
-                            Ok(next) => next,
-                        };
-                        let message = match next {
-                            None => sse_message(Some("complete"), None, ""),
-                            Some(Err(failure)) => {
-                                sse_message(Some("error"), None, &failure.to_json().to_string())
-                            }
-                            Some(Ok(occurrence)) => sse_message(
-                                Some("next"),
-                                occurrence.cursor.as_deref(),
-                                &occurrence.to_json().to_string(),
-                            ),
-                        };
-                        let last = !message.starts_with("event: next");
-                        if sender.send(message).await.is_err() || last {
-                            return;
                         }
-                    }
-                });
+                    })
+                };
+                #[cfg(not(feature = "native"))]
+                let stream = futures::stream::unfold(
+                    (occurrences, guard, false),
+                    |(mut occurrences, guard, done)| async move {
+                        if done {
+                            return None;
+                        }
+                        let (message, last) = sse_event_message(occurrences.next().await);
+                        Some((message, (occurrences, guard, last)))
+                    },
+                )
+                .boxed();
                 sse_response(stream)
             }
         }
@@ -283,6 +314,25 @@ impl<C: Send + Sync + 'static> Handler for HttpSurface<C> {
     }
 }
 
+fn sse_event_message(next: Option<Result<Occurrence, CallFailure>>) -> (String, bool) {
+    match next {
+        None => (sse_message(Some("complete"), None, ""), true),
+        Some(Err(failure)) => (
+            sse_message(Some("error"), None, &failure.to_json().to_string()),
+            true,
+        ),
+        Some(Ok(occurrence)) => (
+            sse_message(
+                Some("next"),
+                occurrence.cursor.as_deref(),
+                &occurrence.to_json().to_string(),
+            ),
+            false,
+        ),
+    }
+}
+
+#[cfg(feature = "native")]
 pub(crate) fn async_stream<F, Fut>(produce: F) -> futures::stream::BoxStream<'static, String>
 where
     F: FnOnce(tokio::sync::mpsc::Sender<String>) -> Fut,

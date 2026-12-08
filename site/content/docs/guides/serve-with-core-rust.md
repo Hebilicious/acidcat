@@ -228,6 +228,18 @@ cargo run --manifest-path core-rust/Cargo.toml -- aircon fan set --speed high
 cargo run --manifest-path core-rust/Cargo.toml -- --off
 ```
 
+## Cargo features and WebAssembly
+
+`acid-cat-core` enables its `native` feature by default, which includes the Tokio runtime, `hyper` servers, `HttpClient`, MCP and CLI surfaces, and `Session::availability_changes`.
+
+To compile for `wasm32-unknown-unknown` (such as Cloudflare Workers and Durable Objects) without native networking, TLS, signals, or Tokio tasks, turn off default features:
+
+```toml title="Cargo.toml"
+acid-cat-core = { version = "0.18", default-features = false }
+```
+
+With `default-features = false`, the crate exposes `App`, `Application`, `Session`, generated catalog declarations, `FilterOp`, `Skill`, transport-agnostic `http::HttpSurface` (JSON capabilities and SSE events) with `remote::Handler` and `remote::Refusal`, and transport-agnostic WebSocket event framing in `http::ws` (`SUBPROTOCOL`, `ACK`, `PING`, `PONG`, `close_codes`, `merge_init_headers`, `parse_client_message`, `parse_server_message`, `SubscribeRequest::subscribe_options`, `subscribed_frame`, `next_frame`, `complete_frame`, `error_frame`, `close_reason`).
+
 ## Read more
 
 - The full [`acid-cat-core` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/README.md): state, per-request context, output for people, formats, and webhook delivery.

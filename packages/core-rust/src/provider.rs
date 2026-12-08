@@ -7,9 +7,12 @@ use futures::stream::{BoxStream, StreamExt};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(feature = "native")]
 use crate::http_client::HttpClient;
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
-use crate::session::{Session, SubscribeOptions, is_max_age_ms};
+#[cfg(feature = "native")]
+use crate::session::is_max_age_ms;
+use crate::session::{Session, SubscribeOptions};
 use crate::subscription::Occurrence;
 
 /// The occurrences of a subscription, then the call failure that ends it, if it ends with one.
@@ -97,9 +100,19 @@ where
     R: Fn(&E, ProviderCall<'_>) -> CallFailure + Send + Sync + 'static,
 {
     let connection = async move {
-        match tokio::spawn(connect()).await {
-            Ok(connected) => connected.map_err(|error| Arc::new(Refused::Failed(error))),
-            Err(_) => Err(Arc::new(Refused::Panicked)),
+        #[cfg(feature = "native")]
+        {
+            match tokio::spawn(connect()).await {
+                Ok(connected) => connected.map_err(|error| Arc::new(Refused::Failed(error))),
+                Err(_) => Err(Arc::new(Refused::Panicked)),
+            }
+        }
+        #[cfg(not(feature = "native"))]
+        {
+            match std::panic::AssertUnwindSafe(connect()).catch_unwind().await {
+                Ok(connected) => connected.map_err(|error| Arc::new(Refused::Failed(error))),
+                Err(_) => Err(Arc::new(Refused::Panicked)),
+            }
         }
     }
     .boxed()
@@ -180,6 +193,7 @@ impl<E: Send + Sync + 'static> Provider for LazyProvider<E> {
     }
 }
 
+#[cfg(feature = "native")]
 impl Provider for HttpClient {
     fn capabilities<'a>(
         &'a self,

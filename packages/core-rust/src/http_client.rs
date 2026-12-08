@@ -419,7 +419,7 @@ impl HttpClient {
                     Some(ServerMessage::ConnectionAck) => break,
                     Some(ServerMessage::Ping) => {
                         ws_sink
-                            .send(Message::Text(http_ws::HTTP_WS_PONG.into()))
+                            .send(Message::Text(http_ws::PONG.into()))
                             .await
                             .map_err(|_| broken())?;
                     }
@@ -465,9 +465,8 @@ impl HttpClient {
                         };
                         match message {
                             ServerMessage::Ping => {
-                                let _ = reader_conn
-                                    .out_tx
-                                    .send(Message::Text(http_ws::HTTP_WS_PONG.into()));
+                                let _ =
+                                    reader_conn.out_tx.send(Message::Text(http_ws::PONG.into()));
                             }
                             ServerMessage::Pong | ServerMessage::ConnectionAck => {}
                             ServerMessage::Subscribed { id } => {

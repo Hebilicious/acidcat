@@ -97,6 +97,7 @@ pub(crate) fn reference_name(schema: &Value) -> Option<&str> {
     schema.get("$ref")?.as_str()?.strip_prefix("#/$defs/")
 }
 
+#[cfg(feature = "native")]
 pub(crate) fn resolve<'a>(schema: &'a Value, types: &'a Map<String, Value>) -> &'a Value {
     reference_name(schema)
         .and_then(|name| types.get(name))
@@ -127,6 +128,7 @@ pub(crate) fn types_used_by(schema: &Value, types: &Map<String, Value>) -> Map<S
     used
 }
 
+#[cfg(feature = "native")]
 pub(crate) fn bundle(schema: &Value, types: &Map<String, Value>) -> Value {
     let base = match schema.as_object() {
         Some(object) if object.len() == 1 => resolve(schema, types).clone(),
@@ -145,6 +147,7 @@ pub(crate) fn bundle(schema: &Value, types: &Map<String, Value>) -> Value {
 
 /// The input schema that the CLI surface reads (spec/surfaces/cli.md#commands): the bundled type that the `$ref` of the
 /// schema refers to, whatever other keys the schema has. The flags, the usage and the choice of JSON text come from it.
+#[cfg(feature = "native")]
 pub(crate) fn cli_input_schema(schema: &Value, types: &Map<String, Value>) -> Value {
     bundle(resolve(schema, types), types)
 }

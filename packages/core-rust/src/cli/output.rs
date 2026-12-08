@@ -291,32 +291,7 @@ pub(super) fn program_arguments(args: &[String]) -> &[String] {
     }
 }
 
-pub(crate) fn filled(template: &str, parts: &[(&str, &str)]) -> String {
-    let mut text = String::new();
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        let (before, from_brace) = rest.split_at(open);
-        text.push_str(before);
-        let part = from_brace.find('}').and_then(|close| {
-            parts
-                .iter()
-                .find(|(name, _)| *name == &from_brace[1..close])
-                .map(|(_, value)| (close, *value))
-        });
-        match part {
-            Some((close, value)) => {
-                text.push_str(value);
-                rest = &from_brace[close + 1..];
-            }
-            None => {
-                text.push('{');
-                rest = &from_brace[1..];
-            }
-        }
-    }
-    text.push_str(rest);
-    text
-}
+pub(crate) use crate::filled;
 
 fn joined(values: &[&str], word: &str) -> String {
     match values.split_last() {

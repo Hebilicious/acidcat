@@ -6,7 +6,7 @@
 cargo add acid-cat-core
 ```
 
-The core runs on [Tokio](https://tokio.rs). Each input, value, failure and payload is a Rust type that derives `serde` and `schemars::JsonSchema`, and the core checks each one against that type's schema. A whole number with a zero fraction, such as `2.0`, decodes into an integer type such as `i64`, as JSON Schema counts it as an integer.
+The core runs on [Tokio](https://tokio.rs) by default, and also builds for `wasm32-unknown-unknown` with `default-features = false` (see [Cargo features and WebAssembly](#cargo-features-and-webassembly)). Each input, value, failure and payload is a Rust type that derives `serde` and `schemars::JsonSchema`, and the core checks each one against that type's schema. A whole number with a zero fraction, such as `2.0`, decodes into an integer type such as `i64`, as JSON Schema counts it as an integer.
 
 ## Example
 
@@ -539,8 +539,21 @@ let app = match std::env::var("AIRCON_URL") {
 - `HttpClient::trust_certificate(pem)` trusts a self-signed certificate for an `https` URL.
 - `HttpClient::unix_socket(path)` connects to a server on a Unix socket, with plain HTTP/1.1. The base URL still gives the path and the `Host` header of each request: `HttpClient::new("http://localhost/api")?.unix_socket("/var/lib/aircon/aircon.sock")`. A socket that does not exist gives the call failure `unavailable`, as a server that does not answer. The method exists on each system. On a system that is not Unix, each call gives `unavailable`.
 
+## Cargo features and WebAssembly
+
+`acid-cat-core` has one Cargo feature, `native`, which is in `default`.
+
+- **`default` (`native`)**: Enables the native Tokio runtime (`net`, `rt-multi-thread`, `signal`, `io-std`, `time`), the `hyper` server (`remote::serve`, `remote::serve_unix`, `remote::serve_until_cancelled`), `http::HttpClient`, HTTP/1.1 WebSocket upgrades in `HttpSurface`, the `mcp` and `cli` modules, and `Session::availability_changes`.
+- **`default-features = false`**: Builds without native networking, TLS, signals, or Tokio multi-thread tasks, including for `wasm32-unknown-unknown`:
+
+```toml
+acid-cat-core = { version = "0.18", default-features = false }
+```
+
+With `default-features = false`, the crate exposes `App`, `Application`, `Session` (`invoke`, `subscribe`, `open_subscription`, `availability`, `state`, `close`), `Provider`, `lazy_provider`, `lazy_provider_with`, `FilterOp`, `Skill`, generated declarations from `acid-cat generate --core rust`, transport-agnostic `http::HttpSurface` (JSON capabilities and SSE events) with `remote::Handler`, `remote::Refusal`, `remote::request_body` and `remote::sse_message`, and transport-agnostic WebSocket event framing in `http::ws` (`SUBPROTOCOL`, `ACK`, `PING`, `PONG`, `close_codes`, `REFUSAL_CODE_OFFSET`, `CLOSE_REASON_MAX_BYTES`, `is_ws_upgrade`, `selected_subprotocol`, `is_protected_header`, `merge_init_headers`, `parse_client_message`, `parse_server_message`, `SubscribeRequest::subscribe_options`, `subscribed_frame`, `next_frame`, `complete_frame`, `error_frame`, `close_reason`). On `wasm32-unknown-unknown`, `uuid` and `js-sys` generate random event ids and UTC timestamps automatically.
+
 ## Tests
 
-`moon run core-rust:test` runs the tests. It needs `pnpm install` at the repository root, and `openssl`. The tests run `acid-cat conform` against the fixture through every protocol surface, including poll and webhook delivery, the skills of the MCP surface, and a command line that forwards each capability and event to a server.
+`moon run core-rust:test` runs the tests. It needs `pnpm install` at the repository root, and `openssl`. The tests run `acid-cat conform` against the fixture through every protocol surface, including poll and webhook delivery, the skills of the MCP surface, and a command line that forwards each capability and event to a server. `moon run core-rust:wasm` checks the `wasm32-unknown-unknown` build and runs the portable tests with `--no-default-features`.
 
 The heartbeats, poll leases and webhook timers (lifetimes, retries and the wait for each answer) use the clock of Tokio. A test pauses it with `#[tokio::test(start_paused = true)]` and moves it with `tokio::time::advance`, or lets Tokio move it to the next timer when every task waits.
