@@ -65,6 +65,31 @@ test("each entry of the registry names its package, and points at files that exi
   assert.equal(new Set([...catalogLanguages, ...cores, ownCore].map((entry) => entry.id)).size, catalogLanguages.length + cores.length + 1, "ids are unique");
 });
 
+test("every Go module, Go README and core-go site entry agree on the minimum Go version", async () => {
+  const goModules = [
+    "packages/core-go/go.mod",
+    "packages/catalog/go/go.mod",
+    "examples/aircon/core-go/go.mod",
+    "examples/aircon/catalog/go/go.mod",
+  ];
+  const versions = await Promise.all(
+    goModules.map(async (file) => firstMatch(await readFile(join(repository, file), "utf8"), /^go (\d+\.\d+(?:\.\d+)?)$/m, file)),
+  );
+  const declared = versions[0];
+  assert.ok(declared !== undefined);
+  for (const [index, file] of goModules.entries()) {
+    assert.equal(versions[index], declared, `${file} must declare the same go version as packages/core-go/go.mod`);
+  }
+  const majorMinor = firstMatch(declared, /^(\d+\.\d+)/, "packages/core-go/go.mod");
+  const expectedLine = `Requires Go ${majorMinor} or later.`;
+  for (const readme of ["packages/core-go/README.md", "packages/catalog/go/README.md"]) {
+    assert.ok((await readFile(join(repository, readme), "utf8")).includes(expectedLine), `${readme} must state "${expectedLine}"`);
+  }
+  const coreGo = cores.find((core) => core.id === "core-go");
+  assert.ok(coreGo !== undefined);
+  assert.ok(coreGo.requires.includes(`Go ${majorMinor} or later.`), `site/src/lib/ecosystem.ts must list "Go ${majorMinor} or later." for core-go`);
+});
+
 const pages = async (directory: string, extension = /\.md$/): Promise<string[]> => {
   const entries = await readdir(directory, { withFileTypes: true, recursive: true });
   return entries.filter((entry) => entry.isFile() && extension.test(entry.name)).map((entry) => join(entry.parentPath, entry.name));

@@ -10,7 +10,7 @@ The Go core for AcidCat. Declare capabilities and events once in Go, write the c
 go get github.com/Hebilicious/acidcat/packages/core-go
 ```
 
-Requires Go 1.25 or later.
+Requires Go 1.26 or later.
 
 ## Declare an application
 

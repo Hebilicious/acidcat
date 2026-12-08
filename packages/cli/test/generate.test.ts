@@ -524,7 +524,7 @@ function runGo(folder: string, main: string) {
   copyFileSync(join(core, "go.sum"), join(folder, "go.sum"));
   writeFileSync(join(folder, "go.mod"), `module generated
 
-go 1.25.0
+go 1.26.0
 
 require github.com/Hebilicious/acidcat/packages/core-go v0.0.0
 

@@ -178,7 +178,7 @@ export const cores: readonly Core[] = [
     example: "examples/aircon/core-go",
     guide: "/docs/guides/serve-with-core-go/",
     note: "Go. It serves the Go, MCP, HTTP and CLI surfaces.",
-    requires: ["Go 1.25 or later."],
+    requires: ["Go 1.26 or later."],
     install: [
       {
         kind: "code",
