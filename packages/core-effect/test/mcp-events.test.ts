@@ -220,3 +220,33 @@ test("through stdio, a client of the initialize handshake gets no events", async
   assert.equal(capabilities.extensions?.[EXTENSION], undefined);
   assert.equal(listed.error?.code, -32601);
 });
+
+test("through HTTP, closing ends an active events/stream as complete", async () => {
+  const feed = feedForPromises();
+  const closing = new AbortController();
+  await using handler = Mcp.toWebHandler(events, feed.layer, {
+    name: "feed",
+    version: "0.0.0",
+    allowedOrigins: (origin, request) => origin === new URL(request.url).origin,
+    closing: closing.signal,
+  });
+
+  const denied = mcpRequest("events/list");
+  denied.headers.set("Origin", "https://evil.example");
+  assert.equal((await handler(denied)).status, 403);
+
+  const allowed = mcpRequest("events/stream", { name: "feed.ticked" });
+  allowed.headers.set("Origin", ORIGIN);
+  const response = await handler(allowed);
+  assert.equal(response.status, 200);
+  const next = sseMessages(response);
+  assert.equal((await next())?.method, "notifications/events/active");
+  await feed.following(1);
+
+  closing.abort();
+  const done = await next();
+  assert.equal(done?.id, 1);
+  assert.equal(done?.result?.resultType, "complete");
+  assert.equal(await next(), undefined);
+  await feed.following(0);
+});

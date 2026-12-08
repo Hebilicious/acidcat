@@ -1,8 +1,8 @@
 import { createHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
-import type { HttpWebSocket, WsSession } from "@acid-cat/shared-ts/http-ws";
+import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
 import { admitted, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import { CallFailureError, callFailure, httpEventMessage, httpStatus, isCallFailure, isHttpWsUpgrade, KEEPALIVE_MS, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
-import type { CallFailure } from "@acid-cat/spec-ts";
+import type { AllowedOrigins, CallFailure } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
 import { openContext } from "./context.ts";
@@ -12,13 +12,14 @@ import type { Session } from "./session.ts";
 import { closeWithServer } from "./server-closing.ts";
 import { idlePuller, textStream } from "./stream.ts";
 
-export type { HttpWebSocket } from "@acid-cat/shared-ts/http-ws";
+export type { HttpWebSocket, HttpWebSocketUpgrade } from "@acid-cat/shared-ts/http-ws";
+export type { AllowedOrigins } from "@acid-cat/spec-ts";
 
 export type HttpOptions<Context> = HttpSettings & ContextOption<Context>;
 
 export interface HttpSettings {
   /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
-  readonly allowedOrigins?: readonly string[] | undefined;
+  readonly allowedOrigins?: AllowedOrigins | undefined;
   readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the API serves. The default is `"api"`. */
   readonly target?: string | undefined;
@@ -40,10 +41,14 @@ export interface HttpSettings {
   readonly connectionInitTimeoutMs?: number | undefined;
   /** The number of occurrences that each subscription keeps for a client that reads slowly. The default is 256. */
   readonly bufferLimit?: number | undefined;
+  /** When this signal aborts, active SSE and WebSocket subscriptions end cleanly as complete (spec/surfaces/README.md#remote-surfaces). */
+  readonly closing?: AbortSignal | undefined;
 }
 
 export interface HttpHandler {
   (request: Request): Promise<Response>;
+  /** Screen a WebSocket upgrade request before upgrading it. Returns a rejection `Response` or the negotiated upgrade settings. */
+  readonly screenWebSocket: (request: Request) => Response | HttpWebSocketUpgrade;
   /** Serve an already-upgraded WebSocket connection for `request`. */
   readonly webSocket: (request: Request, socket: HttpWebSocket) => Promise<void>;
 }
@@ -105,7 +110,11 @@ export function httpHandler<Context>(app: App<Context> | Application, options: H
         const outcome = await session.invoke(id, input, { signal: request.signal });
         return jsonResponse(httpStatus(outcome), isCallFailure(outcome) ? failureBody(outcome) : outcome);
       }
-      const subscribed = await subscribe(session, id, input, url, request, { keepaliveMs: resolved.keepaliveMs ?? KEEPALIVE_MS, close });
+      const subscribed = await subscribe(session, id, input, url, request, {
+        keepaliveMs: resolved.keepaliveMs ?? KEEPALIVE_MS,
+        close,
+        closing: resolved.closing,
+      });
       streamOwnsClose = subscribed.streamOwnsClose;
       return subscribed.response;
     } finally {
@@ -120,9 +129,7 @@ export function httpHandler<Context>(app: App<Context> | Application, options: H
     return withCorsHeaders(request, resolved.allowedOrigins, await handleHttp(request));
   };
 
-  const handler: HttpHandler = Object.assign(handle, { webSocket: ws.serve });
-  ws.register(handler);
-  return handler;
+  return Object.assign(handle, { screenWebSocket: ws.screenWebSocket, webSocket: ws.serve });
 }
 
 function wsBackend<Context>(app: App<Context>, options: HttpOptions<Context>) {
@@ -218,9 +225,9 @@ async function subscribe(
   input: unknown,
   url: URL,
   request: Request,
-  stream: { readonly keepaliveMs: number; readonly close: () => Promise<void> },
+  stream: { readonly keepaliveMs: number; readonly close: () => Promise<void>; readonly closing?: AbortSignal | undefined },
 ): Promise<{ readonly response: Response; readonly streamOwnsClose: boolean }> {
-  closeWithServer(request, session);
+  closeWithServer(request, session, stream.closing);
   const subscribed = await subscribeWithMaxAge(session, id, input, {
     signal: request.signal,
     cursor: request.headers.get("Last-Event-ID") ?? undefined,

@@ -60,7 +60,7 @@ function withTestClock(serve: (clock: ReturnType<typeof testClock>["layer"]) => 
     await handler.dispose();
     await clock.close();
   };
-  return Object.assign((request: Request) => handler(request), { dispose, adjust: clock.adjust });
+  return Object.assign((request: Request) => handler(request), { dispose, [Symbol.asyncDispose]: dispose, adjust: clock.adjust });
 }
 
 function webhookHandler(feed: ReturnType<typeof feedForPromises>, webhooks: Partial<Mcp.WebhookOptions> = {}) {

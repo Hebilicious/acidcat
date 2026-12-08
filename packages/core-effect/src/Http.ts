@@ -1,8 +1,8 @@
 import { createHttpWebSocket, serveHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
-import type { HttpWebSocket, WsSession } from "@acid-cat/shared-ts/http-ws";
+import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
 import { admitted, corsPreflight, jsonResponse, pathUnder, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import { callFailure, HTTP_STATUS, httpEventMessage, httpStatus, isCallFailure, isHttpWsUpgrade, KEEPALIVE_MS } from "@acid-cat/spec-ts";
-import type { CallFailure } from "@acid-cat/spec-ts";
+import type { AllowedOrigins, CallFailure } from "@acid-cat/spec-ts";
 import { Cause, Effect, Exit, Layer, Scope, Stream } from "effect";
 
 import type * as App from "./App.ts";
@@ -14,12 +14,13 @@ import { answerWith, closeUnlessStreaming, closeWithServer, eventStream } from "
 import type { Streaming } from "./internal/web.ts";
 import * as Session from "./Session.ts";
 
-export type { HttpWebSocket } from "@acid-cat/shared-ts/http-ws";
+export type { HttpWebSocket, HttpWebSocketUpgrade } from "@acid-cat/shared-ts/http-ws";
+export type { AllowedOrigins } from "@acid-cat/spec-ts";
 export type { HttpClientWebSocket, HttpEventTransport, WebSocketFactory } from "./internal/httpClient.ts";
 
 export interface Options {
   /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
-  readonly allowedOrigins?: readonly string[] | undefined;
+  readonly allowedOrigins?: AllowedOrigins | undefined;
   /** The target that the API serves. The default is `"api"`. */
   readonly target?: string | undefined;
   /**
@@ -52,10 +53,14 @@ export interface Options {
   readonly connectionInitTimeoutMs?: number | undefined;
   /** The number of occurrences of one subscription that the session keeps for a slow client. See `Session.Options`. */
   readonly eventBuffer?: number | undefined;
+  /** When this signal aborts, active SSE and WebSocket subscriptions end cleanly as complete (spec/surfaces/README.md#remote-surfaces). */
+  readonly closing?: AbortSignal | undefined;
 }
 
 export interface WebHandler {
   (request: Request): Promise<Response>;
+  /** Screen a WebSocket upgrade request before upgrading it. Returns a rejection `Response` or the negotiated upgrade settings. */
+  readonly screenWebSocket: (request: Request) => Response | HttpWebSocketUpgrade;
   /** Serve an already-upgraded WebSocket connection for `request`. */
   readonly webSocket: (request: Request, socket: HttpWebSocket) => Promise<void>;
 }
@@ -127,9 +132,7 @@ function webHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequ
     return withCorsHeaders(request, options.allowedOrigins, response);
   };
 
-  const handler: WebHandler = Object.assign(handleRequest, { webSocket: ws.serve });
-  ws.register(handler);
-  return handler;
+  return Object.assign(handleRequest, { screenWebSocket: ws.screenWebSocket, webSocket: ws.serve });
 }
 
 /**
@@ -151,6 +154,7 @@ export const handleWebSocket = <R>(app: App.App<R>, request: Request, socket: Ht
           maximumBytes: options.maximumBytes,
           keepaliveMs: options.keepaliveMs,
           connectionInitTimeoutMs: options.connectionInitTimeoutMs,
+          closing: options.closing,
         },
       ),
     ),
@@ -316,7 +320,7 @@ const subscribe = <R>(
     const maxAge = url.searchParams.get("maxAgeMs");
     const maxAgeMs = maxAge === null ? undefined : /^(0|[1-9][0-9]*)$/.test(maxAge) ? Number(maxAge) : Number.NaN;
     const cursor = request.headers.get("Last-Event-ID") ?? undefined;
-    yield* closeWithServer(request, scope);
+    yield* closeWithServer(request, scope, options.closing);
     const started = yield* Effect.result(
       session
         .subscribe(id, input, { ...(cursor === undefined ? {} : { cursor }), ...(maxAgeMs === undefined ? {} : { maxAgeMs }) })

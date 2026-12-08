@@ -95,3 +95,68 @@ test("the handler alone gives a stream that the client can cancel", async (t) =>
   await response.body?.cancel();
   await until(t, () => sensors.listeners, (listeners) => listeners === 0);
 });
+
+test("closing ends an active SSE stream as complete, and allowedOrigins accepts an origin predicate", async (t) => {
+  const sensors = new Sensors();
+  const closing = new AbortController();
+  const handler = httpHandler(sensorsApp, {
+    allowedOrigins: (origin, request) => origin === new URL(request.url).origin,
+    base: "/api",
+    closing: closing.signal,
+    ...sensorOptions(sensors),
+  });
+
+  const deniedPreflight = await handler(
+    new Request("https://app.example/api/events/sensor.reading.changed", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" },
+    }),
+  );
+  assert.equal(deniedPreflight.status, 403);
+
+  const preflight = await handler(
+    new Request("https://app.example/api/events/sensor.reading.changed", {
+      method: "OPTIONS",
+      headers: { Origin: "https://app.example" },
+    }),
+  );
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "https://app.example");
+
+  const denied = await handler(
+    new Request("https://app.example/api/events/sensor.reading.changed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+      body: "{}",
+    }),
+  );
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get("Access-Control-Allow-Origin"), null);
+
+  const response = await handler(
+    new Request("https://app.example/api/events/sensor.reading.changed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://app.example" },
+      body: "{}",
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Access-Control-Allow-Origin"), "https://app.example");
+  const reader = sseReader(response);
+  await until(t, () => sensors.listeners, (listeners) => listeners === 1);
+  closing.abort();
+  assert.deepEqual(await reader.next(), { event: "complete", data: "", raw: "event: complete\ndata:" });
+  assert.equal(await reader.next(), undefined);
+  await until(t, () => sensors.listeners, (listeners) => listeners === 0);
+
+  const afterClose = await handler(
+    new Request("https://app.example/api/events/sensor.reading.changed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://app.example" },
+      body: "{}",
+    }),
+  );
+  assert.equal(afterClose.status, 409);
+  const body: unknown = await afterClose.json();
+  assert.partialDeepStrictEqual(body, { kind: "cancelled" });
+});

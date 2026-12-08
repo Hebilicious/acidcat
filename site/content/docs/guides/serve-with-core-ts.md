@@ -115,6 +115,9 @@ console.log(server.url); // http://127.0.0.1:3000
 - `allowedOrigins` lists the origins that can call `mcpHandler` and `httpHandler` (empty by default). When configured, both handlers answer `OPTIONS` preflight requests from allowed origins with 204 and emit `Access-Control-*` and `Vary: Origin` headers on responses.
 - `hostname` is `127.0.0.1` by default. Use `0.0.0.0` or `::` to accept connections from the network.
 - `server.close()` ends each open subscription as complete, and answers each call in progress before it resolves.
+- `allowedOrigins` of `mcpHandler` and `httpHandler` accepts a list of origins or a predicate `(origin, request) => boolean`.
+- `closing` of `mcpHandler` and `httpHandler` takes an `AbortSignal` for embedded runtimes. When it aborts, active SSE, WebSocket, and `events/stream` subscriptions end as complete.
+- `httpHandler` exposes `screenWebSocket(request)` and `webSocket(request, socket)` for hosts that manage WebSocket upgrades themselves: `screenWebSocket` checks method, `Origin`, path, upgrade headers, and the `acidcat.events.v1` subprotocol, and returns a `Response` on rejection or `{ subprotocol, maximumBytes }` on acceptance before `webSocket` serves the connection.
 
 ::: caution
 `serve` is plain HTTP/1.1. For network clients, end TLS on the platform in front of it, for example a load balancer or Cloudflare Tunnel.

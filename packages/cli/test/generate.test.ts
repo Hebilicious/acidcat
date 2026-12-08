@@ -6,6 +6,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { generate as generateSource, generateEffect, generateGo, generateRust, generateTs, GenerateError } from "../src/index.ts";
+import type { Catalog } from "../src/index.ts";
 import { KEYWORDS } from "../src/generate/keywords.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
@@ -959,4 +961,32 @@ func main() {
 }
 `);
   assert.equal(goProgram.status, 0, goProgram.stderr);
+});
+
+test("programmatic generate exports produce the declarations for each core and throw GenerateError on unsupported keywords", () => {
+  const catalog: Catalog = {
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["typescript"] } },
+    capabilities: { "demo.ping": { description: "Ping.", audience: ["app"] } },
+  };
+  assert.equal(generateSource(catalog, "ts"), generateTs(catalog));
+  assert.equal(generateSource(catalog, "effect"), generateEffect(catalog));
+  assert.equal(generateSource(catalog, "rust"), generateRust(catalog));
+  assert.equal(generateSource(catalog, "go"), generateGo(catalog));
+  assert.match(generateTs(catalog), /export const demoPing\b/u);
+  assert.match(generateEffect(catalog), /export const demoPing\b/u);
+
+  const unsupported: Catalog = {
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["typescript"] } },
+    capabilities: {
+      "demo.bad": {
+        description: "Uses an unsupported keyword.",
+        audience: ["app"],
+        input: { type: "object", unevaluatedProperties: false },
+      },
+    },
+  };
+  assert.throws(() => generateTs(unsupported), GenerateError);
+  assert.throws(() => generateEffect(unsupported), GenerateError);
 });

@@ -20,7 +20,7 @@ import {
   SSE_MEDIA_TYPE,
   sseMessage,
 } from "@acid-cat/spec-ts";
-import type { JsonObject, McpServerCardSettings } from "@acid-cat/spec-ts";
+import type { AllowedOrigins, JsonObject, McpServerCardSettings } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
 import { openContext } from "./context.ts";
@@ -52,7 +52,7 @@ export interface McpSettings {
    */
   readonly textOnly?: boolean | undefined;
   /** The origins that can call the server. A request with no `Origin` header is accepted. The default is no origin. */
-  readonly allowedOrigins?: readonly string[] | undefined;
+  readonly allowedOrigins?: AllowedOrigins | undefined;
   readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
   readonly target?: string | undefined;
@@ -84,6 +84,8 @@ export interface McpSettings {
    * and the card off.
    */
   readonly serverCard?: McpServerCardSettings | false | undefined;
+  /** When this signal aborts, active `events/stream` subscriptions end cleanly as complete (spec/surfaces/README.md#remote-surfaces). */
+  readonly closing?: AbortSignal | undefined;
 }
 
 export function skillsOrThrow(app: App<never>, target: string): McpSkills {
@@ -193,7 +195,7 @@ export function mcpHandler<Context>(app: App<Context> | Application, options: Mc
       const mismatch = mcpHeaderMismatch((name) => request.headers.get(name), message.method ?? "", message.params, inputSchemaOf(session, message));
       if (mismatch !== undefined) return error(400, id, MCP_HEADER_MISMATCH, mismatch);
       if (message.method === "events/stream" && message.id !== null && message.id !== undefined && servesEvents(session)) {
-        closeWithServer(request, session);
+        closeWithServer(request, session, options.closing);
         const started = await startEventStream(session, message.id, message.params, {
           defaultHeartbeatMs: options.heartbeatMs ?? KEEPALIVE_MS,
           resultMeta: serverInfoOf(options),

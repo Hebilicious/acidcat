@@ -235,3 +235,33 @@ test("withEvents serves a Server Card with the version, the name and the instruc
     await off.dispose();
   }
 });
+
+test("Mcp.WebHandler supports Symbol.asyncDispose and allowedOrigins predicate", async () => {
+  const sameOrigin = (origin: string, request: Request) => origin === new URL(request.url).origin;
+  const { counts, layer } = countedFixtureLayer();
+  {
+    await using handler = Mcp.toWebHandler(fixture, layer, { name: "fixture", version: "0.0.0", allowedOrigins: sameOrigin });
+    const denied = mcpRequest("tools/list", {}, undefined, { Origin: "https://evil.example" });
+    assert.equal((await handler(denied)).status, 403);
+    const allowed = mcpRequest("tools/list", {}, undefined, { Origin: ORIGIN });
+    assert.equal((await handler(allowed)).status, 200);
+    assert.equal((await handler(mcpRequest("tools/list"))).status, 200);
+    assert.deepEqual(counts, { built: 1, released: 0 });
+  }
+  assert.deepEqual(counts, { built: 1, released: 1 });
+
+  const wrapped = countedFixtureLayer();
+  {
+    await using handler = Mcp.withEvents(
+      fixture,
+      wrapped.layer,
+      () => Promise.resolve(Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [] } })),
+      { allowedOrigins: sameOrigin },
+    );
+    assert.equal((await handler(mcpRequest("tools/list", {}, undefined, { Origin: "https://evil.example" }))).status, 403);
+    assert.equal((await handler(mcpRequest("tools/list", {}, undefined, { Origin: ORIGIN }))).status, 200);
+    assert.equal((await handler(mcpRequest("skills/list", {}, undefined, { Origin: ORIGIN }))).status, 200);
+    assert.deepEqual(wrapped.counts, { built: 1, released: 0 });
+  }
+  assert.deepEqual(wrapped.counts, { built: 1, released: 1 });
+});

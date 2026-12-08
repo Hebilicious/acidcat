@@ -22,7 +22,7 @@ import {
   sseMessage,
   targetCatalog,
 } from "@acid-cat/spec-ts";
-import type { JsonObject, McpServerCardIdentity, McpServerCardSettings, Outcome } from "@acid-cat/spec-ts";
+import type { AllowedOrigins, JsonObject, McpServerCardIdentity, McpServerCardSettings, Outcome } from "@acid-cat/spec-ts";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberMap, Layer, Logger, Option, Queue, Schema, Scope, Semaphore, Sink, Stdio, Stream, SubscriptionRef } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -44,7 +44,7 @@ import * as Session from "./Session.ts";
 
 export type { PollOptions } from "./internal/poll.ts";
 export type { Skill, SkillFiles, Skills } from "@acid-cat/shared-ts/skills";
-export type { McpServerCardSettings as ServerCardSettings, WebhookSigningJwk } from "@acid-cat/spec-ts";
+export type { AllowedOrigins, McpServerCardSettings as ServerCardSettings, WebhookSigningJwk } from "@acid-cat/spec-ts";
 export { WebhookSendError } from "./internal/webhooks.ts";
 export type { WebhookOptions, WebhookRequest, WebhookResponse, WebhookSender } from "./internal/webhooks.ts";
 
@@ -70,7 +70,7 @@ export interface Options {
    */
   readonly textOnly?: boolean | undefined;
   /** The origins that can call the server. A request with no `Origin` header is accepted. The default is no origin. */
-  readonly allowedOrigins?: readonly string[] | undefined;
+  readonly allowedOrigins?: AllowedOrigins | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
   readonly target?: string | undefined;
   /** The URL path. The default is `"/mcp"`. */
@@ -113,12 +113,15 @@ export interface Options {
    * with the card off.
    */
   readonly serverCard?: McpServerCardSettings | false | undefined;
+  /** When this signal aborts, active `events/stream` subscriptions end cleanly as complete (spec/surfaces/README.md#remote-surfaces). */
+  readonly closing?: AbortSignal | undefined;
 }
 
 export interface WebHandler {
   (request: Request): Promise<Response>;
   /** End the poll leases and the webhook subscriptions, and release the shared services. */
   readonly dispose: () => Promise<void>;
+  readonly [Symbol.asyncDispose]: () => Promise<void>;
 }
 
 interface Deliveries {
@@ -174,7 +177,7 @@ export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, Inc
     await Effect.runPromise(Scope.close(scope, Exit.void));
     await release();
   };
-  return Object.assign(handler, { dispose });
+  return Object.assign(handler, { dispose, [Symbol.asyncDispose]: dispose });
 }
 
 /**
@@ -264,13 +267,14 @@ const respond = <R>(app: App.App<R>, admitted: Admitted, options: Options, scope
     const request = admitted.request;
     const events = hasEvents ? eventsRequestOf(admitted) : undefined;
     if (events !== undefined) return yield* answerEvents(app, session, events, request, options, scope, state);
+    const origin = request.headers.get("Origin");
     const server = McpServer.layerHttp({
       name: options.name,
       version: options.version,
       instructions: options.instructions ?? app.description,
       path: options.path ?? "/mcp",
       protocols: [McpProtocol.v2026_07_28],
-      allowedOrigins: [...(options.allowedOrigins ?? [])],
+      allowedOrigins: origin === null ? [] : [origin],
       ...(hasEvents ? { extensions: McpEvents.EXTENSIONS } : {}),
     });
     const routes = Layer.effectDiscard(registerTools(session, request.signal, options.textOnly === true)).pipe(Layer.provideMerge(server));
@@ -326,12 +330,12 @@ const answerEvents = <R>(
       webhooks: state.webhooks,
       open,
     };
-    return yield* respondToEvents(session, events, request, answerOptions, scope);
+    return yield* respondToEvents(session, events, request, answerOptions, scope, options.closing);
   });
 
 export type EventsOptions = Pick<
   Options,
-  "allowedOrigins" | "target" | "maximumBytes" | "services" | "heartbeatMs" | "eventBuffer" | "principal" | "poll" | "webhooks" | "serverCard"
+  "allowedOrigins" | "target" | "maximumBytes" | "services" | "heartbeatMs" | "eventBuffer" | "principal" | "poll" | "webhooks" | "serverCard" | "closing"
 >;
 
 /**
@@ -413,7 +417,7 @@ export function withEvents<R, E>(
     await Effect.runPromise(Scope.close(scope, Exit.void));
     await release();
   };
-  return Object.assign(handler, { dispose });
+  return Object.assign(handler, { dispose, [Symbol.asyncDispose]: dispose });
 }
 
 async function cardOfServer<R>(
@@ -468,11 +472,12 @@ const respondToEvents = <R>(
   http: Request,
   options: McpEvents.AnswerOptions<R>,
   scope: Scope.Closeable,
+  closing?: AbortSignal,
 ): Effect.Effect<Response | Streaming> =>
   Effect.gen(function* () {
     const refused = refusedHeaders(http, request, McpEvents.inputSchemaOf(session.catalog, request.params.name));
     if (refused !== undefined) return refused;
-    if (request.method === "events/stream") yield* closeWithServer(http, scope);
+    if (request.method === "events/stream") yield* closeWithServer(http, scope, closing);
     const answer = yield* McpEvents.answer(session, request, options).pipe(Scope.provide(scope));
     if (answer._tag === "Message") return jsonResponse(200, answer.message);
     const body = answer.messages.pipe(

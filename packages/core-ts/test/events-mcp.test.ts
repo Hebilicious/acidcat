@@ -234,3 +234,43 @@ test("MCP through stdio: a request with no _meta is -32601, and initialize gives
   await io.served;
 });
 
+test("MCP through HTTP: closing ends an active events/stream as complete, and allowedOrigins accepts a predicate", async (t) => {
+  const sensors = new Sensors();
+  const closing = new AbortController();
+  const handler = mcpHandler(sensorsApp, {
+    name: "sensors",
+    version: "0.0.0",
+    allowedOrigins: (origin, request) => origin === new URL(request.url).origin,
+    closing: closing.signal,
+    ...sensorOptions(sensors),
+  });
+  await using _ = handler;
+  const requestFor = (method: string, params: object, origin?: string) =>
+    new Request("https://sensors.example/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...mcpHeaders(method, params),
+        "MCP-Protocol-Version": VERSION,
+        ...(origin === undefined ? {} : { Origin: origin }),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: META } }),
+    });
+
+  assert.equal((await handler(requestFor("events/list", {}, "https://evil.example"))).status, 403);
+  assert.equal((await handler(requestFor("events/list", {}, "https://sensors.example"))).status, 200);
+
+  const response = await handler(requestFor("events/stream", { name: "sensor.reading.changed" }, "https://sensors.example"));
+  assert.equal(response.status, 200);
+  const reader = sseReader(response);
+  const first = await reader.next();
+  assert.equal(objectOf(first?.data ?? "")["method"], "notifications/events/active");
+  await until(t, () => sensors.listeners, (listeners) => listeners === 1);
+
+  closing.abort();
+  const last = await reader.next();
+  assert.deepEqual(objectOf(last?.data ?? ""), { jsonrpc: "2.0", id: 1, result: { resultType: "complete", _meta: { ...SERVER_INFO, ...sub(1) } } });
+  assert.equal(await reader.next(), undefined);
+  await until(t, () => sensors.listeners, (listeners) => listeners === 0);
+});
+

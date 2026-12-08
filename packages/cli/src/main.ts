@@ -7,11 +7,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import packageJson from "../package.json" with { type: "json" };
 import { check, isCatalog, targetCatalog } from "./catalog.ts";
 import { conform, DEADLINE } from "./conform/index.ts";
-import { generateEffect } from "./generate/effect.ts";
-import { generateGo } from "./generate/go.ts";
-import { GenerateError } from "./generate/model.ts";
-import { generateRust } from "./generate/rust.ts";
-import { generateTs } from "./generate/ts.ts";
+import { generate, GenerateError } from "./generate/index.ts";
 import { parseJson } from "./json.ts";
 
 class UnreadableFile extends Data.TaggedError("UnreadableFile")<{ readonly file: string; readonly reason: string }> {}
@@ -101,8 +97,6 @@ const formatCommand = Command.make(
   }, Effect.catchTag("UnreadableFile", reportUnreadable)),
 ).pipe(Command.withDescription("Write catalogs in canonical form."));
 
-const generators = { effect: generateEffect, ts: generateTs, rust: generateRust, go: generateGo };
-
 const generateCommand = Command.make(
   "generate",
   {
@@ -120,7 +114,7 @@ const generateCommand = Command.make(
     }
     let source: string;
     try {
-      source = generators[core](document);
+      source = generate(document, core);
     } catch (error) {
       if (!(error instanceof GenerateError)) throw error;
       yield* Console.error(`${file}: ${error.message}`);

@@ -160,3 +160,67 @@ test("per-request services authenticate connection_init, protect upgrade headers
   assert.equal((await live.closed).code, HTTP_WS_CLOSE_CODES.normal);
   await closing;
 });
+
+test("screenWebSocket enforces method, Origin predicate, path, upgrade headers, and subprotocol, and closing ends active WebSocket streams", async (t) => {
+  const feed = feedForPromises();
+  const closing = new AbortController();
+  const handler = Http.toWebHandler(events, feed.layer, {
+    allowedOrigins: (origin, request) => origin === new URL(request.url).origin,
+    base: "/api",
+    maximumBytes: 512,
+    keepaliveMs: 0,
+    closing: closing.signal,
+  });
+
+  const upgradeHeaders = {
+    Upgrade: "websocket",
+    Connection: "Upgrade",
+    "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+    "Sec-WebSocket-Version": "13",
+  };
+  const screenStatus = (request: Request) => {
+    const result = handler.screenWebSocket(request);
+    return result instanceof Response ? result.status : undefined;
+  };
+  assert.equal(screenStatus(new Request("https://app.example/api/events", { method: "POST", headers: upgradeHeaders })), 405);
+  assert.equal(screenStatus(new Request("https://app.example/api/events", { headers: { ...upgradeHeaders, Origin: "https://evil.example" } })), 403);
+  assert.equal(screenStatus(new Request("https://app.example/api/other", { headers: upgradeHeaders })), 404);
+  assert.equal(screenStatus(new Request("https://app.example/api/events", { headers: { Upgrade: "websocket" } })), 400);
+  assert.deepEqual(
+    handler.screenWebSocket(
+      new Request("https://app.example/api/events", {
+        headers: { ...upgradeHeaders, Origin: "https://app.example", "Sec-WebSocket-Protocol": HTTP_WS_SUBPROTOCOL },
+      }),
+    ),
+    { subprotocol: HTTP_WS_SUBPROTOCOL, maximumBytes: 512 },
+  );
+  assert.deepEqual(handler.screenWebSocket(new Request("https://app.example/api/events", { headers: upgradeHeaders })), {
+    subprotocol: undefined,
+    maximumBytes: 512,
+  });
+
+  const sent: string[] = [];
+  let closed: { readonly code?: number | undefined; readonly reason?: string | undefined } | undefined;
+  let onMessage: ((event: { readonly data: unknown; readonly code: number; readonly reason: string }) => void) | undefined;
+  const socket = {
+    send: (data: string) => void sent.push(data),
+    close: (code?: number, reason?: string) => void (closed = { code, reason }),
+    addEventListener(type: "message" | "close" | "error", listener: (event: { readonly data: unknown; readonly code: number; readonly reason: string }) => void) {
+      if (type === "message") onMessage = listener;
+    },
+  };
+  const served = handler.webSocket(new Request("https://app.example/api/events", { headers: upgradeHeaders }), socket);
+  onMessage?.({ data: httpWsClientMessage.connectionInit(), code: 0, reason: "" });
+  await until(t, () => sent.length >= 1);
+  assert.equal(sent[0], JSON.stringify({ type: "connection_ack" }));
+  onMessage?.({ data: httpWsClientMessage.subscribe("s1", "feed.ticked", {}), code: 0, reason: "" });
+  await feed.following(1);
+  await until(t, () => sent.length >= 2);
+  assert.equal(sent[1], JSON.stringify({ type: "subscribed", id: "s1" }));
+
+  closing.abort();
+  await served;
+  assert.equal(sent[2], JSON.stringify({ type: "complete", id: "s1" }));
+  assert.equal(closed?.code, HTTP_WS_CLOSE_CODES.normal);
+  await feed.following(0);
+});

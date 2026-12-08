@@ -79,6 +79,8 @@ acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 
 Each schema in the module carries the JSON Schema of the catalog, so the catalog that the program writes equals the catalog file. Commit the module beside the program, and run the command with `--check` in CI. The [README of the command line](https://github.com/Hebilicious/acidcat/blob/main/packages/cli/README.md#generate) lists the keywords that each core checks.
 
+In code, `@acid-cat/cli` exports `generate(catalog, core)`, `generateTs(catalog)`, `generateEffect(catalog)`, `generateRust(catalog)`, `generateGo(catalog)`, `GenerateError`, and `GenerateCore` for build plugins and scripts. Each function takes a parsed `Catalog` and returns the generated module source as a string.
+
 ## target
 
 Writes the [catalog of one target](/spec/catalog/#the-catalog-of-a-target): the capabilities, events and types that the target can use.

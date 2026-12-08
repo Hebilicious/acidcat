@@ -99,3 +99,36 @@ test("with per-request services, a subscription through a Node.js server gets oc
     await Effect.runPromise(Scope.close(scope, Exit.void));
   }
 });
+
+test("closing ends an active SSE stream as complete, and allowedOrigins accepts an origin predicate", async () => {
+  const closing = new AbortController();
+  const { feed, handler, subscribe } = setup({
+    allowedOrigins: (origin, request) => origin === new URL(request.url).origin,
+    closing: closing.signal,
+  });
+
+  const deniedPreflight = await handler(new Request(`${ORIGIN}/api/events/feed.ticked`, { method: "OPTIONS", headers: { Origin: "https://evil.example" } }));
+  assert.equal(deniedPreflight.status, 403);
+  const preflight = await handler(new Request(`${ORIGIN}/api/events/feed.ticked`, { method: "OPTIONS", headers: { Origin: ORIGIN } }));
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), ORIGIN);
+
+  const denied = await subscribe("feed.ticked", {}, { headers: { Origin: "https://evil.example" } });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get("Access-Control-Allow-Origin"), null);
+
+  const response = await subscribe("feed.ticked", {}, { headers: { Origin: ORIGIN } });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Access-Control-Allow-Origin"), ORIGIN);
+  const messages = sseReader(response);
+  await feed.following(1);
+  closing.abort();
+  assert.deepEqual(await messages.next(), { event: "complete", data: "", raw: "event: complete\ndata:" });
+  assert.equal(await messages.next(), undefined);
+  await feed.following(0);
+
+  const afterClose = await subscribe("feed.ticked", {}, { headers: { Origin: ORIGIN } });
+  assert.equal(afterClose.status, 409);
+  const body: unknown = await afterClose.json();
+  assert.partialDeepStrictEqual(body, { kind: "cancelled" });
+});

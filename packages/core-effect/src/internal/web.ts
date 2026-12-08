@@ -1,4 +1,4 @@
-import { servedUntil, serverClosing } from "@acid-cat/shared-ts/server-closing";
+import { closingSignal, servedUntil, serverClosing } from "@acid-cat/shared-ts/server-closing";
 import { SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import { Cause, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
 
@@ -89,9 +89,9 @@ export const closeUnlessStreaming =
     );
 
 /** A subscription that has not started fails as `cancelled`, and one that started ends as complete (spec/surfaces/README.md#remote-surfaces). */
-export const closeWithServer = (request: Request, scope: Scope.Closeable): Effect.Effect<void> =>
+export const closeWithServer = (request: Request, scope: Scope.Closeable, handlerClosing?: AbortSignal): Effect.Effect<void> =>
   Effect.suspend(() => {
-    const closing = serverClosing(request);
+    const closing = closingSignal(request, handlerClosing);
     if (closing === undefined) return Effect.void;
     if (closing.aborted) return Scope.close(scope, Exit.void);
     const close = () => Effect.runFork(Scope.close(scope, Exit.void));
