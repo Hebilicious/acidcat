@@ -71,6 +71,14 @@ tasks:
       cache: false
       runInCI: false
 
+  deploy-preview:
+    description: "Deploy the Worker and its assets, which a build with CLOUDFLARE_PREVIEW_BUILD=true writes into .cloudflare/output/, as a Worker Preview named after the CI or Git branch, with the cf command. Workers Builds runs it for each branch that is not main."
+    command: "cf"
+    args: ["previews", "deploy", "--prebuilt"]
+    options:
+      cache: false
+      runInCI: false
+
   preview:
     deps: ["fonts"]
     description: "Build the site for a Worker Preview, and deploy it as a Worker Preview named after the Git branch. Production does not change. Set CLOUDFLARE_ACCOUNT_ID first."
