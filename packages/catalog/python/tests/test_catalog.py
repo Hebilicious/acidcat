@@ -76,64 +76,66 @@ class CatalogTest(unittest.TestCase):
         with self.assertRaisesRegex(CatalogError, "no filterable field"):
             Catalog().where({"type": "object", "properties": {"tags": {"type": "array"}}})
 
-    def test_reports_the_rules_a_catalog_breaks(self) -> None:
-        catalog = (
-            Catalog()
-            .target("cli", surfaces=["cli"])
-            .capability("Bad.Id", description="x")
-            .capability("a.b", description="y", audience=["clii"])
-            .capability("a.c", description="z", input={"type": "string"})
-            .capability("a.d", description="w", output={"$ref": "#/$defs/Nope"})
-        )
-        self.assertEqual(
-            catalog.validate(),
-            [
-                "the id Bad.Id is malformed",
-                "a.b names the undeclared target clii",
-                "a.c input does not describe an object",
-                "a.d references #/$defs/Nope, which is not a type",
-            ],
-        )
-        with self.assertRaises(CatalogError):
-            catalog.render()
+    def test_reports_the_shared_invalid_catalog_cases(self) -> None:
+        cases = json.loads((TESTDATA / "invalid.json").read_text(encoding="utf-8"))["cases"]
+        for entry in cases:
+            if "libraryErrors" not in entry:
+                continue
+            expected = [message.replace("{typeFn}", "type()") for message in entry["libraryErrors"]]
+            with self.subTest(case=entry["name"]):
+                if "ops" in entry:
+                    with self.assertRaises(CatalogError) as raised:
+                        _apply_ops(entry["ops"])
+                    self.assertEqual(str(raised.exception), expected[0][0].upper() + expected[0][1:])
+                else:
+                    catalog = _build_catalog(entry["document"])
+                    self.assertEqual(catalog.validate(), expected)
+                    with self.assertRaises(CatalogError):
+                        catalog.render()
 
-    def test_reports_the_rules_an_event_breaks(self) -> None:
-        catalog = Catalog().target("cli", surfaces=["cli"])
-        catalog.type("Name", {"type": "string"})
-        catalog.capability("a.b", description="x")
-        catalog.event("a.b", description="y")
-        catalog.event("a.c", description="z", audience=["clii"], input={"type": "string"})
-        catalog.event("a.d", description="w", payload={"$ref": "#/$defs/Name"})
-        catalog.event("a.e", description="v", payload={"type": "object", "$defs": {}})
-        self.assertEqual(
-            catalog.validate(),
-            [
-                "a.b is both a capability and an event",
-                "a.c names the undeclared target clii",
-                "a.c input does not describe an object",
-                "a.d payload does not describe an object",
-                "a.e carries its own $defs; declare shared types with type()",
-            ],
-        )
 
-    def test_reports_a_boolean_schema(self) -> None:
-        catalog = Catalog().target("cli", surfaces=["cli"])
-        catalog.type("Anything", True)
-        catalog.capability("a.b", description="x", input=True, output=True, failures={"Gone": False}, state=True)
-        catalog.event("a.c", description="y", input=False, payload=True)
-        catalog.capability("a.d", description="z", output={"type": "object", "additionalProperties": False, "items": True})
-        self.assertEqual(
-            catalog.validate(),
-            [
-                "the type Anything is not a JSON object",
-                "a.b input is not a JSON object",
-                "a.b output is not a JSON object",
-                "a.b state is not a JSON object",
-                "a.b failure Gone is not a JSON object",
-                "a.c input is not a JSON object",
-                "a.c payload is not a JSON object",
-            ],
+def _build_catalog(document: dict) -> Catalog:
+    catalog = Catalog()
+    for name, target in document.get("targets", {}).items():
+        catalog.target(name, surfaces=target["surfaces"])
+    for name, schema in document.get("$defs", {}).items():
+        catalog.type(name, schema)
+    for id, capability in document.get("capabilities", {}).items():
+        catalog.capability(
+            id,
+            description=capability["description"],
+            audience=capability.get("audience", ()),
+            input=capability.get("input"),
+            output=capability.get("output"),
+            failures=capability.get("failures"),
+            state=capability.get("state"),
         )
+    for id, event in document.get("events", {}).items():
+        catalog.event(
+            id,
+            description=event["description"],
+            audience=event.get("audience", ()),
+            input=event.get("input"),
+            payload=event.get("payload"),
+        )
+    return catalog
+
+
+def _apply_ops(ops: list[dict]) -> Catalog:
+    catalog = Catalog()
+    for op in ops:
+        kind = op["kind"]
+        if kind == "target":
+            catalog.target(op["name"], surfaces=op["surfaces"])
+        elif kind == "type":
+            catalog.type(op["name"], op["schema"])
+        elif kind == "capability":
+            catalog.capability(op["name"], description=op["description"], audience=op.get("audience", ()))
+        elif kind == "event":
+            catalog.event(op["name"], description=op["description"], audience=op.get("audience", ()))
+        else:
+            raise AssertionError(f"unsupported op kind: {kind}")
+    return catalog
 
 
 if __name__ == "__main__":

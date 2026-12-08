@@ -26,4 +26,5 @@ tasks:
       - "/packages/cli/conformance/mcp-skills/**/*"
       - "/test-support/*.acidcat.json"
       - "/test-support/check-mcp-skills.ts"
+      - "/test-support/server-card-names.json"
     toolchains: ["system"]

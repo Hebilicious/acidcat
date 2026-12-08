@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
@@ -259,22 +260,13 @@ test("a version range is not a version of a Server Card", () => {
 });
 
 test("the default name of a Server Card reverses the labels of the host, and falls back to local for an IP address", () => {
-  const cases = [
-    ["aircon.example.com", "aircon", "com.example.aircon/aircon"],
-    ["Aircon.Example.COM.", "aircon", "com.example.aircon/aircon"],
-    ["aircon.example.com:8443", "aircon", "com.example.aircon/aircon"],
-    ["localhost", "aircon", "localhost/aircon"],
-    ["localhost:3000", "aircon", "localhost/aircon"],
-    ["127.0.0.1:3000", "aircon", "local/aircon"],
-    ["[::1]:3000", "aircon", "local/aircon"],
-    ["[2001:db8::1]", "aircon", "local/aircon"],
-    ["", "aircon", "local/aircon"],
-    ["my_host.example.com", "air con/é🙂", "com.example.my-host/air-con---"],
-    ["example.com", "", "com.example/mcp"],
-    [`${"a".repeat(100)}.com`, "aircon", "local/aircon"],
-    ["example.com", "n".repeat(150), `com.example/${"n".repeat(100)}`],
-  ] as const;
-  for (const [host, name, expected] of cases) assert.equal(mcpServerCardName(host, name), expected, `${host} ${name}`);
+  const raw: unknown = JSON.parse(readFileSync(new URL("../../../test-support/server-card-names.json", import.meta.url), "utf-8"));
+  assert.ok(Array.isArray(raw));
+  assert.ok(raw.length > 0);
+  for (const entry of raw) {
+    assert.ok(isJsonObject(entry) && typeof entry.host === "string" && typeof entry.name === "string" && typeof entry.expected === "string");
+    assert.equal(mcpServerCardName(entry.host, entry.name), entry.expected, `${entry.host} ${entry.name}`);
+  }
 });
 
 test("a given URL of a Server Card is an absolute http or https URL with a host, and gives the default name with the host in ASCII", () => {

@@ -1,0 +1,6 @@
+// pkl eval fails with: Type constraint `!isBlank` violated.
+amends "../Catalog.pkl"
+
+targets { ["cli"] { surfaces { "cli" } } }
+capabilities {}
+events { ["a.b"] { description = "   "; audience { "cli" } } }

@@ -1,0 +1,67 @@
+[
+  {
+    "host": "aircon.example.com",
+    "name": "aircon",
+    "expected": "com.example.aircon/aircon"
+  },
+  {
+    "host": "Aircon.Example.COM.",
+    "name": "aircon",
+    "expected": "com.example.aircon/aircon"
+  },
+  {
+    "host": "aircon.example.com:8443",
+    "name": "aircon",
+    "expected": "com.example.aircon/aircon"
+  },
+  {
+    "host": "localhost",
+    "name": "aircon",
+    "expected": "localhost/aircon"
+  },
+  {
+    "host": "localhost:3000",
+    "name": "aircon",
+    "expected": "localhost/aircon"
+  },
+  {
+    "host": "127.0.0.1:3000",
+    "name": "aircon",
+    "expected": "local/aircon"
+  },
+  {
+    "host": "[::1]:3000",
+    "name": "aircon",
+    "expected": "local/aircon"
+  },
+  {
+    "host": "[2001:db8::1]",
+    "name": "aircon",
+    "expected": "local/aircon"
+  },
+  {
+    "host": "",
+    "name": "aircon",
+    "expected": "local/aircon"
+  },
+  {
+    "host": "my_host.example.com",
+    "name": "air con/é🙂",
+    "expected": "com.example.my-host/air-con---"
+  },
+  {
+    "host": "example.com",
+    "name": "",
+    "expected": "com.example/mcp"
+  },
+  {
+    "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+    "name": "aircon",
+    "expected": "local/aircon"
+  },
+  {
+    "host": "example.com",
+    "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+    "expected": "com.example/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+  }
+]

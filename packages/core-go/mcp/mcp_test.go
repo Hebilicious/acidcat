@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,11 +84,25 @@ func TestServerCardDefaultsAndETagAndSigningKeys(t *testing.T) {
 	if host, ok := httpHost("http://0x7f.1/mcp"); !ok || host != "127.0.0.1" {
 		t.Fatalf("expected 127.0.0.1, got %q %v", host, ok)
 	}
-	if got := defaultCardName("Aircon.Example.COM.", "aircon"); got != "com.example.aircon/aircon" {
-		t.Fatalf("unexpected default name: %q", got)
+	rawNames, err := os.ReadFile("../../../test-support/server-card-names.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := defaultCardName("127.0.0.1:3000", "aircon"); got != "local/aircon" {
-		t.Fatalf("unexpected IP fallback name: %q", got)
+	var nameCases []struct {
+		Host     string `json:"host"`
+		Name     string `json:"name"`
+		Expected string `json:"expected"`
+	}
+	if err := json.Unmarshal(rawNames, &nameCases); err != nil {
+		t.Fatal(err)
+	}
+	if len(nameCases) == 0 {
+		t.Fatal("server-card-names.json is empty")
+	}
+	for _, tc := range nameCases {
+		if got := defaultCardName(tc.Host, tc.Name); got != tc.Expected {
+			t.Fatalf("defaultCardName(%q, %q) = %q, want %q", tc.Host, tc.Name, got, tc.Expected)
+		}
 	}
 	if !isVersionRange("^1.2.3") || !isVersionRange("1.x") || isVersionRange("1.2.3") {
 		t.Fatal("version range detection failed")
