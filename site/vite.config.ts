@@ -7,7 +7,6 @@ import { inlineScript, siteFiles, vaporpress } from "vaporpress/vite";
 import { agentPlugin } from "./src/lib/agent/plugin.ts";
 import { writeExampleFragments } from "./src/lib/example-fragments.ts";
 import { readFavicon } from "./src/lib/favicon.ts";
-import { startScriptsAfterFirstPaint } from "./src/lib/preload-scripts.ts";
 import { inlineStyles, markRoutes } from "./src/lib/route-styles.ts";
 import { fontPreloadHtml } from "./src/lib/fonts.ts";
 import { writeExplorerSources } from "./src/lib/example-highlight.ts";
@@ -66,6 +65,7 @@ export default defineConfig({
         cloudflare({ worker: { name: "acidcat", compatibilityDate: "2026-11-01", workersDev: true } }),
       ],
       search: true,
+      scripts: "after-paint",
       alwaysRenderSlots: ["DocTabs", "JokiTabsList", "JokiTabsTab", "JokiTabsPanel"],
       headHtml: `<meta name="theme-color" content="#0b0e14"><link rel="icon" type="image/svg+xml" href="${favicon.href}">`,
       markdown: {
@@ -75,11 +75,10 @@ export default defineConfig({
         hastPlugins: [headingAnchors, externalLinks],
       },
       preload: (page) => (page.frontmatter["layout"] === "home" ? [] : ["src/app/DocsLayout.vue"]),
-      transformHtml: async (html, page, { files }) => {
-        const scriptsFirst = await startScriptsAfterFirstPaint(html, outDir);
+      transformHtml: (html, page, { files }) => {
         const fonts = fontPreloadHtml(page.path === "/" ? "home" : "docs", files);
         const docsOnly = page.path === "/" ? "" : pageInputScript;
-        return writeExplorerSources(scriptsFirst.replace("</head>", `${fonts}${searchModuleHtml(files)}${docsOnly}</head>`), repositoryRoot);
+        return writeExplorerSources(html.replace("</head>", `${fonts}${searchModuleHtml(files)}${docsOnly}</head>`), repositoryRoot);
       },
       afterBuild: async () => {
         await inlineStyles(outDir);
