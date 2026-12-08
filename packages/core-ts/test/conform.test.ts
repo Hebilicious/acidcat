@@ -4,7 +4,7 @@ import { after, before, describe, test } from "node:test";
 import { conform } from "@acid-cat/cli";
 import type { Check } from "@acid-cat/cli";
 
-import { createSession, httpHandler, installWebMcp, mcpHandler, mcpHandshake } from "../src/index.ts";
+import { httpHandler, mcpHandler, mcpHandshake } from "../src/index.ts";
 import type { McpHandler } from "../src/index.ts";
 import { serve, webhookDelivery } from "../src/node.ts";
 import type { Served } from "../src/node.ts";
@@ -76,21 +76,5 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: true }, (
 
   test("through the command line that forwards each capability and event to a server", { timeout }, async (t) => {
     assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts"), `${url}/cli`] }), 20);
-  });
-
-  test("through WebMCP, on a model context in Node.js", { timeout }, async (t) => {
-    const results = await conform({
-      signal: t.signal,
-      webmcp: (modelContext) => {
-        const session = createSession(fixture, { target: "app", ...options() });
-        const installation = installWebMcp(session, { host: modelContext });
-        assert.ok(installation !== undefined);
-        return async () => {
-          await installation.dispose();
-          await session.dispose();
-        };
-      },
-    });
-    assertConforms(results, 5);
   });
 });

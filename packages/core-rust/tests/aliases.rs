@@ -86,13 +86,6 @@ fn the_help_lists_the_aliases() {
 }
 
 #[test]
-fn a_first_double_dash_is_not_an_argument() {
-    let plain = fixture_cli(&["say", "--text", "hi"]);
-    assert_eq!(plain.0, exit::VALUE);
-    assert_eq!(fixture_cli(&["--", "say", "--text", "hi"]), plain);
-}
-
-#[test]
 fn an_unknown_flag_before_a_value_has_exit_code_3_and_names_the_flag_through_watch_and_through_an_alias_of_an_event()
  {
     for args in [

@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { mcpApi } from "../apis/mcp.ts";
 import { aircon } from "../core-effect/aircon.ts";
+import { assertForeignOriginRejected } from "./origin.ts";
 import { READINGS } from "./server.ts";
 import { until } from "../../../test-support/until.ts";
 
@@ -274,4 +275,17 @@ test("the server of the application, behind Mcp.withEvents, serves a Server Card
   assert.equal(card.version, "0.1.0");
   assert.deepEqual(card.remotes, [{ url: `${served.url}/mcp`, supportedProtocolVersions: ["2026-07-28"] }]);
   await client.close();
+});
+
+test("a foreign origin is rejected on the MCP endpoints", async () => {
+  for (const path of ["/mcp", "/capabilities/mcp"]) {
+    await assertForeignOriginRejected(
+      api.handler,
+      new Request(`http://localhost${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "Mcp-Method": "server/discover", "MCP-Protocol-Version": "2026-07-28" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: "o", method: "server/discover", params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } } }),
+      }),
+    );
+  }
 });

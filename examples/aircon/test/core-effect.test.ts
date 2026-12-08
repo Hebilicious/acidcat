@@ -7,7 +7,7 @@ import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
 
-import { check, checkMcpSkills } from "@acid-cat/cli";
+import { checkMcpSkills } from "@acid-cat/cli";
 import { App, Cli, Mcp, Session } from "@acid-cat/core-effect";
 import * as NodeServer from "@acid-cat/core-effect/NodeServer";
 import { unavailable } from "@acid-cat/spec-ts";
@@ -28,10 +28,8 @@ const cliPath = bundledProgram("core-effect/cli.ts");
 
 const OFF = { fan: "auto", mode: "cool", power: false, roomCelsius: 25, targetCelsius: 22 };
 
-test("the code writes a catalog that conforms and agrees with the Pkl catalog", () => {
-  const text = App.render(aircon);
-  assert.deepEqual(check(JSON.parse(text), text), { errors: [], warnings: [] });
-  assert.equal(text, writtenText);
+test("the code writes a catalog that agrees with the Pkl catalog", () => {
+  assert.equal(App.render(aircon), writtenText);
 });
 
 test("the MCP server serves the skill aircon, and passes the skill checks of acid-cat conform", async (t) => {

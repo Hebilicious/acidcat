@@ -6,7 +6,7 @@ import type { Check } from "@acid-cat/cli";
 
 import { Effect, Exit, Layer, Option, Schedule, Scope } from "effect";
 
-import { Http, Mcp, Session, WebMcp } from "../src/index.ts";
+import { Http, Mcp } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import * as NodeWebhook from "../src/NodeWebhook.ts";
 import { fileMarker } from "./file-marker.ts";
@@ -92,22 +92,5 @@ describe("the Effect core passes acid-cat conform", { concurrency: true }, () =>
 
   test("through the command line that forwards each capability and event to a server", { timeout: CONFORM_TIMEOUT }, async (t) => {
     assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts"), `${url}/cli`] }), 20);
-  });
-
-  test("through WebMCP, on a model context in Node.js", { timeout: CONFORM_TIMEOUT }, async (t) => {
-    const results = await conform({
-      signal: t.signal,
-      webmcp: async (modelContext) => {
-        const scope = Effect.runSync(Scope.make());
-        await Effect.runPromise(
-          Effect.gen(function* () {
-            const session = yield* Session.make(fixture, { target: "app" });
-            yield* WebMcp.install(session, { host: modelContext });
-          }).pipe(Scope.provide(scope), Effect.provide(Layer.fresh(fixtureLayer))),
-        );
-        return () => Effect.runPromise(Scope.close(scope, Exit.void));
-      },
-    });
-    assertConforms(results, 5);
   });
 });

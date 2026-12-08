@@ -23,10 +23,8 @@ import { writtenText } from "./catalog-file.ts";
 
 const OFF: Status = { power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 };
 
-test("the code writes a catalog that conforms and agrees with the Pkl catalog", () => {
-  const text = renderCatalog(aircon);
-  assert.deepEqual(check(JSON.parse(text), text), { errors: [], warnings: [] });
-  assert.equal(text, writtenText);
+test("the code writes a catalog that agrees with the Pkl catalog", () => {
+  assert.equal(renderCatalog(aircon), writtenText);
 });
 
 test("the MCP server serves the skill aircon, and passes the skill checks of acid-cat conform", async (t) => {

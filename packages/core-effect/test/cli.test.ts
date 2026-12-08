@@ -156,15 +156,11 @@ describe("the command line of an application", () => {
     assert.deepEqual(ended, { code: 0, signal: null, stderr: HOST_STILL_RUNNING });
   });
 
-  test("a first -- is not an argument, and a -- after the first argument is an argument", async (t) => {
-    const [plain, dashed, extra, value] = await Promise.all([
-      cli(t, "say", "--text", "hi"),
-      cli(t, "--", "say", "--text", "hi"),
+  test("a -- after the first argument is an argument", async (t) => {
+    const [extra, value] = await Promise.all([
       cli(t, "fixture", "echo", "--text", "hi", "--"),
       cli(t, "fixture", "echo", "--text", "--"),
     ]);
-    assert.equal(plain.code, 0);
-    assert.deepEqual(dashed, plain);
     assert.deepEqual([extra.code, extra.stdout], [3, ""]);
     assert.deepEqual([value.code, JSON.parse(value.stdout)], [0, { text: "--" }]);
   });

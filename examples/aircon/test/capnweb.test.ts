@@ -8,6 +8,7 @@ import { newHttpBatchRpcSession, newWebSocketRpcSession } from "capnweb";
 import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 
 import { Unit } from "../core-ts/aircon.ts";
+import { assertApiMountAndOrigin, FOREIGN_ORIGIN } from "./origin.ts";
 import { READINGS } from "./server.ts";
 import type { Status } from "../core-ts/catalog.generated.ts";
 import { capnwebApi, capnwebWebSocket } from "../apis/capnweb.ts";
@@ -50,14 +51,12 @@ test("a call failure rejects", async () => {
   await assert.rejects(async () => await client().setTemperature(40), (error: Error) => error.message.includes("celsius"));
 });
 
-test("the HTTP surface is at /api", async () => {
-  const response = await fetch(`${served.url}/api/capabilities/aircon.fan.set`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ speed: "high" }),
-  });
-  assert.deepEqual(await response.json(), { ok: true, value: null });
-  assert.equal(unit.state.fan, "high");
+test("the HTTP surface is at /api, and a foreign origin is rejected", async () => {
+  await assertApiMountAndOrigin(
+    (incoming) => fetch(incoming),
+    unit,
+    new Request(`${served.url}/rpc`, { method: "POST" }),
+  );
 });
 
 
@@ -111,7 +110,7 @@ test("closing the connection closes its session, which ends each subscription of
 
 test("a WebSocket connection from an origin that the API does not allow is closed", async () => {
   using ws = await webSocketServer(new Unit());
-  const socket = new NodeWebSocket(ws.url, { origin: "https://example.com" });
+  const socket = new NodeWebSocket(ws.url, { origin: FOREIGN_ORIGIN });
   const closed: unknown[] = await once(socket, "close");
   assert.equal(closed[0], 4403);
 });

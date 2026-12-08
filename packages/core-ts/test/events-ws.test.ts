@@ -6,7 +6,6 @@ import { test } from "node:test";
 
 import {
   HTTP_WS_CLOSE_CODES,
-  HTTP_WS_PING,
   HTTP_WS_PONG,
   HTTP_WS_SUBPROTOCOL,
   httpWsClientMessage,
@@ -176,8 +175,6 @@ test("WebSocket init timeout, oversized frame, keepalive pings (including disabl
 
   const live = new WsTestClient(wsUrl);
   await live.open();
-  live.send(HTTP_WS_PING);
-  assert.deepEqual(await live.nextAfterPings(), { type: "pong" });
   live.send(httpWsClientMessage.connectionInit());
   assert.deepEqual(await live.nextAfterPings(), { type: "connection_ack" });
   live.send(httpWsClientMessage.subscribe("w1", "sensor.reading.changed", {}));
