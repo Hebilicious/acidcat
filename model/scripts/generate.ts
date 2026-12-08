@@ -993,17 +993,204 @@ const rustFacts = [
   "",
 ].join("\n");
 
+const goEscape = (value: string, quote: string): string =>
+  Array.from(value, (character) => {
+    const code = character.codePointAt(0) ?? 0;
+    if (character === "\\" || character === quote) return `\\${character}`;
+    if (character === "\t") return "\\t";
+    if (character === "\n") return "\\n";
+    if (character === "\r") return "\\r";
+    if (code >= 0x20 && code < 0x7f) return character;
+    if (code <= 0xff) return `\\x${code.toString(16).padStart(2, "0")}`;
+    return `\\u${code.toString(16).padStart(4, "0")}`;
+  }).join("");
+
+const goString = (value: string): string => `"${goEscape(value, '"')}"`;
+const goRune = (value: string): string => `'${goEscape(value, "'")}'`;
+const goExported = (name: string): string =>
+  name
+    .replaceAll("-", "_")
+    .replaceAll(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replaceAll(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .split("_")
+    .filter((part) => part.length > 0)
+    .map((part) => {
+      const upper = part.toUpperCase();
+      if (["ID", "URL", "URI", "HTTP", "MCP", "SSE", "WS", "CLI", "JSON", "YAML", "UTF8", "CORS", "CI", "IP", "MS"].includes(upper)) return upper;
+      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+    })
+    .join("");
+
+const goAlign = (entries: readonly (readonly [string, string])[], separator: string): readonly string[] => {
+  const width = entries.reduce((most, [left]) => Math.max(most, left.length), 0);
+  return entries.map(([left, right]) => `\t${left}${" ".repeat(width - left.length)}${separator}${right}`);
+};
+
+const goConstBlock = (entries: readonly (readonly [string, string])[]): string =>
+  ["const (", ...goAlign(entries, " = "), ")"].join("\n");
+
+const goMapBlock = (name: string, valueType: string, entries: readonly (readonly [string, string])[]): string =>
+  [`var ${name} = map[string]${valueType}{`, ...goAlign(entries.map(([key, value]) => [`${goString(key)}:`, value] as const), " "), "}"].join("\n");
+
+const goList = (name: string, items: readonly string[]): string =>
+  `var ${name} = []string{${items.map(goString).join(", ")}}`;
+
+const goOutput = [
+  `// ${HEADER}`,
+  "",
+  "package facts",
+  "",
+  `const CIVariable = ${goString(ciVariable)}`,
+  "",
+  goList("AgentVariables", agentVariables),
+  "",
+  goList("FalseValues", falseValues),
+  "",
+  `var TrimCharacters = []rune{${trimCharacters.map(goRune).join(", ")}}`,
+  "",
+  goList("ProgramFlags", programFlags),
+  "",
+  goList("ResumeFlags", resumeFlags),
+  "",
+  "type ReservedFlag struct {",
+  "\tName        string",
+  "\tDescription string",
+  "}",
+  "",
+  "var ReservedFlags = []ReservedFlag{",
+  ...reservedFlags.map(([name, description]) => `\t{Name: ${goString(name)}, Description: ${goString(description)}},`),
+  "}",
+  "",
+  `const InvalidInputExitCode = ${exitCode}`,
+  "",
+  goConstBlock(messages.map(([key, template]) => [`${goExported(key)}Message`, goString(template)] as const)),
+  "",
+  goConstBlock([
+    ["HumanFormName", goString(formNames.human)],
+    ["JSONFormName", goString(formNames.json)],
+  ]),
+  "",
+  goConstBlock(separators.map(([name, value]) => [goExported(name), goString(value)] as const)),
+  "",
+].join("\n");
+
+const goFacts = [
+  `// ${FACTS_HEADER}`,
+  "",
+  "package facts",
+  "",
+  goList("CallFailureKinds", callFailureKinds),
+  "",
+  goMapBlock("HTTPStatus", "int", httpStatuses.map(([kind, status]) => [kind, `${status},`] as const)),
+  "",
+  "type RejectionSpec struct {",
+  "\tStatus  int",
+  "\tHasCode bool",
+  "\tRPCCode int64",
+  "}",
+  "",
+  goMapBlock(
+    "MCPRejections",
+    "RejectionSpec",
+    mcpRejections.map(({ rejection, status, code }) => [
+      rejection,
+      code === undefined ? `{Status: ${status}},` : `{Status: ${status}, HasCode: true, RPCCode: ${code}},`,
+    ] as const),
+  ),
+  "",
+  goConstBlock(exitCodes.map(([name, code]) => [`Exit${goExported(name)}`, String(code)] as const)),
+  "",
+  goMapBlock("WatchExitCodes", "int", watchExitCodes.map(([name, code]) => [name, `${code},`] as const)),
+  "",
+  goList("GenericCommands", genericCommands),
+  "",
+  goConstBlock([
+    ["KeepaliveMs", String(keepaliveMs)],
+    ["MissingCapabilityMessage", goString(missingCapabilityMessage)],
+    ["InterruptGraceMs", String(interruptGraceMs)],
+    ["SSEMediaType", goString(sseMediaType)],
+    ["HTTPWSSubprotocol", goString(httpWsSubprotocol)],
+    ["HTTPWSInitTimeoutMs", String(httpWsInitTimeoutMs)],
+    ["HTTPWSPing", goString(httpWsPing)],
+    ["HTTPWSPong", goString(httpWsPong)],
+    ["HTTPWSRefusalCodeOffset", String(httpWsRefusalCodeOffset)],
+    ["HTTPWSCloseReasonMaxBytes", String(httpWsCloseReasonMaxBytes)],
+    ["HTTPWSProtectedHeaderPrefix", goString(httpWsProtectedHeaderPrefix)],
+  ]),
+  "",
+  goList("HTTPWSProtectedHeaders", httpWsProtectedHeaders),
+  "",
+  goConstBlock(httpWsCloseCodes.map(([name, code]) => [`HTTPWSClose${goExported(name)}`, String(code)] as const)),
+  "",
+  goConstBlock([
+    ["MCPProtocolVersion", goString(mcpProtocolVersion)],
+    ["MCPProtocolVersionKey", goString(mcpProtocolVersionKey)],
+    ["MCPEventsExtension", goString(mcpEventsExtension)],
+    ["MCPSubscriptionID", goString(mcpSubscriptionId)],
+    ["MCPUnknownTool", String(mcpUnknownTool)],
+    ["MCPHeaderMismatch", String(mcpHeaderMismatch)],
+    ["MCPSkillsExtension", goString(mcpSkillsExtension)],
+    ["MCPSkillMaxFiles", String(mcpSkillMaxFiles)],
+    ["MCPSkillMaxBytes", String(mcpSkillMaxBytes)],
+    ["MCPSkillScheme", goString(mcpSkillScheme)],
+    ["MCPSkillFile", goString(mcpSkillFile)],
+    ["MCPSkillNamePattern", goString(mcpSkillNamePattern)],
+    ["MCPSkillNameMaxLength", String(mcpSkillNameMaxLength)],
+    ...mcpSkillMediaTypes.map(([name, mediaType]) => [goExported(name), goString(mediaType)] as const),
+    ["MCPResourceNotFound", goString(mcpResourceNotFound)],
+    ["MCPSkillNotFound", goString(mcpSkillNotFound)],
+    ["MCPHeartbeatMinMs", String(mcpHeartbeatMinMs)],
+    ["MCPHeartbeatMaxMs", String(mcpHeartbeatMaxMs)],
+    ["MCPServerCardPath", goString(mcpServerCardPath)],
+    ["MCPServerCardMediaType", goString(mcpServerCardMediaType)],
+    ["MCPServerCardSchema", goString(mcpServerCardSchema)],
+    ["MCPServerCardCacheControl", goString(mcpServerCardCacheControl)],
+    ...mcpServerCardLengths.map(([name, length]) => [goExported(name), String(length)] as const),
+  ]),
+  "",
+  goList("MCPNamedMethods", mcpNamedMethods),
+  "",
+  goList("MCPURINamedMethods", mcpUriNamedMethods),
+  "",
+  "type Header struct {",
+  "\tName  string",
+  "\tValue string",
+  "}",
+  "",
+  "var MCPServerCardCORSHeaders = []Header{",
+  ...mcpServerCardCorsHeaders.map(([name, value]) => `\t{Name: ${goString(name)}, Value: ${goString(value)}},`),
+  "}",
+  "",
+  goConstBlock(mcpSkillMessages.map(([key, template]) => [`SkillMessage${goExported(key)}`, goString(template)] as const)),
+  "",
+  goConstBlock(mcpEventErrors.map(([name, code]) => [`EventError${goExported(name)}`, String(code)] as const)),
+  "",
+  goConstBlock(aliasMessages.map(([key, template]) => [`AliasMessage${goExported(key)}`, goString(template)] as const)),
+  "",
+  goConstBlock([
+    ...filterMessages.map(([key, template]) => [`FilterMessage${goExported(key)}`, goString(template)] as const),
+    ["FilterHelpHeader", goString(filterHelpHeader)],
+    ["FilterHelpLine", goString(filterHelpLine)],
+  ]),
+  "",
+].join("\n");
+
 const outputs: readonly (readonly [string, string])[] = [
   ["packages/shared-ts/src/cli-output.generated.ts", typescript],
   ["packages/core-rust/src/cli/output_generated.rs", rust],
+  ["packages/core-go/internal/facts/cli_output_generated.go", goOutput],
   ["packages/spec-ts/src/facts.generated.ts", specFacts],
   ["packages/core-rust/src/facts_generated.rs", rustFacts],
+  ["packages/core-go/internal/facts/facts_generated.go", goFacts],
   ["packages/shared-ts/test/fixtures/cli-output-cases.json", casesJson],
   ["packages/core-rust/tests/fixtures/cli_output_cases.json", casesJson],
+  ["packages/core-go/testdata/cli_output_cases.json", casesJson],
   ["packages/spec-ts/test/fixtures/cli-alias-cases.json", aliasCasesJson],
   ["packages/core-rust/tests/fixtures/cli_alias_cases.json", aliasCasesJson],
+  ["packages/core-go/testdata/cli_alias_cases.json", aliasCasesJson],
   ["packages/spec-ts/test/fixtures/cli-filter-cases.json", filterCasesJson],
   ["packages/core-rust/tests/fixtures/cli_filter_cases.json", filterCasesJson],
+  ["packages/core-go/testdata/cli_filter_cases.json", filterCasesJson],
 ];
 
 const read = (path: string): string | undefined => {

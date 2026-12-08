@@ -8,6 +8,7 @@ This document fulfils [What a surface document tells](README.md#what-a-surface-d
 | --- | --- |
 | [`typescript`](typescript.md) | TypeScript and JavaScript: objects, promises, `AbortSignal` and async iterables |
 | [`rust`](rust.md) | Rust: an `Outcome` enum, cancellation tokens and an async `next` |
+| [`go`](go.md) | Go: an `Outcome` struct, `context.Context` and `Next` |
 
 A protocol surface can use the handles of a session to serve its own clients.
 

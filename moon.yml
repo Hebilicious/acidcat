@@ -40,13 +40,14 @@ tasks:
       - "packages/cli/src/**/*.ts"
 
   lint:
-    description: "Lint every TypeScript file with type information, check that no code turns the type checks off, and check that rustfmt formats every Rust crate."
+    description: "Lint every TypeScript file with type information, check that no code turns the type checks off, check that rustfmt formats every Rust crate, and check that gofmt formats every Go file."
     script: >-
       oxlint --deny-warnings . && node scripts/check-escapes.ts
       && cargo fmt --check --manifest-path packages/catalog/rust/Cargo.toml
       && cargo fmt --check --manifest-path packages/core-rust/Cargo.toml
       && cargo fmt --check --manifest-path examples/aircon/catalog/rust/Cargo.toml
       && cargo fmt --check --manifest-path examples/aircon/core-rust/Cargo.toml
+      && test -z "$(gofmt -l packages/catalog/go packages/core-go examples/aircon/catalog/go)"
     inputs:
       - "**/*.ts"
       - "**/tsconfig*.json"
@@ -55,6 +56,7 @@ tasks:
       - "**/*.rs"
       - "!**/target/**"
       - "**/Cargo.toml"
+      - "**/*.go"
 
   commit-message:
     description: "Test the check that release-please can parse a squash commit."
@@ -100,4 +102,4 @@ tasks:
   verify:
     description: "Every check: the catalogs, the lint, the toolchain, every catalog library, and every core."
     command: "noop"
-    deps: ["check", "lint", "commit-message", "npm-packages", "npm-bundles", "npm-install", "typecheck", "model:check", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-effect:test", "core-effect:typecheck", "core-ts:test", "core-ts:typecheck", "example-aircon:test", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:package", "catalog-pkl:test", "site:test", "site:typecheck", "vaporpress:test", "vaporpress:typecheck"]
+    deps: ["check", "lint", "commit-message", "npm-packages", "npm-bundles", "npm-install", "typecheck", "model:check", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-effect:test", "core-effect:typecheck", "core-ts:test", "core-ts:typecheck", "example-aircon:test", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:typecheck", "vaporpress:test", "vaporpress:typecheck"]
