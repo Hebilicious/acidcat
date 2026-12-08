@@ -11,6 +11,7 @@ import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { chromium } from "playwright";
 import type { Page } from "playwright";
 import { builtCatalog, catalogPath } from "../src/lib/agent/write-catalog.ts";
+import { readPublishedPackages } from "../src/lib/packages.ts";
 import { siteUrl } from "../src/lib/social.ts";
 import { checkAdvertised } from "../scripts/advertised.ts";
 import { builtPages, dist, serveDist } from "./static-server.ts";
@@ -48,6 +49,13 @@ const isWorkerModule = (value: unknown): value is { readonly default: { readonly
 const pagePaths = (content: unknown): string[] => {
   if (!isRecord(content) || !Array.isArray(content["pages"])) throw new Error("content.json has no pages.");
   return content["pages"].map((page: unknown) => (isRecord(page) && typeof page["path"] === "string" ? page["path"] : ""));
+};
+
+const publishedNames = async (): Promise<string[]> => (await readPublishedPackages(new URL("../../", import.meta.url).pathname)).map((entry) => entry.name);
+
+const packageNames = (value: unknown): string[] => {
+  if (!isRecord(value) || !Array.isArray(value["packages"])) throw new Error("The outcome has no packages.");
+  return value["packages"].map((entry: unknown) => (isRecord(entry) && typeof entry["name"] === "string" ? entry["name"] : ""));
 };
 
 const getJson = async (path: string): Promise<{ response: Response; body: Record<string, unknown> }> => {
@@ -166,6 +174,8 @@ test("an MCP client lists and calls the tools of the site", async () => {
   assert.match(JSON.stringify(found.structuredContent), /\/spec\/surfaces\/mcp\//);
   const missing = await client.callTool({ name: "site.pages.read", arguments: { path: "/no/such/page/" } });
   assert.equal(missing.isError, true);
+  const listed = await client.callTool({ name: "site.packages.list", arguments: {} });
+  assert.deepEqual(packageNames(listed.structuredContent), await publishedNames());
   await client.close();
 });
 
@@ -188,11 +198,14 @@ test("the MCP server serves the skill acid-cat with the files of the skill", asy
   await client.close();
 });
 
-test("the HTTP API reads a page", async () => {
+test("the HTTP API reads a page and lists the packages", async () => {
   const response = await fetch(`${origin}/api/capabilities/site.pages.read`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: "/spec/catalog/" }) });
   const outcome: unknown = await response.json();
   assert.ok(isRecord(outcome) && outcome["ok"] === true && isRecord(outcome["value"]));
   assert.equal(outcome["value"]["title"], "Catalog");
+  const listed: unknown = await (await fetch(`${origin}/api/capabilities/site.packages.list`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json();
+  assert.ok(isRecord(listed) && listed["ok"] === true);
+  assert.deepEqual(packageNames(listed["value"]), await publishedNames());
 });
 
 test("a browser with WebMCP gets the tools of the site when the page loads, and a browser without it loads none of their code", async (t) => {
@@ -222,18 +235,23 @@ test("a browser with WebMCP gets the tools of the site when the page loads, and 
   }, toolNames.length);
   const tools = await page.evaluate(async () => {
     const host: unknown = Reflect.get(document, "modelContext");
-    if (typeof host !== "object" || host === null) return { names: [], result: "" };
+    if (typeof host !== "object" || host === null) return { names: [], result: "", packages: "" };
     const getTools: unknown = Reflect.get(host, "getTools");
     const executeTool: unknown = Reflect.get(host, "executeTool");
-    if (typeof getTools !== "function" || typeof executeTool !== "function") return { names: [], result: "" };
+    if (typeof getTools !== "function" || typeof executeTool !== "function") return { names: [], result: "", packages: "" };
     const all: unknown = await Reflect.apply(getTools, host, []);
-    if (!Array.isArray(all)) return { names: [], result: "" };
+    if (!Array.isArray(all)) return { names: [], result: "", packages: "" };
     const search: unknown = all.find((tool: unknown) => Reflect.get(Object(tool), "name") === "site.pages.search");
     const result: unknown = await Reflect.apply(executeTool, host, [search, { query: "WebMCP" }]);
-    return { names: all.map((tool: unknown) => String(Reflect.get(Object(tool), "name"))).sort(), result: String(result) };
+    const packagesList: unknown = all.find((tool: unknown) => Reflect.get(Object(tool), "name") === "site.packages.list");
+    const packages: unknown = await Reflect.apply(executeTool, host, [packagesList, {}]);
+    return { names: all.map((tool: unknown) => String(Reflect.get(Object(tool), "name"))).sort(), result: String(result), packages: String(packages) };
   });
   assert.deepEqual(tools.names, toolNames);
   assert.match(tools.result, /"ok":true/);
+  const packages: unknown = JSON.parse(tools.packages);
+  assert.ok(isRecord(packages) && packages["ok"] === true);
+  assert.deepEqual(packageNames(packages["value"]), await publishedNames());
 
   const without = await plain.newPage();
   const withoutTools = scripts(without);

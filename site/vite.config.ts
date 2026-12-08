@@ -7,7 +7,6 @@ import { inlineScript, siteFiles, vaporpress } from "vaporpress/vite";
 import { agentPlugin } from "./src/lib/agent/plugin.ts";
 import { writeExampleFragments } from "./src/lib/example-fragments.ts";
 import { readFavicon } from "./src/lib/favicon.ts";
-import { startScriptsAfterFirstPaint } from "./src/lib/preload-scripts.ts";
 import { inlineStyles, markRoutes } from "./src/lib/route-styles.ts";
 import { fontPreloadHtml } from "./src/lib/fonts.ts";
 import { writeExplorerSources } from "./src/lib/example-highlight.ts";
@@ -24,6 +23,9 @@ const content = fileURLToPath(new URL("content", import.meta.url));
 const specPages = await readSpecPages(repositoryRoot);
 const favicon = await readFavicon();
 const outDir = fileURLToPath(new URL("dist", import.meta.url));
+const packagesPage = new Set(
+  ["content/packages.vue", "src/components/PackagesPage.vue", "src/components/packages.data.ts", "src/lib/package-groups.ts", "src/lib/packages-page.ts"].map((file) => fileURLToPath(new URL(file, import.meta.url))),
+);
 const specFiles = new Map(specPages.map((page) => [fileURLToPath(new URL(`../${page.source}`, import.meta.url)), page]));
 
 const pageInputScript = await inlineScript(fileURLToPath(new URL("src/app/page-input.ts", import.meta.url)));
@@ -47,7 +49,18 @@ export default defineConfig({
     cssCodeSplit: false,
     rollupOptions: { output: { chunkFileNames: "assets/[name].[hash].js", assetFileNames: "assets/[name].[hash].[ext]" } },
   },
-  environments: { client: { build: { rollupOptions: { output: { entryFileNames: "assets/[name].[hash].js" } } } } },
+  environments: {
+    client: {
+      build: {
+        rollupOptions: {
+          output: {
+            entryFileNames: "assets/[name].[hash].js",
+            codeSplitting: { groups: [{ name: "packages", test: (id) => packagesPage.has(id.replace(/\?.*$/, "")), includeDependenciesRecursively: false }] },
+          },
+        },
+      },
+    },
+  },
   css: { postcss: { plugins: [markRoutes()] } },
   publicDir: "public",
   server: { fs: { allow: [repositoryRoot] } },
@@ -66,6 +79,7 @@ export default defineConfig({
         cloudflare({ worker: { name: "acidcat", compatibilityDate: "2026-11-01", workersDev: true } }),
       ],
       search: true,
+      scripts: "after-paint",
       alwaysRenderSlots: ["DocTabs", "JokiTabsList", "JokiTabsTab", "JokiTabsPanel"],
       headHtml: `<meta name="theme-color" content="#0b0e14"><link rel="icon" type="image/svg+xml" href="${favicon.href}">`,
       markdown: {
@@ -75,11 +89,10 @@ export default defineConfig({
         hastPlugins: [headingAnchors, externalLinks],
       },
       preload: (page) => (page.frontmatter["layout"] === "home" ? [] : ["src/app/DocsLayout.vue"]),
-      transformHtml: async (html, page, { files }) => {
-        const scriptsFirst = await startScriptsAfterFirstPaint(html, outDir);
+      transformHtml: (html, page, { files }) => {
         const fonts = fontPreloadHtml(page.path === "/" ? "home" : "docs", files);
         const docsOnly = page.path === "/" ? "" : pageInputScript;
-        return writeExplorerSources(scriptsFirst.replace("</head>", `${fonts}${searchModuleHtml(files)}${docsOnly}</head>`), repositoryRoot);
+        return writeExplorerSources(html.replace("</head>", `${fonts}${searchModuleHtml(files)}${docsOnly}</head>`), repositoryRoot);
       },
       afterBuild: async () => {
         await inlineStyles(outDir);
