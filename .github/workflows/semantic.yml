@@ -4,6 +4,7 @@ name: Semantic
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
+  merge_group:
 
 permissions:
   contents: read
@@ -17,6 +18,8 @@ concurrency:
 jobs:
   semantic:
     name: semantic
+    # The pull request was checked before it entered the merge queue. A skipped job counts as a passed required check.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
