@@ -936,18 +936,13 @@ func main() {
 		_, _ = io.WriteString(os.Stdout, app.RenderCatalog())
 
 	case "serve":
-		httpOpts := httpapi.DefaultOptions()
-		httpOpts.Base = "/api"
-		apiSurf := httpapi.NewSurface(app, appCtx, httpOpts)
-
-		cliOpts := httpapi.DefaultOptions()
-		cliOpts.Target = "cli"
-		cliOpts.Base = "/cli"
-		cliSurf := httpapi.NewSurface(app, appCtx, cliOpts)
-
+		var allowedOrigins []string
 		var webhooks *mcp.WebhookOptions
 		for i := 1; i < len(args); i++ {
-			if args[i] == "--webhook-ca" && i+1 < len(args) {
+			if args[i] == "--allowed-origin" && i+1 < len(args) {
+				allowedOrigins = append(allowedOrigins, args[i+1])
+				i++
+			} else if args[i] == "--webhook-ca" && i+1 < len(args) {
 				pemBytes, err := os.ReadFile(args[i+1])
 				if err != nil {
 					panic(err)
@@ -961,10 +956,22 @@ func main() {
 				wh.SigningKeys = []map[string]any{signingKey("fixture-1"), signingKey("fixture-2")}
 				wh.EgressIPRanges = []string{"203.0.113.0/24", "2001:db8::/32"}
 				webhooks = &wh
+				i++
 			}
 		}
 
+		httpOpts := httpapi.DefaultOptions()
+		httpOpts.AllowedOrigins = allowedOrigins
+		httpOpts.Base = "/api"
+		apiSurf := httpapi.NewSurface(app, appCtx, httpOpts)
+
+		cliOpts := httpapi.DefaultOptions()
+		cliOpts.Target = "cli"
+		cliOpts.Base = "/cli"
+		cliSurf := httpapi.NewSurface(app, appCtx, cliOpts)
+
 		mcpOpts := mcp.NewOptions("fixture", "0.0.0")
+		mcpOpts.AllowedOrigins = allowedOrigins
 		mcpOpts.Poll = pollOptions()
 		mcpOpts.Principal = func(h http.Header) (string, bool) {
 			auth := h.Get("Authorization")

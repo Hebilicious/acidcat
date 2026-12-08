@@ -63,6 +63,8 @@ export interface ConformOptions {
   readonly webhook?: WebhookSettings | undefined;
   /** The body limit of the remote surfaces, in bytes. The default is 1 MiB. */
   readonly maximumBytes?: number | undefined;
+  /** An origin that the remote surfaces allow. When set, conform checks CORS preflight and response headers for it. */
+  readonly allowedOrigin?: string | undefined;
   /**
    * The time, in milliseconds, that each check has to settle. A check that does not settle in this time fails. The
    * default is `DEADLINE`, 30 seconds.
@@ -85,7 +87,7 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
   const results: Check[] = [];
   signal?.throwIfAborted();
   if (options.mcp !== undefined) {
-    results.push(...(await checkMcp(options.mcp, { maximumBytes, deadline, signal, handshake: options.mcpHandshake === true, poll, webhook: options.webhook })).results);
+    results.push(...(await checkMcp(options.mcp, { maximumBytes, deadline, signal, allowedOrigin: options.allowedOrigin, handshake: options.mcpHandshake === true, poll, webhook: options.webhook })).results);
     signal?.throwIfAborted();
     results.push(...(await checkMcpSkills(options.mcp, fixture, "mcp", { deadline, signal })));
     signal?.throwIfAborted();
@@ -107,7 +109,7 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
     signal?.throwIfAborted();
   }
   if (options.http !== undefined) {
-    results.push(...(await checkHttp(options.http, { maximumBytes, deadline, signal })).results);
+    results.push(...(await checkHttp(options.http, { maximumBytes, deadline, signal, allowedOrigin: options.allowedOrigin })).results);
     results.push(...(await checkProperties("http", httpInvoke(options.http), deadline, signal)).results);
     signal?.throwIfAborted();
   }

@@ -117,3 +117,21 @@ test("a WebSocket connection from an origin that the API does not allow is close
   const closed: unknown[] = await once(socket, "close");
   assert.equal(closed[0], 4403);
 });
+
+test("the HTTP surface under /api answers CORS preflight and echoes Access-Control-Allow-Origin for an allowed origin", async () => {
+  const origin = "https://app.example.com";
+  const api = capnwebApi({ unit: new Unit(), allowedOrigins: [origin] });
+  const preflight = await api(
+    new Request("http://localhost/api/capabilities/aircon.status.get", {
+      method: "OPTIONS",
+      headers: { Origin: origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "Authorization, Content-Type" },
+    }),
+  );
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Headers"), "Authorization, Content-Type");
+  const listed = await api(new Request("http://localhost/api/capabilities", { headers: { Origin: origin } }));
+  assert.equal(listed.status, 200);
+  assert.equal(listed.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.equal(listed.headers.get("Vary"), "Origin");
+});

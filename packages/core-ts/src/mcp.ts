@@ -1,4 +1,4 @@
-import { admitted, mcpRejection, refusalResponse } from "@acid-cat/shared-ts/remote";
+import { admitted, corsPreflight, mcpRejection, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import { mcpSkills, mergeMcpCapabilities } from "@acid-cat/shared-ts/skills";
 import type { McpSkills } from "@acid-cat/shared-ts/skills";
 import {
@@ -148,10 +148,7 @@ export function mcpHandler<Context>(app: App<Context> | Application, options: Mc
   const cardSettings = mcpServerCardSettings(options.serverCard, options.webhooks?.publishesOnServerCard === true);
   const identity =
     cardSettings === undefined ? undefined : mcpServerCardIdentity(cardSettings, { name: options.name, version: options.version, descriptions: [app.description, options.instructions, options.name] });
-  const handle = async (request: Request): Promise<Response> => {
-    const serverUrl = mcpServerUrlOfCardRequest(request);
-    if (serverUrl !== undefined && identity !== undefined) return mcpServerCardResponse(request, mcpServerCard(identity, serverUrl, await options.webhooks?.cardInfo?.()));
-    if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
+  const handleMcp = async (request: Request): Promise<Response> => {
     const body = await admitted("mcp", request, options);
     if (body instanceof Response) return body;
     let message: JsonRpcRequest;
@@ -220,6 +217,14 @@ export function mcpHandler<Context>(app: App<Context> | Application, options: Mc
     } finally {
       if (!streamOwnsClose) await close();
     }
+  };
+  const handle = async (request: Request): Promise<Response> => {
+    const serverUrl = mcpServerUrlOfCardRequest(request);
+    if (serverUrl !== undefined && identity !== undefined) return mcpServerCardResponse(request, mcpServerCard(identity, serverUrl, await options.webhooks?.cardInfo?.()));
+    if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
+    const preflight = corsPreflight("mcp", request, options.allowedOrigins);
+    if (preflight !== undefined) return preflight;
+    return withCorsHeaders(request, options.allowedOrigins, await handleMcp(request));
   };
   return Object.assign(handle, { close: closeAll, [Symbol.asyncDispose]: closeAll });
 }

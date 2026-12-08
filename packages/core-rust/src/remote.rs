@@ -92,17 +92,40 @@ pub(crate) struct Rules<'a> {
     pub(crate) maximum_bytes: usize,
 }
 
+pub(crate) enum RequestOrigin {
+    Absent,
+    Single(HeaderValue),
+    Multiple,
+}
+
+pub(crate) fn request_origin(headers: &HeaderMap) -> RequestOrigin {
+    let mut values = headers.get_all(header::ORIGIN).iter();
+    let Some(first) = values.next() else {
+        return RequestOrigin::Absent;
+    };
+    if values.next().is_some() {
+        RequestOrigin::Multiple
+    } else {
+        RequestOrigin::Single(first.clone())
+    }
+}
+
 pub(crate) fn screen<B>(request: &Request<B>, rules: &Rules<'_>) -> Option<Rejection> {
     if !rules.methods.contains(request.method()) {
         return Some(Rejection::Method);
     }
-    if let Some(origin) = request.headers().get(header::ORIGIN)
-        && !rules
-            .allowed_origins
-            .iter()
-            .any(|allowed| allowed.as_bytes() == origin.as_bytes())
-    {
-        return Some(Rejection::Origin);
+    match request_origin(request.headers()) {
+        RequestOrigin::Absent => {}
+        RequestOrigin::Multiple => return Some(Rejection::Origin),
+        RequestOrigin::Single(origin) => {
+            if !rules
+                .allowed_origins
+                .iter()
+                .any(|allowed| allowed.as_bytes() == origin.as_bytes())
+            {
+                return Some(Rejection::Origin);
+            }
+        }
     }
     if request.method() == Method::GET || request.method() == Method::HEAD {
         return None;
@@ -155,6 +178,150 @@ async fn read_bounded(body: &mut RequestBody, maximum_bytes: usize) -> Result<St
 
 pub(crate) fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
+}
+
+fn is_http_token(text: &str) -> bool {
+    !text.is_empty()
+        && text.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
+fn cors_allow_headers(headers: &HeaderMap, fallback: &'static str) -> String {
+    let tokens: Vec<&str> = headers
+        .get_all(header::ACCESS_CONTROL_REQUEST_HEADERS)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .filter(|token| is_http_token(token))
+        .collect();
+    if tokens.is_empty() {
+        fallback.to_owned()
+    } else {
+        tokens.join(", ")
+    }
+}
+
+fn merge_vary(headers: &mut HeaderMap, additions: &[&str]) {
+    let mut values: Vec<String> = headers
+        .get_all(header::VARY)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(str::to_owned)
+        .collect();
+    for addition in additions {
+        if !values
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(addition))
+        {
+            values.push((*addition).to_owned());
+        }
+    }
+    if let Ok(value) = HeaderValue::from_str(&values.join(", ")) {
+        headers.insert(header::VARY, value);
+    }
+}
+
+pub(crate) fn cors_preflight<B>(
+    request: &Request<B>,
+    allowed_origins: &[String],
+    allow_methods: &'static str,
+    default_allow_headers: &'static str,
+) -> Option<Response<ResponseBody>> {
+    if request.method() != Method::OPTIONS {
+        return None;
+    }
+    let origin = match request_origin(request.headers()) {
+        RequestOrigin::Absent => return None,
+        RequestOrigin::Multiple => {
+            let mut response = empty_response(403);
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return Some(response);
+        }
+        RequestOrigin::Single(origin) => origin,
+    };
+    if !allowed_origins
+        .iter()
+        .any(|allowed| allowed.as_bytes() == origin.as_bytes())
+    {
+        let mut response = empty_response(403);
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Some(response);
+    }
+    let mut response = empty_response(204);
+    let headers = response.headers_mut();
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static(allow_methods),
+    );
+    let allow_headers = cors_allow_headers(request.headers(), default_allow_headers);
+    if let Ok(value) = HeaderValue::from_str(&allow_headers) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, value);
+    }
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static(crate::facts_generated::CORS_EXPOSE_HEADERS),
+    );
+    headers.insert(
+        header::VARY,
+        HeaderValue::from_static("Origin, Access-Control-Request-Headers"),
+    );
+    Some(response)
+}
+
+pub(crate) fn apply_cors_headers(
+    response: &mut Response<ResponseBody>,
+    origin: &RequestOrigin,
+    allowed_origins: &[String],
+) {
+    if allowed_origins.is_empty() {
+        return;
+    }
+    match origin {
+        RequestOrigin::Absent => {}
+        RequestOrigin::Multiple => return,
+        RequestOrigin::Single(origin) => {
+            if !allowed_origins
+                .iter()
+                .any(|allowed| allowed.as_bytes() == origin.as_bytes())
+            {
+                return;
+            }
+            let headers = response.headers_mut();
+            headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
+            headers.insert(
+                header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                HeaderValue::from_static(crate::facts_generated::CORS_EXPOSE_HEADERS),
+            );
+        }
+    }
+    merge_vary(response.headers_mut(), &["Origin"]);
 }
 
 pub(crate) fn json_response(status: u16, body: &Value) -> Response<ResponseBody> {

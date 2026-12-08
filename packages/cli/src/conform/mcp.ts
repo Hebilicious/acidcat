@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import { bundle, encodeMcpHeaderValue, MCP_EVENTS_EXTENSION, MCP_HEADER_MISMATCH, MCP_HEARTBEAT_MAX_MS, MCP_HEARTBEAT_MIN_MS, MCP_PROTOCOL_VERSION_KEY, MCP_SKILLS_EXTENSION, MCP_SUBSCRIPTION_ID, mcpNameParam, mcpParamHeaders, targetCatalog } from "@acid-cat/spec-ts";
+import { bundle, encodeMcpHeaderValue, MCP_CORS_ALLOW_METHODS, MCP_CORS_DEFAULT_ALLOW_HEADERS, MCP_EVENTS_EXTENSION, MCP_HEADER_MISMATCH, MCP_HEARTBEAT_MAX_MS, MCP_HEARTBEAT_MIN_MS, MCP_PROTOCOL_VERSION_KEY, MCP_SKILLS_EXTENSION, MCP_SUBSCRIPTION_ID, mcpNameParam, mcpParamHeaders, targetCatalog } from "@acid-cat/spec-ts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, expectToolHints, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import { checkCors } from "./cors.ts";
 import { checkPoll } from "./poll.ts";
 import type { PollSettings } from "./poll.ts";
 import { sseReader } from "./sse.ts";
@@ -35,6 +36,7 @@ export interface McpCheckOptions {
   readonly maximumBytes: number;
   readonly deadline: number;
   readonly signal?: AbortSignal | undefined;
+  readonly allowedOrigin?: string | undefined;
   readonly handshake: boolean;
   readonly poll: PollSettings;
   readonly webhook: WebhookSettings | undefined;
@@ -66,7 +68,9 @@ export async function checkMcp(url: string, options: McpCheckOptions): Promise<C
     expectEqual(response.headers.get("Allow"), "POST", "Allow");
   });
   await checks.run("an origin that is not allowed is rejected with 403", `${RULE}#http`, async (signal) => {
-    await rejection(await post(signal, { headers: { Origin: FORBIDDEN_ORIGIN }, body: "{}" }), 403);
+    const response = await post(signal, { headers: { Origin: FORBIDDEN_ORIGIN }, body: "{}" });
+    await rejection(response, 403);
+    expectEqual(response.headers.get("Access-Control-Allow-Origin"), null, "Access-Control-Allow-Origin");
   });
   await checks.run("a media type other than JSON is rejected with 415", `${RULE}#http`, async (signal) => {
     await rejection(await post(signal, { headers: { "Content-Type": "text/plain" }, body: "{}" }), 415);
@@ -86,6 +90,82 @@ export async function checkMcp(url: string, options: McpCheckOptions): Promise<C
     expectEqual(memberOf(await callWithArguments(signal, "fixture.pages", WHOLE_DECIMAL_PAGES), "structuredContent"), WHOLE_NUMBER_PAGE, "structuredContent with decimals");
     const fraction = await callWithArguments(signal, "fixture.pages", FRACTION_PAGES);
     expect(memberOf(fraction, "isError") === true, `2.5 must give an error result, got ${JSON.stringify(fraction)}`);
+  });
+
+  await checkCors(checks, {
+    rule: `${RULE}#http`,
+    preflightUrl: url,
+    allowMethods: MCP_CORS_ALLOW_METHODS,
+    defaultAllowHeaders: MCP_CORS_DEFAULT_ALLOW_HEADERS,
+    requestedHeaders: "Authorization, X-API-Key, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Param-On, x-d1-bookmark, Content-Type",
+    allowedOrigin: options.allowedOrigin,
+    normalWithoutOrigin: (signal) =>
+      post(signal, {
+        headers: { Accept: "application/json, text/event-stream", "MCP-Protocol-Version": EVENTS_REVISION, "Mcp-Method": "server/discover" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: "cors-no-origin", method: "server/discover", params: { _meta: META } }),
+      }),
+    actualRequests: [
+      {
+        name: "POST server/discover",
+        status: 200,
+        send: (signal, headers) =>
+          post(signal, {
+            headers: { Accept: "application/json, text/event-stream", "MCP-Protocol-Version": EVENTS_REVISION, "Mcp-Method": "server/discover", ...headers },
+            body: JSON.stringify({ jsonrpc: "2.0", id: "cors-discover", method: "server/discover", params: { _meta: META } }),
+          }),
+      },
+      {
+        name: "POST header mismatch (400)",
+        status: 400,
+        send: (signal, headers) =>
+          post(signal, {
+            headers: { Accept: "application/json, text/event-stream", "MCP-Protocol-Version": EVENTS_REVISION, "Mcp-Method": "tools/list", ...headers },
+            body: JSON.stringify({ jsonrpc: "2.0", id: "cors-mismatch", method: "server/discover", params: { _meta: META } }),
+          }),
+      },
+      {
+        name: "POST events/stream (SSE)",
+        status: 200,
+        send: (signal, headers) =>
+          post(signal, {
+            headers: {
+              Accept: "application/json, text/event-stream",
+              "MCP-Protocol-Version": EVENTS_REVISION,
+              "Mcp-Method": "events/stream",
+              "Mcp-Name": "fixture.ticks",
+              ...headers,
+            },
+            body: JSON.stringify({ jsonrpc: "2.0", id: "cors-stream", method: "events/stream", params: { name: "fixture.ticks", arguments: { count: 1 }, _meta: META } }),
+          }),
+      },
+      ...(options.handshake
+        ? [
+            {
+              name: "POST initialize (2025-11-25)",
+              status: 200,
+              send: (signal: AbortSignal, headers: Record<string, string>) =>
+                post(signal, {
+                  headers,
+                  body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: "cors-init",
+                    method: "initialize",
+                    params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "acid-cat-conform", version: "0.1.0" } },
+                  }),
+                }),
+            },
+            {
+              name: "POST notifications/initialized (2025-11-25)",
+              status: 202,
+              send: (signal: AbortSignal, headers: Record<string, string>) =>
+                post(signal, {
+                  headers: { "MCP-Protocol-Version": "2025-11-25", ...headers },
+                  body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+                }),
+            },
+          ]
+        : []),
+    ],
   });
 
   await checkHeaders(checks, url);

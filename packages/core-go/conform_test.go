@@ -32,6 +32,7 @@ const (
 	conformPollLeaseMs       = "1000"
 	conformWebhookMinTTLMs   = "1000"
 	conformWebhookMaxSubs    = "3"
+	conformAllowedOrigin     = "https://allowed.acid-cat.invalid"
 	conformInterruptDeadline = 10 * time.Second
 )
 
@@ -193,10 +194,11 @@ func generateTestCert(t *testing.T) (certPath, keyPath string) {
 
 func TestConformMCPOverHTTPWithHandshakePollAndWebhooks(t *testing.T) {
 	cert, key := generateTestCert(t)
-	server := startFixtureServer(t, "--webhook-ca", cert)
+	server := startFixtureServer(t, "--webhook-ca", cert, "--allowed-origin", conformAllowedOrigin)
 	args := []string{
 		"--mcp", server.url + "/mcp",
 		"--mcp-handshake",
+		"--allowed-origin", conformAllowedOrigin,
 		"--poll-buffer", conformPollBuffer,
 		"--poll-lease-mcp", server.url + "/mcp-lease",
 		"--poll-lease-ms", conformPollLeaseMs,
@@ -230,8 +232,8 @@ func TestConformMCPOverStdio(t *testing.T) {
 }
 
 func TestConformHTTP(t *testing.T) {
-	server := startFixtureServer(t)
-	assertConforms(t, []string{"--http", server.url + "/api"}, 20)
+	server := startFixtureServer(t, "--allowed-origin", conformAllowedOrigin)
+	assertConforms(t, []string{"--http", server.url + "/api", "--allowed-origin", conformAllowedOrigin}, 20)
 }
 
 func TestConformCLI(t *testing.T) {

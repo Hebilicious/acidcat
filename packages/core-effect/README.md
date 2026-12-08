@@ -265,7 +265,7 @@ Layer.launch(NodeServer.layer({ "/mcp": mcp, "/": http }, { port: 3000 })).pipe(
 
 - `NodeServer.serve(handler, options)` needs a `Scope`, gives `url` and `port`, and closes with the scope. `NodeServer.layer` serves while the layer is built; `Layer.launch` runs it until interrupted.
 - Both fail with `ServeError` when the server cannot listen.
-- `allowedOrigins` of `Mcp.toWebHandler` and `Http.toWebHandler` lists the origins that can call. A request with no `Origin` header is accepted. The default is no origin.
+- `allowedOrigins` of `Mcp.toWebHandler`, `Mcp.handle`, `Mcp.makeHandle`, `Mcp.withEvents`, `Http.toWebHandler` and `Http.handle` lists the origins that can call. When configured, both surfaces answer `OPTIONS` preflight requests from an allowed origin with 204 and `Access-Control-*` / `Vary` headers (echoing valid `Access-Control-Request-Headers` tokens before per-request layers run), emit `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin` on responses for allowed origins, and reject disallowed origins with 403. A request with no `Origin` header is accepted. The default is no origin.
 - `handler` is one handler, or handlers by path prefix. The longest prefix wins and `/` matches everything. Give the MCP handler its own prefix, because it answers on all paths. No match gives `404`; a rejected handler gives `500`.
 - A closed client connection aborts the request signal. Response headers go out before the first body chunk, so a server-sent events client sees the status early.
 

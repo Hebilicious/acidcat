@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 
+import { HTTP_CORS_ALLOW_METHODS, HTTP_CORS_DEFAULT_ALLOW_HEADERS } from "@acid-cat/spec-ts";
+
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import { checkCors } from "./cors.ts";
 import { sseReader } from "./sse.ts";
 import { checkWebSocketEvents } from "./ws.ts";
 
@@ -18,7 +21,10 @@ async function entriesOf(response: Response): Promise<readonly Entry[]> {
   return list;
 }
 
-export async function checkHttp(base: string, options: { readonly maximumBytes: number; readonly deadline: number; readonly signal?: AbortSignal | undefined }): Promise<Checks> {
+export async function checkHttp(
+  base: string,
+  options: { readonly maximumBytes: number; readonly deadline: number; readonly signal?: AbortSignal | undefined; readonly allowedOrigin?: string | undefined },
+): Promise<Checks> {
   const checks = new Checks("http", options.deadline, options.signal);
   const post = (signal: AbortSignal, id: string, body: unknown, headers: Record<string, string> = {}) =>
     fetch(`${base}/capabilities/${id}`, {
@@ -97,7 +103,9 @@ export async function checkHttp(base: string, options: { readonly maximumBytes: 
     await status(await fetch(`${base}/capabilities`, { method: "PUT", signal }), 405);
   });
   await checks.run("an origin that is not allowed is rejected with 403", `${RULE}#requests`, async (signal) => {
-    await status(await post(signal, "fixture.echo", { text: "x" }, { Origin: FORBIDDEN_ORIGIN }), 403);
+    const response = await post(signal, "fixture.echo", { text: "x" }, { Origin: FORBIDDEN_ORIGIN });
+    await status(response, 403);
+    expectEqual(response.headers.get("Access-Control-Allow-Origin"), null, "Access-Control-Allow-Origin");
   });
   await checks.run("a media type other than JSON is rejected with 415", `${RULE}#requests`, async (signal) => {
     await status(await post(signal, "fixture.echo", { text: "x" }, { "Content-Type": "text/plain" }), 415);
@@ -107,6 +115,32 @@ export async function checkHttp(base: string, options: { readonly maximumBytes: 
   });
   await checks.run("a body that is not UTF-8 is rejected with 400", `${RULE}#requests`, async (signal) => {
     await status(await post(signal, "fixture.echo", new Uint8Array([0x7b, 0xff, 0x7d])), 400);
+  });
+
+  await checkCors(checks, {
+    rule: `${RULE}#requests`,
+    preflightUrl: `${base}/capabilities/fixture.echo`,
+    allowMethods: HTTP_CORS_ALLOW_METHODS,
+    defaultAllowHeaders: HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+    requestedHeaders: "Authorization, X-API-Key, x-d1-bookmark, Content-Type",
+    allowedOrigin: options.allowedOrigin,
+    normalWithoutOrigin: (signal) => fetch(`${base}/capabilities`, { signal }),
+    actualRequests: [
+      { name: "GET /capabilities", status: 200, send: (signal, headers) => fetch(`${base}/capabilities`, { headers, signal }) },
+      { name: "POST /capabilities/fixture.echo", status: 200, send: (signal, headers) => post(signal, "fixture.echo", { text: "cors" }, headers) },
+      { name: "POST /capabilities/fixture.echo (invalid-input)", status: 422, send: (signal, headers) => post(signal, "fixture.echo", { text: 1 }, headers) },
+      {
+        name: "POST /events/fixture.ticks (SSE)",
+        status: 200,
+        send: (signal, headers) =>
+          fetch(`${base}/events/fixture.ticks`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...headers },
+            body: JSON.stringify({ count: 1 }),
+            signal,
+          }),
+      },
+    ],
   });
 
   await checkEvents(checks, base);

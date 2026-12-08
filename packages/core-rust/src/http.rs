@@ -10,14 +10,15 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::app::Application;
+use crate::facts_generated::{HTTP_CORS_ALLOW_METHODS, HTTP_CORS_DEFAULT_ALLOW_HEADERS};
 use crate::http_ws;
 use crate::outcome::{CallFailure, Kind, Outcome};
 #[cfg(feature = "native")]
 use crate::remote::close_with_server;
 use crate::remote::{
     Contexts, DEFAULT_MAXIMUM_BYTES, Handler, KEEPALIVE, OnDrop, Refusal, Rejection, RequestBody,
-    ResponseBody, Rules, empty_response, header_text, json_response, read_request, screen,
-    sse_message, sse_response,
+    ResponseBody, Rules, apply_cors_headers, cors_preflight, empty_response, header_text,
+    json_response, read_request, request_origin, screen, sse_message, sse_response,
 };
 use crate::session::{DEFAULT_BUFFER_LIMIT, Session, SubscribeOptions};
 use crate::subscription::Occurrence;
@@ -154,7 +155,27 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
                 return response;
             }
         }
-        let (parts, text) = match read_request(request, &rules).await {
+        if let Some(preflight) = cors_preflight(
+            &request,
+            &options.allowed_origins,
+            HTTP_CORS_ALLOW_METHODS,
+            HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+        ) {
+            return preflight;
+        }
+        let origin = request_origin(request.headers());
+        let mut response = self.handle_http(request, &rules).await;
+        apply_cors_headers(&mut response, &origin, &options.allowed_origins);
+        response
+    }
+
+    async fn handle_http(
+        &self,
+        request: Request<RequestBody>,
+        rules: &Rules<'_>,
+    ) -> Response<ResponseBody> {
+        let options = &self.options;
+        let (parts, text) = match read_request(request, rules).await {
             Ok(read) => read,
             Err(rejection) => return rejected(rejection),
         };

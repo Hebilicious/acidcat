@@ -27,11 +27,11 @@ The CLI surface serves the catalog of a target as a command line. Each capabilit
 
 ## MCP
 
-The MCP surface serves the catalog of a target as a Model Context Protocol server, through HTTP or through stdio. Each available capability is a tool with the id as its name. The tool gives the hints of the capability as `readOnlyHint`, `destructiveHint` and `idempotentHint`. A failure is a tool result with `isError: true`. Events use the MCP events extension, with push, poll and webhook delivery. A target can also serve **skills**, the instructions for agents that go with its tools, through the MCP Skills extension: the catalog names them in `options.mcp.skills`, and the application gives their files. See the [MCP surface](/spec/surfaces/mcp/).
+The MCP surface serves the catalog of a target as a Model Context Protocol server, through HTTP or through stdio. Each available capability is a tool with the id as its name. The tool gives the hints of the capability as `readOnlyHint`, `destructiveHint` and `idempotentHint`. A failure is a tool result with `isError: true`. Events use the MCP events extension, with push, poll and webhook delivery. A target can also serve **skills**, the instructions for agents that go with its tools, through the MCP Skills extension: the catalog names them in `options.mcp.skills`, and the application gives their files. Through HTTP, configuring allowed origins enables CORS preflight (`OPTIONS`) and `Access-Control-*` headers. See the [MCP surface](/spec/surfaces/mcp/).
 
 ## HTTP
 
-The HTTP surface serves the catalog of a target as JSON through HTTP, for any HTTP client. `GET {base}/capabilities` lists the capabilities, and `POST {base}/capabilities/{id}` calls one with the input as the body. A result has the status 200. Each kind of call failure has its own status, for example 422 for `invalid-input`. `POST {base}/events/{id}` subscribes to an event as a stream of server-sent events, and `GET {base}/events` with `Upgrade: websocket` multiplexes subscriptions over one WebSocket connection. See the [HTTP surface](/spec/surfaces/http/).
+The HTTP surface serves the catalog of a target as JSON through HTTP, for any HTTP client. `GET {base}/capabilities` lists the capabilities, and `POST {base}/capabilities/{id}` calls one with the input as the body. A result has the status 200. Each kind of call failure has its own status, for example 422 for `invalid-input`. `POST {base}/events/{id}` subscribes to an event as a stream of server-sent events, and `GET {base}/events` with `Upgrade: websocket` multiplexes subscriptions over one WebSocket connection. Configuring allowed origins enables CORS preflight (`OPTIONS`) and `Access-Control-*` headers. See the [HTTP surface](/spec/surfaces/http/).
 
 ## WebMCP
 

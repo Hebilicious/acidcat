@@ -16,6 +16,7 @@ import (
 	"time"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/remote"
 )
 
 func TestHeaderDecodingAndMatching(t *testing.T) {
@@ -261,5 +262,66 @@ func TestTextOnlyAndSkillsAndConcurrentPollLease(t *testing.T) {
 		if !ok || idI != id0 {
 			t.Fatalf("expected shared lease id %q, got %q", id0, idI)
 		}
+	}
+}
+
+func TestMCPCORSPreflightSkipsAuthAndRefusalMergesVary(t *testing.T) {
+	app, err := acidcat.NewApp[struct{}]().
+		Target("mcp", "mcp").
+		Capability(
+			acidcat.NewCapability[struct{}, acidcat.NoInput, map[string]any, acidcat.NoFailure]("test.ok", "OK.").
+				Audience("mcp").
+				Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (map[string]any, error) {
+					return map[string]any{"ok": true}, nil
+				}),
+		).
+		Build()
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	origin := "https://app.example.com"
+	calls := 0
+	opts := NewOptions("test", "1.0.0")
+	opts.AllowedOrigins = []string{origin}
+	surface := WithRequestContext(app, func(_ *http.Request) (struct{}, *remote.Refusal) {
+		calls++
+		return struct{}{}, remote.NewRefusal(http.StatusUnauthorized, "Give a token.").
+			Header("WWW-Authenticate", "Bearer").
+			Header("Vary", "Accept-Encoding")
+	}, opts)
+	defer surface.Close()
+
+	req := httptest.NewRequest(http.MethodOptions, "http://localhost/mcp", nil)
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Access-Control-Request-Headers", "Authorization, bad header, Mcp-Param-On")
+	rec := httptest.NewRecorder()
+	surface.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Headers"); got != "Authorization, Mcp-Param-On" {
+		t.Fatalf("expected filtered headers, got %q", got)
+	}
+	if calls != 0 {
+		t.Fatalf("preflight should not invoke request context, got %d calls", calls)
+	}
+
+	refusedReq := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", strings.NewReader("{}"))
+	refusedReq.Header.Set("Origin", origin)
+	refusedReq.Header.Set("Content-Type", "application/json")
+	refusedRec := httptest.NewRecorder()
+	surface.ServeHTTP(refusedRec, refusedReq)
+	if refusedRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", refusedRec.Code)
+	}
+	if got := refusedRec.Header().Get("Access-Control-Allow-Origin"); got != origin {
+		t.Fatalf("expected ACAO %q, got %q", origin, got)
+	}
+	vary := strings.ToLower(refusedRec.Header().Get("Vary"))
+	if !strings.Contains(vary, "origin") || !strings.Contains(vary, "accept-encoding") {
+		t.Fatalf("expected Vary to contain Origin and Accept-Encoding, got %q", refusedRec.Header().Get("Vary"))
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 context call, got %d", calls)
 	}
 }

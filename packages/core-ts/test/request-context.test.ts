@@ -275,3 +275,51 @@ test("refuse gives a refusal that isRefusal tells from a context, and throws a R
   assert.equal(refuse(400, "No.").status, 400);
   assert.equal(refuse(599, "No.").status, 599);
 });
+
+test("CORS preflight skips createContext and a refusal from an allowed origin keeps CORS headers and merges Vary", async () => {
+  const origin = "https://app.example.com";
+  let called = 0;
+  const createContext = () => {
+    called += 1;
+    return refuse(401, "Give a token.", { "WWW-Authenticate": "Bearer", Vary: "Accept-Encoding" });
+  };
+  const http = httpHandler(app, { allowedOrigins: [origin], toJsonSchema, createContext });
+  await using mcp = mcpHandler(app, { name: "who", version: "0.0.0", allowedOrigins: [origin], toJsonSchema, createContext });
+
+  for (const [handler, url, methods] of [
+    [http, "https://who.example/capabilities/caller.get", "GET, POST"],
+    [mcp, "https://who.example/mcp", "POST"],
+  ] as const) {
+    const preflight = await handler(
+      new Request(url, {
+        method: "OPTIONS",
+        headers: { Origin: origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "Authorization, X-API-Key, bad header" },
+      }),
+    );
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), origin);
+    assert.equal(preflight.headers.get("Access-Control-Allow-Methods"), methods);
+    assert.equal(preflight.headers.get("Access-Control-Allow-Headers"), "Authorization, X-API-Key");
+    assert.equal(preflight.headers.get("Access-Control-Expose-Headers"), "*");
+    assert.equal(called, 0);
+  }
+
+  const httpRefused = await http(new Request("https://who.example/capabilities", { headers: { Origin: origin } }));
+  assert.equal(httpRefused.status, 401);
+  assert.equal(httpRefused.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.equal(httpRefused.headers.get("Access-Control-Expose-Headers"), "*");
+  assert.equal(httpRefused.headers.get("Vary"), "Accept-Encoding, Origin");
+
+  const mcpRefused = await mcp(
+    new Request("https://who.example/mcp", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: "{}",
+    }),
+  );
+  assert.equal(mcpRefused.status, 401);
+  assert.equal(mcpRefused.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.equal(mcpRefused.headers.get("Access-Control-Expose-Headers"), "*");
+  assert.equal(mcpRefused.headers.get("Vary"), "Accept-Encoding, Origin");
+  assert.equal(called, 2);
+});

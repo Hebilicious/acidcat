@@ -6,6 +6,8 @@ import {
   byCodePoint,
   canonicalJson,
   cliFlags,
+  corsAllowHeaders,
+  mergeVaryHeader,
   ownMember,
   resolveType,
   typesUsedBy,
@@ -383,4 +385,13 @@ test("HTTP WebSocket protocol messages parse, format, merge headers safely and t
   const truncated = httpWsCloseReason(emoji);
   assert.ok(new TextEncoder().encode(truncated).byteLength <= 123);
   assert.equal(truncated, "🙂".repeat(30));
+});
+
+test("CORS header helpers filter invalid tokens and merge Vary without duplicates", () => {
+  assert.equal(corsAllowHeaders(null, "Content-Type, Authorization"), "Content-Type, Authorization");
+  assert.equal(corsAllowHeaders("  ", "Content-Type"), "Content-Type");
+  assert.equal(corsAllowHeaders("Authorization, X-API-Key, bad header, x-d1-bookmark", "Content-Type"), "Authorization, X-API-Key, x-d1-bookmark");
+  assert.equal(corsAllowHeaders("not valid, also/bad", "Content-Type"), "Content-Type");
+  assert.equal(mergeVaryHeader(null, ["Origin"]), "Origin");
+  assert.equal(mergeVaryHeader("Accept-Encoding, origin", ["Origin", "Access-Control-Request-Headers"]), "Accept-Encoding, origin, Access-Control-Request-Headers");
 });

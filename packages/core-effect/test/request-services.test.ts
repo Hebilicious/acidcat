@@ -178,3 +178,79 @@ test("a refusal needs a status from 400 to 599", () => {
   assert.throws(() => Remote.refuse(600, "Not a status."), RangeError);
   assert.doesNotThrow(() => Remote.refuse(403, "No."));
 });
+
+test("CORS preflight skips per-request layers, refusals keep CORS headers with merged Vary, and handle/withEvents emit CORS headers", async () => {
+  let built = 0;
+  const refusingLayer = Layer.effect(
+    Caller,
+    Effect.suspend(() => {
+      built += 1;
+      return Remote.refuse(401, "Give a token.", { "WWW-Authenticate": "Bearer", Vary: "Accept-Encoding" });
+    }),
+  );
+  const http = Http.toWebHandler(app, refusingLayer, { allowedOrigins: [ORIGIN], services: "per-request" });
+  const mcp = Mcp.toWebHandler(app, refusingLayer, { name: "who", version: "0.0.0", allowedOrigins: [ORIGIN], services: "per-request" });
+  const withEvents = Mcp.withEvents(
+    app,
+    Layer.succeed(Caller, { name: "ada" }),
+    async () => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), { status: 200, headers: { "Content-Type": "application/json", Vary: "Accept" } }),
+    { allowedOrigins: [ORIGIN] },
+  );
+  try {
+    const httpPreflight = await http(
+      new Request("https://who.example/capabilities", {
+        method: "OPTIONS",
+        headers: { Origin: ORIGIN, "Access-Control-Request-Headers": "Authorization, x-d1-bookmark, bad header" },
+      }),
+    );
+    assert.equal(httpPreflight.status, 204);
+    assert.equal(httpPreflight.headers.get("Access-Control-Allow-Headers"), "Authorization, x-d1-bookmark");
+    assert.equal(httpPreflight.headers.get("Access-Control-Expose-Headers"), "*");
+
+    const mcpPreflight = await mcp(new Request("https://who.example/mcp", { method: "OPTIONS", headers: { Origin: ORIGIN } }));
+    assert.equal(mcpPreflight.status, 204);
+    assert.equal(mcpPreflight.headers.get("Access-Control-Allow-Methods"), "POST");
+    assert.equal(built, 0);
+
+    const httpRefused = await http(new Request("https://who.example/capabilities", { headers: { Origin: ORIGIN } }));
+    assert.equal(httpRefused.status, 401);
+    assert.equal(httpRefused.headers.get("Access-Control-Allow-Origin"), ORIGIN);
+    assert.equal(httpRefused.headers.get("Access-Control-Expose-Headers"), "*");
+    assert.equal(httpRefused.headers.get("Vary"), "Accept-Encoding, Origin");
+
+    const mcpRefused = await mcp(
+      new Request("https://who.example/mcp", { method: "POST", headers: { Origin: ORIGIN, "Content-Type": "application/json" }, body: "{}" }),
+    );
+    assert.equal(mcpRefused.status, 401);
+    assert.equal(mcpRefused.headers.get("Access-Control-Allow-Origin"), ORIGIN);
+    assert.equal(mcpRefused.headers.get("Vary"), "Accept-Encoding, Origin");
+
+    const handledHttp = await Effect.runPromise(
+      Http.handle(app, new Request("https://who.example/capabilities", { headers: { Origin: ORIGIN } }), { allowedOrigins: [ORIGIN] }).pipe(
+        Effect.provideService(Caller, { name: "ada" }),
+      ),
+    );
+    assert.equal(handledHttp.headers.get("Access-Control-Allow-Origin"), ORIGIN);
+    assert.equal(handledHttp.headers.get("Vary"), "Origin");
+
+    const handledMcpPreflight = await Effect.runPromise(
+      Mcp.handle(app, new Request("https://who.example/mcp", { method: "OPTIONS", headers: { Origin: ORIGIN } }), { name: "who", version: "0.0.0", allowedOrigins: [ORIGIN] }).pipe(
+        Effect.provideService(Caller, { name: "ada" }),
+      ),
+    );
+    assert.equal(handledMcpPreflight.status, 204);
+    assert.equal(handledMcpPreflight.headers.get("Access-Control-Allow-Origin"), ORIGIN);
+
+    const eventsPreflight = await withEvents(new Request("https://who.example/mcp", { method: "OPTIONS", headers: { Origin: ORIGIN } }));
+    assert.equal(eventsPreflight.status, 204);
+    assert.equal(eventsPreflight.headers.get("Access-Control-Allow-Origin"), ORIGIN);
+
+    const eventsAnswer = await withEvents(mcpRequest("tools/list", {}, { headers: { Origin: ORIGIN } }));
+    assert.equal(eventsAnswer.status, 200);
+    assert.equal(eventsAnswer.headers.get("Access-Control-Allow-Origin"), ORIGIN);
+    assert.equal(eventsAnswer.headers.get("Vary"), "Accept, Origin");
+  } finally {
+    await mcp.dispose();
+    await withEvents.dispose();
+  }
+});

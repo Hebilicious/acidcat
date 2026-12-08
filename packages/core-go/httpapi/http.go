@@ -106,6 +106,11 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if remote.HandleCORSPreflight(w, r, s.options.AllowedOrigins, facts.HTTPCORSAllowMethods, facts.HTTPCORSDefaultAllowHeaders) {
+		return
+	}
+	remote.ApplyCORSHeaders(w, r, s.options.AllowedOrigins)
+
 	text, rej := remote.ReadRequest(r, rules)
 	if rej != remote.RejectionNone {
 		writeRejected(w, rej)

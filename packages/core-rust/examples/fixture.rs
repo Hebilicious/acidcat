@@ -868,10 +868,16 @@ async fn main() {
         Some("serve") => {
             use acid_cat_core::http::{HttpOptions, HttpSurface};
             use acid_cat_core::mcp::{McpOptions, McpSurface, Principal, WebhookOptions};
+            let allowed_origins: Vec<String> = args
+                .windows(2)
+                .filter(|pair| pair[0] == "--allowed-origin")
+                .map(|pair| pair[1].clone())
+                .collect();
             let http = HttpSurface::new(
                 app.clone(),
                 context.clone(),
                 HttpOptions {
+                    allowed_origins: allowed_origins.clone(),
                     base: "/api".into(),
                     ..HttpOptions::default()
                 },
@@ -904,6 +910,7 @@ async fn main() {
                 app.clone(),
                 context.clone(),
                 McpOptions {
+                    allowed_origins,
                     poll: poll(),
                     principal: Some(principal),
                     webhooks,

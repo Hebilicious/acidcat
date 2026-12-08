@@ -186,6 +186,7 @@ The server serves the extension only in revision `2026-07-28`, and only if its t
 - Each request has its own session. The session closes when the response is complete.
 - When the client closes the request of a call, the call is cancelled.
 - The server accepts requests that have no `Origin` header.
+- **CORS.** The server follows the CORS rules of [Remote surfaces](README.md#remote-surfaces). On an `OPTIONS` preflight from an allowed origin, `Access-Control-Allow-Methods` is `POST`, the default `Access-Control-Allow-Headers` when `Access-Control-Request-Headers` is absent is `Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name`, and `Access-Control-Expose-Headers` is `*`. Normal responses from an allowed origin (including streams, errors, refusals, and earlier-revision handshake responses) include `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin`. Echoing `Access-Control-Request-Headers` allows dynamic `Mcp-Param-{Name}` headers and deployment-specific headers without extra configuration.
 - A request to the URL of the [Server Card](#server-card) is not a JSON-RPC request. That section gives its answers.
 
 The server rejects requests as follows. Each rejection has the header `Cache-Control: no-store`.

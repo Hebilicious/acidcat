@@ -27,11 +27,12 @@ function assertConforms(results: readonly Check[], minimum: number) {
 const TASK_TEST_TIMEOUT = Number(process.env.TEST_TIMEOUT_MS ?? Number.POSITIVE_INFINITY);
 const CONFORM_TIMEOUT = 2 * TASK_TEST_TIMEOUT;
 
+const ALLOWED_ORIGIN = "https://allowed.acid-cat.invalid";
 const certificate = testCertificate();
 const mcp = Mcp.toWebHandler(fixture, Layer.fresh(fixtureLayer), {
   name: "fixture",
   version: "0.0.0",
-  allowedOrigins: [],
+  allowedOrigins: [ALLOWED_ORIGIN],
   poll: POLL,
   principal: principalOf,
   webhooks: {
@@ -52,7 +53,7 @@ before(async () => {
       {
         "/mcp": Mcp.withHandshake(mcp),
         "/mcp-lease": mcpLease,
-        "/api": Http.toWebHandler(fixture, Layer.fresh(fixtureLayer), { allowedOrigins: [], base: "/api" }),
+        "/api": Http.toWebHandler(fixture, Layer.fresh(fixtureLayer), { allowedOrigins: [ALLOWED_ORIGIN], base: "/api" }),
         "/cli": Http.toWebHandler(fixture, Layer.fresh(Layer.mergeAll(switchLayer, holdsLayer(fileMarker), watchersLayer(fileMarker))), {
           allowedOrigins: [],
           base: "/cli",
@@ -73,7 +74,7 @@ after(async () => {
 
 describe("the Effect core passes acid-cat conform", { concurrency: true }, () => {
   test("through MCP over HTTP, with the handshake, poll and webhook delivery", { timeout: CONFORM_TIMEOUT }, async (t) => {
-    const results = await conform({ signal: t.signal, mcp: `${url}/mcp`, mcpHandshake: true, poll: POLL, pollLease: { mcp: `${url}/mcp-lease`, leaseMs: POLL_LEASE_MS }, webhook: { principal: "conform", otherPrincipal: "conform-other", ...certificate, ...WEBHOOK_LIMITS } });
+    const results = await conform({ signal: t.signal, mcp: `${url}/mcp`, mcpHandshake: true, allowedOrigin: ALLOWED_ORIGIN, poll: POLL, pollLease: { mcp: `${url}/mcp-lease`, leaseMs: POLL_LEASE_MS }, webhook: { principal: "conform", otherPrincipal: "conform-other", ...certificate, ...WEBHOOK_LIMITS } });
     assertConforms(results, 60);
     assert.ok(results.some((result) => result.rule === "spec/surfaces/mcp.md#server-card"), "the default Server Card is checked");
   });
@@ -83,7 +84,7 @@ describe("the Effect core passes acid-cat conform", { concurrency: true }, () =>
   });
 
   test("through HTTP", { timeout: CONFORM_TIMEOUT }, async (t) => {
-    assertConforms(await conform({ signal: t.signal, http: `${url}/api` }), 20);
+    assertConforms(await conform({ signal: t.signal, http: `${url}/api`, allowedOrigin: ALLOWED_ORIGIN }), 20);
   });
 
   test("through the command line", { timeout: CONFORM_TIMEOUT }, async (t) => {

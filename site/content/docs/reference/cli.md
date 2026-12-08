@@ -14,7 +14,7 @@ acid-cat format [--write] <catalog.json ...>
 acid-cat generate <catalog.json> --core effect|ts|rust|go --out <file> [--check]
 acid-cat target <catalog.json> <target>
 acid-cat conform --mcp <url> [--mcp-handshake] --mcp-stdio "<command>" --http <url> --cli "<command>" --webmcp <url> \
-  [--deadline <ms>] [--max-bytes <n>] [--output json] \
+  [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json] \
   [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] \
   [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>] \
   [--webhook-other-principal <name>] [--webhook-min-ttl-ms <ms>] [--webhook-max-ttl-ms <ms>] [--webhook-max-subscriptions <n>]
@@ -101,6 +101,7 @@ Tests a running implementation of the [conformance fixture](/spec/conformance/#t
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |
 | `--max-bytes <n>` | `maximumBytes` | The body limit of the remote surfaces, in bytes. The default is 1 048 576 |
+| `--allowed-origin <origin>` | `allowedOrigin` | An origin that the remote surfaces allow. With it, conform checks CORS preflight and response headers |
 | `--poll-buffer <n>` | `poll.bufferLimit` | The poll buffer size of the deployment, from 1 to 97 |
 | `--poll-lease-mcp <url>`, `--poll-lease-ms <ms>` | `pollLease: { mcp, leaseMs }` | An MCP server through HTTP with a poll lease time shorter than the deadline, and that lease time. Give both together |
 | `--webhook-principal <name>`, `--webhook-cert <file>`, `--webhook-key <file>` | `webhook: { principal, cert, key }`, with the PEM text | Test webhook delivery. Give all three together |

@@ -1,6 +1,6 @@
 import { createHttpWebSocket, serveHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, WsSession } from "@acid-cat/shared-ts/http-ws";
-import { admitted, jsonResponse, pathUnder } from "@acid-cat/shared-ts/remote";
+import { admitted, corsPreflight, jsonResponse, pathUnder, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import { callFailure, HTTP_STATUS, httpEventMessage, httpStatus, isCallFailure, isHttpWsUpgrade, KEEPALIVE_MS } from "@acid-cat/spec-ts";
 import type { CallFailure } from "@acid-cat/spec-ts";
 import { Cause, Effect, Exit, Layer, Scope, Stream } from "effect";
@@ -120,9 +120,11 @@ function webHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequ
 
   const handleRequest = async (request: Request): Promise<Response> => {
     if (isHttpWsUpgrade(request)) return ws.handleUpgrade(request);
+    const preflight = corsPreflight("http", request, options.allowedOrigins);
+    if (preflight !== undefined) return preflight;
     const body = await admitted("http", request, options);
-    if (body instanceof Response) return body;
-    return answer(request, (scope) => respond(app, request, body.text, options, scope));
+    const response = body instanceof Response ? body : await answer(request, (scope) => respond(app, request, body.text, options, scope));
+    return withCorsHeaders(request, options.allowedOrigins, response);
   };
 
   const handler: WebHandler = Object.assign(handleRequest, { webSocket: ws.serve });
@@ -235,11 +237,14 @@ const openWsSession = <R>(app: App.App<R>, options: Options, release: () => Prom
  * A host that builds the services itself provides them to this Effect. The services must stay open until the stream
  * of a subscription ends.
  */
-export const handle = <R>(app: App.App<R>, request: Request, options: Options): Effect.Effect<Response, never, R> =>
-  Effect.flatMap(
+export const handle = <R>(app: App.App<R>, request: Request, options: Options): Effect.Effect<Response, never, R> => {
+  const preflight = corsPreflight("http", request, options.allowedOrigins);
+  if (preflight !== undefined) return Effect.succeed(preflight);
+  return Effect.flatMap(
     Effect.promise(() => admitted("http", request, options)),
     (body) => (body instanceof Response ? Effect.succeed(body) : Effect.flatMap(Scope.make(), (scope) => respond(app, request, body.text, options, scope))),
-  );
+  ).pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, response)));
+};
 
 const respond = <R>(app: App.App<R>, request: Request, body: string, options: Options, scope: Scope.Closeable): Effect.Effect<Response, never, R> =>
   Effect.gen(function* () {

@@ -22,6 +22,8 @@ function assertConforms(results: readonly Check[], minimum: number) {
   assert.ok(results.length >= minimum, `${results.length} checks, expected ${minimum} or more`);
 }
 
+const ALLOWED_ORIGIN = "https://allowed.acid-cat.invalid";
+
 describe("the TypeScript core passes acid-cat conform", { concurrency: true }, () => {
   const certificate = testCertificate();
   let mcp: McpHandler | undefined;
@@ -38,10 +40,10 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: true }, (
       signingKeys: [testSigningKey("fixture-1"), testSigningKey("fixture-2")],
       egressIpRanges: ["203.0.113.0/24", "2001:db8::/32"],
     });
-    mcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...options(), poll: POLL, principal: principalOf, webhooks });
-    mcpLease = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...options(), poll: { leaseMs: POLL_LEASE_MS } });
+    mcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [ALLOWED_ORIGIN], ...options(), poll: POLL, principal: principalOf, webhooks });
+    mcpLease = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [ALLOWED_ORIGIN], ...options(), poll: { leaseMs: POLL_LEASE_MS } });
     const cli = httpHandler(fixture, { allowedOrigins: [], target: "cli", base: "/cli", ...options(new Holds(fileMarker), new Watchers(fileMarker, { keepAlive: false })) });
-    served = await serve({ "/mcp": mcpHandshake(mcp), "/mcp-lease": mcpLease, "/api": httpHandler(fixture, { allowedOrigins: [], base: "/api", ...options() }), "/cli": cli }, { port: 0 });
+    served = await serve({ "/mcp": mcpHandshake(mcp), "/mcp-lease": mcpLease, "/api": httpHandler(fixture, { allowedOrigins: [ALLOWED_ORIGIN], base: "/api", ...options() }), "/cli": cli }, { port: 0 });
     url = served.url;
   });
 
@@ -52,7 +54,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: true }, (
   });
 
   test("through MCP over HTTP, with the handshake, poll and webhook delivery", { timeout }, async (t) => {
-    const results = await conform({ signal: t.signal, mcp: `${url}/mcp`, mcpHandshake: true, poll: POLL, pollLease: { mcp: `${url}/mcp-lease`, leaseMs: POLL_LEASE_MS }, webhook: { principal: "conform", otherPrincipal: "conform-other", ...certificate, ...WEBHOOK_LIMITS } });
+    const results = await conform({ signal: t.signal, mcp: `${url}/mcp`, mcpHandshake: true, allowedOrigin: ALLOWED_ORIGIN, poll: POLL, pollLease: { mcp: `${url}/mcp-lease`, leaseMs: POLL_LEASE_MS }, webhook: { principal: "conform", otherPrincipal: "conform-other", ...certificate, ...WEBHOOK_LIMITS } });
     assertConforms(results, 60);
     assert.ok(results.some((result) => result.rule === "spec/surfaces/mcp.md#server-card"), "the default Server Card is checked");
   });
@@ -62,7 +64,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: true }, (
   });
 
   test("through HTTP", { timeout }, async (t) => {
-    assertConforms(await conform({ signal: t.signal, http: `${url}/api` }), 20);
+    assertConforms(await conform({ signal: t.signal, http: `${url}/api`, allowedOrigin: ALLOWED_ORIGIN }), 20);
   });
 
   test("through the command line", { timeout }, async (t) => {

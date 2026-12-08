@@ -194,6 +194,7 @@ const conformCommand = Command.make(
       Flag.optional,
     ),
     maximumBytes: Flag.Int("max-bytes").pipe(Flag.withDescription("The body limit of the remote surfaces"), Flag.withDefault(1_048_576)),
+    allowedOrigin: url("allowed-origin", "An origin that the remote surfaces allow. With it, conform checks CORS preflight and response headers"),
     deadline: Flag.Int("deadline").pipe(
       Flag.withDescription("The time, in milliseconds, that each check has to settle. A check that does not settle in this time fails"),
       Flag.withDefault(DEADLINE),
@@ -243,6 +244,7 @@ const conformCommand = Command.make(
         pollLease: Option.isSome(options.pollLeaseMcp) && Option.isSome(options.pollLeaseMs) ? { mcp: options.pollLeaseMcp.value, leaseMs: options.pollLeaseMs.value } : undefined,
         webhook,
         maximumBytes: options.maximumBytes,
+        allowedOrigin: value(options.allowedOrigin),
         deadline: options.deadline,
       }),
     );

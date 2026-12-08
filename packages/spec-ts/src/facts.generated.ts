@@ -142,6 +142,16 @@ export const MCP_SERVER_CARD_CORS_HEADERS = {
   "Access-Control-Expose-Headers": "ETag",
 } as const;
 
+export const CORS_EXPOSE_HEADERS = "*";
+
+export const HTTP_CORS_ALLOW_METHODS = "GET, POST";
+
+export const HTTP_CORS_DEFAULT_ALLOW_HEADERS = "Content-Type, Authorization, Last-Event-ID";
+
+export const MCP_CORS_ALLOW_METHODS = "POST";
+
+export const MCP_CORS_DEFAULT_ALLOW_HEADERS = "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name";
+
 export const MCP_SERVER_CARD_NAME_MIN_LENGTH = 3;
 
 export const MCP_SERVER_CARD_NAME_MAX_LENGTH = 200;

@@ -1,4 +1,15 @@
-import { httpRejectionStatus, MCP_REJECTIONS, screenRequest } from "@acid-cat/spec-ts";
+import {
+  CORS_EXPOSE_HEADERS,
+  corsAllowHeaders,
+  HTTP_CORS_ALLOW_METHODS,
+  HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+  httpRejectionStatus,
+  MCP_CORS_ALLOW_METHODS,
+  MCP_CORS_DEFAULT_ALLOW_HEADERS,
+  MCP_REJECTIONS,
+  mergeVaryHeader,
+  screenRequest,
+} from "@acid-cat/spec-ts";
 import type { Rejection } from "@acid-cat/spec-ts";
 
 import { readBounded } from "./request-body.ts";
@@ -20,6 +31,40 @@ export function refusalResponse(refusal: { readonly status: number; readonly mes
 export interface Screening {
   readonly allowedOrigins?: readonly string[] | undefined;
   readonly maximumBytes?: number | undefined;
+}
+
+export function corsPreflight(surface: "http" | "mcp", request: Request, allowedOrigins: readonly string[] | undefined): Response | undefined {
+  if (request.method !== "OPTIONS") return undefined;
+  const origin = request.headers.get("Origin");
+  if (origin === null) return undefined;
+  const allowed = allowedOrigins ?? [];
+  if (!allowed.includes(origin)) return new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
+  const allowMethods = surface === "http" ? HTTP_CORS_ALLOW_METHODS : MCP_CORS_ALLOW_METHODS;
+  const defaultHeaders = surface === "http" ? HTTP_CORS_DEFAULT_ALLOW_HEADERS : MCP_CORS_DEFAULT_ALLOW_HEADERS;
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Methods": allowMethods,
+      "Access-Control-Allow-Headers": corsAllowHeaders(request.headers.get("Access-Control-Request-Headers"), defaultHeaders),
+      "Access-Control-Expose-Headers": CORS_EXPOSE_HEADERS,
+      Vary: "Origin, Access-Control-Request-Headers",
+    },
+  });
+}
+
+export function withCorsHeaders(request: Request, allowedOrigins: readonly string[] | undefined, response: Response): Response {
+  const allowed = allowedOrigins ?? [];
+  if (allowed.length === 0) return response;
+  const origin = request.headers.get("Origin");
+  if (origin !== null && !allowed.includes(origin)) return response;
+  const headers = new Headers(response.headers);
+  if (origin !== null) {
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Access-Control-Expose-Headers", CORS_EXPOSE_HEADERS);
+  }
+  headers.set("Vary", mergeVaryHeader(headers.get("Vary"), ["Origin"]));
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
 export async function admitted(surface: "http" | "mcp", request: Request, options: Screening): Promise<Response | { readonly text: string }> {
