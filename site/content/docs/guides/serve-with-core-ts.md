@@ -112,6 +112,7 @@ console.log(server.url); // http://127.0.0.1:3000
 ```
 
 - `serve` takes one handler, or handlers by path prefix. The longest matching prefix wins. Give the MCP handler its own prefix, because it answers on every path.
+- `allowedOrigins` lists the origins that can call `mcpHandler` and `httpHandler` (empty by default). When configured, both handlers answer `OPTIONS` preflight requests from allowed origins with 204 and emit `Access-Control-*` and `Vary: Origin` headers on responses.
 - `hostname` is `127.0.0.1` by default. Use `0.0.0.0` or `::` to accept connections from the network.
 - `server.close()` ends each open subscription as complete, and answers each call in progress before it resolves.
 

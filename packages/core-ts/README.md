@@ -359,7 +359,7 @@ const server = await serve({ "/mcp": mcp, "/": http }, { port: 3000 });
 console.log(server.url); // http://127.0.0.1:3000
 ```
 
-- `allowedOrigins` of `mcpHandler` and `httpHandler` lists the origins that can call. A request with no `Origin` header is accepted. The default is no origin.
+- `allowedOrigins` of `mcpHandler` and `httpHandler` lists the origins that can call. When configured, both handlers answer `OPTIONS` preflight requests from an allowed origin with 204 and `Access-Control-*` / `Vary` headers (echoing valid `Access-Control-Request-Headers` tokens before authentication), emit `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin` on responses for allowed origins, and reject disallowed origins with 403. A request with no `Origin` header is accepted. The default is no origin.
 - `serve` takes one handler, or handlers by path prefix. The longest matching prefix wins, and `/` matches every path. The MCP handler answers on every path, so give it its own prefix. No match gets `404`; a handler that rejects gets `500`.
 - `port` defaults to `3000`; `0` picks a free port (read it from `server.port`). `hostname` defaults to `127.0.0.1`; use `0.0.0.0` or `::` to accept network connections.
 - `serve` resolves once the server listens. `server.close()` or `await using` stops it. A closed client connection aborts the request's signal, which cancels the call.

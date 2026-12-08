@@ -1,4 +1,4 @@
-import { admitted, jsonResponse, mcpRejection } from "@acid-cat/shared-ts/remote";
+import { admitted, corsPreflight, jsonResponse, mcpRejection, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import {
   bundle,
   isJsonObject,
@@ -164,9 +164,11 @@ export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, Inc
   const handler = async (request: Request): Promise<Response> => {
     const card = await Effect.runPromise(answerCard(request, identity, deliveries.webhooks));
     if (card !== undefined) return card;
+    const preflight = corsPreflight("mcp", request, options.allowedOrigins);
+    if (preflight !== undefined) return preflight;
     const admitted = await admit(request, options);
-    if (admitted instanceof Response) return admitted;
-    return answer(admitted.request, (requestScope, keep) => respond(app, admitted, options, requestScope, { ...deliveries, skills, keep }));
+    const response = admitted instanceof Response ? admitted : await answer(admitted.request, (requestScope, keep) => respond(app, admitted, options, requestScope, { ...deliveries, skills, keep }));
+    return withCorsHeaders(request, options.allowedOrigins, response);
   };
   const dispose = async () => {
     await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -208,14 +210,17 @@ export const makeHandle = <R>(app: App.App<R>, options: Options) =>
       );
   });
 
-const answerAdmitted = <R>(app: App.App<R>, request: Request, options: Options, state: Served) =>
-  Effect.flatMap(
+const answerAdmitted = <R>(app: App.App<R>, request: Request, options: Options, state: Served) => {
+  const preflight = corsPreflight("mcp", request, options.allowedOrigins);
+  if (preflight !== undefined) return Effect.succeed(preflight);
+  return Effect.flatMap(
     Effect.promise(() => admit(request, options)),
     (admitted) => {
       if (admitted instanceof Response) return Effect.succeed(admitted);
       return Effect.flatMap(Scope.make(), (scope) => respond(app, admitted, options, scope, state));
     },
-  );
+  ).pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, response)));
+};
 
 const cardIdentity = <R>(app: App.App<R>, options: Options): McpServerCardIdentity | undefined => {
   const settings = mcpServerCardSettings(options.serverCard, publishesOnServerCard(options.webhooks));
@@ -379,10 +384,7 @@ export function withEvents<R, E>(
   const { answer, dispose: release } = answerWith(layer, options.services);
   const scope = Effect.runSync(Scope.make());
   const deliveries = Effect.runSync(makeDeliveries(options).pipe(Scope.provide(scope)));
-  const handler = async (request: Request): Promise<Response> => {
-    const serverUrl = mcpServerUrlOfCardRequest(request);
-    if (serverUrl !== undefined && cardSettings !== undefined) return cardOfServer(app, server, request, serverUrl, cardSettings, deliveries.webhooks);
-    if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
+  const handleEventsRequest = async (request: Request): Promise<Response> => {
     const admitted = await admit(request, options);
     if (admitted instanceof Response) return admitted;
     const skill = skillRequestOf(admitted, skills, undefined);
@@ -398,6 +400,14 @@ export function withEvents<R, E>(
         return yield* answerEvents(app, session, events, admitted.request, options, requestScope, { ...deliveries, keep });
       }).pipe(closeUnlessStreaming(requestScope)),
     );
+  };
+  const handler = async (request: Request): Promise<Response> => {
+    const serverUrl = mcpServerUrlOfCardRequest(request);
+    if (serverUrl !== undefined && cardSettings !== undefined) return cardOfServer(app, server, request, serverUrl, cardSettings, deliveries.webhooks);
+    if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
+    const preflight = corsPreflight("mcp", request, options.allowedOrigins);
+    if (preflight !== undefined) return preflight;
+    return withCorsHeaders(request, options.allowedOrigins, await handleEventsRequest(request));
   };
   const dispose = async () => {
     await Effect.runPromise(Scope.close(scope, Exit.void));

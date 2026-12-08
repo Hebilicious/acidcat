@@ -1,6 +1,6 @@
 import { createHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, WsSession } from "@acid-cat/shared-ts/http-ws";
-import { admitted, jsonResponse, pathUnder, refusalResponse } from "@acid-cat/shared-ts/remote";
+import { admitted, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import { CallFailureError, callFailure, httpEventMessage, httpStatus, isCallFailure, isHttpWsUpgrade, KEEPALIVE_MS, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import type { CallFailure } from "@acid-cat/spec-ts";
 
@@ -61,9 +61,7 @@ export function httpHandler<Context>(app: App<Context> | Application, options: H
   const resolved = options;
   const ws = createHttpWebSocket(wsBackend(app, resolved), resolved);
 
-  const handle = async (request: Request): Promise<Response> => {
-    if (isHttpWsUpgrade(request)) return ws.handleUpgrade(request);
-
+  const handleHttp = async (request: Request): Promise<Response> => {
     const body = await admitted("http", request, resolved);
     if (body instanceof Response) return body;
 
@@ -113,6 +111,13 @@ export function httpHandler<Context>(app: App<Context> | Application, options: H
     } finally {
       if (!streamOwnsClose) await close();
     }
+  };
+
+  const handle = async (request: Request): Promise<Response> => {
+    if (isHttpWsUpgrade(request)) return ws.handleUpgrade(request);
+    const preflight = corsPreflight("http", request, resolved.allowedOrigins);
+    if (preflight !== undefined) return preflight;
+    return withCorsHeaders(request, resolved.allowedOrigins, await handleHttp(request));
   };
 
   const handler: HttpHandler = Object.assign(handle, { webSocket: ws.serve });

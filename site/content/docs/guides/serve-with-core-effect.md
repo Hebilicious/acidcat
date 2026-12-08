@@ -142,7 +142,7 @@ const http = Http.toWebHandler(aircon, unitLayer, httpOptions);
 Layer.launch(NodeServer.layer({ "/mcp": mcp, "/": http }, { port: 3000 })).pipe(Effect.runFork);
 ```
 
-The options of `Mcp.toWebHandler` include `name`, `version` and `allowedOrigins`. The options of `Http.toWebHandler` include `allowedOrigins`. `hostname` is `127.0.0.1` by default. Use `0.0.0.0` or `::` to accept connections from the network. When the scope closes, the server ends each open subscription as complete, and answers each call in progress before it closes.
+The options of `Mcp.toWebHandler` include `name`, `version` and `allowedOrigins`. The options of `Http.toWebHandler` include `allowedOrigins`. When `allowedOrigins` is configured, both handlers answer `OPTIONS` preflight requests from allowed origins with 204 and emit `Access-Control-*` and `Vary: Origin` headers on responses. `hostname` is `127.0.0.1` by default. Use `0.0.0.0` or `::` to accept connections from the network. When the scope closes, the server ends each open subscription as complete, and answers each call in progress before it closes.
 
 ::: caution
 `NodeServer` is plain HTTP/1.1. For network clients, end TLS in front of it, for example in a load balancer or a Kubernetes ingress.

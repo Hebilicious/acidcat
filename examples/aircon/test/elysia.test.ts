@@ -208,3 +208,21 @@ test("the WebSocket /status/follow refuses the upgrade of a foreign origin with 
     await stop();
   }
 });
+
+test("the HTTP surface mounted at /api answers CORS preflight and echoes Access-Control-Allow-Origin for an allowed origin", async () => {
+  const origin = "https://app.example.com";
+  const api = elysiaApi({ unit: new Unit(), allowedOrigins: [origin] });
+  const preflight = await api.handle(
+    new Request("http://localhost/api/capabilities", {
+      method: "OPTIONS",
+      headers: { Origin: origin, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "Authorization, x-d1-bookmark" },
+    }),
+  );
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Headers"), "Authorization, x-d1-bookmark");
+  const listed = await api.handle(new Request("http://localhost/api/capabilities", { headers: { Origin: origin } }));
+  assert.equal(listed.status, 200);
+  assert.equal(listed.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.equal(listed.headers.get("Vary"), "Origin");
+});

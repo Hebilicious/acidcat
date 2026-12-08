@@ -45,6 +45,16 @@ module facts {
 
   pure val SSE_MEDIA_TYPE: str = "text/event-stream"
 
+  pure val CORS_EXPOSE_HEADERS: str = "*"
+
+  pure val HTTP_CORS_ALLOW_METHODS: str = "GET, POST"
+
+  pure val HTTP_CORS_DEFAULT_ALLOW_HEADERS: str = "Content-Type, Authorization, Last-Event-ID"
+
+  pure val MCP_CORS_ALLOW_METHODS: str = "POST"
+
+  pure val MCP_CORS_DEFAULT_ALLOW_HEADERS: str = "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name"
+
   pure val HTTP_WS_SUBPROTOCOL: str = "acidcat.events.v1"
 
   pure val HTTP_WS_INIT_TIMEOUT_MS: int = 5000
@@ -242,6 +252,11 @@ module factsData {
     interruptGraceMs: int,
     missingCapabilityMessage: str,
     sseMediaType: str,
+    corsExposeHeaders: str,
+    httpCorsAllowMethods: str,
+    httpCorsDefaultAllowHeaders: str,
+    mcpCorsAllowMethods: str,
+    mcpCorsDefaultAllowHeaders: str,
     httpWsSubprotocol: str,
     httpWsInitTimeoutMs: int,
     httpWsPing: str,
@@ -304,6 +319,11 @@ module factsData {
     interruptGraceMs: INTERRUPT_GRACE_MS,
     missingCapabilityMessage: "The server does not serve this capability.",
     sseMediaType: SSE_MEDIA_TYPE,
+    corsExposeHeaders: CORS_EXPOSE_HEADERS,
+    httpCorsAllowMethods: HTTP_CORS_ALLOW_METHODS,
+    httpCorsDefaultAllowHeaders: HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+    mcpCorsAllowMethods: MCP_CORS_ALLOW_METHODS,
+    mcpCorsDefaultAllowHeaders: MCP_CORS_DEFAULT_ALLOW_HEADERS,
     httpWsSubprotocol: HTTP_WS_SUBPROTOCOL,
     httpWsInitTimeoutMs: HTTP_WS_INIT_TIMEOUT_MS,
     httpWsPing: HTTP_WS_PING_TYPE,

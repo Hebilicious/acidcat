@@ -277,3 +277,39 @@ test("the server of the application, behind Mcp.withEvents, serves a Server Card
   assert.deepEqual(card.remotes, [{ url: `${served.url}/mcp`, supportedProtocolVersions: ["2026-07-28"] }]);
   await client.close();
 });
+
+test("the MCP endpoints answer CORS preflight and echo Access-Control-Allow-Origin for an allowed origin", async () => {
+  const origin = "https://app.example.com";
+  const corsApi = mcpApi({ allowedOrigins: [origin] });
+  try {
+    for (const path of ["/mcp", "/capabilities/mcp", "/capabilities/mcp-legacy"]) {
+      const preflight = await corsApi.handler(
+        new Request(`http://localhost${path}`, {
+          method: "OPTIONS",
+          headers: {
+            Origin: origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Param-On",
+          },
+        }),
+      );
+      assert.equal(preflight.status, 204, path);
+      assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), origin, path);
+      assert.equal(preflight.headers.get("Access-Control-Allow-Methods"), "POST", path);
+      assert.equal(preflight.headers.get("Access-Control-Allow-Headers"), "Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Param-On", path);
+      assert.equal(preflight.headers.get("Access-Control-Expose-Headers"), "*", path);
+    }
+    const init = await corsApi.handler(
+      new Request("http://localhost/capabilities/mcp-legacy", {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "browser", version: "1.0.0" } } }),
+      }),
+    );
+    assert.equal(init.status, 200);
+    assert.equal(init.headers.get("Access-Control-Allow-Origin"), origin);
+    assert.equal(init.headers.get("Vary"), "Origin");
+  } finally {
+    await corsApi.dispose();
+  }
+});

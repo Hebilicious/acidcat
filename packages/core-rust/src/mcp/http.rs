@@ -21,11 +21,12 @@ use super::{
     serves_events,
 };
 use crate::app::Application;
+use crate::facts_generated::{MCP_CORS_ALLOW_METHODS, MCP_CORS_DEFAULT_ALLOW_HEADERS};
 use crate::http::async_stream;
 use crate::remote::{
     Contexts, DEFAULT_MAXIMUM_BYTES, Handler, KEEPALIVE, OnDrop, Refusal, Rejection, RequestBody,
-    ResponseBody, Rules, close_with_server, empty_response, header_text, json_response,
-    read_request, sse_message, sse_response,
+    ResponseBody, Rules, apply_cors_headers, close_with_server, cors_preflight, empty_response,
+    header_text, json_response, read_request, request_origin, sse_message, sse_response,
 };
 use crate::session::{DEFAULT_BUFFER_LIMIT, Session};
 
@@ -254,6 +255,22 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                 None => {}
             }
         }
+        if let Some(preflight) = cors_preflight(
+            &request,
+            &options.allowed_origins,
+            MCP_CORS_ALLOW_METHODS,
+            MCP_CORS_DEFAULT_ALLOW_HEADERS,
+        ) {
+            return preflight;
+        }
+        let origin = request_origin(request.headers());
+        let mut response = self.handle_mcp(request).await;
+        apply_cors_headers(&mut response, &origin, &options.allowed_origins);
+        response
+    }
+
+    async fn handle_mcp(&self, request: Request<RequestBody>) -> Response<ResponseBody> {
+        let options = &self.inner.options;
         let rules = Rules {
             methods: &[Method::POST],
             allowed_origins: &options.allowed_origins,

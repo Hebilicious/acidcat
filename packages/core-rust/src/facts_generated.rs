@@ -127,6 +127,13 @@ pub(crate) const MCP_SERVER_CARD_CORS_HEADERS: [(&str, &str); 4] = [
     ),
     ("Access-Control-Expose-Headers", "ETag"),
 ];
+pub(crate) const CORS_EXPOSE_HEADERS: &str = "*";
+pub(crate) const HTTP_CORS_ALLOW_METHODS: &str = "GET, POST";
+pub(crate) const HTTP_CORS_DEFAULT_ALLOW_HEADERS: &str =
+    "Content-Type, Authorization, Last-Event-ID";
+pub(crate) const MCP_CORS_ALLOW_METHODS: &str = "POST";
+pub(crate) const MCP_CORS_DEFAULT_ALLOW_HEADERS: &str =
+    "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name";
 pub(crate) const MCP_SERVER_CARD_NAME_MIN_LENGTH: usize = 3;
 pub(crate) const MCP_SERVER_CARD_NAME_MAX_LENGTH: usize = 200;
 pub(crate) const MCP_SERVER_CARD_NAME_PART_MAX_LENGTH: usize = 100;

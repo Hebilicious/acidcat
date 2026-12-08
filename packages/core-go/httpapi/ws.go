@@ -34,20 +34,7 @@ func isProtectedHeader(name string) bool {
 }
 
 func isValidHeaderName(name string) bool {
-	if name == "" {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		b := name[i]
-		valid := (b >= '0' && b <= '9') ||
-			(b >= 'a' && b <= 'z') ||
-			(b >= 'A' && b <= 'Z') ||
-			strings.IndexByte("!#$%&'*+-.^_`|~", b) >= 0
-		if !valid {
-			return false
-		}
-	}
-	return true
+	return remote.IsHTTPToken(name)
 }
 
 func isValidHeaderValue(value string) bool {

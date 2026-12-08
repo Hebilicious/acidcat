@@ -55,6 +55,9 @@ export {
   CLI_RESERVED_FLAGS,
   CLI_RESUME_FLAGS,
   CLI_WATCH_EXIT_CODES,
+  CORS_EXPOSE_HEADERS,
+  HTTP_CORS_ALLOW_METHODS,
+  HTTP_CORS_DEFAULT_ALLOW_HEADERS,
   HTTP_STATUS,
   HTTP_WS_CLOSE_CODES,
   HTTP_WS_CLOSE_REASON_MAX_BYTES,
@@ -67,6 +70,8 @@ export {
   HTTP_WS_SUBPROTOCOL,
   INTERRUPT_GRACE_MS,
   KEEPALIVE_MS,
+  MCP_CORS_ALLOW_METHODS,
+  MCP_CORS_DEFAULT_ALLOW_HEADERS,
   MCP_EVENT_ERRORS,
   MCP_EVENTS_EXTENSION,
   MCP_HEADER_MISMATCH,
@@ -1145,6 +1150,30 @@ export const MCP_REJECTIONS: { readonly [R in Rejection]: { readonly status: num
 
 /** The status of a rejected request through the HTTP surface (spec/surfaces/http.md). It is the status of the same rejection through MCP. */
 export const httpRejectionStatus = (reason: Rejection): number => REJECTIONS[reason].status;
+
+/** Echo the valid HTTP header name tokens from `Access-Control-Request-Headers`, or fall back to `fallback` when absent or empty. */
+export function corsAllowHeaders(requested: string | null, fallback: string): string {
+  if (requested === null) return fallback;
+  const tokens = requested
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => HTTP_TOKEN.test(entry));
+  return tokens.length === 0 ? fallback : tokens.join(", ");
+}
+
+/** Merge `additions` into a `Vary` header value without duplicating tokens (case-insensitive). */
+export function mergeVaryHeader(existing: string | null, additions: readonly string[]): string {
+  const values = existing === null ? [] : existing.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
+  const seen = new Set(values.map((entry) => entry.toLowerCase()));
+  for (const addition of additions) {
+    const key = addition.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      values.push(addition);
+    }
+  }
+  return values.join(", ");
+}
 
 export function mcpSubscribeError(failure: CallFailure): { readonly code: number; readonly message: string; readonly data?: JsonObject } {
   if (failure.kind === "unknown-capability") return { code: MCP_EVENT_ERRORS.notFound, message: failure.message, data: { kind: "event" } };

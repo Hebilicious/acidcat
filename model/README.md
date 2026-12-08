@@ -104,6 +104,7 @@ A message template has a named placeholder for each part, such as `The option {n
 | `KEEPALIVE_MS` | Time after which a stream sends a keepalive | same | read by `remote::KEEPALIVE` |
 | `INTERRUPT_GRACE_MS` | Default time after an interrupt before the command line exits with code 130. A program can give another time | same | read by `cli::INTERRUPT_GRACE` |
 | `SSE_MEDIA_TYPE` | Media type of server-sent events | same | same |
+| `CORS_EXPOSE_HEADERS`, `HTTP_CORS_ALLOW_METHODS`, `HTTP_CORS_DEFAULT_ALLOW_HEADERS`, `MCP_CORS_ALLOW_METHODS`, `MCP_CORS_DEFAULT_ALLOW_HEADERS` | CORS headers of the HTTP and MCP surfaces | same | same |
 | `HTTP_WS_SUBPROTOCOL` | WebSocket subprotocol of the HTTP surface | same | same |
 | `HTTP_WS_INIT_TIMEOUT_MS` | Default timeout waiting for `connection_init` on an HTTP WebSocket | same | same |
 | `HTTP_WS_CLOSE_CODES` | WebSocket close codes of the HTTP surface | same | `http_ws_close_codes` |

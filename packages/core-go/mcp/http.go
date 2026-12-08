@@ -198,6 +198,11 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if remote.HandleCORSPreflight(w, r, s.options.AllowedOrigins, facts.MCPCORSAllowMethods, facts.MCPCORSDefaultAllowHeaders) {
+		return
+	}
+	remote.ApplyCORSHeaders(w, r, s.options.AllowedOrigins)
+
 	rules := remote.Rules{
 		Methods:        []string{http.MethodPost},
 		AllowedOrigins: s.options.AllowedOrigins,

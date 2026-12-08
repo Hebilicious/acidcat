@@ -39,15 +39,16 @@ async function answer(handler: WebHandler, request: Request, message: JsonObject
   const paramHeaders = ownMethod === "tools/call" ? mcpParamHeaders(await inputSchemaOf(handler, request, params["name"]), params["arguments"]) : {};
   const response = await handler(asCurrentRevisionRequest(request, ownMethod, ownMethod === "server/discover" ? {} : params, paramHeaders));
   if (!response.ok) return response;
+  const cors = copyCorsHeaders(response.headers);
   const reply = parseObject(await response.text()) ?? {};
-  if (!("id" in message)) return new Response(null, { status: 202 });
+  if (!("id" in message)) return new Response(null, { status: 202, headers: cors });
   const id = message["id"];
   const result = reply["result"];
-  if (!isJsonObject(result)) return json({ jsonrpc: "2.0", id, error: reply["error"] ?? { code: -32603, message: "The server gave no result." } });
-  if (method === "initialize") return json({ jsonrpc: "2.0", id, result: initializeResult(params["protocolVersion"], result) });
-  if (method === "ping") return json({ jsonrpc: "2.0", id, result: {} });
-  if (ownMethod === "server/discover") return json({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });
-  return json({ jsonrpc: "2.0", id, result: Object.fromEntries(Object.entries(result).filter(([member]) => !CURRENT_ONLY_MEMBERS.has(member))) });
+  if (!isJsonObject(result)) return json({ jsonrpc: "2.0", id, error: reply["error"] ?? { code: -32603, message: "The server gave no result." } }, cors);
+  if (method === "initialize") return json({ jsonrpc: "2.0", id, result: initializeResult(params["protocolVersion"], result) }, cors);
+  if (method === "ping") return json({ jsonrpc: "2.0", id, result: {} }, cors);
+  if (ownMethod === "server/discover") return json({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } }, cors);
+  return json({ jsonrpc: "2.0", id, result: Object.fromEntries(Object.entries(result).filter(([member]) => !CURRENT_ONLY_MEMBERS.has(member))) }, cors);
 }
 
 async function cardWithHandshake(handler: WebHandler, request: Request): Promise<Response> {
@@ -129,4 +130,17 @@ function parseObject(text: string): JsonObject | undefined {
   }
 }
 
-const json = (body: JsonObject) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+function copyCorsHeaders(from: Headers): Headers {
+  const headers = new Headers();
+  for (const name of ["Access-Control-Allow-Origin", "Access-Control-Expose-Headers", "Vary"]) {
+    const value = from.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  return headers;
+}
+
+function json(body: JsonObject, baseHeaders: Headers): Response {
+  const headers = new Headers(baseHeaders);
+  headers.set("Content-Type", "application/json");
+  return new Response(JSON.stringify(body), { status: 200, headers });
+}

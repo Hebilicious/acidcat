@@ -363,3 +363,99 @@ async fn a_capability_and_the_provider_of_an_event_serve_another_target_of_the_a
         .expect("no call failure");
     assert_eq!(relayed.data, json!({ "caller": "ada", "target": "api" }));
 }
+
+#[tokio::test]
+async fn cors_preflight_skips_request_context_and_refusal_merges_vary() {
+    let origin = "https://app.example.com";
+    let calls = Arc::new(AtomicUsize::new(0));
+    let make = |calls: &Arc<AtomicUsize>| {
+        let calls = calls.clone();
+        move |_parts: &http::request::Parts| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Err(Refusal::new(401, "Give a token.")
+                .header("WWW-Authenticate", "Bearer")
+                .header("Vary", "Accept-Encoding")))
+        }
+    };
+    let http = HttpSurface::with_request_context(
+        app(),
+        make(&calls),
+        HttpOptions {
+            allowed_origins: vec![origin.into()],
+            ..HttpOptions::default()
+        },
+    );
+    let mcp = McpSurface::with_request_context(
+        app(),
+        make(&calls),
+        McpOptions {
+            allowed_origins: vec![origin.into()],
+            ..McpOptions::new("who", "0.0.0")
+        },
+    );
+
+    let preflight = http
+        .handle(request_body(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/capabilities")
+                .header("origin", origin)
+                .header(
+                    "access-control-request-headers",
+                    "Authorization, bad header, x-d1-bookmark",
+                )
+                .body(Full::new(bytes::Bytes::new()))
+                .expect("a request"),
+        ))
+        .await;
+    assert_eq!(preflight.status(), 204);
+    assert_eq!(preflight.headers()["access-control-allow-origin"], origin);
+    assert_eq!(
+        preflight.headers()["access-control-allow-headers"],
+        "Authorization, x-d1-bookmark"
+    );
+    assert_eq!(preflight.headers()["access-control-expose-headers"], "*");
+
+    let mcp_preflight = mcp
+        .handle(request_body(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/mcp")
+                .header("origin", origin)
+                .body(Full::new(bytes::Bytes::new()))
+                .expect("a request"),
+        ))
+        .await;
+    assert_eq!(mcp_preflight.status(), 204);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    let http_refused = http
+        .handle(request_body(
+            Request::get("/capabilities")
+                .header("origin", origin)
+                .body(Full::new(bytes::Bytes::new()))
+                .expect("a request"),
+        ))
+        .await;
+    assert_eq!(http_refused.status(), 401);
+    assert_eq!(
+        http_refused.headers()["access-control-allow-origin"],
+        origin
+    );
+    assert_eq!(http_refused.headers()["access-control-expose-headers"], "*");
+    assert_eq!(http_refused.headers()["vary"], "Accept-Encoding, Origin");
+
+    let mcp_refused = mcp
+        .handle(request_body(
+            Request::post("/mcp")
+                .header("origin", origin)
+                .header("content-type", "application/json")
+                .body(Full::new(bytes::Bytes::from("{}")))
+                .expect("a request"),
+        ))
+        .await;
+    assert_eq!(mcp_refused.status(), 401);
+    assert_eq!(mcp_refused.headers()["access-control-allow-origin"], origin);
+    assert_eq!(mcp_refused.headers()["vary"], "Accept-Encoding, Origin");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}

@@ -263,3 +263,65 @@ func TestHTTPClientCancellation(t *testing.T) {
 		}
 	})
 }
+
+func TestCORSPreflightSkipsAuthAndRefusalMergesVary(t *testing.T) {
+	app, err := acidcat.NewApp[struct{}]().
+		Target("api", "http").
+		Capability(
+			acidcat.NewCapability[struct{}, acidcat.NoInput, map[string]any, acidcat.NoFailure]("test.ok", "OK.").
+				Audience("api").
+				Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (map[string]any, error) {
+					return map[string]any{"ok": true}, nil
+				}),
+		).
+		Build()
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	origin := "https://app.example.com"
+	calls := 0
+	opts := httpapi.DefaultOptions()
+	opts.AllowedOrigins = []string{origin}
+	surface := httpapi.WithRequestContext(app, func(_ *http.Request) (struct{}, *remote.Refusal) {
+		calls++
+		return struct{}{}, remote.NewRefusal(http.StatusUnauthorized, "Give a token.").
+			Header("WWW-Authenticate", "Bearer").
+			Header("Vary", "Accept-Encoding")
+	}, opts)
+
+	req := httptest.NewRequest(http.MethodOptions, "http://localhost/capabilities", nil)
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Access-Control-Request-Headers", "Authorization, bad header, x-d1-bookmark")
+	rec := httptest.NewRecorder()
+	surface.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Headers"); got != "Authorization, x-d1-bookmark" {
+		t.Fatalf("expected filtered headers, got %q", got)
+	}
+	if calls != 0 {
+		t.Fatalf("preflight should not invoke request context, got %d calls", calls)
+	}
+
+	refusedReq := httptest.NewRequest(http.MethodGet, "http://localhost/capabilities", nil)
+	refusedReq.Header.Set("Origin", origin)
+	refusedRec := httptest.NewRecorder()
+	surface.ServeHTTP(refusedRec, refusedReq)
+	if refusedRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", refusedRec.Code)
+	}
+	if got := refusedRec.Header().Get("Access-Control-Allow-Origin"); got != origin {
+		t.Fatalf("expected ACAO %q, got %q", origin, got)
+	}
+	if got := refusedRec.Header().Get("Access-Control-Expose-Headers"); got != "*" {
+		t.Fatalf("expected ACEH *, got %q", got)
+	}
+	vary := strings.ToLower(refusedRec.Header().Get("Vary"))
+	if !strings.Contains(vary, "origin") || !strings.Contains(vary, "accept-encoding") {
+		t.Fatalf("expected Vary to contain Origin and Accept-Encoding, got %q", refusedRec.Header().Get("Vary"))
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 context call, got %d", calls)
+	}
+}

@@ -95,6 +95,11 @@ const (
 	MCPServerCardMediaType            = "application/mcp-server-card+json"
 	MCPServerCardSchema               = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json"
 	MCPServerCardCacheControl         = "public, max-age=3600"
+	CORSExposeHeaders                 = "*"
+	HTTPCORSAllowMethods              = "GET, POST"
+	HTTPCORSDefaultAllowHeaders       = "Content-Type, Authorization, Last-Event-ID"
+	MCPCORSAllowMethods               = "POST"
+	MCPCORSDefaultAllowHeaders        = "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name"
 	MCPServerCardNameMinLength        = 3
 	MCPServerCardNameMaxLength        = 200
 	MCPServerCardNamePartMaxLength    = 100

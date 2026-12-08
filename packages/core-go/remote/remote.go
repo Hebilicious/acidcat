@@ -66,8 +66,8 @@ func Screen(r *http.Request, rules Rules) Rejection {
 	if !slices.Contains(rules.Methods, r.Method) {
 		return RejectionMethod
 	}
-	if origin := r.Header.Get("Origin"); origin != "" {
-		if !slices.Contains(rules.AllowedOrigins, origin) {
+	if origins := r.Header.Values("Origin"); len(origins) > 0 {
+		if len(origins) != 1 || !slices.Contains(rules.AllowedOrigins, origins[0]) {
 			return RejectionOrigin
 		}
 	}
@@ -125,6 +125,101 @@ func WriteEmpty(w http.ResponseWriter, status int) {
 	w.WriteHeader(status)
 }
 
+func IsHTTPToken(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		b := name[i]
+		valid := (b >= '0' && b <= '9') ||
+			(b >= 'a' && b <= 'z') ||
+			(b >= 'A' && b <= 'Z') ||
+			strings.IndexByte("!#$%&'*+-.^_`|~", b) >= 0
+		if !valid {
+			return false
+		}
+	}
+	return true
+}
+
+func corsAllowHeaders(h http.Header, fallback string) string {
+	var tokens []string
+	for _, raw := range h.Values("Access-Control-Request-Headers") {
+		for entry := range strings.SplitSeq(raw, ",") {
+			token := strings.TrimSpace(entry)
+			if IsHTTPToken(token) {
+				tokens = append(tokens, token)
+			}
+		}
+	}
+	if len(tokens) == 0 {
+		return fallback
+	}
+	return strings.Join(tokens, ", ")
+}
+
+func appendVary(h http.Header, additions ...string) {
+	var values []string
+	for _, raw := range h.Values("Vary") {
+		for entry := range strings.SplitSeq(raw, ",") {
+			trimmed := strings.TrimSpace(entry)
+			if trimmed != "" {
+				values = append(values, trimmed)
+			}
+		}
+	}
+	for _, addition := range additions {
+		exists := false
+		for _, existing := range values {
+			if strings.EqualFold(existing, addition) {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			values = append(values, addition)
+		}
+	}
+	h.Set("Vary", strings.Join(values, ", "))
+}
+
+func HandleCORSPreflight(w http.ResponseWriter, r *http.Request, allowedOrigins []string, allowMethods, defaultAllowHeaders string) bool {
+	if r.Method != http.MethodOptions {
+		return false
+	}
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return false
+	}
+	if len(origins) != 1 || !slices.Contains(allowedOrigins, origins[0]) {
+		w.Header().Set("Cache-Control", "no-store")
+		WriteEmpty(w, http.StatusForbidden)
+		return true
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origins[0])
+	w.Header().Set("Access-Control-Allow-Methods", allowMethods)
+	w.Header().Set("Access-Control-Allow-Headers", corsAllowHeaders(r.Header, defaultAllowHeaders))
+	w.Header().Set("Access-Control-Expose-Headers", facts.CORSExposeHeaders)
+	appendVary(w.Header(), "Origin", "Access-Control-Request-Headers")
+	WriteEmpty(w, http.StatusNoContent)
+	return true
+}
+
+func ApplyCORSHeaders(w http.ResponseWriter, r *http.Request, allowedOrigins []string) {
+	if len(allowedOrigins) == 0 {
+		return
+	}
+	origins := r.Header.Values("Origin")
+	if len(origins) > 0 {
+		if len(origins) != 1 || !slices.Contains(allowedOrigins, origins[0]) {
+			return
+		}
+		w.Header().Set("Access-Control-Allow-Origin", origins[0])
+		w.Header().Set("Access-Control-Expose-Headers", facts.CORSExposeHeaders)
+	}
+	appendVary(w.Header(), "Origin")
+}
+
 func SSEMessage(event, id, data string) string {
 	var lines []string
 	if event != "" {
@@ -171,9 +266,18 @@ func (r *Refusal) Header(name, value string) *Refusal {
 
 func (r *Refusal) Write(w http.ResponseWriter) {
 	for _, h := range r.Headers {
-		if !strings.EqualFold(h.Name, "Content-Type") {
-			w.Header().Add(h.Name, h.Value)
+		if strings.EqualFold(h.Name, "Content-Type") {
+			continue
 		}
+		if strings.EqualFold(h.Name, "Vary") {
+			for entry := range strings.SplitSeq(h.Value, ",") {
+				if trimmed := strings.TrimSpace(entry); trimmed != "" {
+					appendVary(w.Header(), trimmed)
+				}
+			}
+			continue
+		}
+		w.Header().Add(h.Name, h.Value)
 	}
 	WriteJSON(w, r.Status, map[string]any{"message": r.Message})
 }

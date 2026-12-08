@@ -368,6 +368,11 @@ const mcpServerCardMediaType = string(field(facts, "mcpServerCardMediaType"));
 const mcpServerCardSchema = string(field(facts, "mcpServerCardSchema"));
 const mcpServerCardCacheControl = string(field(facts, "mcpServerCardCacheControl"));
 const mcpServerCardCorsHeaders = list(field(facts, "mcpServerCardCorsHeaders")).map(pair).map(([name, value]) => [string(name), string(value)] as const);
+const corsExposeHeaders = string(field(facts, "corsExposeHeaders"));
+const httpCorsAllowMethods = string(field(facts, "httpCorsAllowMethods"));
+const httpCorsDefaultAllowHeaders = string(field(facts, "httpCorsDefaultAllowHeaders"));
+const mcpCorsAllowMethods = string(field(facts, "mcpCorsAllowMethods"));
+const mcpCorsDefaultAllowHeaders = string(field(facts, "mcpCorsDefaultAllowHeaders"));
 const mcpServerCardLengths = [
   ["MCP_SERVER_CARD_NAME_MIN_LENGTH", integer(field(facts, "mcpServerCardNameMinLength"))],
   ["MCP_SERVER_CARD_NAME_MAX_LENGTH", integer(field(facts, "mcpServerCardNameMaxLength"))],
@@ -813,6 +818,16 @@ const specFacts = [
   `export const MCP_SERVER_CARD_CACHE_CONTROL = ${JSON.stringify(mcpServerCardCacheControl)};`,
   "",
   typescriptRecord("MCP_SERVER_CARD_CORS_HEADERS", mcpServerCardCorsHeaders.map(([name, value]) => [name, JSON.stringify(value)] as const)),
+  "",
+  `export const CORS_EXPOSE_HEADERS = ${JSON.stringify(corsExposeHeaders)};`,
+  "",
+  `export const HTTP_CORS_ALLOW_METHODS = ${JSON.stringify(httpCorsAllowMethods)};`,
+  "",
+  `export const HTTP_CORS_DEFAULT_ALLOW_HEADERS = ${JSON.stringify(httpCorsDefaultAllowHeaders)};`,
+  "",
+  `export const MCP_CORS_ALLOW_METHODS = ${JSON.stringify(mcpCorsAllowMethods)};`,
+  "",
+  `export const MCP_CORS_DEFAULT_ALLOW_HEADERS = ${JSON.stringify(mcpCorsDefaultAllowHeaders)};`,
   ...mcpServerCardLengths.flatMap(([name, length]) => ["", `export const ${name} = ${length};`]),
   "",
   typescriptRecord("MCP_EVENT_ERRORS", numbers(mcpEventErrors)),
@@ -973,6 +988,11 @@ const rustFacts = [
   rustConst("MCP_SERVER_CARD_SCHEMA", "&str", rustString(mcpServerCardSchema)),
   rustConst("MCP_SERVER_CARD_CACHE_CONTROL", "&str", rustString(mcpServerCardCacheControl)),
   rustArray("MCP_SERVER_CARD_CORS_HEADERS", "(&str, &str)", mcpServerCardCorsHeaders.map((header) => rustTuple(header.map(rustString)))),
+  rustConst("CORS_EXPOSE_HEADERS", "&str", rustString(corsExposeHeaders)),
+  rustConst("HTTP_CORS_ALLOW_METHODS", "&str", rustString(httpCorsAllowMethods)),
+  rustConst("HTTP_CORS_DEFAULT_ALLOW_HEADERS", "&str", rustString(httpCorsDefaultAllowHeaders)),
+  rustConst("MCP_CORS_ALLOW_METHODS", "&str", rustString(mcpCorsAllowMethods)),
+  rustConst("MCP_CORS_DEFAULT_ALLOW_HEADERS", "&str", rustString(mcpCorsDefaultAllowHeaders)),
   ...mcpServerCardLengths.map(([name, length]) => rustConst(name, "usize", String(length))),
   "",
   "pub(crate) mod skill_messages {",
@@ -1145,6 +1165,11 @@ const goFacts = [
     ["MCPServerCardMediaType", goString(mcpServerCardMediaType)],
     ["MCPServerCardSchema", goString(mcpServerCardSchema)],
     ["MCPServerCardCacheControl", goString(mcpServerCardCacheControl)],
+    ["CORSExposeHeaders", goString(corsExposeHeaders)],
+    ["HTTPCORSAllowMethods", goString(httpCorsAllowMethods)],
+    ["HTTPCORSDefaultAllowHeaders", goString(httpCorsDefaultAllowHeaders)],
+    ["MCPCORSAllowMethods", goString(mcpCorsAllowMethods)],
+    ["MCPCORSDefaultAllowHeaders", goString(mcpCorsDefaultAllowHeaders)],
     ...mcpServerCardLengths.map(([name, length]) => [goExported(name), String(length)] as const),
   ]),
   "",
