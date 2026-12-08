@@ -42,6 +42,7 @@ tasks:
       - "/packages/**/package.json"
       - "/packages/**/Cargo.toml"
       - "/packages/**/pyproject.toml"
+      - "/packages/**/go.mod"
       - "/packages/core-*/README.md"
       - "/examples/**/*"
       - "/skills/**/*"
@@ -102,7 +103,7 @@ tasks:
     description: "Test the geometry of the art, render the homepage in Chromium at desktop and phone widths, and call the AcidCat app of the site through the Worker, MCP, HTTP and WebMCP."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*", "content/**/*", "vite.config.ts", "cssforge.config.ts", "test/**/*.ts", "test/routes.txt", "site.acidcat.json", "/skills/**/*"]
+    inputs: ["src/**/*", "content/**/*", "vite.config.ts", "cssforge.config.ts", "test/**/*.ts", "test/routes.txt", "site.acidcat.json", "/skills/**/*", "/packages/**/go.mod", "/examples/**/go.mod", "/packages/core-go/README.md", "/packages/catalog/go/README.md"]
 
   typecheck:
     description: "Type-check the art geometry, the tests and the configuration."

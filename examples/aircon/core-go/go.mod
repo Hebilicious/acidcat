@@ -1,6 +1,6 @@
 module github.com/Hebilicious/acidcat/examples/aircon/core-go
 
-go 1.27
+go 1.26.0
 
 require github.com/Hebilicious/acidcat/packages/core-go v0.0.0
 

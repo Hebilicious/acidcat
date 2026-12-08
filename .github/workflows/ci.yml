@@ -59,3 +59,17 @@ jobs:
       - run: pnpm --dir packages/cli exec playwright install-deps firefox webkit
 
       - run: moon run verify
+
+      - name: Test Go modules with declared minimum Go version
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          min_go="$(awk '$1 == "go" { print $2; exit }' packages/core-go/go.mod)"
+          proto install go "$min_go"
+          go_dir="$(dirname "$(proto -r text bin go "$min_go")")"
+          export PATH="$go_dir:$PATH"
+          go version
+          for dir in packages/catalog/go packages/core-go examples/aircon/catalog/go examples/aircon/core-go; do
+            go -C "$dir" vet ./...
+            go -C "$dir" test ./...
+          done

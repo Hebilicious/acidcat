@@ -8,6 +8,8 @@ The AcidCat catalog library for Go, published as the Go module `github.com/Hebil
 go get github.com/Hebilicious/acidcat/packages/catalog/go
 ```
 
+Requires Go 1.26 or later.
+
 The Go package is named `catalog`. Import it with `import "github.com/Hebilicious/acidcat/packages/catalog/go"` and refer to it as `catalog`.
 
 ## Example

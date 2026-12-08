@@ -1,6 +1,6 @@
 module github.com/Hebilicious/acidcat/packages/core-go
 
-go 1.27
+go 1.26.0
 
 require (
 	github.com/Hebilicious/acidcat/packages/catalog/go v0.6.0
