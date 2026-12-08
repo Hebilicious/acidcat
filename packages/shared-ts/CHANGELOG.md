@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.30.1...@acid-cat/shared-ts@0.31.0) (2026-12-08)
+
+
+### Features
+
+* **webmcp:** emit capability hint annotations on WebMCP tools ([#357](https://github.com/Hebilicious/acidcat/issues/357)) ([882db4b](https://github.com/Hebilicious/acidcat/commit/882db4bde76de8f5ec5dd864b2665d033ef650be))
+
 ## [0.30.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.30.0...@acid-cat/shared-ts@0.30.1) (2026-12-08)
 
 

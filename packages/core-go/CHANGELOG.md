@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.2.1...packages/core-go/v0.2.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **core-go:** handle context cancellation in HTTP client streams and responses ([#353](https://github.com/Hebilicious/acidcat/issues/353)) ([74f32a4](https://github.com/Hebilicious/acidcat/commit/74f32a4526544ed2bd1ebe94f16dad59c9f14119))
+
 ## [0.2.1](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.2.0...packages/core-go/v0.2.1) (2026-12-08)
 
 
