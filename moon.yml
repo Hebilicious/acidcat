@@ -58,6 +58,13 @@ tasks:
       - "**/Cargo.toml"
       - "**/*.go"
 
+  conflict-markers:
+    description: "Check that no tracked file has a line that starts with a merge-conflict marker."
+    script: "! git grep -nE '^(<<<<<<<|>>>>>>>)( |$)' || { echo 'A tracked file has a merge-conflict marker.' >&2; exit 1; }"
+    toolchains: ["system"]
+    options:
+      cache: false
+
   commit-message:
     description: "Test the check that release-please can parse a squash commit."
     command: "node"
@@ -100,6 +107,6 @@ tasks:
     inputs: ["scripts/**/*.ts", "test-support/**/*.ts", "tsconfig.json", "tsconfig.base.json"]
 
   verify:
-    description: "Every check: the catalogs, the lint, the toolchain, every catalog library, and every core."
+    description: "Every check: the catalogs, the lint, the conflict markers, the toolchain, every catalog library, and every core."
     command: "noop"
-    deps: ["check", "lint", "commit-message", "npm-packages", "npm-bundles", "npm-install", "typecheck", "model:check", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-effect:test", "core-effect:typecheck", "core-ts:test", "core-ts:typecheck", "example-aircon:test", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:typecheck"]
+    deps: ["check", "lint", "conflict-markers", "commit-message", "npm-packages", "npm-bundles", "npm-install", "typecheck", "model:check", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-effect:test", "core-effect:typecheck", "core-ts:test", "core-ts:typecheck", "example-aircon:test", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:typecheck"]

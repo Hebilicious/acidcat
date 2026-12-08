@@ -124,11 +124,7 @@ The catalog file (`*.acidcat.json`) is the contract and build input for each pro
 4. The build fails when a program drifts from the catalog file: tests compare the rendered catalog byte for byte, and `acid-cat generate --check` catches stale generated files.
 5. No program reads the catalog file at run time.
 
-<<<<<<< HEAD
-In the [air conditioner example](examples/aircon/README.md#the-catalog), a Pkl module owns `catalog/aircon.acidcat.json`, and the core-ts, core-effect and core-rust programs generate their declarations from it:
-=======
-In the [air conditioner](examples/aircon/README.md#the-catalog), a Pkl module owns `catalog/aircon.acidcat.json`. The programs on core-ts, core-effect, core-rust and core-go generate their declarations from it, with `--core ts`, `--core effect`, `--core rust` and `--core go`:
->>>>>>> 341ba09e (feat(core-go): add Go generator, aircon example, docs, site, and skill)
+In the [air conditioner example](examples/aircon/README.md#the-catalog), a Pkl module owns `catalog/aircon.acidcat.json`, and the core-ts, core-effect, core-rust and core-go programs generate their declarations from it:
 
 ```sh
 acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts
@@ -235,11 +231,7 @@ moon run verify   # every check and test, as in CI
 | Command | Use |
 | --- | --- |
 | `moon run :test` | Test all packages |
-<<<<<<< HEAD
-| `moon run lint` | Lint all TypeScript and check Rust formatting with `cargo fmt` |
-=======
-| `moon run lint` | Lint all TypeScript, check that all Rust has the format of `cargo fmt`, and check that all Go has the format of `gofmt` |
->>>>>>> 341ba09e (feat(core-go): add Go generator, aircon example, docs, site, and skill)
+| `moon run lint` | Lint all TypeScript, and check Rust formatting with `cargo fmt` and Go formatting with `gofmt` |
 | `moon run examples` | Write every catalog in canonical form |
 | `moon run model:generate` | Write the cases of the [formal model](model/README.md) into each core |
 | `moon run site:dev` | Serve the [site](site/README.md) locally |
