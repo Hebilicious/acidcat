@@ -419,44 +419,21 @@ mod tests {
     #[test]
     fn the_default_name_reverses_the_labels_of_the_host_and_falls_back_to_local_for_an_ip_address()
     {
-        let long_host = format!("{}.com", "a".repeat(100));
-        let long_name = "n".repeat(150);
-        let cases = [
-            (
-                "aircon.example.com",
-                "aircon",
-                "com.example.aircon/aircon".to_owned(),
-            ),
-            (
-                "Aircon.Example.COM.",
-                "aircon",
-                "com.example.aircon/aircon".to_owned(),
-            ),
-            (
-                "aircon.example.com:8443",
-                "aircon",
-                "com.example.aircon/aircon".to_owned(),
-            ),
-            ("localhost", "aircon", "localhost/aircon".to_owned()),
-            ("localhost:3000", "aircon", "localhost/aircon".to_owned()),
-            ("127.0.0.1:3000", "aircon", "local/aircon".to_owned()),
-            ("[::1]:3000", "aircon", "local/aircon".to_owned()),
-            ("[2001:db8::1]", "aircon", "local/aircon".to_owned()),
-            ("", "aircon", "local/aircon".to_owned()),
-            (
-                "my_host.example.com",
-                "air con/é🙂",
-                "com.example.my-host/air-con---".to_owned(),
-            ),
-            ("example.com", "", "com.example/mcp".to_owned()),
-            (long_host.as_str(), "aircon", "local/aircon".to_owned()),
-            (
-                "example.com",
-                long_name.as_str(),
-                format!("com.example/{}", "n".repeat(100)),
-            ),
-        ];
-        for (host, name, expected) in cases {
+        let raw = std::fs::read_to_string(format!(
+            "{}/../../test-support/server-card-names.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .expect("server-card-names.json exists");
+        let cases: serde_json::Value =
+            serde_json::from_str(&raw).expect("server-card-names.json is JSON");
+        let entries = cases
+            .as_array()
+            .expect("server-card-names.json is an array");
+        assert!(!entries.is_empty());
+        for entry in entries {
+            let host = entry["host"].as_str().expect("host string");
+            let name = entry["name"].as_str().expect("name string");
+            let expected = entry["expected"].as_str().expect("expected string");
             assert_eq!(default_name(host, name), expected, "{host} {name}");
         }
     }

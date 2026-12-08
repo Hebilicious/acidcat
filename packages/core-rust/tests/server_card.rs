@@ -120,13 +120,6 @@ async fn with_no_settings_the_server_serves_a_card_with_the_default_name_and_des
     assert_eq!(card["name"], "test.example/test");
     assert_eq!(card["version"], "1.2.3");
     assert_eq!(card["description"], "Serve nothing but a card.");
-    let local = send(
-        &served,
-        Request::get("/mcp/server-card").header("host", "127.0.0.1:3000"),
-    )
-    .await;
-    let local: Value = serde_json::from_slice(&local.1).expect("a JSON card");
-    assert_eq!(local["name"], "local/test");
 
     let no_description = App::new()
         .target("mcp", ["mcp"])
