@@ -6,9 +6,11 @@ import { fileURLToPath } from "node:url";
 
 import type { SkillFiles } from "@acid-cat/shared-ts/skills";
 import { baseUrl, nodeServer, outgoingHeaders, portInUse, requestOf, router } from "@acid-cat/shared-ts/node-server";
+import { attachNodeWebSockets, unixSocketWebSocket } from "@acid-cat/shared-ts/node-ws";
 import { ok } from "@acid-cat/spec-ts";
 import type { CallFailure, Result } from "@acid-cat/spec-ts";
 
+export { unixSocketWebSocket };
 export { webhookDelivery } from "./webhook.ts";
 export type { WebhookOptions } from "./webhook.ts";
 
@@ -99,11 +101,11 @@ export function serve(handler: WebHandler | Routes, options: ServeOptions | Unix
   const route = router(handler);
   const closing = new AbortController();
   const server = nodeServer((incoming, outgoing) => void answer(incoming, outgoing, route, closing.signal));
-  const close = () =>
-    new Promise<void>((done) => {
-      closing.abort();
-      server.close(() => done());
-    });
+  const ws = attachNodeWebSockets(server, route, closing.signal);
+  const close = async () => {
+    closing.abort();
+    await Promise.all([new Promise<void>((done) => server.close(() => done())), ws.waitForClose()]);
+  };
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     const listening = (served: Served | UnixServed) => {

@@ -10,15 +10,16 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::app::Application;
+use crate::http_ws;
 use crate::outcome::{CallFailure, Kind, Outcome};
 use crate::remote::{
     Contexts, DEFAULT_MAXIMUM_BYTES, Handler, KEEPALIVE, OnDrop, Refusal, Rejection, RequestBody,
     ResponseBody, Rules, close_with_server, empty_response, header_text, json_response,
-    read_request, sse_message, sse_response,
+    read_request, screen, sse_message, sse_response,
 };
 use crate::session::{DEFAULT_BUFFER_LIMIT, Session, SubscribeOptions};
 
-pub use crate::http_client::HttpClient;
+pub use crate::http_client::{EventTransport, HttpClient};
 
 #[derive(Clone, Debug)]
 pub struct HttpOptions {
@@ -32,8 +33,12 @@ pub struct HttpOptions {
     pub serve_catalog: bool,
     /// The maximum size of a request body, in bytes. The default is 1 MiB.
     pub maximum_bytes: usize,
-    /// The time with nothing sent on a stream after which the surface sends a comment line. The default is 15 seconds.
+    /// The time with nothing sent on a stream or WebSocket after which the surface sends a keepalive. The default is
+    /// 15 seconds. Set to `Duration::ZERO` on a WebSocket to send no unsolicited pings.
     pub keepalive: Duration,
+    /// The time to wait for `connection_init` after a WebSocket upgrades. The default is 5 seconds. Set to
+    /// `Duration::ZERO` to disable the timeout.
+    pub connection_init_timeout: Duration,
     /// The number of occurrences that each subscription keeps for a client that reads slowly. The default is 256.
     pub buffer_limit: usize,
 }
@@ -47,6 +52,7 @@ impl Default for HttpOptions {
             serve_catalog: true,
             maximum_bytes: DEFAULT_MAXIMUM_BYTES,
             keepalive: KEEPALIVE,
+            connection_init_timeout: http_ws::DEFAULT_INIT_TIMEOUT,
             buffer_limit: DEFAULT_BUFFER_LIMIT,
         }
     }
@@ -105,6 +111,25 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
             allowed_origins: &options.allowed_origins,
             maximum_bytes: options.maximum_bytes,
         };
+        if http_ws::is_ws_upgrade(&request) {
+            if let Some(rejection) = screen(&request, &rules) {
+                return rejected(rejection);
+            }
+            let path = request
+                .uri()
+                .path()
+                .strip_prefix(options.base.as_str())
+                .unwrap_or("");
+            if path != "/events" {
+                return no_route();
+            }
+            return http_ws::handle_upgrade(
+                self.app.clone(),
+                self.context.clone(),
+                self.options.clone(),
+                request,
+            );
+        }
         let (parts, text) = match read_request(request, &rules).await {
             Ok(read) => read,
             Err(rejection) => return rejected(rejection),

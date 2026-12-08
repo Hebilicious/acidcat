@@ -1,18 +1,25 @@
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use http::Uri;
 use http_body_util::Full;
 use hyper::client::conn::http1::SendRequest;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
-pub(crate) async fn connect(
+pub(crate) trait TransportStream: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> TransportStream for T {}
+
+pub(crate) type BoxedStream = Pin<Box<dyn TransportStream>>;
+
+pub(crate) async fn connect_stream(
     url: &Uri,
     tls: &Arc<rustls::ClientConfig>,
     accepts: &(dyn Fn(&IpAddr) -> bool + Sync),
-) -> Result<SendRequest<Full<Bytes>>, &'static str> {
-    let secure = url.scheme_str() != Some("http");
+) -> Result<BoxedStream, &'static str> {
+    let secure = !matches!(url.scheme_str(), Some("http" | "ws"));
     let host = url
         .host()
         .unwrap_or_default()
@@ -33,14 +40,40 @@ pub(crate) async fn connect(
     let stream = connect_first(accepted).await.ok_or("connection_refused")?;
     let _ = stream.set_nodelay(true);
     if !secure {
-        return handshake(stream).await;
+        return Ok(Box::pin(stream));
     }
     let server_name = rustls::pki_types::ServerName::try_from(host).map_err(|_| "tls_error")?;
     let tls = tokio_rustls::TlsConnector::from(tls.clone())
         .connect(server_name, stream)
         .await
         .map_err(|_| "tls_error")?;
-    handshake(tls).await
+    Ok(Box::pin(tls))
+}
+
+#[cfg(unix)]
+pub(crate) async fn connect_unix_stream(
+    path: &std::path::Path,
+) -> Result<BoxedStream, &'static str> {
+    let stream = tokio::net::UnixStream::connect(path)
+        .await
+        .map_err(|_| "connection_refused")?;
+    Ok(Box::pin(stream))
+}
+
+#[cfg(not(unix))]
+pub(crate) async fn connect_unix_stream(
+    _path: &std::path::Path,
+) -> Result<BoxedStream, &'static str> {
+    Err("connection_refused")
+}
+
+pub(crate) async fn connect(
+    url: &Uri,
+    tls: &Arc<rustls::ClientConfig>,
+    accepts: &(dyn Fn(&IpAddr) -> bool + Sync),
+) -> Result<SendRequest<Full<Bytes>>, &'static str> {
+    let stream = connect_stream(url, tls, accepts).await?;
+    handshake(stream).await
 }
 
 async fn connect_first(addresses: impl IntoIterator<Item = SocketAddr>) -> Option<TcpStream> {

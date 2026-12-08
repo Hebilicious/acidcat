@@ -1,16 +1,21 @@
 import { STATUS_CODES } from "node:http";
 import type { Server } from "node:http";
+import { createConnection } from "node:net";
 import type { Duplex } from "node:stream";
 
-import { WebSocketServer } from "ws";
+import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 
 import { httpWebSocketOf } from "./http-ws.ts";
+import type { WebSocketFactory } from "./http-ws-client.ts";
 import { requestOf } from "./node-server.ts";
 
-/**
- * Handle WebSocket upgrades on a Node.js HTTP server for handlers registered via `registerHttpWebSocket`.
- * `waitForClose` resolves once all upgraded WebSocket sessions have finished closing.
- */
+export function unixSocketWebSocket(path: string): WebSocketFactory {
+  return (url, protocols) =>
+    new NodeWebSocket(url, [...protocols], {
+      createConnection: () => createConnection({ path }),
+    });
+}
+
 export function attachNodeWebSockets(
   server: Server,
   route: (path: string) => object | undefined,

@@ -43,12 +43,14 @@
     "@acid-cat/catalog": "workspace:*",
     "@acid-cat/mcp-handshake": "workspace:*",
     "@acid-cat/spec-ts": "workspace:*",
+    "ws": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {
     "@acid-cat/cli": "workspace:*",
     "@acid-cat/shared-ts": "workspace:*",
     "@types/node": "catalog:",
+    "@types/ws": "catalog:",
     "esbuild": "catalog:",
     "graphql": "catalog:",
     "playwright": "catalog:",

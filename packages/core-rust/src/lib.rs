@@ -5,6 +5,7 @@ mod client;
 mod facts_generated;
 mod filter;
 mod http_client;
+mod http_ws;
 mod outcome;
 mod provider;
 mod schema;
