@@ -16,6 +16,7 @@
   "homepage": "https://github.com/Hebilicious/acidcat/tree/main/packages/core-ts#readme",
   "bugs": "https://github.com/Hebilicious/acidcat/issues",
   "type": "module",
+  "sideEffects": false,
   "engines": {
     "node": ">=24"
   },

@@ -15,6 +15,7 @@
   "homepage": "https://github.com/Hebilicious/acidcat/tree/main/packages/catalog/typescript#readme",
   "bugs": "https://github.com/Hebilicious/acidcat/issues",
   "type": "module",
+  "sideEffects": false,
   "engines": {
     "node": ">=24"
   },
