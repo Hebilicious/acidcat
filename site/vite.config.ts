@@ -23,6 +23,9 @@ const content = fileURLToPath(new URL("content", import.meta.url));
 const specPages = await readSpecPages(repositoryRoot);
 const favicon = await readFavicon();
 const outDir = fileURLToPath(new URL("dist", import.meta.url));
+const packagesPage = new Set(
+  ["content/packages.vue", "src/components/PackagesPage.vue", "src/components/packages.data.ts", "src/lib/package-groups.ts", "src/lib/packages-page.ts"].map((file) => fileURLToPath(new URL(file, import.meta.url))),
+);
 const specFiles = new Map(specPages.map((page) => [fileURLToPath(new URL(`../${page.source}`, import.meta.url)), page]));
 
 const pageInputScript = await inlineScript(fileURLToPath(new URL("src/app/page-input.ts", import.meta.url)));
@@ -46,7 +49,18 @@ export default defineConfig({
     cssCodeSplit: false,
     rollupOptions: { output: { chunkFileNames: "assets/[name].[hash].js", assetFileNames: "assets/[name].[hash].[ext]" } },
   },
-  environments: { client: { build: { rollupOptions: { output: { entryFileNames: "assets/[name].[hash].js" } } } } },
+  environments: {
+    client: {
+      build: {
+        rollupOptions: {
+          output: {
+            entryFileNames: "assets/[name].[hash].js",
+            codeSplitting: { groups: [{ name: "packages", test: (id) => packagesPage.has(id.replace(/\?.*$/, "")), includeDependenciesRecursively: false }] },
+          },
+        },
+      },
+    },
+  },
   css: { postcss: { plugins: [markRoutes()] } },
   publicDir: "public",
   server: { fs: { allow: [repositoryRoot] } },
