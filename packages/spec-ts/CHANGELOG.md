@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.34.0...@acid-cat/spec-ts@0.35.0) (2026-12-08)
+
+
+### Features
+
+* **webmcp:** register bundled outputSchema for outcome envelopes ([#362](https://github.com/Hebilicious/acidcat/issues/362)) ([dce88d4](https://github.com/Hebilicious/acidcat/commit/dce88d4889aac36f46d041be884314e0fb2d6e28))
+
 ## [0.34.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.33.0...@acid-cat/spec-ts@0.34.0) (2026-12-08)
 
 

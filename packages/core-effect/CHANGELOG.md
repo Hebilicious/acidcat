@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.35.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.34.0...@acid-cat/core-effect@0.35.0) (2026-12-08)
+
+
+### Features
+
+* **webmcp:** register bundled outputSchema for outcome envelopes ([#362](https://github.com/Hebilicious/acidcat/issues/362)) ([dce88d4](https://github.com/Hebilicious/acidcat/commit/dce88d4889aac36f46d041be884314e0fb2d6e28))
+* **webmcp:** run browser tests on native Chromium document.modelContext and cache in Moon ([#377](https://github.com/Hebilicious/acidcat/issues/377)) ([5a67432](https://github.com/Hebilicious/acidcat/commit/5a6743214133447d17908216ca14a7eabe1778fd))
+
+
+### Bug Fixes
+
+* **webmcp:** resolve call failures as JSON outcomes ([#361](https://github.com/Hebilicious/acidcat/issues/361)) ([f5c0262](https://github.com/Hebilicious/acidcat/commit/f5c0262ba8357ce30d164086bb8698f862165db9))
+
 ## [0.34.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.33.0...@acid-cat/core-effect@0.34.0) (2026-12-08)
 
 
