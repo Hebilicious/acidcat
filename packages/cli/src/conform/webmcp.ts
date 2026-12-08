@@ -1,6 +1,8 @@
 import { REFERENCE, visitObjects } from "@acid-cat/spec-ts";
+import { Schema, SchemaRepresentation } from "effect";
+import type { JsonSchema } from "effect";
 
-import { isArrayOf, isObject, isStringArray, memberOf, parseJson } from "../json.ts";
+import { isArrayOf, isObject, isRecordOf, isStringArray, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { abortable, Checks, expect, expectEqual, expectToolHints, fixture, idsOf, sorted, until } from "./check.ts";
 
@@ -12,6 +14,7 @@ export interface RecordedTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: unknown;
+  readonly outputSchema?: unknown;
   readonly annotations?: unknown;
 }
 
@@ -35,26 +38,48 @@ export interface TestHost {
 
 /** The function uses no imports and no outer variables, because the browser driver sends its source text to the page. */
 export function createTestHost(): TestHost {
-  const registered = new Map<string, HostTool>();
+  const registered = new Map<string, { readonly tool: HostTool; readonly inputSchema: object; readonly outputSchema?: object }>();
   const calls = new Map<string, AbortController>();
+  const stringifyJson = (value: unknown): string | undefined => {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return undefined;
+    }
+  };
+  const serializeSchema = (schema: unknown, label: string): object => {
+    const text = stringifyJson(schema);
+    if (text === undefined) throw new TypeError(`The ${label} must serialize to JSON.`);
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new TypeError(`The ${label} must serialize as a JSON object.`);
+    }
+    return parsed;
+  };
   return {
     modelContext: {
       registerTool(tool, options) {
-        registered.set(tool.name, tool);
+        const entry = {
+          tool,
+          inputSchema: serializeSchema(tool.inputSchema, "inputSchema"),
+          ...(tool.outputSchema === undefined ? {} : { outputSchema: serializeSchema(tool.outputSchema, "outputSchema") }),
+        };
+        registered.set(tool.name, entry);
         options.signal.addEventListener("abort", () => {
-          if (registered.get(tool.name) === tool) registered.delete(tool.name);
+          if (registered.get(tool.name)?.tool === tool) registered.delete(tool.name);
         });
       },
     },
     tools: () =>
-      [...registered.values()].map((tool) => ({
+      [...registered.values()].map(({ tool, inputSchema, outputSchema }) => ({
         name: tool.name,
         description: tool.description,
-        inputSchema: tool.inputSchema,
+        inputSchema,
+        ...(outputSchema === undefined ? {} : { outputSchema }),
         ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
       })),
     call(name, input, id) {
-      const tool = registered.get(name);
+      const tool = registered.get(name)?.tool;
       if (tool === undefined) return Promise.resolve({ missing: true });
       const controller = new AbortController();
       if (id !== undefined) calls.set(id, controller);
@@ -85,12 +110,7 @@ export function createTestHost(): TestHost {
         }
         void execution.then(
           (value) => {
-            let serialized: string | undefined;
-            try {
-              serialized = JSON.stringify(value);
-            } catch {
-              serialized = undefined;
-            }
+            const serialized = stringifyJson(value);
             if (serialized === undefined) {
               operationError("The tool returned a value that is not JSON.");
               return;
@@ -124,6 +144,7 @@ function toolsOf(value: unknown): RecordedTool[] {
     name: tool.name,
     description: tool.description,
     inputSchema: tool.inputSchema,
+    ...("outputSchema" in tool ? { outputSchema: tool.outputSchema } : {}),
     ...("annotations" in tool ? { annotations: tool.annotations } : {}),
   }));
 }
@@ -253,10 +274,31 @@ async function heldKeys(driver: WebMcpDriver, signal: AbortSignal): Promise<read
   return keys;
 }
 
+function outputValidator(tool: RecordedTool): (value: unknown) => boolean {
+  const schema = tool.outputSchema;
+  expect(isObject(schema), `the output schema of ${tool.name} must be an object`);
+  expect(isBundled(schema), `the output schema of ${tool.name} must be bundled`);
+  const { $defs, ...root } = schema;
+  expect($defs === undefined || isRecordOf($defs, isObject), `the $defs of the output schema of ${tool.name} must be an object of schemas`);
+  const definitions: JsonSchema.Definitions = $defs === undefined ? {} : $defs;
+  const representation = SchemaRepresentation.fromJsonSchemaDocument({ dialect: "draft-2020-12", schema: root, definitions }, { patterns: "apply" });
+  return Schema.is(Schema.toType(representation));
+}
+
 export async function checkWebMcp(driver: WebMcpDriver, options: { readonly deadline: number; readonly signal?: AbortSignal | undefined }): Promise<Checks> {
   const checks = new Checks("webmcp", options.deadline, options.signal);
   const capabilities = fixture.capabilities;
   const expected = idsOf(TARGET);
+  const validators = new Map<string, (value: unknown) => boolean>();
+  const validatorFor = async (name: string, signal: AbortSignal): Promise<(value: unknown) => boolean> => {
+    const cached = validators.get(name);
+    if (cached !== undefined) return cached;
+    const tool = (await driver.tools(signal)).find((each) => each.name === name);
+    expect(tool !== undefined, `the host has no tool ${name}`);
+    const validate = outputValidator(tool);
+    validators.set(name, validate);
+    return validate;
+  };
 
   await checks.run("each available capability of the target is a tool", `${RULE}#tools`, async (signal) => {
     await until(`the tools are ${expected.join(", ")}`, () => names(driver, signal), (tools) => JSON.stringify(tools) === JSON.stringify(expected), signal);
@@ -280,13 +322,39 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
       TARGET,
     );
   });
+  await checks.run("a tool has a bundled output schema for its outcome envelope", `${RULE}#tools`, async (signal) => {
+    for (const tool of await driver.tools(signal)) {
+      const validate = outputValidator(tool);
+      validators.set(tool.name, validate);
+      expect(!validate({ kind: "not-a-kind", message: "bad" }), `the output schema of ${tool.name} must reject an unknown call failure kind`);
+      const capability = capabilities[tool.name];
+      const hasFailures = capability?.failures !== undefined && Object.keys(capability.failures).length > 0;
+      if (!hasFailures) {
+        expect(!validate({ ok: false, error: { _tag: "Nope" } }), `the output schema of ${tool.name} must reject a failure when the capability declares none`);
+      }
+      if (capability?.output === undefined) {
+        expect(validate({ ok: true, value: null }), `the output schema of ${tool.name} must accept a null value outcome`);
+        expect(!validate(null), `the output schema of ${tool.name} must reject a bare null value`);
+      }
+      if (tool.name === "fixture.echo") {
+        expect(!validate({ text: "hello" }), "the output schema of fixture.echo must reject a raw output without the outcome envelope");
+        expect(!validate({ ok: true, value: { text: 1 } }), "the output schema of fixture.echo must reject an output that disagrees with its schema");
+      }
+      if (tool.name === "fixture.refuse") {
+        expect(!validate({ ok: false, error: { _tag: "Other" } }), "the output schema of fixture.refuse must reject an undeclared failure");
+      }
+    }
+  });
   await checks.run("a value resolves as a result", `${RULE}#tools`, async (signal) => {
-    expectEqual(await driver.call("fixture.echo", { text: "hello" }, { signal }), { resolved: { ok: true, value: { text: "hello" } } }, "outcome");
+    const call = await driver.call("fixture.echo", { text: "hello" }, { signal });
+    expectEqual(call, { resolved: { ok: true, value: { text: "hello" } } }, "outcome");
+    expect("resolved" in call && (await validatorFor("fixture.echo", signal))(call.resolved), `the value outcome of fixture.echo must agree with its outputSchema: ${JSON.stringify(call)}`);
   });
   await checks.run("a failure resolves as a result", `${RULE}#tools`, async (signal) => {
     const call = await driver.call("fixture.refuse", {}, { signal });
     expect("resolved" in call, `the call must resolve, got ${JSON.stringify(call)}`);
     expectEqual(memberOf(memberOf(call.resolved, "error"), "_tag"), "Refused", "_tag");
+    expect((await validatorFor("fixture.refuse", signal))(call.resolved), `the failure outcome of fixture.refuse must agree with its outputSchema: ${JSON.stringify(call.resolved)}`);
   });
   for (const [name, capability, input, kind] of [
     ["a defect resolves with the call failure internal", "fixture.crash", {}, "internal"],
@@ -299,6 +367,7 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
       const message = memberOf(call.resolved, "message");
       expect(typeof message === "string" && message.length > 0, `expected a non-empty message, got ${JSON.stringify(call.resolved)}`);
       expect(!("ok" in (isObject(call.resolved) ? call.resolved : {})), `a call failure must not have ok, got ${JSON.stringify(call.resolved)}`);
+      expect((await validatorFor(capability, signal))(call.resolved), `the call failure of ${capability} must agree with its outputSchema: ${JSON.stringify(call.resolved)}`);
     });
   }
   await checks.run("the signal of the host cancels a call, as an AbortError", `${RULE}#tools`, async (signal) => {

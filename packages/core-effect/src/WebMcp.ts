@@ -10,6 +10,7 @@ export interface ModelContextTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: object;
+  readonly outputSchema: object;
   readonly annotations: McpToolAnnotations;
   readonly execute: (input: unknown, options?: { readonly signal?: AbortSignal }) => Promise<unknown>;
 }

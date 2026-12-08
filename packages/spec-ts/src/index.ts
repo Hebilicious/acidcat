@@ -2108,6 +2108,57 @@ export function bundle(schema: JsonObject, types: { readonly [name: string]: Jso
   return used.size === 0 ? base : { ...base, $defs: Object.fromEntries(used) };
 }
 
+const CALL_FAILURE_SCHEMA: JsonObject = {
+  type: "object",
+  required: ["kind", "message"],
+  properties: {
+    kind: { enum: [...CALL_FAILURE_KINDS] },
+    message: { type: "string" },
+  },
+  additionalProperties: false,
+};
+
+/** The bundled WebMCP `outputSchema` of a capability: the JSON form of its outcome envelope (spec/surfaces/webmcp.md#tools). */
+export function webMcpOutputSchema(
+  capability: { readonly output?: JsonObject | undefined; readonly failures?: { readonly [tag: string]: JsonObject } | undefined },
+  types: { readonly [name: string]: JsonObject } = {},
+): JsonObject {
+  const valueBranch: JsonObject = {
+    type: "object",
+    required: ["ok", "value"],
+    properties: {
+      ok: { const: true },
+      value: capability.output ?? { type: "null" },
+    },
+    additionalProperties: false,
+  };
+  const failureMap = capability.failures;
+  const failures =
+    failureMap === undefined
+      ? []
+      : Object.keys(failureMap)
+          .sort(byCodePoint)
+          .flatMap((tag) => {
+            const schema = ownMember(failureMap, tag);
+            return schema === undefined ? [] : [schema];
+          });
+  const failureBranches: readonly JsonObject[] =
+    failures.length === 0
+      ? []
+      : [
+          {
+            type: "object",
+            required: ["ok", "error"],
+            properties: {
+              ok: { const: false },
+              error: failures.length === 1 ? failures[0] : { oneOf: failures },
+            },
+            additionalProperties: false,
+          },
+        ];
+  return bundle({ type: "object", oneOf: [valueBranch, ...failureBranches, CALL_FAILURE_SCHEMA] }, types);
+}
+
 /**
  * The input schema that the CLI surface reads (spec/surfaces/cli.md#commands): the bundled type that the `$ref` of the
  * schema refers to, whatever other keys the schema has, as `resolveType` gives it. The flags, the usage and the choice

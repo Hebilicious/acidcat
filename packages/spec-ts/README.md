@@ -28,7 +28,7 @@ for (const outcome of outcomes) {
 | `isJsonObject` | Tell whether a value is a JSON object: not `null` and not an array |
 | `CALL_FAILURE_KINDS`, `CallFailureError` | The call failure kinds, and the JavaScript error for one call failure |
 | `AVAILABLE`, `unavailable` | Make [availability](../../spec/invocation.md#availability) values |
-| `targetCatalog`, `bundle` | A target's [catalog](../../spec/catalog.md#the-catalog-of-a-target), and a schema together with its shared types |
+| `targetCatalog`, `bundle`, `webMcpOutputSchema` | A target's [catalog](../../spec/catalog.md#the-catalog-of-a-target), a schema together with its shared types, and a capability's bundled WebMCP `outputSchema` for its outcome envelope ([Tools](../../spec/surfaces/webmcp.md#tools)) |
 | `resolveType` | The type that a schema's `$ref` points to, whatever other keys the schema has |
 | `ownMember` | An object's member for a key, or `undefined`. Inherited names, such as `constructor`, are not members |
 | `mcpToolAnnotations` | A capability's MCP and WebMCP `annotations`: `readOnlyHint` from `readOnly`, plus `destructiveHint` and `idempotentHint` from `destructive` and `idempotent` when the capability has them. See [MCP Tools](../../spec/surfaces/mcp.md#tools) and [WebMCP Tools](../../spec/surfaces/webmcp.md#tools) |

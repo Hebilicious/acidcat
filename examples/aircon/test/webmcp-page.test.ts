@@ -3,6 +3,7 @@ import { after, before, test } from "node:test";
 
 import { createTestHost } from "@acid-cat/cli";
 import { serve } from "@acid-cat/core-ts/node";
+import { webMcpOutputSchema } from "@acid-cat/spec-ts";
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
 import { z } from "zod";
@@ -11,10 +12,22 @@ import { pageHandler } from "../web/page.ts";
 import { writtenText } from "./catalog-file.ts";
 import { READINGS } from "./server.ts";
 
-const expectedTools = Object.entries(
-  z.object({ capabilities: z.record(z.string(), z.object({ description: z.string(), audience: z.array(z.string()) })) }).parse(JSON.parse(writtenText))
-    .capabilities,
-)
+const catalog = z
+  .object({
+    $defs: z.record(z.string(), z.looseObject({})).optional(),
+    capabilities: z.record(
+      z.string(),
+      z.object({
+        description: z.string(),
+        audience: z.array(z.string()),
+        output: z.looseObject({}).optional(),
+        failures: z.record(z.string(), z.looseObject({})).optional(),
+      }),
+    ),
+  })
+  .parse(JSON.parse(writtenText));
+
+const expectedTools = Object.entries(catalog.capabilities)
   .filter(([, capability]) => capability.audience.includes("app"))
   .map(([name, capability]) => ({ name, description: capability.description }))
   .sort((a, b) => a.name.localeCompare(b.name));
@@ -25,7 +38,7 @@ const testHost = `
 `;
 
 const Annotations = z.strictObject({ readOnlyHint: z.boolean(), destructiveHint: z.boolean().optional(), idempotentHint: z.boolean().optional() });
-const Tools = z.array(z.object({ name: z.string(), description: z.string(), inputSchema: z.looseObject({}), annotations: Annotations }));
+const Tools = z.array(z.object({ name: z.string(), description: z.string(), inputSchema: z.looseObject({}), outputSchema: z.looseObject({}), annotations: Annotations }));
 const ToolCall = z.union([
   z.object({ missing: z.literal(true) }),
   z.object({ resolved: z.unknown() }),
@@ -72,17 +85,26 @@ for (const core of ["core-ts", "core-effect"]) {
         tools.map(({ name, description }) => ({ name, description })),
         expectedTools,
       );
-      assert.deepEqual(tools.find((tool) => tool.name === "aircon.mode.set")?.inputSchema.$defs, {
+      const toolByName = (name: string) => tools.find((tool) => tool.name === name);
+      assert.deepEqual(toolByName("aircon.mode.set")?.inputSchema.$defs, {
         Mode: { enum: ["cool", "heat", "dry", "fan", "auto"] },
       });
-      assert.deepEqual(tools.find((tool) => tool.name === "aircon.status.get")?.annotations, { readOnlyHint: true });
-      assert.deepEqual(tools.find((tool) => tool.name === "aircon.readings.list")?.annotations, { readOnlyHint: true });
-      assert.deepEqual(tools.find((tool) => tool.name === "aircon.power.set")?.annotations, {
+      assert.deepEqual(toolByName("aircon.status.get")?.annotations, { readOnlyHint: true });
+      assert.deepEqual(toolByName("aircon.readings.list")?.annotations, { readOnlyHint: true });
+      assert.deepEqual(toolByName("aircon.power.set")?.annotations, {
         readOnlyHint: false,
         destructiveHint: true,
         idempotentHint: true,
       });
-      assert.deepEqual(tools.find((tool) => tool.name === "aircon.firmware.update")?.annotations, { readOnlyHint: false });
+      assert.deepEqual(toolByName("aircon.firmware.update")?.annotations, { readOnlyHint: false });
+      for (const tool of tools) {
+        const capability = catalog.capabilities[tool.name];
+        assert.ok(capability !== undefined);
+        assert.deepEqual(tool.outputSchema, webMcpOutputSchema(capability, catalog.$defs ?? {}));
+      }
+      assert.deepEqual(Object.keys(z.record(z.string(), z.unknown()).parse(toolByName("aircon.status.get")?.outputSchema.$defs)).sort(), ["FanSpeed", "Mode", "Offline", "Status"]);
+      assert.equal(z.array(z.unknown()).parse(toolByName("aircon.readings.list")?.outputSchema.oneOf).length, 2);
+      assert.equal(z.array(z.unknown()).parse(toolByName("aircon.firmware.update")?.outputSchema.oneOf).length, 3);
 
       assert.deepEqual(await call(page, "aircon.power.set", { on: true }), { resolved: { ok: true, value: null } });
       assert.deepEqual(await call(page, "aircon.temperature.set", { celsius: 24 }), { resolved: { ok: true, value: null } });

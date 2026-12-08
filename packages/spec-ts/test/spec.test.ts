@@ -52,6 +52,7 @@ import {
   occurrenceOf,
   ok,
   targetCatalog,
+  webMcpOutputSchema,
   type CatalogDocument,
 } from "../src/index.ts";
 
@@ -129,6 +130,53 @@ test("the catalog of a target keeps one target, and bundles keep the types they 
   assert.deepEqual(bundledList.properties, list.properties);
   assert.ok(isJsonObject(bundledList.$defs));
   assert.deepEqual(Object.keys(bundledList.$defs), ["Mode"]);
+});
+
+test("webMcpOutputSchema builds the bundled outcome envelope with value, optional failures and call failure branches", () => {
+  const defs = {
+    Mode: { enum: ["cool", "heat"] },
+    Status: { type: "object", properties: { mode: { $ref: "#/$defs/Mode" } } },
+    Offline: { type: "object", required: ["_tag"], properties: { _tag: { const: "Offline" } } },
+    Unused: { type: "string" },
+  };
+  const callFailureBranch = {
+    type: "object",
+    required: ["kind", "message"],
+    properties: { kind: { enum: ["cancelled", "unknown-capability", "unavailable", "invalid-input", "internal"] }, message: { type: "string" } },
+    additionalProperties: false,
+  };
+  const poweredOff = { type: "object", required: ["_tag"], properties: { _tag: { const: "PoweredOff" } } };
+  assert.deepEqual(webMcpOutputSchema({}, defs), {
+    type: "object",
+    oneOf: [
+      { type: "object", required: ["ok", "value"], properties: { ok: { const: true }, value: { type: "null" } }, additionalProperties: false },
+      callFailureBranch,
+    ],
+  });
+  assert.deepEqual(
+    webMcpOutputSchema(
+      {
+        output: { $ref: "#/$defs/Status" },
+        failures: { PoweredOff: poweredOff, Offline: { $ref: "#/$defs/Offline" } },
+      },
+      defs,
+    ),
+    {
+      type: "object",
+      oneOf: [
+        { type: "object", required: ["ok", "value"], properties: { ok: { const: true }, value: { $ref: "#/$defs/Status" } }, additionalProperties: false },
+        {
+          type: "object",
+          required: ["ok", "error"],
+          properties: { ok: { const: false }, error: { oneOf: [{ $ref: "#/$defs/Offline" }, poweredOff] } },
+          additionalProperties: false,
+        },
+        callFailureBranch,
+      ],
+      $defs: { Status: defs.Status, Mode: defs.Mode, Offline: defs.Offline },
+    },
+  );
+  assert.deepEqual(webMcpOutputSchema({ failures: {} }, defs), webMcpOutputSchema({}, defs));
 });
 
 test("inherited names, such as constructor and toString, are not targets or types", () => {
