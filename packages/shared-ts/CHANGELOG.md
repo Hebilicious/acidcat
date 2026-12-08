@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.31.2...@acid-cat/shared-ts@0.32.0) (2026-12-08)
+
+
+### Miscellaneous Chores
+
+* **@acid-cat/shared-ts:** Synchronize npm versions
+
 ## [0.31.2](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.31.1...@acid-cat/shared-ts@0.31.2) (2026-12-08)
 
 

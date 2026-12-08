@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.19.1...crates-core/v0.20.0) (2026-12-08)
+
+
+### Features
+
+* **filters:** support nullable scalar fields in where schemas and CLI ([#360](https://github.com/Hebilicious/acidcat/issues/360)) ([32f7df5](https://github.com/Hebilicious/acidcat/commit/32f7df50809a0d3955f9da9b8b0b816feebd40a8))
+
 ## [0.19.1](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.19.0...crates-core/v0.19.1) (2026-12-08)
 
 

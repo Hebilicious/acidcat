@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.7.0...acid-cat-catalog@0.8.0) (2026-12-08)
+
+
+### Features
+
+* **filters:** support nullable scalar fields in where schemas and CLI ([#360](https://github.com/Hebilicious/acidcat/issues/360)) ([32f7df5](https://github.com/Hebilicious/acidcat/commit/32f7df50809a0d3955f9da9b8b0b816feebd40a8))
+
 ## [0.7.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.6.0...acid-cat-catalog@0.7.0) (2026-12-05)
 
 
