@@ -341,19 +341,28 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
 
   function handle<Input = EmptyInput, Value = null, Failures = {}, State = never>(
     capability: SessionCapability<Context, Input, Value, Failures, State>,
-  ): Handle<Input, Value, FailureOf<Failures>, State> {
+  ): Handle<Input, Value, FailureOf<Failures>, State>;
+  function handle(
+    capability: ForwardedCapability<Context> & {
+      readonly state?: { readonly schema: StandardSchemaV1; readonly source?: ((context: Context) => Observable<unknown>) | undefined } | undefined;
+    } & (
+        | { readonly input: StandardSchemaV1; readonly run: (input: never, call: Call<Context>) => Promise<Result<unknown, unknown> | CallFailure> | Result<unknown, unknown> | CallFailure }
+        | { readonly input?: undefined; readonly run: (input: EmptyInput, call: Call<Context>) => Promise<Result<unknown, unknown> | CallFailure> | Result<unknown, unknown> | CallFailure }
+        | { readonly run?: undefined }
+      ),
+  ): Handle<never, unknown, unknown, unknown> {
     const entry = served.get(capability.id);
     if (entry === undefined || !isServedFrom(entry.capability, capability)) return capabilityOutsideTarget(capability);
     const forwardedTo = entry.capability.forwardedTo;
     const state = forwardedTo === undefined ? capability.state?.source?.(options.context) : undefined;
-    const run = async (input: Input, callContext: Call<Context>): Promise<Result<Value, FailureOf<Failures>> | CallFailure> => {
+    const run = async (input: never, callContext: Call<Context>): Promise<Result<unknown, unknown> | CallFailure> => {
       if (forwardedTo !== undefined) {
         const ran = await forwardedTo(callContext.context).invoke(capability.id, capability.input === undefined ? {} : input, { signal: callContext.signal });
-        return isCallFailure(ran) ? ran : checkDeclaredResult(capability, ran);
+        return isCallFailure(ran) ? ran : checkResult(capability, ran);
       }
       if (capability.run === undefined) return callFailure("internal", "The capability has no provider.");
       const ran = await (capability.input === undefined ? capability.run({}, callContext) : capability.run(input, callContext));
-      return isCallFailure(ran) ? ran : checkDeclaredResult(capability, ran);
+      return isCallFailure(ran) ? ran : checkResult(capability, ran);
     };
     return {
       id: capability.id,
@@ -370,22 +379,27 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     };
   }
 
-  async function call<Input = EmptyInput, Value = null, Failures = {}, State = never>(
+  function call<Input = EmptyInput, Value = null, Failures = {}, State = never>(
     capability: SessionCapability<Context, Input, Value, Failures, State>,
     input: unknown,
     signal?: AbortSignal,
-  ): Promise<Result<Value, FailureOf<Failures>>> {
+  ): Promise<Result<Value, FailureOf<Failures>>>;
+  async function call(
+    capability: ForwardedCapability<Context>,
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<Result<unknown, unknown>> {
     const entry = served.get(capability.id);
     if (entry === undefined || !isServedFrom(entry.capability, capability)) {
       throw new CallFailureError(callFailure("unknown-capability", `There is no capability ${capability.id}.`));
     }
-    const prepare = async (): Promise<Prepared<Context, Result<Value, FailureOf<Failures>> | CallFailure>> => {
+    const prepare = async (): Promise<Prepared<Context, Result<unknown, unknown> | CallFailure>> => {
       const decoded = await entry.capability.decode(input);
       if ("issues" in decoded) return decoded;
       return {
         start: async (each) => {
           const ran = await decoded.start(each);
-          return isCallFailure(ran) ? ran : checkDeclaredResult(capability, ran);
+          return isCallFailure(ran) ? ran : checkResult(capability, ran);
         },
       };
     };
@@ -492,18 +506,26 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     return settled;
   };
 
-  function eventHandle<Input = EmptyInput, Payload = EmptyInput>(event: SessionEvent<Context, Input, Payload>): EventHandle<Input, Payload> {
+  function eventHandle<Input = EmptyInput, Payload = EmptyInput>(event: SessionEvent<Context, Input, Payload>): EventHandle<Input, Payload>;
+  function eventHandle(
+    event: ForwardedEvent &
+      (
+        | { readonly input: StandardSchemaV1; readonly subscribe: (input: never, subscription: Subscription<Context>) => EventSource<unknown> | Promise<EventSource<unknown>> }
+        | { readonly input?: undefined; readonly subscribe: (input: EmptyInput, subscription: Subscription<Context>) => EventSource<unknown> | Promise<EventSource<unknown>> }
+        | { readonly subscribe?: undefined }
+      ),
+  ): EventHandle<never, unknown> {
     const servedEvent = servedEvents.get(event.id);
     if (servedEvent === undefined || !isServedFrom(servedEvent, event)) return eventOutsideTarget(event);
     const forwardedTo = servedEvent.forwardedTo;
-    const source = (input: Input, subscription: Subscription<Context>): EventSource<unknown> | Promise<EventSource<unknown>> => {
+    const source = (input: never, subscription: Subscription<Context>): EventSource<unknown> | Promise<EventSource<unknown>> => {
       if (forwardedTo !== undefined) {
         return forwardedTo(subscription.context).subscribe(event.id, event.input === undefined ? {} : input, subscription);
       }
       if (event.subscribe === undefined) return callFailure("internal", "The event has no provider.");
       return event.input === undefined ? event.subscribe({}, subscription) : event.subscribe(input, subscription);
     };
-    const check = (data: unknown): Promise<Payload> => checkDeclaredPayload(event.payload, data);
+    const check = (data: unknown): Promise<unknown> => checkPayload(event.payload, data, (value) => value);
     return {
       id: event.id,
       description: event.description,
@@ -610,53 +632,16 @@ async function checkPayload<Payload>(schema: StandardSchemaV1<unknown, Payload> 
   return structuredClone(checked.value);
 }
 
-async function checkResult(capability: AnyCapability<never>, result: Result<unknown, unknown>): Promise<Outcome<unknown, unknown>> {
-  if (result.ok) {
-    if (capability.output === undefined) return { ok: true, value: result.value ?? null };
-    const checked = await capability.output["~standard"].validate(result.value);
-    if (checked.issues !== undefined) throw new Error(`The output does not agree with its schema: ${checked.issues[0]?.message}`);
-    return { ok: true, value: checked.value };
-  }
-  const { error } = result;
-  const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : undefined;
-  const schema = typeof tag === "string" ? capability.failures?.[tag] : undefined;
-  if (typeof tag !== "string" || schema === undefined) throw new Error(`The failure ${String(tag)} is not in failures.`);
-  const checked = await schema["~standard"].validate(error);
-  if (checked.issues !== undefined) throw new Error(`The failure ${tag} does not agree with its schema: ${checked.issues[0]?.message}`);
-  const data = typeof checked.value === "object" && checked.value !== null ? checked.value : {};
-  return { ok: false, error: { _tag: tag, ...data } };
-}
-
-function isNullValue<Value>(schema: StandardSchemaV1<unknown, Value> | undefined, value: unknown): value is Value {
-  return schema === undefined && value === null;
-}
-
-function isEmptyObjectPayload<Payload>(schema: StandardSchemaV1<unknown, Payload> | undefined, data: unknown): data is Payload {
-  return schema === undefined && typeof data === "object" && data !== null && !Array.isArray(data) && Object.keys(data).length === 0;
-}
-
-function hasOwnFailure<Failures>(schemas: FailureSchemas<Failures>, tag: string): tag is keyof Failures & string {
-  return Object.hasOwn(schemas, tag);
-}
-
-async function checkDeclaredPayload<Payload>(schema: StandardSchemaV1<unknown, Payload> | undefined, data: unknown): Promise<Payload> {
-  if (schema === undefined) {
-    if (isEmptyObjectPayload<Payload>(schema, data)) return structuredClone(data);
-    throw new Error("The data of an occurrence of an event with no payload schema is not an empty object.");
-  }
-  const checked = await schema["~standard"].validate(data);
-  if (checked.issues !== undefined) throw new Error(`The data of an occurrence does not agree with the payload schema: ${checked.issues[0]?.message}`);
-  return structuredClone(checked.value);
-}
-
-async function checkDeclaredResult<Value, Failures>(
-  capability: { readonly output?: StandardSchemaV1<unknown, Value> | undefined; readonly failures?: FailureSchemas<Failures> | undefined },
+async function checkResult(
+  capability: { readonly output?: StandardSchemaV1 | undefined; readonly failures?: { readonly [tag: string]: StandardSchemaV1 } | undefined },
   result: Result<unknown, unknown>,
-): Promise<Result<Value, FailureOf<Failures>>> {
+): Promise<Result<unknown, unknown>> {
   if (result.ok) {
     if (capability.output === undefined) {
-      if (isNullValue<Value>(capability.output, result.value)) return { ok: true, value: result.value };
-      throw new Error("The output does not agree with its schema: expected null.");
+      if (result.value !== null && result.value !== undefined) {
+        throw new Error("The output does not agree with its schema: expected null.");
+      }
+      return { ok: true, value: null };
     }
     const checked = await capability.output["~standard"].validate(result.value);
     if (checked.issues !== undefined) throw new Error(`The output does not agree with its schema: ${checked.issues[0]?.message}`);
@@ -664,20 +649,10 @@ async function checkDeclaredResult<Value, Failures>(
   }
   const { error } = result;
   const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : undefined;
-  if (typeof tag !== "string" || capability.failures === undefined || !hasOwnFailure(capability.failures, tag)) {
-    throw new Error(`The failure ${String(tag)} is not in failures.`);
-  }
-  return { ok: false, error: await checkFailure(error, tag, capability.failures) };
-}
-
-async function checkFailure<Failures, Tag extends keyof Failures>(
-  failure: unknown,
-  tag: Tag,
-  schemas: FailureSchemas<Failures>,
-): Promise<{ [Each in keyof Failures]: { readonly _tag: Each } & Failures[Each] }[Tag]> {
-  const schema: StandardSchemaV1<unknown, Failures[Tag]> | undefined = schemas[tag];
-  if (schema === undefined) throw new Error(`The failure ${String(tag)} is not in failures.`);
-  const checked = await schema["~standard"].validate(failure);
-  if (checked.issues !== undefined) throw new Error(`The failure ${String(tag)} does not agree with its schema: ${checked.issues[0]?.message}`);
-  return { _tag: tag, ...checked.value };
+  const schema = typeof tag === "string" && capability.failures !== undefined && Object.hasOwn(capability.failures, tag) ? capability.failures[tag] : undefined;
+  if (typeof tag !== "string" || schema === undefined) throw new Error(`The failure ${String(tag)} is not in failures.`);
+  const checked = await schema["~standard"].validate(error);
+  if (checked.issues !== undefined) throw new Error(`The failure ${tag} does not agree with its schema: ${checked.issues[0]?.message}`);
+  const data = typeof checked.value === "object" && checked.value !== null ? checked.value : {};
+  return { ok: false, error: { _tag: tag, ...data } };
 }

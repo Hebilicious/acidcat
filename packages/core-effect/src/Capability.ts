@@ -5,6 +5,7 @@ import type { Stream, SubscriptionRef } from "effect";
 
 import { readable } from "./internal/changes.ts";
 import { describe } from "./internal/issues.ts";
+import { AnyObject } from "./internal/schemas.ts";
 import { Provider } from "./Provider.ts";
 import type { Shape } from "./Provider.ts";
 import { CallFailed } from "./Session.ts";
@@ -209,8 +210,6 @@ function hasInput<With extends { readonly input: object }, Without extends { rea
 ): definition is With {
   return definition.input !== undefined;
 }
-
-const AnyObject = Schema.Record(Schema.String, Schema.Unknown);
 
 export function make<
   Input extends AnySchema,

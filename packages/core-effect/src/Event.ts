@@ -5,6 +5,7 @@ import { Data, Effect, Schema, Stream } from "effect";
 
 import type { AnySchema, NoInput } from "./Capability.ts";
 import { describe } from "./internal/issues.ts";
+import { AnyObject, NoMembers } from "./internal/schemas.ts";
 import { Provider } from "./Provider.ts";
 import type { Shape } from "./Provider.ts";
 import { CallFailed } from "./Session.ts";
@@ -115,12 +116,7 @@ export interface WithoutInput<Payload extends AnySchema, R, Id extends string> e
   readonly subscribe: (input: NoInput, resume: Resume) => Start<Payload["Type"], CallFailed, R>;
 }
 
-const AnyObject = Schema.Record(Schema.String, Schema.Unknown);
-
 export const EmptyPayload = Schema.Struct({});
-
-// Schema.Struct({}) accepts an object with any members, so the data of an event with no payload schema is encoded with this.
-const NoMembers = Schema.Record(Schema.String, Schema.Never);
 
 function hasInput<With extends { readonly input: object }, Without extends { readonly input?: undefined }>(
   definition: With | Without,
@@ -210,6 +206,13 @@ function typedCopy<Payload extends AnySchema>(
   if (schema === undefined) return (data) => Effect.flatMap(encoded(data), () => Effect.try({ try: () => structuredClone(data), catch: disagrees }));
   const decode = Schema.decodeUnknownEffect(schema);
   return (data) => Effect.flatMap(encoded(data), (json) => Effect.mapError(decode(json), disagrees));
+}
+
+export function decodePayload(schema: AnySchema | undefined, data: unknown): Effect.Effect<unknown, PayloadDisagrees> {
+  const disagrees = () => new PayloadDisagrees();
+  return Effect.try({ try: () => structuredClone(data), catch: disagrees }).pipe(
+    Effect.flatMap((copy) => Effect.mapError(Schema.decodeUnknownEffect(schema ?? NoMembers)(copy), disagrees)),
+  );
 }
 
 export type Forwarded = Omit<Any, "pipeline" | "forwardedTo">;

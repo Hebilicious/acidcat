@@ -8,6 +8,7 @@ import type * as Capability from "./Capability.ts";
 import * as Event from "./Event.ts";
 import { changesAfter, readable } from "./internal/changes.ts";
 import { describe } from "./internal/issues.ts";
+import { AnyObject } from "./internal/schemas.ts";
 import type { Listed, Shape } from "./Provider.ts";
 import { resumeIssue } from "./internal/resume.ts";
 import { register } from "./internal/served.ts";
@@ -302,16 +303,11 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         return yield* call(program.success, admitted.finishAfterCancel);
       });
 
-    const invokeForwarded = <
-      Input extends Capability.AnySchema,
-      Output extends Capability.AnySchema,
-      Failure extends Capability.AnySchema,
-      State extends Capability.AnySchema,
-    >(
-      capability: Capability.Target<Input, Output, Failure, R, State>,
+    const invokeForwarded = (
+      capability: Capability.Forwarded,
       source: Effect.Effect<Shape, never, R>,
       wireInput: unknown,
-    ): Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R> =>
+    ): Effect.Effect<unknown, unknown, R> =>
       Effect.gen(function* () {
         const remote = yield* (yield* source).invoke(capability.id, capability.input === undefined ? {} : wireInput);
         if ("kind" in remote) return yield* new CallFailed(remote);
@@ -319,23 +315,49 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         return yield* decodeForwardedFailure(capability.failures, remote.error);
       });
 
-    const outcome: Session<R>["outcome"] = (capability, input) =>
-      perform(capability, (admitted) => {
+    function outcome<
+      Input extends Capability.AnySchema = Schema.Codec<{}, never>,
+      Output extends Capability.AnySchema = typeof Schema.Null,
+      Failure extends Capability.AnySchema = typeof Schema.Never,
+      State extends Capability.AnySchema = typeof Schema.Never,
+    >(
+      capability: Capability.Target<Input, Output, Failure, R, State>,
+      input: NoInfer<Input["Type"]>,
+    ): Effect.Effect<Outcome<Output["Type"], Failure["Type"]>>;
+    function outcome<Input extends Capability.AnySchema>(
+      capability: Capability.Forwarded & {
+        readonly input?: Input | undefined;
+        readonly run?: ((input: Input["Type"]) => Effect.Effect<unknown, unknown, R>) | undefined;
+      },
+      input: Input["Type"],
+    ): Effect.Effect<Outcome<unknown, unknown>> {
+      return perform(capability, (admitted) => {
         if (admitted.forwardedTo !== undefined) {
           const source = admitted.forwardedTo;
-          const encoded =
-            capability.input === undefined
-              ? Schema.decodeUnknownEffect(AnyObject)(input).pipe(Effect.mapError((error) => describe(error.issue)), Effect.as<unknown>({}))
-              : Schema.encodeUnknownEffect(capability.input)(input).pipe(Effect.mapError((error) => describe(error.issue)));
-          return Effect.map(encoded, (wire) => invokeForwarded(capability, source, wire));
+          return Effect.map(encodeForwardedInput(capability.input, input), (wire) => invokeForwarded(capability, source, wire));
         }
         const run = capability.run;
         if (run === undefined) return Effect.succeed(Effect.fail(new CallFailed(callFailure("internal", "The capability has no provider."))));
         return Effect.succeed(Effect.suspend(() => run(input)));
       });
+    }
+
     const execute: Session<R>["execute"] = (capability, input) => lift(outcome(capability, input));
-    const typedCall: Session<R>["call"] = (capability, input) =>
-      lift(
+
+    function typedCall<
+      Input extends Capability.AnySchema = Schema.Codec<{}, never>,
+      Output extends Capability.AnySchema = typeof Schema.Null,
+      Failure extends Capability.AnySchema = typeof Schema.Never,
+      State extends Capability.AnySchema = typeof Schema.Never,
+    >(
+      capability: Capability.Target<Input, Output, Failure, R, State>,
+      input: unknown,
+    ): Effect.Effect<Output["Type"], Failure["Type"] | CallFailed>;
+    function typedCall(
+      capability: Capability.Forwarded & { readonly prepare?: ((input: unknown) => Effect.Effect<Effect.Effect<unknown, unknown, R>, string>) | undefined },
+      input: unknown,
+    ): Effect.Effect<unknown, unknown> {
+      return lift(
         perform(capability, (admitted) => {
           if (admitted.forwardedTo !== undefined) {
             const source = admitted.forwardedTo;
@@ -347,6 +369,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
           return prepare(input);
         }),
       );
+    }
 
     const start = <P>(
       id: string,
@@ -427,21 +450,25 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       event: Event.Target<Input, Payload, R>,
       input: NoInfer<Input["Type"]>,
       resume?: SubscribeOptions,
-    ): Effect.Effect<Subscription<Payload["Type"]>, CallFailed, Scope.Scope> {
+    ): Effect.Effect<Subscription<Payload["Type"]>, CallFailed, Scope.Scope>;
+    function follow<Input extends Capability.AnySchema>(
+      event: Event.Forwarded & {
+        readonly input?: Input | undefined;
+        readonly open?: ((input: Input["Type"]) => Effect.Effect<Event.Opener<unknown, R>, string>) | undefined;
+      },
+      input: Input["Type"],
+      resume?: SubscribeOptions,
+    ): Effect.Effect<Subscription<unknown>, CallFailed, Scope.Scope> {
       return start(
         event.id,
         event,
         (servedEvent) => {
           if (servedEvent.forwardedTo !== undefined) {
             const source = servedEvent.forwardedTo;
-            const encoded =
-              event.input === undefined
-                ? Schema.decodeUnknownEffect(AnyObject)(input).pipe(Effect.mapError((error) => describe(error.issue)), Effect.as<unknown>({}))
-                : Schema.encodeUnknownEffect(event.input)(input).pipe(Effect.mapError((error) => describe(error.issue)));
-            return Effect.map(encoded, (wire): Event.Opener<Payload["Type"], R> => (where) =>
+            return Effect.map(encodeForwardedInput(event.input, input), (wire): Event.Opener<unknown, R> => (where) =>
               Effect.flatMap(source, (provider) => provider.subscribe(event.id, event.input === undefined ? {} : wire, where)).pipe(
                 Effect.map((stream) =>
-                  stream.pipe(Stream.mapEffect((emitted) => Effect.map(decodeForwardedPayload(event.payload, emitted.data), (data) => ({ ...emitted, data })))),
+                  stream.pipe(Stream.mapEffect((emitted) => Effect.map(Event.decodePayload(event.payload, emitted.data), (data) => ({ ...emitted, data })))),
                 ),
               ),
             );
@@ -517,65 +544,29 @@ const truncatingBuffer = <P>(capacity: number): Effect.Effect<TruncatingBuffer<P
     };
   });
 
-const AnyObject = Schema.Record(Schema.String, Schema.Unknown);
-
-const NoMembers = Schema.Record(Schema.String, Schema.Never);
-
 const schemaDisagrees = () => new CallFailed(callFailure("internal", "The capability returned a value that does not agree with its schema."));
 
-function isNullOutput<Output extends Capability.AnySchema>(schema: Output | undefined, value: unknown): value is Output["Type"] {
-  return schema === undefined && value === null;
+function encodeForwardedInput(schema: Capability.AnySchema | undefined, input: unknown): Effect.Effect<unknown, string> {
+  return schema === undefined
+    ? Schema.decodeUnknownEffect(AnyObject)(input).pipe(Effect.mapError((error) => describe(error.issue)), Effect.as<unknown>({}))
+    : Schema.encodeUnknownEffect(schema)(input).pipe(Effect.mapError((error) => describe(error.issue)));
 }
 
-function isEmptyPayload<Payload extends Capability.AnySchema>(schema: Payload | undefined, value: unknown): value is Payload["Type"] {
-  return schema === undefined && typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0;
-}
-
-function decodeForwardedOutput<Output extends Capability.AnySchema>(
-  schema: Output | undefined,
-  value: unknown,
-): Effect.Effect<Output["Type"], CallFailed> {
-  if (schema === undefined) {
-    if (isNullOutput<Output>(schema, value)) return Effect.succeed(value);
-    return Effect.logError("A forwarded capability returned a non-null value for an omitted output schema", value).pipe(Effect.andThen(Effect.fail(schemaDisagrees())));
-  }
-  return Schema.decodeUnknownEffect(schema)(value).pipe(
+function decodeForwardedOutput(schema: Capability.AnySchema | undefined, value: unknown): Effect.Effect<unknown, CallFailed> {
+  return Schema.decodeUnknownEffect(schema ?? Schema.Null)(value).pipe(
     Effect.tapError((error) => Effect.logError("A forwarded capability returned a value that does not agree with its schema", error)),
     Effect.mapError(schemaDisagrees),
   );
 }
 
-function decodeForwardedFailure<Failure extends Capability.AnySchema>(
-  schemas: readonly Failure[] | undefined,
-  error: unknown,
-): Effect.Effect<never, Failure["Type"] | CallFailed> {
-  if (schemas === undefined || schemas.length === 0) {
-    return Effect.logError("A forwarded capability returned an undeclared failure", error).pipe(Effect.andThen(Effect.fail(schemaDisagrees())));
-  }
-  return Schema.decodeUnknownEffect(Schema.Union(schemas))(error).pipe(
+function decodeForwardedFailure(schemas: readonly Capability.AnySchema[] | undefined, error: unknown): Effect.Effect<never, unknown> {
+  return Schema.decodeUnknownEffect(Schema.Union(schemas ?? []))(error).pipe(
     Effect.tapError((cause) => Effect.logError("A forwarded capability returned a failure that does not agree with its schema", cause)),
     Effect.matchEffect({
-      onFailure: () => Effect.fail<Failure["Type"] | CallFailed>(schemaDisagrees()),
-      onSuccess: (decoded) => Effect.fail<Failure["Type"] | CallFailed>(decoded),
+      onFailure: () => Effect.fail<unknown>(schemaDisagrees()),
+      onSuccess: (decoded) => Effect.fail<unknown>(decoded),
     }),
   );
-}
-
-function decodeForwardedPayload<Payload extends Capability.AnySchema>(
-  schema: Payload | undefined,
-  data: unknown,
-): Effect.Effect<Payload["Type"], Event.PayloadDisagrees> {
-  const disagrees = () => new Event.PayloadDisagrees();
-  const cloned = Effect.try({ try: () => structuredClone(data), catch: disagrees });
-  if (schema === undefined) {
-    return Effect.flatMap(cloned, (copy) =>
-      Schema.decodeUnknownEffect(NoMembers)(copy).pipe(
-        Effect.mapError(disagrees),
-        Effect.flatMap((checked) => (isEmptyPayload<Payload>(schema, checked) ? Effect.succeed(checked) : Effect.fail(disagrees()))),
-      ),
-    );
-  }
-  return Effect.flatMap(cloned, (copy) => Effect.mapError(Schema.decodeUnknownEffect(schema)(copy), disagrees));
 }
 
 function withServices<R>(app: App.App<R>, services: Context.Context<R>): App.App {
