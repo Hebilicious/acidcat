@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.2.2...packages/core-go/v0.2.3) (2026-12-08)
+
+
+### Bug Fixes
+
+* **cli:** validate failure schemas with or without _tag across all cores ([#358](https://github.com/Hebilicious/acidcat/issues/358)) ([d8e3996](https://github.com/Hebilicious/acidcat/commit/d8e3996424e4aa9369e59ed3ae50f79e84309c4f))
+
 ## [0.2.2](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.2.1...packages/core-go/v0.2.2) (2026-12-08)
 
 
