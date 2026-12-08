@@ -109,6 +109,7 @@ test("with no signal, conform gives the report of its checks", async () => {
       "webmcp: each available capability of the target is a tool",
       "webmcp: a tool has the description and the bundled input schema of its capability",
       "webmcp: tools have their hints",
+      "webmcp: a tool has a bundled output schema for its outcome envelope",
       "webmcp: a value resolves as a result",
       "webmcp: a failure resolves as a result",
       "webmcp: a defect resolves with the call failure internal",

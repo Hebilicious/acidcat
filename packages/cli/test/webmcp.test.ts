@@ -69,5 +69,42 @@ test("createTestHost emulates the W3C browser boundary for rejections, JSON seri
   assert.equal(cancelled.rejected.name, "AbortError");
   assert.equal(aborted, true);
 
+  const schemaWithDropped = { type: "object", dropped: undefined };
+  host.modelContext.registerTool(
+    {
+      name: "probe.schema",
+      description: "Has outputSchema.",
+      inputSchema: { type: "object" },
+      outputSchema: schemaWithDropped,
+      execute: () => Promise.resolve({ ok: true, value: null }),
+    },
+    { signal: lifetime.signal },
+  );
+  assert.deepEqual(
+    host.tools().find((tool) => tool.name === "probe.schema")?.outputSchema,
+    { type: "object" },
+  );
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  for (const [name, outputSchema] of [
+    ["probe.bad-output", ["not-an-object"]],
+    ["probe.circular-output", circular],
+  ] as const) {
+    assert.throws(
+      () =>
+        host.modelContext.registerTool(
+          {
+            name,
+            description: "Invalid outputSchema.",
+            inputSchema: { type: "object" },
+            outputSchema,
+            execute: () => Promise.resolve({ ok: true, value: null }),
+          },
+          { signal: lifetime.signal },
+        ),
+      TypeError,
+    );
+  }
+
   lifetime.abort();
 });

@@ -225,7 +225,7 @@ The script bundles the page with esbuild, serves it on `127.0.0.1` on a free por
 
 What to look at:
 
-- Each tool is a capability: `aircon.mode.set` has the bundled type `Mode` in its `$defs`, and each tool carries `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`) from the hints of its capability.
+- Each tool is a capability: `aircon.mode.set` has the bundled type `Mode` in its `inputSchema.$defs`, `aircon.status.get` has its outcome envelope in `outputSchema` with `Status`, `Mode`, `FanSpeed` and `Offline` bundled in `$defs`, and each tool carries `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`) from the hints of its capability.
 - A temperature of 40 resolves as the call failure `invalid-input`. `Offline` comes back as a result.
 - `aircon.firmware.update` is available only while the unit is online. The page removes the tool when the unit goes offline and registers it again when it comes back.
 - The controls and the tools share one session, so a person and an agent see each other's changes.

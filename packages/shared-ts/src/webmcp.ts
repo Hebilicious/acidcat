@@ -1,4 +1,4 @@
-import { bundle, mcpToolAnnotations } from "@acid-cat/spec-ts";
+import { bundle, mcpToolAnnotations, webMcpOutputSchema } from "@acid-cat/spec-ts";
 import type { CatalogDocument, McpToolAnnotations, Outcome } from "@acid-cat/spec-ts";
 
 type CallOptions = { readonly signal?: AbortSignal } | undefined;
@@ -7,6 +7,7 @@ interface Tool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: object;
+  readonly outputSchema: object;
   readonly annotations: McpToolAnnotations;
   readonly execute: (input: unknown, options?: CallOptions) => Promise<unknown>;
 }
@@ -27,6 +28,7 @@ export function webMcpTool(
     name: id,
     description: capability.description,
     inputSchema: bundle(capability.input ?? { type: "object" }, catalog.$defs ?? {}),
+    outputSchema: webMcpOutputSchema(capability, catalog.$defs ?? {}),
     annotations: mcpToolAnnotations(capability),
     execute: (input, options) => {
       const call = invoke(input, options);
