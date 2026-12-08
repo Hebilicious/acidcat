@@ -1,0 +1,864 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/coder/websocket"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
+	"github.com/Hebilicious/acidcat/packages/core-go/remote"
+)
+
+const maximumAnswerBytes = 64 * 1024 * 1024
+
+type EventTransport int
+
+const (
+	EventTransportSSE EventTransport = iota
+	EventTransportWebSocket
+)
+
+type Client struct {
+	base                string
+	headers             []remote.Header
+	trustedCertificates []string
+	unixSocket          string
+	events              EventTransport
+	wsPool              *wsPool
+}
+
+func NewClient(base string) (*Client, error) {
+	trimmed := strings.TrimRight(base, "/")
+	if err := rejectCredentials(trimmed); err != nil {
+		return nil, err
+	}
+	if strings.ContainsAny(trimmed, "?#") {
+		return nil, fmt.Errorf("%s has a query or a fragment.", trimmed)
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not a URL.", trimmed)
+	}
+	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return nil, fmt.Errorf("%s is not an http or https URL.", trimmed)
+	}
+	return &Client{
+		base:   trimmed,
+		wsPool: &wsPool{},
+	}, nil
+}
+
+func rejectCredentials(base string) error {
+	rest := base
+	if _, after, ok := strings.Cut(base, "://"); ok {
+		rest = after
+	}
+	authority, _, _ := strings.Cut(rest, "/")
+	if strings.Contains(authority, "@") {
+		return errors.New("The URL has a user name or a password. Give a token in a header instead.")
+	}
+	return nil
+}
+
+func (c *Client) cloneConfig() *Client {
+	copied := *c
+	copied.headers = append([]remote.Header{}, c.headers...)
+	copied.trustedCertificates = append([]string{}, c.trustedCertificates...)
+	copied.wsPool = &wsPool{}
+	return &copied
+}
+
+func (c *Client) Events(transport EventTransport) *Client {
+	copied := c.cloneConfig()
+	copied.events = transport
+	return copied
+}
+
+func (c *Client) Header(name, value string) (*Client, error) {
+	if !isValidHeaderName(name) {
+		return nil, fmt.Errorf("%s is not a header name.", name)
+	}
+	if !isValidHeaderValue(value) {
+		return nil, fmt.Errorf("The value of the header %s is not valid.", name)
+	}
+	copied := c.cloneConfig()
+	copied.headers = append(copied.headers, remote.Header{Name: name, Value: value})
+	return copied, nil
+}
+
+func (c *Client) TrustCertificate(pem string) *Client {
+	copied := c.cloneConfig()
+	copied.trustedCertificates = append(copied.trustedCertificates, pem)
+	return copied
+}
+
+func (c *Client) UnixSocket(path string) *Client {
+	copied := c.cloneConfig()
+	copied.unixSocket = path
+	return copied
+}
+
+func (c *Client) Base() string {
+	return c.base
+}
+
+func (c *Client) httpClient() *http.Client {
+	transport := &http.Transport{
+		TLSClientConfig: remote.TLSConfig(c.trustedCertificates),
+	}
+	if c.unixSocket != "" {
+		socketPath := c.unixSocket
+		transport.DialContext = func(_ context.Context, _, _ string) (net.Conn, error) {
+			return remote.DialUnix(socketPath)
+		}
+	} else {
+		transport.DialContext = remote.DialContextFiltered(nil)
+	}
+	return &http.Client{
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func (c *Client) send(ctx context.Context, method, path string, body []byte, lastEventID string) (*http.Response, *acidcat.CallFailure) {
+	unreachable := func() *acidcat.CallFailure {
+		return acidcat.NewCallFailure(acidcat.KindUnavailable, fmt.Sprintf("The server at %s does not answer.", c.base))
+	}
+	fullURL := c.base + path
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, reader)
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, fmt.Sprintf("%s is not a path.", path))
+	}
+	req.Header.Set("Accept", "application/json, "+facts.SSEMediaType)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if lastEventID != "" {
+		req.Header.Set("Last-Event-ID", lastEventID)
+	}
+	for _, h := range c.headers {
+		req.Header.Add(h.Name, h.Value)
+	}
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, acidcat.CancelledCallFailure()
+		}
+		return nil, unreachable()
+	}
+	return resp, nil
+}
+
+func (c *Client) Capabilities(ctx context.Context) ([]acidcat.CapabilityAvailability, *acidcat.CallFailure) {
+	if ctx.Err() != nil {
+		return nil, acidcat.CancelledCallFailure()
+	}
+	resp, cf := c.send(ctx, http.MethodGet, "/capabilities", nil, "")
+	if cf != nil {
+		return nil, cf
+	}
+	defer resp.Body.Close()
+
+	status, body, cf := readJSONResponse(resp)
+	if cf != nil {
+		return nil, cf
+	}
+	if status != http.StatusOK {
+		return nil, parseCallFailure(body)
+	}
+	items, ok := body.([]any)
+	if !ok {
+		return nil, notAnAnswer()
+	}
+	out := make([]acidcat.CapabilityAvailability, 0, len(items))
+	for _, raw := range items {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			return nil, notAnAnswer()
+		}
+		id, okID := item["id"].(string)
+		avail, okAvail := item["available"].(bool)
+		if !okID || !okAvail {
+			return nil, notAnAnswer()
+		}
+		if avail {
+			out = append(out, acidcat.CapabilityAvailability{ID: id, Availability: acidcat.Available()})
+		} else {
+			reason, okReason := item["reason"].(string)
+			if !okReason {
+				return nil, notAnAnswer()
+			}
+			out = append(out, acidcat.CapabilityAvailability{ID: id, Availability: acidcat.Unavailable(reason)})
+		}
+	}
+	return out, nil
+}
+
+func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outcome {
+	if ctx.Err() != nil {
+		return acidcat.CallFailureOutcome(acidcat.CancelledCallFailure())
+	}
+	rawBody, err := json.Marshal(input)
+	if err != nil {
+		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error()))
+	}
+	resp, cf := c.send(ctx, http.MethodPost, "/capabilities/"+pathSegment(id), rawBody, "")
+	if cf != nil {
+		return acidcat.CallFailureOutcome(cf)
+	}
+	defer resp.Body.Close()
+
+	status, body, cf := readJSONResponse(resp)
+	if cf != nil {
+		return acidcat.CallFailureOutcome(cf)
+	}
+	if status != http.StatusOK {
+		return acidcat.CallFailureOutcome(parseCallFailure(body))
+	}
+	obj, ok := body.(map[string]any)
+	if !ok {
+		return acidcat.CallFailureOutcome(notAnAnswer())
+	}
+	okFlag, isBool := obj["ok"].(bool)
+	if !isBool {
+		return acidcat.CallFailureOutcome(notAnAnswer())
+	}
+	if okFlag {
+		val, exists := obj["value"]
+		if !exists {
+			return acidcat.CallFailureOutcome(notAnAnswer())
+		}
+		return acidcat.ValueOutcome(val)
+	}
+	errVal, exists := obj["error"]
+	if !exists {
+		return acidcat.CallFailureOutcome(notAnAnswer())
+	}
+	return acidcat.FailureOutcome(errVal)
+}
+
+func (c *Client) Subscribe(ctx context.Context, id string, input any, options acidcat.SubscribeOptions) (*acidcat.Occurrences, *acidcat.CallFailure) {
+	if ctx.Err() != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindCancelled, "The subscription was cancelled.")
+	}
+	var maxAgeMs *uint64
+	if options.MaxAgeMs != nil {
+		v := *options.MaxAgeMs
+		if v < 0 || v != float64(int64(v)) || v > 9007199254740991.0 {
+			return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, "maxAgeMs must be an integer that is 0 or more.")
+		}
+		u := uint64(v)
+		maxAgeMs = &u
+	}
+	if c.events == EventTransportWebSocket {
+		return c.subscribeWS(ctx, id, input, options.Cursor, maxAgeMs)
+	}
+	path := "/events/" + pathSegment(id)
+	if maxAgeMs != nil {
+		path += "?maxAgeMs=" + strconv.FormatUint(*maxAgeMs, 10)
+	}
+	rawBody, err := json.Marshal(input)
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error())
+	}
+	streamCtx, streamCancel := context.WithCancel(context.Background())
+	go func() {
+		select {
+		case <-ctx.Done():
+			streamCancel()
+		case <-streamCtx.Done():
+		}
+	}()
+
+	resp, cf := c.send(streamCtx, http.MethodPost, path, rawBody, options.Cursor)
+	if cf != nil {
+		streamCancel()
+		return nil, cf
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		_, body, rcf := readJSONResponse(resp)
+		streamCancel()
+		if rcf != nil {
+			return nil, rcf
+		}
+		return nil, parseCallFailure(body)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), facts.SSEMediaType) {
+		_ = resp.Body.Close()
+		streamCancel()
+		return nil, notAnAnswer()
+	}
+
+	occ, push, end, markEnded := acidcat.NewOccurrencesFromForward(func() {
+		streamCancel()
+		_ = resp.Body.Close()
+	})
+
+	go func() {
+		defer markEnded()
+		defer resp.Body.Close()
+		defer streamCancel()
+		readSSEStream(resp.Body, push, end)
+	}()
+
+	return occ, nil
+}
+
+func readSSEStream(body io.Reader, push func(acidcat.Occurrence, int), end func(*acidcat.CallFailure)) {
+	const limit = 1 << 20
+	var buf []byte
+	var eventName string
+	var dataLines []string
+	ended := false
+
+	dispatch := func() {
+		ev := eventName
+		data := strings.Join(dataLines, "\n")
+		eventName = ""
+		dataLines = nil
+		switch ev {
+		case "next":
+			var occ acidcat.Occurrence
+			if err := json.Unmarshal([]byte(data), &occ); err != nil {
+				end(notAnAnswer())
+				ended = true
+				return
+			}
+			push(occ, limit)
+		case "complete":
+			end(nil)
+			ended = true
+		case "error":
+			var raw any
+			if err := json.Unmarshal([]byte(data), &raw); err != nil {
+				end(notAnAnswer())
+			} else {
+				end(parseCallFailure(raw))
+			}
+			ended = true
+		}
+	}
+
+	processLines := func(eof bool) {
+		for !ended {
+			idx := bytes.IndexAny(buf, "\r\n")
+			if idx == -1 {
+				return
+			}
+			term := 1
+			if buf[idx] == '\r' {
+				if idx+1 >= len(buf) {
+					if !eof {
+						return
+					}
+				} else if buf[idx+1] == '\n' {
+					term = 2
+				}
+			}
+			line := string(buf[:idx])
+			buf = buf[idx+term:]
+			if line == "" {
+				dispatch()
+			} else {
+				field, val, _ := strings.Cut(line, ":")
+				val = strings.TrimPrefix(val, " ")
+				switch field {
+				case "event":
+					eventName = val
+				case "data":
+					dataLines = append(dataLines, val)
+				}
+			}
+		}
+	}
+
+	tmp := make([]byte, 4096)
+	for !ended {
+		n, err := body.Read(tmp)
+		if n > 0 {
+			buf = append(buf, tmp[:n]...)
+			processLines(false)
+		}
+		if err != nil {
+			if len(buf) > 0 && buf[len(buf)-1] == '\r' {
+				processLines(true)
+			}
+			if !ended {
+				end(brokenConnection())
+			}
+			return
+		}
+	}
+}
+
+type wsPool struct {
+	connectMu sync.Mutex
+	mu        sync.Mutex
+	current   *wsClientConn
+}
+
+type wsClientSubscriber struct {
+	startOnce sync.Once
+	startCh   chan *acidcat.CallFailure
+	push      func(acidcat.Occurrence, int)
+	end       func(*acidcat.CallFailure)
+}
+
+func (s *wsClientSubscriber) markStarted() {
+	s.startOnce.Do(func() {
+		s.startCh <- nil
+	})
+}
+
+func (s *wsClientSubscriber) fail(cf *acidcat.CallFailure) {
+	started := true
+	s.startOnce.Do(func() {
+		started = false
+		s.startCh <- cf
+	})
+	if started {
+		s.end(cf)
+	}
+}
+
+type wsClientConn struct {
+	conn        *websocket.Conn
+	outCh       chan wsOutbound
+	writerDone  chan struct{}
+	mu          sync.Mutex
+	nextID      uint64
+	pendingOpen int
+	closed      bool
+	subscribers map[string]*wsClientSubscriber
+}
+
+func (p *wsPool) detach(conn *wsClientConn) {
+	p.mu.Lock()
+	if p.current == conn {
+		p.current = nil
+	}
+	p.mu.Unlock()
+}
+
+func (p *wsPool) closeIfIdle(conn *wsClientConn) bool {
+	conn.mu.Lock()
+	idle := !conn.closed && len(conn.subscribers) == 0 && conn.pendingOpen == 0
+	if idle {
+		conn.closed = true
+	}
+	conn.mu.Unlock()
+	if idle {
+		p.detach(conn)
+		select {
+		case conn.outCh <- wsOutbound{close: true, closeCode: websocket.StatusNormalClosure}:
+		case <-conn.writerDone:
+		}
+	}
+	return idle
+}
+
+func (c *Client) acquireWS(ctx context.Context) (*wsClientConn, *acidcat.CallFailure) {
+	c.wsPool.connectMu.Lock()
+	defer c.wsPool.connectMu.Unlock()
+
+	c.wsPool.mu.Lock()
+	existing := c.wsPool.current
+	c.wsPool.mu.Unlock()
+	if existing != nil {
+		existing.mu.Lock()
+		if !existing.closed {
+			existing.pendingOpen++
+			existing.mu.Unlock()
+			return existing, nil
+		}
+		existing.mu.Unlock()
+	}
+
+	unreachable := func() *acidcat.CallFailure {
+		return acidcat.NewCallFailure(acidcat.KindUnavailable, fmt.Sprintf("The server at %s does not answer.", c.base))
+	}
+
+	var wsURL string
+	if rest, ok := strings.CutPrefix(c.base, "https://"); ok {
+		wsURL = "wss://" + rest + "/events"
+	} else if rest, ok := strings.CutPrefix(c.base, "http://"); ok {
+		wsURL = "ws://" + rest + "/events"
+	} else {
+		return nil, unreachable()
+	}
+
+	headers := http.Header{}
+	for _, h := range c.headers {
+		headers.Add(h.Name, h.Value)
+	}
+	dialOpts := &websocket.DialOptions{
+		HTTPClient:   c.httpClient(),
+		HTTPHeader:   headers,
+		Subprotocols: []string{facts.HTTPWSSubprotocol},
+	}
+	conn, _, err := websocket.Dial(ctx, wsURL, dialOpts)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, acidcat.NewCallFailure(acidcat.KindCancelled, "The subscription was cancelled.")
+		}
+		return nil, unreachable()
+	}
+	conn.SetReadLimit(maximumAnswerBytes)
+
+	initMsg := map[string]any{"type": "connection_init"}
+	if len(c.headers) > 0 {
+		hdrMap := map[string]string{}
+		for _, h := range c.headers {
+			hdrMap[strings.ToLower(h.Name)] = h.Value
+		}
+		initMsg["headers"] = hdrMap
+	}
+	initBytes, _ := json.Marshal(initMsg)
+	if err := conn.Write(ctx, websocket.MessageText, initBytes); err != nil {
+		_ = conn.CloseNow()
+		return nil, brokenConnection()
+	}
+
+	for {
+		mt, data, err := conn.Read(ctx)
+		if err != nil {
+			_ = conn.CloseNow()
+			return nil, wsCloseRefusal(err)
+		}
+		if mt != websocket.MessageText {
+			_ = conn.CloseNow()
+			return nil, notAnAnswer()
+		}
+		var msg map[string]any
+		if err := json.Unmarshal(data, &msg); err != nil {
+			_ = conn.CloseNow()
+			return nil, notAnAnswer()
+		}
+		switch msg["type"] {
+		case "connection_ack":
+			goto acked
+		case "ping":
+			if err := conn.Write(ctx, websocket.MessageText, []byte(facts.HTTPWSPong)); err != nil {
+				_ = conn.CloseNow()
+				return nil, brokenConnection()
+			}
+		case "pong":
+		default:
+			_ = conn.CloseNow()
+			return nil, notAnAnswer()
+		}
+	}
+
+acked:
+	outCh := make(chan wsOutbound, 128)
+	writerDone := make(chan struct{})
+	clientConn := &wsClientConn{
+		conn:        conn,
+		outCh:       outCh,
+		writerDone:  writerDone,
+		pendingOpen: 1,
+		subscribers: map[string]*wsClientSubscriber{},
+	}
+
+	c.wsPool.mu.Lock()
+	c.wsPool.current = clientConn
+	c.wsPool.mu.Unlock()
+
+	go func() {
+		defer close(writerDone)
+		for msg := range outCh {
+			if msg.close {
+				_ = conn.Close(msg.closeCode, msg.reason)
+				return
+			}
+			if err := conn.Write(context.Background(), websocket.MessageText, []byte(msg.text)); err != nil {
+				return
+			}
+		}
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+	}()
+
+	go func() {
+		failAll := brokenConnection()
+		for {
+			mt, data, err := conn.Read(context.Background())
+			if err != nil {
+				break
+			}
+			if mt != websocket.MessageText {
+				failAll = notAnAnswer()
+				break
+			}
+			var raw map[string]any
+			if err := json.Unmarshal(data, &raw); err != nil {
+				failAll = notAnAnswer()
+				break
+			}
+			msgType, _ := raw["type"].(string)
+			switch msgType {
+			case "ping":
+				select {
+				case outCh <- wsOutbound{text: facts.HTTPWSPong}:
+				case <-writerDone:
+				}
+			case "pong", "connection_ack":
+			case "subscribed":
+				id, _ := raw["id"].(string)
+				if id == "" {
+					failAll = notAnAnswer()
+					goto done
+				}
+				clientConn.mu.Lock()
+				sub := clientConn.subscribers[id]
+				clientConn.mu.Unlock()
+				if sub != nil {
+					sub.markStarted()
+				}
+			case "next":
+				id, _ := raw["id"].(string)
+				if id == "" {
+					failAll = notAnAnswer()
+					goto done
+				}
+				payloadBytes, _ := json.Marshal(raw["payload"])
+				var occ acidcat.Occurrence
+				if err := json.Unmarshal(payloadBytes, &occ); err != nil {
+					failAll = notAnAnswer()
+					goto done
+				}
+				clientConn.mu.Lock()
+				sub := clientConn.subscribers[id]
+				clientConn.mu.Unlock()
+				if sub != nil {
+					sub.markStarted()
+					sub.push(occ, 1<<20)
+				}
+			case "complete":
+				id, _ := raw["id"].(string)
+				if id == "" {
+					failAll = notAnAnswer()
+					goto done
+				}
+				clientConn.mu.Lock()
+				sub := clientConn.subscribers[id]
+				delete(clientConn.subscribers, id)
+				clientConn.mu.Unlock()
+				if sub != nil {
+					sub.markStarted()
+					sub.end(nil)
+				}
+				if c.wsPool.closeIfIdle(clientConn) {
+					goto done
+				}
+			case "error":
+				id, _ := raw["id"].(string)
+				if id == "" {
+					failAll = notAnAnswer()
+					goto done
+				}
+				cf := parseCallFailure(raw["payload"])
+				clientConn.mu.Lock()
+				sub := clientConn.subscribers[id]
+				delete(clientConn.subscribers, id)
+				clientConn.mu.Unlock()
+				if sub != nil {
+					sub.fail(cf)
+				}
+				if c.wsPool.closeIfIdle(clientConn) {
+					goto done
+				}
+			default:
+				failAll = notAnAnswer()
+				goto done
+			}
+		}
+
+	done:
+		clientConn.mu.Lock()
+		clientConn.closed = true
+		for id, sub := range clientConn.subscribers {
+			delete(clientConn.subscribers, id)
+			sub.fail(failAll)
+		}
+		clientConn.mu.Unlock()
+		c.wsPool.detach(clientConn)
+		select {
+		case outCh <- wsOutbound{close: true, closeCode: websocket.StatusNormalClosure}:
+		case <-writerDone:
+		}
+		<-writerDone
+	}()
+
+	return clientConn, nil
+}
+
+func (c *Client) subscribeWS(ctx context.Context, event string, input any, cursor string, maxAgeMs *uint64) (*acidcat.Occurrences, *acidcat.CallFailure) {
+	conn, cf := c.acquireWS(ctx)
+	if cf != nil {
+		return nil, cf
+	}
+
+	var subID string
+	var cancelOnce sync.Once
+	var occ *acidcat.Occurrences
+	var push func(acidcat.Occurrence, int)
+	var end func(*acidcat.CallFailure)
+	var markEnded func()
+
+	occ, push, end, markEnded = acidcat.NewOccurrencesFromForward(func() {
+		cancelOnce.Do(func() {
+			conn.mu.Lock()
+			_, existed := conn.subscribers[subID]
+			delete(conn.subscribers, subID)
+			conn.mu.Unlock()
+			if existed {
+				select {
+				case conn.outCh <- wsOutbound{text: completeFrame(subID)}:
+				case <-conn.writerDone:
+				}
+				c.wsPool.closeIfIdle(conn)
+			}
+			markEnded()
+		})
+	})
+
+	startCh := make(chan *acidcat.CallFailure, 1)
+	sub := &wsClientSubscriber{
+		startCh: startCh,
+		push:    push,
+		end: func(cf *acidcat.CallFailure) {
+			end(cf)
+			cancelOnce.Do(markEnded)
+		},
+	}
+
+	conn.mu.Lock()
+	if conn.pendingOpen > 0 {
+		conn.pendingOpen--
+	}
+	if conn.closed {
+		conn.mu.Unlock()
+		return nil, brokenConnection()
+	}
+	conn.nextID++
+	subID = strconv.FormatUint(conn.nextID, 10)
+	conn.subscribers[subID] = sub
+	conn.mu.Unlock()
+
+	reqMap := map[string]any{
+		"type":  "subscribe",
+		"id":    subID,
+		"event": event,
+		"input": input,
+	}
+	if cursor != "" {
+		reqMap["cursor"] = cursor
+	}
+	if maxAgeMs != nil {
+		reqMap["maxAgeMs"] = *maxAgeMs
+	}
+	reqBytes, _ := json.Marshal(reqMap)
+	select {
+	case conn.outCh <- wsOutbound{text: string(reqBytes)}:
+	case <-conn.writerDone:
+		return nil, brokenConnection()
+	}
+
+	select {
+	case <-ctx.Done():
+		occ.Cancel()
+		return nil, acidcat.NewCallFailure(acidcat.KindCancelled, "The subscription was cancelled.")
+	case startFail := <-startCh:
+		if startFail != nil {
+			occ.Cancel()
+			return nil, startFail
+		}
+		return occ, nil
+	}
+}
+
+func wsCloseRefusal(err error) *acidcat.CallFailure {
+	var ce websocket.CloseError
+	if errors.As(err, &ce) && ce.Code >= 4400 && ce.Code <= 4599 {
+		reason := ce.Reason
+		if reason == "" {
+			reason = "The server refused the WebSocket connection."
+		}
+		return acidcat.NewCallFailure(acidcat.KindInternal, reason)
+	}
+	return brokenConnection()
+}
+
+func pathSegment(id string) string {
+	var b strings.Builder
+	for i := 0; i < len(id); i++ {
+		ch := id[i]
+		if (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+			ch == '-' || ch == '.' || ch == '_' || ch == '~' {
+			b.WriteByte(ch)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", ch)
+		}
+	}
+	return b.String()
+}
+
+func readJSONResponse(resp *http.Response) (int, any, *acidcat.CallFailure) {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maximumAnswerBytes+1))
+	if err != nil {
+		return 0, nil, brokenConnection()
+	}
+	if len(data) > maximumAnswerBytes {
+		return 0, nil, notAnAnswer()
+	}
+	var out any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return 0, nil, notAnAnswer()
+	}
+	return resp.StatusCode, out, nil
+}
+
+func parseCallFailure(body any) *acidcat.CallFailure {
+	obj, ok := body.(map[string]any)
+	if !ok {
+		return notAnAnswer()
+	}
+	kindStr, okK := obj["kind"].(string)
+	msg, okM := obj["message"].(string)
+	if !okK || !okM {
+		return notAnAnswer()
+	}
+	switch acidcat.Kind(kindStr) {
+	case acidcat.KindCancelled, acidcat.KindUnknownCapability, acidcat.KindUnavailable, acidcat.KindInvalidInput, acidcat.KindInternal:
+		return acidcat.NewCallFailure(acidcat.Kind(kindStr), msg)
+	default:
+		return notAnAnswer()
+	}
+}
+
+func notAnAnswer() *acidcat.CallFailure {
+	return acidcat.NewCallFailure(acidcat.KindInternal, "The server gave an answer that the HTTP surface does not give.")
+}
+
+func brokenConnection() *acidcat.CallFailure {
+	return acidcat.NewCallFailure(acidcat.KindInternal, "The connection to the server broke.")
+}
