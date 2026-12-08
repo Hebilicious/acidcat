@@ -42,7 +42,7 @@ const cases: readonly Case[] = [
   { name: "the wide Fig. 1 at 1440px, still", viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", region: ".holo-canvas", backendOf: ".engine-stage", scroll: ".engine-stage" },
   { name: "the tall Fig. 1 at 390px, still", viewport: { width: 390, height: 844 }, reducedMotion: "reduce", region: ".holo-canvas", backendOf: ".engine-stage", scroll: ".engine-stage" },
   { name: "the key specifications of Fig. 2 at 1440px, still", viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", region: ".spec-frame canvas", backendOf: ".spec-frame canvas", scroll: ".spec-frame" },
-  { name: "the console of Fig. 4 at 390px, still", viewport: { width: 390, height: 1300 }, reducedMotion: "reduce", region: ".cores .bluescreen-canvas", backendOf: ".cores .bluescreen-canvas", scroll: ".console" },
+  { name: "the console of Fig. 4 at 390px, still", viewport: { width: 390, height: 1300 }, reducedMotion: "reduce", region: ".cores .bluescreen-canvas", backendOf: ".cores .bluescreen-canvas", scroll: ".console-screen" },
 ];
 
 let server: StaticServer | undefined;
