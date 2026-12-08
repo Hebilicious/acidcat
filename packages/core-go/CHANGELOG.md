@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.2.0...packages/core-go/v0.2.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **core-go:** lower Go module version to 1.26.0 and enforce it in CI ([#355](https://github.com/Hebilicious/acidcat/issues/355)) ([9858d28](https://github.com/Hebilicious/acidcat/commit/9858d28059a2c8365c9b9f464c82c7c155c50e82))
+
 ## [0.2.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.1.0...packages/core-go/v0.2.0) (2026-12-08)
 
 

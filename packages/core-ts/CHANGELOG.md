@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.30.0...@acid-cat/core-ts@0.30.1) (2026-12-08)
+
+
+### Miscellaneous Chores
+
+* **@acid-cat/core-ts:** Synchronize npm versions
+
 ## [0.30.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.29.0...@acid-cat/core-ts@0.30.0) (2026-12-08)
 
 
