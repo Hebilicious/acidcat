@@ -25,12 +25,29 @@ struct Starts {
     ticks: AtomicU64,
 }
 
+#[derive(Default)]
+struct ContextCounts {
+    acquired: AtomicU64,
+    released: AtomicU64,
+}
+
+struct ContextGuard(Arc<ContextCounts>);
+
+impl Drop for ContextGuard {
+    fn drop(&mut self) {
+        self.0.released.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 pub struct Fixture {
     switch: watch::Sender<Availability>,
     switch_state: watch::Sender<SwitchState>,
     holds: Holds,
     watchers: Watchers,
     starts: Starts,
+    caller: String,
+    context_counts: Arc<ContextCounts>,
+    _context_guard: Option<ContextGuard>,
 }
 
 impl Default for Fixture {
@@ -41,6 +58,9 @@ impl Default for Fixture {
             holds: Holds::default(),
             watchers: Watchers::default(),
             starts: Starts::default(),
+            caller: String::new(),
+            context_counts: Arc::new(ContextCounts::default()),
+            _context_guard: None,
         }
     }
 }
@@ -415,6 +435,20 @@ struct StartsOutput {
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct Repeat {
     items: Vec<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ContextOutput {
+    caller: String,
+    target: String,
+    acquired: u64,
+    released: u64,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ContextPayload {
+    caller: String,
+    target: String,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -937,6 +971,25 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                 .output::<Repeat>()
                 .run(|input, _| async move { Ok(input) }),
         )
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new(
+                "fixture.context",
+                "Return the caller, target, and per-request context counts.",
+            )
+            .audience(EVERYWHERE)
+            .read_only()
+            .output::<ContextOutput>()
+            .run(|(), call| async move {
+                let ctx = call.context();
+                Ok(ContextOutput {
+                    caller: ctx.caller.clone(),
+                    target: call.target().to_owned(),
+                    acquired: ctx.context_counts.acquired.load(Ordering::SeqCst),
+                    released: ctx.context_counts.released.load(Ordering::SeqCst),
+                })
+            }),
+        )
         .event_forwarded_when_given(
             &provider,
             Event::new(
@@ -1022,6 +1075,22 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
             Event::new("fixture.secret", "Only the app target can follow this event. It never gives an occurrence.")
                 .audience(["app"])
                 .subscribe(|(), _| futures::stream::pending()),
+        )
+        .event_forwarded_when_given(
+            &provider,
+            Event::new(
+                "fixture.context.stream",
+                "Give one occurrence with the caller and the target of the subscription, then end.",
+            )
+            .audience(EVERYWHERE)
+            .payload::<ContextPayload>()
+            .subscribe(|(), subscription| {
+                let payload = ContextPayload {
+                    caller: subscription.context().caller.clone(),
+                    target: subscription.target().to_owned(),
+                };
+                futures::stream::iter([Ok(Emitted::new(payload))])
+            }),
         )
         .build()
         .unwrap_or_else(|problems| panic!("the fixture does not conform: {problems:?}"))
@@ -1167,6 +1236,27 @@ async fn main() {
                     ..McpOptions::new("fixture", "0.0.0")
                 },
             );
+            let mcp_text_only = McpSurface::new(
+                app.clone(),
+                context.clone(),
+                McpOptions {
+                    text_only: true,
+                    ..McpOptions::new("fixture", "0.0.0")
+                },
+            );
+            let context_api = HttpSurface::with_request_context(
+                app.clone(),
+                request_context_factory(),
+                HttpOptions {
+                    base: "/context-api".into(),
+                    ..HttpOptions::default()
+                },
+            );
+            let context_mcp = McpSurface::with_request_context(
+                app.clone(),
+                request_context_factory(),
+                McpOptions::new("fixture", "0.0.0"),
+            );
             let cli = HttpSurface::new(
                 app.clone(),
                 context.clone(),
@@ -1180,8 +1270,11 @@ async fn main() {
             let routes: acid_cat_core::remote::Routes = vec![
                 ("/api".into(), Arc::new(http)),
                 ("/cli".into(), Arc::new(cli)),
+                ("/context-api".into(), Arc::new(context_api)),
+                ("/context-mcp".into(), Arc::new(context_mcp)),
                 ("/mcp".into(), Arc::new(mcp)),
                 ("/mcp-lease".into(), Arc::new(mcp_lease)),
+                ("/mcp-text-only".into(), Arc::new(mcp_text_only)),
             ];
             let served = acid_cat_core::remote::serve("127.0.0.1:0".parse().unwrap(), routes)
                 .await
@@ -1227,12 +1320,14 @@ async fn main() {
         }
         Some("mcp-stdio") => {
             use acid_cat_core::mcp::{McpAttachments, McpStdioOptions, serve_stdio};
+            let text_only = args.iter().skip(1).any(|arg| arg == "--text-only");
             serve_stdio(
                 app,
                 context,
                 McpStdioOptions {
                     poll: poll(),
                     attachments: Some(McpAttachments::new(Arc::new(MemoryAttachmentStore::new()))),
+                    text_only,
                     ..McpStdioOptions::new("fixture", "0.0.0")
                 },
             )
@@ -1274,7 +1369,14 @@ async fn main() {
             use acid_cat_core::cli::{CliOptions, run_cli_process};
             use acid_cat_core::http::HttpClient;
             let url = args.get(1).expect("the URL of the server");
-            let client = HttpClient::new(url).expect("an http URL");
+            let mut client = HttpClient::new(url).expect("an http URL");
+            if let Ok(auth) = std::env::var("FIXTURE_AUTHORIZATION")
+                && !auth.is_empty()
+            {
+                client = client
+                    .header("Authorization", &auth)
+                    .expect("a valid Authorization header");
+            }
             let code = run_cli_process(
                 fixture_forwarded_to(Some(Arc::new(client))),
                 context,
@@ -1286,11 +1388,6 @@ async fn main() {
         }
         Some("cli-blocking") => {
             use acid_cat_core::cli::{CliOptions, run_cli_process};
-            record_the_thread_of_the_exit();
-            #[cfg(unix)]
-            if std::env::var_os("FIXTURE_HOLD_FIRST_INTERRUPT_UNTIL_SECOND").is_some() {
-                count_interrupts();
-            }
             let context = Fixture {
                 holds: Holds {
                     blocks_its_thread: true,
@@ -1298,13 +1395,14 @@ async fn main() {
                 },
                 ..Fixture::default()
             };
-            let code = run_cli_process(
-                app,
-                Arc::new(context),
-                CliOptions::new("fixture", "0.0.0"),
-                args[1..].to_vec(),
-            )
-            .await;
+            let mut options = CliOptions::new("fixture", "0.0.0");
+            if let Ok(text) = std::env::var("FIXTURE_INTERRUPT_GRACE_MS")
+                && !text.is_empty()
+            {
+                let grace: u64 = text.parse().expect("a number of milliseconds");
+                options = options.interrupt_grace(std::time::Duration::from_millis(grace));
+            }
+            let code = run_cli_process(app, Arc::new(context), options, args[1..].to_vec()).await;
             std::process::exit(code);
         }
         Some("cli-finishing") => {
@@ -1329,6 +1427,35 @@ async fn main() {
             );
             std::process::exit(2);
         }
+    }
+}
+
+fn request_context_factory()
+-> impl Fn(&http::request::Parts) -> std::future::Ready<Result<Fixture, acid_cat_core::remote::Refusal>>
++ Send
++ Sync
++ 'static {
+    let counts = Arc::new(ContextCounts::default());
+    move |parts| {
+        let valid = parts
+            .headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            == Some("Bearer conform-token");
+        std::future::ready(if valid {
+            counts.acquired.fetch_add(1, Ordering::SeqCst);
+            Ok(Fixture {
+                caller: "conform-caller".into(),
+                context_counts: counts.clone(),
+                _context_guard: Some(ContextGuard(counts.clone())),
+                ..Fixture::default()
+            })
+        } else {
+            Err(
+                acid_cat_core::remote::Refusal::new(401, "Give a valid token.")
+                    .header("WWW-Authenticate", "Bearer"),
+            )
+        })
     }
 }
 
@@ -1384,22 +1511,4 @@ fn go_on_as_a_host() -> ! {
     let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
     eprintln!("still running");
     std::process::exit(0);
-}
-
-unsafe extern "C" {
-    fn atexit(callback: extern "C" fn()) -> std::ffi::c_int;
-}
-
-/// With `FIXTURE_EXIT_RECORD`, write the name of the thread that exits the process to that path, so that a test can tell
-/// the exit at a second interrupt from the exit after the grace period. Both exit with code 130.
-fn record_the_thread_of_the_exit() {
-    extern "C" fn record() {
-        if let Some(path) = std::env::var_os("FIXTURE_EXIT_RECORD") {
-            let _ = std::fs::write(path, std::thread::current().name().unwrap_or("unnamed"));
-        }
-    }
-    // SAFETY: `atexit` of the C library takes a function with no arguments, and `std::process::exit` calls it.
-    unsafe {
-        atexit(record);
-    }
 }

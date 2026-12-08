@@ -16,6 +16,7 @@ const RULE = "spec/surfaces/cli.md";
 const USAGES: { readonly [id: string]: string } = {
   "fixture.attachment.inspect": "fixture attachment inspect --file <file> [--keep]",
   "fixture.attachment.produce": "fixture attachment produce --text <string> [--mediaType <string>]",
+  "fixture.context": "fixture context",
   "fixture.crash": "fixture crash",
   "fixture.document": "fixture document --text <string>",
   "fixture.echo": "fixture echo --text <string>",
@@ -39,6 +40,7 @@ const USAGES: { readonly [id: string]: string } = {
 
 const EVENT_USAGES: { readonly [id: string]: string } = {
   "fixture.broken": "watch fixture.broken [--cursor <string>] [--max-age-ms <integer>]",
+  "fixture.context.stream": "watch fixture.context.stream [--cursor <string>] [--max-age-ms <integer>]",
   "fixture.echoes": "watch fixture.echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]",
   "fixture.guarded": "watch fixture.guarded --kind <unauthenticated|forbidden|rate-limited> [--retryAfterSeconds <integer>] [--cursor <string>] [--max-age-ms <integer>]",
   "fixture.ticks": "watch fixture.ticks --count <integer> [--gap <integer>] [--key <string>] [--cursor <string>] [--max-age-ms <integer>]",

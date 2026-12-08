@@ -387,6 +387,21 @@ capabilities {
       }
     }
   }
+  ["fixture.context"] {
+    description = "Return the caller, target, and per-request context counts."
+    audience = allTargets
+    readOnly = true
+    output {
+      type = "object"
+      required { "caller"; "target"; "acquired"; "released" }
+      properties {
+        caller { type = "string" }
+        target { type = "string" }
+        acquired { type = "integer" }
+        released { type = "integer" }
+      }
+    }
+  }
 }
 
 events {
@@ -443,5 +458,17 @@ events {
   ["fixture.secret"] {
     description = "Only the app target can follow this event. It never gives an occurrence."
     audience { "app" }
+  }
+  ["fixture.context.stream"] {
+    description = "Give one occurrence with the caller and the target of the subscription, then end."
+    audience = allTargets
+    payload {
+      type = "object"
+      required { "caller"; "target" }
+      properties {
+        caller { type = "string" }
+        target { type = "string" }
+      }
+    }
   }
 }

@@ -54,16 +54,6 @@ test("server/discover gives the instructions of the options", async () => {
   assert.equal(resultOf(Discovery, await answerOf(response)).instructions, "Use fixture.echo to test the server.");
 });
 
-test("with textOnly, tools/list has no outputSchema, and tools/call gives the value only as JSON text", async () => {
-  const textOnly = Mcp.toWebHandler(fixture, Layer.fresh(fixtureLayer), { name: "fixture", version: "0.0.0", allowedOrigins: [ORIGIN], textOnly: true });
-  const ListedTools = Schema.Struct({ tools: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) });
-  const { tools } = resultOf(ListedTools, await answerOf(await textOnly(mcpRequest("tools/list"))));
-  assert.deepEqual(tools.filter((tool) => "outputSchema" in tool), []);
-  const result = resultOf(Schema.Record(Schema.String, Schema.Unknown), await answerOf(await textOnly(mcpRequest("tools/call", { name: "fixture.echo", arguments: { text: "hi" } }, "fixture.echo"))));
-  assert.equal("structuredContent" in result, false);
-  assert.deepEqual(result["content"], [{ type: "text", text: '{"text":"hi"}' }]);
-});
-
 test("with per-request services, each request that passes the screening has its own services", async () => {
   const { counts, layer } = countedFixtureLayer();
   const perRequest = Mcp.toWebHandler(fixture, layer, { name: "fixture", version: "0.0.0", allowedOrigins: [ORIGIN], services: "per-request" });

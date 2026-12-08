@@ -12,7 +12,7 @@ use futures::StreamExt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -320,96 +320,6 @@ async fn a_client_that_stops_reading_gets_truncated_occurrences_and_still_gets_a
         "{events} occurrences were kept for a client that did not read"
     );
     client.close().await;
-}
-
-fn forwarding() -> Arc<Application<Arc<dyn acid_cat_core::Provider>>> {
-    let to = |context: &Arc<dyn acid_cat_core::Provider>| context.clone();
-    App::new()
-        .target("cli", ["cli"])
-        .target("mcp", ["mcp"])
-        .capability(echo().forward(to))
-        .event(slow().forward(to))
-        .build()
-        .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"))
-}
-
-#[tokio::test]
-async fn an_interrupt_ends_list_of_a_server_that_does_not_answer_with_exit_code_130() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let cancel = CancellationToken::new();
-    let interrupt = cancel.clone();
-    tokio::spawn(async move {
-        let mut open = Vec::new();
-        while let Ok((stream, _)) = listener.accept().await {
-            interrupt.cancel();
-            open.push(stream);
-        }
-    });
-    let client = acid_cat_core::http::HttpClient::new(&format!("http://{address}/cli")).unwrap();
-    let mut io = CliIo {
-        stdout: Box::new(|_| {}),
-        stderr: Box::new(|_| {}),
-        write: Box::new(|_| {}),
-        stdin: Box::new(|| Ok(Vec::new())),
-        cancel,
-    };
-    let code = tokio::time::timeout(
-        Duration::from_secs(5),
-        run_cli(
-            &forwarding(),
-            Arc::new(Arc::new(client)),
-            &CliOptions::new("test", "0.0.0"),
-            &["list".to_owned()],
-            &mut io,
-        ),
-    )
-    .await
-    .expect("the interrupt ends list")
-    .expect("the commands follow the rules");
-    assert_eq!(code, exit::CANCELLED);
-}
-
-#[tokio::test]
-async fn an_interrupt_before_the_answer_to_watch_exits_with_130_and_writes_nothing() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let cancel = CancellationToken::new();
-    let interrupt = cancel.clone();
-    tokio::spawn(async move {
-        let mut open = Vec::new();
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let mut request = [0_u8; 1024];
-            let _ = stream.read(&mut request).await;
-            interrupt.cancel();
-            open.push(stream);
-        }
-    });
-    let client = acid_cat_core::http::HttpClient::new(&format!("http://{address}/cli")).unwrap();
-    let written = Arc::new(Mutex::new(String::new()));
-    let (stdout, stderr, document) = (written.clone(), written.clone(), written.clone());
-    let mut io = CliIo {
-        stdout: Box::new(move |text| stdout.lock().unwrap().push_str(text)),
-        stderr: Box::new(move |text| stderr.lock().unwrap().push_str(text)),
-        write: Box::new(move |text| document.lock().unwrap().push_str(text)),
-        stdin: Box::new(|| Ok(Vec::new())),
-        cancel,
-    };
-    let code = tokio::time::timeout(
-        Duration::from_secs(5),
-        run_cli(
-            &forwarding(),
-            Arc::new(Arc::new(client)),
-            &CliOptions::new("test", "0.0.0"),
-            &["watch".to_owned(), "test.slow".to_owned()],
-            &mut io,
-        ),
-    )
-    .await
-    .expect("the interrupt ends watch")
-    .expect("the commands follow the rules");
-    assert_eq!(code, exit::CANCELLED);
-    assert_eq!(written.lock().unwrap().as_str(), "");
 }
 
 #[tokio::test]

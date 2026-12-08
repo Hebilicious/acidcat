@@ -5,12 +5,12 @@ import type { Socket } from "node:net";
 import { httpWebSocketOf } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketHandler } from "@acid-cat/shared-ts/http-ws";
 import { attachNodeWebSockets } from "@acid-cat/shared-ts/node-ws";
-import { encodeMcpHeaderValue } from "@acid-cat/spec-ts";
+import { encodeMcpHeaderValue, KEEPALIVE_MS } from "@acid-cat/spec-ts";
 
-import { createSession, httpHandler, installWebMcp, mcpHandler, memoryAttachmentStore } from "../../core-ts/src/index.ts";
-import type { HttpHandler, McpHandler } from "../../core-ts/src/index.ts";
-import { Holds, HoldsThatIgnoreCancellation, options, Starts, Watchers, WatchersThatIgnoreCancellation } from "../../core-ts/test/fixture.ts";
-import type { Marker } from "../../core-ts/test/fixture.ts";
+import { createSession, httpHandler, installWebMcp, mcpHandler, memoryAttachmentStore, refuse } from "../../core-ts/src/index.ts";
+import type { HttpHandler, McpHandler, Refusal } from "../../core-ts/src/index.ts";
+import { CONTEXT_CALLER, CONTEXT_TOKEN, Holds, HoldsThatIgnoreCancellation, options, Starts, Switch, toJsonSchema, Watchers, WatchersThatIgnoreCancellation } from "../../core-ts/test/fixture.ts";
+import type { Context, Marker } from "../../core-ts/test/fixture.ts";
 import { fixture } from "../../core-ts/test/fixture-skills.ts";
 import { serve } from "../src/conform/serve.ts";
 import type { WebHandler } from "../src/conform/serve.ts";
@@ -27,12 +27,17 @@ export const FAULTS = [
   "end-call-twice",
   "occurrence-after-end",
   "wrong-heartbeat-grant",
+  "wrong-default-heartbeat",
   "abrupt-server-stop",
   "trust-content-length",
   "run-before-validate",
   "skip-mcp-name-poll",
   "skip-integer-mcp-param",
   "optional-required-repeated-flag",
+  "text-only-keeps-schema",
+  "forwarded-bad-cursor-sends-request",
+  "context-no-release",
+  "blocking-ignores-second-interrupt",
 ] as const;
 
 export type Fault = (typeof FAULTS)[number];
@@ -62,12 +67,17 @@ export function faultOptions(fault: Fault, { marker, starts = new Starts() }: { 
     case "end-call-twice":
     case "occurrence-after-end":
     case "wrong-heartbeat-grant":
+    case "wrong-default-heartbeat":
     case "abrupt-server-stop":
     case "trust-content-length":
     case "run-before-validate":
     case "skip-mcp-name-poll":
     case "skip-integer-mcp-param":
     case "optional-required-repeated-flag":
+    case "text-only-keeps-schema":
+    case "forwarded-bad-cursor-sends-request":
+    case "context-no-release":
+    case "blocking-ignores-second-interrupt":
       return options(new Holds(marker), new Watchers(marker), starts);
   }
 }
@@ -347,7 +357,14 @@ function mcpForFault(fault: Fault): { readonly handler: WebHandler; readonly clo
     return { handler, close: async () => void (await Promise.all([strict.close(), permissive.close()])) };
   }
   const starts = new Starts();
-  const inner: McpHandler = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], attachments, ...faultOptions(fault, { starts }) });
+  const inner: McpHandler = mcpHandler(fixture, {
+    name: "fixture",
+    version: "0.0.0",
+    allowedOrigins: [],
+    attachments,
+    ...(fault === "wrong-default-heartbeat" ? { heartbeatMs: KEEPALIVE_MS + 1000 } : {}),
+    ...faultOptions(fault, { starts }),
+  });
   let handler: WebHandler = inner;
   if (fault === "wrong-heartbeat-grant") {
     handler = wrapWrongHeartbeatGrant(inner);
@@ -452,11 +469,30 @@ async function startAbruptStopServer(): Promise<StoppableServer> {
   };
 }
 
+function leakingRequestContextOptions() {
+  const counts = { acquired: 0, released: 0 };
+  const shared = { switch: new Switch(), holds: new Holds(), watchers: new Watchers(), starts: new Starts() };
+  const createContext = (request: Request): Context | Refusal => {
+    if (request.headers.get("Authorization") !== `Bearer ${CONTEXT_TOKEN}`) {
+      return refuse(401, "Give a valid token.", { "WWW-Authenticate": "Bearer" });
+    }
+    counts.acquired += 1;
+    return { ...shared, caller: CONTEXT_CALLER, contextCounts: counts };
+  };
+  return { createContext, toJsonSchema, onDefect: () => undefined };
+}
+
 export interface BrokenFixture {
   mcpUrl(fault: Fault): string;
+  mcpTextOnlyUrl(fault: Fault): string;
   httpUrl(fault: Fault): string;
+  contextHttpUrl(fault: Fault): string;
+  contextMcpUrl(fault: Fault): string;
   cliArgs(fault: Fault): readonly string[];
+  forwardedCliArgs(fault: Fault): readonly string[];
+  cliBlockingArgs(fault: Fault): readonly string[];
   mcpStdioArgs(fault: Fault): readonly string[];
+  mcpStdioTextOnlyArgs(fault: Fault): readonly string[];
   webmcp(fault: Fault): WebMcpInstall;
   serverStop(fault: Fault): () => Promise<StoppableServer>;
   close(): Promise<void>;
@@ -474,13 +510,29 @@ export async function startBrokenFixture(): Promise<BrokenFixture> {
     routes[apiBase] = httpForFault(fault, apiBase);
   }
 
+  const textOnlyBroken = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...options(), textOnly: false });
+  routes["/f/text-only-keeps-schema/mcp-text-only"] = textOnlyBroken;
+  closers.push(() => textOnlyBroken.close());
+
+  const contextApiBase = "/f/context-no-release/context-api";
+  routes[contextApiBase] = httpHandler(fixture, { allowedOrigins: [], base: contextApiBase, ...leakingRequestContextOptions() });
+  const contextMcpBroken = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...leakingRequestContextOptions() });
+  routes["/f/context-no-release/context-mcp"] = contextMcpBroken;
+  closers.push(() => contextMcpBroken.close());
+
   const served = await serve(routes);
 
   return {
     mcpUrl: (fault) => `${served.url}/f/${fault}/mcp`,
+    mcpTextOnlyUrl: (fault) => `${served.url}/f/${fault}/mcp-text-only`,
     httpUrl: (fault) => `${served.url}/f/${fault}/api`,
+    contextHttpUrl: (fault) => `${served.url}/f/${fault}/context-api`,
+    contextMcpUrl: (fault) => `${served.url}/f/${fault}/context-mcp`,
     cliArgs: (fault) => [process.execPath, bundledProgram("test/broken-fixture-program.ts"), "cli", fault],
+    forwardedCliArgs: (fault) => [process.execPath, bundledProgram("test/broken-fixture-program.ts"), "cli-forwarded", fault],
+    cliBlockingArgs: (fault) => [process.execPath, bundledProgram("test/broken-fixture-program.ts"), "cli-blocking", fault],
     mcpStdioArgs: (fault) => [process.execPath, bundledProgram("test/broken-fixture-program.ts"), "mcp-stdio", fault],
+    mcpStdioTextOnlyArgs: (fault) => [process.execPath, bundledProgram("test/broken-fixture-program.ts"), "mcp-stdio-text-only", fault],
     webmcp: (fault) => (modelContext) => {
       const starts = new Starts();
       const session = createSession(fixture, { target: "app", ...faultOptions(fault, { starts }) });

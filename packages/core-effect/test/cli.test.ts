@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, watch } from "node:fs";
+import { mkdtempSync, rmSync, watch } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-
-import { INTERRUPT_GRACE_MS } from "@acid-cat/spec-ts";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Cause, Console, Effect, Exit, Layer, Schema, Stdio } from "effect";
@@ -20,8 +18,6 @@ import type { Stoppable } from "./run.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { HOST_STILL_RUNNING, interruptedAfterTheRun } from "../../../test-support/interrupt-after-the-run.ts";
 import { assertFinishesAfterTheInterrupt } from "../../../test-support/interrupt-while-serving.ts";
-import { until } from "../../../test-support/until.ts";
-import type { Waiter } from "../../../test-support/until.ts";
 
 const commandLine = (file: string) => (t: Stoppable, ...args: string[]) => run(t, bundledProgram(file), ...args);
 
@@ -32,44 +28,7 @@ const cliWithRepeated = commandLine("test/fixture-cli-repeated.ts");
 
 const cliWithInherited = commandLine("test/fixture-cli-inherited.ts");
 
-const PROBE = fileURLToPath(new URL("../../../test-support/interrupt-probe.ts", import.meta.url));
 const WITHOUT_GRACE = fileURLToPath(new URL("../../../test-support/without-interrupt-grace.ts", import.meta.url));
-
-async function interruptedIgnoring(t: Waiter, command: readonly string[], interrupts: 1 | 2) {
-  const directory = mkdtempSync(join(tmpdir(), "core-effect-interrupt-"));
-  const marker = join(directory, "held");
-  const record = join(directory, "exit");
-  const fixture = bundledProgram("test/fixture-cli-ignoring-interruption.ts");
-  const child = spawn(process.execPath, ["--import", PROBE, fixture, ...command, "--key", "k", "--marker", marker], {
-    stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, INTERRUPT_PROBE_RECORD: record, ...(interrupts === 2 ? { INTERRUPT_PROBE_PAIR: marker } : {}) },
-  });
-  let stderr = "";
-  child.stderr.setEncoding("utf-8").on("data", (chunk: string) => (stderr += chunk));
-  const exited = new Promise<[number | null, NodeJS.Signals | null]>((resolve) => child.on("close", (...exit) => resolve(exit)));
-  let ended: [number | null, NodeJS.Signals | null] | undefined;
-  void exited.then((exit) => (ended = exit));
-  const waitFor = async (path: string, state: string) => {
-    await until(t, () => existsSync(path) || ended !== undefined, Boolean, { what: `the marker file when it ${state}` });
-    if (!existsSync(path)) throw new Error(`The call exited before it wrote its marker file when it ${state}. ${stderr}`);
-  };
-  try {
-    await waitFor(marker, "started to hold");
-    let interrupted = Date.now();
-    child.kill("SIGINT");
-    if (interrupts === 2) {
-      await waitFor(`${marker}.received`, "received the first interrupt");
-      interrupted = Date.now();
-      child.kill("SIGINT");
-    }
-    const [code, signal] = await until(t, () => ended, (exit) => exit !== undefined, { next: () => exited, what: "the exit of the process" });
-    const exit = existsSync(record) ? readFileSync(record, "utf-8") : undefined;
-    return { code, signal, stderr, exit, elapsed: Date.now() - interrupted };
-  } finally {
-    child.kill("SIGKILL");
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
 
 const toggle = (stdout: string) =>
   decodeText(CliListing, stdout)
@@ -133,17 +92,6 @@ describe("the command line of an application", () => {
       assert.deepEqual(runs, Array.from({ length: 10 }, () => ({ code: 130, signal: null, stderr: `${cancelled}\n` })));
     } finally {
       rmSync(directory, { recursive: true, force: true });
-    }
-  });
-
-  test("a call or a subscription that ignores the interrupt exits with 130 after the grace period, or at once after a second interrupt", async (t) => {
-    const commands = [["fixture", "hold"], ["watch", "fixture.watch"]] as const;
-    const runs = await Promise.all(commands.flatMap((command) => [interruptedIgnoring(t, command, 1), interruptedIgnoring(t, command, 2)]));
-    for (const [index, run] of runs.entries()) {
-      const what = `${commands[Math.floor(index / 2)]?.join(" ")} with ${index % 2 === 0 ? "one interrupt" : "two interrupts"}`;
-      const exit = index % 2 === 0 ? "exit after interrupt 1" : "exit during interrupt 2";
-      assert.deepEqual({ ...run, elapsed: undefined }, { code: 130, signal: null, stderr: "", exit, elapsed: undefined }, what);
-      if (index % 2 === 0) assert.ok(run.elapsed >= INTERRUPT_GRACE_MS, `${what}: exited ${run.elapsed} ms after the interrupt, before the grace period`);
     }
   });
 

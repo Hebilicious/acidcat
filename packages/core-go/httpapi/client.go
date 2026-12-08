@@ -309,6 +309,9 @@ func (c *Client) resolveHeaders(ctx context.Context) ([]remote.Header, *acidcat.
 }
 
 func (c *Client) send(ctx context.Context, method, path string, body []byte, lastEventID string) (*http.Response, *acidcat.CallFailure) {
+	if lastEventID != "" && !isValidHeaderValue(lastEventID) {
+		return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, "The cursor must contain only visible ASCII characters, spaces and tabs.")
+	}
 	unreachable := func() *acidcat.CallFailure {
 		return acidcat.NewCallFailure(acidcat.KindUnavailable, fmt.Sprintf("The server at %s does not answer.", c.base))
 	}
@@ -583,11 +586,66 @@ func (c *Client) Subscribe(ctx context.Context, id string, input any, options ac
 	return occ, nil
 }
 
+func parseOccurrence(raw any) (acidcat.Occurrence, bool) {
+	obj, ok := raw.(map[string]any)
+	if !ok {
+		return acidcat.Occurrence{}, false
+	}
+	for k := range obj {
+		switch k {
+		case "eventId", "name", "timestamp", "data", "cursor", "truncated":
+		default:
+			return acidcat.Occurrence{}, false
+		}
+	}
+	eventID, ok := obj["eventId"].(string)
+	if !ok || eventID == "" {
+		return acidcat.Occurrence{}, false
+	}
+	name, ok := obj["name"].(string)
+	if !ok || name == "" {
+		return acidcat.Occurrence{}, false
+	}
+	timestamp, ok := obj["timestamp"].(string)
+	if !ok || timestamp == "" {
+		return acidcat.Occurrence{}, false
+	}
+	data, ok := obj["data"].(map[string]any)
+	if !ok {
+		return acidcat.Occurrence{}, false
+	}
+	occ := acidcat.Occurrence{
+		EventID:   eventID,
+		Name:      name,
+		Timestamp: timestamp,
+		Data:      data,
+	}
+	if rawCursor, hasCursor := obj["cursor"]; hasCursor {
+		cursor, ok := rawCursor.(string)
+		if !ok {
+			return acidcat.Occurrence{}, false
+		}
+		occ.Cursor = cursor
+	}
+	if rawTruncated, hasTruncated := obj["truncated"]; hasTruncated {
+		truncated, ok := rawTruncated.(bool)
+		if !ok {
+			return acidcat.Occurrence{}, false
+		}
+		occ.Truncated = truncated
+	}
+	return occ, true
+}
+
 func readSSEStream(ctx context.Context, body io.Reader, push func(acidcat.Occurrence, int), end func(*acidcat.CallFailure)) {
 	const limit = 1 << 20
 	readSSEMessages(ctx, body, func(data string) *acidcat.CallFailure {
-		var occ acidcat.Occurrence
-		if err := json.Unmarshal([]byte(data), &occ); err != nil {
+		var raw any
+		if err := json.Unmarshal([]byte(data), &raw); err != nil {
+			return notAnAnswer()
+		}
+		occ, ok := parseOccurrence(raw)
+		if !ok {
 			return notAnAnswer()
 		}
 		push(occ, limit)
@@ -924,9 +982,8 @@ acked:
 					failAll = notAnAnswer()
 					goto done
 				}
-				payloadBytes, _ := json.Marshal(raw["payload"])
-				var occ acidcat.Occurrence
-				if err := json.Unmarshal(payloadBytes, &occ); err != nil {
+				occ, ok := parseOccurrence(raw["payload"])
+				if !ok {
 					failAll = notAnAnswer()
 					goto done
 				}

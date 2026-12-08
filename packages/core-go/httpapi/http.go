@@ -166,11 +166,12 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	appCtx, refusal := s.context.Open(r)
+	appCtx, release, refusal := s.context.Open(r)
 	if refusal != nil {
 		refusal.Write(w)
 		return
 	}
+	defer release()
 	w = remote.WrapResponseWriter(w, r, appCtx, s.onResponse, s.options.AllowedOrigins)
 
 	sessionOpts := []acidcat.SessionOption{acidcat.WithBufferLimit(s.options.BufferLimit)}
@@ -483,10 +484,12 @@ func (s *Surface[C]) handleAttachment(w http.ResponseWriter, r *http.Request, ro
 			}
 		}
 	}
-	if _, refusal := s.context.Open(r); refusal != nil {
+	_, release, refusal := s.context.Open(r)
+	if refusal != nil {
 		refusal.Write(w)
 		return
 	}
+	defer release()
 	owner := att.resolveOwner(r)
 
 	if route.isUpload {

@@ -35,21 +35,40 @@ const (
 	webhookMaxSubscriptions = 3
 )
 
+type contextCounts struct {
+	acquired atomic.Int64
+	released atomic.Int64
+}
+
 type Fixture struct {
-	switchWatch *acidcat.Watch[acidcat.Availability]
-	switchState *acidcat.Watch[switchState]
-	holds       *holds
-	watchers    *watchers
-	startsEcho  atomic.Int64
-	startsTicks atomic.Int64
+	switchWatch   *acidcat.Watch[acidcat.Availability]
+	switchState   *acidcat.Watch[switchState]
+	holds         *holds
+	watchers      *watchers
+	startsEcho    atomic.Int64
+	startsTicks   atomic.Int64
+	caller        string
+	contextCounts *contextCounts
+	perRequest    bool
+	closeOnce     sync.Once
+}
+
+func (f *Fixture) Close() error {
+	if f.perRequest && f.contextCounts != nil {
+		f.closeOnce.Do(func() {
+			f.contextCounts.released.Add(1)
+		})
+	}
+	return nil
 }
 
 func newFixture(blocks bool) *Fixture {
 	return &Fixture{
-		switchWatch: acidcat.NewWatch(acidcat.Available()),
-		switchState: acidcat.NewWatch(switchState{On: true}),
-		holds:       newHolds(blocks),
-		watchers:    newWatchers(),
+		switchWatch:   acidcat.NewWatch(acidcat.Available()),
+		switchState:   acidcat.NewWatch(switchState{On: true}),
+		holds:         newHolds(blocks),
+		watchers:      newWatchers(),
+		contextCounts: &contextCounts{},
 	}
 }
 
@@ -415,6 +434,18 @@ type startsOutput struct {
 
 type repeatPayload struct {
 	Items []string `json:"items"`
+}
+
+type contextOutput struct {
+	Caller   string `json:"caller"`
+	Target   string `json:"target"`
+	Acquired int64  `json:"acquired"`
+	Released int64  `json:"released"`
+}
+
+type contextPayload struct {
+	Caller string `json:"caller"`
+	Target string `json:"target"`
 }
 
 func afterCursor(cursor string, has bool) int64 {
@@ -967,6 +998,25 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 					return in, nil
 				}),
 		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, acidcat.NoInput, contextOutput, acidcat.NoFailure](
+				"fixture.context", "Return the caller, target, and per-request context counts.",
+			).Audience(everywhere...).ReadOnly().
+				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (contextOutput, error) {
+					f := call.Context()
+					var acquired, released int64
+					if f.contextCounts != nil {
+						acquired = f.contextCounts.acquired.Load()
+						released = f.contextCounts.released.Load()
+					}
+					return contextOutput{
+						Caller:   f.caller,
+						Target:   call.Target(),
+						Acquired: acquired,
+						Released: released,
+					}, nil
+				}),
+		)).
 		Event(wrapEvent(provider,
 			acidcat.NewEvent[*Fixture, ticksInput, tickPayload](
 				"fixture.ticks",
@@ -1055,6 +1105,16 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 				<-ctx.Done()
 				return nil
 			}),
+		)).
+		Event(wrapEvent(provider,
+			acidcat.NewEvent[*Fixture, acidcat.NoInput, contextPayload](
+				"fixture.context.stream", "Give one occurrence with the caller and the target of the subscription, then end.",
+			).Audience(everywhere...).Subscribe(func(_ context.Context, _ acidcat.NoInput, sub *acidcat.Subscription[*Fixture], emit func(acidcat.Emitted[contextPayload]) error) error {
+				return emit(acidcat.Emit(contextPayload{
+					Caller: sub.Context().caller,
+					Target: sub.Target(),
+				}))
+			}),
 		))
 
 	built, err := app.Build()
@@ -1106,6 +1166,21 @@ func signingKey(kid string) map[string]any {
 		"crv": "Ed25519",
 		"kid": kid,
 		"d":   base64.RawURLEncoding.EncodeToString(seed),
+	}
+}
+
+func requestContextFactory() remote.RequestContextFunc[*Fixture] {
+	counts := &contextCounts{}
+	return func(r *http.Request) (*Fixture, *remote.Refusal) {
+		if r.Header.Get("Authorization") != "Bearer conform-token" {
+			return nil, remote.NewRefusal(http.StatusUnauthorized, "Give a valid token.").Header("WWW-Authenticate", "Bearer")
+		}
+		counts.acquired.Add(1)
+		f := newFixture(false)
+		f.caller = "conform-caller"
+		f.contextCounts = counts
+		f.perRequest = true
+		return f, nil
 	}
 }
 
@@ -1188,11 +1263,24 @@ func main() {
 		leaseOpts.Poll.Lease = pollLeaseMs * time.Millisecond
 		mcpLeaseSurf := mcp.NewSurface(app, newFixture(false), leaseOpts)
 
+		textOnlyOpts := mcp.NewOptions("fixture", "0.0.0")
+		textOnlyOpts.TextOnly = true
+		mcpTextOnlySurf := mcp.NewSurface(app, appCtx, textOnlyOpts)
+
+		contextAPIOpts := httpapi.DefaultOptions()
+		contextAPIOpts.Base = "/context-api"
+		contextAPISurf := httpapi.WithRequestContext(app, requestContextFactory(), contextAPIOpts)
+
+		contextMCPSurf := mcp.WithRequestContext(app, requestContextFactory(), mcp.NewOptions("fixture", "0.0.0"))
+
 		routes := []remote.Route{
 			{Prefix: "/api", Handler: apiSurf},
 			{Prefix: "/cli", Handler: cliSurf},
+			{Prefix: "/context-api", Handler: contextAPISurf},
+			{Prefix: "/context-mcp", Handler: contextMCPSurf},
 			{Prefix: "/mcp", Handler: mcpSurf},
 			{Prefix: "/mcp-lease", Handler: mcpLeaseSurf},
+			{Prefix: "/mcp-text-only", Handler: mcpTextOnlySurf},
 		}
 		served, err := remote.Serve("127.0.0.1:0", routes)
 		if err != nil {
@@ -1235,6 +1323,9 @@ func main() {
 		opts := mcp.NewStdioOptions("fixture", "0.0.0")
 		opts.Poll = pollOptions()
 		opts.Attachments = &mcp.AttachmentsOptions{Store: acidcat.NewMemoryAttachmentStore()}
+		if slices.Contains(args[1:], "--text-only") {
+			opts.TextOnly = true
+		}
 		mcp.ServeStdio(app, appCtx, opts)
 
 	case "cli":
@@ -1275,6 +1366,12 @@ func main() {
 		client, err := httpapi.NewClient(args[1])
 		if err != nil {
 			panic(err)
+		}
+		if auth := os.Getenv("FIXTURE_AUTHORIZATION"); auth != "" {
+			client, err = client.Header("Authorization", auth)
+			if err != nil {
+				panic(err)
+			}
 		}
 		forwarded := buildFixture(client)
 		code := cli.RunCLIProcess(forwarded, appCtx, cli.NewCLIOptions("fixture", "0.0.0"), args[2:])
