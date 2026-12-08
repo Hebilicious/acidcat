@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 use crate::cli::CliAliases;
 use crate::outcome::{Availability, CallFailure, Defect, Kind, NoFailure, RunError, RunResult};
 use crate::provider::{Provider, ProviderOf};
-use crate::schema::{Validator, decode, schema_of, target_catalog};
+use crate::schema::{FailureValidator, Validator, decode, schema_of, target_catalog};
 use crate::session::SubscribeOptions;
 use crate::skill::{ServedSkill, Skill, served_skill, target_skills};
 
@@ -885,7 +885,7 @@ pub(crate) struct ServedCapability<C> {
     pub(crate) definition: CapabilityDefinition<C>,
     pub(crate) input: Option<Validator>,
     pub(crate) output: Option<Validator>,
-    pub(crate) failures: HashMap<String, Validator>,
+    pub(crate) failures: HashMap<String, FailureValidator>,
 }
 
 pub(crate) struct ServedEvent<C> {
@@ -1193,12 +1193,16 @@ impl<C: Send + Sync + 'static> App<C> {
             );
             let mut failures = HashMap::new();
             for (tag, schema) in &definition.failures {
-                if let Some(checked) = validator(
-                    &format!("the failure {tag} of {}", definition.id),
-                    &Some(schema.clone()),
-                    &mut problems,
-                ) {
-                    failures.insert(tag.clone(), checked);
+                match FailureValidator::new(schema, &types) {
+                    Ok(checked) => {
+                        failures.insert(tag.clone(), checked);
+                    }
+                    Err(error) => {
+                        problems.push(format!(
+                            "the failure {tag} of {} is not a valid JSON Schema: {error}",
+                            definition.id
+                        ));
+                    }
                 }
             }
             capabilities.push(Arc::new(ServedCapability {

@@ -400,3 +400,64 @@ func TestLazyProviderAndForwardRest(t *testing.T) {
 		t.Fatalf("unexpected custom refusal: %+v", refused)
 	}
 }
+
+type dynamicFailure struct {
+	tag  string
+	body map[string]any
+}
+
+func (f dynamicFailure) FailureTag() string           { return f.tag }
+func (f dynamicFailure) MarshalJSON() ([]byte, error) { return json.Marshal(f.body) }
+
+func TestClosedFailureSchemasWithAndWithoutDeclaredTag(t *testing.T) {
+	app, err := NewApp[struct{}]().
+		Target("app", "go").
+		OnDefect(func(string, Defect) {}).
+		Type("Denied", map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{"_tag": map[string]any{"const": "Denied"}, "reason": map[string]any{"type": "string"}},
+			"required":             []string{"_tag", "reason"},
+			"additionalProperties": false,
+		}).
+		Capability(
+			NewCapability[struct{}, map[string]any, NoOutput, dynamicFailure]("items.check", "Return the given failure payload.").
+				Audience("app").
+				InputSchema(map[string]any{"type": "object"}).
+				FailureSchemas(map[string]map[string]any{
+					"Denied": {"$ref": "#/$defs/Denied"},
+					"Busy": {
+						"type":                 "object",
+						"properties":           map[string]any{"retryAfter": map[string]any{"type": "integer"}},
+						"required":             []string{"retryAfter"},
+						"additionalProperties": false,
+					},
+				}).
+				Run(func(_ context.Context, in map[string]any, call *Call[struct{}, dynamicFailure]) (NoOutput, error) {
+					tag, _ := in["_tag"].(string)
+					body := map[string]any{}
+					for k, v := range in {
+						if k != "_tag" {
+							body[k] = v
+						}
+					}
+					return NoOutput{}, call.Fail(dynamicFailure{tag: tag, body: body})
+				}),
+		).
+		Build()
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	session := OpenSession(app, "app", struct{}{})
+	defer session.Close()
+
+	for _, valid := range []map[string]any{{"_tag": "Denied", "reason": "no"}, {"_tag": "Busy", "retryAfter": 3}} {
+		if out := session.Invoke(context.Background(), "items.check", valid); out.Kind != OutcomeFailure || !JSONEqual(out.Failure, valid) {
+			t.Fatalf("expected failure %v, got %+v", valid, out)
+		}
+	}
+	for _, invalid := range []map[string]any{{"_tag": "Denied", "reason": "no", "extra": true}, {"_tag": "Busy", "retryAfter": 3, "extra": true}} {
+		if out := session.Invoke(context.Background(), "items.check", invalid); out.Kind != OutcomeCallFailure || out.CallFailure.Kind != KindInternal {
+			t.Fatalf("expected internal failure for %v, got %+v", invalid, out)
+		}
+	}
+}

@@ -256,8 +256,12 @@ const isExtensionMember = (key: string): boolean => key.startsWith("x-");
 export const render = (app: App<unknown>): string => canonicalText(document(app));
 
 function failureTag(failure: Schema.Top): string | undefined {
-  const { schema, definitions } = Schema.toJsonSchemaDocument(failure);
-  return tagOf(schema, definitions);
+  for (const side of [failure, Schema.toType(failure)]) {
+    const { schema, definitions } = Schema.toJsonSchemaDocument(side);
+    const tag = tagOf(schema, definitions);
+    if (tag !== undefined) return tag;
+  }
+  return undefined;
 }
 
 function tagOf(schema: JsonObject, types: { readonly [name: string]: JsonObject }): string | undefined {

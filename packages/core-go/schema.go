@@ -630,6 +630,67 @@ func NewValidator(schema map[string]any, types map[string]map[string]any) (*Vali
 	return &Validator{compiled: compiled}, nil
 }
 
+type failureValidator struct {
+	validator   *Validator
+	declaresTag bool
+}
+
+func (v *failureValidator) Issues(failure any) string {
+	if v == nil || v.validator == nil {
+		return ""
+	}
+	if v.declaresTag {
+		return v.validator.Issues(failure)
+	}
+	obj, ok := failure.(map[string]any)
+	if !ok {
+		return v.validator.Issues(failure)
+	}
+	stripped := make(map[string]any, len(obj))
+	for k, val := range obj {
+		if k != "_tag" {
+			stripped[k] = val
+		}
+	}
+	return v.validator.Issues(stripped)
+}
+
+func schemaDeclaresTag(schema any, types map[string]map[string]any) bool {
+	seen := map[string]bool{}
+	var check func(any) bool
+	check = func(node any) bool {
+		obj, ok := node.(map[string]any)
+		if !ok {
+			return false
+		}
+		if name, isRef := ReferenceName(obj); isRef && !seen[name] {
+			seen[name] = true
+			if def, exists := types[name]; exists && check(def) {
+				return true
+			}
+		}
+		if props, ok := obj["properties"].(map[string]any); ok {
+			if _, hasTag := props["_tag"]; hasTag {
+				return true
+			}
+		}
+		if audienceContains(obj["required"], "_tag") {
+			return true
+		}
+		for _, keyword := range []string{"allOf", "anyOf", "oneOf"} {
+			if members, ok := obj[keyword].([]any); ok {
+				for _, member := range members {
+					if check(member) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	return check(schema)
+}
+
 func normalizeSchemaValue(value any) (any, error) {
 	data, err := json.Marshal(value)
 	if err != nil {

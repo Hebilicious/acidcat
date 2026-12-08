@@ -115,3 +115,45 @@ async fn an_input_that_breaks_a_carried_schema_fails_as_invalid_input() {
     };
     assert_eq!(failure.kind, Kind::InvalidInput, "{}", failure.message);
 }
+
+#[tokio::test]
+async fn closed_failure_schemas_validate_with_or_without_declared_tag() {
+    let app = App::new()
+        .target("app", ["rust"])
+        .on_defect(|_, _| {})
+        .r#type("Denied", json!({ "type": "object", "properties": { "_tag": { "const": "Denied" }, "reason": { "type": "string" } }, "required": ["_tag", "reason"], "additionalProperties": false }))
+        .capability(
+            Capability::new("items.check", "Return the given failure payload.")
+                .audience(["app"])
+                .input_schema::<Value>(json!({ "type": "object" }))
+                .failure_schemas::<Value, _>([
+                    ("Denied", json!({ "$ref": "#/$defs/Denied" })),
+                    ("Busy", json!({ "type": "object", "properties": { "retryAfter": { "type": "integer" } }, "required": ["retryAfter"], "additionalProperties": false })),
+                ])
+                .run(|input, _| async move { acid_cat_core::fail::<(), Value>(input) }),
+        )
+        .build()
+        .expect("the application conforms");
+    let session = Session::open(&app, "app", Arc::new(()));
+    let cancel = CancellationToken::new();
+
+    for valid in [
+        json!({ "_tag": "Denied", "reason": "no" }),
+        json!({ "_tag": "Busy", "retryAfter": 3 }),
+    ] {
+        assert_eq!(
+            session.invoke("items.check", valid.clone(), &cancel).await,
+            Outcome::Failure(valid)
+        );
+    }
+    for invalid in [
+        json!({ "_tag": "Denied", "reason": "no", "extra": true }),
+        json!({ "_tag": "Busy", "retryAfter": 3, "extra": true }),
+    ] {
+        let Outcome::CallFailure(failure) = session.invoke("items.check", invalid, &cancel).await
+        else {
+            panic!("expected internal failure");
+        };
+        assert_eq!(failure.kind, Kind::Internal);
+    }
+}

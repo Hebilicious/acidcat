@@ -287,6 +287,9 @@ publish = false
 
 [dependencies]
 acid-cat-core = { path = ${JSON.stringify(core)} }
+bytes = "1"
+http = "1"
+http-body-util = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
@@ -752,4 +755,208 @@ func main() {
 }
 `);
   assert.equal(program.status, 0, program.stderr);
+});
+
+test("generate handles closed failure schemas both declaring and omitting _tag consistently across ts, effect, rust and go", (t) => {
+  const { folder, file } = folderOf(t);
+  const closed = (properties: object, required: readonly string[]) => ({ type: "object", properties, required, additionalProperties: false });
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: { api: { surfaces: ["http"] } },
+    $defs: {
+      Denied: closed({ _tag: { const: "Denied" }, reason: { type: "string" } }, ["_tag", "reason"]),
+      Busy: closed({ retryAfter: { type: "integer" } }, ["retryAfter"]),
+    },
+    capabilities: {
+      "items.get": {
+        description: "Get an item or return a closed failure.",
+        audience: ["api"],
+        input: { type: "object", properties: { kind: { enum: ["NotFound", "Denied", "Busy", "ExtraTagged", "ExtraUntagged"] } }, required: ["kind"] },
+        failures: {
+          NotFound: closed({ _tag: { const: "NotFound" }, id: { type: "string" } }, ["_tag", "id"]),
+          Denied: { $ref: "#/$defs/Denied" },
+          Busy: { $ref: "#/$defs/Busy" },
+        },
+      },
+    },
+  }));
+  assert.equal(spawnSync(process.execPath, [bundledProgram("src/main.ts"), "format", "--write", file], { encoding: "utf-8" }).status, 0);
+  const canonical = readFileSync(file, "utf-8");
+
+  const tsOut = join(folder, "ts.ts");
+  const effectOut = join(folder, "effect.ts");
+  assert.equal(generate(file, "ts", tsOut).status, 0);
+  assert.equal(generate(file, "effect", effectOut).status, 0);
+  symlinkSync(fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url)), join(folder, "node_modules"));
+  writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ extends: fileURLToPath(new URL("../../../tsconfig.base.json", import.meta.url)), include: ["ts.ts", "effect.ts"] }));
+  const compiler = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)), "-p", folder], { encoding: "utf-8" });
+  assert.equal(compiler.status, 0, compiler.stdout + compiler.stderr);
+
+  const cases = [
+    ["NotFound", { _tag: "NotFound", id: "a" }],
+    ["Denied", { _tag: "Denied", reason: "no" }],
+    ["Busy", { _tag: "Busy", retryAfter: 3 }],
+  ] as const;
+  const post = (kind: string) => `new Request("http://example/capabilities/items.get", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: ${kind} }) })`;
+
+  const tsProgram = runInExample(readFileSync(tsOut, "utf-8") + `
+import assert from "node:assert/strict";
+import { defineApp, defineCapability, fail, httpHandler, renderCatalog } from "@acid-cat/core-ts";
+
+const cap = defineCapability({
+  ...itemsGet,
+  run: ({ kind }) =>
+    kind === "NotFound" ? fail({ _tag: "NotFound", id: "a" })
+    : kind === "Denied" ? fail({ _tag: "Denied", reason: "no" })
+    : kind === "Busy" ? fail({ _tag: "Busy", retryAfter: 3 })
+    : fail((kind === "ExtraTagged" ? { _tag: "NotFound", id: "a", extra: true } : { _tag: "Busy", retryAfter: 3, extra: true }) as never),
+});
+const app = defineApp({ ...application, capabilities: [cap] });
+assert.equal(renderCatalog(app), ${JSON.stringify(canonical)});
+const handle = httpHandler(app, { target: "api", context: {}, onDefect: () => {} });
+for (const [kind, error] of ${JSON.stringify(cases)}) {
+  const res = await handle(${post("kind")});
+  assert.equal(res.status, 200, kind);
+  assert.deepEqual(await res.json(), { ok: false, error }, kind);
+}
+for (const kind of ["ExtraTagged", "ExtraUntagged"]) assert.equal((await handle(${post("kind")})).status, 500, kind);
+`);
+  assert.equal(tsProgram.status, 0, tsProgram.stderr);
+
+  const effectProgram = runInExample(readFileSync(effectOut, "utf-8") + `
+import assert from "node:assert/strict";
+import { App, Capability, Http } from "@acid-cat/core-effect";
+import { Effect } from "effect";
+
+const cap = Capability.make({
+  ...itemsGet,
+  run: ({ kind }) =>
+    kind === "NotFound" ? Effect.fail({ _tag: "NotFound" as const, id: "a" })
+    : kind === "Denied" ? Effect.fail({ _tag: "Denied" as const, reason: "no" })
+    : kind === "Busy" ? Effect.fail({ _tag: "Busy" as const, retryAfter: 3 })
+    : Effect.fail((kind === "ExtraTagged" ? { _tag: "NotFound", id: "a", extra: true } : { _tag: "Busy", retryAfter: 3, extra: true }) as never),
+});
+const built = App.make({ ...application, capabilities: [cap] });
+assert.equal(App.render(built), ${JSON.stringify(canonical)});
+await Effect.runPromise(Effect.gen(function* () {
+  for (const [kind, error] of ${JSON.stringify(cases)}) {
+    const res = yield* Http.handle(built, ${post("kind")}, { target: "api", onDefect: () => {} });
+    assert.equal(res.status, 200, kind);
+    assert.deepEqual(yield* Effect.promise(() => res.json()), { ok: false, error }, kind);
+  }
+  for (const kind of ["ExtraTagged", "ExtraUntagged"]) {
+    assert.equal((yield* Http.handle(built, ${post("kind")}, { target: "api", onDefect: () => {} })).status, 500, kind);
+  }
+}));
+`);
+  assert.equal(effectProgram.status, 0, effectProgram.stderr);
+
+  const rustFolder = join(folder, "rust");
+  mkdirSync(join(rustFolder, "src"), { recursive: true });
+  const rustOut = join(rustFolder, "src", "catalog.rs");
+  assert.equal(generate(file, "rust", rustOut).status, 0);
+  assert.doesNotMatch(readFileSync(rustOut, "utf-8"), /#\[serde\(rename = "_tag"\)\]/u);
+  const rustProgram = runRust(rustFolder, `mod catalog;
+
+use std::sync::Arc;
+use acid_cat_core::http::{HttpOptions, HttpSurface};
+use acid_cat_core::remote::request_body;
+use acid_cat_core::fail;
+use bytes::Bytes;
+use catalog::{Busy, Denied, FailureBusyOrDeniedOrNotFound as Failure, ItemsGetInputKind as Kind};
+use http::Request;
+use http_body_util::{BodyExt, Full};
+use serde_json::{Value, json};
+
+#[tokio::main]
+async fn main() {
+    let get = catalog::items_get::<()>().run(|catalog::ItemsGetInput { kind }, _| async move {
+        let f: Failure = match kind {
+            Kind::NotFound => Failure::NotFound { id: "a".into() },
+            Kind::Denied => Denied { reason: "no".into() }.into(),
+            _ => Busy { retry_after: 3 }.into(),
+        };
+        fail(f)
+    });
+    let app = catalog::application().capability(get).build().expect("conforms");
+    assert_eq!(app.render_catalog(), ${JSON.stringify(canonical)});
+    let surface = HttpSurface::new(app, Arc::new(()), HttpOptions::default());
+    for (kind, expected) in [("NotFound", json!({ "_tag": "NotFound", "id": "a" })), ("Denied", json!({ "_tag": "Denied", "reason": "no" })), ("Busy", json!({ "_tag": "Busy", "retryAfter": 3 }))] {
+        let req = request_body(Request::builder().method("POST").uri("/capabilities/items.get").header("content-type", "application/json").body(Full::new(Bytes::from(json!({ "kind": kind }).to_string()))).unwrap());
+        let res = surface.handle(req).await;
+        assert_eq!(res.status(), 200, "{kind}");
+        let parsed: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(parsed, json!({ "ok": false, "error": expected }), "{kind}");
+        let raw = serde_json::to_string(&serde_json::from_value::<Failure>(expected.clone()).unwrap()).unwrap();
+        assert_eq!(raw.matches("\\"_tag\\"").count(), 1, "{raw}");
+    }
+}
+`);
+  assert.equal(rustProgram.status, 0, rustProgram.stderr);
+
+  const goFolder = join(folder, "go");
+  mkdirSync(join(goFolder, "catalog"), { recursive: true });
+  const goOut = join(goFolder, "catalog", "catalog_generated.go");
+  assert.equal(generate(file, "go", goOut).status, 0);
+  assert.equal(spawnSync("gofmt", ["-l", goOut], { encoding: "utf-8" }).stdout.trim(), "");
+  const goProgram = runGo(goFolder, `package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
+	"generated/catalog"
+)
+
+func main() {
+	get := catalog.ItemsGet[struct{}]().Run(func(_ context.Context, in catalog.ItemsGetInput, call *acidcat.Call[struct{}, catalog.FailureBusyOrDeniedOrNotFound]) (acidcat.NoOutput, error) {
+		switch in.Kind {
+		case catalog.ItemsGetInputKindNotFound:
+			return acidcat.NoOutput{}, call.Fail(catalog.NotFound{Id: "a"})
+		case catalog.ItemsGetInputKindDenied:
+			return acidcat.NoOutput{}, call.Fail(catalog.Denied{Reason: "no"})
+		default:
+			return acidcat.NoOutput{}, call.Fail(catalog.Busy{RetryAfter: 3})
+		}
+	})
+	app, err := catalog.Application[struct{}]().Capability(get).Build()
+	if err != nil || app.RenderCatalog() != ${JSON.stringify(canonical)} {
+		fmt.Fprintf(os.Stderr, "build/catalog failed: %v\\n", err)
+		os.Exit(1)
+	}
+	surface := httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api"})
+	for _, tc := range []struct {
+		kind     string
+		expected map[string]any
+		decoded  catalog.FailureBusyOrDeniedOrNotFound
+	}{
+		{"NotFound", map[string]any{"_tag": "NotFound", "id": "a"}, catalog.NotFound{Id: "a"}},
+		{"Denied", map[string]any{"_tag": "Denied", "reason": "no"}, catalog.Denied{Reason: "no"}},
+		{"Busy", map[string]any{"_tag": "Busy", "retryAfter": 3}, catalog.Busy{RetryAfter: 3}},
+	} {
+		body, _ := json.Marshal(map[string]any{"kind": tc.kind})
+		req := httptest.NewRequest(http.MethodPost, "/capabilities/items.get", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		surface.ServeHTTP(rec, req)
+		var parsed map[string]any
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &parsed) != nil || !acidcat.JSONEqual(parsed, map[string]any{"ok": false, "error": tc.expected}) {
+			fmt.Fprintf(os.Stderr, "%s: status=%d body=%s\\n", tc.kind, rec.Code, rec.Body.String())
+			os.Exit(1)
+		}
+		if decoded, err := catalog.DecodeFailureBusyOrDeniedOrNotFound(parsed["error"]); err != nil || decoded != tc.decoded {
+			fmt.Fprintf(os.Stderr, "%s: decode=%#v err=%v\\n", tc.kind, decoded, err)
+			os.Exit(1)
+		}
+	}
+}
+`);
+  assert.equal(goProgram.status, 0, goProgram.stderr);
 });
