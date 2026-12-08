@@ -75,6 +75,10 @@ test("each page has a Markdown version, and the content of the app lists each pa
   assert.ok(catalog.includes("`pkl eval aircon.pkl --output-path aircon.acidcat.json` `acid-cat format --write aircon.acidcat.json`"), "the Markdown of a table cell keeps each command apart");
   const llms = await readFile(join(dist, "llms.txt"), "utf8");
   assert.match(llms, /^# AcidCat/);
+  const home = await readFile(new URL("../src/lib/agent/home.md", import.meta.url), "utf8");
+  assert.ok((await readFile(join(dist, "index.md"), "utf8")).endsWith(home), "the Markdown of the homepage is home.md");
+  const introduction = home.split("\n## ")[0] ?? "";
+  assert.ok(llms.includes(introduction) && !llms.includes("## Read more"), "the summary of llms.txt is home.md up to its first ## heading");
   for (const path of paths.filter((path) => path !== "/")) assert.ok(llms.includes(`(${siteUrl}${path}index.md)`), `llms.txt links ${path}`);
 });
 

@@ -57,6 +57,7 @@ export default defineConfig({
       root,
       app: "src/app/app.ts",
       pages: "content",
+      pageMarkdownFiles: { "/": "src/lib/agent/home.md" },
       extraPages: () => specPages.map((page) => ({ path: `/${page.id}`, file: fileURLToPath(new URL(`../${page.source}`, import.meta.url)) })),
       site: siteUrl,
       plugins: [
