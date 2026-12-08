@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.27.2...@acid-cat/spec-ts@0.28.0) (2026-12-08)
+
+
+### Features
+
+* **http:** specify WebSocket event subscriptions and shared protocol helpers ([#325](https://github.com/Hebilicious/acidcat/issues/325)) ([8b7b421](https://github.com/Hebilicious/acidcat/commit/8b7b421bd0a702a65a92319cebd4882f8f2d068c))
+
 ## [0.27.2](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.27.1...@acid-cat/spec-ts@0.27.2) (2026-12-05)
 
 
