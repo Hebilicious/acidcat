@@ -11,12 +11,12 @@ The catalog is a JSON document, but you seldom write the JSON yourself. Write a 
 
 | Situation | Source | What writes the JSON |
 | --- | --- | --- |
-| One application with one core | The code of the application | The core: `renderCatalog(app, { toJsonSchema })` in core-ts, `App.render(app)` in core-effect, `app.render_catalog()` in core-rust |
+| One application with one core | The code of the application | The core: `renderCatalog(app, { toJsonSchema })` in core-ts, `App.render(app)` in core-effect, `app.render_catalog()` in core-rust, `app.RenderCatalog()` in core-go |
 | A catalog that several implementations share | A Pkl module, or a program with a catalog library | `pkl eval`, then `acid-cat format --write`; or the program |
 
 When no code writes the catalog, use Pkl. Pkl checks the catalog rules while you write.
 
-When several implementations share a catalog file, one owner writes the file, and each other program generates its declarations from the file at build time with [`acid-cat generate`](/docs/reference/cli/#generate), for core-effect, core-ts or core-rust. Each generated declaration carries the schemas of the file, and the core writes these schemas unchanged, so the catalog of each program equals the file byte for byte. No program reads the file when it runs.
+When several implementations share a catalog file, one owner writes the file, and each other program generates its declarations from the file at build time with [`acid-cat generate`](/docs/reference/cli/#generate), for core-effect, core-ts, core-rust or core-go. Each generated declaration carries the schemas of the file, and the core writes these schemas unchanged, so the catalog of each program equals the file byte for byte. No program reads the file when it runs.
 
 ## The same steps in every language
 

@@ -1,0 +1,260 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/cli"
+	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
+	"github.com/Hebilicious/acidcat/packages/core-go/remote"
+)
+
+func airconDir(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate test file")
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(file), ".."))
+}
+
+func TestCatalogMatchesPklByteForByte(t *testing.T) {
+	app, _ := buildAircon()
+	want, err := os.ReadFile(filepath.Join(airconDir(t), "catalog", "aircon.acidcat.json"))
+	if err != nil {
+		t.Fatalf("read catalog: %v", err)
+	}
+	if app.RenderCatalog() != string(want) {
+		t.Fatalf("rendered catalog does not match catalog/aircon.acidcat.json")
+	}
+}
+
+func TestMCPSkillChecks(t *testing.T) {
+	app, _ := buildAircon()
+	surf := mcp.NewSurface(app, newUnit(false), mcp.NewOptions("aircon", "0.1.0"))
+	served, err := remote.Serve("127.0.0.1:0", []remote.Route{{Prefix: "/mcp", Handler: surf}})
+	if err != nil {
+		t.Fatalf("serve mcp: %v", err)
+	}
+	defer served.Close()
+
+	catalogBytes, err := os.ReadFile(filepath.Join(airconDir(t), "catalog", "aircon.acidcat.json"))
+	if err != nil {
+		t.Fatalf("read catalog: %v", err)
+	}
+	repoRoot := filepath.Clean(filepath.Join(airconDir(t), "..", ".."))
+	cmd := exec.Command("node", "test-support/check-mcp-skills.ts", served.URL()+"/mcp", string(catalogBytes), "mcp")
+	cmd.Dir = repoRoot
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("check-mcp-skills failed (%v):\n%s", err, out)
+	}
+	var checks []map[string]any
+	if err := json.Unmarshal(out, &checks); err != nil {
+		t.Fatalf("parse checks (%v):\n%s", err, out)
+	}
+	foundDigest := false
+	for _, c := range checks {
+		if c["passed"] != true {
+			t.Fatalf("failed skill check: %#v", c)
+		}
+		if name, _ := c["name"].(string); strings.HasPrefix(name, "the size and the digest") {
+			foundDigest = true
+		}
+	}
+	if !foundDigest {
+		t.Fatalf("missing digest check in %#v", checks)
+	}
+}
+
+func TestUnitThroughSession(t *testing.T) {
+	app, _ := buildAircon()
+	unit := newUnit(false)
+	session := acidcat.OpenSession(app, "mcp", unit)
+	defer session.Close()
+	ctx := context.Background()
+
+	out := session.Invoke(ctx, "aircon.mode.set", map[string]any{"mode": "heat"})
+	if out.Kind != acidcat.OutcomeFailure || !acidcat.JSONEqual(out.Failure, map[string]any{"_tag": "PoweredOff"}) {
+		t.Fatalf("expected PoweredOff, got %#v", out)
+	}
+	out = session.Invoke(ctx, "aircon.power.set", map[string]any{"on": true})
+	if out.Kind != acidcat.OutcomeValue || out.Value != nil {
+		t.Fatalf("expected nil value, got %#v", out)
+	}
+	out = session.Invoke(ctx, "aircon.temperature.set", map[string]any{"celsius": 40})
+	if out.Kind != acidcat.OutcomeCallFailure || out.CallFailure.Kind != acidcat.KindInvalidInput {
+		t.Fatalf("expected invalid-input, got %#v", out)
+	}
+	out = session.Invoke(ctx, "aircon.schedule.set", map[string]any{"days": []any{"sat"}})
+	if out.Kind != acidcat.OutcomeValue || !acidcat.JSONEqual(out.Value, map[string]any{"days": []any{"sat"}, "hours": []any{7}}) {
+		t.Fatalf("expected default hour 7, got %#v", out)
+	}
+	for _, bad := range []map[string]any{
+		{"days": []any{"noon"}},
+		{"days": []any{"mon"}, "hours": []any{24}},
+	} {
+		out = session.Invoke(ctx, "aircon.schedule.set", bad)
+		if out.Kind != acidcat.OutcomeCallFailure || out.CallFailure.Kind != acidcat.KindInvalidInput {
+			t.Fatalf("expected invalid-input for %v, got %#v", bad, out)
+		}
+	}
+	unit.setOnline(false)
+	out = session.Invoke(ctx, "aircon.fan.set", map[string]any{"speed": "high"})
+	if out.Kind != acidcat.OutcomeFailure || !acidcat.JSONEqual(out.Failure, map[string]any{"_tag": "Offline"}) {
+		t.Fatalf("expected Offline, got %#v", out)
+	}
+}
+
+func TestStatusChangedEventAndStateAndAvailability(t *testing.T) {
+	app, _ := buildAircon()
+	unit := newUnit(false)
+	session := acidcat.OpenSession(app, "app", unit)
+	defer session.Close()
+	ctx := context.Background()
+
+	stream, cf := session.Subscribe(ctx, "aircon.status.changed", map[string]any{}, acidcat.SubscribeOptions{})
+	if cf != nil {
+		t.Fatalf("subscribe: %v", cf)
+	}
+	state := session.State("aircon.status.get")
+	if state == nil || state.Snapshot().(map[string]any)["power"] != false {
+		t.Fatalf("expected initial state power=false")
+	}
+	if session.State("aircon.power.set") != nil {
+		t.Fatal("expected nil state for aircon.power.set")
+	}
+
+	session.Invoke(ctx, "aircon.power.set", map[string]any{"on": true})
+	session.Invoke(ctx, "aircon.power.set", map[string]any{"on": true})
+	session.Invoke(ctx, "aircon.fan.set", map[string]any{"speed": "high"})
+
+	occ1, ok, err := stream.Next(ctx)
+	if !ok || err != nil || occ1.Name != "aircon.status.changed" {
+		t.Fatalf("first occ: %#v ok=%v err=%v", occ1, ok, err)
+	}
+	if !acidcat.JSONEqual(occ1.Data, map[string]any{"power": true, "mode": "cool", "fan": "auto", "targetCelsius": 22, "roomCelsius": 25}) {
+		t.Fatalf("unexpected first occ data: %#v", occ1.Data)
+	}
+	occ2, ok, err := stream.Next(ctx)
+	if !ok || err != nil {
+		t.Fatalf("second occ: %#v ok=%v err=%v", occ2, ok, err)
+	}
+	data2 := occ2.Data.(map[string]any)
+	if data2["fan"] != "high" || data2["power"] != true {
+		t.Fatalf("unexpected second occ data: %#v", occ2.Data)
+	}
+	if !state.Changed(ctx) || state.Snapshot().(map[string]any)["power"] != true {
+		t.Fatalf("state did not update")
+	}
+
+	stream.Cancel()
+	select {
+	case <-stream.Ended():
+	case <-time.After(5 * time.Second):
+		t.Fatal("subscription did not end")
+	}
+	if unit.subscriberCount() != 0 {
+		t.Fatalf("subscriber still registered after cancel")
+	}
+
+	fw := session.Invoke(ctx, "aircon.firmware.update", map[string]any{})
+	if fw.Kind != acidcat.OutcomeFailure || !acidcat.JSONEqual(fw.Failure, map[string]any{"_tag": "UpToDate", "version": "1.0.0"}) {
+		t.Fatalf("expected UpToDate, got %#v", fw)
+	}
+	unit.setOnline(false)
+	fw = session.Invoke(ctx, "aircon.firmware.update", map[string]any{})
+	if fw.Kind != acidcat.OutcomeCallFailure || fw.CallFailure.Kind != acidcat.KindUnavailable {
+		t.Fatalf("expected unavailable when offline, got %#v", fw)
+	}
+}
+
+func humanConstant(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(airconDir(t), "test", "human.ts"))
+	if err != nil {
+		t.Fatalf("read test/human.ts: %v", err)
+	}
+	prefix := "export const " + name + " = \""
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, prefix) && strings.HasSuffix(line, "\";") {
+			return strings.TrimSuffix(strings.TrimPrefix(line, prefix), "\";")
+		}
+	}
+	t.Fatalf("constant %s not found in test/human.ts", name)
+	return ""
+}
+
+func TestCLIAliasesAndHumanOutput(t *testing.T) {
+	app, output := buildAircon()
+	runCLI := func(unit *Unit, args []string, terminal bool) (int, string) {
+		var out strings.Builder
+		ioCfg := &cli.CLIIO{
+			Stdout: func(s string) { out.WriteString(s) },
+			Stderr: func(s string) { t.Fatalf("unexpected stderr: %s", s) },
+			Write:  func(s string) { out.WriteString(s) },
+			Ctx:    context.Background(),
+		}
+		opts := cli.NewCLIOptions("aircon", "0.1.0").WithOutput(output)
+		if terminal {
+			h := cli.OutputFormHuman
+			opts.AutoForm = &h
+		}
+		code, problem := cli.RunCLI(app, unit, opts, args, ioCfg)
+		if problem != "" {
+			t.Fatalf("CLI problem: %s", problem)
+		}
+		return code, out.String()
+	}
+
+	unit := newUnit(false)
+	if code, _ := runCLI(unit, []string{"--on"}, false); code != 0 || !unit.status.Get().Power {
+		t.Fatalf("--on failed")
+	}
+	if code, _ := runCLI(unit, []string{"--off"}, false); code != 0 || unit.status.Get().Power {
+		t.Fatalf("--off failed")
+	}
+	code, defaultOut := runCLI(unit, []string{}, false)
+	if code != 0 || !strings.Contains(defaultOut, `"power":false`) {
+		t.Fatalf("default alias failed: code=%d out=%q", code, defaultOut)
+	}
+	if code, _ := runCLI(unit, []string{"fan", "high"}, false); code != 0 || unit.status.Get().Fan != "high" {
+		t.Fatalf("fan high failed")
+	}
+	if code, _ := runCLI(unit, []string{"fan", "auto"}, false); code != 0 || unit.status.Get().Fan != "auto" {
+		t.Fatalf("fan auto failed")
+	}
+	if code, _ := runCLI(unit, []string{"fan", "--speed", "low"}, false); code != 0 || unit.status.Get().Fan != "low" {
+		t.Fatalf("fan --speed low failed")
+	}
+	if code, _ := runCLI(unit, []string{"aircon", "power", "--on"}, false); code != 0 || !unit.status.Get().Power {
+		t.Fatalf("aircon power --on failed")
+	}
+
+	code, text := runCLI(newUnit(false), []string{"status"}, true)
+	if code != 0 || text != humanConstant(t, "STATUS_OFF") {
+		t.Fatalf("terminal status: code=%d text=%q", code, text)
+	}
+	code, jsonText := runCLI(newUnit(false), []string{"status", "--json"}, true)
+	if code != 0 || !strings.Contains(jsonText, `"power":false`) {
+		t.Fatalf("terminal --json: code=%d text=%q", code, jsonText)
+	}
+	code, defaultJSON := runCLI(newUnit(false), []string{"--json"}, true)
+	if code != 0 || defaultJSON != jsonText {
+		t.Fatalf("terminal default --json: code=%d text=%q", code, defaultJSON)
+	}
+	offline := newUnit(false)
+	offline.setOnline(false)
+	code, offText := runCLI(offline, []string{"aircon", "status", "get"}, true)
+	if code != 1 || offText != humanConstant(t, "OFFLINE") {
+		t.Fatalf("terminal offline: code=%d text=%q", code, offText)
+	}
+}

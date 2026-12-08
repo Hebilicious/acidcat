@@ -6,7 +6,7 @@ AcidCat (Application Capability Identification Catalog) is an open specification
 - an HTTP API;
 - typed calls from code.
 
-A **core** runs the capabilities and serves the surfaces. The official cores are in TypeScript (`@acid-cat/core-ts`), in Effect (`@acid-cat/core-effect`) and in Rust (`acid-cat-core`). A catalog library writes the catalog in TypeScript, Python, Go, Rust or Pkl. `acid-cat check` checks a catalog, and `acid-cat conform` tests a core from outside.
+A **core** runs the capabilities and serves the surfaces. The official cores are in TypeScript (`@acid-cat/core-ts`), in Effect (`@acid-cat/core-effect`), in Rust (`acid-cat-core`) and in Go (`github.com/Hebilicious/acidcat/packages/core-go`). A catalog library writes the catalog in TypeScript, Python, Go, Rust or Pkl. `acid-cat check` checks a catalog, and `acid-cat conform` tests a core from outside.
 
 ## Read more
 

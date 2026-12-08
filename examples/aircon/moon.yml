@@ -3,7 +3,7 @@ layer: "application"
 
 project:
   title: "@acid-cat/example-aircon"
-  description: "An air conditioner, described once and served to every surface: its catalog in five languages, its application on three cores with a command line each, a web page with WebMCP tools on each TypeScript core, and APIs built on it. Not published."
+  description: "An air conditioner, described once and served to every surface: its catalog in five languages, its application on four cores with a command line each, a web page with WebMCP tools on each TypeScript core, and APIs built on it. Not published."
 
 toolchains:
   default: ["javascript", "node", "pnpm"]
@@ -11,7 +11,7 @@ toolchains:
 tasks:
   generate:
     description: "Write the declarations and types of each core from the catalog."
-    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs"
+    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs && acid-cat generate catalog/aircon.acidcat.json --core go --out core-go/catalog/catalog_generated.go"
     deps: ["acid-cat:render-catalogs"]
     options:
       runInCI: false
@@ -19,12 +19,13 @@ tasks:
 
   check-generated:
     description: "Check that the declarations of each core match the catalog."
-    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs --check"
+    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs --check && acid-cat generate catalog/aircon.acidcat.json --core go --out core-go/catalog/catalog_generated.go --check"
     inputs:
       - "catalog/aircon.acidcat.json"
       - "core-effect/catalog.generated.ts"
       - "core-ts/catalog.generated.ts"
       - "core-rust/src/catalog.generated.rs"
+      - "core-go/catalog/catalog_generated.go"
       - "/packages/cli/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/pnpm-lock.yaml"
@@ -57,6 +58,26 @@ tasks:
       - "core-rust/target/debug/aircon"
     toolchains: ["system"]
 
+  test-go:
+    description: "Build the program of the air conditioner on the Go core, and run its tests: the catalog that it writes, the session, the events, the state, the skill checks of its MCP server through HTTP, the aliases of the command line and its human form on a terminal. The tests of the command line and of the MCP server start this program."
+    script: "cd core-go && go build -o .out/aircon . && go test ./..."
+    inputs:
+      - "core-go/**/*.go"
+      - "core-go/go.mod"
+      - "core-go/go.sum"
+      - "/packages/catalog/go/**/*.go"
+      - "/packages/catalog/go/go.mod"
+      - "/packages/core-go/**/*.go"
+      - "/packages/core-go/go.mod"
+      - "/packages/core-go/go.sum"
+      - "catalog/aircon.acidcat.json"
+      - "mcp-skills/**/*"
+      - "/test-support/check-mcp-skills.ts"
+      - "/packages/cli/src/**/*.ts"
+    outputs:
+      - "core-go/.out/aircon"
+    toolchains: ["system"]
+
   test-programs:
     description: "Bundle each TypeScript program that the tests start as a process into .out/programs/. A bundle starts in less time than its source modules."
     command: "node"
@@ -65,7 +86,7 @@ tasks:
     outputs: [".out/programs/**/*"]
 
   test:
-    deps: ["test-programs", "test-rust", "cli:browser"]
+    deps: ["test-programs", "test-rust", "test-go", "cli:browser"]
     description: "Write the catalog in each language, run the application on each core and its command line, open the web page of each TypeScript core in Chromium with a test WebMCP host, and call each API."
     command: "node"
     args: ["--test", "--test-timeout=60000", "test/"]
@@ -79,6 +100,9 @@ tasks:
       - "core-rust/src/**/*.rs"
       - "core-rust/Cargo.toml"
       - "core-rust/Cargo.lock"
+      - "core-go/**/*.go"
+      - "core-go/go.mod"
+      - "core-go/go.sum"
       - "apis/**/*"
       - "web/**/*.ts"
       - "test/**/*.ts"
@@ -89,6 +113,7 @@ tasks:
       - "/packages/catalog/rust/src/**/*.rs"
       - "/packages/catalog/rust/Cargo.toml"
       - "/packages/core-rust/src/**/*.rs"
+      - "/packages/core-go/**/*.go"
       - "/packages/core-ts/src/**/*.ts"
       - "/packages/core-effect/src/**/*.ts"
       - "/packages/shared-ts/src/**/*.ts"

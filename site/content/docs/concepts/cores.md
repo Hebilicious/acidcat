@@ -13,7 +13,7 @@ The repository has these cores. Each core has the same features, in its own styl
 
 <EcosystemTable of="cores" />
 
-Each TypeScript core serves the CLI, MCP, HTTP, WebMCP and TypeScript surfaces. No core wraps another core. The Rust core serves the CLI, MCP, HTTP and Rust surfaces. It has no WebMCP surface, because WebMCP runs in a web page.
+Each TypeScript core serves the CLI, MCP, HTTP, WebMCP and TypeScript surfaces. No core wraps another core. The Rust core serves the CLI, MCP, HTTP and Rust surfaces, and the Go core serves the CLI, MCP, HTTP and Go surfaces. Neither has a WebMCP surface, because WebMCP runs in a web page.
 
 ## Compare the TypeScript cores
 
@@ -32,6 +32,7 @@ Each TypeScript core serves the CLI, MCP, HTTP, WebMCP and TypeScript surfaces. 
 - Use `@acid-cat/core-ts` for plain TypeScript, without Effect.
 - Use `@acid-cat/core-effect` if your application is written in Effect.
 - Use `acid-cat-core` for a Rust service.
+- Use `github.com/Hebilicious/acidcat/packages/core-go` for a Go service.
 
 The same air conditioner exists on each core in [`examples/aircon`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/README.md), so you can compare them.
 

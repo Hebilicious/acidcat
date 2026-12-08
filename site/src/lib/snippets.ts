@@ -59,6 +59,7 @@ const coreFences: Readonly<Partial<Record<string, ReadmeFence>>> = {
   "core-ts": { language: "ts" },
   "core-effect": { language: "ts" },
   "core-rust": { language: "rust", from: /^#\[tokio::main\]/ },
+  "core-go": { language: "go", from: /^func main\(\)/ },
 };
 
 export const coreSnippets = async (): Promise<Snippet[]> =>

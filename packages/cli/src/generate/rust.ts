@@ -1,8 +1,21 @@
-import { isJsonObject, REFERENCE } from "@acid-cat/spec-ts";
+import { isJsonObject } from "@acid-cat/spec-ts";
 import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
 import { declarationsOf, GenerateError, uniqueNames, words } from "./model.ts";
-import type { Declaration } from "./model.ts";
+import {
+  collectMetadataCalls,
+  ESCAPES,
+  failureSets,
+  filterSchemas,
+  isPlain,
+  isStruct,
+  objectShape,
+  referencedName,
+  TAG,
+  typeName,
+  variantsOf,
+  WHERE,
+} from "./schema-shape.ts";
 
 const KEYWORDS = new Set([
   "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate", "do", "dyn", "else", "enum",
@@ -12,22 +25,11 @@ const KEYWORDS = new Set([
 ]);
 const NOT_RAW = new Set(["crate", "self", "Self", "super"]);
 
-const VALUE_ONLY_KEYWORDS = new Set([
-  "$comment", "$schema", "default", "deprecated", "description", "examples", "format", "readOnly", "title", "writeOnly",
-  "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "pattern",
-  "minItems", "maxItems", "uniqueItems", "minProperties", "maxProperties", "contentEncoding", "contentMediaType", "contentSchema",
-]);
-const SHAPE_KEYWORDS = new Set(["$ref", "type", "enum", "properties", "required", "items", "additionalProperties"]);
-
-const TAG = "_tag";
-const WHERE = "where";
 const VALUE = "serde_json::Value";
 const OBJECT = "serde_json::Map<String, serde_json::Value>";
 const DERIVE = "#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]";
 const DERIVE_ENUM = "#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]";
 const PRIMITIVES = new Map([["string", "String"], ["boolean", "bool"], ["integer", "i64"], ["number", "f64"], ["null", "()"]]);
-
-const ESCAPES: { readonly [character: string]: string } = { "\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t" };
 
 function rustString(text: string): string {
   let escaped = "";
@@ -67,55 +69,7 @@ function snakeCase(text: string): string {
   return /^[0-9]/u.test(snake) ? `_${snake}` : snake;
 }
 
-const typeNames = (schema: JsonObject) => (typeof schema.type === "string" ? schema.type : undefined);
-
-function isPlain(schema: JsonObject): boolean {
-  return Object.keys(schema).every((keyword) => SHAPE_KEYWORDS.has(keyword) || VALUE_ONLY_KEYWORDS.has(keyword) || keyword.startsWith("x-"));
-}
-
-function objectShape(schema: JsonObject): { readonly properties: JsonObject; readonly required: readonly unknown[] } | undefined {
-  if (typeNames(schema) !== "object" || !isPlain(schema)) return undefined;
-  if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== "boolean") return undefined;
-  const properties = schema.properties === undefined ? {} : isJsonObject(schema.properties) ? schema.properties : undefined;
-  const required = Array.isArray(schema.required) ? schema.required : [];
-  if (properties === undefined || required.some((name) => typeof name !== "string" || !Object.hasOwn(properties, name))) return undefined;
-  return { properties, required };
-}
-
-const isStruct = (schema: JsonObject) => Object.hasOwn(schema, "properties") && objectShape(schema) !== undefined;
-
-function variantsOf(schema: JsonObject): readonly (readonly [variant: string, value: string])[] | undefined {
-  if (!Array.isArray(schema.enum) || !isPlain(schema) || (schema.type !== undefined && schema.type !== "string")) return undefined;
-  if (Object.keys(schema).some((keyword) => SHAPE_KEYWORDS.has(keyword) && keyword !== "enum" && keyword !== "type")) return undefined;
-  const variants: (readonly [string, string])[] = [];
-  for (const value of schema.enum) {
-    const variant = typeof value === "string" ? words(value) : "";
-    if (typeof value !== "string" || !/^[A-Za-z]/u.test(variant) || KEYWORDS.has(variant) || variants.some(([used]) => used === variant)) return undefined;
-    variants.push([variant, value]);
-  }
-  return variants.length === 0 ? undefined : variants;
-}
-
-function referencedName(definitionNames: ReadonlySet<string>, schema: JsonObject): string | undefined {
-  const name = typeof schema.$ref === "string" ? REFERENCE.exec(schema.$ref)?.[1] : undefined;
-  const others = Object.keys(schema).some((keyword) => SHAPE_KEYWORDS.has(keyword) && keyword !== "$ref");
-  return name !== undefined && definitionNames.has(name) && isPlain(schema) && !others ? name : undefined;
-}
-
-function filterSchemas(schema: unknown): readonly (readonly [variant: string, field: string, values: unknown])[] | undefined {
-  if (!isJsonObject(schema) || schema.type !== "array" || !isJsonObject(schema.items) || !Array.isArray(schema.items.anyOf)) return undefined;
-  const filters: (readonly [string, string, unknown])[] = [];
-  const variantName = uniqueNames([...KEYWORDS]);
-  for (const filter of schema.items.anyOf) {
-    const properties = isJsonObject(filter) && isJsonObject(filter.properties) ? filter.properties : {};
-    const field = isJsonObject(properties.field) ? properties.field.const : undefined;
-    const values = isJsonObject(properties.values) ? properties.values : {};
-    if (typeof field !== "string" || values.type !== "array" || values.items === undefined) return undefined;
-    const variant = words(field);
-    filters.push([variantName(/^[A-Za-z]/u.test(variant) ? variant : `Field${variant}`), field, values.items]);
-  }
-  return filters.length === 0 ? undefined : filters;
-}
+const rustVariants = (schema: JsonObject) => variantsOf(schema, (variant) => KEYWORDS.has(variant));
 
 function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlySet<string>, unique: (base: string) => string) {
   const blocks: string[] = [];
@@ -144,7 +98,7 @@ function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlyS
   function declare(name: string, schema: unknown): void {
     const slot = blocks.push("") - 1;
     const object = isJsonObject(schema) ? schema : {};
-    const variants = variantsOf(object);
+    const variants = rustVariants(object);
     if (isStruct(object) || (failureTypes.has(name) && objectShape(object) !== undefined)) {
       blocks[slot] = `${DERIVE}\n${braced(`pub struct ${name}`, fieldsOf(name, object, { failure: failureTypes.has(name) }), "")}`;
     } else if (variants !== undefined) {
@@ -160,7 +114,7 @@ function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlyS
     const name = referenced(schema);
     if (name !== undefined) return name;
     if (schema.$ref !== undefined || schema.enum !== undefined) return VALUE;
-    const type = typeNames(schema);
+    const type = typeName(schema);
     if (type === undefined) return VALUE;
     const primitive = PRIMITIVES.get(type);
     if (primitive !== undefined) return primitive;
@@ -170,7 +124,7 @@ function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlyS
   }
 
   function filtersForm(schema: unknown, hint: string): string | undefined {
-    const filters = filterSchemas(schema);
+    const filters = filterSchemas(schema, [...KEYWORDS]);
     if (filters === undefined) return undefined;
     const name = unique(`${hint}Item`);
     const slot = blocks.push("") - 1;
@@ -187,7 +141,7 @@ function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlyS
 
   function formOf(schema: unknown, hint: string): string {
     const object = isJsonObject(schema) ? schema : {};
-    if (!isStruct(object) && variantsOf(object) === undefined) return inlineForm(schema, hint);
+    if (!isStruct(object) && rustVariants(object) === undefined) return inlineForm(schema, hint);
     const name = unique(hint);
     declare(name, schema);
     return name;
@@ -196,33 +150,13 @@ function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlyS
   return { blocks, declare, fieldsOf, braced, referenced };
 }
 
-function failureSets(declarations: readonly Declaration[], unique: (base: string) => string) {
-  const sets = new Map<string, { readonly name: string; readonly failures: Declaration["failures"] }>();
-  const nameOf = new Map<string, string>();
-  for (const { id, failures } of declarations) {
-    if (failures.length === 0) continue;
-    const key = JSON.stringify(failures);
-    const known = sets.get(key) ?? { name: unique(`Failure${failures.map(([tag]) => words(tag)).join("Or")}`), failures };
-    sets.set(key, known);
-    nameOf.set(id, known.name);
-  }
-  return { sets: [...sets.values()], nameOf };
-}
-
-const capabilityMembers = new Set(["description", "audience", "readOnly", "destructive", "idempotent"]);
-
-function metadataCalls(id: string, metadata: JsonObject): string[] {
-  const calls: string[] = [];
-  for (const [key, value] of Object.entries(metadata)) {
-    if (!capabilityMembers.has(key)) throw new GenerateError(`${id}: acid-cat generate --core rust cannot write the member ${key}`);
-    if (key === "audience" && Array.isArray(value) && value.length > 0) {
-      calls.push(`.audience([${value.map((target) => rustString(String(target))).join(", ")}])`);
-    }
-    if (key === "readOnly" && value === true) calls.push(".read_only()");
-    if ((key === "destructive" || key === "idempotent") && typeof value === "boolean") calls.push(`.${key}(${value})`);
-  }
-  return calls;
-}
+const metadataCalls = (id: string, metadata: JsonObject): string[] =>
+  collectMetadataCalls(id, "rust", metadata, {
+    audience: (targets) => `.audience([${targets.map((target) => rustString(target)).join(", ")}])`,
+    readOnly: () => ".read_only()",
+    destructive: (value) => `.destructive(${value})`,
+    idempotent: (value) => `.idempotent(${value})`,
+  });
 
 const chain = (head: string, calls: readonly string[]) => [`    ${head}`, ...calls.map((call) => `        ${call}`)].join("\n");
 

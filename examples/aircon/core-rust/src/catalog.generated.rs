@@ -733,7 +733,7 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
         .target_with(
             "app",
             acid_cat_core::Target {
-                surfaces: vec!["typescript".into(), "rust".into(), "webmcp".into(), "acme:swift".into(), "acme:kotlin".into()],
+                surfaces: vec!["typescript".into(), "rust".into(), "go".into(), "webmcp".into(), "acme:swift".into(), "acme:kotlin".into()],
                 description: Some("The phone, desktop and web apps that people use.".into()),
                 options: None,
             },

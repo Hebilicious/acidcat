@@ -2,7 +2,7 @@
 title: A GraphQL API
 description: A GraphQL API on a session of the TypeScript core, with Pothos, GraphQL Yoga and subscriptions through server-sent events and WebSockets.
 sidebar:
-  order: 6
+  order: 7
   label: GraphQL
 tableOfContents: false
 ---

@@ -63,6 +63,26 @@ while let Some(Ok(occurrence)) = occurrences.next().await {
 ```
 
 </TabItem>
+<TabItem for="core-go">
+
+```go
+session := acidcat.OpenSession(app, "app", unit)
+defer session.Close()
+occurrences, err := session.Subscribe(ctx, "aircon.status.changed", map[string]any{}, acidcat.SubscribeOptions{})
+if err != nil {
+	panic(err)
+}
+defer occurrences.Cancel()
+for {
+	occurrence, ok, err := occurrences.Next(ctx)
+	if err != nil || !ok {
+		break
+	}
+	fmt.Println(occurrence.EventID, occurrence.Timestamp, occurrence.Data)
+}
+```
+
+</TabItem>
 <TabItem label="JSON">
 
 ```json
@@ -79,7 +99,7 @@ while let Some(Ok(occurrence)) = occurrences.next().await {
 </EcosystemTabs>
 
 - `data` matches the payload schema.
-- `eventId` identifies the occurrence, and `timestamp` gives its time. The Rust core names the field `event_id`.
+- `eventId` identifies the occurrence, and `timestamp` gives its time. The Rust core names the field `event_id`, and the Go core names it `EventID`.
 - `cursor` is optional. It marks a position. A client gives it back to **resume** a subscription after that position.
 - `truncated: true` tells the client that occurrences before this one are missing, for example because the client read too slowly.
 
@@ -108,4 +128,4 @@ A problem in the source of the event is not a call failure. Put it in the payloa
 ## Read more
 
 - [Events](/spec/events/) in the specification: subscribing, ending, slow clients and resuming.
-- The events section of each surface: [CLI](/spec/surfaces/cli/#events), [MCP](/spec/surfaces/mcp/#events), [HTTP](/spec/surfaces/http/#events), [programmatic](/spec/surfaces/programmatic/#event-handles), [TypeScript](/spec/surfaces/typescript/#event-handles), [Rust](/spec/surfaces/rust/#event-handles).
+- The events section of each surface: [CLI](/spec/surfaces/cli/#events), [MCP](/spec/surfaces/mcp/#events), [HTTP](/spec/surfaces/http/#events), [programmatic](/spec/surfaces/programmatic/#event-handles), [TypeScript](/spec/surfaces/typescript/#event-handles), [Rust](/spec/surfaces/rust/#event-handles), [Go](/spec/surfaces/go/#event-handles).

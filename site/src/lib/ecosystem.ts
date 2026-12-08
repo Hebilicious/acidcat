@@ -166,6 +166,28 @@ export const cores: readonly Core[] = [
     ],
     webmcp: false,
   },
+  {
+    id: "core-go",
+    label: "Go",
+    directory: "packages/core-go",
+    packageName: "github.com/Hebilicious/acidcat/packages/core-go",
+    registry: "Go modules",
+    language: "Go",
+    lang: "go",
+    readme: "packages/core-go/README.md",
+    example: "examples/aircon/core-go",
+    guide: "/docs/guides/serve-with-core-go/",
+    note: "Go. It serves the Go, MCP, HTTP and CLI surfaces.",
+    requires: ["Go 1.25 or later."],
+    install: [
+      {
+        kind: "code",
+        lang: "sh",
+        code: ["mkdir home && cd home", "go mod init example.com/home", "go get github.com/Hebilicious/acidcat/packages/core-go"].join("\n"),
+      },
+    ],
+    webmcp: false,
+  },
 ];
 
 export const ownCore: OwnCore = {

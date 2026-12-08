@@ -5,9 +5,9 @@ sidebar:
   order: 15
 ---
 
-AcidCat serves one catalog through many **surfaces**: MCP, WebMCP, the command line (CLI), HTTP, and languages such as TypeScript and Rust. The clients of the CLI use commands, the clients of MCP use tools, and code uses handles. A core serves each surface by the rules of the [specification](/spec/surfaces/). A new capability or a new event needs no change to a surface.
+AcidCat serves one catalog through many **surfaces**: MCP, WebMCP, the command line (CLI), HTTP, and languages such as TypeScript, Rust or Go. The clients of the CLI use commands, the clients of MCP use tools, and code uses handles. A core serves each surface by the rules of the [specification](/spec/surfaces/). A new capability or a new event needs no change to a surface.
 
-MCP, WebMCP, the CLI and HTTP are **protocol surfaces**: any language can implement them. TypeScript and Rust are **language surfaces**: code uses them in the same process, and each one maps the **programmatic surface** to its language.
+MCP, WebMCP, the CLI and HTTP are **protocol surfaces**: any language can implement them. Each language surface maps the **programmatic surface** to its language for code in the same process.
 
 The specification defines these surfaces:
 
@@ -19,6 +19,7 @@ The specification defines these surfaces:
 | `webmcp` | Protocol | WebMCP tools in a web page | None |
 | `typescript` | Language | Handles in TypeScript and JavaScript | Async iterables |
 | `rust` | Language | The functions of a session in Rust | `Occurrences`, read with `next` |
+| `go` | Language | The methods of a session in Go | `*Occurrences`, read with `Next` |
 
 ## CLI
 
@@ -42,6 +43,7 @@ The [programmatic surface](/spec/surfaces/programmatic/) is the contract of ever
 
 - The [TypeScript surface](/spec/surfaces/typescript/) uses objects, promises, `AbortSignal` and async iterables.
 - The [Rust surface](/spec/surfaces/rust/) uses an `Outcome` enum, cancellation tokens and an async `next`.
+- The [Go surface](/spec/surfaces/go/) uses an `Outcome` struct, `context.Context` and `Next`.
 
 ## Your own surfaces and APIs
 

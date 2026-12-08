@@ -10,5 +10,6 @@
   "packages/catalog/rust": "0.6.0",
   "packages/core-rust": "0.18.0",
   "packages/catalog/go": "0.6.0",
+  "packages/core-go": "0.1.0",
   "packages/catalog/pkl": "0.7.0"
 }

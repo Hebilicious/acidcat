@@ -10,6 +10,7 @@
 /docs/concepts/targets/
 /docs/guides/coding-agents/
 /docs/guides/serve-with-core-effect/
+/docs/guides/serve-with-core-go/
 /docs/guides/serve-with-core-rust/
 /docs/guides/serve-with-core-ts/
 /docs/guides/test-with-conform/
@@ -20,6 +21,7 @@
 /examples/capnweb/
 /examples/catalog/
 /examples/core-effect/
+/examples/core-go/
 /examples/core-rust/
 /examples/core-ts/
 /examples/elysia/

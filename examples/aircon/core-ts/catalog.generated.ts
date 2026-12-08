@@ -910,6 +910,7 @@ export const application = {
       "surfaces": [
         "typescript",
         "rust",
+        "go",
         "webmcp",
         "acme:swift",
         "acme:kotlin"

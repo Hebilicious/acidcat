@@ -2,7 +2,7 @@
 title: Use AcidCat with a coding agent
 description: Install the acid-cat skill so that a coding agent writes catalogs, implements capabilities with a core, and tests them the AcidCat way.
 sidebar:
-  order: 26
+  order: 27
   label: Coding agents
 ---
 
