@@ -81,7 +81,7 @@ import { renderCatalog } from "@acid-cat/core-ts";
 await writeFile("acidcat.catalog.json", renderCatalog(aircon, { toJsonSchema }));
 ```
 
-`toJsonSchema` is the converter of your schema library, for example `z.toJSONSchema`. It is optional: a schema that gives its own JSON Schema through Standard JSON Schema, such as a Zod schema, needs no converter. A schema that `withJsonSchema(schema, jsonSchema)` made gives `jsonSchema` to the catalog unchanged, for example a schema of a catalog file.
+`toJsonSchema` is the converter of your schema library, for example `z.toJSONSchema`. It is optional: a schema that gives its own JSON Schema through Standard JSON Schema, such as a Zod schema, needs no converter. Without `toJsonSchema`, the catalog takes its input JSON Schema for `input` schemas, and its output JSON Schema for `output`, `failures`, `state` and `payload` schemas. A schema that `withJsonSchema(schema, jsonSchema)` made gives `jsonSchema` to the catalog unchanged, for example a schema of a catalog file.
 
 When another owner writes the catalog file, generate the declarations from the file with `acid-cat generate --core ts`, as [Share the catalog file](/docs/quick-start/#share-the-catalog-file) tells.
 
