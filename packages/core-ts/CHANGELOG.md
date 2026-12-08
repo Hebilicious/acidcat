@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.29.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.28.0...@acid-cat/core-ts@0.29.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cores:** the `skills` of an application take parsed skills, not files. Wrap the files with `skill(...)` in core-ts or `Skill.make(...)` in core-effect. `Mcp.readSkill` of core-effect is `Skill.read` of `@acid-cat/core-effect/Skill`.
+
+### Features
+
+* **cores:** keep yaml and Node.js dependencies out of the browser and edge entries ([#334](https://github.com/Hebilicious/acidcat/issues/334)) ([06010b8](https://github.com/Hebilicious/acidcat/commit/06010b8b57a8bf218098b4f4f17705f1c71fc0b1))
+
 ## [0.28.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.27.2...@acid-cat/core-ts@0.28.0) (2026-12-08)
 
 
