@@ -18,6 +18,7 @@ export { checkMcpSkills } from "./mcp-skills.ts";
 export type { McpSkillsOptions } from "./mcp-skills.ts";
 export { serve } from "./serve.ts";
 export type { Routes, Served, WebHandler } from "./serve.ts";
+export { createNativeWebMcpClient } from "./webmcp-native-client.ts";
 export { createTestHost } from "./webmcp.ts";
 export type { TestHost, WebMcpInstall } from "./webmcp.ts";
 export type { PollSettings } from "./poll.ts";

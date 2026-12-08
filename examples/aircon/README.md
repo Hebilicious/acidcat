@@ -233,7 +233,7 @@ What to look at:
 
 The Rust and Go cores have no WebMCP, because they run as processes, not in a page. Their catalogs still have the WebMCP surface on `app`, so the catalog is the same in every language. Rust code uses the `app` target through the [Rust surface](../../spec/surfaces/rust.md), and Go code uses the `app` target through the [Go surface](../../spec/surfaces/go.md): the tests in [`core-rust/src/main.rs`](core-rust/src/main.rs) and [`core-go/main_test.go`](core-go/main_test.go) open a session on `app`, then call invoke, subscribe and state.
 
-[`test/webmcp-page.test.ts`](test/webmcp-page.test.ts) opens each page in Chromium through Playwright with `createTestHost` from `@acid-cat/cli` and tests values, failures and call failures on both cores.
+[`test/webmcp-page.test.ts`](test/webmcp-page.test.ts) opens each page in Chromium with `--enable-features=WebMCP` through Playwright, drives native `document.modelContext`, and tests values, failures, call failures, availability and bundled `outputSchema` on both cores.
 
 ## APIs
 

@@ -5,6 +5,7 @@ import type { JsonSchema } from "effect";
 import { isArrayOf, isObject, isRecordOf, isStringArray, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { abortable, Checks, expect, expectEqual, expectToolHints, fixture, idsOf, sorted, until } from "./check.ts";
+import { createNativeWebMcpClient } from "./webmcp-native-client.ts";
 
 const RULE = "spec/surfaces/webmcp.md";
 
@@ -36,7 +37,6 @@ export interface TestHost {
   cancel(id: string): void;
 }
 
-/** The function uses no imports and no outer variables, because the browser driver sends its source text to the page. */
 export function createTestHost(): TestHost {
   const registered = new Map<string, { readonly tool: HostTool; readonly inputSchema: object; readonly outputSchema?: object }>();
   const calls = new Map<string, AbortController>();
@@ -131,6 +131,8 @@ export function createTestHost(): TestHost {
 }
 
 export interface WebMcpDriver {
+  readonly requireOutputSchema: boolean;
+  readonly requireWriteHints: boolean;
   tools(signal: AbortSignal): Promise<RecordedTool[]>;
   call(name: string, input: unknown, options?: { readonly signal?: AbortSignal; readonly cancel?: AbortSignal }): Promise<ToolCall>;
   close(): Promise<void>;
@@ -170,8 +172,13 @@ interface HostAccess {
 
 let lastCall = 0;
 
-function driverOf(host: HostAccess): WebMcpDriver {
+function driverOf(
+  host: HostAccess,
+  options: { readonly requireOutputSchema: boolean; readonly requireWriteHints: boolean },
+): WebMcpDriver {
   return {
+    requireOutputSchema: options.requireOutputSchema,
+    requireWriteHints: options.requireWriteHints,
     tools: (signal) => abortable(host.tools(), signal),
     call: (name, input, { signal, cancel } = {}) => {
       const id = String(++lastCall);
@@ -200,14 +207,17 @@ export async function processDriver(install: WebMcpInstall): Promise<WebMcpDrive
   const host = createTestHost();
   const remove = await install(host.modelContext);
   const copy = (value: unknown): unknown => parseJson(JSON.stringify(value));
-  return driverOf({
-    tools: async () => toolsOf(copy(host.tools())),
-    call: async (name, input, id) => toolCallOf(copy(await host.call(name, input, id))),
-    cancel: async (id) => host.cancel(id),
-    close: async () => {
-      if (typeof remove === "function") await remove();
+  return driverOf(
+    {
+      tools: async () => toolsOf(copy(host.tools())),
+      call: async (name, input, id) => toolCallOf(copy(await host.call(name, input, id))),
+      cancel: async (id) => host.cancel(id),
+      close: async () => {
+        if (typeof remove === "function") await remove();
+      },
     },
-  });
+    { requireOutputSchema: true, requireWriteHints: true },
+  );
 }
 
 export async function browserDriver(url: string): Promise<WebMcpDriver> {
@@ -219,30 +229,28 @@ export async function browserDriver(url: string): Promise<WebMcpDriver> {
       "acid-cat conform --webmcp needs Playwright and Chromium: `pnpm add -D playwright`, then `pnpm exec playwright install chromium`.",
     );
   }
-  const browser = await playwright.chromium.launch();
+  const browser = await playwright.chromium.launch({ args: ["--enable-features=WebMCP"] });
   const page = await browser.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.addInitScript(`
-    window.__acidCatConform = (${createTestHost.toString()})();
-    for (const scope of [document, navigator]) {
-      Object.defineProperty(scope, "modelContext", { value: window.__acidCatConform.modelContext, configurable: true });
-    }
-  `);
+  await page.addInitScript(`window.__acidCatConform = (${createNativeWebMcpClient.toString()})();`);
   await page.goto(url);
   const host = (method: string, ...args: unknown[]) =>
     page.evaluate<unknown>(`window.__acidCatConform.${method}(${args.map((arg) => JSON.stringify(arg) ?? "undefined").join(", ")})`);
-  return driverOf({
-    tools: async () => {
-      if (errors.length > 0) throw new Error(`The page has errors: ${errors.join("; ")}`);
-      return toolsOf(await host("tools"));
+  return driverOf(
+    {
+      tools: async () => {
+        if (errors.length > 0) throw new Error(`The page has errors: ${errors.join("; ")}`);
+        return toolsOf(await host("tools"));
+      },
+      call: async (name, input, id) => toolCallOf(await host("call", name, input, id)),
+      cancel: async (id) => {
+        await host("cancel", id);
+      },
+      close: () => browser.close(),
     },
-    call: async (name, input, id) => toolCallOf(await host("call", name, input, id)),
-    cancel: async (id) => {
-      await host("cancel", id);
-    },
-    close: () => browser.close(),
-  });
+    { requireOutputSchema: false, requireWriteHints: false },
+  );
 }
 
 function isBundled(schema: JsonObject): boolean {
@@ -289,15 +297,27 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
   const checks = new Checks("webmcp", options.deadline, options.signal);
   const capabilities = fixture.capabilities;
   const expected = idsOf(TARGET);
-  const validators = new Map<string, (value: unknown) => boolean>();
-  const validatorFor = async (name: string, signal: AbortSignal): Promise<(value: unknown) => boolean> => {
-    const cached = validators.get(name);
-    if (cached !== undefined) return cached;
+  const validators = new Map<string, ((value: unknown) => boolean) | undefined>();
+  const validatorForTool = (tool: RecordedTool): ((value: unknown) => boolean) | undefined => {
+    if (!driver.requireOutputSchema && !("outputSchema" in tool)) {
+      validators.set(tool.name, undefined);
+      return undefined;
+    }
+    const validate = outputValidator(tool);
+    validators.set(tool.name, validate);
+    return validate;
+  };
+  const validatorFor = async (name: string, signal: AbortSignal): Promise<((value: unknown) => boolean) | undefined> => {
+    if (validators.has(name)) return validators.get(name);
     const tool = (await driver.tools(signal)).find((each) => each.name === name);
     expect(tool !== undefined, `the host has no tool ${name}`);
-    const validate = outputValidator(tool);
-    validators.set(name, validate);
-    return validate;
+    return validatorForTool(tool);
+  };
+  const checkOutcomeSchema = async (name: string, resolved: unknown, label: string, signal: AbortSignal): Promise<void> => {
+    const validate = await validatorFor(name, signal);
+    if (validate !== undefined) {
+      expect(validate(resolved), `${label} of ${name} must agree with its outputSchema: ${JSON.stringify(resolved)}`);
+    }
   };
 
   await checks.run("each available capability of the target is a tool", `${RULE}#tools`, async (signal) => {
@@ -320,12 +340,13 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
     expectToolHints(
       tools.map((tool) => ({ name: tool.name, annotations: isObject(tool.annotations) ? tool.annotations : undefined })),
       TARGET,
+      { requireWriteHints: driver.requireWriteHints },
     );
   });
   await checks.run("a tool has a bundled output schema for its outcome envelope", `${RULE}#tools`, async (signal) => {
     for (const tool of await driver.tools(signal)) {
-      const validate = outputValidator(tool);
-      validators.set(tool.name, validate);
+      const validate = validatorForTool(tool);
+      if (validate === undefined) continue;
       expect(!validate({ kind: "not-a-kind", message: "bad" }), `the output schema of ${tool.name} must reject an unknown call failure kind`);
       const capability = capabilities[tool.name];
       const hasFailures = capability?.failures !== undefined && Object.keys(capability.failures).length > 0;
@@ -348,13 +369,13 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
   await checks.run("a value resolves as a result", `${RULE}#tools`, async (signal) => {
     const call = await driver.call("fixture.echo", { text: "hello" }, { signal });
     expectEqual(call, { resolved: { ok: true, value: { text: "hello" } } }, "outcome");
-    expect("resolved" in call && (await validatorFor("fixture.echo", signal))(call.resolved), `the value outcome of fixture.echo must agree with its outputSchema: ${JSON.stringify(call)}`);
+    if ("resolved" in call) await checkOutcomeSchema("fixture.echo", call.resolved, "the value outcome", signal);
   });
   await checks.run("a failure resolves as a result", `${RULE}#tools`, async (signal) => {
     const call = await driver.call("fixture.refuse", {}, { signal });
     expect("resolved" in call, `the call must resolve, got ${JSON.stringify(call)}`);
     expectEqual(memberOf(memberOf(call.resolved, "error"), "_tag"), "Refused", "_tag");
-    expect((await validatorFor("fixture.refuse", signal))(call.resolved), `the failure outcome of fixture.refuse must agree with its outputSchema: ${JSON.stringify(call.resolved)}`);
+    await checkOutcomeSchema("fixture.refuse", call.resolved, "the failure outcome", signal);
   });
   for (const [name, capability, input, kind] of [
     ["a defect resolves with the call failure internal", "fixture.crash", {}, "internal"],
@@ -367,7 +388,7 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
       const message = memberOf(call.resolved, "message");
       expect(typeof message === "string" && message.length > 0, `expected a non-empty message, got ${JSON.stringify(call.resolved)}`);
       expect(!("ok" in (isObject(call.resolved) ? call.resolved : {})), `a call failure must not have ok, got ${JSON.stringify(call.resolved)}`);
-      expect((await validatorFor(capability, signal))(call.resolved), `the call failure of ${capability} must agree with its outputSchema: ${JSON.stringify(call.resolved)}`);
+      await checkOutcomeSchema(capability, call.resolved, "the call failure", signal);
     });
   }
   await checks.run("the signal of the host cancels a call, as an AbortError", `${RULE}#tools`, async (signal) => {

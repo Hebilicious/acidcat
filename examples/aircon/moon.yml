@@ -86,17 +86,18 @@ tasks:
     outputs: [".out/programs/**/*"]
 
   test:
-    deps: ["test-programs", "test-rust", "test-go", "cli:browser"]
-    description: "Write the catalog in each language, run the application on each core and its command line, open the web page of each TypeScript core in Chromium with a test WebMCP host, and call each API."
-    command: "node"
-    args: ["--test", "--test-timeout=60000", "test/"]
+    deps: ["test-programs", "test-rust", "test-go"]
+    description: "Write the catalog in each language, run the application on each core and its command line, and call each API."
+    script: "node --test --test-timeout=60000 'test/!(webmcp-page).test.ts'"
     env:
       NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
     inputs:
       - "catalog/**/*"
       - "mcp-skills/**/*"
       - "core-ts/**/*.ts"
+      - "!core-ts/page.ts"
       - "core-effect/**/*.ts"
+      - "!core-effect/page.ts"
       - "core-rust/src/**/*.rs"
       - "core-rust/Cargo.toml"
       - "core-rust/Cargo.lock"
@@ -104,8 +105,8 @@ tasks:
       - "core-go/go.mod"
       - "core-go/go.sum"
       - "apis/**/*"
-      - "web/**/*.ts"
       - "test/**/*.ts"
+      - "!test/webmcp-page.test.ts"
       - "/test-support/**/*.ts"
       - "/packages/catalog/typescript/src/**/*.ts"
       - "/packages/catalog/python/acid_cat_catalog/**/*.py"
@@ -119,6 +120,59 @@ tasks:
       - "/packages/shared-ts/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/cli/src/**/*.ts"
+
+  test-webmcp:
+    deps: ["cli:browser"]
+    description: "Open the web page of each TypeScript core in Chromium with native document.modelContext and test its WebMCP tools."
+    command: "node"
+    args: ["--test", "--test-timeout=60000", "test/webmcp-page.test.ts"]
+    env:
+      NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
+    inputs:
+      - "catalog/aircon.acidcat.json"
+      - "core-ts/catalog.generated.ts"
+      - "core-ts/unit.ts"
+      - "core-ts/page.ts"
+      - "core-effect/catalog.generated.ts"
+      - "core-effect/unit.ts"
+      - "core-effect/page.ts"
+      - "web/**/*.ts"
+      - "test/catalog-file.ts"
+      - "test/run.ts"
+      - "test/server.ts"
+      - "test/webmcp-page.test.ts"
+      - "/test-support/with-id.ts"
+      - "/packages/catalog/typescript/src/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/shared-ts/src/catalog.ts"
+      - "/packages/shared-ts/src/handles.ts"
+      - "/packages/shared-ts/src/node-server.ts"
+      - "/packages/shared-ts/src/server-closing.ts"
+      - "/packages/shared-ts/src/webmcp.ts"
+      - "/packages/core-ts/src/app.ts"
+      - "/packages/core-ts/src/index.ts"
+      - "/packages/core-ts/src/node.ts"
+      - "/packages/core-ts/src/session.ts"
+      - "/packages/core-ts/src/standard-schema.ts"
+      - "/packages/core-ts/src/subscription.ts"
+      - "/packages/core-ts/src/webmcp.ts"
+      - "/packages/core-effect/src/App.ts"
+      - "/packages/core-effect/src/Capability.ts"
+      - "/packages/core-effect/src/Event.ts"
+      - "/packages/core-effect/src/Handles.ts"
+      - "/packages/core-effect/src/Session.ts"
+      - "/packages/core-effect/src/WebMcp.ts"
+      - "/packages/core-effect/src/index.ts"
+      - "/packages/core-effect/src/internal/cancel.ts"
+      - "/packages/core-effect/src/internal/changes.ts"
+      - "/packages/core-effect/src/internal/issues.ts"
+      - "/packages/core-effect/src/internal/resume.ts"
+      - "/packages/core-effect/src/internal/served.ts"
+      - "/packages/cli/src/index.ts"
+      - "/packages/cli/src/json.ts"
+      - "/packages/cli/src/conform/index.ts"
+      - "/packages/cli/src/conform/webmcp*.ts"
+      - "/pnpm-lock.yaml"
 
   typecheck:
     description: "Type-check the sources and tests."

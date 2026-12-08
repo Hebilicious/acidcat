@@ -21,14 +21,53 @@ tasks:
     outputs: [".out/programs/**/*"]
 
   test:
-    deps: ["test-programs", "cli:browser"]
-    description: "Test sessions, handles and the MCP, HTTP, CLI and WebMCP surfaces, with the test applications of the package and the air conditioner."
-    command: "node"
-    args: ["--test", "--test-timeout=$TEST_TIMEOUT_MS", "test/"]
+    deps: ["test-programs"]
+    description: "Test sessions, handles and the MCP, HTTP, CLI and in-process WebMCP surfaces, with the test applications of the package and the air conditioner."
+    script: "node --test --test-timeout=$TEST_TIMEOUT_MS 'test/!(webmcp-browser).test.ts'"
     env:
       TEST_TIMEOUT_MS: "60000"
       NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
-    inputs: ["src/**/*.ts", "test/**/*.ts", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json", "/packages/cli/conformance/mcp-skills/**/*"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "!test/webmcp-browser.test.ts", "!test/fixture-page.ts", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json", "/packages/cli/conformance/mcp-skills/**/*"]
+
+  test-webmcp:
+    deps: ["cli:browser"]
+    description: "Run acid-cat conform through WebMCP in Chromium with native document.modelContext."
+    command: "node"
+    args: ["--test", "--test-timeout=$TEST_TIMEOUT_MS", "test/webmcp-browser.test.ts"]
+    env:
+      TEST_TIMEOUT_MS: "60000"
+      NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
+    inputs:
+      - "src/App.ts"
+      - "src/Capability.ts"
+      - "src/Event.ts"
+      - "src/Handles.ts"
+      - "src/Provider.ts"
+      - "src/Session.ts"
+      - "src/WebMcp.ts"
+      - "src/index.ts"
+      - "src/internal/cancel.ts"
+      - "src/internal/changes.ts"
+      - "src/internal/issues.ts"
+      - "src/internal/resume.ts"
+      - "src/internal/served.ts"
+      - "test/fixture.ts"
+      - "test/fixture-page.ts"
+      - "test/webmcp-browser.test.ts"
+      - "/packages/catalog/typescript/src/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/shared-ts/src/catalog.ts"
+      - "/packages/shared-ts/src/forward.ts"
+      - "/packages/shared-ts/src/handles.ts"
+      - "/packages/shared-ts/src/webmcp.ts"
+      - "/packages/cli/src/index.ts"
+      - "/packages/cli/src/json.ts"
+      - "/packages/cli/src/conform/index.ts"
+      - "/packages/cli/src/conform/check.ts"
+      - "/packages/cli/src/conform/serve.ts"
+      - "/packages/cli/src/conform/webmcp*.ts"
+      - "/packages/cli/conformance/fixture.acidcat.json"
+      - "/pnpm-lock.yaml"
 
   typecheck:
     description: "Type-check the sources and tests."
