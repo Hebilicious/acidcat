@@ -381,9 +381,11 @@ function hasOwnJsonSchema(schema: StandardSchemaV1): schema is StandardSchemaV1 
   return "input" in converter && typeof converter.input === "function" && "output" in converter && typeof converter.output === "function";
 }
 
-function jsonSchemaOf(schema: StandardSchemaV1, toJsonSchema: ToJsonSchema | undefined, where: string): JsonObject {
+type JsonSchemaDirection = "input" | "output";
+
+function jsonSchemaOf(schema: StandardSchemaV1, direction: JsonSchemaDirection, toJsonSchema: ToJsonSchema | undefined, where: string): JsonObject {
   if (hasOwnJsonSchema(schema) && (toJsonSchema === undefined || carried.has(schema))) {
-    const json = schema["~standard"].jsonSchema.output({ target: "draft-2020-12" });
+    const json = schema["~standard"].jsonSchema[direction]({ target: "draft-2020-12" });
     if (!isJsonObject(json)) throw new Error(`${where}: the JSON Schema of a schema is not a JSON object.`);
     return json;
   }
@@ -416,8 +418,8 @@ export function catalogOf(app: App<never>, options: CatalogOptions = {}): Catalo
 function write(app: App<never>, toJsonSchema: ToJsonSchema | undefined): CatalogDocument {
   const types: Record<string, JsonObject> = {};
 
-  const toJson = (schema: StandardSchemaV1, where: string): JsonObject => {
-    const json = jsonSchemaOf(schema, toJsonSchema, where);
+  const toJson = (schema: StandardSchemaV1, direction: JsonSchemaDirection, where: string): JsonObject => {
+    const json = jsonSchemaOf(schema, direction, toJsonSchema, where);
     const { $schema: _, ...derived } = json;
     return moveDefinitions(carried.has(schema) ? json : derived, types, where);
   };
@@ -426,18 +428,18 @@ function write(app: App<never>, toJsonSchema: ToJsonSchema | undefined): Catalog
   for (const capability of app.capabilities) {
     if (capability.id in capabilities) throw new Error(`The capability ${capability.id} is declared two times.`);
     const failures = Object.fromEntries(
-      Object.entries(capability.failures ?? {}).map(([tag, schema]) => [tag, toJson(schema, capability.id)]),
+      Object.entries(capability.failures ?? {}).map(([tag, schema]) => [tag, toJson(schema, "output", capability.id)]),
     );
     capabilities[capability.id] = {
       description: capability.description,
       audience: capability.audience,
-      ...(capability.input === undefined ? {} : { input: objectInput(toJson(capability.input, capability.id), types) }),
-      ...(capability.output === undefined ? {} : { output: toJson(capability.output, capability.id) }),
+      ...(capability.input === undefined ? {} : { input: objectInput(toJson(capability.input, "input", capability.id), types) }),
+      ...(capability.output === undefined ? {} : { output: toJson(capability.output, "output", capability.id) }),
       ...(Object.keys(failures).length === 0 ? {} : { failures }),
       ...(capability.readOnly === true ? { readOnly: true } : {}),
       ...(capability.destructive === undefined ? {} : { destructive: capability.destructive }),
       ...(capability.idempotent === undefined ? {} : { idempotent: capability.idempotent }),
-      ...(capability.state === undefined ? {} : { state: toJson(capability.state.schema, capability.id) }),
+      ...(capability.state === undefined ? {} : { state: toJson(capability.state.schema, "output", capability.id) }),
     };
   }
 
@@ -447,8 +449,8 @@ function write(app: App<never>, toJsonSchema: ToJsonSchema | undefined): Catalog
     events[event.id] = {
       description: event.description,
       audience: event.audience,
-      ...(event.input === undefined ? {} : { input: objectInput(toJson(event.input, event.id), types) }),
-      ...(event.payload === undefined ? {} : { payload: objectInput(toJson(event.payload, event.id), types) }),
+      ...(event.input === undefined ? {} : { input: objectInput(toJson(event.input, "input", event.id), types) }),
+      ...(event.payload === undefined ? {} : { payload: objectInput(toJson(event.payload, "output", event.id), types) }),
     };
   }
 
