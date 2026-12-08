@@ -116,21 +116,21 @@ $ echo $?
 
 ## 🧱 The catalog file and the build
 
-The catalog file (`*.acidcat.json`) is the contract, and the input of the build of each program.
+The catalog file (`*.acidcat.json`) is the contract and build input for each program.
 
-1. One owner writes the catalog file: the code of one core, a [Pkl](packages/catalog/pkl) module, or a [catalog library](packages/catalog). In the code of a core, the declarations are the catalog, and the core writes the file.
-2. With one program in one language, you write nothing two times: the types of each handler come from the declarations of the core, as in the example above.
-3. Each other program takes its declarations and its types from the catalog file with `acid-cat generate`, at build time. Its author writes only the handlers. Programs in more than one language share one catalog in this way. Do not declare the capabilities again with a schema library and compare two catalogs: each schema library writes JSON Schema in its own way.
-4. The build fails when a program and the catalog file disagree. A test compares the catalog that the program writes with the file, byte for byte, and `acid-cat generate --check` fails for a stale generated file.
-5. No program reads the catalog file when it runs. The generated file holds the schemas as code.
+1. One owner writes the catalog file: a core's code, a [Pkl](packages/catalog/pkl) module, or a [catalog library](packages/catalog).
+2. With one program in one language, handler types come from the core's declarations, as in the example above.
+3. Other programs generate their declarations and types from the catalog file at build time with `acid-cat generate`, and write only the handlers.
+4. The build fails when a program drifts from the catalog file: tests compare the rendered catalog byte for byte, and `acid-cat generate --check` catches stale generated files.
+5. No program reads the catalog file at run time.
 
-In the [air conditioner](examples/aircon/README.md#the-catalog), a Pkl module owns `catalog/aircon.acidcat.json`. The programs on core-ts, core-effect and core-rust generate their declarations from it, with `--core ts`, `--core effect` and `--core rust`:
+In the [air conditioner example](examples/aircon/README.md#the-catalog), a Pkl module owns `catalog/aircon.acidcat.json`, and the core-ts, core-effect and core-rust programs generate their declarations from it:
 
 ```sh
 acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts
 ```
 
-The core-ts program spreads each generated declaration and adds its handler. An excerpt of [`core-ts/unit.ts`](examples/aircon/core-ts/unit.ts):
+The core-ts program spreads each generated declaration and adds its handler ([`core-ts/unit.ts`](examples/aircon/core-ts/unit.ts)):
 
 ```ts
 import * as catalog from "./catalog.generated.ts";
@@ -145,35 +145,31 @@ export const powerSet = capability({
 });
 ```
 
-The test of each program compares its catalog with `catalog/aircon.acidcat.json`, byte for byte. [`acid-cat generate`](packages/cli/README.md#generate) gives the rules of the generated file for each core.
+See [`acid-cat generate`](packages/cli/README.md#generate) for the generated output of each core.
 
 ## 🧭 How it works
 
 | Part | What it is |
 | --- | --- |
-| Catalog | The contract, stored as JSON. Write it in the typed language of your choice: a core's code, a [catalog library](packages/catalog) for TypeScript, Python, Go or Rust, or [Pkl](packages/catalog/pkl). Checked at build time; programs do not read it at run time |
-| Target | A group of clients, and what they can use, for example `cli` or `mcp`. The catalog lists the surfaces of each target. Each target sees only the part of the catalog that it can use, the catalog of the target |
-| Surface | One way for clients to reach a target: MCP, WebMCP, the CLI, HTTP, or a language such as TypeScript or Rust. Defined in the [specification](spec/surfaces/README.md). Each language surface maps one contract with no language, the [programmatic surface](spec/surfaces/programmatic.md). The [vocabulary](spec/README.md#vocabulary) defines each term |
-| Core | A library that runs your capabilities and serves the surfaces of each target |
-| `acid-cat conform` | Tests a running program from the outside, through each protocol surface. The tests of each core test its language surface |
+| Catalog | The JSON contract, written from a core, a [catalog library](packages/catalog), or [Pkl](packages/catalog/pkl), and checked at build time |
+| Target | A group of clients (such as `cli` or `mcp`), its surfaces, and the subset of the catalog it can use |
+| Surface | One way for clients to reach a target: CLI, MCP, WebMCP, HTTP, or a [programmatic surface](spec/surfaces/programmatic.md) in TypeScript or Rust ([spec](spec/surfaces/README.md)) |
+| Core | A library that runs capabilities and serves each target's surfaces |
+| `acid-cat conform` | Conformance runner that tests a live program through each protocol surface |
 
 ## 🧳 Features
 
-- Each target sees only its own capabilities. A capability that writes a local file can belong to the `cli` target alone ([example](examples/aircon/README.md#command-line-only)).
-- Failures are typed data, declared by tag. An unexpected error becomes the call failure `internal`, and its details stay on the server. A handler can also end a call with a call failure of its own, for example `unavailable` with a reason, and each surface gives the client that kind and that message.
-- Events, such as `aircon.status.changed`, stream occurrences to subscribers over the CLI, MCP, HTTP (server-sent events and multiplexed WebSockets), TypeScript and Rust ([events](spec/events.md), [HTTP WebSocket events](spec/surfaces/http.md#websocket-events)). Through MCP, the events follow the Final text of the [MCP events extension](spec/surfaces/mcp.md#events), SEP-3415: push, poll and webhook delivery, and a heartbeat interval that the client suggests and the server grants.
-- Through MCP over HTTP, an input property with `x-mcp-header` is mirrored into an `Mcp-Param-*` header, for a tool and for an event. Each server checks the `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*` headers against the body, so a load balancer can route on them safely ([headers](spec/surfaces/mcp.md#headers)). `acid-cat check` rejects an `x-mcp-header` that the MCP transport forbids ([header annotations](spec/surfaces/mcp.md#header-annotations)).
-- Through MCP over HTTP, each server publishes an MCP [Server Card](spec/surfaces/mcp.md#server-card) at `<MCP URL>/server-card`, so that a client can find how to connect before it connects. The card is on by default, with a name from the host and the name of the server (`com.example.aircon/aircon` for `aircon.example.com`) and the description of the catalog. The deployment can give its own name, description and URL, or turn the card off. In core-effect, `Mcp.withEvents` serves a card for your own MCP server too, with the version of its `server/discover`. A server with webhook delivery can also sign each delivery with Ed25519 keys (`v1a,` signatures beside the `v1,` HMAC), and the card gives the public keys and the egress IP ranges of the server, so that a gateway can check which server sent a delivery. Signing keys and egress ranges need the card, so a server with them and the card off fails when it starts.
-- Each MCP server serves the [skills](spec/surfaces/mcp.md#skills) of its target through the MCP Skills extension, `io.modelcontextprotocol/skills`, in revision 2026-07-28, through HTTP and stdio. The catalog names the skills of a target in `options.mcp.skills`, and the application gives each skill: `skills` of `defineApp` with `skill(files)` from `@acid-cat/core-ts/skills` or `readSkill(directory)` from `@acid-cat/core-ts/node` in core-ts, `App.make({ skills })` with `Skill.make(files)` or `Skill.read(directory)` from `@acid-cat/core-effect/Skill` in core-effect, and `App::skill(Skill::read_dir(name, directory))` in core-rust. A client lists the skills with `skills/list`, with the SHA-256 digest of each file, and reads each file with `resources/read`. Each core fails before it serves when a skill has no files, no `SKILL.md`, or a frontmatter name that is not the name of the skill. `checkMcpSkills` of `@acid-cat/cli` tests the skills of a running MCP server. In the TypeScript cores, only the skill entries and the Node.js entries contain a YAML parser, so a bundle of a main entry for a browser or a Cloudflare Worker has none.
-- Each MCP server can serve its tools as [text only](spec/surfaces/mcp.md#tools): with the option `textOnly` (`text_only` in core-rust), through HTTP and stdio, no tool has `outputSchema`, and a tool result gives each value once, as JSON text, with no `structuredContent`. An agent then reads each value once, which costs fewer tokens. The option is off by default.
-- WebMCP lets a browser agent call your page's capabilities directly, with the user's session ([surface](spec/surfaces/webmcp.md)).
-- The command line has aliases such as `home --on`, and aliases that take positional arguments, such as `aircon export status.json` ([positional arguments](spec/surfaces/cli.md#positional-arguments)), JSON or human output, and Ctrl+C cancellation. A capability that finishes after a cancellation, such as a server, stops cleanly after Ctrl+C and gives its own outcome, in a grace period that the program can set. In a pipe, it writes each result as one line of JSON, and nothing for the value of a capability with no output schema, so an agent or a script reads less text. A capability whose output schema is a string with `contentMediaType`, such as a text report, writes its value as it is, so `aircon report > status.txt` writes the file ([surface](spec/surfaces/cli.md), [document outputs](spec/surfaces/cli.md#documents)). A capability that gives a collection in pages, with a `cursor` and `nextCursor`, writes every item in one value: the command line follows the cursors itself, and `--limit` caps the total, so `aircon readings --limit 13` needs no shell loop ([page outputs](spec/surfaces/cli.md#pages)). MCP and HTTP still answer one page. A capability that takes [filters](spec/extensions/filters.md) in its input property `where` gets the flag `--where`: `aircon readings --where mode=cool --where fan!=auto --where alerts=filter,frost` keeps the readings whose `mode` is `cool`, whose `fan` is not `auto`, and whose `alerts` list contains `filter` or `frost` (repeat `--where` on a list field to require all of the values), the help lists the fields that a filter can use, and a mistyped field stops with exit code 3 ([filter flags](spec/surfaces/cli.md#filters)). Each other surface takes the same `where` as JSON, and each catalog library writes its schema from the item schema (`where` in Pkl). In the other direction, the value `-` reads a large value from standard input: a flag that takes JSON text, a string property with `contentMediaType`, and the JSON input of `call`, so `aircon status | aircon restore --status -` gives the status of one program to another. The flag keeps its own name, and `list` shows the values that accept `-` as `<json>` and `<document>` ([standard input](spec/surfaces/cli.md#standard-input)).
-- A program can run some capabilities and events itself, and [forward](spec/invocation.md#forwarding) the others to a provider, the code that does the operations of a target. It gives a handler only to what it runs itself, and forwards the rest of the generated declarations with one call: `forwardRest` in core-ts, `App.forwardRest` in core-effect, and `App::forward_rest` in core-rust. One declaration forwards with `forwardCapability` and `forwardEvent` in core-ts, `Capability.forward` and `Event.forward` in core-effect, and `.forward(...)` in core-rust. The HTTP client of each core is a provider, and so is a session. The README of each core tells the model in its section "Forward to a provider". A provider that you write can wrap a client, for example to choose who calls or to change an input. A lazy provider connects on the first call, for example to start a server in the background, and can give each call its own call failure when it cannot connect. The client gets the outcome of the provider without change, and `list` shows the availability that the provider gives.
-- Each command of a command line comes from the catalog, with its help, its flags and its entry in `list`. A server, or an MCP server through stdio, is a capability of the `cli` target: `aircon serve` and `aircon mcp` in the [example](examples/aircon/README.md#serve-the-unit). The handler of a capability gets the application of its session from the core, and gives it to a surface to serve another target. One function of each core is the work of a capability that serves until it is cancelled: it tells a port in use as `unavailable`, gives the URL when the server listens, and closes the server after Ctrl+C (`serveUntilCancelled` of `@acid-cat/core-ts/node`, `NodeServer.serveUntilCancelled` of `@acid-cat/core-effect`, `remote::serve_until_cancelled` of `acid-cat-core`). With the address of a server, the same program forwards the capabilities of the unit to that server, and still runs `serve` and `mcp` itself, so `aircon mcp` becomes an MCP server for a unit on another machine. The server can be on another machine, or on a Unix socket on the same machine, for example in a private data folder. Each core serves the MCP and HTTP surfaces on a port or on a Unix socket, and its HTTP client connects to both. Unix sockets work on Linux and macOS. In core-rust, the socket API exists on each system: on a system that is not Unix, the client gives `unavailable`, and `remote::serve_unix` fails with an error of kind `Unsupported`. Windows named pipes are not supported.
-- In code, a session gives a handle for each capability and an event handle for each event. The [programmatic surface](spec/surfaces/programmatic.md) gives the rules of handles, outcomes, availability, state, cancellation and events for every language. The [TypeScript](spec/surfaces/typescript.md) and [Rust](spec/surfaces/rust.md) surfaces map it to their language.
-- The HTTP server of each core (`serve` of `@acid-cat/core-ts/node`, `NodeServer` of `@acid-cat/core-effect`, `remote::serve` of `acid-cat-core`) closes no idle connection, so a client never sends a request on a connection at the moment when the server closes it. When a server closes, it ends each open subscription of the HTTP surface and of the MCP surface as complete, so the client sees the normal end of the stream. It cuts no other request that it accepted: a call in progress gets its answer, and the server ends each connection when both its request and its response are complete.
-- `acid-cat generate` writes the declarations and the types of a catalog file for core-effect, core-ts and core-rust ([the catalog file and the build](#-the-catalog-file-and-the-build)). Each generated declaration carries the schemas of the file, and each core writes these schemas unchanged, so the catalog of each program equals the file byte for byte. A declaration that you write can also carry a JSON Schema: `withJsonSchema` in core-ts, `App.withJsonSchema` in core-effect, and the `*_schema` methods in core-rust.
-- For an API you design yourself, such as GraphQL, call the same capabilities through a session ([examples](examples/aircon/README.md#apis)).
+- Each target sees only its own capabilities and events ([example](examples/aircon/README.md#command-line-only)).
+- Failures are typed data declared by tag. Unexpected errors become `internal`, and handlers can return call failures such as `unavailable`.
+- Events stream occurrences over the CLI, MCP (push, poll and webhook delivery), HTTP (SSE and WebSockets), TypeScript and Rust ([events](spec/events.md), [WebSockets](spec/surfaces/http.md#websocket-events)).
+- MCP servers support [routing headers](spec/surfaces/mcp.md#headers), a [Server Card](spec/surfaces/mcp.md#server-card) with optional signed webhooks, and [text-only tool output](spec/surfaces/mcp.md#tools).
+- MCP servers serve a target's [skills](spec/surfaces/mcp.md#skills) over HTTP and stdio through the MCP Skills extension (`io.modelcontextprotocol/skills`).
+- [WebMCP](spec/surfaces/webmcp.md) lets browser agents call a page's capabilities directly with the user's session.
+- The [command line](spec/surfaces/cli.md) has aliases, positional arguments, JSON or human output, Ctrl+C cancellation, [document outputs](spec/surfaces/cli.md#documents), automatic [pagination](spec/surfaces/cli.md#pages), [`--where` filters](spec/surfaces/cli.md#filters), and `-` for [standard input](spec/surfaces/cli.md#standard-input).
+- A program can run some capabilities locally and [forward](spec/invocation.md#forwarding) the rest to another provider, such as an HTTP client, a session, or a lazy provider.
+- Servers are CLI capabilities themselves (such as `aircon serve` and `aircon mcp` in the [example](examples/aircon/README.md#serve-the-unit)). They listen on a TCP port or a Unix socket, finish accepted calls on shutdown, and end open subscriptions as complete.
+- Sessions give capability and event handles through the [programmatic surface](spec/surfaces/programmatic.md) ([TypeScript](spec/surfaces/typescript.md), [Rust](spec/surfaces/rust.md)).
+- Custom APIs, such as GraphQL, call the same capabilities through a session ([examples](examples/aircon/README.md#apis)).
 
 ## 📚 Specification
 
@@ -217,7 +213,7 @@ The MCP server of the site, `https://acidcat.hebilicious.workers.dev/mcp`, also 
 - [x] Cores in TypeScript: `@acid-cat/core-ts` and `@acid-cat/core-effect`
 - [x] A core in Rust: `acid-cat-core`
 - [ ] Cores in more languages
-- [x] A site that publishes the documentation, the examples, the specification and the list of packages: [acidcat.hebilicious.workers.dev](https://acidcat.hebilicious.workers.dev), from [`site/`](site/README.md), built with [vaporpress](vaporpress/README.md), a framework for documentation sites in this repository: Markdown through Sätteri, Vue Vapor and Vue Router, with static pages that hydrate, and each image of a page in WebP at several widths, with its size. A click on a link changes the page in the browser, with no new document, and loads the page as a new document when a script of the page does not load. vaporpress also gives the logic of copy buttons, the table of contents and the keys of a search, with no markup and no styles. The search is a `JokiDialog` and a `JokiCommand` of joki-ui. The tabs of the docs are `JokiTabs` of joki-ui, and the groups with the same sync key keep the same choice from page to page. An inline script of `joki-ui/early` makes the tabs and the search dialog answer before the page hydrates. Each page of [Examples](https://acidcat.hebilicious.workers.dev/examples/) has a code explorer that reads the files of [`examples/`](examples/aircon/README.md) when the site is built. The site serves its own content to agents through AcidCat: an MCP server at `/mcp` that also serves the skill `acid-cat`, an HTTP API at `/api`, WebMCP tools in each page, each page as Markdown, `llms.txt`, and the `acid-cat` skill at `/.well-known/agent-skills/index.json`
+- [x] Documentation site at [acidcat.hebilicious.workers.dev](https://acidcat.hebilicious.workers.dev) ([`site/`](site/README.md)), built with [vaporpress](vaporpress/README.md) and served to agents through AcidCat
 - [ ] Move vaporpress to a repository of its own
 
 ## 🛠️ Development
@@ -233,10 +229,10 @@ moon run verify   # every check and test, as in CI
 | Command | Use |
 | --- | --- |
 | `moon run :test` | Test all packages |
-| `moon run lint` | Lint all TypeScript, and check that all Rust has the format of `cargo fmt` |
+| `moon run lint` | Lint all TypeScript and check Rust formatting with `cargo fmt` |
 | `moon run examples` | Write every catalog in canonical form |
 | `moon run model:generate` | Write the cases of the [formal model](model/README.md) into each core |
-| `moon run site:dev` | Serve the [site](site/README.md): the homepage, the documentation, the examples, the specification and the packages |
-| `gh workflow run benchmark.yml` | Measure vaporpress against VitePress, Astro Starlight and Nuxt Docus on GitHub's runners, on one fixture and on the docs pages of the site. See [`benchmarks/`](benchmarks/README.md) |
+| `moon run site:dev` | Serve the [site](site/README.md) locally |
+| `gh workflow run benchmark.yml` | Benchmark vaporpress against VitePress, Astro Starlight and Nuxt Docus ([`benchmarks/`](benchmarks/README.md)) |
 
 Pull requests are squash-merged, with titles like `fix(catalog): reject duplicate ids`. Releases: see [Publishing](packages/README.md#publishing).
