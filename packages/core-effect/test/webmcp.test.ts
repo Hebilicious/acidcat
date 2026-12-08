@@ -56,7 +56,13 @@ test("a failed update keeps the last tools, retry reconciles them, and closing r
       yield* installed.retry;
       yield* until(() => SubscriptionRef.getUnsafe(installed.status).phase === "ready" && host.tools.has("fixture.toggle"));
 
+      const toggle = toolOf(host, "fixture.toggle");
+      const hold = toolOf(host, "fixture.hold");
+      yield* SubscriptionRef.set(yield* Switch, position(false));
+      assert.deepEqual(yield* Effect.promise(() => toggle.execute({})), { kind: "unavailable", message: "The switch is off." });
+      const closing = hold.execute({ key: "closing" });
       yield* Scope.close(scope, Exit.void);
+      assert.deepEqual(yield* Effect.promise(() => closing), { kind: "cancelled", message: "The call was cancelled." });
       assert.equal(host.tools.size, 0);
       assert.equal((yield* SubscriptionRef.get(installed.status)).phase, "disposed");
     }).pipe(Effect.provide(Layer.fresh(fixtureLayer))),

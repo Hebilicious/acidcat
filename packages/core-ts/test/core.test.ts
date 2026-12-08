@@ -528,7 +528,14 @@ test("WebMCP: a failed update keeps the last tools, and retry registers them aga
   await until(t, () => tools.has("fixture.toggle"));
   assert.equal(phase(), "ready");
 
+  const toggle = tools.get("fixture.toggle");
+  const hold = tools.get("fixture.hold");
+  assert.ok(toggle !== undefined && hold !== undefined);
+  context.context.switch.set(false);
+  assert.deepEqual(await toggle.execute({}), { kind: "unavailable", message: "The switch is off." });
+  const closing = hold.execute({ key: "closing" });
   await installed.dispose();
+  assert.deepEqual(await closing, { kind: "cancelled", message: "The call was cancelled." });
   assert.equal(tools.size, 0);
   assert.equal(installed.status.getSnapshot().phase, "disposed");
   assert.equal(installWebMcp(session), undefined);

@@ -226,14 +226,14 @@ The script bundles the page with esbuild, serves it on `127.0.0.1` on a free por
 What to look at:
 
 - Each tool is a capability: `aircon.mode.set` has the bundled type `Mode` in its `$defs`, and each tool carries `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`) from the hints of its capability.
-- A temperature of 40 rejects with an `Error` whose `kind` is `invalid-input`. `Offline` comes back as a result.
+- A temperature of 40 resolves as the call failure `invalid-input`. `Offline` comes back as a result.
 - `aircon.firmware.update` is available only while the unit is online. The page removes the tool when the unit goes offline and registers it again when it comes back.
 - The controls and the tools share one session, so a person and an agent see each other's changes.
 - The page shows the surface status. It is the installation's `status` in core-ts and its `status` ref in core-effect.
 
 The Rust and Go cores have no WebMCP, because they run as processes, not in a page. Their catalogs still have the WebMCP surface on `app`, so the catalog is the same in every language. Rust code uses the `app` target through the [Rust surface](../../spec/surfaces/rust.md), and Go code uses the `app` target through the [Go surface](../../spec/surfaces/go.md): the tests in [`core-rust/src/main.rs`](core-rust/src/main.rs) and [`core-go/main_test.go`](core-go/main_test.go) open a session on `app`, then call invoke, subscribe and state.
 
-[`test/webmcp-page.test.ts`](test/webmcp-page.test.ts) opens each page in Chromium through Playwright with a test WebMCP host.
+[`test/webmcp-page.test.ts`](test/webmcp-page.test.ts) opens each page in Chromium through Playwright with `createTestHost` from `@acid-cat/cli` and tests values, failures and call failures on both cores.
 
 ## APIs
 

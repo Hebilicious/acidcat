@@ -35,7 +35,7 @@ The HTTP surface serves the catalog of a target as JSON through HTTP, for any HT
 
 ## WebMCP
 
-The WebMCP surface registers capabilities as WebMCP tools in a web page. Agents in the browser call these tools as the signed-in user. Each tool gives the hints of its capability as `readOnlyHint`, `destructiveHint` and `idempotentHint`. A capability is registered while it is available, and removed when it becomes unavailable. The surface does not serve events. A page that uses it usually also uses the TypeScript surface. See the [WebMCP surface](/spec/surfaces/webmcp/).
+The WebMCP surface registers capabilities as WebMCP tools in a web page. Agents in the browser call these tools as the signed-in user. Each tool gives the hints of its capability as `readOnlyHint`, `destructiveHint` and `idempotentHint`. A capability is registered while it is available, and removed when it becomes unavailable. Each tool resolves with the JSON form of every outcome: a value, a failure, or a call failure. The surface does not serve events. A page that uses it usually also uses the TypeScript surface. See the [WebMCP surface](/spec/surfaces/webmcp/).
 
 ## Language surfaces
 

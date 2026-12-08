@@ -21,7 +21,7 @@ export interface HostTool extends RecordedTool {
 
 export type ToolCall =
   | { readonly resolved: unknown }
-  | { readonly rejected: { readonly name: string; readonly kind: unknown; readonly message: string } }
+  | { readonly rejected: { readonly name: string; readonly message: string } }
   | { readonly missing: true };
 
 export interface TestHost {
@@ -53,22 +53,56 @@ export function createTestHost(): TestHost {
         inputSchema: tool.inputSchema,
         ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
       })),
-    async call(name, input, id) {
+    call(name, input, id) {
       const tool = registered.get(name);
-      if (tool === undefined) return { missing: true };
+      if (tool === undefined) return Promise.resolve({ missing: true });
       const controller = new AbortController();
       if (id !== undefined) calls.set(id, controller);
-      try {
-        return { resolved: await tool.execute(input, { signal: controller.signal }) };
-      } catch (error) {
-        const hasMembers = typeof error === "object" && error !== null;
-        const errorName = hasMembers && "name" in error ? error.name : undefined;
-        const kind = hasMembers && "kind" in error ? error.kind : undefined;
-        const message = hasMembers && "message" in error ? error.message : undefined;
-        return { rejected: { name: String(errorName), kind, message: String(message) } };
-      } finally {
-        if (id !== undefined) calls.delete(id);
-      }
+      return new Promise<ToolCall>((resolve) => {
+        let settled = false;
+        const finish = (result: ToolCall) => {
+          if (settled) return;
+          settled = true;
+          if (id !== undefined) calls.delete(id);
+          resolve(result);
+        };
+        const operationError = (message: string) => finish({ rejected: { name: "OperationError", message } });
+        controller.signal.addEventListener(
+          "abort",
+          () => {
+            const reason: unknown = controller.signal.reason;
+            const message = reason instanceof Error ? reason.message : "The call was aborted.";
+            finish({ rejected: { name: "AbortError", message } });
+          },
+          { once: true },
+        );
+        let execution: Promise<unknown>;
+        try {
+          execution = Promise.resolve(tool.execute(input, { signal: controller.signal }));
+        } catch {
+          operationError("The tool rejected.");
+          return;
+        }
+        void execution.then(
+          (value) => {
+            let serialized: string | undefined;
+            try {
+              serialized = JSON.stringify(value);
+            } catch {
+              serialized = undefined;
+            }
+            if (serialized === undefined) {
+              operationError("The tool returned a value that is not JSON.");
+              return;
+            }
+            const resolved: unknown = JSON.parse(serialized);
+            finish({ resolved });
+          },
+          () => {
+            operationError("The tool rejected.");
+          },
+        );
+      });
     },
     cancel(id) {
       calls.get(id)?.abort();
@@ -100,7 +134,7 @@ function toolCallOf(value: unknown): ToolCall {
     if ("resolved" in value) return { resolved: value.resolved };
     const rejected = value.rejected;
     if (isObject(rejected) && typeof rejected.name === "string" && typeof rejected.message === "string") {
-      return { rejected: { name: rejected.name, kind: rejected.kind, message: rejected.message } };
+      return { rejected: { name: rejected.name, message: rejected.message } };
     }
   }
   throw new Error(`the host must give a tool call, got ${JSON.stringify(value)}`);
@@ -254,15 +288,17 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
     expect("resolved" in call, `the call must resolve, got ${JSON.stringify(call)}`);
     expectEqual(memberOf(memberOf(call.resolved, "error"), "_tag"), "Refused", "_tag");
   });
-  for (const [name, capability, input, kind, errorName] of [
-    ["a defect rejects with the kind internal", "fixture.crash", {}, "internal", undefined],
-    ["invalid input rejects with the kind invalid-input, as a TypeError", "fixture.echo", { text: 1 }, "invalid-input", "TypeError"],
+  for (const [name, capability, input, kind] of [
+    ["a defect resolves with the call failure internal", "fixture.crash", {}, "internal"],
+    ["invalid input resolves with the call failure invalid-input", "fixture.echo", { text: 1 }, "invalid-input"],
   ] as const) {
     await checks.run(name, `${RULE}#tools`, async (signal) => {
       const call = await driver.call(capability, input, { signal });
-      expect("rejected" in call, `the call must reject, got ${JSON.stringify(call)}`);
-      expectEqual(call.rejected.kind, kind, "kind");
-      if (errorName !== undefined) expectEqual(call.rejected.name, errorName, "name");
+      expect("resolved" in call, `the call must resolve, got ${JSON.stringify(call)}`);
+      expectEqual(memberOf(call.resolved, "kind"), kind, "kind");
+      const message = memberOf(call.resolved, "message");
+      expect(typeof message === "string" && message.length > 0, `expected a non-empty message, got ${JSON.stringify(call.resolved)}`);
+      expect(!("ok" in (isObject(call.resolved) ? call.resolved : {})), `a call failure must not have ok, got ${JSON.stringify(call.resolved)}`);
     });
   }
   await checks.run("the signal of the host cancels a call, as an AbortError", `${RULE}#tools`, async (signal) => {
@@ -276,7 +312,6 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
       cancel.abort();
       const result = await call;
       expect("rejected" in result, `the call must reject, got ${JSON.stringify(result)}`);
-      expectEqual(result.rejected.kind, "cancelled", "kind");
       expectEqual(result.rejected.name, "AbortError", "name");
       await until("the cancelled call stops holding", read, (held) => !held.includes(key), signal);
     } finally {

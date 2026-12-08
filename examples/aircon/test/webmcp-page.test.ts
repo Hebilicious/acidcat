@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import { createTestHost } from "@acid-cat/cli";
 import { serve } from "@acid-cat/core-ts/node";
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
@@ -18,29 +19,8 @@ const expectedTools = Object.entries(
   .map(([name, capability]) => ({ name, description: capability.description }))
   .sort((a, b) => a.name.localeCompare(b.name));
 
-/** The test host gives the outcome of a call as data, so that it passes through `page.evaluate`. */
 const testHost = `
-  const registered = new Map();
-  window.__testHost = {
-    modelContext: {
-      registerTool(tool, options) {
-        registered.set(tool.name, tool);
-        options.signal.addEventListener("abort", () => {
-          if (registered.get(tool.name) === tool) registered.delete(tool.name);
-        });
-      },
-    },
-    tools: () => [...registered.values()].map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema, annotations: tool.annotations })),
-    async call(name, input) {
-      const tool = registered.get(name);
-      if (tool === undefined) return { missing: true };
-      try {
-        return { resolved: await tool.execute(input, { signal: new AbortController().signal }) };
-      } catch (error) {
-        return { rejected: { name: error.name, kind: error.kind, message: error.message } };
-      }
-    },
-  };
+  window.__testHost = (${createTestHost.toString()})();
   Object.defineProperty(document, "modelContext", { value: window.__testHost.modelContext, configurable: true });
 `;
 
@@ -49,7 +29,7 @@ const Tools = z.array(z.object({ name: z.string(), description: z.string(), inpu
 const ToolCall = z.union([
   z.object({ missing: z.literal(true) }),
   z.object({ resolved: z.unknown() }),
-  z.object({ rejected: z.object({ name: z.string(), kind: z.string().optional(), message: z.string() }) }),
+  z.object({ rejected: z.object({ name: z.string(), message: z.string() }) }),
 ]);
 
 const toolsOf = async (page: Page) =>
@@ -125,8 +105,8 @@ for (const core of ["core-ts", "core-effect"]) {
 
       assert.deepEqual(await call(page, "aircon.firmware.update", {}), { resolved: { ok: false, error: { _tag: "UpToDate", version: "1.0.0" } } });
       const invalid = await call(page, "aircon.temperature.set", { celsius: 40 });
-      assert.ok("rejected" in invalid, `a temperature outside 16 to 31 rejects, got ${JSON.stringify(invalid)}`);
-      assert.equal(invalid.rejected.kind, "invalid-input");
+      assert.ok("resolved" in invalid, `a temperature outside 16 to 31 resolves as a call failure, got ${JSON.stringify(invalid)}`);
+      z.object({ kind: z.literal("invalid-input"), message: z.string().min(1) }).strict().parse(invalid.resolved);
 
       await page.locator("#fan").selectOption("high");
       await page.locator("#status-fan", { hasText: "high" }).waitFor();

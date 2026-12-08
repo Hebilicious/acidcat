@@ -1,4 +1,5 @@
 import { registerTools, registrationFailure, webMcpTool } from "@acid-cat/shared-ts/webmcp";
+import { CallFailureError, callFailure } from "@acid-cat/spec-ts";
 import type { McpToolAnnotations } from "@acid-cat/spec-ts";
 import { Effect, Fiber, Option, Predicate, Queue, Scope, Stream, SubscriptionRef } from "effect";
 
@@ -46,10 +47,7 @@ export function findHost(): ModelContext | undefined {
 
 const property = (value: unknown, name: string): unknown => (Predicate.hasProperty(value, name) ? value[name] : undefined);
 
-/**
- * `true` if the value has a `registerTool` function. JavaScript cannot check the parameters of a function, so the
- * check stops there, as in the specification of the host (spec/surfaces/webmcp.md#host).
- */
+// JavaScript cannot check function parameters, so the guard stops there (spec/surfaces/webmcp.md#host).
 const isModelContext = (value: unknown): value is ModelContext =>
   Predicate.hasProperty(value, "registerTool") && typeof value.registerTool === "function";
 
@@ -73,7 +71,16 @@ export const install = (session: Session.Session, options: { readonly host?: Mod
     const run = runner(lifetime.signal, context);
     const requests = yield* Queue.sliding<void>(1);
 
-    const toolFor = (id: string): ModelContextTool => webMcpTool(session.catalog, id, (input, callOptions) => run(session.invoke(id, input), callOptions), calls);
+    const toolFor = (id: string): ModelContextTool =>
+      webMcpTool(
+        session.catalog,
+        id,
+        (input, callOptions) =>
+          run(session.invoke(id, input), callOptions).catch((error: unknown) =>
+            error instanceof CallFailureError ? callFailure(error.kind, error.message) : Promise.reject(error),
+          ),
+        calls,
+      );
 
     const pass = Effect.gen(function* () {
       const wanted = new Set<string>();
@@ -125,7 +132,6 @@ export const install = (session: Session.Session, options: { readonly host?: Mod
     return Option.some<Installation>({ status, retry: Queue.offer(requests, undefined).pipe(Effect.asVoid), remove });
   });
 
-/** A change that comes before the first `read` ends is not lost: the follow starts before it. */
 const subscribeThenRead = <A, X>(changes: Stream.Stream<A>, read: Effect.Effect<X>, scope: Scope.Scope): Effect.Effect<Fiber.Fiber<void>> =>
   Effect.gen(function* () {
     const follower = yield* changes.pipe(
