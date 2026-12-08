@@ -8,9 +8,9 @@ import type { CatalogDocument } from "@acid-cat/spec-ts";
 import { Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Stream, SubscriptionRef } from "effect";
 
 import { App, Capability, Event, Session } from "../src/index.ts";
-import { echo, fixture, fixtureLayer, hidden, holdsLayer, position, refuse, Switch, switchLayer, watchersLayer } from "./fixture.ts";
+import { echo, fixture, fixtureLayer, hidden, Holds, holdsLayer, position, refuse, Starts, startsLayer, Switch, switchLayer, Watchers, watchersLayer } from "./fixture.ts";
 
-const withSession = <A, E>(target: string, body: (session: Session.Session) => Effect.Effect<A, E, Switch | Scope.Scope>) =>
+const withSession = <A, E>(target: string, body: (session: Session.Session<Switch | Holds | Watchers | Starts>) => Effect.Effect<A, E, Switch | Scope.Scope>) =>
   Effect.runPromise(
     Effect.scoped(Effect.flatMap(Session.make(fixture, { target }), body)).pipe(Effect.provide(Layer.fresh(fixtureLayer))),
   );
@@ -168,7 +168,7 @@ test("closing a session cancels its calls, and later calls fail as cancelled", a
   const marker = { write: () => Deferred.succeed(holding, undefined), remove: () => Effect.void };
   const scope = await Effect.runPromise(Scope.make());
   const session = await Effect.runPromise(
-    Session.make(fixture, { target: "mcp" }).pipe(Scope.provide(scope), Effect.provide(Layer.fresh(Layer.mergeAll(switchLayer, holdsLayer(marker), watchersLayer())))),
+    Session.make(fixture, { target: "mcp" }).pipe(Scope.provide(scope), Effect.provide(Layer.fresh(Layer.mergeAll(switchLayer, holdsLayer(marker), watchersLayer(), startsLayer)))),
   );
   const held = Effect.runPromise(session.invoke("fixture.hold", { key: "pending", marker: "holding" }));
   await Effect.runPromise(Deferred.await(holding));

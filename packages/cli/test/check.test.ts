@@ -113,6 +113,7 @@ test("with no signal, conform gives the report of its checks", async () => {
       "webmcp: a failure resolves as a result",
       "webmcp: a defect rejects with the kind internal",
       "webmcp: invalid input rejects with the kind invalid-input, as a TypeError",
+      "webmcp: input is validated before a capability starts",
       "webmcp: the signal of the host cancels a call, as an AbortError",
       "webmcp: a tool is removed while its capability is unavailable, and registered again after",
     ],

@@ -245,6 +245,11 @@ func TestConformCLIForwarded(t *testing.T) {
 	assertConforms(t, []string{"--cli", command}, 20)
 }
 
+func TestConformServerStop(t *testing.T) {
+	command := fixtureBinaryPath + " serve-stop"
+	assertConforms(t, []string{"--stop-server", command}, 3)
+}
+
 func waitForFile(t *testing.T, path string, what string) {
 	t.Helper()
 	deadline := time.Now().Add(conformInterruptDeadline)

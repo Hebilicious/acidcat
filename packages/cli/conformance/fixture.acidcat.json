@@ -413,7 +413,8 @@
           "count": {
             "maximum": 100,
             "minimum": 0,
-            "type": "integer"
+            "type": "integer",
+            "x-mcp-header": "Count"
           },
           "cursor": {
             "type": "string"
@@ -674,6 +675,40 @@
         "type": "object"
       }
     },
+    "fixture.repeat": {
+      "description": "Return the input. The items property is a required repeated flag.",
+      "audience": [
+        "cli"
+      ],
+      "input": {
+        "properties": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      }
+    },
     "fixture.signal": {
       "description": "Give an occurrence of fixture.watch to each subscription that watches the key. Return the number of these subscriptions.",
       "audience": [
@@ -710,6 +745,31 @@
       },
       "destructive": false,
       "idempotent": false
+    },
+    "fixture.starts": {
+      "description": "Return how many times fixture.echo and fixture.ticks have started.",
+      "audience": [
+        "app",
+        "mcp",
+        "cli",
+        "api"
+      ],
+      "output": {
+        "properties": {
+          "echo": {
+            "type": "integer"
+          },
+          "ticks": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "echo",
+          "ticks"
+        ],
+        "type": "object"
+      },
+      "readOnly": true
     },
     "fixture.switch.set": {
       "description": "Turn the switch on or off. The switch controls the availability of fixture.toggle.",

@@ -171,10 +171,16 @@ export class WatchersThatIgnoreCancellation extends Watchers {
   }
 }
 
+export class Starts {
+  echo = 0;
+  ticks = 0;
+}
+
 export interface Context {
   readonly switch: Switch;
   readonly holds: Holds;
   readonly watchers: Watchers;
+  readonly starts: Starts;
 }
 
 export const toJsonSchema = (schema: unknown) => {
@@ -205,12 +211,14 @@ const Tag = z.enum(["three", "five"]);
 const Numbered = z.object({ n: z.number().int().min(1).max(100), parity: z.enum(["even", "odd"]), tags: z.array(Tag) });
 const filter = <const Field extends string>(field: Field, values: z.ZodType) => z.strictObject({ field: z.literal(field), op: z.enum(["=", "!="]), values: z.array(values).min(1) });
 const Pages = z.object({
-  count: z.number().int().min(0).max(100),
+  count: z.number().int().min(0).max(100).meta({ "x-mcp-header": "Count" }),
   limit: z.number().int().min(1).max(10).optional(),
   cursor: z.string().optional(),
   where: z.array(z.union([filter("n", Numbered.shape.n), filter("parity", Numbered.shape.parity), filter("tags", Tag)])).optional(),
 });
 const Page = z.object({ items: z.array(Numbered).max(10), nextCursor: z.string().nullable() });
+const StartsOutput = z.object({ echo: z.number().int(), ticks: z.number().int() });
+const Repeat = z.object({ items: z.array(z.string()) });
 const Note = z.object({ text: z.string(), loud: z.boolean().optional() }).meta({ id: "Note" });
 
 const everywhere = ["app", "mcp", "cli", "api"];
@@ -277,14 +285,17 @@ export const fixture = defineApp<Context>({
     api: { surfaces: ["http"] },
   },
   capabilities: [
-    defineCapability({
+    capability({
       id: "fixture.echo",
       description: "Return the input text.",
       audience: everywhere,
       readOnly: true,
       input: Text,
       output: Text,
-      run: (input) => ok(input),
+      run: (input, { context }) => {
+        context.starts.echo += 1;
+        return ok(input);
+      },
     }),
     defineCapability({
       id: "fixture.refuse",
@@ -426,6 +437,22 @@ export const fixture = defineApp<Context>({
       output: Keys,
       run: (_, { context }) => ok({ keys: context.watchers.watching() }),
     }),
+    capability({
+      id: "fixture.starts",
+      description: "Return how many times fixture.echo and fixture.ticks have started.",
+      audience: everywhere,
+      readOnly: true,
+      output: StartsOutput,
+      run: (_, { context }) => ok({ echo: context.starts.echo, ticks: context.starts.ticks }),
+    }),
+    defineCapability({
+      id: "fixture.repeat",
+      description: "Return the input. The items property is a required repeated flag.",
+      audience: ["cli"],
+      input: Repeat,
+      output: Repeat,
+      run: (input) => ok(input),
+    }),
   ],
   events: [
     event({
@@ -438,11 +465,14 @@ export const fixture = defineApp<Context>({
         key: z.string().meta({ "x-mcp-header": "Key" }).optional(),
       }),
       payload: Tick,
-      async *subscribe({ count, gap }, { cursor }) {
-        for (let n = after(cursor); n <= count; n += 1) {
-          const tick = { data: { n }, eventId: String(n), cursor: String(n) };
-          yield n === gap ? { ...tick, truncated: true } : tick;
-        }
+      subscribe({ count, gap }, { context, cursor }) {
+        context.starts.ticks += 1;
+        return (async function* () {
+          for (let n = after(cursor); n <= count; n += 1) {
+            const tick = { data: { n }, eventId: String(n), cursor: String(n) };
+            yield n === gap ? { ...tick, truncated: true } : tick;
+          }
+        })();
       },
     }),
     event({
@@ -507,7 +537,7 @@ export const WEBHOOK_LIMITS = { minTtlMs: 1000, maxSubscriptions: 3 } as const;
 
 export const principalOf = (request: Request): string | undefined => /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
 
-export const options = (holds = new Holds(), watchers = new Watchers()) => ({ context: { switch: new Switch(), holds, watchers }, toJsonSchema, onDefect: () => undefined });
+export const options = (holds = new Holds(), watchers = new Watchers(), starts = new Starts()) => ({ context: { switch: new Switch(), holds, watchers, starts }, toJsonSchema, onDefect: () => undefined });
 
 export const forwardedFixture = (provider: Provider): App<Context> =>
   defineApp<Context>({

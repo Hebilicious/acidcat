@@ -126,4 +126,65 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
       "mcp: events/stream with heartbeatMs: 999999 grants heartbeatMs: 60000 on notifications/events/active",
     ]);
   });
+
+  test("abrupt-server-stop fails all server-stop checks", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({ signal: t.signal, serverStop: server.serverStop("abrupt-server-stop") });
+    assertFailedChecks(results, [
+      "http: stopping the server ends an open SSE subscription with event: complete",
+      "http: stopping the server ends an open WebSocket subscription with complete and closes with 1000",
+      "mcp: stopping the server ends an open events/stream subscription with resultType: complete",
+    ]);
+  });
+
+  test("trust-content-length fails only the streamed body limit checks on HTTP and MCP", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const http = await conform({ signal: t.signal, http: server.httpUrl("trust-content-length") });
+    const mcp = await conform({ signal: t.signal, mcp: server.mcpUrl("trust-content-length") });
+    assertFailedChecks([...http, ...mcp], [
+      "http: a streamed body with no Content-Length over the limit is rejected with 413",
+      "mcp: a streamed body with no Content-Length over the limit is rejected with 413 and -32600",
+    ]);
+  });
+
+  test("run-before-validate fails only the validate-before-start checks across surfaces", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const http = await conform({ signal: t.signal, http: server.httpUrl("run-before-validate") });
+    const mcp = await conform({ signal: t.signal, mcp: server.mcpUrl("run-before-validate") });
+    const cli = await conform({ signal: t.signal, cli: server.cliArgs("run-before-validate") });
+    const webmcp = await conform({ signal: t.signal, webmcp: server.webmcp("run-before-validate") });
+    assertFailedChecks([...http, ...mcp, ...cli, ...webmcp], [
+      "cli: input is validated before a capability or a subscription starts",
+      "http: input is validated before a WebSocket subscription starts",
+      "http: input is validated before a capability starts",
+      "http: input is validated before a subscription starts",
+      "mcp: input is validated before a capability starts",
+      "mcp: input is validated before a subscription starts",
+      "webmcp: input is validated before a capability starts",
+    ]);
+  });
+
+  test("skip-mcp-name-poll fails only the events/poll Mcp-Name header check", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({ signal: t.signal, mcp: server.mcpUrl("skip-mcp-name-poll") });
+    assertFailedChecks(results, [
+      "mcp: events/poll with no Mcp-Name header, or another name, gets 400 and HeaderMismatch",
+    ]);
+  });
+
+  test("skip-integer-mcp-param fails only the integer Mcp-Param header check", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({ signal: t.signal, mcp: server.mcpUrl("skip-integer-mcp-param") });
+    assertFailedChecks(results, [
+      "mcp: the Mcp-Param header of an annotated integer argument must agree with its decimal text",
+    ]);
+  });
+
+  test("optional-required-repeated-flag fails only the required repeated CLI flag check", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({ signal: t.signal, cli: server.cliArgs("optional-required-repeated-flag") });
+    assertFailedChecks(results, [
+      "cli: a required repeated flag must occur at least once, and gives its items",
+    ]);
+  });
 });

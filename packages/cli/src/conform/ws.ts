@@ -13,7 +13,7 @@ import type { HttpWsServerMessage, Occurrence } from "@acid-cat/spec-ts";
 import { WebSocket as NodeWebSocket } from "ws";
 
 import { abortable, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, until } from "./check.ts";
-import type { Checks } from "./check.ts";
+import type { Checks, StartsCounts } from "./check.ts";
 
 const WS_RULE = "spec/surfaces/http.md#websocket-events";
 
@@ -36,7 +36,7 @@ const rawText = (data: unknown): string =>
           ? Buffer.from(data).toString("utf8")
           : "";
 
-async function openWs(url: string, signal: AbortSignal): Promise<WsClient> {
+export async function openWs(url: string, signal: AbortSignal): Promise<WsClient> {
   const socket = new NodeWebSocket(url, HTTP_WS_SUBPROTOCOL);
   const queue: HttpWsServerMessage[] = [];
   const waiters: { readonly resolve: (m: HttpWsServerMessage) => void; readonly reject: (e: Error) => void }[] = [];
@@ -103,7 +103,7 @@ async function openWs(url: string, signal: AbortSignal): Promise<WsClient> {
   };
 }
 
-async function openReadyWs(url: string, signal: AbortSignal): Promise<WsClient> {
+export async function openReadyWs(url: string, signal: AbortSignal): Promise<WsClient> {
   const ws = await openWs(url, signal);
   ws.send(httpWsClientMessage.connectionInit());
   expectEqual(await ws.next(signal), { type: "connection_ack" }, "response to connection_init");
@@ -142,6 +142,8 @@ export async function checkWebSocketEvents(
   base: string,
   watching: (signal: AbortSignal) => Promise<readonly string[]>,
   signalKey: (signal: AbortSignal, key: string, value: string) => Promise<number>,
+  starts: (signal: AbortSignal) => Promise<StartsCounts>,
+  maximumBytes: number,
 ): Promise<void> {
   const url = httpWebSocketUrl(base);
   const count = (keys: readonly string[], key: string) => keys.filter((each) => each === key).length;
@@ -177,6 +179,13 @@ export async function checkWebSocketEvents(
     }),
   );
 
+  await checks.run("complete before connection_ack closes the WebSocket with 4401", WS_RULE, (signal) =>
+    withWs((s) => openWs(url, s), signal, async (ws) => {
+      ws.send(httpWsClientMessage.complete("early"));
+      expectEqual((await ws.closed(signal)).code, HTTP_WS_CLOSE_CODES.unauthorized, "close code");
+    }),
+  );
+
   await checks.run("a second connection_init closes the WebSocket with 4429", WS_RULE, (signal) =>
     withWs((s) => openReadyWs(url, s), signal, async (ws) => {
       ws.send(httpWsClientMessage.connectionInit());
@@ -192,6 +201,28 @@ export async function checkWebSocketEvents(
       });
     }
   });
+
+  await checks.run("invalid connection_init headers close the WebSocket with 4400", WS_RULE, async (signal) => {
+    const cases = [
+      ["non-object headers", JSON.stringify({ type: "connection_init", headers: "bad" })],
+      ["invalid header name", JSON.stringify({ type: "connection_init", headers: { "Bad Name": "x" } })],
+      ["invalid header value", JSON.stringify({ type: "connection_init", headers: { "X-Test": "a\nb" } })],
+      ["non-string header value", JSON.stringify({ type: "connection_init", headers: { "X-Test": 123 } })],
+    ] as const;
+    for (const [label, frame] of cases) {
+      await withWs((s) => openWs(url, s), signal, async (ws) => {
+        ws.send(frame);
+        expectEqual((await ws.closed(signal)).code, HTTP_WS_CLOSE_CODES.badRequest, `close code for ${label}`);
+      });
+    }
+  });
+
+  await checks.run("a WebSocket frame over the size limit closes the WebSocket with 1009", WS_RULE, (signal) =>
+    withWs((s) => openWs(url, s), signal, async (ws) => {
+      ws.send(JSON.stringify({ type: "ping", pad: "a".repeat(maximumBytes) }));
+      expectEqual((await ws.closed(signal)).code, HTTP_WS_CLOSE_CODES.messageTooBig, "close code");
+    }),
+  );
 
   await checks.run("WebSocket subscription refusals send error without ending the connection", WS_RULE, (signal) =>
     withWs((s) => openReadyWs(url, s), signal, async (ws) => {
@@ -308,6 +339,28 @@ export async function checkWebSocketEvents(
       await until("fixture.watching gives dup", () => watching(signal), (keys) => count(keys, key) === 1, signal);
       ws.send(httpWsClientMessage.subscribe("dup", "fixture.watch", { key }));
       expectEqual((await ws.closed(signal)).code, HTTP_WS_CLOSE_CODES.subscriberAlreadyExists, "close code");
+    }),
+  );
+
+  await checks.run("a WebSocket subscription id can be reused after the subscription ends", WS_RULE, (signal) =>
+    withWs((s) => openReadyWs(url, s), signal, async (ws) => {
+      for (const attempt of ["first", "second"]) {
+        ws.send(httpWsClientMessage.subscribe("reuse", "fixture.ticks", { count: 1 }));
+        expectEqual(await ws.next(signal), { type: "subscribed", id: "reuse" }, `subscribed (${attempt})`);
+        expectEqual((await expectNext(ws, signal, "reuse", "fixture.ticks")).data, { n: 1 }, `data (${attempt})`);
+        expectEqual(await ws.next(signal), { type: "complete", id: "reuse" }, `complete (${attempt})`);
+      }
+    }),
+  );
+
+  await checks.run("input is validated before a WebSocket subscription starts", "spec/events.md#subscribing", (signal) =>
+    withWs((s) => openReadyWs(url, s), signal, async (ws) => {
+      const before = await starts(signal);
+      ws.send(httpWsClientMessage.subscribe("bad", "fixture.ticks", { count: 101 }));
+      const answer = await ws.next(signal);
+      expect(answer.type === "error", `expected error for bad, got ${JSON.stringify(answer)}`);
+      expectEqual([answer.id, answer.payload.kind], ["bad", "invalid-input"], "refusal");
+      expectEqual((await starts(signal)).ticks, before.ticks, "fixture.ticks start count after invalid input");
     }),
   );
 }

@@ -218,6 +218,12 @@ fn through_the_command_line() {
     assert_conforms(&["--cli", &command], 20);
 }
 
+#[test]
+fn server_stop_ends_open_subscriptions_as_complete() {
+    let command = format!("{} serve-stop", fixture().display());
+    assert_conforms(&["--stop-server", &command], 3);
+}
+
 #[cfg(unix)]
 struct Interrupted {
     code: Option<i32>,

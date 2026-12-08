@@ -18,10 +18,17 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
+#[derive(Default)]
+struct Starts {
+    echo: AtomicU64,
+    ticks: AtomicU64,
+}
+
 pub struct Fixture {
     switch: watch::Sender<Availability>,
     holds: Holds,
     watchers: Watchers,
+    starts: Starts,
 }
 
 impl Default for Fixture {
@@ -30,6 +37,7 @@ impl Default for Fixture {
             switch: watch::Sender::new(Availability::Available),
             holds: Holds::default(),
             watchers: Watchers::default(),
+            starts: Starts::default(),
         }
     }
 }
@@ -338,13 +346,24 @@ impl Filter {
 
 #[derive(Deserialize, JsonSchema)]
 struct Pages {
-    #[schemars(range(min = 0, max = 100))]
+    #[schemars(range(min = 0, max = 100), extend("x-mcp-header" = "Count"))]
     count: i64,
     #[schemars(range(min = 1, max = 10))]
     limit: Option<i64>,
     cursor: Option<String>,
     #[serde(rename = "where")]
     filters: Option<Vec<Filter>>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct StartsOutput {
+    echo: u64,
+    ticks: u64,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+struct Repeat {
+    items: Vec<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -586,7 +605,10 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                 .read_only()
                 .input::<Text>()
                 .output::<Text>()
-                .run(|input, _| async move { Ok(input) }),
+                .run(|input, call| async move {
+                    call.context().starts.echo.fetch_add(1, Ordering::Relaxed);
+                    Ok(input)
+                }),
         )
         .capability_forwarded_when_given(
             &provider,
@@ -737,6 +759,27 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                 .output::<Keys>()
                 .run(|(), call| async move { Ok(Keys { keys: call.context().watchers.watching() }) }),
         )
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new("fixture.starts", "Return how many times fixture.echo and fixture.ticks have started.")
+                .audience(EVERYWHERE)
+                .read_only()
+                .output::<StartsOutput>()
+                .run(|(), call| async move {
+                    Ok(StartsOutput {
+                        echo: call.context().starts.echo.load(Ordering::Relaxed),
+                        ticks: call.context().starts.ticks.load(Ordering::Relaxed),
+                    })
+                }),
+        )
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new("fixture.repeat", "Return the input. The items property is a required repeated flag.")
+                .audience(["cli"])
+                .input::<Repeat>()
+                .output::<Repeat>()
+                .run(|input, _| async move { Ok(input) }),
+        )
         .event_forwarded_when_given(
             &provider,
             Event::new(
@@ -747,6 +790,7 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
             .input::<Ticks>()
             .payload::<Tick>()
             .subscribe(|Ticks { count, gap, .. }, subscription| {
+                subscription.context().starts.ticks.fetch_add(1, Ordering::Relaxed);
                 let first = after(subscription.cursor());
                 futures::stream::iter((first..=count).map(move |n| {
                     let tick = Emitted::new(Tick { n }).event_id(n.to_string()).cursor(n.to_string());
@@ -928,6 +972,42 @@ async fn main() {
             println!("{}", served.url());
             std::future::pending::<()>().await;
         }
+        Some("serve-stop") => {
+            use acid_cat_core::http::{HttpOptions, HttpSurface};
+            use acid_cat_core::mcp::{McpOptions, McpSurface};
+            let http = HttpSurface::new(
+                app.clone(),
+                context.clone(),
+                HttpOptions {
+                    base: "/api".into(),
+                    ..HttpOptions::default()
+                },
+            );
+            let mcp = McpSurface::new(
+                app.clone(),
+                context.clone(),
+                McpOptions {
+                    poll: poll(),
+                    ..McpOptions::new("fixture", "0.0.0")
+                },
+            );
+            let routes: acid_cat_core::remote::Routes = vec![
+                ("/api".into(), Arc::new(http)),
+                ("/mcp".into(), Arc::new(mcp)),
+            ];
+            let served = acid_cat_core::remote::serve("127.0.0.1:0".parse().unwrap(), routes)
+                .await
+                .expect("the server starts");
+            println!(
+                "{}",
+                json!({
+                    "http": format!("{}/api", served.url()),
+                    "mcp": format!("{}/mcp", served.url()),
+                })
+            );
+            wait_for_shutdown_signal().await;
+            served.close().await;
+        }
         Some("mcp-stdio") => {
             use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
             serve_stdio(
@@ -1049,6 +1129,23 @@ fn poll() -> acid_cat_core::mcp::PollOptions {
     acid_cat_core::mcp::PollOptions {
         buffer_limit: fixture_settings::POLL_BUFFER,
         ..Default::default()
+    }
+}
+
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut terminate = signal(SignalKind::terminate()).expect("SIGTERM listener");
+        let mut interrupt = signal(SignalKind::interrupt()).expect("SIGINT listener");
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
     }
 }
 

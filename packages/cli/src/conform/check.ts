@@ -1,3 +1,5 @@
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { availableParallelism } from "node:os";
 import { setTimeout as pause } from "node:timers/promises";
 
@@ -7,7 +9,7 @@ import type { CatalogDocument, Occurrence, Outcome } from "@acid-cat/spec-ts";
 import { Schema, SchemaRepresentation } from "effect";
 import type { JsonSchema } from "effect";
 
-import { isObject } from "../json.ts";
+import { isObject, memberOf } from "../json.ts";
 
 export interface Check {
   readonly surface: string;
@@ -60,7 +62,7 @@ export const WHOLE_DECIMAL_PAGES = '{"count": 25.0, "limit": 1.0, "where": [{"fi
 
 export const WHOLE_NUMBER_PAGE = { items: pageItems(2, 2), nextCursor: "2" } as const;
 
-export const FRACTION_PAGES = '{"count": 2.5}';
+export const FRACTION_PAGES = '{"count": 25, "limit": 2.5}';
 
 export const idsOf = (target: string): string[] => Object.keys(targetCatalog(fixture, target).capabilities).sort();
 
@@ -257,3 +259,86 @@ export function expectEqual(actual: unknown, expected: unknown, what: string): v
 export const sorted = (values: Iterable<string>): string[] => [...values].sort();
 
 export const FORBIDDEN_ORIGIN = "https://not-allowed.acid-cat.invalid";
+
+export interface StartsCounts {
+  readonly echo: number;
+  readonly ticks: number;
+}
+
+export function startsOf(value: unknown): StartsCounts {
+  const echo = memberOf(value, "echo");
+  const ticks = memberOf(value, "ticks");
+  expect(
+    typeof echo === "number" && Number.isSafeInteger(echo) && typeof ticks === "number" && Number.isSafeInteger(ticks),
+    `fixture.starts must give integer echo and ticks counts, got ${JSON.stringify(value)}`,
+  );
+  return { echo, ticks };
+}
+
+export interface ChunkedResponse {
+  readonly status: number;
+  readonly headers: Headers;
+  readonly text: string;
+}
+
+const CHUNK_SIZE = 65_536;
+
+export function postChunked(
+  targetUrl: string,
+  byteLength: number,
+  headers: Readonly<Record<string, string>>,
+  signal: AbortSignal,
+): Promise<ChunkedResponse> {
+  const parsed = new URL(targetUrl);
+  const send = parsed.protocol === "https:" ? httpsRequest : httpRequest;
+  return abortable(
+    new Promise<ChunkedResponse>((resolve, reject) => {
+      let responded = false;
+      let stopped = false;
+      const req = send(
+        parsed,
+        { method: "POST", headers: { "Content-Type": "application/json", "Transfer-Encoding": "chunked", ...headers } },
+        (res) => {
+          responded = true;
+          stopped = true;
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () => {
+            const responseHeaders = new Headers();
+            for (let index = 0; index + 1 < res.rawHeaders.length; index += 2) {
+              responseHeaders.append(res.rawHeaders[index] ?? "", res.rawHeaders[index + 1] ?? "");
+            }
+            resolve({ status: res.statusCode ?? 0, headers: responseHeaders, text: Buffer.concat(chunks).toString("utf8") });
+          });
+          res.on("error", reject);
+        },
+      );
+      const onAbort = () => {
+        stopped = true;
+        req.destroy();
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      req.on("error", (error) => {
+        stopped = true;
+        if (!responded) reject(error);
+      });
+      req.on("close", () => signal.removeEventListener("abort", onAbort));
+
+      const block = Buffer.alloc(CHUNK_SIZE, 0x20);
+      let remaining = byteLength;
+      const writeNext = () => {
+        while (!stopped && remaining > 0) {
+          const piece = remaining >= CHUNK_SIZE ? block : block.subarray(0, remaining);
+          remaining -= piece.byteLength;
+          if (!req.write(piece)) {
+            req.once("drain", writeNext);
+            return;
+          }
+        }
+        if (!stopped) req.end();
+      };
+      writeNext();
+    }),
+    signal,
+  );
+}

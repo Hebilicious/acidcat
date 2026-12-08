@@ -39,6 +39,8 @@ type Fixture struct {
 	switchWatch *acidcat.Watch[acidcat.Availability]
 	holds       *holds
 	watchers    *watchers
+	startsEcho  atomic.Int64
+	startsTicks atomic.Int64
 }
 
 func newFixture(blocks bool) *Fixture {
@@ -353,6 +355,15 @@ type pageOutput struct {
 	NextCursor acidcat.Nullable[string] `json:"nextCursor"`
 }
 
+type startsOutput struct {
+	Echo  int64 `json:"echo"`
+	Ticks int64 `json:"ticks"`
+}
+
+type repeatPayload struct {
+	Items []string `json:"items"`
+}
+
 func afterCursor(cursor string, has bool) int64 {
 	if !has {
 		return 1
@@ -514,7 +525,7 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 		"additionalProperties": false,
 		"required":             []any{"count"},
 		"properties": map[string]any{
-			"count":  map[string]any{"type": "integer", "minimum": float64(0), "maximum": float64(100)},
+			"count":  map[string]any{"type": "integer", "minimum": float64(0), "maximum": float64(100), "x-mcp-header": "Count"},
 			"limit":  map[string]any{"type": "integer", "minimum": float64(1), "maximum": float64(10)},
 			"cursor": map[string]any{"type": "string"},
 			"where": map[string]any{
@@ -614,7 +625,8 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 		Capability(wrapCap(provider,
 			acidcat.NewCapability[*Fixture, textPayload, textPayload, acidcat.NoFailure](
 				"fixture.echo", "Return the input text.",
-			).Audience(everywhere...).ReadOnly().Run(func(_ context.Context, in textPayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (textPayload, error) {
+			).Audience(everywhere...).ReadOnly().Run(func(_ context.Context, in textPayload, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (textPayload, error) {
+				call.Context().startsEcho.Add(1)
 				return in, nil
 			}),
 		)).
@@ -759,11 +771,31 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 					return keysOutput{Keys: call.Context().watchers.watching()}, nil
 				}),
 		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, acidcat.NoInput, startsOutput, acidcat.NoFailure](
+				"fixture.starts", "Return how many times fixture.echo and fixture.ticks have started.",
+			).Audience(everywhere...).ReadOnly().
+				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (startsOutput, error) {
+					return startsOutput{
+						Echo:  call.Context().startsEcho.Load(),
+						Ticks: call.Context().startsTicks.Load(),
+					}, nil
+				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, repeatPayload, repeatPayload, acidcat.NoFailure](
+				"fixture.repeat", "Return the input. The items property is a required repeated flag.",
+			).Audience("cli").
+				Run(func(_ context.Context, in repeatPayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (repeatPayload, error) {
+					return in, nil
+				}),
+		)).
 		Event(wrapEvent(provider,
 			acidcat.NewEvent[*Fixture, ticksInput, tickPayload](
 				"fixture.ticks",
 				"Give the occurrences n = 1 to count, with the eventId and the cursor String(n), then end. With a cursor c, start at c + 1. With a gap g, the occurrence n = g has truncated: true, as if the source skipped occurrences before it. The key changes nothing: it gives the subscriptions of each test their own input.",
 			).Audience(everywhere...).Subscribe(func(ctx context.Context, in ticksInput, sub *acidcat.Subscription[*Fixture], emit func(acidcat.Emitted[tickPayload]) error) error {
+				sub.Context().startsTicks.Add(1)
 				cursor, hasCursor := sub.Cursor()
 				first := afterCursor(cursor, hasCursor)
 				for n := first; n <= in.Count; n++ {
@@ -964,6 +996,36 @@ func main() {
 		}
 		fmt.Println(served.URL())
 		select {}
+
+	case "serve-stop":
+		httpOpts := httpapi.DefaultOptions()
+		httpOpts.Base = "/api"
+		apiSurf := httpapi.NewSurface(app, appCtx, httpOpts)
+
+		mcpOpts := mcp.NewOptions("fixture", "0.0.0")
+		mcpOpts.Poll = pollOptions()
+		mcpSurf := mcp.NewSurface(app, appCtx, mcpOpts)
+
+		routes := []remote.Route{
+			{Prefix: "/api", Handler: apiSurf},
+			{Prefix: "/mcp", Handler: mcpSurf},
+		}
+		served, err := remote.Serve("127.0.0.1:0", routes)
+		if err != nil {
+			panic(err)
+		}
+		out, err := json.Marshal(map[string]string{
+			"http": served.URL() + "/api",
+			"mcp":  served.URL() + "/mcp",
+		})
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(string(out))
+		sigCh := make(chan os.Signal, 2)
+		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+		<-sigCh
+		served.Close()
 
 	case "mcp-stdio":
 		opts := mcp.NewStdioOptions("fixture", "0.0.0")

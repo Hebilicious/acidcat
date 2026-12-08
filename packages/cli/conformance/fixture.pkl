@@ -232,7 +232,7 @@ capabilities {
       type = "object"
       required { "count" }
       properties {
-        count { type = "integer"; minimum = 0; maximum = 100 }
+        count { type = "integer"; minimum = 0; maximum = 100; `x-mcp-header` = "Count" }
         limit { type = "integer"; minimum = 1; maximum = 10 }
         cursor { type = "string" }
         where = module.where(numbered)
@@ -271,6 +271,37 @@ capabilities {
     audience = allTargets
     readOnly = true
     output = keys
+  }
+  ["fixture.starts"] {
+    description = "Return how many times fixture.echo and fixture.ticks have started."
+    audience = allTargets
+    readOnly = true
+    output {
+      type = "object"
+      required { "echo"; "ticks" }
+      properties {
+        echo { type = "integer" }
+        ticks { type = "integer" }
+      }
+    }
+  }
+  ["fixture.repeat"] {
+    description = "Return the input. The items property is a required repeated flag."
+    audience { "cli" }
+    input {
+      type = "object"
+      required { "items" }
+      properties {
+        items { type = "array"; items { type = "string" } }
+      }
+    }
+    output {
+      type = "object"
+      required { "items" }
+      properties {
+        items { type = "array"; items { type = "string" } }
+      }
+    }
   }
 }
 
