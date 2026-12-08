@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
@@ -156,4 +159,107 @@ func TestClientURLValidationAndSSELineEndings(t *testing.T) {
 		}
 		_ = ln.Close()
 	}
+}
+
+func TestHTTPClientCancellation(t *testing.T) {
+	startRawHTTP := func(t *testing.T, response string, hold <-chan struct{}) string {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			buf := make([]byte, 4096)
+			_, _ = conn.Read(buf)
+			_, _ = conn.Write([]byte(response))
+			if hold != nil {
+				<-hold
+			}
+		}()
+		return "http://" + ln.Addr().String() + "/cli"
+	}
+
+	t.Run("cancelling an SSE subscription ends cleanly instead of broken connection", func(t *testing.T) {
+		hold := make(chan struct{})
+		defer close(hold)
+		base := startRawHTTP(t, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: next\ndata: {\"eventId\":\"1\",\"name\":\"e\",\"timestamp\":\"t\",\"data\":{}}\n\n", hold)
+
+		client, _ := httpapi.NewClient(base)
+		subCtx, cancel := context.WithCancel(context.Background())
+		occ, cf := client.Subscribe(subCtx, "e", map[string]any{}, acidcat.SubscribeOptions{})
+		if cf != nil {
+			t.Fatalf("subscribe failed: %v", cf)
+		}
+		item, ok, err := occ.Next(subCtx)
+		if !ok || err != nil || item.EventID != "1" {
+			t.Fatalf("expected first event, got %+v %v %v", item, ok, err)
+		}
+		cancel()
+		<-occ.Ended()
+		_, ok, err = occ.Next(context.Background())
+		if ok || err != nil {
+			t.Fatalf("expected clean end after cancellation, got ok=%v err=%v", ok, err)
+		}
+	})
+
+	t.Run("closing an SSE stream without cancellation still reports internal error", func(t *testing.T) {
+		base := startRawHTTP(t, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n", nil)
+
+		client, _ := httpapi.NewClient(base)
+		occ, cf := client.Subscribe(context.Background(), "e", map[string]any{}, acidcat.SubscribeOptions{})
+		if cf != nil {
+			t.Fatalf("subscribe failed: %v", cf)
+		}
+		_, ok, err := occ.Next(context.Background())
+		if ok {
+			t.Fatal("expected stream to end")
+		}
+		callFail, isCF := err.(*acidcat.CallFailure)
+		if !isCF || callFail.Kind != acidcat.KindInternal {
+			t.Fatalf("expected KindInternal on uncancelled drop, got %v", err)
+		}
+	})
+
+	t.Run("cancelling while waiting for WebSocket connection_ack returns cancelled", func(t *testing.T) {
+		initReceived := make(chan struct{})
+		hold := make(chan struct{})
+		defer close(hold)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+				Subprotocols: []string{"acid-cat.v1"},
+			})
+			if err != nil {
+				return
+			}
+			defer conn.CloseNow()
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+			close(initReceived)
+			<-hold
+		}))
+		defer srv.Close()
+
+		client, err := httpapi.NewClient(srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wsClient := client.Events(httpapi.EventTransportWebSocket)
+		subCtx, cancel := context.WithCancel(context.Background())
+		go func() {
+			<-initReceived
+			cancel()
+		}()
+		_, cf := wsClient.Subscribe(subCtx, "e", map[string]any{}, acidcat.SubscribeOptions{})
+		if cf == nil || cf.Kind != acidcat.KindCancelled {
+			t.Fatalf("expected cancelled failure during WS handshake, got %+v", cf)
+		}
+	})
 }

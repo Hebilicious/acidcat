@@ -177,7 +177,7 @@ func (c *Client) Capabilities(ctx context.Context) ([]acidcat.CapabilityAvailabi
 	}
 	defer resp.Body.Close()
 
-	status, body, cf := readJSONResponse(resp)
+	status, body, cf := readJSONResponse(ctx, resp)
 	if cf != nil {
 		return nil, cf
 	}
@@ -226,7 +226,7 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 	}
 	defer resp.Body.Close()
 
-	status, body, cf := readJSONResponse(resp)
+	status, body, cf := readJSONResponse(ctx, resp)
 	if cf != nil {
 		return acidcat.CallFailureOutcome(cf)
 	}
@@ -257,7 +257,7 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 
 func (c *Client) Subscribe(ctx context.Context, id string, input any, options acidcat.SubscribeOptions) (*acidcat.Occurrences, *acidcat.CallFailure) {
 	if ctx.Err() != nil {
-		return nil, acidcat.NewCallFailure(acidcat.KindCancelled, "The subscription was cancelled.")
+		return nil, subscriptionCancelled()
 	}
 	var maxAgeMs *uint64
 	if options.MaxAgeMs != nil {
@@ -279,14 +279,7 @@ func (c *Client) Subscribe(ctx context.Context, id string, input any, options ac
 	if err != nil {
 		return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error())
 	}
-	streamCtx, streamCancel := context.WithCancel(context.Background())
-	go func() {
-		select {
-		case <-ctx.Done():
-			streamCancel()
-		case <-streamCtx.Done():
-		}
-	}()
+	streamCtx, streamCancel := context.WithCancel(ctx)
 
 	resp, cf := c.send(streamCtx, http.MethodPost, path, rawBody, options.Cursor)
 	if cf != nil {
@@ -295,7 +288,7 @@ func (c *Client) Subscribe(ctx context.Context, id string, input any, options ac
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		_, body, rcf := readJSONResponse(resp)
+		_, body, rcf := readJSONResponse(streamCtx, resp)
 		streamCancel()
 		if rcf != nil {
 			return nil, rcf
@@ -317,13 +310,13 @@ func (c *Client) Subscribe(ctx context.Context, id string, input any, options ac
 		defer markEnded()
 		defer resp.Body.Close()
 		defer streamCancel()
-		readSSEStream(resp.Body, push, end)
+		readSSEStream(streamCtx, resp.Body, push, end)
 	}()
 
 	return occ, nil
 }
 
-func readSSEStream(body io.Reader, push func(acidcat.Occurrence, int), end func(*acidcat.CallFailure)) {
+func readSSEStream(ctx context.Context, body io.Reader, push func(acidcat.Occurrence, int), end func(*acidcat.CallFailure)) {
 	const limit = 1 << 20
 	var buf []byte
 	var eventName string
@@ -403,7 +396,11 @@ func readSSEStream(body io.Reader, push func(acidcat.Occurrence, int), end func(
 				processLines(true)
 			}
 			if !ended {
-				end(brokenConnection())
+				if ctx.Err() != nil {
+					end(nil)
+				} else {
+					end(brokenConnection())
+				}
 			}
 			return
 		}
@@ -518,7 +515,7 @@ func (c *Client) acquireWS(ctx context.Context) (*wsClientConn, *acidcat.CallFai
 	conn, _, err := websocket.Dial(ctx, wsURL, dialOpts)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, acidcat.NewCallFailure(acidcat.KindCancelled, "The subscription was cancelled.")
+			return nil, subscriptionCancelled()
 		}
 		return nil, unreachable()
 	}
@@ -535,6 +532,9 @@ func (c *Client) acquireWS(ctx context.Context) (*wsClientConn, *acidcat.CallFai
 	initBytes, _ := json.Marshal(initMsg)
 	if err := conn.Write(ctx, websocket.MessageText, initBytes); err != nil {
 		_ = conn.CloseNow()
+		if ctx.Err() != nil {
+			return nil, subscriptionCancelled()
+		}
 		return nil, brokenConnection()
 	}
 
@@ -542,6 +542,9 @@ func (c *Client) acquireWS(ctx context.Context) (*wsClientConn, *acidcat.CallFai
 		mt, data, err := conn.Read(ctx)
 		if err != nil {
 			_ = conn.CloseNow()
+			if ctx.Err() != nil {
+				return nil, subscriptionCancelled()
+			}
 			return nil, wsCloseRefusal(err)
 		}
 		if mt != websocket.MessageText {
@@ -559,6 +562,9 @@ func (c *Client) acquireWS(ctx context.Context) (*wsClientConn, *acidcat.CallFai
 		case "ping":
 			if err := conn.Write(ctx, websocket.MessageText, []byte(facts.HTTPWSPong)); err != nil {
 				_ = conn.CloseNow()
+				if ctx.Err() != nil {
+					return nil, subscriptionCancelled()
+				}
 				return nil, brokenConnection()
 			}
 		case "pong":
@@ -786,7 +792,7 @@ func (c *Client) subscribeWS(ctx context.Context, event string, input any, curso
 	select {
 	case <-ctx.Done():
 		occ.Cancel()
-		return nil, acidcat.NewCallFailure(acidcat.KindCancelled, "The subscription was cancelled.")
+		return nil, subscriptionCancelled()
 	case startFail := <-startCh:
 		if startFail != nil {
 			occ.Cancel()
@@ -822,9 +828,12 @@ func pathSegment(id string) string {
 	return b.String()
 }
 
-func readJSONResponse(resp *http.Response) (int, any, *acidcat.CallFailure) {
+func readJSONResponse(ctx context.Context, resp *http.Response) (int, any, *acidcat.CallFailure) {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maximumAnswerBytes+1))
 	if err != nil {
+		if ctx.Err() != nil {
+			return 0, nil, acidcat.CancelledCallFailure()
+		}
 		return 0, nil, brokenConnection()
 	}
 	if len(data) > maximumAnswerBytes {
@@ -861,4 +870,8 @@ func notAnAnswer() *acidcat.CallFailure {
 
 func brokenConnection() *acidcat.CallFailure {
 	return acidcat.NewCallFailure(acidcat.KindInternal, "The connection to the server broke.")
+}
+
+func subscriptionCancelled() *acidcat.CallFailure {
+	return acidcat.NewCallFailure(acidcat.KindCancelled, "The subscription was cancelled.")
 }
