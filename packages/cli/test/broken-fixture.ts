@@ -1,15 +1,22 @@
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
+
 import { httpWebSocketOf } from "@acid-cat/shared-ts/http-ws";
-import type { HttpWebSocketHandler } from "@acid-cat/shared-ts/http-ws";
+import type { HttpWebSocket, HttpWebSocketHandler } from "@acid-cat/shared-ts/http-ws";
+import { attachNodeWebSockets } from "@acid-cat/shared-ts/node-ws";
+import { encodeMcpHeaderValue } from "@acid-cat/spec-ts";
 
 import { createSession, httpHandler, installWebMcp, mcpHandler, memoryAttachmentStore } from "../../core-ts/src/index.ts";
 import type { HttpHandler, McpHandler } from "../../core-ts/src/index.ts";
-import { Holds, HoldsThatIgnoreCancellation, options, Watchers, WatchersThatIgnoreCancellation } from "../../core-ts/test/fixture.ts";
+import { Holds, HoldsThatIgnoreCancellation, options, Starts, Watchers, WatchersThatIgnoreCancellation } from "../../core-ts/test/fixture.ts";
 import type { Marker } from "../../core-ts/test/fixture.ts";
 import { fixture } from "../../core-ts/test/fixture-skills.ts";
 import { serve } from "../src/conform/serve.ts";
 import type { WebHandler } from "../src/conform/serve.ts";
+import type { StoppableServer } from "../src/conform/server-stop.ts";
 import type { WebMcpInstall } from "../src/conform/webmcp.ts";
-import { isObject } from "../src/json.ts";
+import { isObject, memberOf } from "../src/json.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
 export const FAULTS = [
@@ -20,6 +27,12 @@ export const FAULTS = [
   "end-call-twice",
   "occurrence-after-end",
   "wrong-heartbeat-grant",
+  "abrupt-server-stop",
+  "trust-content-length",
+  "run-before-validate",
+  "skip-mcp-name-poll",
+  "skip-integer-mcp-param",
+  "optional-required-repeated-flag",
 ] as const;
 
 export type Fault = (typeof FAULTS)[number];
@@ -36,20 +49,26 @@ class HoldsThatCancelOthers extends Holds {
   }
 }
 
-export function faultOptions(fault: Fault, { marker }: { readonly marker?: Marker } = {}) {
+export function faultOptions(fault: Fault, { marker, starts = new Starts() }: { readonly marker?: Marker; readonly starts?: Starts } = {}) {
   switch (fault) {
     case "ignore-call-cancellation":
-      return options(new HoldsThatIgnoreCancellation(marker), new Watchers(marker));
+      return options(new HoldsThatIgnoreCancellation(marker), new Watchers(marker), starts);
     case "ignore-event-cancellation":
-      return options(new Holds(marker), new WatchersThatIgnoreCancellation(marker, { keepAlive: marker !== undefined }));
+      return options(new Holds(marker), new WatchersThatIgnoreCancellation(marker, { keepAlive: marker !== undefined }), starts);
     case "without-marker":
-      return options(new Holds(), new Watchers(marker));
+      return options(new Holds(), new Watchers(marker), starts);
     case "cancel-other-call":
-      return options(new HoldsThatCancelOthers(marker), new Watchers(marker));
+      return options(new HoldsThatCancelOthers(marker), new Watchers(marker), starts);
     case "end-call-twice":
     case "occurrence-after-end":
     case "wrong-heartbeat-grant":
-      return options(new Holds(marker), new Watchers(marker));
+    case "abrupt-server-stop":
+    case "trust-content-length":
+    case "run-before-validate":
+    case "skip-mcp-name-poll":
+    case "skip-integer-mcp-param":
+    case "optional-required-repeated-flag":
+      return options(new Holds(marker), new Watchers(marker), starts);
   }
 }
 
@@ -151,17 +170,286 @@ function wrapWrongHeartbeatGrant(inner: WebHandler): WebHandler {
   };
 }
 
+function parseJsonBody(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+class InvalidTickCountingSocket implements HttpWebSocket {
+  readonly #inner: HttpWebSocket;
+  readonly #starts: Starts;
+
+  constructor(inner: HttpWebSocket, starts: Starts) {
+    this.#inner = inner;
+    this.#starts = starts;
+  }
+
+  send(data: string): void {
+    this.#inner.send(data);
+  }
+
+  close(code?: number, reason?: string): void {
+    this.#inner.close(code, reason);
+  }
+
+  addEventListener(type: "message", listener: (event: { readonly data: unknown }) => void): void;
+  addEventListener(type: "close", listener: (event: { readonly code: number; readonly reason: string }) => void): void;
+  addEventListener(type: "error", listener: () => void): void;
+  addEventListener(
+    type: "message" | "close" | "error",
+    listener:
+      | ((event: { readonly data: unknown }) => void)
+      | ((event: { readonly code: number; readonly reason: string }) => void)
+      | (() => void),
+  ): void {
+    if (type === "message") {
+      this.#inner.addEventListener("message", (event) => {
+        if (typeof event.data === "string") {
+          const parsed = parseJsonBody(event.data);
+          if (isObject(parsed) && parsed.type === "subscribe" && parsed.event === "fixture.ticks") {
+            const count = memberOf(parsed.input, "count");
+            if (typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > 100) {
+              this.#starts.ticks += 1;
+            }
+          }
+        }
+        Reflect.apply(listener, undefined, [event]);
+      });
+    } else if (type === "close") {
+      this.#inner.addEventListener("close", (event) => {
+        Reflect.apply(listener, undefined, [event]);
+      });
+    } else {
+      this.#inner.addEventListener("error", () => {
+        Reflect.apply(listener, undefined, []);
+      });
+    }
+  }
+}
+
+async function forwardWithBody(
+  inner: WebHandler,
+  request: Request,
+  body: Uint8Array<ArrayBuffer>,
+  headers: Headers = new Headers(request.headers),
+): Promise<Response> {
+  // Node.js undici links Request.signal through a WeakRef; hold request.signal until inner settles so GC cannot sever abort propagation.
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(request.signal.reason);
+  if (request.signal.aborted) onAbort();
+  else request.signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await inner(new Request(request.url, { method: request.method, headers, body, signal: controller.signal }));
+  } finally {
+    request.signal.removeEventListener("abort", onAbort);
+  }
+}
+
+function wrapRunBeforeValidateHttp(inner: HttpHandler, base: string, starts: Starts): WebHandler {
+  const handler: WebHandler = async (request) => {
+    if (request.method !== "POST") return inner(request);
+    const pathname = new URL(request.url).pathname;
+    if (pathname !== `${base}/capabilities/fixture.echo` && pathname !== `${base}/events/fixture.ticks`) return inner(request);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const text = new TextDecoder().decode(bytes);
+    const parsed = parseJsonBody(text);
+    if (pathname === `${base}/capabilities/fixture.echo` && isObject(parsed) && typeof parsed.text !== "string") {
+      starts.echo += 1;
+    } else if (pathname === `${base}/events/fixture.ticks` && isObject(parsed) && (typeof parsed.count !== "number" || !Number.isInteger(parsed.count) || parsed.count < 0 || parsed.count > 100)) {
+      starts.ticks += 1;
+    }
+    return forwardWithBody(inner, request, bytes);
+  };
+  const ws = httpWebSocketOf(inner);
+  if (ws !== undefined) {
+    attachHttpWebSocket(handler, {
+      screenWebSocket: ws.screenWebSocket,
+      webSocket: (request, socket) => ws.webSocket(request, new InvalidTickCountingSocket(socket, starts)),
+    });
+  }
+  return handler;
+}
+
+function wrapRunBeforeValidateMcp(inner: WebHandler, starts: Starts): WebHandler {
+  return async (request) => {
+    if (request.method !== "POST" || request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json") !== true) {
+      return inner(request);
+    }
+    const mcpName = request.headers.get("Mcp-Name");
+    if (mcpName !== "fixture.echo" && mcpName !== "fixture.ticks") return inner(request);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const parsed = parseJsonBody(new TextDecoder().decode(bytes));
+    if (isObject(parsed) && isObject(parsed.params)) {
+      const method = parsed.method;
+      const name = parsed.params.name;
+      const args = parsed.params.arguments;
+      if (method === "tools/call" && name === "fixture.echo" && isObject(args) && typeof args.text !== "string") {
+        starts.echo += 1;
+      } else if ((method === "events/stream" || method === "events/poll") && name === "fixture.ticks" && isObject(args)) {
+        const count = args.count;
+        if (typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > 100) {
+          starts.ticks += 1;
+        }
+      }
+    }
+    return forwardWithBody(inner, request, bytes);
+  };
+}
+
+function wrapRewriteMcpHeaders(
+  inner: WebHandler,
+  matches: (request: Request) => boolean,
+  rewrite: (parsed: Record<string, unknown>, headers: Headers) => void,
+): WebHandler {
+  return async (request) => {
+    if (
+      request.method !== "POST" ||
+      request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json") !== true ||
+      !matches(request)
+    ) {
+      return inner(request);
+    }
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const text = new TextDecoder().decode(bytes);
+    const parsed = parseJsonBody(text);
+    const headers = new Headers(request.headers);
+    if (isObject(parsed)) rewrite(parsed, headers);
+    return forwardWithBody(inner, request, bytes, headers);
+  };
+}
+
 function httpForFault(fault: Fault, base: string): WebHandler {
-  const inner = httpHandler(fixture, { allowedOrigins: [], base, attachments: { store: memoryAttachmentStore(), maximumBytes: 1_048_576 }, ...faultOptions(fault) });
+  const attachments = { store: memoryAttachmentStore(), maximumBytes: 1_048_576 };
+  if (fault === "trust-content-length") {
+    const shared = faultOptions(fault);
+    const strict = httpHandler(fixture, { allowedOrigins: [], base, attachments, ...shared });
+    const permissive = httpHandler(fixture, { allowedOrigins: [], base, attachments, maximumBytes: 10 * 1024 * 1024, ...shared });
+    return wrapHttp(strict, (request, next) => (request.headers.has("content-length") ? next(request) : permissive(request)));
+  }
+  const starts = new Starts();
+  const inner = httpHandler(fixture, { allowedOrigins: [], base, attachments, ...faultOptions(fault, { starts }) });
   if (fault === "end-call-twice") return wrapEndCallTwice(inner, base);
   if (fault === "occurrence-after-end") return wrapOccurrenceAfterEnd(inner, base);
+  if (fault === "run-before-validate") return wrapRunBeforeValidateHttp(inner, base, starts);
   return inner;
 }
 
 function mcpForFault(fault: Fault): { readonly handler: WebHandler; readonly close: () => Promise<void> } {
-  const inner: McpHandler = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], attachments: { store: memoryAttachmentStore() }, ...faultOptions(fault) });
-  const handler: WebHandler = fault === "wrong-heartbeat-grant" ? wrapWrongHeartbeatGrant(inner) : inner;
+  const attachments = { store: memoryAttachmentStore() };
+  if (fault === "trust-content-length") {
+    const shared = faultOptions(fault);
+    const strict: McpHandler = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], attachments, ...shared });
+    const permissive: McpHandler = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], attachments, maximumBytes: 10 * 1024 * 1024, ...shared });
+    const handler: WebHandler = (request) => (request.headers.has("content-length") ? strict(request) : permissive(request));
+    return { handler, close: async () => void (await Promise.all([strict.close(), permissive.close()])) };
+  }
+  const starts = new Starts();
+  const inner: McpHandler = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], attachments, ...faultOptions(fault, { starts }) });
+  let handler: WebHandler = inner;
+  if (fault === "wrong-heartbeat-grant") {
+    handler = wrapWrongHeartbeatGrant(inner);
+  } else if (fault === "run-before-validate") {
+    handler = wrapRunBeforeValidateMcp(inner, starts);
+  } else if (fault === "skip-mcp-name-poll") {
+    handler = wrapRewriteMcpHeaders(
+      inner,
+      (request) => request.headers.get("Mcp-Method") === "events/poll",
+      (parsed, headers) => {
+        if (parsed.method === "events/poll" && isObject(parsed.params) && typeof parsed.params.name === "string") {
+          headers.set("Mcp-Name", encodeMcpHeaderValue(parsed.params.name));
+        }
+      },
+    );
+  } else if (fault === "skip-integer-mcp-param") {
+    handler = wrapRewriteMcpHeaders(
+      inner,
+      (request) => request.headers.get("Mcp-Method") === "tools/call" && request.headers.get("Mcp-Name") === "fixture.pages",
+      (parsed, headers) => {
+        if (parsed.method === "tools/call" && isObject(parsed.params) && parsed.params.name === "fixture.pages" && isObject(parsed.params.arguments)) {
+          const count = parsed.params.arguments.count;
+          if (typeof count === "number" && Number.isSafeInteger(count)) {
+            headers.set("Mcp-Param-Count", String(count));
+          }
+        }
+      },
+    );
+  }
   return { handler, close: () => inner.close() };
+}
+
+async function startAbruptStopServer(): Promise<StoppableServer> {
+  const shared = options();
+  const attachments = { store: memoryAttachmentStore(), maximumBytes: 1_048_576 };
+  const mcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], attachments, ...shared });
+  const http = httpHandler(fixture, { allowedOrigins: [], base: "/api", attachments, ...shared });
+  const routes: Record<string, WebHandler> = { "/mcp": mcp, "/api": http };
+  const prefixes = Object.keys(routes).sort((a, b) => b.length - a.length);
+  const route = (pathname: string) => {
+    const prefix = prefixes.find((candidate) => candidate === "/" || pathname === candidate || pathname.startsWith(`${candidate}/`));
+    return prefix === undefined ? undefined : routes[prefix];
+  };
+  const neverClosing = new AbortController();
+  const server = createServer({ keepAliveTimeout: 0 }, (incoming: IncomingMessage, outgoing: ServerResponse) => {
+    void (async () => {
+      const url = new URL(incoming.url ?? "/", `http://${incoming.headers.host ?? "127.0.0.1"}`);
+      const handler = route(url.pathname);
+      if (handler === undefined) {
+        outgoing.writeHead(404).end();
+        return;
+      }
+      const abort = new AbortController();
+      outgoing.on("close", () => {
+        if (!outgoing.writableFinished) abort.abort();
+      });
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(incoming.headers)) {
+        if (Array.isArray(value)) value.forEach((item) => headers.append(name, item));
+        else if (value !== undefined) headers.set(name, value);
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of incoming) {
+        if (chunk instanceof Uint8Array) chunks.push(Buffer.from(chunk));
+      }
+      const body = incoming.method !== "GET" && incoming.method !== "HEAD" ? Buffer.concat(chunks) : undefined;
+      const response = await handler(new Request(url, { method: incoming.method ?? "GET", headers, ...(body === undefined ? {} : { body }), signal: abort.signal }));
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+      if (response.body === null) {
+        outgoing.end();
+        return;
+      }
+      outgoing.flushHeaders();
+      const reader = response.body.getReader();
+      abort.signal.addEventListener("abort", () => void reader.cancel().catch(() => undefined), { once: true });
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) outgoing.write(chunk.value);
+      outgoing.end();
+    })().catch(() => {
+      if (!outgoing.headersSent) outgoing.writeHead(500);
+      outgoing.end();
+    });
+  });
+  const sockets = new Set<Socket>();
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  attachNodeWebSockets(server, route, neverClosing.signal);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  return {
+    http: `${baseUrl}/api`,
+    mcp: `${baseUrl}/mcp`,
+    stop: async () => {
+      for (const socket of sockets) socket.destroy();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await mcp.close();
+    },
+  };
 }
 
 export interface BrokenFixture {
@@ -170,6 +458,7 @@ export interface BrokenFixture {
   cliArgs(fault: Fault): readonly string[];
   mcpStdioArgs(fault: Fault): readonly string[];
   webmcp(fault: Fault): WebMcpInstall;
+  serverStop(fault: Fault): () => Promise<StoppableServer>;
   close(): Promise<void>;
 }
 
@@ -193,13 +482,36 @@ export async function startBrokenFixture(): Promise<BrokenFixture> {
     cliArgs: (fault) => [process.execPath, bundledProgram("test/broken-fixture-program.ts"), "cli", fault],
     mcpStdioArgs: (fault) => [process.execPath, bundledProgram("test/broken-fixture-program.ts"), "mcp-stdio", fault],
     webmcp: (fault) => (modelContext) => {
-      const session = createSession(fixture, { target: "app", ...faultOptions(fault) });
-      const installation = installWebMcp(session, { host: modelContext });
+      const starts = new Starts();
+      const session = createSession(fixture, { target: "app", ...faultOptions(fault, { starts }) });
+      const wrappedHost =
+        fault === "run-before-validate"
+          ? {
+              registerTool(tool: Parameters<typeof modelContext.registerTool>[0], registerOptions: Parameters<typeof modelContext.registerTool>[1]) {
+                if (tool.name !== "fixture.echo") return modelContext.registerTool(tool, registerOptions);
+                return modelContext.registerTool(
+                  {
+                    ...tool,
+                    execute: (input, execOptions) => {
+                      if (!isObject(input) || typeof input.text !== "string") starts.echo += 1;
+                      return tool.execute(input, execOptions);
+                    },
+                  },
+                  registerOptions,
+                );
+              },
+            }
+          : modelContext;
+      const installation = installWebMcp(session, { host: wrappedHost });
       if (installation === undefined) throw new Error("installWebMcp returned undefined");
       return async () => {
         await installation.dispose();
         await session.dispose();
       };
+    },
+    serverStop: (fault) => {
+      if (fault === "abrupt-server-stop") return startAbruptStopServer;
+      throw new Error(`No serverStop implementation for fault ${fault}`);
     },
     close: async () => {
       await served.close();

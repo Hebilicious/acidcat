@@ -412,11 +412,12 @@ mod server {
         server_closing: Option<CancellationToken>,
         ws: WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>,
     ) {
-        let (mut ws_sink, ws_stream) = ws.split();
+        let (ws_sink, ws_stream) = ws.split();
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Outbound>();
         let keepalive = options.keepalive;
 
         let writer = tokio::spawn(async move {
+            let mut ws_sink = ws_sink;
             loop {
                 let next = if keepalive.is_zero() {
                     out_rx.recv().await
@@ -424,7 +425,7 @@ mod server {
                     match tokio::time::timeout(keepalive, out_rx.recv()).await {
                         Err(_) => {
                             if ws_sink.send(Message::Text(PING.into())).await.is_err() {
-                                return;
+                                return ws_sink;
                             }
                             continue;
                         }
@@ -434,7 +435,7 @@ mod server {
                 match next {
                     Some(Outbound::Text(text)) => {
                         if ws_sink.send(Message::Text(text.into())).await.is_err() {
-                            return;
+                            return ws_sink;
                         }
                     }
                     Some(Outbound::Close(code, reason)) => {
@@ -449,9 +450,10 @@ mod server {
                 }
             }
             let _ = ws_sink.close().await;
+            ws_sink
         });
 
-        let close = run_ws_connection(
+        let (close, ws_stream) = run_ws_connection(
             app,
             context,
             options,
@@ -465,7 +467,20 @@ mod server {
             let _ = out_tx.send(Outbound::Close(code, reason));
         }
         drop(out_tx);
-        let _ = writer.await;
+        if let Ok(ws_sink) = writer.await
+            && let Ok(ws) = ws_sink.reunite(ws_stream)
+        {
+            let mut io = ws.into_inner();
+            let _ = tokio::io::AsyncWriteExt::shutdown(&mut io).await;
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+                let mut discard = [0_u8; 4096];
+                while matches!(
+                    tokio::io::AsyncReadExt::read(&mut io, &mut discard).await,
+                    Ok(n) if n > 0
+                ) {}
+            })
+            .await;
+        }
     }
 
     async fn run_ws_connection<C: Send + Sync + 'static>(
@@ -478,13 +493,16 @@ mod server {
             WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>,
         >,
         out_tx: mpsc::UnboundedSender<Outbound>,
-    ) -> Option<(u16, String)> {
+    ) -> (
+        Option<(u16, String)>,
+        futures::stream::SplitStream<WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>>,
+    ) {
         let normal = || Some((close_codes::NORMAL, String::new()));
         if server_closing
             .as_ref()
             .is_some_and(CancellationToken::is_cancelled)
         {
-            return normal();
+            return (normal(), ws_stream);
         }
 
         let shutdown = wait_cancelled(server_closing.as_ref());
@@ -497,25 +515,31 @@ mod server {
 
         let init_headers = loop {
             tokio::select! {
-                () = &mut shutdown => return normal(),
+                () = &mut shutdown => return (normal(), ws_stream),
                 () = &mut init_deadline => {
-                    return Some((close_codes::INIT_TIMEOUT, "Connection initialisation timeout.".into()));
+                    return (
+                        Some((close_codes::INIT_TIMEOUT, "Connection initialisation timeout.".into())),
+                        ws_stream,
+                    );
                 }
                 incoming = ws_stream.next() => match decode_incoming(incoming, options.maximum_bytes, &out_tx) {
                     Step::Continue => {}
-                    Step::Stop(close) => return close,
+                    Step::Stop(close) => return (close, ws_stream),
                     Step::Message(ClientMessage::ConnectionInit { headers }) => {
                         break headers.and_then(|v| v.as_object().cloned());
                     }
                     Step::Message(_) => {
-                        return Some((close_codes::UNAUTHORIZED, "Unauthorized.".into()));
+                        return (Some((close_codes::UNAUTHORIZED, "Unauthorized.".into())), ws_stream);
                     }
                 }
             }
         };
 
         let Ok(merged) = merge_init_headers(&parts.headers, init_headers.as_ref()) else {
-            return Some((close_codes::BAD_REQUEST, "Invalid headers.".into()));
+            return (
+                Some((close_codes::BAD_REQUEST, "Invalid headers.".into())),
+                ws_stream,
+            );
         };
         parts.headers = merged;
 
@@ -523,19 +547,22 @@ mod server {
         tokio::pin!(open_fut);
         let ctx = loop {
             tokio::select! {
-                () = &mut shutdown => return normal(),
+                () = &mut shutdown => return (normal(), ws_stream),
                 opened = &mut open_fut => match opened {
                     Ok(ctx) => break ctx,
-                    Err(refusal) => return Some((REFUSAL_CODE_OFFSET + refusal.status, refusal.message)),
+                    Err(refusal) => return (Some((REFUSAL_CODE_OFFSET + refusal.status, refusal.message)), ws_stream),
                 },
                 incoming = ws_stream.next() => match decode_incoming(incoming, options.maximum_bytes, &out_tx) {
                     Step::Continue => {}
-                    Step::Stop(close) => return close,
+                    Step::Stop(close) => return (close, ws_stream),
                     Step::Message(ClientMessage::ConnectionInit { .. }) => {
-                        return Some((close_codes::TOO_MANY_INITS, "Too many initialisation requests.".into()));
+                        return (
+                            Some((close_codes::TOO_MANY_INITS, "Too many initialisation requests.".into())),
+                            ws_stream,
+                        );
                     }
                     Step::Message(_) => {
-                        return Some((close_codes::UNAUTHORIZED, "Unauthorized.".into()));
+                        return (Some((close_codes::UNAUTHORIZED, "Unauthorized.".into())), ws_stream);
                     }
                 }
             }
@@ -547,7 +574,7 @@ mod server {
             .is_some_and(CancellationToken::is_cancelled)
         {
             session.close();
-            return normal();
+            return (normal(), ws_stream);
         }
         let _ = out_tx.send(Outbound::Text(ACK.to_owned()));
 
@@ -610,7 +637,7 @@ mod server {
         }
         session.close();
         sub_tasks.wait().await;
-        close
+        (close, ws_stream)
     }
 
     struct SubscriptionHandle {

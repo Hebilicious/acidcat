@@ -129,13 +129,31 @@ export const watchersLayer = (marker?: Marker, { ignoreInterruption = false }: {
     }),
   );
 
+export class Starts extends Context.Service<
+  Starts,
+  {
+    readonly echo: Effect.Effect<void>;
+    readonly ticks: Effect.Effect<void>;
+    readonly counts: Effect.Effect<{ readonly echo: number; readonly ticks: number }>;
+  }
+>()("fixture/Starts") {}
+
+export const startsLayer = Layer.sync(Starts, () => {
+  const counts = { echo: 0, ticks: 0 };
+  return {
+    echo: Effect.sync(() => void (counts.echo += 1)),
+    ticks: Effect.sync(() => void (counts.ticks += 1)),
+    counts: Effect.sync(() => ({ echo: counts.echo, ticks: counts.ticks })),
+  };
+});
+
 export const POLL = { bufferLimit: 5 } as const;
 
 export const POLL_LEASE_MS = 1000;
 
 export const WEBHOOK_LIMITS = { minTtlMs: 1000, maxSubscriptions: 3 } as const;
 
-export const fixtureLayer = Layer.mergeAll(switchLayer, holdsLayer(), watchersLayer());
+export const fixtureLayer = Layer.mergeAll(switchLayer, holdsLayer(), watchersLayer(), startsLayer);
 
 export function countedFixtureLayer() {
   const counts = { built: 0, released: 0 };
@@ -146,7 +164,7 @@ export function countedFixtureLayer() {
       () => Effect.sync(() => counts.released++),
     ),
   );
-  return { counts, layer: Layer.mergeAll(counted, holdsLayer(), watchersLayer()) };
+  return { counts, layer: Layer.mergeAll(counted, holdsLayer(), watchersLayer(), startsLayer) };
 }
 
 const Text = Schema.Struct({ text: Schema.String });
@@ -179,13 +197,15 @@ const filter = <const Field extends string, Value extends Schema.Top>(field: Fie
   Schema.Struct({ field: Schema.Literal(field), op: Schema.Literals(["=", "!="]), values: Schema.Array(values).check(Schema.isMinLength(1)) });
 
 const Pages = Schema.Struct({
-  count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  count: Schema.Number.annotate({ "x-mcp-header": "Count" }).check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 100 })),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
   cursor: Schema.optionalKey(Schema.String),
   where: Schema.optionalKey(Schema.Array(Schema.Union([filter("n", Position), filter("note", NullableNote), filter("parity", Parity), filter("tags", Tag)]))),
 });
 
 const Page = Schema.Struct({ items: Schema.Array(Numbered).check(Schema.isMaxLength(10)), nextCursor: Schema.NullOr(Schema.String) });
+const StartsOutput = Schema.Struct({ echo: Schema.Int, ticks: Schema.Int });
+const Repeat = Schema.Struct({ items: Schema.Array(Schema.String) });
 
 const page = ({ count, limit = 10, cursor, where }: typeof Pages.Type): typeof Page.Type => {
   const first = after(cursor);
@@ -232,7 +252,7 @@ export const echo = Capability.make({
   readOnly: true,
   input: Text,
   output: Text,
-  run: (input) => Effect.succeed(input),
+  run: (input) => Starts.use((starts) => Effect.as(starts.echo, input)),
 });
 
 export const refuse = Capability.make({
@@ -466,6 +486,22 @@ export const fixture = App.make({
           return { file: meta.handle };
         }),
     }),
+    Capability.make({
+      id: "fixture.starts",
+      description: "Return how many times fixture.echo and fixture.ticks have started.",
+      audience: everywhere,
+      readOnly: true,
+      output: StartsOutput,
+      run: () => Starts.use((starts) => starts.counts),
+    }),
+    Capability.make({
+      id: "fixture.repeat",
+      description: "Return the input. The items property is a required repeated flag.",
+      audience: ["cli"],
+      input: Repeat,
+      output: Repeat,
+      run: (input) => Effect.succeed(input),
+    }),
   ],
   events: [
     Event.make({
@@ -479,11 +515,18 @@ export const fixture = App.make({
       }),
       payload: Tick,
       subscribe: ({ count, gap }, { cursor }) =>
-        Stream.range(after(cursor), count).pipe(
-          Stream.map((n) => {
-            const tick = { data: { n }, eventId: String(n), cursor: String(n) };
-            return n === gap ? { ...tick, truncated: true as const } : tick;
-          }),
+        Stream.unwrap(
+          Starts.use((starts) =>
+            Effect.as(
+              starts.ticks,
+              Stream.range(after(cursor), count).pipe(
+                Stream.map((n) => {
+                  const tick = { data: { n }, eventId: String(n), cursor: String(n) };
+                  return n === gap ? { ...tick, truncated: true as const } : tick;
+                }),
+              ),
+            ),
+          ),
         ),
     }),
     Event.make({

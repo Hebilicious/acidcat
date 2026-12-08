@@ -80,4 +80,27 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: true }, (
   test("through the command line that forwards each capability and event to a server", { timeout }, async (t) => {
     assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts"), `${url}/cli`] }), 20);
   });
+
+  test("when the server stops, open subscriptions end as complete", { timeout }, async (t) => {
+    assertConforms(
+      await conform({
+        signal: t.signal,
+        serverStop: async () => {
+          const shared = options();
+          const stopMcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...shared, poll: POLL });
+          const stopHttp = httpHandler(fixture, { allowedOrigins: [], base: "/api", ...shared });
+          const stopServed = await serve({ "/mcp": stopMcp, "/api": stopHttp }, { port: 0 });
+          return {
+            http: `${stopServed.url}/api`,
+            mcp: `${stopServed.url}/mcp`,
+            stop: async () => {
+              await stopServed.close();
+              await stopMcp.close();
+            },
+          };
+        },
+      }),
+      3,
+    );
+  });
 });

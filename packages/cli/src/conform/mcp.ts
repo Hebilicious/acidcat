@@ -5,7 +5,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, expectToolHints, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, expectToolHints, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
 import { checkCors } from "./cors.ts";
 import { checkPoll } from "./poll.ts";
 import type { PollSettings } from "./poll.ts";
@@ -77,6 +77,12 @@ export async function checkMcp(url: string, options: McpCheckOptions): Promise<C
   });
   await checks.run("a body over the limit is rejected with 413 and -32600", `${RULE}#http`, async (signal) => {
     await rejection(await post(signal, { body: " ".repeat(options.maximumBytes + 1) }), 413, -32600);
+  });
+  await checks.run("a streamed body with no Content-Length over the limit is rejected with 413 and -32600", "spec/surfaces/README.md#remote-surfaces", async (signal) => {
+    const response = await postChunked(url, options.maximumBytes + 1, {}, signal);
+    expectEqual(response.status, 413, "status");
+    expectEqual(response.headers.get("Cache-Control"), "no-store", "Cache-Control");
+    expectEqual(memberOf(memberOf(parseJson(response.text), "error"), "code"), -32600, "JSON-RPC error code");
   });
   await checks.run("a body that is not JSON is rejected with 400 and -32700", `${RULE}#http`, async (signal) => {
     await rejection(await post(signal, { body: "{" }), 400, -32700);
@@ -236,6 +242,10 @@ async function checkHeaders(checks: Checks, url: string): Promise<void> {
     await rejected(await send(signal, "events/stream", ticks, { "Mcp-Method": "events/stream", "Mcp-Param-Key": "k" }), "events/stream with no Mcp-Name");
     await rejected(await send(signal, "events/stream", ticks, named("events/stream", "fixture.watch", { "Mcp-Param-Key": "k" })), "events/stream with another Mcp-Name");
   });
+  await checks.run("events/poll with no Mcp-Name header, or another name, gets 400 and HeaderMismatch", `${RULE}#headers`, async (signal) => {
+    await rejected(await send(signal, "events/poll", ticks, { "Mcp-Method": "events/poll", "Mcp-Param-Key": "k" }), "events/poll with no Mcp-Name");
+    await rejected(await send(signal, "events/poll", ticks, named("events/poll", "fixture.watch", { "Mcp-Param-Key": "k" })), "events/poll with another Mcp-Name");
+  });
   await checks.run("an Mcp-Name header in the base64 form is decoded before the comparison", `${RULE}#http`, async (signal) => {
     const base64 = (text: string) => `=?base64?${Buffer.from(text).toString("base64")}?=`;
     await accepted(await send(signal, "tools/call", echo, named("tools/call", base64("fixture.echo"))), "tools/call with Mcp-Name in the base64 form");
@@ -254,6 +264,18 @@ async function checkHeaders(checks: Checks, url: string): Promise<void> {
       await accepted(await send(signal, method, { name, arguments: absent }, named(method, name)), `${method} with no argument and no ${header}`);
     });
   }
+  await checks.run("the Mcp-Param header of an annotated integer argument must agree with its decimal text", `${RULE}#headers`, async (signal) => {
+    const pages = { name: "fixture.pages", arguments: { count: 2 } };
+    await accepted(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "2" })), "tools/call with Mcp-Param-Count: 2");
+    await accepted(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "=?base64?Mg==?=" })), "tools/call with Mcp-Param-Count in the base64 form");
+    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "3" })), "tools/call with mismatched Mcp-Param-Count: 3");
+    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "2.5" })), "tools/call with non-integer Mcp-Param-Count: 2.5");
+    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "two" })), "tools/call with non-numeric Mcp-Param-Count: two");
+    await rejected(await send(signal, "tools/call", pages, named("tools/call", "fixture.pages")), "tools/call with missing Mcp-Param-Count");
+    const fractional = { name: "fixture.pages", arguments: { count: 2.5 } };
+    await rejected(await send(signal, "tools/call", fractional, named("tools/call", "fixture.pages", { "Mcp-Param-Count": "2.5" })), "tools/call with non-integer count argument and Mcp-Param-Count: 2.5");
+    await rejected(await send(signal, "tools/call", fractional, named("tools/call", "fixture.pages")), "tools/call with non-integer count argument and no Mcp-Param-Count");
+  });
   await checks.run("a header value in the base64 form keeps a leading U+FEFF", `${RULE}#headers`, async (signal) => {
     const header = { "Mcp-Param-Key": "=?base64?77u/aw==?=" };
     await accepted(await send(signal, "events/stream", { name: "fixture.ticks", arguments: { count: 1, key: "\uFEFFk" } }, named("events/stream", "fixture.ticks", header)), "events/stream with key U+FEFF k");
@@ -383,6 +405,18 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
     expect(result.isError === true && body.kind === "rate-limited" && body.retryAfterSeconds === 60, `expected retryAfterSeconds: 60, got ${JSON.stringify(body)}`);
   });
 
+  await checks.run("input is validated before a capability starts", "spec/invocation.md#call-failures", async (signal) => {
+    const readStarts = async () => {
+      const response = await call(signal, "fixture.starts", {});
+      return startsOf(response.structuredContent ?? textOf(response));
+    };
+    const before = await readStarts();
+    const invalid = await call(signal, "fixture.echo", { text: 0 });
+    expect(invalid.isError === true, "invalid input must be an error result");
+    expectEqual(memberOf(textOf(invalid), "kind"), "invalid-input", "kind");
+    expectEqual((await readStarts()).echo, before.echo, "fixture.echo start count after invalid input");
+  });
+
   await checks.run("a capability outside the target is an unknown tool", `${RULE}#tools`, async (signal) => {
     const error = await call(signal, "fixture.hidden", {}).then(
       () => undefined,
@@ -483,6 +517,7 @@ export interface HttpChannel extends Channel {
 
 export function httpChannel(url: string, headers: Readonly<Record<string, string>> = {}): HttpChannel {
   const post = (id: string, method: string, params: JsonObject, signal: AbortSignal, argumentsJson?: string) => {
+    const headerParams = argumentsJson === undefined ? params : { ...params, arguments: parseJson(argumentsJson) };
     const envelope = JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta: META } });
     return fetch(url, {
       method: "POST",
@@ -491,7 +526,7 @@ export function httpChannel(url: string, headers: Readonly<Record<string, string
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": EVENTS_REVISION,
-        ...mcpRequestHeaders(method, params),
+        ...mcpRequestHeaders(method, headerParams),
       },
       body: argumentsJson === undefined ? envelope : `${envelope.slice(0, -"}}".length)},"arguments":${argumentsJson}}}`,
       signal,
@@ -563,7 +598,7 @@ export const count = (keys: readonly string[], key: string) => keys.filter((each
 
 export async function checkEvents(checks: Checks, channel: Channel, options: EventsOptions): Promise<void> {
   const RULE_EVENTS = `${RULE}#events`;
-  const { resultOf, errorOf, watching, signalKey } = eventRequests(channel);
+  const { resultOf, errorOf, tool, watching, signalKey } = eventRequests(channel);
   const notification = async (stream: EventStream, id: string, method: string) => {
     const message = await stream.next();
     expect(message !== undefined && message.method === method, `expected ${method}, got ${JSON.stringify(message)}`);
@@ -645,6 +680,19 @@ export async function checkEvents(checks: Checks, channel: Channel, options: Eve
     } finally {
       await stream.cancel();
     }
+  });
+  await checks.run("input is validated before a subscription starts", "spec/events.md#subscribing", async (signal) => {
+    const before = startsOf(await tool("fixture.starts", {}, signal));
+    const stream = await channel.stream(streamId(), { name: "fixture.ticks", arguments: { count: 101 } }, signal);
+    try {
+      expectEqual(errorOf(await stream.next()).code, -32602, "the JSON-RPC error code of events/stream");
+    } finally {
+      await stream.cancel();
+    }
+    if (delivery.includes("poll")) {
+      expectEqual(errorOf(await channel.request("events/poll", { name: "fixture.ticks", arguments: { count: 101 } }, signal)).code, -32602, "the JSON-RPC error code of events/poll");
+    }
+    expectEqual(startsOf(await tool("fixture.starts", {}, signal)).ticks, before.ticks, "fixture.ticks start count after invalid input");
   });
   await checks.run("events/stream gives active, each occurrence in order, then the result", RULE_EVENTS, async (signal) => {
     const id = streamId();

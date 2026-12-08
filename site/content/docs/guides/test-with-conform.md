@@ -81,6 +81,7 @@ Through MCP, `conform` also tests poll delivery, and webhook delivery when you g
 | --- | --- |
 | `--poll-buffer <n>` | The size of the poll buffer, from 1 to 97 |
 | `--poll-lease-mcp <url>`, `--poll-lease-ms <ms>` | A second MCP server with a lease time shorter than the deadline, and that lease time |
+| `--stop-server "<command>"` | Start a fresh server that writes `{ "http": "...", "mcp": "..." }` to standard output and stops cleanly on `SIGTERM` or `SIGINT`, to test that server stop ends open subscriptions as complete |
 | `--webhook-principal <name>`, `--webhook-cert <file>`, `--webhook-key <file>` | Turn on the webhook checks. Give all three together |
 | `--webhook-min-ttl-ms <ms>`, `--webhook-max-ttl-ms <ms>` | The webhook lifetimes of the deployment |
 | `--webhook-max-subscriptions <n>` | The limit of webhook subscriptions for one principal |

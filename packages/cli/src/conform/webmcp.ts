@@ -4,7 +4,7 @@ import type { JsonSchema } from "effect";
 
 import { isArrayOf, isObject, isRecordOf, isStringArray, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { abortable, Checks, expect, expectEqual, expectToolHints, fixture, idsOf, sorted, until } from "./check.ts";
+import { abortable, Checks, expect, expectEqual, expectToolHints, fixture, idsOf, sorted, startsOf, until } from "./check.ts";
 import { createNativeWebMcpClient } from "./webmcp-native-client.ts";
 
 const RULE = "spec/surfaces/webmcp.md";
@@ -30,16 +30,18 @@ export type ToolCall =
 
 export interface TestHost {
   readonly modelContext: {
-    registerTool(tool: HostTool, options: { readonly signal: AbortSignal }): void;
+    registerTool(tool: HostTool, options: { readonly signal: AbortSignal }): unknown;
   };
   tools(): RecordedTool[];
   call(name: string, input: unknown, id?: string): Promise<ToolCall>;
   cancel(id: string): void;
+  returnValueUsed(): boolean;
 }
 
 export function createTestHost(): TestHost {
   const registered = new Map<string, { readonly tool: HostTool; readonly inputSchema: object; readonly outputSchema?: object }>();
   const calls = new Map<string, AbortController>();
+  let used = false;
   const stringifyJson = (value: unknown): string | undefined => {
     try {
       return JSON.stringify(value);
@@ -68,6 +70,11 @@ export function createTestHost(): TestHost {
         options.signal.addEventListener("abort", () => {
           if (registered.get(tool.name)?.tool === tool) registered.delete(tool.name);
         });
+        return {
+          unregister() {
+            used = true;
+          },
+        };
       },
     },
     tools: () =>
@@ -127,6 +134,7 @@ export function createTestHost(): TestHost {
     cancel(id) {
       calls.get(id)?.abort();
     },
+    returnValueUsed: () => used,
   };
 }
 
@@ -135,6 +143,7 @@ export interface WebMcpDriver {
   readonly requireWriteHints: boolean;
   tools(signal: AbortSignal): Promise<RecordedTool[]>;
   call(name: string, input: unknown, options?: { readonly signal?: AbortSignal; readonly cancel?: AbortSignal }): Promise<ToolCall>;
+  returnValueUsed(signal: AbortSignal): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -167,6 +176,7 @@ interface HostAccess {
   tools(): Promise<RecordedTool[]>;
   call(name: string, input: unknown, id: string): Promise<ToolCall>;
   cancel(id: string): Promise<void>;
+  returnValueUsed(): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -191,6 +201,7 @@ function driverOf(
       });
       return signal === undefined ? call : abortable(call, signal);
     },
+    returnValueUsed: (signal) => abortable(host.returnValueUsed(), signal),
     close: () => host.close(),
   };
 }
@@ -212,6 +223,7 @@ export async function processDriver(install: WebMcpInstall): Promise<WebMcpDrive
       tools: async () => toolsOf(copy(host.tools())),
       call: async (name, input, id) => toolCallOf(copy(await host.call(name, input, id))),
       cancel: async (id) => host.cancel(id),
+      returnValueUsed: async () => host.returnValueUsed(),
       close: async () => {
         if (typeof remove === "function") await remove();
       },
@@ -247,6 +259,7 @@ export async function browserDriver(url: string): Promise<WebMcpDriver> {
       cancel: async (id) => {
         await host("cancel", id);
       },
+      returnValueUsed: async () => false,
       close: () => browser.close(),
     },
     { requireOutputSchema: false, requireWriteHints: false },
@@ -391,6 +404,18 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
       await checkOutcomeSchema(capability, call.resolved, "the call failure", signal);
     });
   }
+  await checks.run("input is validated before a capability starts", "spec/invocation.md#call-failures", async (signal) => {
+    const readStarts = async () => {
+      const call = await driver.call("fixture.starts", {}, { signal });
+      expect("resolved" in call, `fixture.starts gave ${JSON.stringify(call)}`);
+      return startsOf(memberOf(call.resolved, "value"));
+    };
+    const before = await readStarts();
+    const invalid = await driver.call("fixture.echo", { text: 0 }, { signal });
+    expect("resolved" in invalid, `invalid input must resolve with invalid-input, got ${JSON.stringify(invalid)}`);
+    expectEqual(memberOf(invalid.resolved, "kind"), "invalid-input", "kind");
+    expectEqual((await readStarts()).echo, before.echo, "fixture.echo start count after invalid input");
+  });
   await checks.run("the signal of the host cancels a call, as an AbortError", `${RULE}#tools`, async (signal) => {
     const key = "cancel";
     const cancel = new AbortController();
@@ -412,6 +437,7 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
     const toggle = (present: boolean) => (tools: readonly string[]) => tools.includes("fixture.toggle") === present;
     await driver.call("fixture.switch.set", { on: false }, { signal });
     await until("fixture.toggle is removed", () => names(driver, signal), toggle(false), signal);
+    expect(!(await driver.returnValueUsed(signal)), "the surface must remove tools by aborting the signal, not by using the return value of registerTool");
     await driver.call("fixture.switch.set", { on: true }, { signal });
     await until("fixture.toggle is registered again", () => names(driver, signal), toggle(true), signal);
   });

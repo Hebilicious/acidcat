@@ -179,6 +179,10 @@ const conformCommand = Command.make(
     http: url("http", "The base URL of the HTTP API, before /capabilities"),
     cli: url("cli", "The command that starts the command line, for example \"node fixture-cli.ts\""),
     webmcp: url("webmcp", "The URL of a web page that serves the app target. It runs in Chromium, through Playwright"),
+    stopServer: url(
+      "stop-server",
+      "The command that starts a fresh server for each server-stop check, writes {\"http\":\"...\",\"mcp\":\"...\"} as one JSON line, and stops gracefully on SIGTERM or SIGINT",
+    ),
     pollBuffer: Flag.Int("poll-buffer").pipe(
       Flag.withDescription("The number of occurrences that a poll lease of the deployment keeps, from 1 to 97. With it, conform tests a cursor older than the buffer"),
       Flag.optional,
@@ -249,6 +253,7 @@ const conformCommand = Command.make(
         http: value(options.http),
         cli: words(options.cli),
         webmcp: value(options.webmcp),
+        serverStop: words(options.stopServer),
         poll: { bufferLimit: optionalInt(options.pollBuffer) },
         pollLease: Option.isSome(options.pollLeaseMcp) && Option.isSome(options.pollLeaseMs) ? { mcp: options.pollLeaseMcp.value, leaseMs: options.pollLeaseMs.value } : undefined,
         webhook,
@@ -258,7 +263,7 @@ const conformCommand = Command.make(
       });
     });
     if (results.length === 0) {
-      yield* Console.error("Give at least one surface: --mcp, --mcp-stdio, --http, --cli or --webmcp.");
+      yield* Console.error("Give at least one surface: --mcp, --mcp-stdio, --http, --cli, --webmcp or --stop-server.");
       return yield* fail;
     }
     const failed = results.filter((result) => !result.passed).length;

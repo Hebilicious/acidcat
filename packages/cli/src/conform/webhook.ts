@@ -2,12 +2,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { createServer } from "node:https";
 
-import { isOccurrence, MCP_WEBHOOK_DEFAULTS, webhookSignature, webhookSubscriptionId } from "@acid-cat/spec-ts";
+import { isOccurrence, MCP_HEADER_MISMATCH, MCP_WEBHOOK_DEFAULTS, webhookSignature, webhookSubscriptionId } from "@acid-cat/spec-ts";
 
-import { isObject, memberOf, parseJson } from "../json.ts";
+import { isObject, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { Checks, expect, expectEqual, expectOccurrence, until } from "./check.ts";
-import { count, eventRequests, httpChannel } from "./mcp.ts";
+import { count, eventRequests, EVENTS_REVISION, httpChannel, META } from "./mcp.ts";
 import type { Channel, Message } from "./mcp.ts";
 
 const RULE = "spec/surfaces/mcp.md#webhook";
@@ -211,6 +211,39 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
     });
     return;
   }
+
+  await checks.run("events/subscribe and events/unsubscribe with no Mcp-Name header, or another name, get 400 and HeaderMismatch", "spec/surfaces/mcp.md#headers", async (signal) => {
+    const hook = receiver.url();
+    const input = { key: randomUUID() };
+    const subParams = subscribeParams("fixture.watch", input, hook.url, newSecret());
+    const unsubParams = unsubscribeParams("fixture.watch", input, hook.url);
+    const send = (method: string, params: JsonObject, headers: Record<string, string>) =>
+      fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": EVENTS_REVISION,
+          Authorization: `Bearer ${principal}`,
+          "Mcp-Method": method,
+          ...headers,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: `conform-${randomUUID()}`, method, params: { ...params, _meta: META } }),
+        signal,
+      });
+    const cases: readonly (readonly [string, string, JsonObject, Record<string, string>])[] = [
+      ["events/subscribe with no Mcp-Name", "events/subscribe", subParams, {}],
+      ["events/subscribe with another Mcp-Name", "events/subscribe", subParams, { "Mcp-Name": "fixture.ticks" }],
+      ["events/unsubscribe with no Mcp-Name", "events/unsubscribe", unsubParams, {}],
+      ["events/unsubscribe with another Mcp-Name", "events/unsubscribe", unsubParams, { "Mcp-Name": "fixture.ticks" }],
+    ];
+    for (const [what, method, params, headers] of cases) {
+      const response = await send(method, params, headers);
+      expectEqual(response.status, 400, `the status of ${what}`);
+      expectEqual(memberOf(memberOf(await readJson(response), "error"), "code"), MCP_HEADER_MISMATCH, `the JSON-RPC error code of ${what}`);
+    }
+    expectEqual(hook.received().length, 0, "the requests that the receiver got");
+  });
 
   await checks.run("events/subscribe and events/unsubscribe with no principal are Forbidden", RULE, async (signal) => {
     const hook = receiver.url();
