@@ -49,7 +49,7 @@ const highlightSurfaceInHero = (surface: string | null) => document.dispatchEven
         </JokiTabsTab>
       </JokiTabsList>
       <div class="panels">
-        <JokiTabsPanel v-for="surface in data.surfaces" :key="surface.id" :value="surface.id" as="section" class="surface-panel">
+        <JokiTabsPanel v-for="(surface, index) in data.surfaces" :key="surface.id" :value="surface.id" as="section" class="surface-panel">
           <div class="specimen"><img :src="render(surface.id)" alt="" width="384" height="384" loading="lazy" /></div>
           <div class="surface-copy">
             <header class="surface-heading">
@@ -57,7 +57,7 @@ const highlightSurfaceInHero = (surface: string | null) => document.dispatchEven
               <h3>{{ surface.name }}</h3>
             </header>
             <p class="description">{{ surface.text }}</p>
-            <div v-code-html="surfaceSlot(surface.id)" class="sample"></div>
+            <div v-code-html="{ slot: surfaceSlot(surface.id), ssr: index === 0 }" class="sample"></div>
             <a :href="`/${surface.spec.replace(/\.md$/, '')}/`">Read the specification <span aria-hidden="true">→</span></a>
           </div>
         </JokiTabsPanel>

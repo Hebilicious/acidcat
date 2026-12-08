@@ -46,6 +46,7 @@ When a design decision is made for something that does not exist yet, build it. 
 - Test the new behavior once in each core and once in each API of the examples. Do not add a test for a path that an existing test already covers.
 - A test in spec-ts or shared-ts does not repeat what `acid-cat conform` checks against the cores. Test there only what conform cannot reach, such as startup failures and parser rules.
 - Fix the cause of a problem, not its symptom.
+- Never raise a performance or size budget in a test to make a change pass. Fix what caused the growth, or ask the user before changing the budget.
 - Commits have no AI attribution.
 - Each published package has the license file of the repository, and a task in `moon run verify` that builds or packages it the way that its registry receives it.
 - A feature reaches every surface of the examples: each API in `examples/` uses it, with a test. Do not list a surface as not done because no one named it.

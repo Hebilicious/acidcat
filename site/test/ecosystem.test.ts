@@ -45,8 +45,10 @@ test("each Moon project under packages/catalog is a catalog language in the regi
   assert.deepEqual(sorted(catalogLanguages.map((language) => language.directory)), sorted(projects), "Change catalogLanguages in site/src/lib/ecosystem.ts.");
 });
 
-test("each packages/core-* directory is a core in the registry, and the reverse", async () => {
-  const found = (await directories("packages")).filter((name) => name.startsWith("core-")).map((name) => `packages/${name}`);
+test("each released packages/core-* package is a core in the registry, and the reverse", async () => {
+  const raw: unknown = JSON.parse(await readFile(join(repository, "release-please-config.json"), "utf8"));
+  const packages = typeof raw === "object" && raw !== null && "packages" in raw && typeof raw.packages === "object" && raw.packages !== null ? Object.keys(raw.packages) : [];
+  const found = packages.filter((directory) => directory.startsWith("packages/core-"));
   assert.deepEqual(sorted(cores.map((core) => core.directory)), sorted(found), "Change cores in site/src/lib/ecosystem.ts.");
 });
 

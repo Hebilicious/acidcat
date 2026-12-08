@@ -62,7 +62,7 @@ onUnmounted(() => lifetime.abort());
               <span class="rivet" /><span class="rivet" /><span class="rivet" /><span class="rivet" />
               <div v-for="snippet in data.catalog" :id="`fig1-${snippet.id}`" :key="snippet.id" data-fig1-panel :hidden="snippet.id !== 'ts'">
                 <p class="plate-title">{{ snippet.file }}</p>
-                <div class="catalog-code" tabindex="0" role="region" :aria-label="`${snippet.label} capability definition`" v-code-html="catalogSlot(snippet.id)"></div>
+                <div class="catalog-code" tabindex="0" role="region" :aria-label="`${snippet.label} capability definition`" v-code-html="{ slot: catalogSlot(snippet.id), ssr: snippet.id === 'ts' }"></div>
               </div>
             </div>
           </div>
