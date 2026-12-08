@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.33.0...@acid-cat/shared-ts@0.34.0) (2026-12-08)
+
+
+### Features
+
+* **http:** expose public web handler primitives and CLI generate exports ([#376](https://github.com/Hebilicious/acidcat/issues/376)) ([ecb0132](https://github.com/Hebilicious/acidcat/commit/ecb01327707e6105316d4868a43572b6da3494bd))
+
 ## [0.33.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.32.0...@acid-cat/shared-ts@0.33.0) (2026-12-08)
 
 
