@@ -13,6 +13,7 @@ import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 
 import { statusGet, Unit } from "../core-ts/aircon.ts";
+import { assertApiMountAndOrigin, FOREIGN_ORIGIN } from "./origin.ts";
 import { READINGS } from "./server.ts";
 import { graphqlApi, graphqlWebSocket, schema, yoga } from "../apis/graphql.ts";
 import { openSession } from "../apis/shared.ts";
@@ -24,13 +25,11 @@ const GraphQLResponse = z.object({
   errors: z.array(z.object({ message: z.string(), extensions: z.looseObject({ code: z.string() }) })).optional(),
 });
 
-const CapabilityList = z.array(z.looseObject({ id: z.string() }));
-
-const post = async (handler: (request: Request) => Promise<Response>, query: string, headers: Record<string, string> = {}) => {
+const post = async (handler: (request: Request) => Promise<Response>, query: string) => {
   const response = await handler(
     new Request("http://localhost/graphql", {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...headers },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ query }),
     }),
   );
@@ -79,12 +78,17 @@ test("a failure is data with its type, and a call failure is an error with its k
 });
 
 test("the HTTP surface is at /api, and a foreign origin is rejected", async () => {
-  const api = graphqlApi({ unit: new Unit() });
-  const response = await api(new Request("http://localhost/api/capabilities", { headers: { "X-Request-Id": "gql-1" } }));
-  assert.equal(response.headers.get("X-Request-Id"), "gql-1");
-  const listed = CapabilityList.parse(await response.json());
-  assert.deepEqual(listed.map((entry) => entry.id), ["aircon.status.get", "aircon.status.report", "aircon.status.restore", "aircon.readings.list", "aircon.diagnostics.attach", "aircon.diagnostics.capture", "aircon.power.set", "aircon.mode.set", "aircon.temperature.set", "aircon.fan.set", "aircon.schedule.set"]);
-  assert.equal((await post(api, "{ status { power } }", { Origin: "https://example.com" })).status, 403);
+  const unit = new Unit();
+  const api = graphqlApi({ unit });
+  await assertApiMountAndOrigin(
+    api,
+    unit,
+    new Request("http://localhost/graphql", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: "{ status { power } }" }),
+    }),
+  );
 });
 
 
@@ -176,7 +180,7 @@ test("a subscription through WebSockets, with the graphql-ws client, gets the ne
 test("a WebSocket connection from an origin that the API does not allow is refused", async () => {
   const { server, port } = await webSocketServer();
   const graphql = graphqlWebSocket({ unit: new Unit() }, server);
-  const socket = new NodeWebSocket(`ws://127.0.0.1:${port}/graphql`, "graphql-transport-ws", { origin: "https://example.com" });
+  const socket = new NodeWebSocket(`ws://127.0.0.1:${port}/graphql`, "graphql-transport-ws", { origin: FOREIGN_ORIGIN });
   try {
     await once(socket, "open");
     socket.send(JSON.stringify({ type: "connection_init" }));

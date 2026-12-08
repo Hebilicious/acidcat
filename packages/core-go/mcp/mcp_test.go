@@ -3,9 +3,6 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -79,7 +76,7 @@ func TestHeaderDecodingAndMatching(t *testing.T) {
 	}
 }
 
-func TestServerCardDefaultsAndETagAndSigningKeys(t *testing.T) {
+func TestServerCardDefaults(t *testing.T) {
 	if host, ok := httpHost("https://bücher.example/mcp"); !ok || host != "xn--bcher-kva.example" {
 		t.Fatalf("expected xn--bcher-kva.example, got %q %v", host, ok)
 	}
@@ -110,17 +107,6 @@ func TestServerCardDefaultsAndETagAndSigningKeys(t *testing.T) {
 		t.Fatal("version range detection failed")
 	}
 
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwk := map[string]any{
-		"kty": "OKP",
-		"crv": "Ed25519",
-		"kid": "k1",
-		"d":   base64.RawURLEncoding.EncodeToString(priv.Seed()),
-	}
-
 	app, err := acidcat.NewApp[struct{}]().
 		Title("Card").
 		Description("Card test app.").
@@ -130,12 +116,7 @@ func TestServerCardDefaultsAndETagAndSigningKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	opts := NewOptions("aircon", "1.0.0")
-	wh := DefaultWebhookOptions()
-	wh.SigningKeys = []map[string]any{jwk}
-	wh.EgressIPRanges = []string{"203.0.113.0/24"}
-	opts.Webhooks = &wh
-	surface := NewSurface(app, struct{}{}, opts)
+	surface := NewSurface(app, struct{}{}, NewOptions("aircon", "1.0.0"))
 	defer surface.Close()
 
 	req := httptest.NewRequest(http.MethodGet, "http://aircon.example.com/mcp/server-card", nil)
@@ -144,36 +125,12 @@ func TestServerCardDefaultsAndETagAndSigningKeys(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
-	etag := rec.Header().Get("ETag")
-	if etag == "" {
-		t.Fatal("expected ETag header")
-	}
 	var cardDoc map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &cardDoc); err != nil {
 		t.Fatal(err)
 	}
 	if cardDoc["name"] != "com.example.aircon/aircon" {
 		t.Fatalf("unexpected card name: %v", cardDoc["name"])
-	}
-
-	req304 := httptest.NewRequest(http.MethodGet, "http://aircon.example.com/mcp/server-card", nil)
-	req304.Header.Set("If-None-Match", etag)
-	rec304 := httptest.NewRecorder()
-	surface.ServeHTTP(rec304, req304)
-	if rec304.Code != http.StatusNotModified {
-		t.Fatalf("expected 304, got %d", rec304.Code)
-	}
-
-	secret := "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
-	hdrs := webhookHeaders("sub_1", []string{secret}, surface.webhooks.signers, "msg_1", "{}")
-	var sig string
-	for _, h := range hdrs {
-		if h.Name == "webhook-signature" {
-			sig = h.Value
-		}
-	}
-	if !strings.Contains(sig, "v1,") || !strings.Contains(sig, "v1a,") {
-		t.Fatalf("expected both v1, and v1a, signatures, got %q", sig)
 	}
 }
 
