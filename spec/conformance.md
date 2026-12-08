@@ -128,7 +128,7 @@ Through MCP over HTTP, with `--webhook-principal`, `--webhook-cert` and `--webho
 The tests wait for states that they can observe, not for times. Before a test cancels a call to `fixture.hold`, it waits until `fixture.held` gives the key of the call. For the CLI, it waits until the marker file exists, then it sends the interrupt. A cancelled call passes only if it ends with the cancellation of its surface:
 
 - through MCP or HTTP: the call failure `cancelled`, or the client stops the call itself;
-- through WebMCP: a rejection with the name `AbortError` and the kind `cancelled`;
+- through WebMCP: the host rejects the call with the name `AbortError`;
 - through the CLI: the process exits with the code 130.
 
 Through MCP, HTTP and WebMCP, the key of the cancelled call must then leave `fixture.held`. Through the CLI, the marker file of the cancelled call must then go away. A program can exit with the code 130 when a call does not stop ([CLI surface](surfaces/cli.md#commands)), so the exit code alone does not show that the call ended. Each call that a test does not cancel must hold until the test releases it, then return its own key.

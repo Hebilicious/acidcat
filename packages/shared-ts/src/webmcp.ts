@@ -1,4 +1,4 @@
-import { bundle, CallFailureError, isCallFailure, mcpToolAnnotations } from "@acid-cat/spec-ts";
+import { bundle, mcpToolAnnotations } from "@acid-cat/spec-ts";
 import type { CatalogDocument, McpToolAnnotations, Outcome } from "@acid-cat/spec-ts";
 
 type CallOptions = { readonly signal?: AbortSignal } | undefined;
@@ -29,10 +29,7 @@ export function webMcpTool(
     inputSchema: bundle(capability.input ?? { type: "object" }, catalog.$defs ?? {}),
     annotations: mcpToolAnnotations(capability),
     execute: (input, options) => {
-      const call = invoke(input, options).then((outcome) => {
-        if (isCallFailure(outcome)) throw new CallFailureError(outcome);
-        return outcome;
-      });
+      const call = invoke(input, options);
       calls.add(call);
       void call.finally(() => calls.delete(call)).catch(() => undefined);
       return call;
