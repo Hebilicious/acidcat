@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# Workers Builds runs this script from the repository root: `build`, then `deploy`.
+# Workers Builds runs this script from the repository root: `build`, then `deploy`, for main;
+# `preview-build`, then `preview`, for every other branch.
 
 set -euo pipefail
 
 case "${1:-build}" in
   build) task="site:build" ;;
   deploy) task="site:deploy" ;;
+  preview-build)
+    task="site:build"
+    export CLOUDFLARE_PREVIEW_BUILD=true
+    ;;
+  preview) task="site:deploy-preview" ;;
   *)
-    echo "Unknown action: $1. Use build or deploy." >&2
+    echo "Unknown action: $1. Use build, deploy, preview-build or preview." >&2
     exit 64
     ;;
 esac
