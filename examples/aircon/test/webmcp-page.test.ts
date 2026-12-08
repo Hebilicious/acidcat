@@ -30,7 +30,7 @@ const testHost = `
         });
       },
     },
-    tools: () => [...registered.values()].map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })),
+    tools: () => [...registered.values()].map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema, annotations: tool.annotations })),
     async call(name, input) {
       const tool = registered.get(name);
       if (tool === undefined) return { missing: true };
@@ -44,7 +44,8 @@ const testHost = `
   Object.defineProperty(document, "modelContext", { value: window.__testHost.modelContext, configurable: true });
 `;
 
-const Tools = z.array(z.object({ name: z.string(), description: z.string(), inputSchema: z.looseObject({}) }));
+const Annotations = z.strictObject({ readOnlyHint: z.boolean(), destructiveHint: z.boolean().optional(), idempotentHint: z.boolean().optional() });
+const Tools = z.array(z.object({ name: z.string(), description: z.string(), inputSchema: z.looseObject({}), annotations: Annotations }));
 const ToolCall = z.union([
   z.object({ missing: z.literal(true) }),
   z.object({ resolved: z.unknown() }),
@@ -94,6 +95,14 @@ for (const core of ["core-ts", "core-effect"]) {
       assert.deepEqual(tools.find((tool) => tool.name === "aircon.mode.set")?.inputSchema.$defs, {
         Mode: { enum: ["cool", "heat", "dry", "fan", "auto"] },
       });
+      assert.deepEqual(tools.find((tool) => tool.name === "aircon.status.get")?.annotations, { readOnlyHint: true });
+      assert.deepEqual(tools.find((tool) => tool.name === "aircon.readings.list")?.annotations, { readOnlyHint: true });
+      assert.deepEqual(tools.find((tool) => tool.name === "aircon.power.set")?.annotations, {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+      });
+      assert.deepEqual(tools.find((tool) => tool.name === "aircon.firmware.update")?.annotations, { readOnlyHint: false });
 
       assert.deepEqual(await call(page, "aircon.power.set", { on: true }), { resolved: { ok: true, value: null } });
       assert.deepEqual(await call(page, "aircon.temperature.set", { celsius: 24 }), { resolved: { ok: true, value: null } });

@@ -164,7 +164,7 @@ See [`acid-cat generate`](packages/cli/README.md#generate) for the generated out
 - Events stream occurrences over the CLI, MCP (push, poll and webhook delivery), HTTP (SSE and WebSockets), TypeScript, Rust and Go ([events](spec/events.md), [WebSockets](spec/surfaces/http.md#websocket-events)).
 - MCP servers support [routing headers](spec/surfaces/mcp.md#headers), a [Server Card](spec/surfaces/mcp.md#server-card) with optional signed webhooks, and [text-only tool output](spec/surfaces/mcp.md#tools).
 - MCP servers serve a target's [skills](spec/surfaces/mcp.md#skills) over HTTP and stdio through the MCP Skills extension (`io.modelcontextprotocol/skills`).
-- [WebMCP](spec/surfaces/webmcp.md) lets browser agents call a page's capabilities directly with the user's session.
+- [WebMCP](spec/surfaces/webmcp.md) lets browser agents call a page's capabilities directly with the user's session and capability hint annotations.
 - The [command line](spec/surfaces/cli.md) has aliases, positional arguments, JSON or human output, Ctrl+C cancellation, [document outputs](spec/surfaces/cli.md#documents), automatic [pagination](spec/surfaces/cli.md#pages), [`--where` filters](spec/surfaces/cli.md#filters), and `-` for [standard input](spec/surfaces/cli.md#standard-input).
 - A program can run some capabilities locally and [forward](spec/invocation.md#forwarding) the rest to another provider, such as an HTTP client, a session, or a lazy provider.
 - Servers are CLI capabilities themselves (such as `aircon serve` and `aircon mcp` in the [example](examples/aircon/README.md#serve-the-unit)). They listen on a TCP port or a Unix socket, finish accepted calls on shutdown, and end open subscriptions as complete.

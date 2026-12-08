@@ -1,4 +1,5 @@
 import { registerTools, registrationFailure, webMcpTool } from "@acid-cat/shared-ts/webmcp";
+import type { McpToolAnnotations } from "@acid-cat/spec-ts";
 
 import type { Observable } from "./app.ts";
 import type { Session } from "./session.ts";
@@ -7,6 +8,7 @@ export interface ModelContextTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: object;
+  readonly annotations: McpToolAnnotations;
   readonly execute: (input: unknown, options?: { readonly signal?: AbortSignal }) => Promise<unknown>;
 }
 

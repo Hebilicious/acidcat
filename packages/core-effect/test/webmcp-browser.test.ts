@@ -27,7 +27,7 @@ test("the Effect core passes acid-cat conform through WebMCP in Chromium", async
     const results = await conform({ signal: t.signal, webmcp: `${served.url}/page` });
     const failed = results.filter((result) => !result.passed);
     assert.deepEqual(failed, [], failed.map((result) => `${result.surface}: ${result.name}: ${result.detail}`).join("\n"));
-    assert.ok(results.length >= 8);
+    assert.ok(results.length >= 9);
   } finally {
     await served.close();
   }

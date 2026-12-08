@@ -32,9 +32,9 @@ export const surfaces: readonly Surface[] = [
     id: "webmcp",
     name: "WebMCP",
     who: "Agents in the browser",
-    text: "The page registers a tool for each available capability with registerTool. A browser agent calls it with the session of the signed-in user.",
+    text: "The page registers a tool for each available capability with registerTool, including its hint annotations. A browser agent calls it with the session of the signed-in user.",
     language: "json",
-    code: '{\n  "name": "aircon.power.set",\n  "inputSchema": {\n    "type": "object",\n    "properties": { "on": { "type": "boolean" } },\n    "required": ["on"]\n  }\n}',
+    code: '{\n  "name": "aircon.power.set",\n  "inputSchema": {\n    "type": "object",\n    "properties": { "on": { "type": "boolean" } },\n    "required": ["on"]\n  },\n  "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true }\n}',
     spec: "spec/surfaces/webmcp.md",
   },
   {

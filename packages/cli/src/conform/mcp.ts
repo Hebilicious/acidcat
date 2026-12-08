@@ -5,7 +5,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, expectToolHints, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
 import { checkPoll } from "./poll.ts";
 import type { PollSettings } from "./poll.ts";
 import { sseReader } from "./sse.ts";
@@ -232,18 +232,9 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
 
   await checks.run("tools have their hints and output schemas", `${RULE}#tools`, async (signal) => {
     const { tools } = await mcp.listTools(undefined, { signal });
+    expectToolHints(tools, "mcp");
     const echo = tools.find((tool) => tool.name === "fixture.echo");
     const refuse = tools.find((tool) => tool.name === "fixture.refuse");
-    const switchSet = tools.find((tool) => tool.name === "fixture.switch.set");
-    expect(echo?.annotations?.readOnlyHint === true, "fixture.echo must have readOnlyHint: true");
-    expect(refuse?.annotations?.readOnlyHint !== true, "fixture.refuse must not have readOnlyHint: true");
-    const signalTool = tools.find((tool) => tool.name === "fixture.signal");
-    expect(switchSet?.annotations?.destructiveHint === true, "fixture.switch.set must have destructiveHint: true");
-    expect(switchSet?.annotations?.idempotentHint === true, "fixture.switch.set must have idempotentHint: true");
-    expect(signalTool?.annotations?.destructiveHint === false, "fixture.signal must have destructiveHint: false");
-    expect(signalTool?.annotations?.idempotentHint === false, "fixture.signal must have idempotentHint: false");
-    expect(refuse?.annotations?.destructiveHint !== false, "fixture.refuse has no destructive member, so it must have no destructiveHint or the MCP default true");
-    expect(refuse?.annotations?.idempotentHint !== true, "fixture.refuse has no idempotent member, so it must have no idempotentHint or the MCP default false");
     expect(echo?.outputSchema?.type === "object", "fixture.echo must have an object outputSchema");
     expect(refuse?.outputSchema === undefined, "fixture.refuse has no object output, so it must have no outputSchema");
     expect(echo?.inputSchema.type === "object", "an inputSchema must be an object");

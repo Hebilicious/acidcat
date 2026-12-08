@@ -7,7 +7,7 @@ sidebar:
 tableOfContents: false
 ---
 
-The page shows the status of the unit, with controls for each setting. It registers each capability of the `app` target as a WebMCP tool. The controls and the tools share one session, so a person and an agent see the changes of each other.
+The page shows the status of the unit, with controls for each setting. It registers each capability of the `app` target as a WebMCP tool with its hint annotations. The controls and the tools share one session, so a person and an agent see the changes of each other.
 
 <FileLink file="core-ts/page.ts" /> and <FileLink file="core-effect/page.ts" /> open the session with each TypeScript core. Both use <FileLink file="web/page.ts" /> and <FileLink file="web/controls.ts" />.
 

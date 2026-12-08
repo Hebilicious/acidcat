@@ -418,7 +418,7 @@ subscription: { statusChanged: { subscribe: () => status.subscribe({}), resolve:
 
 ### WebMCP
 
-`installWebMcp(session, { host })` registers the session's available capabilities as [WebMCP](../../spec/surfaces/webmcp.md) tools. Use a session whose target has the `webmcp` surface. Without `host`, it calls `findHost()`. With no host, it returns `undefined` and the page works without tools.
+`installWebMcp(session, { host })` registers the session's available capabilities as [WebMCP](../../spec/surfaces/webmcp.md) tools, with `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`) from each capability's hints. Use a session whose target has the `webmcp` surface. Without `host`, it calls `findHost()`. With no host, it returns `undefined` and the page works without tools.
 
 ```ts
 const session = createSession(app, { target: "app", context, toJsonSchema });

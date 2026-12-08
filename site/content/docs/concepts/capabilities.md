@@ -57,7 +57,7 @@ The hints tell a client what a call does. They do not change the behavior of a c
 | `destructive` | A call can delete or overwrite something. `false` means that a call only adds things |
 | `idempotent` | A second call with the same input has no more effect |
 
-In the air conditioner, `aircon.status.get` is `readOnly`, and each setter, such as `aircon.power.set`, is `destructive` and `idempotent`. The MCP surface gives the hints to agents as `readOnlyHint`, `destructiveHint` and `idempotentHint`. Agent clients use them to decide when to ask the user before a call.
+In the air conditioner, `aircon.status.get` is `readOnly`, and each setter, such as `aircon.power.set`, is `destructive` and `idempotent`. The MCP and WebMCP surfaces give the hints to agents as `readOnlyHint`, `destructiveHint` and `idempotentHint`. Agent clients use them to decide when to ask the user before a call.
 
 ## Audience
 

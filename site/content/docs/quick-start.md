@@ -391,7 +391,7 @@ The catalog conforms.
 
 - `targets` names four groups of clients. Each target lists the surfaces that serve it. The `app` target is for code in the same process and for the WebMCP tools of a web page.
 - `audience` gives the targets that can use the capability. A target that is not in the audience does not see the capability.
-- `destructive` and `idempotent` are hints. MCP clients get them as `destructiveHint` and `idempotentHint`, so an agent knows to ask before it turns the unit off.
+- `destructive` and `idempotent` are hints. MCP and WebMCP clients get them as `destructiveHint` and `idempotentHint`, so an agent knows to ask before it turns the unit off.
 
 ## 4. Serve the surfaces
 
