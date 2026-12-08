@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.28.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.27.2...@acid-cat/core-effect@0.28.0) (2026-12-08)
+
+
+### Features
+
+* **cores:** implement HTTP WebSocket event subscriptions ([#326](https://github.com/Hebilicious/acidcat/issues/326)) ([9376224](https://github.com/Hebilicious/acidcat/commit/937622425f8afa99f6508a5a90748d820d9bd267))
+* **http:** add WebSocket conformance checks, examples, and documentation ([#327](https://github.com/Hebilicious/acidcat/issues/327)) ([d2a0a81](https://github.com/Hebilicious/acidcat/commit/d2a0a811bdec6c84850d251600a9c9eb86f2c0a8))
+
 ## [0.27.2](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.27.1...@acid-cat/core-effect@0.27.2) (2026-12-05)
 
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.18.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.17.1...crates-core/v0.18.0) (2026-12-08)
+
+
+### Features
+
+* **cores:** implement HTTP WebSocket event subscriptions ([#326](https://github.com/Hebilicious/acidcat/issues/326)) ([9376224](https://github.com/Hebilicious/acidcat/commit/937622425f8afa99f6508a5a90748d820d9bd267))
+* **http:** add WebSocket conformance checks, examples, and documentation ([#327](https://github.com/Hebilicious/acidcat/issues/327)) ([d2a0a81](https://github.com/Hebilicious/acidcat/commit/d2a0a811bdec6c84850d251600a9c9eb86f2c0a8))
+* **http:** specify WebSocket event subscriptions and shared protocol helpers ([#325](https://github.com/Hebilicious/acidcat/issues/325)) ([8b7b421](https://github.com/Hebilicious/acidcat/commit/8b7b421bd0a702a65a92319cebd4882f8f2d068c))
+
 ## [0.17.1](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.17.0...crates-core/v0.17.1) (2026-12-05)
 
 
