@@ -29,7 +29,7 @@ export { createSession } from "./session.ts";
 export type { EventHandle, EventHandleOf, Handle, HandleOf, Session, SessionOptions, SubscribeOptions } from "./session.ts";
 export { DEFAULT_BUFFER_LIMIT } from "./subscription.ts";
 export type { Occurrences } from "./subscription.ts";
-export type { SkillFiles, Skills } from "@acid-cat/shared-ts/skills";
+export type { Skill, SkillFiles, Skills } from "@acid-cat/shared-ts/skills";
 export { mcpHandler } from "./mcp.ts";
 export type { McpHandler, McpOptions, McpSettings } from "./mcp.ts";
 export type { PollOptions } from "./mcp-poll.ts";

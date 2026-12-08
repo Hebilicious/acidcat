@@ -32,6 +32,7 @@
     "./Session": "./src/Session.ts",
     "./Handles": "./src/Handles.ts",
     "./Mcp": "./src/Mcp.ts",
+    "./Skill": "./src/Skill.ts",
     "./Http": "./src/Http.ts",
     "./Remote": "./src/Remote.ts",
     "./Provider": "./src/Provider.ts",
@@ -71,6 +72,10 @@
       "./Mcp": {
         "types": "./dist/Mcp.d.ts",
         "default": "./dist/Mcp.js"
+      },
+      "./Skill": {
+        "types": "./dist/Skill.d.ts",
+        "default": "./dist/Skill.js"
       },
       "./Http": {
         "types": "./dist/Http.d.ts",

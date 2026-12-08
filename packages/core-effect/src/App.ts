@@ -117,8 +117,8 @@ export interface App<R = never> {
   /** The events (spec/events.md). Capabilities and events share one set of ids. */
   readonly events?: readonly Event.Any<R>[] | undefined;
   /**
-   * The files of each skill, by skill name (spec/surfaces/mcp.md#skills). A target names its skills in
-   * `options.mcp.skills`, and its MCP server serves them. `Mcp.readSkill` reads the files of a directory.
+   * The skills, by skill name (spec/surfaces/mcp.md#skills). A target names its skills in `options.mcp.skills`, and its
+   * MCP server serves them. `Skill.make` makes a skill from its files, and `Skill.read` reads the skill in a directory.
    */
   readonly skills?: Skills | undefined;
 }

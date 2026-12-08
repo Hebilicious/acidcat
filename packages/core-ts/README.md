@@ -293,7 +293,18 @@ Verifications are kept in memory while the process runs. The server checks the e
 
 ### MCP skills
 
-A target names its [skills](../../spec/surfaces/mcp.md#skills) in `options.mcp.skills`, and the `skills` member of the application gives the files of each skill: a path, relative to the directory of the skill, with its bytes or its text. `readSkill(directory)` from `@acid-cat/core-ts/node` reads the files of a directory. `mcpHandler` and `runMcpStdio` then serve `skills/list`, `skills/get`, `resources/list` and `resources/read` in revision `2026-07-28`. They read the YAML frontmatter of each `SKILL.md`, and compute the SHA-256 digest of each file with Web Crypto, so `mcpHandler` also serves skills in a Cloudflare Worker.
+A target names its [skills](../../spec/surfaces/mcp.md#skills) in `options.mcp.skills`, and the `skills` member of the application gives each skill, by skill name. `skill(files)` from `@acid-cat/core-ts/skills` makes a skill from its files: each path, relative to the directory of the skill, with its bytes or its text. It reads the YAML frontmatter of the `SKILL.md`. `readSkill(directory)` from `@acid-cat/core-ts/node` reads the skill in a directory. `mcpHandler` and `runMcpStdio` then serve `skills/list`, `skills/get`, `resources/list` and `resources/read` in revision `2026-07-28`. They compute the SHA-256 digest of each file with Web Crypto.
+
+Only `@acid-cat/core-ts/skills` and `@acid-cat/core-ts/node` contain a YAML parser. The main entry, `@acid-cat/core-ts`, has no YAML parser and no Node.js module, and the package sets `"sideEffects": false`, so a bundle holds only the code that the program imports. In a Cloudflare Worker, import the files of the skill as text, and give them to `skill`:
+
+```ts
+import { skill } from "@acid-cat/core-ts/skills";
+import skillMd from "./skills/aircon/SKILL.md";
+
+const skills = { aircon: skill({ "SKILL.md": skillMd }) };
+```
+
+On Node.js, read the directory:
 
 ```ts
 import { defineApp, mcpHandler } from "@acid-cat/core-ts";

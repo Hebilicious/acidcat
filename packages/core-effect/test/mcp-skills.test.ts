@@ -5,6 +5,7 @@ import { checkMcpSkills } from "@acid-cat/cli";
 import { Effect, Layer, Schema } from "effect";
 
 import { App, Mcp, Remote } from "../src/index.ts";
+import * as Skill from "../src/Skill.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import { mcpRequest } from "./mcp-client.ts";
 
@@ -41,7 +42,7 @@ test("the MCP server fails to start when a skill of its target has no files", ()
 });
 
 test("a skill request passes the refusal of the services and the revision checks of every other request", async () => {
-  const app = appWith({ guide: { "SKILL.md": SKILL_MD } });
+  const app = appWith({ guide: Skill.make({ "SKILL.md": SKILL_MD }) });
   const read = (headers: Record<string, string> = {}) => mcpRequest("resources/read", { uri: "skill://guide/SKILL.md" }, { headers: { "Mcp-Name": "skill://guide/SKILL.md", ...headers } });
   const refusing = Mcp.toWebHandler(app, Layer.effectDiscard(Remote.refuse(401, "Authenticate.")), { ...options, services: "per-request" });
   const plain = Mcp.toWebHandler(app, Layer.empty, options);
@@ -54,7 +55,7 @@ test("a skill request passes the refusal of the services and the revision checks
 test("a change to a file of a skill changes its digest and what resources/read gives", async () => {
   const served = (notes: string) =>
     Effect.acquireUseRelease(
-      Effect.sync(() => Mcp.toWebHandler(appWith({ guide: { "SKILL.md": SKILL_MD, "notes.txt": notes } }), Layer.empty, options)),
+      Effect.sync(() => Mcp.toWebHandler(appWith({ guide: Skill.make({ "SKILL.md": SKILL_MD, "notes.txt": notes }) }), Layer.empty, options)),
       (handler) =>
         Effect.all({
           digest: Effect.map(rpc(handler, Listed, "skills/list"), (listed) => listed.result.skills[0]?.resources.find((resource) => resource.uri === "skill://guide/notes.txt")?.digest),
@@ -69,7 +70,7 @@ test("a change to a file of a skill changes its digest and what resources/read g
 });
 
 test("the MCP server of a target with no skill declares no skills, and passes the skill checks of acid-cat conform", async (t) => {
-  const app = appWith({ guide: { "SKILL.md": SKILL_MD } }, []);
+  const app = appWith({ guide: Skill.make({ "SKILL.md": SKILL_MD }) }, []);
   const results = await Effect.runPromise(
     Effect.gen(function* () {
       const handler = yield* Effect.acquireRelease(

@@ -1,4 +1,5 @@
 import type { SkillFiles, Skills } from "@acid-cat/core-ts";
+import { skill } from "@acid-cat/core-ts/skills";
 import type { ReadPath } from "./content.ts";
 
 export const skillArchivePath = (name: string): string => `/.well-known/agent-skills/${name}.tar.gz`;
@@ -58,7 +59,6 @@ export const untar = (archive: Uint8Array): SkillFiles => {
   return files;
 };
 
-/** The files of each skill, from the archives that the build of the site writes. */
 export const readSkills = async (names: readonly string[], read: ReadPath): Promise<Skills> =>
   Object.fromEntries(
     await Promise.all(
@@ -67,7 +67,7 @@ export const readSkills = async (names: readonly string[], read: ReadPath): Prom
         const response = await read(path);
         if (!response.ok || response.body === null) throw new Error(`${path} answered ${response.status}.`);
         const archive = await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-        return [name, untar(new Uint8Array(archive))] as const;
+        return [name, skill(untar(new Uint8Array(archive)))] as const;
       }),
     ),
   );

@@ -332,9 +332,9 @@ export interface App<Context = unknown> {
   /** Capabilities and events share one set of ids. */
   readonly events?: readonly AnyEventDefinition<Context>[] | undefined;
   /**
-   * The files of the skills, by skill name (spec/surfaces/mcp.md#skills). A target names its skills in
-   * `options.mcp.skills`, and its MCP server serves them. `readSkill` of `@acid-cat/core-ts/node` reads the files of a
-   * directory.
+   * The skills, by skill name (spec/surfaces/mcp.md#skills). A target names its skills in `options.mcp.skills`, and its
+   * MCP server serves them. `skill` of `@acid-cat/core-ts/skills` makes a skill from its files, and `readSkill` of
+   * `@acid-cat/core-ts/node` reads the skill in a directory.
    */
   readonly skills?: Skills | undefined;
 }

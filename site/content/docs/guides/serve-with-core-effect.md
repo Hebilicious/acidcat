@@ -163,14 +163,15 @@ With `textOnly: true`, the options of `Mcp.toWebHandler`, `NodeMcp.main` and `Mc
 
 ### Skills
 
-The MCP server of a target serves the [skills](/spec/surfaces/mcp/#skills) that the target names in `options.mcp.skills`. The `skills` member of `App.make` gives the files of each skill, by skill name. `Mcp.readSkill(directory)` reads the files of a directory with the `FileSystem` and `Path` services of `effect`:
+The MCP server of a target serves the [skills](/spec/surfaces/mcp/#skills) that the target names in `options.mcp.skills`. The `skills` member of `App.make` gives each skill, by skill name. `Skill.read(directory)` from `@acid-cat/core-effect/Skill` reads the skill in a directory with the `FileSystem` and `Path` services of `effect`:
 
 ```ts
-import { App, Mcp } from "@acid-cat/core-effect";
+import { App } from "@acid-cat/core-effect";
+import * as Skill from "@acid-cat/core-effect/Skill";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect } from "effect";
 
-const skill = await Effect.runPromise(Mcp.readSkill(new URL("./skills/aircon/", import.meta.url)).pipe(Effect.provide(NodeServices.layer)));
+const skill = await Effect.runPromise(Skill.read(new URL("./skills/aircon/", import.meta.url)).pipe(Effect.provide(NodeServices.layer)));
 
 const aircon = App.make({
   targets: { mcp: { surfaces: ["mcp"], options: { mcp: { skills: ["aircon"] } } } },
@@ -179,7 +180,7 @@ const aircon = App.make({
 });
 ```
 
-A skill of the target with no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface stops the MCP server when it starts.
+A skill of the target with no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface stops the MCP server when it starts. In a runtime with no file system, such as a Cloudflare Worker, import the files as text, and give them to `Skill.make(files)`: `skills: { aircon: Skill.make({ "SKILL.md": skillMd }) }`. `Skill.make` reads the YAML frontmatter of the `SKILL.md`. Only `Skill` and the Node.js modules contain a YAML parser, so a bundle of the main entry has none.
 
 ### Typed calls
 
