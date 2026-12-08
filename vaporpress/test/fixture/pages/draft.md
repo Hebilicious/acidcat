@@ -1,3 +1,0 @@
-# Draft
-
-Not a page.

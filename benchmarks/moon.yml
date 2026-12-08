@@ -20,7 +20,7 @@ tasks:
     deps: ["prepare"]
     description: "Build the fixture with vaporpress into apps/framework/dist/."
     script: "pnpm --dir apps/framework exec vite build"
-    inputs: ["apps/framework/src/**/*", "apps/framework/vite.config.ts", "apps/framework/package.json", "src/fixture.ts", "fixture/**/*", "/vaporpress/src/**/*"]
+    inputs: ["apps/framework/src/**/*", "apps/framework/vite.config.ts", "apps/framework/package.json", "src/fixture.ts", "fixture/**/*"]
     outputs: ["apps/framework/dist/**/*"]
 
   build-vitepress:

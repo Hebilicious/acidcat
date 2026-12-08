@@ -26,6 +26,7 @@ export const socialImage = (section: Section): Record<string, string>[] => {
     { property: "og:image:width", content: "1200" },
     { property: "og:image:height", content: "630" },
     { property: "og:image:alt", content: alt[section] },
+    { name: "twitter:card", content: "summary_large_image" },
     { name: "twitter:image", content: image },
     { name: "twitter:image:alt", content: alt[section] },
   ];
@@ -37,21 +38,11 @@ export interface CardPage {
   readonly description: string;
 }
 
-export const pageCard = (page: CardPage): { readonly url: string; readonly meta: Record<string, string>[] } => {
-  const url = `${siteUrl}${page.path}`;
-  return {
-    url,
-    meta: [
-      { property: "og:type", content: page.path === "/" ? "website" : "article" },
-      { property: "og:site_name", content: "AcidCat" },
-      { property: "og:url", content: url },
-      { property: "og:title", content: page.title },
-      { property: "og:description", content: page.description },
-      { property: "og:locale", content: "en" },
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:title", content: page.title },
-      { name: "twitter:description", content: page.description },
-      ...socialImage(sectionOf(page.path)),
-    ],
-  };
-};
+export const pageCard = (page: CardPage): Record<string, string>[] => [
+  { property: "og:type", content: page.path === "/" ? "website" : "article" },
+  { property: "og:site_name", content: "AcidCat" },
+  { property: "og:locale", content: "en" },
+  { name: "twitter:title", content: page.title },
+  { name: "twitter:description", content: page.description },
+  ...socialImage(sectionOf(page.path)),
+];

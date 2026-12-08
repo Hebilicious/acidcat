@@ -1,7 +1,3 @@
-# AcidCat
-
-> Describe what your application can do once. Serve it as a CLI, an MCP server, an HTTP API and typed client code.
-
 AcidCat (Application Capability Identification Catalog) is an open specification, at version 0.1 draft. An application describes what it can do in one JSON document, the **catalog**. AcidCat serves the catalog through many **surfaces**:
 
 - a command line;

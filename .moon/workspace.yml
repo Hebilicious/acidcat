@@ -15,7 +15,6 @@ projects:
   catalog-pkl: "packages/catalog/pkl"
   model: "model"
   site: "site"
-  vaporpress: "vaporpress"
   benchmarks: "benchmarks"
 
 defaultProject: "acid-cat"

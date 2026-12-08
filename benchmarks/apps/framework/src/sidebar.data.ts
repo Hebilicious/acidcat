@@ -1,5 +1,5 @@
-import { defineLoader } from "framework/data";
-import type { LoadedData } from "framework/data";
+import { defineLoader } from "vaporpress/data";
+import type { LoadedData } from "vaporpress/data";
 import { readFixture, sidebar } from "../../../src/fixture.ts";
 
 const loader = defineLoader({

@@ -1,9 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { relative } from "node:path";
 import cssforge from "@hebilicious/cssforge-unplugin/vite";
+import { cloudflare } from "@vaporpress/cloudflare";
 import { defineConfig } from "vite";
-import { inlineScript, vaporpress } from "vaporpress/vite";
-import { writeAgentFiles } from "./src/lib/agent/files.ts";
+import { inlineScript, siteFiles, vaporpress } from "vaporpress/vite";
+import { agentPlugins } from "./src/lib/agent/plugin.ts";
 import { writeExampleFragments } from "./src/lib/example-fragments.ts";
 import { readFavicon } from "./src/lib/favicon.ts";
 import { startScriptsAfterFirstPaint } from "./src/lib/preload-scripts.ts";
@@ -14,7 +15,6 @@ import { expandComponents } from "./src/lib/markdown/components.ts";
 import { highlightBlock, headingAnchors, externalLinks } from "./src/app/markdown.ts";
 import { searchModuleMeta } from "./src/app/search-module.ts";
 import { headingSlug } from "./src/lib/heading-slug.ts";
-import { writeSitemap } from "./src/lib/sitemap.ts";
 import { siteUrl } from "./src/lib/social.ts";
 import { readSpecPages } from "./src/lib/spec-pages.ts";
 
@@ -40,7 +40,6 @@ const specMarkdown = (file: string): string | undefined => {
   return ["---", `title: ${JSON.stringify(page.title)}`, `description: ${JSON.stringify(page.description)}`, `source: ${JSON.stringify(page.source)}`, "---", "", page.body].join("\n");
 };
 
-/** The AcidCat site on vaporpress. */
 export default defineConfig({
   build: {
     outDir,
@@ -58,7 +57,14 @@ export default defineConfig({
       root,
       app: "src/app/app.ts",
       pages: "content",
+      pageMarkdownFiles: { "/": "src/lib/agent/home.md" },
       extraPages: () => specPages.map((page) => ({ path: `/${page.id}`, file: fileURLToPath(new URL(`../${page.source}`, import.meta.url)) })),
+      site: siteUrl,
+      plugins: [
+        siteFiles({ cards: false, llmsSections: { "/docs/": "Documentation", "/spec/": "Specification" } }),
+        ...(await agentPlugins(repositoryRoot)),
+        cloudflare({ worker: { name: "acidcat", compatibilityDate: "2026-11-01", workersDev: true } }),
+      ],
       search: true,
       alwaysRenderSlots: ["DocTabs", "JokiTabsList", "JokiTabsTab", "JokiTabsPanel"],
       headHtml: `<meta name="theme-color" content="#0b0e14"><link rel="icon" type="image/svg+xml" href="${favicon.href}">`,
@@ -79,8 +85,6 @@ export default defineConfig({
         await inlineStyles(outDir);
         await favicon.write(outDir);
         await writeExampleFragments(outDir, repositoryRoot);
-        await writeSitemap(outDir, siteUrl);
-        await writeAgentFiles({ dist: outDir, repositoryRoot, origin: siteUrl });
       },
     }),
   ],

@@ -16,7 +16,8 @@ const resolveFile = async (root: string, url: string): Promise<string | undefine
   if (!path.startsWith(root)) return undefined;
   const info = await stat(path).catch(() => undefined);
   if (info?.isDirectory() === true) return join(path, "index.html");
-  return info === undefined ? undefined : path;
+  if (info === undefined) return (await stat(`${path}.html`).catch(() => undefined))?.isFile() === true ? `${path}.html` : undefined;
+  return path;
 };
 
 export interface StaticServer {

@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { createHighlighter } from "shiki";
 import { defineConfig } from "vite";
-import { inlineScript, vaporpress } from "framework/vite";
+import { inlineScript, vaporpress } from "vaporpress/vite";
 
 const highlighter = await createHighlighter({ themes: ["github-light-high-contrast", "github-dark-high-contrast"], langs: ["sh", "json", "ts"] });
 

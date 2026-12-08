@@ -29,8 +29,7 @@ onUnmounted(() => lifetime.abort());
       <ul class="package-list">
         <li v-for="entry in group.members" :key="entry.name + entry.registry" class="package-card" :data-registry="entry.registry" :data-latest="entry.latest" :data-version="entry.version">
           <div class="package-head">
-            <span class="package-registry">{{ entry.registry }}</span>
-            <span class="package-version" data-live-version>v{{ entry.version }}</span>
+            <span class="package-registry">{{ entry.registry }}</span> <span class="package-version" data-live-version>v{{ entry.version }}</span>
           </div>
           <h3><a :href="entry.url" target="_blank" rel="noopener noreferrer">{{ entry.title }}</a></h3>
           <p v-if="entry.title !== entry.name" class="package-name" :title="entry.name">{{ entry.name }}</p>
