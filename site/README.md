@@ -75,9 +75,8 @@ The plugin `acidcat` has the route `/*`, so every request runs the Worker first.
 | `src/lib/route-styles.ts`, `src/lib/routes.ts`, `src/app/route-styles.ts` | Split the stylesheet of the site by route (the homepage and the docs), write the CSS of its route into each page after the build, and load the CSS and the font faces of another route when the reader goes to it. See [Loading](#loading) |
 | `src/lib/preload-scripts.ts` | Names each script that a page loads at once as a preload link of its head, and starts the scripts at the report of the first paint or at the load event, whichever comes first. See [Loading](#loading) |
 | `src/lib/content-types.ts` | The media type of each kind of file in the build, as Cloudflare serves it. The server of the tests and the server of the Lighthouse run send each file with it, and `test/pages.test.ts` fails when a file of the build has no type in it |
-| `worker/documents.ts`, `worker/pages.ts`, `worker/discovery.ts` | The routes of the site in the Worker: the redirect of `/api`, the API Catalog and the AI Catalog of the site, and the headers of each HTML page. See [Agents](#agents) |
 | `scripts/advertised.ts`, `scripts/check-advertised.ts` | Find each URL that the documents for agents list, and fetch it as an agent does. `site:advertised` and `test/agent.test.ts` use them |
-| `src/lib/agent/` | The capability of the site (`capabilities.ts`), the plugins of the site (`plugin.ts`), the archive of each skill (`skills.ts`), the Markdown of the homepage (`home.md`), and the writer of `site.acidcat.json` (`write-catalog.ts`) |
+| `src/lib/agent/` | The capability of the site (`capabilities.ts`), the options of `@vaporpress/acidcat` for the site (`plugin.ts`), the Markdown of the homepage (`home.md`), and the writer of `site.acidcat.json` (`write-catalog.ts`) |
 | `site.acidcat.json` | The catalog of the AcidCat app of the site. `site:catalog` writes it from the built Worker, and `test/agent.test.ts` fails when it is stale |
 | `public/robots.txt` | The crawl rules: every crawler, and each AI crawler by name, can read every page. It gives the Content Signals of the site and the sitemap |
 | `public/_redirects` | The permanent redirects of the Worker, from the old URLs of the specification and the docs to their new URLs. `test/pages.test.ts` fails when a redirect leads to no page |
@@ -247,21 +246,21 @@ The site serves its own content to agents through AcidCat, with the plugin [`@va
 
 The plugin takes the title and the description of the app from the homepage. The build writes `/content.json`: each page with its Markdown. The WebMCP tools read it. The Worker has the same content in its bundle.
 
-`agentPlugins` of `src/lib/agent/plugin.ts` gives three plugins, in this order: `acidcat-site`, `acidcat` and `acidcat-site-pages`. The routes of `acidcat-site` answer before the routes of `acidcat`. `acidcat-site-pages` gets only the requests that `acidcat` does not answer.
+`agentPlugin` of `src/lib/agent/plugin.ts` gives `acidcat` the options that only the site knows: the skills of the repository (`readSkills` of `skills/`), the name `acidcat-site` of the MCP server, the docs of the site, of the HTTP API and of the MCP server (`serviceDocs`), and the names, the descriptions and the representative queries of the AI Catalog (`aiCatalog`). The site has no route of its own in the Worker.
 
-| URL | What it serves | From |
-| --- | --- | --- |
-| `/mcp` | The MCP server of the app, with the name `acidcat-site` and the version of `package.json`. It serves the skill `acid-cat` of the repository through the MCP Skills extension, with the same files as the archive at `/.well-known/agent-skills/`. Its Server Card is at `/mcp/server-card` | `acidcat` |
-| `/api/` | The HTTP surface of the app: `GET /api/capabilities`, `POST /api/capabilities/{id}` and `GET /api/catalog` | `acidcat` |
-| `/api` | A redirect (302) to `/api/capabilities`. `/api` is the anchor of the API Catalog | `acidcat-site` |
-| Each page | WebMCP tools, in a browser with WebMCP. Chromium has WebMCP with `--enable-features=WebMCP` | `acidcat` |
-| Each page, with `Accept: text/markdown` | The Markdown of the page, with `Content-Type: text/markdown`, `Vary: Accept`, an `ETag` and `Cache-Control: public, max-age=0, must-revalidate`. A request with the same `ETag` in `If-None-Match` gets 304. A browser gets the HTML. Each page also has its Markdown at `<path>/index.md`, from `site-files` | `acidcat` |
-| Each HTML page | `Vary: Accept`. When the page exists, also a `Link` header (RFC 8288) to the API Catalog, the catalog of the HTTP API, the Server Card, the docs, `llms.txt`, the agent skills, the sitemap and the Markdown of the page | `acidcat-site-pages` |
-| `/llms.txt`, `/llms-full.txt` | An index of the pages for language models, with the sections of the plugins, and the Markdown of every page in one file | `site-files` |
-| `/.well-known/api-catalog` | The API Catalog of RFC 9727: the HTTP API and the MCP server, with their descriptions and docs | `acidcat-site` |
-| `/.well-known/mcp/server-card.json` | The Server Card of `/mcp/server-card` | `acidcat` |
-| `/.well-known/ai-catalog.json` | The AI Catalog of Agentic Resource Discovery: the MCP server and the agent skill. The identifier of the host is the origin of the site. The type of the skill is `application/gzip`, the media type that the Agent Skills Discovery RFC gives to a `.tar.gz` archive | `acidcat-site` |
-| `/.well-known/agent-skills/index.json` | The Agent Skills Discovery index (0.2.0). It lists the skill `skills/acid-cat` of the repository as a `.tar.gz` archive, with its SHA-256 digest. The build makes the archive from the files of the skill | `acidcat-site` |
+| URL | What it serves |
+| --- | --- |
+| `/mcp` | The MCP server of the app, with the name `acidcat-site` and the version of `package.json`. It serves the skill `acid-cat` of the repository through the MCP Skills extension, with the same files as the archive at `/.well-known/agent-skills/`. Its Server Card is at `/mcp/server-card` |
+| `/api/` | The HTTP surface of the app: `GET /api/capabilities`, `POST /api/capabilities/{id}` and `GET /api/catalog` |
+| `/api` | A redirect (302) to `/api/capabilities`. `/api` is the anchor of the API Catalog |
+| Each page | WebMCP tools, in a browser with WebMCP. Chromium has WebMCP with `--enable-features=WebMCP` |
+| Each page, with `Accept: text/markdown` | The Markdown of the page, with `Content-Type: text/markdown`, `Vary: Accept`, an `ETag` and `Cache-Control: public, max-age=0, must-revalidate`. A request with the same `ETag` in `If-None-Match` gets 304. A browser gets the HTML. Each page also has its Markdown at `<path>/index.md`, from `site-files` |
+| Each HTML page that answers 200 | `Vary: Accept`, and a `Link` header (RFC 8288) to the API Catalog, the catalog of the HTTP API, the Server Card, the docs (`/docs/`), `llms.txt`, the agent skills, the sitemap and, when the page has one, its Markdown |
+| `/llms.txt`, `/llms-full.txt` | An index of the pages for language models, with the section `## For agents`, and the Markdown of every page in one file. `site-files` writes them |
+| `/.well-known/api-catalog` | The API Catalog of RFC 9727: the HTTP API and the MCP server, with their descriptions, and their docs in `/spec/surfaces/http/` and `/spec/surfaces/mcp/` |
+| `/.well-known/mcp/server-card.json` | The Server Card of `/mcp/server-card` |
+| `/.well-known/ai-catalog.json` | The AI Catalog of Agentic Resource Discovery: the MCP server, with the identifier `urn:air:<host>:server:acidcat-site`, and the agent skill. The identifier of the host is the origin of the site. The type of the skill is `application/gzip`, the media type that the Agent Skills Discovery RFC gives to a `.tar.gz` archive |
+| `/.well-known/agent-skills/index.json` | The Agent Skills Discovery index (0.2.0). It lists the skill `skills/acid-cat` of the repository as a `.tar.gz` archive, with its SHA-256 digest. The build makes the archive from the files of the skill |
 
 The Markdown of the homepage is `src/lib/agent/home.md`, through the option `pageMarkdownFiles` of vaporpress. vaporpress adds the title and the description of the homepage above it. The summary at the top of `llms.txt` is this file up to its first `##` heading: the catalog, the surfaces, the cores, the catalog libraries, `acid-cat check` and `acid-cat conform`. The Markdown of each other page comes from its rendered HTML, through `pageMarkdown` of vaporpress. The heading links of the site have `data-search-ignore`, so the Markdown and the search leave them out. A tab panel starts with the label of its tab, and a code block with the title of its frame. The `data-language` of each code frame gives the language of its code fence.
 

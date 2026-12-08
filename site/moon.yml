@@ -32,7 +32,6 @@ tasks:
       - "content/**/*"
       - "public/**/*"
       - "vite.config.ts"
-      - "worker/**/*"
       - "/patches/**/*"
       - "cssforge.config.ts"
       - "package.json"
@@ -95,13 +94,13 @@ tasks:
     description: "Test the geometry of the art, render the homepage in Chromium at desktop and phone widths, and call the AcidCat app of the site through the Worker, MCP, HTTP and WebMCP."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*", "content/**/*", "vite.config.ts", "cssforge.config.ts", "test/**/*.ts", "test/routes.txt", "worker/**/*.ts", "site.acidcat.json", "/skills/**/*"]
+    inputs: ["src/**/*", "content/**/*", "vite.config.ts", "cssforge.config.ts", "test/**/*.ts", "test/routes.txt", "site.acidcat.json", "/skills/**/*"]
 
   typecheck:
     description: "Type-check the art geometry, the tests and the configuration."
     command: "tsc"
     args: ["-p", "."]
-    inputs: ["src/lib/**/*.ts", "src/app/**/*.ts", "test/**/*.ts", "worker/**/*.ts", "scripts/**/*.ts", "cssforge.config.ts", "vite.config.ts", "tsconfig.json", "/tsconfig.base.json"]
+    inputs: ["src/lib/**/*.ts", "src/app/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "cssforge.config.ts", "vite.config.ts", "tsconfig.json", "/tsconfig.base.json"]
 
   lighthouse:
     deps: ["build"]
