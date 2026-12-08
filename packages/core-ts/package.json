@@ -16,6 +16,7 @@
   "homepage": "https://github.com/Hebilicious/acidcat/tree/main/packages/core-ts#readme",
   "bugs": "https://github.com/Hebilicious/acidcat/issues",
   "type": "module",
+  "sideEffects": false,
   "engines": {
     "node": ">=24"
   },
@@ -24,7 +25,8 @@
   ],
   "exports": {
     ".": "./src/index.ts",
-    "./node": "./src/node.ts"
+    "./node": "./src/node.ts",
+    "./skills": "./src/skills.ts"
   },
   "publishConfig": {
     "access": "public",
@@ -36,6 +38,10 @@
       "./node": {
         "types": "./dist/node.d.ts",
         "default": "./dist/node.js"
+      },
+      "./skills": {
+        "types": "./dist/skills.d.ts",
+        "default": "./dist/skills.js"
       }
     }
   },

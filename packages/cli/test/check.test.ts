@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 
+import { skillOf } from "@acid-cat/shared-ts/skill";
 import { mcpSkills, mergeMcpCapabilities } from "@acid-cat/shared-ts/skills";
 import { MCP_PROTOCOL_VERSION, MCP_SERVER_CARD_PATH } from "@acid-cat/spec-ts";
 import type { CatalogDocument } from "@acid-cat/spec-ts";
@@ -120,7 +121,7 @@ test("with no signal, conform gives the report of its checks", async () => {
 test("the skill checks pass for a catalog that names a skill no-such-skill", async () => {
   const target = { surfaces: ["mcp"], options: { mcp: { skills: ["no-such-skill"] } } };
   const catalog: CatalogDocument = { acidcat: "0.1", targets: { mcp: target }, capabilities: {} };
-  const served = mcpSkills("mcp", target, { "no-such-skill": { "SKILL.md": "---\nname: no-such-skill\ndescription: A skill with the name of an unknown skill.\n---\n" } });
+  const served = mcpSkills("mcp", target, { "no-such-skill": skillOf({ "SKILL.md": "---\nname: no-such-skill\ndescription: A skill with the name of an unknown skill.\n---\n" }) });
   if (!served.ok) throw new Error(served.error);
   const skills = served.value;
   const checks = new Checks("mcp skills", 1_000);

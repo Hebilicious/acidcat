@@ -23,8 +23,7 @@ import {
   targetCatalog,
 } from "@acid-cat/spec-ts";
 import type { JsonObject, McpServerCardIdentity, McpServerCardSettings, Outcome } from "@acid-cat/spec-ts";
-import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberMap, FileSystem, Layer, Logger, Option, Path, Queue, Schema, Scope, Semaphore, Sink, Stdio, Stream, SubscriptionRef } from "effect";
-import type { PlatformError } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberMap, Layer, Logger, Option, Queue, Schema, Scope, Semaphore, Sink, Stdio, Stream, SubscriptionRef } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
@@ -33,7 +32,6 @@ import { cancelOnAbort } from "./internal/cancel.ts";
 import * as McpEvents from "./internal/mcpEvents.ts";
 import { discoveredWithSkills, discoversSkills, skillAnswerOf, skillsOf, withSkillCapabilities } from "./internal/mcpSkills.ts";
 import type { McpSkills, SkillAnswer } from "./internal/mcpSkills.ts";
-import type { SkillFiles } from "@acid-cat/shared-ts/skills";
 import { makePolls } from "./internal/poll.ts";
 import type { Opener, Polls, PollOptions } from "./internal/poll.ts";
 import { refsOf } from "./internal/served.ts";
@@ -45,7 +43,7 @@ import type { IncomingRequest } from "./Remote.ts";
 import * as Session from "./Session.ts";
 
 export type { PollOptions } from "./internal/poll.ts";
-export type { SkillFiles, Skills } from "@acid-cat/shared-ts/skills";
+export type { Skill, SkillFiles, Skills } from "@acid-cat/shared-ts/skills";
 export type { McpServerCardSettings as ServerCardSettings, WebhookSigningJwk } from "@acid-cat/spec-ts";
 export { WebhookSendError } from "./internal/webhooks.ts";
 export type { WebhookOptions, WebhookRequest, WebhookResponse, WebhookSender } from "./internal/webhooks.ts";
@@ -122,34 +120,6 @@ export interface WebHandler {
   /** End the poll leases and the webhook subscriptions, and release the shared services. */
   readonly dispose: () => Promise<void>;
 }
-
-/**
- * The files of the skill in a directory, for the `skills` of an application (spec/surfaces/mcp.md#skills): each file
- * below the directory, by its path from the directory, with `/` between the segments. Symbolic links are not files of
- * the skill. Provide the file system of the runtime, for example `NodeServices.layer` of `@effect/platform-node`.
- */
-export const readSkill = Effect.fnUntraced(function* (directory: string | URL) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const root = typeof directory === "string" ? directory : yield* path.fromFileUrl(directory);
-  const files: Record<string, Uint8Array> = {};
-  const walk = (segments: readonly string[]): Effect.Effect<void, PlatformError.PlatformError> =>
-    Effect.flatMap(fs.readDirectoryEntries(path.join(root, ...segments)), (entries) =>
-      Effect.forEach(
-        entries,
-        ({ name, type }) => {
-          const below = [...segments, name];
-          if (type === "Directory") return walk(below);
-          if (type !== "File") return Effect.void;
-          return Effect.map(fs.readFile(path.join(root, ...below)), (bytes) => void (files[below.join("/")] = bytes));
-        },
-        { discard: true },
-      ),
-    );
-  yield* walk([]);
-  const skill: SkillFiles = files;
-  return skill;
-});
 
 interface Deliveries {
   readonly polls: Polls | undefined;

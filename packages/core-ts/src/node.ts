@@ -4,7 +4,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { SkillFiles } from "@acid-cat/shared-ts/skills";
+import { skillOf } from "@acid-cat/shared-ts/skill";
+import type { Skill } from "@acid-cat/shared-ts/skills";
 import { baseUrl, nodeServer, outgoingHeaders, portInUse, requestOf, router } from "@acid-cat/shared-ts/node-server";
 import { attachNodeWebSockets, unixSocketWebSocket } from "@acid-cat/shared-ts/node-ws";
 import { ok } from "@acid-cat/spec-ts";
@@ -15,10 +16,10 @@ export { webhookDelivery } from "./webhook.ts";
 export type { WebhookOptions } from "./webhook.ts";
 
 /**
- * The files of the skill in a directory, for the `skills` of an application: each file below the directory, by its
- * path from the directory, with `/` between the segments. Symbolic links are not files of the skill.
+ * The skill in a directory, for the `skills` of an application: each file below the directory, by its path from the
+ * directory, with `/` between the segments. Symbolic links are not files of the skill.
  */
-export async function readSkill(directory: string | URL): Promise<SkillFiles> {
+export async function readSkill(directory: string | URL): Promise<Skill> {
   const root = directory instanceof URL ? fileURLToPath(directory) : directory;
   const files: Record<string, Uint8Array> = {};
   for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
@@ -26,7 +27,7 @@ export async function readSkill(directory: string | URL): Promise<SkillFiles> {
     const path = join(entry.parentPath, entry.name);
     files[relative(root, path).split(sep).join("/")] = new Uint8Array(await readFile(path));
   }
-  return files;
+  return skillOf(files);
 }
 
 export type WebHandler = (request: Request) => Promise<Response> | Response;

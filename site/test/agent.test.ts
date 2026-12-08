@@ -149,7 +149,7 @@ test("an MCP client lists and calls the tools of the site", async () => {
 
 test("the MCP server serves the skill acid-cat with the files and the digests of its archive in the agent skills index", async () => {
   const archive = untar(new Uint8Array(gunzipSync(await readFile(join(dist, skillArchivePath("acid-cat"))))));
-  assert.deepEqual(archive, await readSkill(new URL("../../skills/acid-cat/", import.meta.url)));
+  assert.deepEqual(archive, (await readSkill(new URL("../../skills/acid-cat/", import.meta.url))).files);
   const client = new Client({ name: "site-test", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`)));
   const skills = new SkillsClient(client);

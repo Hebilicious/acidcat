@@ -35,6 +35,9 @@ for (const npmPackage of npmPackages) {
       `${npmPackage.name} bundles ${name}, which the npm group of linked-versions in release-please-config.json does not list: a change to ${name} alone would release no npm package`,
     );
   }
+  if (manifest.bin === undefined && manifest.sideEffects !== false) {
+    problems.push(`${npmPackage.name} has no "sideEffects": false in its package.json: a bundler then keeps the modules of each entry that the program does not use`);
+  }
   published.add(npmPackage.name);
 }
 

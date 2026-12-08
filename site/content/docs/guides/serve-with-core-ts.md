@@ -134,7 +134,7 @@ With `textOnly: true`, the options of `mcpHandler` and `mcpStdioMain` serve the 
 
 ### Skills
 
-The MCP server of a target serves the [skills](/spec/surfaces/mcp/#skills) that the target names in `options.mcp.skills`. The `skills` member of the application gives the files of each skill, by skill name. `readSkill(directory)` from `@acid-cat/core-ts/node` reads the files of a directory:
+The MCP server of a target serves the [skills](/spec/surfaces/mcp/#skills) that the target names in `options.mcp.skills`. The `skills` member of the application gives each skill, by skill name. `readSkill(directory)` from `@acid-cat/core-ts/node` reads the skill in a directory:
 
 ```ts
 import { defineApp } from "@acid-cat/core-ts";
@@ -147,7 +147,7 @@ const aircon = defineApp({
 });
 ```
 
-`mcpHandler` and `runMcpStdio` throw a `TypeError` when a skill of their target has no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface. In a runtime with no file system, such as a Cloudflare Worker, give the files as bytes or text.
+`mcpHandler` and `runMcpStdio` throw a `TypeError` when a skill of their target has no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface. In a runtime with no file system, such as a Cloudflare Worker, import the files as text, and give them to `skill(files)` from `@acid-cat/core-ts/skills`: `skills: { aircon: skill({ "SKILL.md": skillMd }) }`. `skill` reads the YAML frontmatter of the `SKILL.md`. Only `@acid-cat/core-ts/skills` and `@acid-cat/core-ts/node` contain a YAML parser, so a bundle of the main entry has none.
 
 ### Typed calls in code
 

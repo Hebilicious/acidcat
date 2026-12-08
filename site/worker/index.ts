@@ -21,7 +21,6 @@ export interface SiteHandlers {
   readonly http: Handler;
 }
 
-/** The handlers of the site. The files of each skill come from the archives of the build, through `read`. */
 export const siteHandlers = (read: ReadPath): SiteHandlers => {
   const context = siteContext(read);
   const mcp = loadOnce(async () => {

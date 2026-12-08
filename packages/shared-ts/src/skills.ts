@@ -8,7 +8,6 @@ import {
   MCP_SKILLS_EXTENSION,
   mcpOptionsErrors,
   mcpResourceNotFound,
-  mcpSkillFrontmatterText,
   mcpSkillMediaType,
   mcpSkillNotFound,
   mcpSkillPathError,
@@ -16,13 +15,17 @@ import {
   mcpTargetSkills,
 } from "@acid-cat/spec-ts";
 import type { JsonObject, McpSkillEntry, McpSkillResource, Result } from "@acid-cat/spec-ts";
-import { parseDocument } from "yaml";
 import { filled } from "./cli-output.ts";
 
 /** The files of a skill: each path, relative to the directory of the skill, with its bytes, or its text as UTF-8. */
 export type SkillFiles = { readonly [path: string]: Uint8Array | string };
 
-export type Skills = { readonly [name: string]: SkillFiles };
+export interface Skill {
+  readonly files: SkillFiles;
+  readonly frontmatter: Result<McpSkillEntry["frontmatter"], string>;
+}
+
+export type Skills = { readonly [name: string]: Skill };
 
 interface SkillFile {
   readonly path: string;
@@ -32,7 +35,7 @@ interface SkillFile {
   readonly mimeType: string;
 }
 
-interface Skill {
+interface ServedSkill {
   readonly name: string;
   readonly uri: string;
   readonly frontmatter: McpSkillEntry["frontmatter"];
@@ -53,10 +56,9 @@ const METHODS: ReadonlySet<string> = new Set(["skills/list", "skills/get", "reso
 export function mcpSkills(targetName: string, target: JsonObject | undefined, given: Skills | undefined): Result<McpSkills, string> {
   const errors = target === undefined ? [] : mcpOptionsErrors(targetName, target);
   if (errors.length > 0) return { ok: false, error: `The catalog breaks a rule of the MCP surface: ${errors.join("; ")}.` };
-  const skills: Skill[] = [];
+  const skills: ServedSkill[] = [];
   for (const name of mcpTargetSkills(target)) {
-    const files = given !== undefined && Object.hasOwn(given, name) ? given[name] : undefined;
-    const skill = readSkill(name, files);
+    const skill = servedSkill(name, given !== undefined && Object.hasOwn(given, name) ? given[name] : undefined);
     if (typeof skill === "string") return { ok: false, error: `The skill ${name} of the target ${targetName}: ${skill}.` };
     skills.push(skill);
   }
@@ -73,7 +75,12 @@ function textOf(bytes: Uint8Array): string | undefined {
   }
 }
 
-function readSkill(name: string, given: SkillFiles | undefined): Skill | string {
+const skillFileBytes = (content: Uint8Array | string): Uint8Array<ArrayBuffer> => (typeof content === "string" ? new TextEncoder().encode(content) : new Uint8Array(content));
+
+export const skillFileText = (content: Uint8Array | string): string | undefined => (typeof content === "string" ? content : textOf(content));
+
+function servedSkill(name: string, skill: Skill | undefined): ServedSkill | string {
+  const given = skill?.files;
   const paths = Object.keys(given ?? {}).sort(byCodePoint);
   if (given === undefined || paths.length === 0) return MCP_SKILL_MESSAGES.noFiles;
   if (paths.length > MCP_SKILL_MAX_FILES) return filled(MCP_SKILL_MESSAGES.tooManyFiles, { count: String(paths.length), most: String(MCP_SKILL_MAX_FILES) });
@@ -84,41 +91,21 @@ function readSkill(name: string, given: SkillFiles | undefined): Skill | string 
     if (pathError !== undefined) return pathError;
     const content = given[path];
     if (content === undefined) return `the file ${path} has no bytes`;
-    const bytes = typeof content === "string" ? new TextEncoder().encode(content) : new Uint8Array(content);
+    const bytes = skillFileBytes(content);
     size += bytes.byteLength;
     const text = textOf(bytes);
     files.push({ path, uri: mcpSkillUri(name, path), bytes, text, mimeType: mcpSkillMediaType(path, text !== undefined) });
   }
   if (size > MCP_SKILL_MAX_BYTES) return filled(MCP_SKILL_MESSAGES.tooManyBytes, { size: String(size), most: String(MCP_SKILL_MAX_BYTES) });
   const skillMd = files.find((file) => file.path === MCP_SKILL_FILE);
-  if (skillMd === undefined) return MCP_SKILL_MESSAGES.noSkillFile;
-  const frontmatter = skillMd.text === undefined ? MCP_SKILL_MESSAGES.noFrontmatter : mcpSkillFrontmatter(skillMd.text);
-  if (typeof frontmatter === "string") return frontmatter;
+  if (skillMd === undefined || skill === undefined) return MCP_SKILL_MESSAGES.noSkillFile;
+  if (!skill.frontmatter.ok) return skill.frontmatter.error;
+  const frontmatter = skill.frontmatter.value;
   if (frontmatter.name !== name) return filled(MCP_SKILL_MESSAGES.otherName, { name: JSON.stringify(frontmatter.name) });
   return { name, uri: skillMd.uri, frontmatter, files };
 }
 
-export function mcpSkillFrontmatter(text: string): McpSkillEntry["frontmatter"] | string {
-  const yaml = mcpSkillFrontmatterText(text);
-  if (yaml === undefined) return MCP_SKILL_MESSAGES.noFrontmatter;
-  const document = parseDocument(yaml, { version: "1.2", schema: "core" });
-  const [error] = document.errors;
-  if (error !== undefined) return filled(MCP_SKILL_MESSAGES.badYaml, { error: error.message });
-  const value: unknown = document.toJS();
-  if (!isJsonObject(value) || !isJson(value)) return MCP_SKILL_MESSAGES.notJsonMapping;
-  const { name, description } = value;
-  if (typeof name !== "string" || typeof description !== "string") return MCP_SKILL_MESSAGES.noNameOrDescription;
-  return { ...value, name, description };
-}
-
-function isJson(value: unknown): boolean {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-  if (typeof value === "number") return Number.isFinite(value);
-  if (Array.isArray(value)) return value.every(isJson);
-  return isJsonObject(value) && Object.getPrototypeOf(value) === Object.prototype && Object.values(value).every(isJson);
-}
-
-function servedSkills(skills: readonly Skill[]): McpSkills {
+function servedSkills(skills: readonly ServedSkill[]): McpSkills {
   if (skills.length === 0) return { capabilities: {}, answer: () => undefined };
   const files = new Map(skills.flatMap((skill) => skill.files.map((file) => [file.uri, file] as const)));
   let entries: Promise<readonly McpSkillEntry[]> | undefined;
@@ -145,12 +132,12 @@ function servedSkills(skills: readonly Skill[]): McpSkills {
 
 const uriText = (uri: unknown): string => (typeof uri === "string" ? uri : String(JSON.stringify(uri)));
 
-async function entryOf(skill: Skill): Promise<McpSkillEntry> {
+async function entryOf(skill: ServedSkill): Promise<McpSkillEntry> {
   const resources = await Promise.all(skill.files.map(async (file): Promise<McpSkillResource> => ({ uri: file.uri, digest: await digestOf(file.bytes), size: file.bytes.byteLength })));
   return { uri: skill.uri, frontmatter: skill.frontmatter, resources };
 }
 
-function resourcesOf(skill: Skill): JsonObject[] {
+function resourcesOf(skill: ServedSkill): JsonObject[] {
   return skill.files.map((file) =>
     file.path === MCP_SKILL_FILE
       ? { uri: file.uri, name: skill.name, description: skill.frontmatter.description, mimeType: file.mimeType, size: file.bytes.byteLength }

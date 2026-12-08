@@ -1,6 +1,7 @@
 import { App, Capability, Http, Mcp, Session } from "@acid-cat/core-effect";
 import type { Provider } from "@acid-cat/core-effect";
 import * as NodeServer from "@acid-cat/core-effect/NodeServer";
+import * as Skill from "@acid-cat/core-effect/Skill";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeStdio from "@effect/platform-node/NodeStdio";
 import { Console, Context, Effect, Option, SubscriptionRef } from "effect";
@@ -48,7 +49,7 @@ const mcpServe = Capability.make({
     ),
 });
 
-const skills: Mcp.Skills = { aircon: await Effect.runPromise(Mcp.readSkill(new URL("./", import.meta.resolve("#mcp-skills/aircon/SKILL.md"))).pipe(Effect.provide(NodeServices.layer))) };
+const skills: Skill.Skills = { aircon: await Effect.runPromise(Skill.read(new URL("./", import.meta.resolve("#mcp-skills/aircon/SKILL.md"))).pipe(Effect.provide(NodeServices.layer))) };
 
 export const aircon: App.App<Unit> = { ...unitApp, capabilities: [...unitApp.capabilities, statusExport, serverRun, mcpServe], skills };
 
