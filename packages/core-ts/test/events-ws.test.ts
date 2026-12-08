@@ -11,7 +11,7 @@ import {
   HTTP_WS_SUBPROTOCOL,
   httpWsClientMessage,
 } from "@acid-cat/spec-ts";
-import type { HttpWsServerMessage, Occurrence } from "@acid-cat/spec-ts";
+import type { Occurrence } from "@acid-cat/spec-ts";
 import { z } from "zod";
 
 import { defineApp, eventsFor, httpClient, httpHandler, refuse } from "../src/index.ts";
@@ -162,7 +162,7 @@ test("WebSocket init timeout, oversized frame, keepalive pings (including disabl
     maximumBytes: 128,
     ...sensorOptions(sensors),
   });
-  const server = await serve({ "/api": fastCloseHandler }, { port: 0 });
+  await using server = await serve({ "/api": fastCloseHandler }, { port: 0 });
   const wsUrl = `${server.url.replace("http://", "ws://")}/api/events`;
 
   const idle = new WsTestClient(wsUrl);
@@ -177,21 +177,17 @@ test("WebSocket init timeout, oversized frame, keepalive pings (including disabl
   const live = new WsTestClient(wsUrl);
   await live.open();
   live.send(HTTP_WS_PING);
-  assert.deepEqual(await live.next(), { type: "pong" });
+  assert.deepEqual(await live.nextAfterPings(), { type: "pong" });
   live.send(httpWsClientMessage.connectionInit());
-  assert.deepEqual(await live.next(), { type: "connection_ack" });
+  assert.deepEqual(await live.nextAfterPings(), { type: "connection_ack" });
   live.send(httpWsClientMessage.subscribe("w1", "sensor.reading.changed", {}));
-  assert.deepEqual(await live.next(), { type: "subscribed", id: "w1" });
+  assert.deepEqual(await live.nextAfterPings(), { type: "subscribed", id: "w1" });
 
   assert.deepEqual(await live.next(), { type: "ping" });
   live.send(HTTP_WS_PONG);
 
   const closing = server.close();
-  let ended: HttpWsServerMessage;
-  do {
-    ended = await live.next();
-  } while (ended.type === "ping");
-  assert.deepEqual(ended, { type: "complete", id: "w1" });
+  assert.deepEqual(await live.nextAfterPings(), { type: "complete", id: "w1" });
   assert.equal((await live.closed).code, HTTP_WS_CLOSE_CODES.normal);
   await closing;
 

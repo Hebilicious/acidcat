@@ -11,12 +11,12 @@ import {
   HTTP_WS_SUBPROTOCOL,
   httpWsClientMessage,
 } from "@acid-cat/spec-ts";
-import type { HttpWsServerMessage } from "@acid-cat/spec-ts";
 import { Context, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect";
 
 import { App, Event, Http, Remote } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import { events, feedForPromises } from "./events-fixture.ts";
+import { until } from "../../../test-support/until.ts";
 import { WsTestClient } from "../../../test-support/ws.ts";
 
 test("Http.client with events: 'websocket' multiplexes subscriptions, resumes with cursor and maxAgeMs, and works over Unix sockets", async (t) => {
@@ -80,7 +80,7 @@ test("Http.client with events: 'websocket' multiplexes subscriptions, resumes wi
   }
 });
 
-test("per-request services authenticate connection_init, protect upgrade headers, refuse with 4000+status, and close gracefully on server stop", async () => {
+test("per-request services authenticate connection_init, protect upgrade headers, refuse with 4000+status, and close gracefully on server stop", async (t) => {
   class Caller extends Context.Service<Caller, { readonly name: string; readonly proxy: string | null }>()("Caller") {}
   const whoChecked = Event.make({
     id: "who.checked",
@@ -135,8 +135,8 @@ test("per-request services authenticate connection_init, protect upgrade headers
     assert.deepEqual(await ok.next(), { type: "complete", id: "1" });
     ok.close();
     await ok.closed;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.deepEqual({ created, released }, { created: 1, released: 1 });
+    await until(t, () => released, (count) => count === 1);
+    assert.equal(created, 1);
   } finally {
     await Effect.runPromise(Scope.close(scope, Exit.void));
   }
@@ -144,22 +144,19 @@ test("per-request services authenticate connection_init, protect upgrade headers
   const feed = feedForPromises();
   const liveHandler = Http.toWebHandler(events, feed.layer, { allowedOrigins: [], base: "/api", keepaliveMs: 25 });
   const liveScope = Effect.runSync(Scope.make());
+  t.after(() => Effect.runPromise(Scope.close(liveScope, Exit.void)));
   const liveServed = await Effect.runPromise(NodeServer.serve({ "/api": liveHandler }, { port: 0 }).pipe(Scope.provide(liveScope)));
   const live = new WsTestClient(`${liveServed.url.replace("http://", "ws://")}/api/events`);
   await live.open();
   live.send(httpWsClientMessage.connectionInit());
-  assert.deepEqual(await live.next(), { type: "connection_ack" });
+  assert.deepEqual(await live.nextAfterPings(), { type: "connection_ack" });
   live.send(httpWsClientMessage.subscribe("s1", "feed.ticked", {}));
-  assert.deepEqual(await live.next(), { type: "subscribed", id: "s1" });
+  assert.deepEqual(await live.nextAfterPings(), { type: "subscribed", id: "s1" });
   assert.deepEqual(await live.next(), { type: "ping" });
   live.send(HTTP_WS_PONG);
 
   const closing = Effect.runPromise(Scope.close(liveScope, Exit.void));
-  let ended: HttpWsServerMessage;
-  do {
-    ended = await live.next();
-  } while (ended.type === "ping");
-  assert.deepEqual(ended, { type: "complete", id: "s1" });
+  assert.deepEqual(await live.nextAfterPings(), { type: "complete", id: "s1" });
   assert.equal((await live.closed).code, HTTP_WS_CLOSE_CODES.normal);
   await closing;
 });
