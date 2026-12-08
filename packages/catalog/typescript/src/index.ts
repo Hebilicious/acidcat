@@ -119,10 +119,42 @@ export class Catalog {
     return undefined;
   }
 
-  #isFilterableScalar(schema: Schema): boolean {
+  #isScalarFilterSchema(schema: Schema): boolean {
     const { enum: values, type } = this.#resolve(schema);
     const isEnumOfStrings = Array.isArray(values) && values.length > 0 && values.every((value: unknown) => typeof value === "string");
     return isEnumOfStrings || (typeof type === "string" && FILTERABLE_TYPES.has(type));
+  }
+
+  #isNullSchema(schema: Schema): boolean {
+    return this.#resolve(schema).type === "null";
+  }
+
+  #isFilterableScalar(schema: Schema): boolean {
+    if (this.#isScalarFilterSchema(schema)) return true;
+    const resolved = this.#resolve(schema);
+    const { enum: values, type } = resolved;
+    if (
+      Array.isArray(values)
+      && values.length > 0
+      && values.every((value: unknown) => typeof value === "string" || value === null)
+      && values.some((value: unknown) => typeof value === "string")
+    ) {
+      return true;
+    }
+    if (Array.isArray(type) && type.length === 2 && type.includes("null")) {
+      const other: unknown = type.find((entry) => entry !== "null");
+      if (typeof other === "string" && FILTERABLE_TYPES.has(other)) return true;
+    }
+    const hasAnyOf = Object.hasOwn(resolved, "anyOf");
+    const hasOneOf = Object.hasOwn(resolved, "oneOf");
+    const union = hasAnyOf !== hasOneOf ? (hasAnyOf ? resolved.anyOf : resolved.oneOf) : undefined;
+    if (Array.isArray(union) && union.length === 2 && isJsonObject(union[0]) && isJsonObject(union[1])) {
+      return (
+        (this.#isNullSchema(union[0]) && this.#isScalarFilterSchema(union[1]))
+        || (this.#isNullSchema(union[1]) && this.#isScalarFilterSchema(union[0]))
+      );
+    }
+    return false;
   }
 
   capability(id: string, options: CapabilityOptions): this {

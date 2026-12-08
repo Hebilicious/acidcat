@@ -34,6 +34,7 @@ test("the library writes the filters of an item schema", () => {
   const catalog = new Catalog().target("agents", { surfaces: ["mcp"] });
   const size = catalog.type("Size", { type: "string", enum: ["small", "large"] });
   const sizes = catalog.type("Sizes", { type: "array", items: size });
+  const nullableCount = catalog.type("NullableCount", { type: ["null", "integer"] });
   const part = catalog.type("Part", {
     type: "object",
     properties: {
@@ -44,7 +45,16 @@ test("the library writes the filters of an item schema", () => {
       count: { type: "integer" },
       weight: { type: "number" },
       stocked: { type: "boolean" },
+      code: { type: ["string", "null"] },
+      label: { anyOf: [{ type: "string" }, { type: "null" }] },
+      rank: { oneOf: [{ type: "integer" }, { type: "null" }] },
+      backupSize: { anyOf: [size, { type: "null" }] },
+      nullableFinish: { enum: ["matte", "gloss", null] },
+      nullableCount,
       dimensions: { type: "object" },
+      meta: { anyOf: [{ type: "object" }, { type: "null" }] },
+      mixed: { type: ["string", "integer"] },
+      nothing: { type: "null" },
       tags: { type: "array", items: { type: "string" } },
       notes: { type: "array", items: { type: "object" } },
       matrix: { type: "array", items: { type: "array", items: { type: "integer" } } },

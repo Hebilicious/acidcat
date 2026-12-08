@@ -42,6 +42,11 @@ test("GET /readings gives one page of readings, and its query gives the limit, t
     items: READINGS.filter(({ alerts: list }) => list.includes("filter")),
     nextCursor: null,
   });
+  const note = encodeURIComponent(JSON.stringify([{ field: "note", op: "=", values: ["defrost"] }]));
+  assert.deepEqual(await (await app.handle(request(`/readings?where=${note}`))).json(), {
+    items: READINGS.filter(({ note: text }) => text === "defrost"),
+    nextCursor: null,
+  });
 });
 
 test("a failure gives 409, a call failure its status, and a bad body 422", async () => {

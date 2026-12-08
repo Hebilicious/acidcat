@@ -120,13 +120,14 @@ fn aircon_catalog() -> Catalog {
         "Reading",
         json!({
             "type": "object",
-            "required": ["at", "celsius", "mode", "fan", "alerts"],
+            "required": ["at", "celsius", "mode", "fan", "alerts", "note"],
             "properties": {
                 "at": { "type": "string", "format": "date-time" },
                 "celsius": { "type": "number" },
                 "mode": mode,
                 "fan": fan_speed,
-                "alerts": { "type": "array", "items": alert }
+                "alerts": { "type": "array", "items": alert },
+                "note": { "type": ["string", "null"] }
             }
         }),
     );

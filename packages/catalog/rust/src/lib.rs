@@ -23,6 +23,8 @@ static TYPE_NAME: LazyLock<Regex> =
 static REFERENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^#/\$defs/([A-Za-z][A-Za-z0-9_]*)$").unwrap());
 
+const FILTERABLE_TYPES: [&str; 4] = ["string", "integer", "number", "boolean"];
+
 #[derive(Clone, Debug, Default)]
 pub struct Target {
     /// The surfaces that serve the target, such as `"typescript"` and `"webmcp"`.
@@ -161,7 +163,7 @@ impl Catalog {
             .then_some(items)
     }
 
-    fn is_filterable_scalar(&self, schema: &Value) -> bool {
+    fn is_scalar_filter_schema(&self, schema: &Value) -> bool {
         let resolved = self.resolve(schema);
         let enum_of_strings = resolved
             .get("enum")
@@ -170,8 +172,57 @@ impl Catalog {
         let filterable_type = resolved
             .get("type")
             .and_then(Value::as_str)
-            .is_some_and(|kind| ["string", "integer", "number", "boolean"].contains(&kind));
+            .is_some_and(|kind| FILTERABLE_TYPES.contains(&kind));
         enum_of_strings || filterable_type
+    }
+
+    fn is_null_schema(&self, schema: &Value) -> bool {
+        self.resolve(schema).get("type").and_then(Value::as_str) == Some("null")
+    }
+
+    fn is_filterable_scalar(&self, schema: &Value) -> bool {
+        if self.is_scalar_filter_schema(schema) {
+            return true;
+        }
+        let resolved = self.resolve(schema);
+        let nullable_enum = resolved
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|values| {
+                !values.is_empty()
+                    && values.iter().all(|v| v.is_string() || v.is_null())
+                    && values.iter().any(Value::is_string)
+            });
+        if nullable_enum {
+            return true;
+        }
+        let nullable_type = resolved
+            .get("type")
+            .and_then(Value::as_array)
+            .is_some_and(|types| {
+                types.len() == 2
+                    && types.iter().any(|kind| kind.as_str() == Some("null"))
+                    && types.iter().any(|kind| {
+                        kind.as_str()
+                            .is_some_and(|name| FILTERABLE_TYPES.contains(&name))
+                    })
+            });
+        if nullable_type {
+            return true;
+        }
+        let union = match (resolved.get("anyOf"), resolved.get("oneOf")) {
+            (Some(branches), None) | (None, Some(branches)) => branches.as_array(),
+            _ => None,
+        };
+        union.is_some_and(|branches| {
+            let [first, second] = branches.as_slice() else {
+                return false;
+            };
+            first.is_object()
+                && second.is_object()
+                && ((self.is_null_schema(first) && self.is_scalar_filter_schema(second))
+                    || (self.is_null_schema(second) && self.is_scalar_filter_schema(first)))
+        })
     }
 
     pub fn capability(&mut self, id: &str, capability: Capability) -> &mut Self {

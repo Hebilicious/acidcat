@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isThreeOrFive, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
 import { sseReader } from "./sse.ts";
 import { checkWebSocketEvents } from "./ws.ts";
 
@@ -48,6 +48,10 @@ export async function checkHttp(base: string, options: { readonly maximumBytes: 
     expectEqual(await readJson(response), { ok: true, value: { items: pageItems(1, 20, isEven), nextCursor: "20" } }, "body");
     const tagged = await post(signal, "fixture.pages", { count: 25, where: TAGS_FILTER });
     expectEqual(await readJson(tagged), { ok: true, value: { items: pageItems(1, 21, isThreeOrFive), nextCursor: "21" } }, "body with list filter");
+    const noted = await post(signal, "fixture.pages", { count: 25, where: NOTE_FILTER });
+    expectEqual(await readJson(noted), { ok: true, value: { items: pageItems(1, 25, isFour), nextCursor: null } }, "body with nullable scalar filter");
+    const unnoted = await post(signal, "fixture.pages", { count: 25, where: NULL_NOTE_FILTER });
+    expectEqual(await readJson(unnoted), { ok: true, value: { items: pageItems(1, 13, (n) => !isFour(n)), nextCursor: "13" } }, "body with null filter");
   });
   await checks.run(WHOLE_NUMBER_CHECK, WHOLE_NUMBER_RULE, async (signal) => {
     const expected = { ok: true, value: WHOLE_NUMBER_PAGE };

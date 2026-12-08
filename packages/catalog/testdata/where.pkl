@@ -5,6 +5,7 @@ targets { ["agents"] { surfaces { "mcp" } } }
 types {
   ["Size"] { type = "string"; `enum` { "small"; "large" } }
   ["Sizes"] { type = "array"; items = module.ref("Size") }
+  ["NullableCount"] { type { "null"; "integer" } }
   ["Part"] {
     type = "object"
     properties {
@@ -15,7 +16,16 @@ types {
       count { type = "integer" }
       weight { type = "number" }
       stocked { type = "boolean" }
+      code { type { "string"; "null" } }
+      label { anyOf { new { type = "string" }; new { type = "null" } } }
+      rank { oneOf { new { type = "integer" }; new { type = "null" } } }
+      backupSize { anyOf { module.ref("Size"); new { type = "null" } } }
+      nullableFinish { `enum` { "matte"; "gloss"; null } }
+      nullableCount = module.ref("NullableCount")
       dimensions { type = "object" }
+      meta { anyOf { new { type = "object" }; new { type = "null" } } }
+      mixed { type { "string"; "integer" } }
+      `nothing` { type = "null" }
       tags { type = "array"; items { type = "string" } }
       notes { type = "array"; items { type = "object" } }
       matrix { type = "array"; items { type = "array"; items { type = "integer" } } }

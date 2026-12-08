@@ -202,13 +202,13 @@ const Flags = z.object({
   tags: z.array(z.string()).optional(),
 });
 const Tag = z.enum(["three", "five"]);
-const Numbered = z.object({ n: z.number().int().min(1).max(100), parity: z.enum(["even", "odd"]), tags: z.array(Tag) });
+const Numbered = z.object({ n: z.number().int().min(1).max(100), note: z.string().nullable(), parity: z.enum(["even", "odd"]), tags: z.array(Tag) });
 const filter = <const Field extends string>(field: Field, values: z.ZodType) => z.strictObject({ field: z.literal(field), op: z.enum(["=", "!="]), values: z.array(values).min(1) });
 const Pages = z.object({
   count: z.number().int().min(0).max(100),
   limit: z.number().int().min(1).max(10).optional(),
   cursor: z.string().optional(),
-  where: z.array(z.union([filter("n", Numbered.shape.n), filter("parity", Numbered.shape.parity), filter("tags", Tag)])).optional(),
+  where: z.array(z.union([filter("n", Numbered.shape.n), filter("note", Numbered.shape.note), filter("parity", Numbered.shape.parity), filter("tags", Tag)])).optional(),
 });
 const Page = z.object({ items: z.array(Numbered).max(10), nextCursor: z.string().nullable() });
 const Note = z.object({ text: z.string(), loud: z.boolean().optional() }).meta({ id: "Note" });
@@ -227,6 +227,7 @@ const page = ({ count, limit = 10, cursor, where }: z.output<typeof Pages>): z.o
   const matching = Array.from({ length: Math.max(0, count - first + 1) }, (_, index) => first + index)
     .map((n) => ({
       n,
+      note: n % 4 === 0 ? "four" : null,
       parity: n % 2 === 0 ? ("even" as const) : ("odd" as const),
       tags: [...(n % 3 === 0 ? (["three"] as const) : []), ...(n % 5 === 0 ? (["five"] as const) : [])],
     }))

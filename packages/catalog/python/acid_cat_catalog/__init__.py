@@ -101,7 +101,7 @@ class Catalog:
             return items
         return None
 
-    def _is_filterable_scalar(self, schema: Any) -> bool:
+    def _is_scalar_filter_schema(self, schema: Any) -> bool:
         if not isinstance(schema, dict):
             return False
         resolved = self._resolve(schema)
@@ -110,6 +110,37 @@ class Catalog:
             return True
         kind = resolved.get("type")
         return isinstance(kind, str) and kind in _FILTERABLE_TYPES
+
+    def _is_null_schema(self, schema: Any) -> bool:
+        return isinstance(schema, dict) and self._resolve(schema).get("type") == "null"
+
+    def _is_filterable_scalar(self, schema: Any) -> bool:
+        if self._is_scalar_filter_schema(schema):
+            return True
+        if not isinstance(schema, dict):
+            return False
+        resolved = self._resolve(schema)
+        values = resolved.get("enum")
+        if (
+            isinstance(values, list)
+            and values
+            and all(isinstance(value, str) or value is None for value in values)
+            and any(isinstance(value, str) for value in values)
+        ):
+            return True
+        kind = resolved.get("type")
+        if isinstance(kind, list) and len(kind) == 2 and "null" in kind:
+            if any(isinstance(entry, str) and entry in _FILTERABLE_TYPES for entry in kind):
+                return True
+        has_any_of = "anyOf" in resolved
+        has_one_of = "oneOf" in resolved
+        if has_any_of != has_one_of:
+            union = resolved["anyOf"] if has_any_of else resolved["oneOf"]
+            if isinstance(union, list) and len(union) == 2 and isinstance(union[0], dict) and isinstance(union[1], dict):
+                return (self._is_null_schema(union[0]) and self._is_scalar_filter_schema(union[1])) or (
+                    self._is_null_schema(union[1]) and self._is_scalar_filter_schema(union[0])
+                )
+        return False
 
     def capability(
         self,

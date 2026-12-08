@@ -172,6 +172,11 @@ fn readings() -> Vec<Reading> {
                 mode: MODES[hour % MODES.len()],
                 fan: FAN_SPEEDS[hour % FAN_SPEEDS.len()],
                 alerts,
+                note: if hour % 8 == 0 {
+                    json!("defrost")
+                } else {
+                    json!(null)
+                },
             }
         })
         .collect()
@@ -188,6 +193,7 @@ fn keeps(filter: &AirconReadingsListInputWhereItem, reading: &Reading) -> bool {
         }
         AirconReadingsListInputWhereItem::Fan { op, values } => op.keeps(values, &reading.fan),
         AirconReadingsListInputWhereItem::Mode { op, values } => op.keeps(values, &reading.mode),
+        AirconReadingsListInputWhereItem::Note { op, values } => op.keeps(values, &reading.note),
     }
 }
 

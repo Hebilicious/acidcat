@@ -72,6 +72,7 @@ fn writes_the_filters_of_an_item_schema() {
         json!({ "type": "string", "enum": ["small", "large"] }),
     );
     let sizes = catalog.r#type("Sizes", json!({ "type": "array", "items": size }));
+    let nullable_count = catalog.r#type("NullableCount", json!({ "type": ["null", "integer"] }));
     let part = catalog.r#type(
         "Part",
         json!({
@@ -84,7 +85,16 @@ fn writes_the_filters_of_an_item_schema() {
                 "count": { "type": "integer" },
                 "weight": { "type": "number" },
                 "stocked": { "type": "boolean" },
+                "code": { "type": ["string", "null"] },
+                "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "rank": { "oneOf": [{ "type": "integer" }, { "type": "null" }] },
+                "backupSize": { "anyOf": [size, { "type": "null" }] },
+                "nullableFinish": { "enum": ["matte", "gloss", null] },
+                "nullableCount": nullable_count,
                 "dimensions": { "type": "object" },
+                "meta": { "anyOf": [{ "type": "object" }, { "type": "null" }] },
+                "mixed": { "type": ["string", "integer"] },
+                "nothing": { "type": "null" },
                 "tags": { "type": "array", "items": { "type": "string" } },
                 "notes": { "type": "array", "items": { "type": "object" } },
                 "matrix": { "type": "array", "items": { "type": "array", "items": { "type": "integer" } } }

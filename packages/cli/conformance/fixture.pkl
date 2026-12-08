@@ -84,9 +84,10 @@ local tick = new Dynamic {
 
 local numbered = new Dynamic {
   type = "object"
-  required { "n"; "parity"; "tags" }
+  required { "n"; "note"; "parity"; "tags" }
   properties {
     n { type = "integer"; minimum = 1; maximum = 100 }
+    note { type { "string"; "null" } }
     parity { type = "string"; `enum` { "even"; "odd" } }
     tags { type = "array"; items { type = "string"; `enum` { "three"; "five" } } }
   }

@@ -8,8 +8,30 @@
     }
   },
   "$defs": {
+    "NullableCount": {
+      "type": [
+        "null",
+        "integer"
+      ]
+    },
     "Part": {
       "properties": {
+        "backupSize": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Size"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "count": {
           "type": "integer"
         },
@@ -22,6 +44,16 @@
             "gloss"
           ]
         },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "matrix": {
           "items": {
             "items": {
@@ -31,6 +63,22 @@
           },
           "type": "array"
         },
+        "meta": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mixed": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -39,6 +87,29 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "nothing": {
+          "type": "null"
+        },
+        "nullableCount": {
+          "$ref": "#/$defs/NullableCount"
+        },
+        "nullableFinish": {
+          "enum": [
+            "matte",
+            "gloss",
+            null
+          ]
+        },
+        "rank": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "size": {
           "$ref": "#/$defs/Size"
@@ -87,6 +158,68 @@
             "description": "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
             "items": {
               "anyOf": [
+                {
+                  "properties": {
+                    "field": {
+                      "const": "backupSize"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/$defs/Size"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "code"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
                 {
                   "properties": {
                     "field": {
@@ -145,6 +278,39 @@
                 {
                   "properties": {
                     "field": {
+                      "const": "label"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
                       "const": "name"
                     },
                     "op": {
@@ -156,6 +322,95 @@
                     "values": {
                       "items": {
                         "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "nullableCount"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "$ref": "#/$defs/NullableCount"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "nullableFinish"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "enum": [
+                          "matte",
+                          "gloss",
+                          null
+                        ]
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "values"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "field": {
+                      "const": "rank"
+                    },
+                    "op": {
+                      "enum": [
+                        "=",
+                        "!="
+                      ]
+                    },
+                    "values": {
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "minItems": 1,
                       "type": "array"

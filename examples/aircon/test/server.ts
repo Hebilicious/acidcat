@@ -150,6 +150,7 @@ export const READINGS = Array.from({ length: 24 }, (_, hour) => ({
   mode: MODES[hour % MODES.length],
   fan: FAN_SPEEDS[hour % FAN_SPEEDS.length],
   alerts: [...(hour % 6 === 0 ? ["filter"] : []), ...(hour % 4 === 0 ? ["frost"] : [])],
+  note: hour % 8 === 0 ? "defrost" : null,
 }));
 
 export async function assertReadingsPages(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
@@ -164,18 +165,22 @@ export async function assertReadingsPages(context: TestContext, program: readonl
 }
 
 export async function assertReadingsFilters(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
-  const [cool, notAuto, eitherAlert, bothAlerts, noAlerts] = await Promise.all([
+  const [cool, notAuto, eitherAlert, bothAlerts, noAlerts, defrost, noNote] = await Promise.all([
     runCommand(context, program[0], [...program.slice(1), "readings", "--where", "mode=cool"]),
     runCommand(context, program[0], [...program.slice(1), "readings", "--where", "fan!=auto"]),
     runCommand(context, program[0], [...program.slice(1), "readings", "--where", "alerts=filter,frost"]),
     runCommand(context, program[0], [...program.slice(1), "readings", "--where", "alerts=filter", "--where", "alerts=frost"]),
     runCommand(context, program[0], [...program.slice(1), "readings", "--where", "alerts!=filter,frost"]),
+    runCommand(context, program[0], [...program.slice(1), "readings", "--where", "note=defrost"]),
+    runCommand(context, program[0], [...program.slice(1), "readings", "--where", JSON.stringify([{ field: "note", op: "=", values: [null] }])]),
   ]);
   assert.deepEqual([cool.code, JSON.parse(cool.stdout)], [0, { items: READINGS.filter(({ mode }) => mode === "cool"), nextCursor: null }]);
   assert.deepEqual([notAuto.code, JSON.parse(notAuto.stdout)], [0, { items: READINGS.filter(({ fan }) => fan !== "auto"), nextCursor: null }]);
   assert.deepEqual([eitherAlert.code, JSON.parse(eitherAlert.stdout)], [0, { items: READINGS.filter(({ alerts }) => alerts.includes("filter") || alerts.includes("frost")), nextCursor: null }]);
   assert.deepEqual([bothAlerts.code, JSON.parse(bothAlerts.stdout)], [0, { items: READINGS.filter(({ alerts }) => alerts.includes("filter") && alerts.includes("frost")), nextCursor: null }]);
   assert.deepEqual([noAlerts.code, JSON.parse(noAlerts.stdout)], [0, { items: READINGS.filter(({ alerts }) => alerts.length === 0), nextCursor: null }]);
+  assert.deepEqual([defrost.code, JSON.parse(defrost.stdout)], [0, { items: READINGS.filter(({ note }) => note === "defrost"), nextCursor: null }]);
+  assert.deepEqual([noNote.code, JSON.parse(noNote.stdout)], [0, { items: READINGS.filter(({ note }) => note === null), nextCursor: null }]);
 }
 
 export function firstLine(child: ChildProcess, output: Readable, context: TestContext): Promise<string> {

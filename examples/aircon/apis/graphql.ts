@@ -50,6 +50,10 @@ const StringFilterType = builder.inputType("StringFilter", {
   fields: (t) => ({ op: t.field({ type: FilterOpType, required: true }), values: t.stringList({ required: true }) }),
 });
 
+const NullableStringFilterType = builder.inputType("NullableStringFilter", {
+  fields: (t) => ({ op: t.field({ type: FilterOpType, required: true }), values: t.stringList({ required: { list: true, items: false } }) }),
+});
+
 const FloatFilterType = builder.inputType("FloatFilter", {
   fields: (t) => ({ op: t.field({ type: FilterOpType, required: true }), values: t.floatList({ required: true }) }),
 });
@@ -71,6 +75,7 @@ const ReadingFilterType = builder.inputType("ReadingFilter", {
     celsius: t.field({ type: FloatFilterType }),
     fan: t.field({ type: FanSpeedFilterType }),
     mode: t.field({ type: ModeFilterType }),
+    note: t.field({ type: NullableStringFilterType }),
   }),
 });
 
@@ -82,6 +87,7 @@ function filterOf(filter: ReadingFilter): NonNullable<AirconReadingsListInput["w
   if (filter.celsius) return { field: "celsius", ...filter.celsius };
   if (filter.fan) return { field: "fan", ...filter.fan };
   if (filter.mode) return { field: "mode", ...filter.mode };
+  if (filter.note) return { field: "note", op: filter.note.op, values: filter.note.values.map((value) => value ?? null) };
   throw new GraphQLError("A filter must have one field.");
 }
 
@@ -93,6 +99,7 @@ const ReadingType = builder.objectRef<Reading>("Reading").implement({
     mode: t.field({ type: ModeType, resolve: (reading) => reading.mode }),
     fan: t.field({ type: FanSpeedType, resolve: (reading) => reading.fan }),
     alerts: t.field({ type: [AlertType], resolve: (reading) => [...reading.alerts] }),
+    note: t.exposeString("note", { nullable: true }),
   }),
 });
 

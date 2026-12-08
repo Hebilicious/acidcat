@@ -155,7 +155,9 @@ const Tag = Schema.Literals(["three", "five"]);
 
 const Position = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
 
-const Numbered = Schema.Struct({ n: Position, parity: Parity, tags: Schema.Array(Tag) });
+const NullableNote = Schema.NullOr(Schema.String);
+
+const Numbered = Schema.Struct({ n: Position, note: NullableNote, parity: Parity, tags: Schema.Array(Tag) });
 
 const filter = <const Field extends string, Value extends Schema.Top>(field: Field, values: Value) =>
   Schema.Struct({ field: Schema.Literal(field), op: Schema.Literals(["=", "!="]), values: Schema.Array(values).check(Schema.isMinLength(1)) });
@@ -164,7 +166,7 @@ const Pages = Schema.Struct({
   count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),
   cursor: Schema.optionalKey(Schema.String),
-  where: Schema.optionalKey(Schema.Array(Schema.Union([filter("n", Position), filter("parity", Parity), filter("tags", Tag)]))),
+  where: Schema.optionalKey(Schema.Array(Schema.Union([filter("n", Position), filter("note", NullableNote), filter("parity", Parity), filter("tags", Tag)]))),
 });
 
 const Page = Schema.Struct({ items: Schema.Array(Numbered).check(Schema.isMaxLength(10)), nextCursor: Schema.NullOr(Schema.String) });
@@ -175,6 +177,7 @@ const page = ({ count, limit = 10, cursor, where }: typeof Pages.Type): typeof P
     .map(
       (n): typeof Numbered.Type => ({
         n,
+        note: n % 4 === 0 ? "four" : null,
         parity: n % 2 === 0 ? "even" : "odd",
         tags: [...(n % 3 === 0 ? (["three"] as const) : []), ...(n % 5 === 0 ? (["five"] as const) : [])],
       }),

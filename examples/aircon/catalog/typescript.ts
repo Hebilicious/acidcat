@@ -69,8 +69,15 @@ export function airconCatalog(): Catalog {
   });
   const reading = catalog.type("Reading", {
     type: "object",
-    required: ["at", "celsius", "mode", "fan", "alerts"],
-    properties: { at: { type: "string", format: "date-time" }, celsius: { type: "number" }, mode, fan: fanSpeed, alerts: { type: "array", items: alert } },
+    required: ["at", "celsius", "mode", "fan", "alerts", "note"],
+    properties: {
+      at: { type: "string", format: "date-time" },
+      celsius: { type: "number" },
+      mode,
+      fan: fanSpeed,
+      alerts: { type: "array", items: alert },
+      note: { type: ["string", "null"] },
+    },
   });
 
   const everywhere = ["app", "taskbar", "cli", "mcp", "api"];

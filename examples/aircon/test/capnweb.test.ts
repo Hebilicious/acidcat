@@ -44,6 +44,8 @@ test("readings keeps the readings that match the filters of where", async () => 
   assert.deepEqual(await client().readings({ where }), { ok: true, value: { items: READINGS.filter(({ fan }) => fan !== "auto").slice(0, 10), nextCursor: "10" } });
   const alerts = [{ field: "alerts", op: "=", values: ["filter"] }] as const;
   assert.deepEqual(await client().readings({ where: alerts }), { ok: true, value: { items: READINGS.filter(({ alerts: list }) => list.includes("filter")), nextCursor: null } });
+  const note = [{ field: "note", op: "=", values: ["defrost"] }] as const;
+  assert.deepEqual(await client().readings({ where: note }), { ok: true, value: { items: READINGS.filter(({ note: text }) => text === "defrost"), nextCursor: null } });
 });
 
 test("a call failure rejects", async () => {

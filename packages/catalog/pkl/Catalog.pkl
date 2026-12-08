@@ -100,12 +100,41 @@ local function filterValueSchema(schema: Dynamic): Dynamic? =
       if (target.getPropertyOrNull("type") == "array" && items is Dynamic && isFilterableScalar(items)) items
       else null
 
-local function isFilterableScalar(schema: Dynamic): Boolean =
-  let (values = resolved(schema).getPropertyOrNull("enum"))
-    let (type = resolved(schema).getPropertyOrNull("type"))
-      let (enumValues = if (values is Dynamic || values is Listing) values.toList() else List())
+local filterableTypes: List<String> = List("string", "integer", "number", "boolean")
+
+local function listOf(value: Any): List<Any> =
+  if (value is Dynamic || value is Listing) value.toList() else List()
+
+local function isScalarFilterSchema(schema: Dynamic): Boolean =
+  let (target = resolved(schema))
+    let (enumValues = listOf(target.getPropertyOrNull("enum")))
+      let (type = target.getPropertyOrNull("type"))
         (!enumValues.isEmpty && enumValues.every((value) -> value is String))
-          || (type is String && List("string", "integer", "number", "boolean").contains(type))
+          || (type is String && filterableTypes.contains(type))
+
+local function isNullSchema(schema: Dynamic): Boolean =
+  resolved(schema).getPropertyOrNull("type") == "null"
+
+local function isFilterableScalar(schema: Dynamic): Boolean =
+  if (isScalarFilterSchema(schema)) true
+  else let (target = resolved(schema))
+    let (members = target.toMap())
+      let (enumValues = listOf(target.getPropertyOrNull("enum")))
+        let (typeValues = listOf(target.getPropertyOrNull("type")))
+          let (hasAnyOf = members.containsKey("anyOf"))
+            let (hasOneOf = members.containsKey("oneOf"))
+              let (branches = if (hasAnyOf != hasOneOf) listOf(if (hasAnyOf) members["anyOf"] else members["oneOf"]) else List())
+                (!enumValues.isEmpty
+                  && enumValues.every((value) -> value is String || value == null)
+                  && enumValues.any((value) -> value is String))
+                  || (typeValues.length == 2
+                    && typeValues.contains("null")
+                    && typeValues.any((kind) -> kind is String && filterableTypes.contains(kind)))
+                  || (branches.length == 2
+                    && branches[0] is Dynamic
+                    && branches[1] is Dynamic
+                    && ((isNullSchema(branches[0]) && isScalarFilterSchema(branches[1]))
+                      || (isNullSchema(branches[1]) && isScalarFilterSchema(branches[0]))))
 
 class Target {
   /// The surfaces that serve this target, such as `"typescript"` and `"webmcp"`.
