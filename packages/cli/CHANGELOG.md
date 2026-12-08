@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.30.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.30.0...@acid-cat/cli@0.30.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **cli:** run checkChanges before checkTools in mcp-stdio conform ([#354](https://github.com/Hebilicious/acidcat/issues/354)) ([bec6944](https://github.com/Hebilicious/acidcat/commit/bec69441452a86c42c59113a5d78a4e1a52bbb97))
+* **core-go:** lower Go module version to 1.26.0 and enforce it in CI ([#355](https://github.com/Hebilicious/acidcat/issues/355)) ([9858d28](https://github.com/Hebilicious/acidcat/commit/9858d28059a2c8365c9b9f464c82c7c155c50e82))
+
 ## [0.30.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.29.0...@acid-cat/cli@0.30.0) (2026-12-08)
 
 

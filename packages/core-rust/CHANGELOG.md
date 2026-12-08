@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.18.0...crates-core/v0.19.0) (2026-12-08)
+
+
+### Features
+
+* **core-rust:** feature-gate native transports for wasm32-unknown-unknown ([#350](https://github.com/Hebilicious/acidcat/issues/350)) ([02c88ea](https://github.com/Hebilicious/acidcat/commit/02c88ea2941f61ef5b76ee79608eb6ea505bc16f))
+
 ## [0.18.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.17.1...crates-core/v0.18.0) (2026-12-08)
 
 
