@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde::de::DeserializeOwned;
@@ -263,6 +265,62 @@ impl Validator {
             Some(issues.join("; "))
         }
     }
+}
+
+pub(crate) struct FailureValidator {
+    validator: Validator,
+    declares_tag: bool,
+}
+
+impl FailureValidator {
+    pub(crate) fn new(schema: &Value, types: &Map<String, Value>) -> Result<Self, String> {
+        Ok(Self {
+            validator: Validator::new(schema, types)?,
+            declares_tag: declares_tag(schema, types, &mut HashSet::new()),
+        })
+    }
+
+    pub(crate) fn issues(&self, failure: &Value) -> Option<String> {
+        if self.declares_tag {
+            return self.validator.issues(failure);
+        }
+        let Some(object) = failure.as_object() else {
+            return self.validator.issues(failure);
+        };
+        let mut stripped = object.clone();
+        stripped.shift_remove("_tag");
+        self.validator.issues(&Value::Object(stripped))
+    }
+}
+
+fn declares_tag<'a>(
+    schema: &'a Value,
+    types: &'a Map<String, Value>,
+    seen: &mut HashSet<&'a str>,
+) -> bool {
+    let Some(obj) = schema.as_object() else {
+        return false;
+    };
+    if let Some(name) = reference_name(schema)
+        && seen.insert(name)
+        && types
+            .get(name)
+            .is_some_and(|target| declares_tag(target, types, seen))
+    {
+        return true;
+    }
+    obj.get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|properties| properties.contains_key("_tag"))
+        || obj
+            .get("required")
+            .and_then(Value::as_array)
+            .is_some_and(|required| required.iter().any(|name| name.as_str() == Some("_tag")))
+        || ["allOf", "anyOf", "oneOf"].iter().any(|keyword| {
+            obj.get(*keyword)
+                .and_then(Value::as_array)
+                .is_some_and(|members| members.iter().any(|s| declares_tag(s, types, seen)))
+        })
 }
 
 /// Decodes a value that agrees with the schema of `T`. JSON Schema counts a number with a zero fraction, such as `2.0`,

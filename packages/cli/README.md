@@ -72,7 +72,7 @@ With `--core go`, the file (`package catalog`) holds:
 - Generic constructors for each capability and each event, for example `AirconStatusGet[C any](state)` and `AirconPowerSet[C any]()`, carrying the metadata and JSON Schemas of the catalog, plus `Declarations[C any]()` and `Application[C any]()`.
 - The generated file already matches `gofmt`.
 
-With `--core ts`, the module holds the check of each schema as code: a function that checks a JSON value and gives each issue with a message and a path. Each schema is a [Standard Schema](https://standardschema.dev) that calls this function. The module imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. A failure schema checks the failure without its `_tag`.
+With `--core ts`, the module holds the check of each schema as code: a function that checks a JSON value and gives each issue with a message and a path. Each schema is a [Standard Schema](https://standardschema.dev) that calls this function. The module imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. A failure schema that declares `_tag` checks the failure with its `_tag`; a failure schema that omits `_tag` checks the failure without its `_tag`.
 
 The four cores accept the same keywords, and the checks of `--core ts` and `--core effect` know each of them:
 

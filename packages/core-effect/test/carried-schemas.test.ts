@@ -72,3 +72,27 @@ test("an input that breaks a carried schema fails as invalid-input", () =>
       }),
     ),
   ));
+
+test("App.render and App.format read the tag of a failure wrapped with Schema.declare and Schema.decodeTo", () => {
+  const inner = Schema.Struct({ _tag: Schema.Literal("NotFound"), id: Schema.String });
+  const wrapped = Schema.declare(Schema.is(Schema.toEncoded(inner))).pipe(
+    Schema.decodeTo(inner),
+    App.withJsonSchema({
+      type: "object",
+      properties: { _tag: { const: "NotFound" }, id: { type: "string" } },
+      required: ["_tag", "id"],
+      additionalProperties: false,
+    }),
+  );
+  const get = Capability.make({
+    id: "items.get",
+    description: "Get one item.",
+    audience: ["agents"],
+    failures: [wrapped],
+    run: () => Effect.fail({ _tag: "NotFound" as const, id: "a" }),
+  });
+  const app = App.make({ targets: { agents: { surfaces: ["http"] } }, capabilities: [get] });
+  assert.match(App.render(app), /"NotFound"/u);
+  const format = App.format(get, { failures: { NotFound: ({ id }) => `missing ${id}` } });
+  assert.equal(format.id, "items.get");
+});

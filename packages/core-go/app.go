@@ -686,7 +686,7 @@ type servedCapability[C any] struct {
 	definition *CapabilityDefinition[C]
 	input      *Validator
 	output     *Validator
-	failures   map[string]*Validator
+	failures   map[string]*failureValidator
 }
 
 type servedEvent[C any] struct {
@@ -911,10 +911,13 @@ func (a *App[C]) Build() (*Application[C], error) {
 	for _, def := range caps {
 		inVal := buildValidator("the input schema of "+def.id, def.input)
 		outVal := buildValidator("the output schema of "+def.id, def.output)
-		failVals := make(map[string]*Validator, len(def.failures))
+		failVals := make(map[string]*failureValidator, len(def.failures))
 		for tag, s := range def.failures {
 			if v := buildValidator(fmt.Sprintf("the failure %s of %s", tag, def.id), s); v != nil {
-				failVals[tag] = v
+				failVals[tag] = &failureValidator{
+					validator:   v,
+					declaresTag: schemaDeclaresTag(s, types),
+				}
 			}
 		}
 		servedCaps = append(servedCaps, &servedCapability[C]{

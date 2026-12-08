@@ -1,13 +1,13 @@
-import { typesUsedBy, visitObjects } from "@acid-cat/spec-ts";
+import { isJsonObject, typesUsedBy, visitObjects } from "@acid-cat/spec-ts";
 import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
-import { SchemaRepresentation } from "effect";
+import { Schema, SchemaRepresentation } from "effect";
 
 import { readSchemas } from "../catalog.ts";
 import { declarationsOf } from "./model.ts";
 import type { NamedSchema } from "./model.ts";
 import {
-  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, definitionNamesOf, definitionsBlock, helperCode,
-  ownSchema, placesOf, sourceOf,
+  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, declaresTag, definitionNamesOf,
+  definitionsBlock, helperCode, ownSchema, placesOf, sourceOf,
 } from "./typescript.ts";
 import type { Helper } from "./typescript.ts";
 
@@ -39,14 +39,17 @@ function checkedByCode(root: NamedSchema, definitions: NonNullable<CatalogDocume
   return found;
 }
 
-/** A failure that has a closed object reads as an empty schema in Effect, because its `_tag` is not a property of it. */
 function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<CatalogDocument["$defs"]>) {
   const fallback = new Set<NamedSchema>();
   const safeDefinitions = { ...definitions };
-  const accepts = (schema: JsonObject) => {
+  const accepts = (schema: JsonObject, tag?: string) => {
     try {
-      readSchemas([schema], definitions, "apply");
-      return true;
+      const [read] = readSchemas([schema], definitions, "apply");
+      if (tag === undefined) return true;
+      if (read.ast._tag === "Never") return false;
+      const { schema: json } = Schema.toJsonSchemaDocument(read);
+      const property = isJsonObject(json.properties) ? json.properties._tag : undefined;
+      return isJsonObject(property) && (property.const === tag || (Array.isArray(property.enum) && property.enum.length === 1 && property.enum[0] === tag));
     } catch {
       return false;
     }
@@ -57,7 +60,7 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
   const schemas = roots.map((root) => {
     const tagged = { type: "object", properties: { _tag: { const: root.tag } }, required: ["_tag"] };
     const schema = root.tag === undefined ? root.schema : { allOf: [root.schema, tagged] };
-    if ((root.tag === undefined || !checkedByCode(root, definitions)) && accepts(schema)) return schema;
+    if (accepts(schema, root.tag)) return schema;
     fallback.add(root);
     if (root.tag !== undefined) return tagged;
     return typeof schema.$ref === "string" ? { $ref: schema.$ref } : {};
@@ -88,7 +91,7 @@ export function generateEffect(catalog: CatalogDocument): string {
   }
   const blocks = [definitionsBlock(model), ...checks.values()];
   function expression(root: NamedSchema, runtime: string) {
-    const helper = root.tag === undefined ? "checked" : "checkedFailure";
+    const helper = root.tag === undefined || declaresTag(ownSchema(model, root), definitions) ? "checked" : "checkedFailure";
     if (needsCheck(root)) needed.add(helper);
     return `app.withJsonSchema(
   ${needsCheck(root) ? `${helper}(${runtime}, ${checkName(root.name)})` : runtime},
