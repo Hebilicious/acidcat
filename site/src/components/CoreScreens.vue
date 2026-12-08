@@ -41,9 +41,9 @@ onUnmounted(() => lifetime.abort());
           </JokiTabsList>
           <div class="console-frame">
             <div ref="screen" class="console-screen">
-              <JokiTabsPanel v-for="core in data.cores" :key="core.id" :value="core.id" class="console-panel">
+              <JokiTabsPanel v-for="(core, index) in data.cores" :key="core.id" :value="core.id" class="console-panel">
                 <p class="console-note">{{ core.note }}</p>
-                <div v-code-html="coreSlot(core.id)" class="console-code"></div>
+                <div v-code-html="{ slot: coreSlot(core.id), ssr: index === 0 }" class="console-code"></div>
                 <a class="console-source" :href="core.source" target="_blank" rel="noopener noreferrer">Open GitHub example <span aria-hidden="true">↗</span></a>
               </JokiTabsPanel>
             </div>

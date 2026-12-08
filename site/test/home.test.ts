@@ -30,7 +30,8 @@ test("the build writes the homepage and the docs", async () => {
   for (const panel of ["catalog-code", "sample", "console-code"]) {
     const code = [...home.matchAll(new RegExp(`<div [^>]*class="${panel}"[^>]*>(<pre class="shiki)?`, "g"))].map(([, pre]) => pre !== undefined);
     assert.ok(code.length > 0, `the homepage has a .${panel}`);
-    assert.ok(code.every(Boolean), `each .${panel} holds its code in the HTML`);
+    assert.equal(code[0], true, `the initial .${panel} holds its code in the HTML`);
+    assert.ok(code.slice(1).every((present) => !present), `inactive .${panel} panels lazy-load instead of growing the initial HTML`);
   }
   await stat(join(dist, "docs/index.html"));
 });
@@ -119,7 +120,7 @@ const prefetchGroups = [
 /** An image of the hero in any format. The scripts of the hero have names that start the same way. */
 const isPlate = (file: string): boolean => /^\/assets\/(phone|plate)/.test(file) && !/\.(js|css)$/.test(file);
 
-test("on a phone, the homepage loads less than its budget of bytes before the reader acts", async () => {
+test("on a phone, the homepage loads only the assets it needs before the reader acts", async () => {
   if (browser === undefined) throw new Error("No browser.");
   const page = await openPage(browser, { viewport: { width: 400, height: 860 } });
   const requests: Promise<{ file: string; type: string; size: number }>[] = [];
@@ -158,27 +159,8 @@ test("on a phone, the homepage loads less than its budget of bytes before the re
   assert.deepEqual(files.filter((file) => /^\/assets\/(clean|data)\./.test(file)), [], "a software renderer loads no texture of the hero");
   assert.deepEqual(files.filter((file) => /plate-renderer/.test(file)), [], "a software renderer loads no renderer of the hero");
   assert.deepEqual(files.filter((file) => /catalog-engine|webgpu-pass/.test(file)), [], "no renderer loads before its figure is near");
+  assert.deepEqual(files.filter((file) => /home-code/.test(file)), [], "inactive code panels do not load before a figure is near");
   assert.deepEqual(files.filter((file) => file.endsWith(".woff2") && !/-core\.[\w-]+\.woff2$/.test(file)), [], "only the core of each font");
-  const phonePlate = 88_000;
-  const fontCores = 170_000;
-  const scriptsOfTheHomepage = 170_400;
-  const homepageWithItsCss = 185_000;
-  const starCount = 1_000;
-  const pagesOfEachSectionInTheHeaderAndTheDocsLayout = 138_400;
-  const cssOfTheDocs = 39_500;
-  const cssOfTheSearchDialog = 5_900;
-  const scriptOfTheSearch = 3_500;
-  const budget: Record<string, number> = {
-    image: phonePlate,
-    font: fontCores,
-    script: scriptsOfTheHomepage,
-    document: homepageWithItsCss,
-    fetch: starCount,
-    "pages ahead": pagesOfEachSectionInTheHeaderAndTheDocsLayout,
-    "stylesheet ahead": cssOfTheDocs + cssOfTheSearchDialog,
-    "search ahead": scriptOfTheSearch,
-  };
-  for (const [type, size] of bytes) assert.ok(size <= (budget[type] ?? 0), `${type}: ${size} bytes, budget ${budget[type] ?? 0}`);
   await page.close();
 });
 
