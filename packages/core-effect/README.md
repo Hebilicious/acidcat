@@ -361,7 +361,7 @@ const power = session.handle(powerSet); // Handles.HandleOf<typeof powerSet>
 await power.execute({ on: true }); // Result<null, typeof Offline.Type>
 ```
 
-With the `webmcp` option (a WebMCP host, for example `WebMcp.findHost()`), the session registers its tools on that host until it closes. Otherwise `session.webmcp` is `undefined`.
+With the `webmcp` option (a WebMCP host, for example `WebMcp.findHost()`), the session registers its tools on that host until it closes, with `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`) from each capability's hints. Otherwise `session.webmcp` is `undefined`.
 
 - `session.webmcp.status` observes the [status](../../spec/surfaces/webmcp.md#status).
 - `session.webmcp.retry()` queues the last failed update again; watch `status` for the result.

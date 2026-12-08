@@ -1,4 +1,5 @@
 import { registerTools, registrationFailure, webMcpTool } from "@acid-cat/shared-ts/webmcp";
+import type { McpToolAnnotations } from "@acid-cat/spec-ts";
 import { Effect, Fiber, Option, Predicate, Queue, Scope, Stream, SubscriptionRef } from "effect";
 
 import { runner } from "./internal/cancel.ts";
@@ -8,6 +9,7 @@ export interface ModelContextTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: object;
+  readonly annotations: McpToolAnnotations;
   readonly execute: (input: unknown, options?: { readonly signal?: AbortSignal }) => Promise<unknown>;
 }
 

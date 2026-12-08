@@ -2,7 +2,7 @@ import { REFERENCE, visitObjects } from "@acid-cat/spec-ts";
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { abortable, Checks, expect, expectEqual, fixture, idsOf, sorted, until } from "./check.ts";
+import { abortable, Checks, expect, expectEqual, expectToolHints, fixture, idsOf, sorted, until } from "./check.ts";
 
 const RULE = "spec/surfaces/webmcp.md";
 
@@ -12,6 +12,7 @@ export interface RecordedTool {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: unknown;
+  readonly annotations?: unknown;
 }
 
 export interface HostTool extends RecordedTool {
@@ -46,7 +47,12 @@ export function createTestHost(): TestHost {
       },
     },
     tools: () =>
-      [...registered.values()].map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })),
+      [...registered.values()].map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
+      })),
     async call(name, input, id) {
       const tool = registered.get(name);
       if (tool === undefined) return { missing: true };
@@ -80,7 +86,12 @@ function toolsOf(value: unknown): RecordedTool[] {
   const isTool = (tool: unknown): tool is JsonObject & { readonly name: string; readonly description: string } =>
     isObject(tool) && typeof tool.name === "string" && typeof tool.description === "string";
   if (!isArrayOf(value, isTool)) throw new Error(`the host must give a list of tools, got ${JSON.stringify(value)}`);
-  return value.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }));
+  return value.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    inputSchema: tool.inputSchema,
+    ...("annotations" in tool ? { annotations: tool.annotations } : {}),
+  }));
 }
 
 function toolCallOf(value: unknown): ToolCall {
@@ -224,6 +235,16 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
       expectSameInputShape(tool.name, schema, capabilities[tool.name]?.input ?? {});
       expect(isBundled(schema), `the input schema of ${tool.name} must be bundled`);
     }
+  });
+  await checks.run("tools have their hints", `${RULE}#tools`, async (signal) => {
+    const tools = await driver.tools(signal);
+    for (const tool of tools) {
+      expect(tool.annotations === undefined || isObject(tool.annotations), `annotations of ${tool.name} must be an object`);
+    }
+    expectToolHints(
+      tools.map((tool) => ({ name: tool.name, annotations: isObject(tool.annotations) ? tool.annotations : undefined })),
+      TARGET,
+    );
   });
   await checks.run("a value resolves as a result", `${RULE}#tools`, async (signal) => {
     expectEqual(await driver.call("fixture.echo", { text: "hello" }, { signal }), { resolved: { ok: true, value: { text: "hello" } } }, "outcome");

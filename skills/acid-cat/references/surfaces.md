@@ -99,7 +99,7 @@ The documents of the surfaces are at https://github.com/Hebilicious/acidcat/tree
 ## WebMCP
 
 - Use WebMCP to give a browser agent the capabilities of a web page: the agent calls them in the page, with the session and the sign-in of the person, and does not read the screen. Add the surface `webmcp` to the target of the page.
-- The page registers one tool for each available capability, on `document.modelContext` or `navigator.modelContext`. With no host, the surface does nothing. core-ts: `installWebMcp(session)`. core-effect: `WebMcp.install(session)`, or `Handles.open(…, { webmcp })`. core-rust and core-go have no WebMCP, because WebMCP runs in a page.
+- The page registers one tool for each available capability, with `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`) from its catalog hints, on `document.modelContext` or `navigator.modelContext`. With no host, the surface does nothing. core-ts: `installWebMcp(session)`. core-effect: `WebMcp.install(session)`, or `Handles.open(…, { webmcp })`. core-rust and core-go have no WebMCP, because WebMCP runs in a page.
 - The tools follow availability. The page can observe the status (`loading`, `reconciling`, `ready`, `failed`, `closing`, `disposed`), try a failed update again, and remove all tools while the session stays open.
 - `acid-cat conform --webmcp <url>` tests the surface of a core with a page that serves the conformance fixture, in Chromium with a test host. It does not test the page of your application: test that page in a browser with a test host, as `examples/aircon/test/webmcp-page.test.ts` does.
 - WebMCP serves no events. The page follows events through the TypeScript surface.

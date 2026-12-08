@@ -54,4 +54,4 @@ export { findHost, installWebMcp } from "./webmcp.ts";
 export type { Installation, ModelContext, ModelContextTool, Phase, Status } from "./webmcp.ts";
 export type { StandardJSONSchemaV1, StandardSchemaV1 } from "./standard-schema.ts";
 export { AVAILABLE, CallFailureError, callFailure, fail, ok, unavailable, whereMatches } from "@acid-cat/spec-ts";
-export type { Availability, CallFailure, CallFailureKind, Emitted, Filter, McpServerCardSettings, Occurrence, Outcome, Result, WebhookSigningJwk } from "@acid-cat/spec-ts";
+export type { Availability, CallFailure, CallFailureKind, Emitted, Filter, McpServerCardSettings, McpToolAnnotations, Occurrence, Outcome, Result, WebhookSigningJwk } from "@acid-cat/spec-ts";
