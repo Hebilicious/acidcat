@@ -125,7 +125,7 @@ Open a session for one target with `session := acidcat.OpenSession(app, "app", c
 
 ### HTTP (`packages/core-go/httpapi` and `packages/core-go/remote`)
 
-- `httpapi.NewSurface(app, ctx, options)` serves `/capabilities`, `/events`, `/catalog`, `POST /capabilities/{id}`, `POST /events/{id}` (server-sent events) and `GET /events` (multiplexed WebSockets with subprotocol `acidcat.events.v1`). When `options.AllowedOrigins` is set, both `httpapi.Surface` and `mcp.Surface` answer `OPTIONS` preflight requests from allowed origins with 204 and `Access-Control-*` / `Vary` headers before authentication, echo `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin` on responses for allowed origins, and reject disallowed origins with 403.
+- `httpapi.NewSurface(app, ctx, options)` serves `/capabilities`, `/capabilities/stream` (live availability and state SSE), `/capabilities/{id}/state`, `/events`, `/catalog`, `POST /capabilities/{id}`, `POST /events/{id}` (server-sent events) and `GET /events` (multiplexed WebSockets with subprotocol `acidcat.events.v1`). When `options.AllowedOrigins` is set, both `httpapi.Surface` and `mcp.Surface` answer `OPTIONS` preflight requests from allowed origins with 204 and `Access-Control-*` / `Vary` headers before authentication, echo `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin` on responses for allowed origins, and reject disallowed origins with 403.
 - `httpapi.NewSurfaceWithContexts(app, contexts, options)` resolves a per-request context from HTTP headers, or refuses with `remote.NewRefusal(status, message)`.
 - Mount surfaces with `remote.Serve(addr, routes)`, `remote.ServeUnix(path, routes)`, or `remote.ServeUntilCancelled(ctx, listen, routes, onListen)`.
 - On systems that are not Unix, `remote.ServeUnix` returns an unsupported error and `httpapi.Client.UnixSocket` fails with `unavailable`.
@@ -138,9 +138,9 @@ Open a session for one target with `session := acidcat.OpenSession(app, "app", c
 
 ### Forward to a provider
 
-Both `*acidcat.Session[C]` and `*httpapi.Client` implement `acidcat.Provider`.
+Both `*acidcat.Session[C]` and `*httpapi.Client` implement `acidcat.Provider` and `acidcat.ObservableProvider` (`StateValue` and `Observe`).
 
-- Create an HTTP client with `httpapi.NewClient(url)`. Configure headers with `.Header(name, value)`, custom CA certificates with `.TrustCertificate(pem)`, WebSocket event transport with `.Events(httpapi.EventTransportWebSocket)`, or Unix sockets with `.UnixSocket(path)`.
+- Create an HTTP client with `httpapi.NewClient(url)`. Call `StateValue(ctx, id)` to read a capability's JSON state and `Observe(ctx)` to stream live availability and state updates. Configure headers with `.Header(name, value)`, custom CA certificates with `.TrustCertificate(pem)`, WebSocket event transport with `.Events(httpapi.EventTransportWebSocket)`, or Unix sockets with `.UnixSocket(path)`.
 - Forward one declaration with `cap.Forward(func(C) acidcat.Provider)` or `ev.Forward(...)`.
 - Forward all remaining generated declarations with `app.ForwardRest(catalog.Declarations[C](), func(C) acidcat.Provider)`.
 - Delay connection until the first call with `acidcat.LazyProvider(connect)` or `acidcat.LazyProviderWith(connect, refuse)`.

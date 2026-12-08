@@ -21,7 +21,7 @@ import { bundledProgram } from "./bundled-program.ts";
 import { assertHelp } from "./help.ts";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { endsWith, run } from "./run.ts";
-import { assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertCapabilityStream, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import type { Run } from "./run.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -307,4 +307,8 @@ test("forwarded core-effect Session and Handles run typed calls, omitted input/o
       });
     }).pipe(Effect.scoped),
   );
+});
+
+test("aircon serve streams capability availability and state over HTTP", async (context) => {
+  await assertCapabilityStream(context, [process.execPath, cliPath]);
 });

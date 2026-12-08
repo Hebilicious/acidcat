@@ -86,7 +86,7 @@ Each target of the catalog lists its surfaces. Each surface serves the **catalog
 | `go` | The methods of a session in Go code | None | None | None | `acidcat.OpenSession`, then `Invoke`, `Subscribe`, `Availability`, `State` |
 | `mcp` through HTTP | An MCP server at `/mcp` | `mcpHandler` | `Mcp.toWebHandler` | `mcp::McpSurface` | `mcp.NewSurface` |
 | `mcp` through stdio | A local MCP server that a client starts | `mcpStdioMain` | `NodeMcp.main` | `mcp::serve_stdio` | `mcp.ServeStdio` |
-| `http` | JSON at `POST /capabilities/<id>`, SSE at `POST /events/<id>`, WebSockets at `GET /events` | `httpHandler` | `Http.toWebHandler` | `http::HttpSurface` | `httpapi.NewSurface` |
+| `http` | JSON at `POST /capabilities/<id>` and `GET /capabilities/<id>/state`, live availability and state SSE at `GET /capabilities/stream`, event SSE at `POST /events/<id>`, WebSockets at `GET /events` | `httpHandler` | `Http.toWebHandler` | `http::HttpSurface` | `httpapi.NewSurface` |
 | `cli` | A command for each capability, and the aliases of the target | `cliMain` | `NodeCli.main` | `cli::cli_main` | `cli.CLIMain` |
 | `webmcp` | Tools of a web page for the agents of the browser | `installWebMcp` | `WebMcp.install` | None | None |
 

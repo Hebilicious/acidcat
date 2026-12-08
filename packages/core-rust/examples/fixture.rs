@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 pub struct Fixture {
     switch: watch::Sender<Availability>,
+    switch_state: watch::Sender<SwitchState>,
     holds: Holds,
     watchers: Watchers,
 }
@@ -28,6 +29,7 @@ impl Default for Fixture {
     fn default() -> Self {
         Fixture {
             switch: watch::Sender::new(Availability::Available),
+            switch_state: watch::Sender::new(SwitchState { on: true }),
             holds: Holds::default(),
             watchers: Watchers::default(),
         }
@@ -411,6 +413,11 @@ struct Switch {
     on: bool,
 }
 
+#[derive(Clone, Serialize, JsonSchema)]
+struct SwitchState {
+    on: bool,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[schemars(transform = with_no_properties)]
 struct Nothing {}
@@ -717,8 +724,10 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                 .destructive(true)
                 .idempotent(true)
                 .input::<Switch>()
+                .state(|context: &Fixture| context.switch_state.subscribe())
                 .run(|Switch { on }, call| async move {
                     call.context().switch.send_replace(if on { Availability::Available } else { Availability::unavailable("The switch is off.") });
+                    call.context().switch_state.send_replace(SwitchState { on });
                     Ok(())
                 }),
         )

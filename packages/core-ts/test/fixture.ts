@@ -6,10 +6,20 @@ import type { App, Availability, Observable, Provider } from "../src/index.ts";
 export class Switch implements Observable<Availability> {
   #on = true;
   readonly #listeners = new Set<(value: Availability) => void>();
+  readonly #stateListeners = new Set<(value: { readonly on: boolean }) => void>();
+
+  readonly state: Observable<{ readonly on: boolean }> = {
+    getSnapshot: () => ({ on: this.#on }),
+    subscribe: (listener) => {
+      this.#stateListeners.add(listener);
+      return { unsubscribe: () => this.#stateListeners.delete(listener) };
+    },
+  };
 
   set(on: boolean) {
     this.#on = on;
     this.#listeners.forEach((listener) => listener(this.getSnapshot()));
+    this.#stateListeners.forEach((listener) => listener({ on: this.#on }));
   }
 
   getSnapshot(): Availability {
@@ -353,6 +363,7 @@ export const fixture = defineApp<Context>({
       destructive: true,
       idempotent: true,
       input: z.object({ on: z.boolean().meta({ "x-mcp-header": "On" }) }),
+      state: { schema: z.object({ on: z.boolean() }), source: (context) => context.switch.state },
       run: ({ on }, { context }) => {
         context.switch.set(on);
         return ok(null);
