@@ -102,8 +102,42 @@ tasks:
     deps: ["build"]
     description: "Test the geometry of the art, render the homepage in Chromium at desktop and phone widths, and call the AcidCat app of the site through the Worker, MCP, HTTP and WebMCP."
     command: "node"
-    args: ["--test", "test/"]
-    inputs: ["src/**/*", "content/**/*", "vite.config.ts", "cssforge.config.ts", "test/**/*.ts", "test/routes.txt", "site.acidcat.json", "/skills/**/*", "/packages/**/go.mod", "/examples/**/go.mod", "/packages/core-go/README.md", "/packages/catalog/go/README.md"]
+    args: ["--test", "test/!(gpu-parity).test.ts"]
+    inputs: ["src/**/*", "content/**/*", "vite.config.ts", "cssforge.config.ts", "test/**/*.ts", "!test/gpu-parity.test.ts", "test/routes.txt", "site.acidcat.json", "/skills/**/*", "/packages/**/go.mod", "/examples/**/go.mod", "/packages/core-go/README.md", "/packages/catalog/go/README.md"]
+    options:
+      shell: false
+
+  gpu-parity:
+    deps:
+      - target: "build"
+        cacheStrategy: "ignored"
+    description: "Render the hero, Fig. 1, Fig. 2 and Fig. 4 with WebGPU and with WebGL 2 in Chromium, and compare the pixels. It skips itself on a machine with no hardware GPU."
+    command: "node"
+    args: ["--test", "test/gpu-parity.test.ts"]
+    inputs:
+      - "src/lib/*-shader.ts"
+      - "src/lib/gpu/**/*"
+      - "src/lib/living-plate.ts"
+      - "src/lib/plate-renderer.ts"
+      - "src/lib/plate-framing.ts"
+      - "src/lib/plate-crop.ts"
+      - "src/lib/plate-images.ts"
+      - "src/lib/schematic.ts"
+      - "src/lib/holo.ts"
+      - "src/lib/catalog-engine.ts"
+      - "src/lib/engine-hardware.ts"
+      - "src/lib/engine-finish.ts"
+      - "src/lib/nixie-scene.ts"
+      - "src/lib/bluescreen.ts"
+      - "src/lib/core-console.ts"
+      - "src/components/LivingPlate.vue"
+      - "src/components/Schematic.vue"
+      - "src/components/Blueprint.vue"
+      - "src/components/CoreScreens.vue"
+      - "src/lib/content-types.ts"
+      - "test/gpu-parity.test.ts"
+      - "test/static-server.ts"
+      - "test/github.ts"
 
   typecheck:
     description: "Type-check the art geometry, the tests and the configuration."
