@@ -38,6 +38,7 @@
 /spec/invocation/
 /spec/surfaces/
 /spec/surfaces/cli/
+/spec/surfaces/go/
 /spec/surfaces/http/
 /spec/surfaces/mcp/
 /spec/surfaces/programmatic/

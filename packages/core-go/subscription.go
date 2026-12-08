@@ -1,0 +1,417 @@
+package acidcat
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+)
+
+const DefaultBufferLimit = 256
+
+const eventInternalMessage = "The event failed."
+
+type SubscribeOptions struct {
+	Cursor   string
+	MaxAgeMs *float64
+}
+
+type Occurrence struct {
+	EventID   string `json:"eventId"`
+	Name      string `json:"name"`
+	Timestamp string `json:"timestamp"`
+	Data      any    `json:"data"`
+	Cursor    string `json:"cursor,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+func (o Occurrence) ToJSON() map[string]any {
+	out := map[string]any{
+		"eventId":   o.EventID,
+		"name":      o.Name,
+		"timestamp": o.Timestamp,
+		"data":      o.Data,
+	}
+	if o.Cursor != "" {
+		out["cursor"] = o.Cursor
+	}
+	if o.Truncated {
+		out["truncated"] = true
+	}
+	return out
+}
+
+func (o Occurrence) ToJSONWithoutTruncated() map[string]any {
+	out := o.ToJSON()
+	delete(out, "truncated")
+	return out
+}
+
+type Emitted[P any] struct {
+	Data         P
+	EventIDVal   *string
+	TimestampVal *string
+	CursorVal    *string
+	TruncatedVal bool
+}
+
+func Emit[P any](data P) Emitted[P] {
+	return Emitted[P]{Data: data}
+}
+
+func (e Emitted[P]) EventID(id string) Emitted[P] {
+	e.EventIDVal = &id
+	return e
+}
+
+func (e Emitted[P]) Timestamp(ts string) Emitted[P] {
+	e.TimestampVal = &ts
+	return e
+}
+
+func (e Emitted[P]) Cursor(cursor string) Emitted[P] {
+	e.CursorVal = &cursor
+	return e
+}
+
+func (e Emitted[P]) Truncated() Emitted[P] {
+	e.TruncatedVal = true
+	return e
+}
+
+type erasedEmitted struct {
+	data      any
+	eventID   *string
+	timestamp *string
+	cursor    *string
+	truncated bool
+}
+
+type eventEnding struct {
+	set     bool
+	failure *CallFailure
+}
+
+type Occurrences struct {
+	mu      sync.Mutex
+	buffer  []Occurrence
+	dropped bool
+	ending  eventEnding
+	closed  bool
+	notify  chan struct{}
+	cancel  context.CancelFunc
+	ended   chan struct{}
+}
+
+func newOccurrences(cancel context.CancelFunc) *Occurrences {
+	return &Occurrences{
+		notify: make(chan struct{}),
+		cancel: cancel,
+		ended:  make(chan struct{}),
+	}
+}
+
+func (o *Occurrences) signalLocked() {
+	close(o.notify)
+	o.notify = make(chan struct{})
+}
+
+func (o *Occurrences) push(occ Occurrence, limit int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed || o.ending.set {
+		return
+	}
+	o.buffer = append(o.buffer, occ)
+	if len(o.buffer) > limit {
+		o.buffer = o.buffer[1:]
+		o.dropped = true
+	}
+	o.signalLocked()
+}
+
+func (o *Occurrences) end(failure *CallFailure) {
+	o.mu.Lock()
+	if !o.ending.set && !o.closed {
+		o.ending = eventEnding{set: true, failure: failure}
+		o.signalLocked()
+	}
+	o.mu.Unlock()
+	if o.cancel != nil {
+		o.cancel()
+	}
+}
+
+func (o *Occurrences) Cancel() {
+	o.mu.Lock()
+	if !o.closed {
+		o.closed = true
+		o.buffer = nil
+		o.signalLocked()
+	}
+	o.mu.Unlock()
+	if o.cancel != nil {
+		o.cancel()
+	}
+}
+
+func (o *Occurrences) Ended() <-chan struct{} {
+	return o.ended
+}
+
+func (o *Occurrences) Next(ctx context.Context) (Occurrence, bool, error) {
+	for {
+		o.mu.Lock()
+		if o.closed {
+			o.mu.Unlock()
+			return Occurrence{}, false, nil
+		}
+		if len(o.buffer) > 0 {
+			occ := o.buffer[0]
+			o.buffer = o.buffer[1:]
+			if o.dropped {
+				o.dropped = false
+				occ.Truncated = true
+			}
+			o.mu.Unlock()
+			return occ, true, nil
+		}
+		if o.ending.set {
+			failure := o.ending.failure
+			o.ending = eventEnding{}
+			o.closed = true
+			o.mu.Unlock()
+			if failure != nil {
+				return Occurrence{}, false, failure
+			}
+			return Occurrence{}, false, nil
+		}
+		ch := o.notify
+		o.mu.Unlock()
+
+		select {
+		case <-ctx.Done():
+			return Occurrence{}, false, nil
+		case <-ch:
+		}
+	}
+}
+
+type eventRunner func(ctx context.Context, emit func(erasedEmitted) error) error
+
+type eventSource struct {
+	ready     eventRunner
+	forwarded func(ctx context.Context) (*Occurrences, *CallFailure)
+}
+
+type subscriptionParts struct {
+	name     string
+	source   eventSource
+	check    func(any) string
+	limit    int
+	closing  <-chan struct{}
+	onDefect func(Defect)
+	ctx      context.Context
+	cancel   context.CancelFunc
+}
+
+func startOccurrences(parts subscriptionParts) *Occurrences {
+	occ := newOccurrences(parts.cancel)
+	go func() {
+		defer close(occ.ended)
+		produceOccurrences(occ, parts)
+	}()
+	return occ
+}
+
+func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
+	fail := func(defect Defect) {
+		if parts.onDefect != nil {
+			parts.onDefect(defect)
+		}
+		occ.end(NewCallFailure(KindInternal, eventInternalMessage))
+	}
+
+	if parts.source.forwarded != nil {
+		type openResult struct {
+			stream *Occurrences
+			fail   *CallFailure
+			panic  *Defect
+		}
+		resCh := make(chan openResult, 1)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					d := DefectFromPanic(r)
+					resCh <- openResult{panic: &d}
+				}
+			}()
+			stream, cf := parts.source.forwarded(parts.ctx)
+			resCh <- openResult{stream: stream, fail: cf}
+		}()
+
+		var upstream *Occurrences
+		select {
+		case <-parts.ctx.Done():
+			return
+		case <-parts.closing:
+			occ.end(NewCallFailure(KindCancelled, "The call was cancelled."))
+			return
+		case res := <-resCh:
+			if res.panic != nil {
+				fail(*res.panic)
+				return
+			}
+			if res.fail != nil {
+				occ.end(res.fail)
+				return
+			}
+			upstream = res.stream
+		}
+		defer upstream.Cancel()
+
+		forwardCtx, forwardCancel := context.WithCancel(parts.ctx)
+		defer forwardCancel()
+		go func() {
+			select {
+			case <-parts.closing:
+				forwardCancel()
+			case <-forwardCtx.Done():
+			}
+		}()
+
+		for {
+			item, ok, err := upstream.Next(forwardCtx)
+			if err != nil {
+				var cf *CallFailure
+				if errors.As(err, &cf) {
+					occ.end(NewCallFailure(KindInternal, cf.Message))
+				} else {
+					fail(Defect{Err: err})
+				}
+				return
+			}
+			if !ok {
+				select {
+				case <-parts.ctx.Done():
+					return
+				default:
+					occ.end(nil)
+					return
+				}
+			}
+			occ.push(item, parts.limit)
+		}
+	}
+
+	runCtx, runCancel := context.WithCancel(parts.ctx)
+	defer runCancel()
+	go func() {
+		select {
+		case <-parts.closing:
+			runCancel()
+		case <-runCtx.Done():
+		}
+	}()
+
+	errCh := make(chan error, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				d := DefectFromPanic(r)
+				errCh <- d
+			}
+		}()
+		err := parts.source.ready(runCtx, func(em erasedEmitted) error {
+			select {
+			case <-runCtx.Done():
+				return runCtx.Err()
+			default:
+			}
+			if em.eventID != nil && *em.eventID == "" {
+				return NewDefect("The eventId of an occurrence is empty.")
+			}
+			if parts.check != nil {
+				if problem := parts.check(em.data); problem != "" {
+					return NewDefect(fmt.Sprintf("The data of an occurrence does not agree with the payload schema: %s", problem))
+				}
+			}
+			eventID := newUUIDv4()
+			if em.eventID != nil {
+				eventID = *em.eventID
+			}
+			ts := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+			if em.timestamp != nil {
+				ts = *em.timestamp
+			}
+			cursor := ""
+			if em.cursor != nil {
+				cursor = *em.cursor
+			}
+			occ.push(Occurrence{
+				EventID:   eventID,
+				Name:      parts.name,
+				Timestamp: ts,
+				Data:      DeepCopy(em.data),
+				Cursor:    cursor,
+				Truncated: em.truncated,
+			}, parts.limit)
+			return nil
+		})
+		errCh <- err
+	}()
+
+	select {
+	case <-parts.ctx.Done():
+		return
+	case <-parts.closing:
+		runCancel()
+		occ.end(nil)
+		return
+	case err := <-errCh:
+		if err == nil {
+			occ.end(nil)
+			return
+		}
+		select {
+		case <-parts.ctx.Done():
+			return
+		case <-parts.closing:
+			occ.end(nil)
+			return
+		default:
+		}
+		var cf *CallFailure
+		if errors.As(err, &cf) {
+			occ.end(NewCallFailure(KindInternal, cf.Message))
+			return
+		}
+		var defect Defect
+		if errors.As(err, &defect) {
+			fail(defect)
+			return
+		}
+		fail(Defect{Err: err})
+	}
+}
+
+func newUUIDv4() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
+		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func NewOccurrencesFromForward(cancel context.CancelFunc) (*Occurrences, func(Occurrence, int), func(*CallFailure), func()) {
+	occ := newOccurrences(cancel)
+	return occ, occ.push, occ.end, func() { close(occ.ended) }
+}
+
+func MarshalOccurrenceJSON(o Occurrence) ([]byte, error) {
+	return json.Marshal(o)
+}

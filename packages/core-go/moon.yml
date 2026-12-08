@@ -1,0 +1,27 @@
+language: "go"
+layer: "library"
+
+project:
+  title: "github.com/Hebilicious/acidcat/packages/core-go"
+  description: "Serve AcidCat capabilities and events in Go, through the Go, MCP, HTTP and CLI surfaces. Published as the Go module github.com/Hebilicious/acidcat/packages/core-go."
+
+tasks:
+  test:
+    description: "Run all unit, model-case and conformance tests of the Go core."
+    command: "go"
+    args: ["test", "./..."]
+    inputs:
+      - "**/*.go"
+      - "go.mod"
+      - "go.sum"
+      - "testdata/**/*"
+      - "README.md"
+      - "/packages/catalog/go/**/*.go"
+      - "/packages/catalog/go/go.mod"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/cli/conformance/*.acidcat.json"
+      - "/packages/cli/conformance/mcp-skills/**/*"
+      - "/test-support/*.acidcat.json"
+      - "/test-support/check-mcp-skills.ts"
+    toolchains: ["system"]
