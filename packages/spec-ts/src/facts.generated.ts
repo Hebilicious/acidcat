@@ -39,6 +39,32 @@ export const INTERRUPT_GRACE_MS = 1000;
 
 export const SSE_MEDIA_TYPE = "text/event-stream";
 
+export const HTTP_WS_SUBPROTOCOL = "acidcat.events.v1";
+
+export const HTTP_WS_INIT_TIMEOUT_MS = 5000;
+
+export const HTTP_WS_PING = "{\"type\":\"ping\"}";
+
+export const HTTP_WS_PONG = "{\"type\":\"pong\"}";
+
+export const HTTP_WS_REFUSAL_CODE_OFFSET = 4000;
+
+export const HTTP_WS_CLOSE_REASON_MAX_BYTES = 123;
+
+export const HTTP_WS_CLOSE_CODES = {
+  normal: 1000,
+  messageTooBig: 1009,
+  badRequest: 4400,
+  unauthorized: 4401,
+  initTimeout: 4408,
+  subscriberAlreadyExists: 4409,
+  tooManyInits: 4429,
+} as const;
+
+export const HTTP_WS_PROTECTED_HEADERS = ["host", "origin", "cookie", "upgrade", "connection"] as const;
+
+export const HTTP_WS_PROTECTED_HEADER_PREFIX = "sec-websocket-";
+
 export const MCP_PROTOCOL_VERSION = "2026-07-28";
 
 export const MCP_PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion";

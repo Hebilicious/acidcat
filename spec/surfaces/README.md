@@ -56,7 +56,7 @@ When the deployment stops a server, the server MUST end each subscription of an 
 | [`webmcp`](webmcp.md) | Protocol | WebMCP tools in a web page | None |
 | [`mcp`](mcp.md) | Protocol | An MCP server through HTTP, or through standard input and output | The MCP events extension |
 | [`cli`](cli.md) | Protocol | A command line | `watch`, with one line of JSON for each occurrence |
-| [`http`](http.md) | Protocol | JSON through HTTP | Server-sent events |
+| [`http`](http.md) | Protocol | JSON through HTTP | Server-sent events and WebSockets |
 
 You can write other surfaces to the same rules, for example for Swift, Kotlin or gRPC. A language surface for another language maps the [programmatic surface](programmatic.md). Give a new surface a prefixed name, such as `acme:swift`.
 

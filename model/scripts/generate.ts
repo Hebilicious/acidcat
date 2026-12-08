@@ -325,6 +325,15 @@ const keepaliveMs = integer(field(facts, "keepaliveMs"));
 const missingCapabilityMessage = string(field(facts, "missingCapabilityMessage"));
 const interruptGraceMs = integer(field(facts, "interruptGraceMs"));
 const sseMediaType = string(field(facts, "sseMediaType"));
+const httpWsSubprotocol = string(field(facts, "httpWsSubprotocol"));
+const httpWsInitTimeoutMs = integer(field(facts, "httpWsInitTimeoutMs"));
+const httpWsPing = JSON.stringify({ type: string(field(facts, "httpWsPing")) });
+const httpWsPong = JSON.stringify({ type: string(field(facts, "httpWsPong")) });
+const httpWsRefusalCodeOffset = integer(field(facts, "httpWsRefusalCodeOffset"));
+const httpWsCloseReasonMaxBytes = integer(field(facts, "httpWsCloseReasonMaxBytes"));
+const httpWsCloseCodes = numbered(field(facts, "httpWsCloseCodes"));
+const httpWsProtectedHeaders = list(field(facts, "httpWsProtectedHeaders")).map(string);
+const httpWsProtectedHeaderPrefix = string(field(facts, "httpWsProtectedHeaderPrefix"));
 const mcpProtocolVersion = string(field(facts, "mcpProtocolVersion"));
 const mcpProtocolVersionKey = string(field(facts, "mcpProtocolVersionKey"));
 const mcpEventsExtension = string(field(facts, "mcpEventsExtension"));
@@ -736,6 +745,24 @@ const specFacts = [
   "",
   `export const SSE_MEDIA_TYPE = ${JSON.stringify(sseMediaType)};`,
   "",
+  `export const HTTP_WS_SUBPROTOCOL = ${JSON.stringify(httpWsSubprotocol)};`,
+  "",
+  `export const HTTP_WS_INIT_TIMEOUT_MS = ${httpWsInitTimeoutMs};`,
+  "",
+  `export const HTTP_WS_PING = ${JSON.stringify(httpWsPing)};`,
+  "",
+  `export const HTTP_WS_PONG = ${JSON.stringify(httpWsPong)};`,
+  "",
+  `export const HTTP_WS_REFUSAL_CODE_OFFSET = ${httpWsRefusalCodeOffset};`,
+  "",
+  `export const HTTP_WS_CLOSE_REASON_MAX_BYTES = ${httpWsCloseReasonMaxBytes};`,
+  "",
+  typescriptRecord("HTTP_WS_CLOSE_CODES", numbers(httpWsCloseCodes)),
+  "",
+  typescriptTuple("HTTP_WS_PROTECTED_HEADERS", httpWsProtectedHeaders),
+  "",
+  `export const HTTP_WS_PROTECTED_HEADER_PREFIX = ${JSON.stringify(httpWsProtectedHeaderPrefix)};`,
+  "",
   `export const MCP_PROTOCOL_VERSION = ${JSON.stringify(mcpProtocolVersion)};`,
   "",
   `export const MCP_PROTOCOL_VERSION_KEY = ${JSON.stringify(mcpProtocolVersionKey)};`,
@@ -908,6 +935,18 @@ const rustFacts = [
   rustConst("MISSING_CAPABILITY_MESSAGE", "&str", rustString(missingCapabilityMessage)),
   rustConst("INTERRUPT_GRACE_MS", "u64", String(interruptGraceMs)),
   rustConst("SSE_MEDIA_TYPE", "&str", rustString(sseMediaType)),
+  rustConst("HTTP_WS_SUBPROTOCOL", "&str", rustString(httpWsSubprotocol)),
+  rustConst("HTTP_WS_INIT_TIMEOUT_MS", "u64", String(httpWsInitTimeoutMs)),
+  rustConst("HTTP_WS_PING", "&str", rustString(httpWsPing)),
+  rustConst("HTTP_WS_PONG", "&str", rustString(httpWsPong)),
+  rustConst("HTTP_WS_REFUSAL_CODE_OFFSET", "u16", String(httpWsRefusalCodeOffset)),
+  rustConst("HTTP_WS_CLOSE_REASON_MAX_BYTES", "usize", String(httpWsCloseReasonMaxBytes)),
+  rustList("HTTP_WS_PROTECTED_HEADERS", httpWsProtectedHeaders),
+  rustConst("HTTP_WS_PROTECTED_HEADER_PREFIX", "&str", rustString(httpWsProtectedHeaderPrefix)),
+  "",
+  "pub(crate) mod http_ws_close_codes {",
+  ...httpWsCloseCodes.map(([name, code]) => `    pub const ${screaming(name)}: u16 = ${code};`),
+  "}",
   "",
   rustConst("MCP_PROTOCOL_VERSION", "&str", rustString(mcpProtocolVersion)),
   rustConst("MCP_PROTOCOL_VERSION_KEY", "&str", rustString(mcpProtocolVersionKey)),

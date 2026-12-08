@@ -8,6 +8,13 @@ import {
   CLI_RESERVED_FLAGS,
   CLI_RESUME_FLAGS,
   HTTP_STATUS,
+  HTTP_WS_CLOSE_REASON_MAX_BYTES,
+  HTTP_WS_PING,
+  HTTP_WS_PONG,
+  HTTP_WS_PROTECTED_HEADER_PREFIX,
+  HTTP_WS_PROTECTED_HEADERS,
+  HTTP_WS_REFUSAL_CODE_OFFSET,
+  HTTP_WS_SUBPROTOCOL,
   MCP_EVENT_ERRORS,
   MCP_EVENTS_EXTENSION,
   MCP_HEARTBEAT_MAX_MS,
@@ -49,6 +56,15 @@ export {
   CLI_RESUME_FLAGS,
   CLI_WATCH_EXIT_CODES,
   HTTP_STATUS,
+  HTTP_WS_CLOSE_CODES,
+  HTTP_WS_CLOSE_REASON_MAX_BYTES,
+  HTTP_WS_INIT_TIMEOUT_MS,
+  HTTP_WS_PING,
+  HTTP_WS_PONG,
+  HTTP_WS_PROTECTED_HEADER_PREFIX,
+  HTTP_WS_PROTECTED_HEADERS,
+  HTTP_WS_REFUSAL_CODE_OFFSET,
+  HTTP_WS_SUBPROTOCOL,
   INTERRUPT_GRACE_MS,
   KEEPALIVE_MS,
   MCP_EVENT_ERRORS,
@@ -875,6 +891,178 @@ export const httpEventMessage = {
   complete: (): string => sseMessage({ event: "complete", data: "" }),
   error: (failure: CallFailure): string => sseMessage({ event: "error", data: JSON.stringify({ kind: failure.kind, message: failure.message }) }),
   keepalive: (): string => ":\n\n",
+} as const;
+
+export type HttpWsClientMessage =
+  | { readonly type: "connection_init"; readonly headers?: Readonly<Record<string, string>> }
+  | { readonly type: "ping" }
+  | { readonly type: "pong" }
+  | {
+      readonly type: "subscribe";
+      readonly id: string;
+      readonly event: string;
+      readonly input: unknown;
+      readonly cursor?: unknown;
+      readonly maxAgeMs?: unknown;
+    }
+  | { readonly type: "complete"; readonly id: string };
+
+export type HttpWsServerMessage =
+  | { readonly type: "connection_ack" }
+  | { readonly type: "ping" }
+  | { readonly type: "pong" }
+  | { readonly type: "subscribed"; readonly id: string }
+  | { readonly type: "next"; readonly id: string; readonly payload: Occurrence }
+  | { readonly type: "complete"; readonly id: string }
+  | { readonly type: "error"; readonly id: string; readonly payload: CallFailure };
+
+const HTTP_HEADER_VALUE = /^[\t\x20-\x7e]*$/;
+const WS_PROTECTED_HEADERS: ReadonlySet<string> = new Set(HTTP_WS_PROTECTED_HEADERS);
+const CALL_FAILURE_KIND_SET: ReadonlySet<string> = new Set(CALL_FAILURE_KINDS);
+
+const isCallFailureKindValue = (value: unknown): value is CallFailureKind => typeof value === "string" && CALL_FAILURE_KIND_SET.has(value);
+
+/** True when a header name cannot be added or overridden by `connection_init.headers` (spec/surfaces/http.md#websocket-events). */
+export function isHttpWsProtectedHeader(name: string): boolean {
+  const lower = name.toLowerCase();
+  return WS_PROTECTED_HEADERS.has(lower) || lower.startsWith(HTTP_WS_PROTECTED_HEADER_PREFIX);
+}
+
+/** Merge `connection_init.headers` onto the headers of the HTTP upgrade request without overriding existing or protected headers. */
+export function mergeHttpWsHeaders(upgradeHeaders: Headers, initHeaders?: Readonly<Record<string, string>>): Headers {
+  const merged = new Headers(upgradeHeaders);
+  if (initHeaders === undefined) return merged;
+  for (const [name, value] of Object.entries(initHeaders)) {
+    if (!isHttpWsProtectedHeader(name) && !merged.has(name)) merged.set(name, value);
+  }
+  return merged;
+}
+
+/** The WebSocket close code for an HTTP refusal status (400 to 599). */
+export const httpWsCloseCode = (status: number): number => HTTP_WS_REFUSAL_CODE_OFFSET + status;
+
+/** Truncate a WebSocket close reason to at most 123 UTF-8 bytes (RFC 6455 section 5.5). */
+export function httpWsCloseReason(message: string): string {
+  const encoder = new TextEncoder();
+  if (encoder.encode(message).byteLength <= HTTP_WS_CLOSE_REASON_MAX_BYTES) return message;
+  let result = "";
+  let bytes = 0;
+  for (const character of message) {
+    const size = encoder.encode(character).byteLength;
+    if (bytes + size > HTTP_WS_CLOSE_REASON_MAX_BYTES) break;
+    result += character;
+    bytes += size;
+  }
+  return result;
+}
+
+/** Select the AcidCat WebSocket subprotocol when offered in `Sec-WebSocket-Protocol`. */
+export function httpWsSubprotocol(header: string | null): string | undefined {
+  if (header === null) return undefined;
+  const offered = header.split(",").map((part) => part.trim());
+  return offered.includes(HTTP_WS_SUBPROTOCOL) ? HTTP_WS_SUBPROTOCOL : undefined;
+}
+
+export const isHttpWsUpgrade = (request: Request): boolean =>
+  request.method === "GET" && (request.headers.get("Upgrade") ?? "").trim().toLowerCase() === "websocket";
+
+function parseJsonObject(text: string): JsonObject | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isJsonObject(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseHttpWsClientMessage(text: string): HttpWsClientMessage | undefined {
+  const parsed = parseJsonObject(text);
+  if (parsed === undefined || typeof parsed["type"] !== "string") return undefined;
+  const type = parsed["type"];
+  if (type === "ping") return { type: "ping" };
+  if (type === "pong") return { type: "pong" };
+  if (type === "connection_init") {
+    const rawHeaders = parsed["headers"];
+    if (rawHeaders === undefined) return { type: "connection_init" };
+    if (!isJsonObject(rawHeaders)) return undefined;
+    const headers: Record<string, string> = {};
+    for (const [name, value] of Object.entries(rawHeaders)) {
+      if (!HTTP_TOKEN.test(name) || typeof value !== "string" || !HTTP_HEADER_VALUE.test(value)) return undefined;
+      headers[name] = value;
+    }
+    return { type: "connection_init", headers };
+  }
+  if (type === "subscribe") {
+    const id = parsed["id"];
+    const event = parsed["event"];
+    if (typeof id !== "string" || id.length === 0 || typeof event !== "string") return undefined;
+    const input = Object.hasOwn(parsed, "input") && parsed["input"] !== undefined ? parsed["input"] : {};
+    return {
+      type: "subscribe",
+      id,
+      event,
+      input,
+      ...(Object.hasOwn(parsed, "cursor") && parsed["cursor"] !== undefined ? { cursor: parsed["cursor"] } : {}),
+      ...(Object.hasOwn(parsed, "maxAgeMs") && parsed["maxAgeMs"] !== undefined ? { maxAgeMs: parsed["maxAgeMs"] } : {}),
+    };
+  }
+  if (type === "complete") {
+    const id = parsed["id"];
+    return typeof id === "string" && id.length > 0 ? { type: "complete", id } : undefined;
+  }
+  return undefined;
+}
+
+export function parseHttpWsServerMessage(text: string): HttpWsServerMessage | undefined {
+  const parsed = parseJsonObject(text);
+  if (parsed === undefined || typeof parsed["type"] !== "string") return undefined;
+  const type = parsed["type"];
+  if (type === "connection_ack") return { type: "connection_ack" };
+  if (type === "ping") return { type: "ping" };
+  if (type === "pong") return { type: "pong" };
+  const id = parsed["id"];
+  if (typeof id !== "string" || id.length === 0) return undefined;
+  if (type === "subscribed") return { type: "subscribed", id };
+  if (type === "complete") return { type: "complete", id };
+  if (type === "next") {
+    const payload = parsed["payload"];
+    return isOccurrence(payload) ? { type: "next", id, payload } : undefined;
+  }
+  if (type === "error") {
+    const payload = parsed["payload"];
+    if (!isJsonObject(payload) || !isCallFailureKindValue(payload["kind"]) || typeof payload["message"] !== "string") return undefined;
+    return { type: "error", id, payload: callFailure(payload["kind"], payload["message"]) };
+  }
+  return undefined;
+}
+
+/** Format server messages of the HTTP WebSocket events protocol (spec/surfaces/http.md#websocket-events). */
+export const httpWsServerMessage = {
+  connectionAck: (): string => '{"type":"connection_ack"}',
+  ping: (): string => HTTP_WS_PING,
+  pong: (): string => HTTP_WS_PONG,
+  subscribed: (id: string): string => JSON.stringify({ type: "subscribed", id }),
+  next: (id: string, occurrence: Occurrence): string => JSON.stringify({ type: "next", id, payload: occurrence }),
+  complete: (id: string): string => JSON.stringify({ type: "complete", id }),
+  error: (id: string, failure: CallFailure): string => JSON.stringify({ type: "error", id, payload: { kind: failure.kind, message: failure.message } }),
+} as const;
+
+/** Format client messages of the HTTP WebSocket events protocol (spec/surfaces/http.md#websocket-events). */
+export const httpWsClientMessage = {
+  connectionInit: (headers?: Readonly<Record<string, string>>): string =>
+    headers !== undefined && Object.keys(headers).length > 0 ? JSON.stringify({ type: "connection_init", headers }) : '{"type":"connection_init"}',
+  ping: (): string => HTTP_WS_PING,
+  pong: (): string => HTTP_WS_PONG,
+  subscribe: (id: string, event: string, input: unknown, resume?: Resume): string =>
+    JSON.stringify({
+      type: "subscribe",
+      id,
+      event,
+      input: input ?? {},
+      ...(resume?.cursor === undefined ? {} : { cursor: resume.cursor }),
+      ...(resume?.maxAgeMs === undefined ? {} : { maxAgeMs: resume.maxAgeMs }),
+    }),
+  complete: (id: string): string => JSON.stringify({ type: "complete", id }),
 } as const;
 
 export type Rejection = "method" | "origin" | "media-type" | "too-large" | "not-utf8";
