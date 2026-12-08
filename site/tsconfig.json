@@ -6,7 +6,6 @@
     "src/app/*.ts",
     "vite.config.ts",
     "test",
-    "worker",
     "scripts",
     "cssforge.config.ts",
     "cloudflare.config.ts"

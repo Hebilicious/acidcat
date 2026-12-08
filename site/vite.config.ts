@@ -4,7 +4,7 @@ import cssforge from "@hebilicious/cssforge-unplugin/vite";
 import { cloudflare } from "@vaporpress/cloudflare";
 import { defineConfig } from "vite";
 import { inlineScript, siteFiles, vaporpress } from "vaporpress/vite";
-import { agentPlugins } from "./src/lib/agent/plugin.ts";
+import { agentPlugin } from "./src/lib/agent/plugin.ts";
 import { writeExampleFragments } from "./src/lib/example-fragments.ts";
 import { readFavicon } from "./src/lib/favicon.ts";
 import { startScriptsAfterFirstPaint } from "./src/lib/preload-scripts.ts";
@@ -62,7 +62,7 @@ export default defineConfig({
       site: siteUrl,
       plugins: [
         siteFiles({ cards: false, llmsSections: { "/docs/": "Documentation", "/spec/": "Specification" } }),
-        ...(await agentPlugins(repositoryRoot)),
+        await agentPlugin(repositoryRoot),
         cloudflare({ worker: { name: "acidcat", compatibilityDate: "2026-11-01", workersDev: true } }),
       ],
       search: true,

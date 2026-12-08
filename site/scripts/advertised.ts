@@ -1,5 +1,4 @@
 import { siteUrl } from "../src/lib/social.ts";
-import { MCP_PATH } from "../worker/discovery.ts";
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -62,7 +61,7 @@ export interface Checked extends Advertised {
 export const checkPath = async (origin: string, advertised: Advertised, fetcher: Fetch): Promise<Checked> => {
   const pathname = new URL(advertised.path, origin).pathname;
   const response =
-    pathname === MCP_PATH
+    pathname === "/mcp"
       ? await fetcher(`${origin}${advertised.path}`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: initialize })
       : await fetcher(`${origin}${advertised.path}`);
   await response.body?.cancel();
