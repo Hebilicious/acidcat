@@ -52,5 +52,5 @@ const acidcatSitePages = definePlugin({ name: "acidcat-site-pages", routes: [{ p
 
 export const agentPlugins = async (repositoryRoot: string): Promise<readonly VaporpressPlugin[]> => {
   const skills = await readSkills(join(repositoryRoot, "skills"));
-  return [acidcatSite(skills), acidcat({ capabilities: "src/lib/agent/capabilities.ts", skills, name: "acidcat-site" }), acidcatSitePages];
+  return [acidcatSite(skills), acidcat({ capabilities: "src/lib/agent/capabilities.ts", skills, name: "acidcat-site", serviceDocs: { site: "/docs/" } }), acidcatSitePages];
 };
