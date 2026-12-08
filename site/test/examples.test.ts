@@ -60,6 +60,7 @@ test("the example files come from git, without build output, dependencies or loc
   const files = exampleFiles("aircon", repository);
   assert.ok(files.includes("catalog/aircon.pkl"));
   assert.ok(files.includes("core-rust/src/main.rs"));
+  assert.ok(files.includes("core-go/main.go"));
   assert.deepEqual(
     files.filter((file) => /(^|\/)(node_modules|target|\.out)\//.test(file) || file.endsWith(".lock")),
     [],

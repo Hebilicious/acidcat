@@ -9,11 +9,16 @@ import { bundledProgram } from "./bundled-program.ts";
 import { endsWith } from "./run.ts";
 import { startServer } from "./server.ts";
 
-type Core = "core-ts" | "core-effect" | "core-rust";
+type Core = "core-ts" | "core-effect" | "core-rust" | "core-go";
 
 const rust = new URL("../core-rust/target/debug/aircon", import.meta.url).pathname;
+const go = new URL("../core-go/.out/aircon", import.meta.url).pathname;
 
-const program = (core: Core): readonly [string, ...string[]] => (core === "core-rust" ? [rust] : [process.execPath, bundledProgram(`${core}/cli.ts`)]);
+const program = (core: Core): readonly [string, ...string[]] => {
+  if (core === "core-rust") return [rust];
+  if (core === "core-go") return [go];
+  return [process.execPath, bundledProgram(`${core}/cli.ts`)];
+};
 
 async function connect(core: Core, env: Record<string, string> = {}, flags: readonly string[] = []) {
   const [command, ...args] = program(core);
@@ -22,7 +27,7 @@ async function connect(core: Core, env: Record<string, string> = {}, flags: read
   return client;
 }
 
-for (const core of ["core-ts", "core-effect", "core-rust"] as const) {
+for (const core of ["core-ts", "core-effect", "core-rust", "core-go"] as const) {
   test(`aircon mcp of ${core} serves the mcp target through standard input and output`, async () => {
     const client = await connect(core);
     try {
@@ -43,7 +48,7 @@ for (const core of ["core-ts", "core-effect", "core-rust"] as const) {
   });
 }
 
-for (const core of ["core-ts", "core-effect", "core-rust"] as const) {
+for (const core of ["core-ts", "core-effect", "core-rust", "core-go"] as const) {
   test(`aircon mcp --textOnly of ${core} lists no outputSchema, and gives each value only as JSON text`, async () => {
     const client = await connect(core, {}, ["--textOnly"]);
     try {
@@ -60,7 +65,7 @@ for (const core of ["core-ts", "core-effect", "core-rust"] as const) {
   });
 }
 
-for (const core of ["core-ts", "core-effect", "core-rust"] as const) {
+for (const core of ["core-ts", "core-effect", "core-rust", "core-go"] as const) {
   test(`aircon mcp of ${core} writes only MCP messages on standard output, and exits with 0 when standard input ends`, async (t) => {
     const [command, ...args] = program(core);
     const child = spawn(command, [...args, "mcp"], { stdio: ["pipe", "pipe", "ignore"], ...endsWith(t) });

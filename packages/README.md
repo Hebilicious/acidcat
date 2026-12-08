@@ -8,7 +8,7 @@ These packages work with an implementation in any language.
 
 | Package | Directory | Registry name | Use |
 | --- | --- | --- | --- |
-| Command line | [`cli/`](cli) | npm `@acid-cat/cli` | Check and format catalogs, print the catalog of a target, generate the declarations of a catalog for core-effect, core-ts or core-rust with `acid-cat generate`, and test implementations with `acid-cat conform` |
+| Command line | [`cli/`](cli) | npm `@acid-cat/cli` | Check and format catalogs, print the catalog of a target, generate the declarations of a catalog for core-effect, core-ts, core-rust or core-go with `acid-cat generate`, and test implementations with `acid-cat conform` |
 | Catalog library for TypeScript | [`catalog/typescript/`](catalog/typescript) | npm `@acid-cat/catalog` | Write a catalog in TypeScript |
 | Catalog library for Python | [`catalog/python/`](catalog/python) | PyPI `acid-cat-catalog` | Write a catalog in Python |
 | Catalog library for Go | [`catalog/go/`](catalog/go) | Go `github.com/Hebilicious/acidcat/packages/catalog/go` | Write a catalog in Go |
@@ -26,7 +26,7 @@ The cores in this repository also take the rules they share from the formal mode
 | Specification data | [`spec-ts/`](spec-ts) | npm `@acid-cat/spec-ts` | The fixed details of the specification as TypeScript data and pure functions, with no dependencies. Its shared constants are generated from [`model/`](../model/README.md) |
 | Core for Effect | [`core-effect/`](core-effect) | npm `@acid-cat/core-effect` | Serve capabilities, written fully in Effect: capabilities are Effect programs, sessions are scopes, services are layers |
 | Core for TypeScript | [`core-ts/`](core-ts) | npm `@acid-cat/core-ts` | Serve capabilities in plain TypeScript, with no Effect dependency: capabilities return promises, inputs use Standard Schema |
-| MCP handshake | [`mcp-handshake/`](mcp-handshake) | npm `@acid-cat/mcp-handshake` | Serve MCP clients of earlier revisions, which open the session with `initialize`, from an MCP server through HTTP. Both TypeScript cores re-export it. The Rust core serves the handshake itself |
+| MCP handshake | [`mcp-handshake/`](mcp-handshake) | npm `@acid-cat/mcp-handshake` | Serve MCP clients of earlier revisions, which open the session with `initialize`, from an MCP server through HTTP. Both TypeScript cores re-export it. The Rust and Go cores serve the handshake themselves |
 | Shared TypeScript code | [`shared-ts/`](shared-ts) | None: private | The run-time code that the TypeScript packages share, in plain TypeScript: both cores, and the reader of request bodies of `@acid-cat/mcp-handshake`. The build of each of these packages bundles it, so it is not published |
 
 `@acid-cat/spec-ts` holds only data and pure functions. Runtime code, such as servers and I/O, goes in the cores and in `@acid-cat/mcp-handshake`, which works in front of either core.
@@ -37,7 +37,7 @@ When a test of a TypeScript package starts a program as a process, it starts the
 
 ### Two TypeScript cores
 
-Each core is complete in its own style, and neither wraps the other. Both serve the TypeScript surface and the four protocol surfaces (MCP, HTTP, CLI and WebMCP), take the fixed details from `@acid-cat/spec-ts`, write an application's catalog from its code, and pass every check of `acid-cat conform`. The [Rust core](#reference-implementation-in-rust) is the third core. It has the same features, except WebMCP, which runs in a web page. It serves the [Rust surface](../spec/surfaces/rust.md) in place of the TypeScript surface. Both language surfaces map the [programmatic surface](../spec/surfaces/programmatic.md).
+Each core is complete in its own style, and neither wraps the other. Both serve the TypeScript surface and the four protocol surfaces (MCP, HTTP, CLI and WebMCP), take the fixed details from `@acid-cat/spec-ts`, write an application's catalog from its code, and pass every check of `acid-cat conform`. The [Rust core](#reference-implementation-in-rust) and the [Go core](#reference-implementation-in-go) have the same features, except WebMCP, which runs in a web page. They serve the [Rust surface](../spec/surfaces/rust.md) and the [Go surface](../spec/surfaces/go.md) in place of the TypeScript surface. All three language surfaces map the [programmatic surface](../spec/surfaces/programmatic.md).
 
 | | `@acid-cat/core-effect` | `@acid-cat/core-ts` |
 | --- | --- | --- |
@@ -62,6 +62,14 @@ Each command of the command line of a core comes from the catalog. A server, or 
 | Core for Rust | [`core-rust/`](core-rust) | crates.io `acid-cat-core` | Serve capabilities and events in Rust, on Tokio, through the Rust surface, the MCP surface (HTTP and stdio, with push, poll and webhook delivery), the HTTP surface and the CLI surface |
 
 `acid-cat-core` does not use the TypeScript packages. It follows the specification, and its tests run `acid-cat conform` against the conformance fixture, which [`examples/fixture.rs`](core-rust/examples/fixture.rs) serves. It writes an application's catalog from its code with `acid-cat-catalog`. It has no WebMCP surface, because WebMCP runs in a web page. Rust code in the same process opens a `Session`, which serves the [Rust surface](../spec/surfaces/rust.md).
+
+## Reference implementation in Go
+
+| Package | Directory | Registry name | Use |
+| --- | --- | --- | --- |
+| Core for Go | [`core-go/`](core-go) | Go `github.com/Hebilicious/acidcat/packages/core-go` | Serve capabilities and events in Go through the Go surface, the MCP surface (HTTP and stdio, with push, poll and webhook delivery), the HTTP surface and the CLI surface |
+
+`core-go` does not use the TypeScript packages. It follows the specification, and its tests run `acid-cat conform` against the conformance fixture, which [`cmd/fixture/main.go`](core-go/cmd/fixture/main.go) serves. It writes an application's catalog from its code with `packages/catalog/go`. It has no WebMCP surface, because WebMCP runs in a web page. Go code in the same process opens a `Session`, which serves the [Go surface](../spec/surfaces/go.md).
 
 ## Publishing
 
@@ -108,6 +116,7 @@ Each registry has its own release workflow. A tag pushed by hand on `main` also 
 | crates.io | `acid-cat-core` | `crates-core/v0.1.0` | `release-crates-core.yml` |
 | Pkl | `acid-cat-catalog` | `acid-cat-catalog@0.1.0` | `release-pkl.yml`: a GitHub release with the package files |
 | Go | `github.com/Hebilicious/acidcat/packages/catalog/go` | `packages/catalog/go/v0.1.0` | None. The Go module proxy reads the tag |
+| Go | `github.com/Hebilicious/acidcat/packages/core-go` | `packages/core-go/v0.1.0` | None. The Go module proxy reads the tag |
 
 ### npm
 
@@ -143,4 +152,4 @@ crates.io accepts a trusted publisher only for a crate that exists.
 
 ### Go
 
-The module lives in a subdirectory, so its tags have the prefix `packages/catalog/go/`. Once a tag is pushed, `go get github.com/Hebilicious/acidcat/packages/catalog/go@v0.1.0` fetches the module from the Go module proxy.
+Each module lives in a subdirectory, so its tags have the prefix `packages/catalog/go/` or `packages/core-go/`. Once a tag is pushed, `go get github.com/Hebilicious/acidcat/packages/catalog/go@v0.1.0` or `go get github.com/Hebilicious/acidcat/packages/core-go@v0.1.0` fetches the module from the Go module proxy.

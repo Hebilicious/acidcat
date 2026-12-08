@@ -11,7 +11,7 @@ The `acid-cat` command comes from the npm package `@acid-cat/cli`. It checks cat
 ```sh
 acid-cat check [--strict] [--output json] <catalog.json ...>
 acid-cat format [--write] <catalog.json ...>
-acid-cat generate <catalog.json> --core effect|ts|rust --out <file> [--check]
+acid-cat generate <catalog.json> --core effect|ts|rust|go --out <file> [--check]
 acid-cat target <catalog.json> <target>
 acid-cat conform --mcp <url> [--mcp-handshake] --mcp-stdio "<command>" --http <url> --cli "<command>" --webmcp <url> \
   [--deadline <ms>] [--max-bytes <n>] [--output json] \
@@ -62,7 +62,7 @@ acid-cat format --write greenhouse.acidcat.json
 
 ## generate
 
-Writes the declarations and the types of a catalog for a core, as one TypeScript or Rust module. Use it when the catalog file is the input of the build of a program: with a Pkl source, or when programs in more than one language share the catalog. The author of the program writes only the handlers. The program does not read the catalog file when it runs.
+Writes the declarations and the types of a catalog for a core, as one TypeScript, Rust or Go module. Use it when the catalog file is the input of the build of a program: with a Pkl source, or when programs in more than one language share the catalog. The author of the program writes only the handlers. The program does not read the catalog file when it runs.
 
 ```sh
 acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
@@ -73,6 +73,7 @@ acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 | `--core effect` | Write the module for `@acid-cat/core-effect`. Each schema is an Effect schema. A schema that Effect cannot express, or that has an object with `additionalProperties: false`, also gets its check as code, as with `--core ts` |
 | `--core ts` | Write the module for `@acid-cat/core-ts`. The module holds the check of each schema as code |
 | `--core rust` | Write the module for `acid-cat-core`. Each schema is a Rust type with `serde`, or `serde_json::Value` when it has no Rust form. The core checks each value against the JSON Schema |
+| `--core go` | Write the package `catalog` for `core-go`. Each schema is a Go type with `encoding/json` tags, or `any` when it has no Go form. The core checks each value against the JSON Schema |
 | `--out <file>` | The file to write |
 | `--check` | Write nothing. The exit code is 0 when the file is up to date, and 1 when it is not |
 

@@ -149,6 +149,8 @@ test("generate --core ts and --core effect write a check for each keyword that t
   assert.match(readFileSync(out, "utf-8"), /readonly "prefixItems"\?: readonly \[string\?, \.\.\.number\[\]\];/u);
   const rust = generate(file, "rust", join(folder, "catalog.rs"));
   assert.equal(rust.status, 0, rust.stderr);
+  const go = generate(file, "go", join(folder, "catalog.go"));
+  assert.equal(go.status, 0, go.stderr);
   const cases = JSON.stringify(Object.entries(KEYWORD_CASES).map(([keyword, { value, ...rest }]) => ({ keyword, value, at: "at" in rest ? rest.at : keyword })));
 
   const effect = join(folder, "effect.ts");
@@ -266,7 +268,7 @@ test("generate refuses the same keywords for each core, names the keyword and th
       input: { type: "object", properties: { values: { type: "array", prefixItems: [{}], unevaluatedItems: false } } },
     } },
   }));
-  for (const core of ["ts", "effect", "rust"]) {
+  for (const core of ["ts", "effect", "rust", "go"]) {
     const result = generate(file, core, out);
     assert.equal(result.status, 1, core);
     assert.match(result.stderr, new RegExp(`store\\.save input: acid-cat generate --core ${core} cannot check the keyword unevaluatedItems`, "u"));
@@ -511,6 +513,242 @@ async fn main() {
         let read: FailureBusyOrHumanOnly = serde_json::from_value(failure.clone()).expect("the failure reads");
         assert_eq!(serde_json::to_value(read).expect("the failure writes"), failure);
     }
+}
+`);
+  assert.equal(program.status, 0, program.stderr);
+});
+
+function runGo(folder: string, main: string) {
+  const core = fileURLToPath(new URL("../../core-go/", import.meta.url));
+  const catalogGo = fileURLToPath(new URL("../../catalog/go/", import.meta.url));
+  copyFileSync(join(core, "go.sum"), join(folder, "go.sum"));
+  writeFileSync(join(folder, "go.mod"), `module generated
+
+go 1.25.0
+
+require github.com/Hebilicious/acidcat/packages/core-go v0.0.0
+
+replace (
+	github.com/Hebilicious/acidcat/packages/catalog/go => ${catalogGo}
+	github.com/Hebilicious/acidcat/packages/core-go => ${core}
+)
+`);
+  writeFileSync(join(folder, "main.go"), main);
+  return spawnSync("go", ["run", "-mod=mod", "."], { cwd: folder, encoding: "utf-8" });
+}
+
+test("generate --core go gives a schema with no Go form the type any, passes gofmt, and core-go still rejects a value that breaks it", (t) => {
+  const { folder, file } = folderOf(t);
+  const out = join(folder, "catalog", "catalog_generated.go");
+  mkdirSync(join(folder, "catalog"));
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["go"] } },
+    capabilities: { "store.save": {
+      description: "Save an object with exactly one of the two keys.",
+      audience: ["app"],
+      input: {
+        type: "object",
+        properties: {
+          value: { type: "object", oneOf: [{ required: ["a"] }, { required: ["b"] }] },
+          page: { type: "string", contentMediaType: "text/plain", contentEncoding: "base64", contentSchema: { type: "object" } },
+        },
+        required: ["value"],
+      },
+    } },
+  }));
+  const written = generate(file, "go", out);
+  assert.equal(written.status, 0, written.stderr);
+  const formatted = spawnSync("gofmt", ["-l", out], { encoding: "utf-8" });
+  assert.equal(formatted.status, 0, formatted.stderr);
+  assert.equal(formatted.stdout.trim(), "", "generated Go file is already gofmt-formatted");
+  const source = readFileSync(out, "utf-8");
+  assert.match(source, /Value any\s+`json:"value"`/u);
+  assert.match(source, /Page\s+\*string\s+`json:"page,omitempty"`/u);
+
+  const program = runGo(folder, `package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"generated/catalog"
+)
+
+func main() {
+	save := catalog.StoreSave[struct{}]().Run(func(_ context.Context, in catalog.StoreSaveInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+		var _ any = in.Value
+		return acidcat.NoOutput{}, nil
+	})
+	app, err := catalog.Application[struct{}]().Capability(save).Build()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	session := acidcat.OpenSession(app, "app", struct{}{})
+	defer session.Close()
+	okOut := session.Invoke(context.Background(), "store.save", map[string]any{"value": map[string]any{"b": 1}})
+	if okOut.Kind != acidcat.OutcomeValue || okOut.Value != nil {
+		fmt.Fprintf(os.Stderr, "expected nil value outcome, got %#v\\n", okOut)
+		os.Exit(1)
+	}
+	badOut := session.Invoke(context.Background(), "store.save", map[string]any{"value": map[string]any{"a": 1, "b": 2}})
+	if badOut.Kind != acidcat.OutcomeCallFailure || badOut.CallFailure.Kind != acidcat.KindInvalidInput {
+		fmt.Fprintf(os.Stderr, "expected invalid-input, got %#v\\n", badOut)
+		os.Exit(1)
+	}
+}
+`);
+  assert.equal(program.status, 0, program.stderr);
+});
+
+test("generate --core go types the filters of where and leaves out _tag on failures while keeping _tag on the wire", (t) => {
+  const { folder, file } = folderOf(t);
+  const out = join(folder, "catalog", "catalog_generated.go");
+  mkdirSync(join(folder, "catalog"));
+  const tagged = (tag: string, properties: object, required: readonly string[]) =>
+    ({ type: "object", properties: { _tag: { type: "string", const: tag }, ...properties }, required: ["_tag", ...required] });
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["go"] } },
+    $defs: {
+      Mode: { type: "string", enum: ["cool", "heat"] },
+      HumanOnly: tagged("HumanOnly", { reason: { type: "string" } }, ["reason"]),
+      Paused: { type: "object" },
+      Stopped: { type: "object" },
+    },
+    capabilities: {
+      "rooms.count": {
+        description: "Count the rooms that match where.",
+        audience: ["app"],
+        input: { type: "object", properties: { where: { type: "array", items: { anyOf: [
+          filter("mode", { $ref: "#/$defs/Mode" }),
+          filter("floor", { type: "integer" }),
+          filter("2nd", { type: "string" }),
+          filter("tags", { type: "string" }),
+        ] } } } },
+        output: { type: "integer" },
+      },
+      "store.save": {
+        description: "Save a value, or tell why not.",
+        audience: ["app"],
+        input: { type: "object", properties: { busy: { type: "boolean" } }, required: ["busy"] },
+        failures: { Busy: tagged("Busy", { retryAfter: { type: "integer" } }, ["retryAfter"]), HumanOnly: { $ref: "#/$defs/HumanOnly" } },
+      },
+      "store.stop": {
+        description: "Stop the store, or tell why not.",
+        audience: ["app"],
+        failures: { Paused: { $ref: "#/$defs/Paused" }, Stopped: { $ref: "#/$defs/Stopped" } },
+      },
+    },
+  }));
+  const written = generate(file, "go", out);
+  assert.equal(written.status, 0, written.stderr);
+  const formatted = spawnSync("gofmt", ["-l", out], { encoding: "utf-8" });
+  assert.equal(formatted.stdout.trim(), "", "generated Go file is already gofmt-formatted");
+
+  const program = runGo(folder, `package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strconv"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"generated/catalog"
+)
+
+func main() {
+	type room struct {
+		mode  catalog.Mode
+		floor int64
+		tags  []string
+	}
+	rooms := []room{
+		{mode: catalog.ModeCool, floor: 1, tags: []string{"corner"}},
+		{mode: catalog.ModeHeat, floor: 2, tags: []string{"quiet"}},
+		{mode: catalog.ModeCool, floor: 3, tags: []string{"corner", "quiet"}},
+	}
+	count := catalog.RoomsCount[struct{}]().Run(func(_ context.Context, in catalog.RoomsCountInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (int64, error) {
+		var matched int64
+		for _, r := range rooms {
+			keep := true
+			for _, item := range in.Where {
+				switch f := item.Filter.(type) {
+				case catalog.RoomsCountInputWhereItemMode:
+					keep = keep && acidcat.Keeps(f.Op, f.Values, r.mode)
+				case catalog.RoomsCountInputWhereItemFloor:
+					keep = keep && acidcat.Keeps(f.Op, f.Values, r.floor)
+				case catalog.RoomsCountInputWhereItemField2nd:
+					keep = keep && acidcat.Keeps(f.Op, f.Values, strconv.FormatInt(r.floor, 10))
+				case catalog.RoomsCountInputWhereItemTags:
+					keep = keep && acidcat.KeepsList(f.Op, f.Values, r.tags)
+				}
+			}
+			if keep {
+				matched++
+			}
+		}
+		return matched, nil
+	})
+	save := catalog.StoreSave[struct{}]().Run(func(_ context.Context, in catalog.StoreSaveInput, call *acidcat.Call[struct{}, catalog.FailureBusyOrHumanOnly]) (acidcat.NoOutput, error) {
+		if in.Busy {
+			return acidcat.NoOutput{}, call.Fail(catalog.Busy{RetryAfter: 3})
+		}
+		return acidcat.NoOutput{}, call.Fail(catalog.HumanOnly{Reason: "Ask a person."})
+	})
+	stop := catalog.StoreStop[struct{}]().Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[struct{}, catalog.FailurePausedOrStopped]) (acidcat.NoOutput, error) {
+		return acidcat.NoOutput{}, call.Fail(catalog.Stopped{})
+	})
+	app, err := catalog.Application[struct{}]().Capability(count).Capability(save).Capability(stop).Build()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	session := acidcat.OpenSession(app, "app", struct{}{})
+	defer session.Close()
+
+	filtered := session.Invoke(context.Background(), "rooms.count", map[string]any{
+		"where": []any{
+			map[string]any{"field": "mode", "op": "=", "values": []any{"cool"}},
+			map[string]any{"field": "floor", "op": "=", "values": []any{2, 3}},
+			map[string]any{"field": "2nd", "op": "!=", "values": []any{"2"}},
+			map[string]any{"field": "tags", "op": "=", "values": []any{"quiet"}},
+		},
+	})
+	if filtered.Kind != acidcat.OutcomeValue || !acidcat.JSONEqual(filtered.Value, 1) {
+		fmt.Fprintf(os.Stderr, "expected 1, got %#v\\n", filtered)
+		os.Exit(1)
+	}
+	all := session.Invoke(context.Background(), "rooms.count", map[string]any{})
+	if all.Kind != acidcat.OutcomeValue || !acidcat.JSONEqual(all.Value, 3) {
+		fmt.Fprintf(os.Stderr, "expected 3, got %#v\\n", all)
+		os.Exit(1)
+	}
+	stopped := session.Invoke(context.Background(), "store.stop", map[string]any{})
+	if stopped.Kind != acidcat.OutcomeFailure || !acidcat.JSONEqual(stopped.Failure, map[string]any{"_tag": "Stopped"}) {
+		fmt.Fprintf(os.Stderr, "expected Stopped, got %#v\\n", stopped)
+		os.Exit(1)
+	}
+	busy := session.Invoke(context.Background(), "store.save", map[string]any{"busy": true})
+	if busy.Kind != acidcat.OutcomeFailure || !acidcat.JSONEqual(busy.Failure, map[string]any{"_tag": "Busy", "retryAfter": 3}) {
+		fmt.Fprintf(os.Stderr, "expected Busy, got %#v\\n", busy)
+		os.Exit(1)
+	}
+	decodedBusy, err := catalog.DecodeFailureBusyOrHumanOnly(busy.Failure)
+	if err != nil || decodedBusy != (catalog.Busy{RetryAfter: 3}) {
+		fmt.Fprintf(os.Stderr, "decode Busy failed: %#v, %v\\n", decodedBusy, err)
+		os.Exit(1)
+	}
+	human := session.Invoke(context.Background(), "store.save", map[string]any{"busy": false})
+	decodedHuman, err := catalog.DecodeFailureBusyOrHumanOnly(human.Failure)
+	if err != nil || decodedHuman != (catalog.HumanOnly{Reason: "Ask a person."}) {
+		fmt.Fprintf(os.Stderr, "decode HumanOnly failed: %#v, %v\\n", decodedHuman, err)
+		os.Exit(1)
+	}
 }
 `);
   assert.equal(program.status, 0, program.stderr);

@@ -1,0 +1,28 @@
+---
+title: The air conditioner on the Go core
+description: The air conditioner on core-go, with generated declarations, as one Go program whose commands all come from the catalog, with a server and an MCP server through stdio.
+sidebar:
+  order: 5
+  label: Go core
+tableOfContents: false
+---
+
+<FileLink file="core-go/main.go" /> adds the handlers to the declarations of <FileLink file="core-go/catalog/catalog_generated.go" />, which `acid-cat generate --core go` writes from the catalog, and serves the application as one program. Its tests open the `app` target through the Go surface.
+
+Run it from `examples/aircon`. `go run` builds the program first:
+
+<ExampleBlock section="The command line" match="core-go" />
+
+Build the program once with `(cd core-go && go build -o .out/aircon .)`. Then serve the unit with `aircon serve`, and control it from another process:
+
+<ExampleBlock section="Serve the unit" match="8083" />
+
+Give `aircon mcp` to an MCP client, with the root of the repository as its working directory:
+
+<ExampleBlock section="MCP server through stdio" match="core-go/" />
+
+The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, which the `mcp` target names in `options.mcp.skills`. Its files are in `examples/aircon/mcp-skills/aircon/`.
+
+<CodeExplorer open="core-go/main.go" />
+
+See [Serve with the Go core](/docs/guides/serve-with-core-go/).

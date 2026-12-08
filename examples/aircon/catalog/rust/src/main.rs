@@ -12,7 +12,7 @@ fn aircon_catalog() -> Catalog {
             "app",
             Target {
                 description: Some("The phone, desktop and web apps that people use.".into()),
-                surfaces: strings(&["typescript", "rust", "webmcp", "acme:swift", "acme:kotlin"]),
+                surfaces: strings(&["typescript", "rust", "go", "webmcp", "acme:swift", "acme:kotlin"]),
                 ..Target::default()
             },
         )

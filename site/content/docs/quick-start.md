@@ -286,6 +286,102 @@ The catalog conforms.
 ```
 
 </TabItem>
+<TabItem for="core-go">
+
+A package `home` holds the application. Each command is a `cmd/` package under the module.
+
+```go title="aircon.go"
+package home
+
+import (
+	"context"
+	"sync/atomic"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+)
+
+type Unit struct {
+	online atomic.Bool
+	on     atomic.Bool
+}
+
+func NewUnit() *Unit {
+	u := &Unit{}
+	u.online.Store(true)
+	return u
+}
+
+type Power struct {
+	On bool `json:"on"`
+}
+
+type Offline struct{}
+
+func (Offline) FailureTag() string { return "Offline" }
+
+func Aircon() *acidcat.Application[*Unit] {
+	powerSet := acidcat.NewCapability[*Unit, Power, acidcat.NoOutput, Offline](
+		"aircon.power.set",
+		"Turn the unit on or off.",
+	).Audience("app", "cli", "mcp", "api").Destructive(true).Idempotent(true).Run(
+		func(_ context.Context, in Power, call *acidcat.Call[*Unit, Offline]) (acidcat.NoOutput, error) {
+			unit := call.Context()
+			if !unit.online.Load() {
+				return acidcat.NoOutput{}, call.Fail(Offline{})
+			}
+			unit.on.Store(in.On)
+			return acidcat.NoOutput{}, nil
+		},
+	)
+
+	app, err := acidcat.NewApp[*Unit]().
+		Title("Air conditioner").
+		Target("app", "go", "webmcp").
+		Target("cli", "cli").
+		Target("mcp", "mcp").
+		Target("api", "http").
+		Capability(powerSet).
+		Build()
+	if err != nil {
+		panic(err)
+	}
+	return app
+}
+```
+
+- `Unit` holds the services of the application. `call.Context()` gives them to the work.
+- The work returns `(value, nil)` or `call.Fail(failure)`. With `acidcat.NoOutput`, the value is `null`.
+- Each failure implements `FailureTag() string`. Its return value is the tag.
+- `Build()` checks the application, and returns the rules that it breaks, if any.
+
+Write the catalog from the application, and check it:
+
+```go title="catalog.go"
+package main
+
+import (
+	"fmt"
+
+	"example.com/home"
+)
+
+func main() {
+	fmt.Print(home.Aircon().RenderCatalog())
+}
+```
+
+```sh
+go run ./cmd/catalog > aircon.acidcat.json
+npx @acid-cat/cli check aircon.acidcat.json
+```
+
+The command prints:
+
+```txt
+The catalog conforms.
+```
+
+</TabItem>
 <TabItem for="your-own-core">
 
 <OwnCore />
@@ -366,6 +462,30 @@ Turn the unit on or off.
 ```
 
 </TabItem>
+<TabItem for="core-go">
+
+```go title="main.go"
+package main
+
+import (
+	"example.com/home"
+	"github.com/Hebilicious/acidcat/packages/core-go/cli"
+)
+
+func main() {
+	cli.CLIMain(home.Aircon(), home.NewUnit(), cli.NewCLIOptions("home", "0.1.0"))
+}
+```
+
+```sh
+$ go run ./cmd/home -- aircon power set --on
+$ go run ./cmd/home -- aircon power set --help
+Usage: home aircon power set --on
+
+Turn the unit on or off.
+```
+
+</TabItem>
 </EcosystemTabs>
 
 The command line has one command for each capability in the target of the `cli` target. The segments of the id give the path of the command. The capability has no output schema, so its value is `null`, and the command line writes nothing for it. The command `list` lists every command.
@@ -413,6 +533,24 @@ async fn main() {
 ```
 
 Run `cargo build`, then give the command `target/debug/mcp` to your MCP client.
+
+</TabItem>
+<TabItem for="core-go">
+
+```go title="mcp.go"
+package main
+
+import (
+	"example.com/home"
+	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
+)
+
+func main() {
+	mcp.ServeStdio(home.Aircon(), home.NewUnit(), mcp.NewStdioOptions("home", "0.1.0"))
+}
+```
+
+Run `go build -o mcp ./cmd/mcp`, then give the command `./mcp` to your MCP client.
 
 </TabItem>
 </EcosystemTabs>
@@ -503,6 +641,46 @@ async fn main() {
 Start it with `cargo run -q --bin serve`.
 
 </TabItem>
+<TabItem for="core-go">
+
+`httpapi.Surface` and `mcp.Surface` are route handlers. `remote.Serve` serves them by path prefix.
+
+```go title="serve.go"
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"example.com/home"
+	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
+	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
+	"github.com/Hebilicious/acidcat/packages/core-go/remote"
+)
+
+func main() {
+	app, unit := home.Aircon(), home.NewUnit()
+	mcpSurface := mcp.NewSurface(app, unit, mcp.NewOptions("home", "0.1.0"))
+	httpSurface := httpapi.NewSurface(app, unit, httpapi.DefaultOptions())
+	server, err := remote.Serve(
+		context.Background(),
+		remote.Listen{Address: "127.0.0.1:3000"},
+		[]remote.Route{
+			{Prefix: "/mcp", Handler: mcpSurface},
+			{Prefix: "/", Handler: httpSurface},
+		},
+	)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(server.URL())
+	select {}
+}
+```
+
+Start it with `go run ./cmd/serve`.
+
+</TabItem>
 </EcosystemTabs>
 
 The server prints `http://127.0.0.1:3000`. Call the capability from another terminal:
@@ -570,6 +748,11 @@ The installation also has `retry`, for the last failed update, and `remove`, whi
 The Rust core has no WebMCP surface, because WebMCP runs in a web page and the Rust core runs as a process. Its catalog can still list the `webmcp` surface, so a page on a TypeScript core can serve the same target.
 
 </TabItem>
+<TabItem for="core-go">
+
+The Go core has no WebMCP surface, because WebMCP runs in a web page and the Go core runs as a process. Its catalog can still list the `webmcp` surface, so a page on a TypeScript core can serve the same target.
+
+</TabItem>
 </EcosystemTabs>
 
 Bundle `page.ts` for the browser with your bundler, and load it in the page. In a browser with WebMCP, the tool `aircon.power.set` appears, and the status goes to `ready`. The [example pages](/examples/web-page/) show the status, and remove a tool while its capability is unavailable.
@@ -621,6 +804,11 @@ $ node call.ts
 The TypeScript surface is for TypeScript code, so the Rust core does not serve it. Rust code in the same process opens a session with `Session::open(&app, target, context)`, and calls `invoke` and `subscribe`.
 
 </TabItem>
+<TabItem for="core-go">
+
+The TypeScript surface is for TypeScript code, so the Go core does not serve it. Go code in the same process opens a session with `acidcat.OpenSession(app, target, context)`, and calls `Invoke` and `Subscribe`.
+
+</TabItem>
 </EcosystemTabs>
 
 `session.call` checks the input against the input schema. The result is `{ ok: true, value }` or `{ ok: false, error }`, where `error` is a failure such as `Offline`.
@@ -633,7 +821,7 @@ Each other program takes its declarations and its types from the catalog file at
 
 <PackageRun command="acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts" />
 
-Use `--core effect` for core-effect, and `--core rust --out src/catalog.generated.rs` for core-rust. The program spreads each generated declaration, and adds its handler. This excerpt of [`examples/aircon/core-ts/unit.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/unit.ts) shows one capability:
+Use `--core effect` for core-effect, `--core rust --out src/catalog.generated.rs` for core-rust, and `--core go --out catalog/catalog_generated.go` for core-go. The program spreads each generated declaration, and adds its handler. This excerpt of [`examples/aircon/core-ts/unit.ts`](https://github.com/Hebilicious/acidcat/blob/main/examples/aircon/core-ts/unit.ts) shows one capability:
 
 ```ts
 import * as catalog from "./catalog.generated.ts";

@@ -2,7 +2,7 @@
 title: An MCP API with Effect
 description: Hand-written MCP tools with effect/ai on a session of the Effect core, with the MCP events extension, a skill and a Server Card.
 sidebar:
-  order: 9
+  order: 10
   label: MCP with Effect
 tableOfContents: false
 ---

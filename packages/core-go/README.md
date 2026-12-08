@@ -1,7 +1,154 @@
-# core-go
+# github.com/Hebilicious/acidcat/packages/core-go
 
-`github.com/Hebilicious/acidcat/packages/core-go` is the AcidCat core for Go. It serves an application's capabilities and events through the [Go surface](../../spec/surfaces/go.md), [MCP](../../spec/surfaces/mcp.md), [HTTP](../../spec/surfaces/http.md) and [CLI](../../spec/surfaces/cli.md) surfaces.
+The Go core for AcidCat. Declare capabilities and events once in Go, write the catalog from code or generate declarations from a catalog file, and serve the [Go surface](../../spec/surfaces/go.md), the [MCP surface](../../spec/surfaces/mcp.md) (HTTP and stdio, with push, poll, webhook delivery, skills, headers and Server Card), the [HTTP surface](../../spec/surfaces/http.md) (JSON, server-sent events and multiplexed WebSockets) and the [CLI surface](../../spec/surfaces/cli.md).
+
+`core-go` has no WebMCP surface, because WebMCP runs in a web page.
+
+## Install
 
 ```sh
 go get github.com/Hebilicious/acidcat/packages/core-go
 ```
+
+Requires Go 1.25 or later.
+
+## Declare an application
+
+Declare each capability with `acidcat.NewCapability[Context, Input, Output, Failure](id, description)` and each event with `acidcat.NewEvent[Context, Input, Payload](id, description)`. Use `acidcat.NoInput`, `acidcat.NoOutput`, `acidcat.NoPayload` and `acidcat.NoFailure` when a slot is absent.
+
+```go
+package main
+
+import (
+	"context"
+	"sync"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/cli"
+)
+
+type Unit struct {
+	mu     sync.Mutex
+	online bool
+	on     bool
+}
+
+type PowerInput struct {
+	On bool `json:"on"`
+}
+
+type Offline struct{}
+
+func (Offline) FailureTag() string { return "Offline" }
+
+func main() {
+	powerSet := acidcat.NewCapability[*Unit, PowerInput, acidcat.NoOutput, Offline](
+		"aircon.power.set",
+		"Turn the unit on or off.",
+	).Audience("cli", "mcp").Destructive(true).Idempotent(true).Run(
+		func(_ context.Context, in PowerInput, call *acidcat.Call[*Unit, Offline]) (acidcat.NoOutput, error) {
+			u := call.Context()
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			if !u.online {
+				return acidcat.NoOutput{}, call.Fail(Offline{})
+			}
+			u.on = in.On
+			return acidcat.NoOutput{}, nil
+		},
+	)
+
+	app, err := acidcat.NewApp[*Unit]().
+		Title("Air conditioner").
+		Target("cli", "cli").
+		Target("mcp", "mcp").
+		Capability(powerSet).
+		Build()
+	if err != nil {
+		panic(err)
+	}
+
+	unit := &Unit{online: true}
+	cli.CLIMain(app, unit, cli.NewCLIOptions("aircon", "0.1.0"))
+}
+```
+
+### Generate from a catalog file
+
+When a catalog file owns the contract, generate the declarations and Go types with `acid-cat generate`:
+
+```sh
+acid-cat generate catalog/aircon.acidcat.json --core go --out catalog/catalog_generated.go
+```
+
+Import `catalog` and add only the handlers, availability sources and state sources. See [`examples/aircon/core-go`](../../examples/aircon/core-go).
+
+### Carried schemas and struct tags
+
+Every capability and event derives JSON Schema 2020-12 from its Go types by default, and accepts carried schemas with `.InputSchema(...)`, `.OutputSchema(...)`, `.FailureSchemas(...)`, `.DeclaredState(...)` and `.PayloadSchema(...)`.
+
+Struct tags under `acidcat:"..."` add JSON Schema keywords: `min`, `max`, `exclusiveMin`, `exclusiveMax`, `multipleOf`, `minLength`, `maxLength`, `minItems`, `maxItems`, `uniqueItems`, `pattern`, `format`, `mediaType` / `contentMediaType`, `encoding` / `contentEncoding`, `mcpHeader` / `x-mcp-header`, `description`, `title`, `enum`, `const`, `itemMin`, `itemMax`, `required` and `noProperties`.
+
+### Outcomes, failures and cancellation
+
+- Return `(value, nil)` for a value outcome.
+- Return `call.Fail(failure)` (or `acidcat.Fail(failure)`) for a declared failure. The core sets `_tag` from `FailureTag()` and validates the failure against its schema.
+- Return `call.FailCall(kind, message)` (or `acidcat.FailCall(kind, message)`) for a call failure such as `acidcat.KindUnavailable`.
+- Any other returned error or panic becomes an `internal` call failure, and its details go only to `App.OnDefect`.
+- Mark a capability with `.FinishAfterCancel()` so a cancelled call finishes its work and returns its own outcome instead of `cancelled`.
+
+### Availability, state and events
+
+- `acidcat.NewWatch(initial)` holds an observable value. Pass `func(C) *acidcat.Watcher[acidcat.Availability]` to `.Availability(...)`, and `func(C) *acidcat.Watcher[S]` to `acidcat.WithState(...)` or `acidcat.WithStateSource(...)`.
+- Declare events with `.Subscribe(...)`, or with `.TrySubscribe(...)` when setup (such as registering a listener or validating initial state) must finish before `Session.Subscribe` returns.
+- Emit occurrences with `acidcat.Emit(payload)` and optional `.EventID(...)`, `.Timestamp(...)`, `.Cursor(...)` and `.Truncated()`.
+
+## Sessions
+
+Open a session for one target with `session := acidcat.OpenSession(app, "app", ctx)` and close it with `defer session.Close()`:
+
+- `session.Capabilities(ctx)` returns the availability of each capability in the target.
+- `session.Invoke(ctx, id, input)` runs a capability and returns an `acidcat.Outcome`.
+- `session.Subscribe(ctx, id, input, options)` opens an `*acidcat.Occurrences` stream. Read with `occ, ok, err := stream.Next(ctx)` and end with `stream.Cancel()`.
+- `session.State(id)` returns an `*acidcat.StateWatch` when the capability declares state.
+- `session.AvailabilityChanges()` returns a coalescing channel that signals when availability changes.
+
+## Surfaces
+
+### CLI (`packages/core-go/cli`)
+
+- `cli.CLIMain(app, ctx, options)` runs the command line with `os.Args[1:]`, handles `SIGINT` with `options.InterruptGrace` (default 1s) and exits with the exit code.
+- `cli.RunCLIProcess(app, ctx, options, args)` returns the exit code and restores the prior `SIGINT` behavior when no interrupt happened.
+- `cli.RunCLI(app, ctx, options, args, io)` runs in memory for tests.
+- Add aliases with `app.CLIAliases("cli", cli.NewCLIAliases().Alias(...).AliasWith(...).AliasArguments(...).AliasDefault(...))`.
+- Enable human output with `cli.NewCLIOutput().DefaultForm(cli.OutputDefaultAuto).Values(...).Switch(...).Formats(formats)`. Register formatters with `cli.FormatCapability`, `cli.FormatFailure` and `cli.FormatEvent`.
+
+### HTTP (`packages/core-go/httpapi` and `packages/core-go/remote`)
+
+- `httpapi.NewSurface(app, ctx, options)` serves `/capabilities`, `/events`, `/catalog`, `POST /capabilities/{id}`, `POST /events/{id}` (server-sent events) and `GET /events` (multiplexed WebSockets with subprotocol `acidcat.events.v1`).
+- `httpapi.NewSurfaceWithContexts(app, contexts, options)` resolves a per-request context from HTTP headers, or refuses with `remote.NewRefusal(status, message)`.
+- Mount surfaces with `remote.Serve(addr, routes)`, `remote.ServeUnix(path, routes)`, or `remote.ServeUntilCancelled(ctx, listen, routes, onListen)`.
+- On systems that are not Unix, `remote.ServeUnix` returns an unsupported error and `httpapi.Client.UnixSocket` fails with `unavailable`.
+
+### MCP (`packages/core-go/mcp`)
+
+- `mcp.NewSurface(app, ctx, options)` serves MCP over HTTP (revision `2026-07-28`, earlier `initialize` handshake, push SSE with heartbeats, poll leases, webhooks with HMAC `v1,` and Ed25519 `v1a,` signing, `Mcp-Param-*` header validation, MCP Skills, `TextOnly` mode and `/server-card`).
+- `mcp.ServeStdio(app, ctx, options)` and `mcp.RunStdio(app, ctx, options, r, w)` serve MCP over stdio.
+- Add skills with `app.Skill(skill)` using `acidcat.ReadSkillDir(name, dir)` or `acidcat.SkillFromMap(name, files)`.
+
+### Forward to a provider
+
+Both `*acidcat.Session[C]` and `*httpapi.Client` implement `acidcat.Provider`.
+
+- Create an HTTP client with `httpapi.NewClient(url)`. Configure headers with `.Header(name, value)`, custom CA certificates with `.TrustCertificate(pem)`, WebSocket event transport with `.Events(httpapi.EventTransportWebSocket)`, or Unix sockets with `.UnixSocket(path)`.
+- Forward one declaration with `cap.Forward(func(C) acidcat.Provider)` or `ev.Forward(...)`.
+- Forward all remaining generated declarations with `app.ForwardRest(catalog.Declarations[C](), func(C) acidcat.Provider)`.
+- Delay connection until the first call with `acidcat.LazyProvider(connect)` or `acidcat.LazyProviderWith(connect, refuse)`.
+
+## Testing
+
+```sh
+moon run core-go:test
+```
+
+The tests run unit tests, every case generated by the formal model in [`model/`](../../model/README.md), interrupt and signal restoration tests, and `acid-cat conform` against [`cmd/fixture/main.go`](cmd/fixture/main.go) through MCP over HTTP (with handshake, poll, poll lease, webhooks and Server Card), MCP over stdio, HTTP (JSON, SSE and WebSockets), the CLI and the forwarded CLI.

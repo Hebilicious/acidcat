@@ -84,6 +84,12 @@
       "tag-separator": "/",
       "include-v-in-tag": true
     },
+    "packages/core-go": {
+      "release-type": "go",
+      "component": "packages/core-go",
+      "tag-separator": "/",
+      "include-v-in-tag": true
+    },
     "packages/catalog/pkl": { "release-type": "simple", "component": "acid-cat-catalog", "extra-files": ["README.md"] }
   },
   "plugins": [

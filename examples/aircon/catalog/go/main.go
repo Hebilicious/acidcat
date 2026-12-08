@@ -18,7 +18,7 @@ func airconCatalog() *catalog.Catalog {
 	c.
 		Target("app", catalog.Target{
 			Description: "The phone, desktop and web apps that people use.",
-			Surfaces:    []string{"typescript", "rust", "webmcp", "acme:swift", "acme:kotlin"},
+			Surfaces:    []string{"typescript", "rust", "go", "webmcp", "acme:swift", "acme:kotlin"},
 		}).
 		Target("taskbar", catalog.Target{
 			Description: "A desktop taskbar widget showing the status and a power toggle.",

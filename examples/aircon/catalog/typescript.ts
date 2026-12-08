@@ -9,7 +9,7 @@ export function airconCatalog(): Catalog {
   catalog
     .target("app", {
       description: "The phone, desktop and web apps that people use.",
-      surfaces: ["typescript", "rust", "webmcp", "acme:swift", "acme:kotlin"],
+      surfaces: ["typescript", "rust", "go", "webmcp", "acme:swift", "acme:kotlin"],
     })
     .target("taskbar", {
       description: "A desktop taskbar widget showing the status and a power toggle.",

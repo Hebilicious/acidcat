@@ -5,6 +5,7 @@ Each example is the same capability: `aircon.power.set` turns the unit on or off
 - core-ts: https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md
 - core-effect: https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md
 - core-rust: https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/README.md
+- core-go: https://github.com/Hebilicious/acidcat/blob/main/packages/core-go/README.md
 
 In these examples, the code of the core owns the catalog. When another owner writes the catalog file, generate the declarations from it, as [Where the catalog comes from](../SKILL.md#where-the-catalog-comes-from) tells.
 
@@ -198,6 +199,61 @@ let aircon = App::new()
 - Surfaces: `mcp::McpSurface` (MCP through HTTP, with the handshake, poll, and webhooks with `McpOptions::webhooks` and `principal`), `mcp::serve_stdio`, `http::HttpSurface`, `cli::cli_main`. `remote::serve(address, routes)` serves the remote surfaces with hyper, and `remote::serve_unix(path, routes)` serves them on a Unix socket. `serve_unix` and `HttpClient::unix_socket` exist on each system: on a system that is not Unix, `serve_unix` fails with an error of kind `Unsupported`, and the client gives `unavailable`. The core has no WebMCP surface. Rust code in the same process uses the [Rust surface](https://github.com/Hebilicious/acidcat/blob/main/spec/surfaces/rust.md): `Session::open`, then `invoke` (an `Outcome`), `subscribe` (`Occurrences`), `availability`, `availability_changes`, `state` and `close`.
 - Skills of the MCP surface: `.skill(Skill::read_dir("aircon", "skills/aircon")?)` on the `App` builder gives the files of a skill that a target names in `options.mcp.skills`. `Skill::new(name).file(path, bytes)` gives one file. `build()` gives an error when a skill of a target has no files, no `SKILL.md`, or a frontmatter `name` that is not its name.
 
+## core-go
+
+The Go module `github.com/Hebilicious/acidcat/packages/core-go`. Capabilities and events take Go types with `json` and `acidcat` tags, or carried JSON Schemas from `acid-cat generate --core go`.
+
+```go
+type Unit struct {
+	online *acidcat.Watch[acidcat.Availability]
+}
+
+type Power struct {
+	On bool `json:"on"`
+}
+
+type Offline struct{}
+
+func (Offline) FailureTag() string { return "Offline" }
+
+type Status struct {
+	Power bool `json:"power"`
+}
+
+aircon, err := acidcat.NewApp[*Unit]().
+	Target("cli", "cli").
+	Target("mcp", "mcp").
+	Capability(
+		acidcat.NewCapability[*Unit, Power, acidcat.NoOutput, Offline](
+			"aircon.power.set", "Turn the unit on or off.",
+		).Audience("cli", "mcp").Run(func(_ context.Context, in Power, call *acidcat.Call[*Unit, Offline]) (acidcat.NoOutput, error) {
+			if !call.Context().online.Get().Available {
+				return acidcat.NoOutput{}, call.Fail(Offline{})
+			}
+			return acidcat.NoOutput{}, nil
+		}),
+	).
+	Event(
+		acidcat.NewEvent[*Unit, acidcat.NoInput, Status](
+			"aircon.status.changed", "The status of the unit changed.",
+		).Audience("mcp").Subscribe(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Subscription[*Unit], emit func(acidcat.Emitted[Status]) error) error {
+			return emit(acidcat.Emit(Status{Power: true}))
+		}),
+	).
+	Build()
+```
+
+- `Run` returns `(value, nil)`, `call.Fail(failure)` / `acidcat.Fail(failure)`, `call.FailCall(kind, message)` / `acidcat.FailCall(kind, message)`, or any other `error` (or panic), which becomes an `internal` call failure.
+- Use `acidcat.NoInput`, `acidcat.NoOutput`, `acidcat.NoPayload` and `acidcat.NoFailure` for absent slots. Use `acidcat.Nullable[T]` for nullable fields such as `nextCursor`.
+- In `TrySubscribe`, setup runs synchronously before `Session.Subscribe` returns, so listeners register before any later call and initial refusals return a `*acidcat.CallFailure`.
+- For [filters](https://github.com/Hebilicious/acidcat/blob/main/spec/extensions/filters.md), `acid-cat generate --core go` generates a slice of filter wrapper structs with a sealed interface of typed variant structs. `acidcat.Keeps(op, values, item)` checks a scalar field, and `acidcat.KeepsList(op, values, items)` checks a slice field.
+- Cancellation cancels `ctx`. Wait on `<-ctx.Done()` to stop cleanly. With `.FinishAfterCancel()`, the session waits for `Run` and returns its outcome. `remote.ServeUntilCancelled(ctx, listen, routes, onListen)` serves until cancelled.
+- `call.Target()` and `call.Application()` give the target and application of the session. `httpapi.NewSurfaceWithContexts` and `mcp.NewSurfaceWithContexts` authenticate each request and return `*remote.Refusal` on rejection.
+- `acidcat.NewWatch(initial)` provides `.Subscribe()` for `.Availability(...)`, `acidcat.WithState(...)` and `acidcat.WithStateSource(...)`.
+- `Build()` validates the application and returns `*acidcat.Application[C]`. `RenderCatalog()` writes canonical JSON.
+- Surfaces: `mcp.NewSurface`, `mcp.ServeStdio`, `httpapi.NewSurface`, `cli.CLIMain` and `cli.RunCLIProcess`. `remote.Serve` and `remote.ServeUnix` serve HTTP and MCP handlers. No WebMCP surface. Go code in the same process uses the [Go surface](https://github.com/Hebilicious/acidcat/blob/main/spec/surfaces/go.md): `acidcat.OpenSession`, then `Invoke`, `Subscribe`, `Availability`, `AvailabilityChanges`, `State` and `Close`.
+- Skills of the MCP surface: `app.Skill(skill)` with `acidcat.ReadSkillDir(name, dir)` or `acidcat.SkillFromMap(name, files)`. `Build()` rejects invalid skills.
+
 ## Forward to a provider
 
 A program can run some capabilities and events itself, and [forward](https://github.com/Hebilicious/acidcat/blob/main/spec/invocation.md#forwarding) the others to a provider, for example to the HTTP surface of the application on a server. A provider is the code that does the operations of a target. It has three operations: the capabilities of a target with their availability, a call, and a subscription with a cursor and `maxAgeMs`. The HTTP client of each core is a provider, and so is a session. A forwarded declaration needs no handler, so a generated declaration works. Give a handler only to what the program runs itself, and forward the rest of the generated `declarations` with one call.
@@ -205,10 +261,11 @@ A program can run some capabilities and events itself, and [forward](https://git
 - core-ts: `forwardCapability(declaration, (context) => provider)` and `forwardEvent(declaration, (context) => provider)` forward one declaration. `forwardRest(app, catalog.declarations, (context) => provider)` forwards each declaration that `app` does not have. A provider is an object with `capabilities`, `invoke` and `subscribe` (the type `Provider`); `httpClient(url)` is one.
 - core-effect: `Capability.forward(declaration)` and `Event.forward(declaration)` forward one declaration, and `App.forwardRest(app, catalog.declarations)` each declaration that `app` does not have. They use the service `Provider.Provider`: give it with `Layer.succeed(Provider.Provider, Http.client(url))`, or a per-request layer. A last argument gives the provider from other services. A provider is a `Provider.Shape`.
 - core-rust: `.forward(|context| provider)` in place of `.run(…)` or `.subscribe(…)`, with an `Arc<dyn Provider>`. `CapabilityDefinition::forward` and `EventDefinition::forward` forward a definition that already has its `run` or its `subscribe`. `App::forward_rest(catalog::declarations(), |context| provider)`, after the capabilities that the program runs, forwards each declaration that the application does not have. `HttpClient` and `Session` implement the trait `Provider`.
+- core-go: `.Forward(func(C) acidcat.Provider)` on a capability or event, and `app.ForwardRest(catalog.Declarations[C](), func(C) acidcat.Provider)` after the capabilities that the program runs. `*httpapi.Client` and `*acidcat.Session[C]` implement `acidcat.Provider`.
 - The session validates the input, and the provider gets it without change, or `{}` when the declaration has no input schema. The client gets the outcome of the provider without change: the value, the failure, or the call failure. The session does not check the value or the failure against the schemas of the declaration. A cancellation of the call or the subscription reaches the provider.
 - A forwarded event gives the occurrences of the provider with their cursors, and does not check them against the payload schema. It gives the provider the cursor and `maxAgeMs` of the client. A refusal of the provider keeps its kind. A call failure of its stream ends the subscription with `internal`.
 - `list` of the command line shows the availability that the provider gives. Handles, MCP and HTTP show a forwarded capability as available; a call that the provider refuses as `unavailable` fails as `unavailable`. A forwarded capability keeps its state schema in the catalog, has no state in a session, and has no availability of its own.
-- To connect on the first call, for example to start a server in the background, forward to a lazy provider: `lazyProvider(connect)` in core-ts, `Provider.lazy(connect)` in core-effect, `lazy_provider(connect)` in core-rust. `connect` runs at most one time, and its call failure ends each call that needs the provider. To give each call its own call failure, for example a refusal that names the tool to call instead, use `lazyProviderWith(connect, refuse)` in core-ts, `Provider.lazyWith(connect, refuse)` in core-effect, or `lazy_provider_with(connect, refuse)` in core-rust: `connect` fails with an error of the program, and `refuse` makes the call failure from that error and the call (the operation, and the id and the input of a capability or an event).
+- To connect on the first call, for example to start a server in the background, forward to a lazy provider: `lazyProvider(connect)` in core-ts, `Provider.lazy(connect)` in core-effect, `lazy_provider(connect)` in core-rust, `acidcat.LazyProvider(connect)` in core-go. `connect` runs at most one time, and its call failure ends each call that needs the provider. To give each call its own call failure, for example a refusal that names the tool to call instead, use `lazyProviderWith(connect, refuse)` in core-ts, `Provider.lazyWith(connect, refuse)` in core-effect, `lazy_provider_with(connect, refuse)` in core-rust, or `acidcat.LazyProviderWith(connect, refuse)` in core-go: `connect` fails with an error of the program, and `refuse` makes the call failure from that error and the call (the operation, and the id and the input of a capability or an event).
 - A provider that you write wraps a client, for example to choose who calls, or to change the input of one capability. It needs no hook: it implements the provider.
 - Each capability and event that a program forwards must be in the target that the server serves.
 - The generated `application` has the aliases of the catalog, and the command line stops with an error when it starts if an alias refers to a capability or an event that the application does not have. A program that spreads `application` gives each of these a handler, or forwards it. The program of each core in `examples/aircon` does this with the function that forwards the rest.

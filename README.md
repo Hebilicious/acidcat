@@ -35,7 +35,7 @@ AcidCat lists those operations once, in a **catalog**, and serves that one catal
 | 🤖 MCP server | the tool `aircon.power.set` |
 | 🌐 WebMCP | a tool that a browser agent calls in your web page, as the signed-in user |
 | 🔌 HTTP | `POST /capabilities/aircon.power.set` |
-| 🧩 Your language | a handle, for example `execute({ on: true })` in TypeScript, or `session.invoke("aircon.power.set", input, &cancel)` in Rust |
+| 🧩 Your language | a handle, for example `execute({ on: true })` in TypeScript, `session.invoke("aircon.power.set", input, &cancel)` in Rust, or `session.Invoke(ctx, "aircon.power.set", input)` in Go |
 
 ## 🌬️ Example
 
@@ -124,7 +124,11 @@ The catalog file (`*.acidcat.json`) is the contract and build input for each pro
 4. The build fails when a program drifts from the catalog file: tests compare the rendered catalog byte for byte, and `acid-cat generate --check` catches stale generated files.
 5. No program reads the catalog file at run time.
 
+<<<<<<< HEAD
 In the [air conditioner example](examples/aircon/README.md#the-catalog), a Pkl module owns `catalog/aircon.acidcat.json`, and the core-ts, core-effect and core-rust programs generate their declarations from it:
+=======
+In the [air conditioner](examples/aircon/README.md#the-catalog), a Pkl module owns `catalog/aircon.acidcat.json`. The programs on core-ts, core-effect, core-rust and core-go generate their declarations from it, with `--core ts`, `--core effect`, `--core rust` and `--core go`:
+>>>>>>> 341ba09e (feat(core-go): add Go generator, aircon example, docs, site, and skill)
 
 ```sh
 acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts
@@ -153,7 +157,7 @@ See [`acid-cat generate`](packages/cli/README.md#generate) for the generated out
 | --- | --- |
 | Catalog | The JSON contract, written from a core, a [catalog library](packages/catalog), or [Pkl](packages/catalog/pkl), and checked at build time |
 | Target | A group of clients (such as `cli` or `mcp`), its surfaces, and the subset of the catalog it can use |
-| Surface | One way for clients to reach a target: CLI, MCP, WebMCP, HTTP, or a [programmatic surface](spec/surfaces/programmatic.md) in TypeScript or Rust ([spec](spec/surfaces/README.md)) |
+| Surface | One way for clients to reach a target: CLI, MCP, WebMCP, HTTP, or a [programmatic surface](spec/surfaces/programmatic.md) in TypeScript, Rust or Go ([spec](spec/surfaces/README.md)) |
 | Core | A library that runs capabilities and serves each target's surfaces |
 | `acid-cat conform` | Conformance runner that tests a live program through each protocol surface |
 
@@ -161,14 +165,14 @@ See [`acid-cat generate`](packages/cli/README.md#generate) for the generated out
 
 - Each target sees only its own capabilities and events ([example](examples/aircon/README.md#command-line-only)).
 - Failures are typed data declared by tag. Unexpected errors become `internal`, and handlers can return call failures such as `unavailable`.
-- Events stream occurrences over the CLI, MCP (push, poll and webhook delivery), HTTP (SSE and WebSockets), TypeScript and Rust ([events](spec/events.md), [WebSockets](spec/surfaces/http.md#websocket-events)).
+- Events stream occurrences over the CLI, MCP (push, poll and webhook delivery), HTTP (SSE and WebSockets), TypeScript, Rust and Go ([events](spec/events.md), [WebSockets](spec/surfaces/http.md#websocket-events)).
 - MCP servers support [routing headers](spec/surfaces/mcp.md#headers), a [Server Card](spec/surfaces/mcp.md#server-card) with optional signed webhooks, and [text-only tool output](spec/surfaces/mcp.md#tools).
 - MCP servers serve a target's [skills](spec/surfaces/mcp.md#skills) over HTTP and stdio through the MCP Skills extension (`io.modelcontextprotocol/skills`).
 - [WebMCP](spec/surfaces/webmcp.md) lets browser agents call a page's capabilities directly with the user's session.
 - The [command line](spec/surfaces/cli.md) has aliases, positional arguments, JSON or human output, Ctrl+C cancellation, [document outputs](spec/surfaces/cli.md#documents), automatic [pagination](spec/surfaces/cli.md#pages), [`--where` filters](spec/surfaces/cli.md#filters), and `-` for [standard input](spec/surfaces/cli.md#standard-input).
 - A program can run some capabilities locally and [forward](spec/invocation.md#forwarding) the rest to another provider, such as an HTTP client, a session, or a lazy provider.
 - Servers are CLI capabilities themselves (such as `aircon serve` and `aircon mcp` in the [example](examples/aircon/README.md#serve-the-unit)). They listen on a TCP port or a Unix socket, finish accepted calls on shutdown, and end open subscriptions as complete.
-- Sessions give capability and event handles through the [programmatic surface](spec/surfaces/programmatic.md) ([TypeScript](spec/surfaces/typescript.md), [Rust](spec/surfaces/rust.md)).
+- Sessions give capability and event handles through the [programmatic surface](spec/surfaces/programmatic.md) ([TypeScript](spec/surfaces/typescript.md), [Rust](spec/surfaces/rust.md), [Go](spec/surfaces/go.md)).
 - Custom APIs, such as GraphQL, call the same capabilities through a session ([examples](examples/aircon/README.md#apis)).
 
 ## 📚 Specification
@@ -181,7 +185,7 @@ AcidCat is a specification first. The packages here are one implementation of it
 | [Catalog](spec/catalog.md) | Targets, capabilities, events, types, the catalog of a target, canonical form |
 | [Invocation](spec/invocation.md) | Outcomes, availability, sessions, cancellation |
 | [Events](spec/events.md) | Subscriptions, occurrences, resuming |
-| [Surfaces](spec/surfaces/README.md) | The programmatic surface and its TypeScript and Rust mappings, WebMCP, MCP, CLI, HTTP |
+| [Surfaces](spec/surfaces/README.md) | The programmatic surface and its TypeScript, Rust and Go mappings, WebMCP, MCP, CLI, HTTP |
 | [Extensions](spec/extensions/README.md) | Attachments, pagination, filters |
 | [Conformance](spec/conformance.md) | How to test a catalog and an implementation |
 
@@ -193,6 +197,7 @@ AcidCat is a specification first. The packages here are one implementation of it
 | [`@acid-cat/core-ts`](packages/core-ts) | 🟦 Core in plain TypeScript, with any Standard Schema library |
 | [`@acid-cat/core-effect`](packages/core-effect) | ⚡ Core in Effect, with Effect Schema |
 | [`acid-cat-core`](packages/core-rust) | 🦀 Core in Rust, on Tokio. No WebMCP |
+| [`core-go`](packages/core-go) | 🐹 Core in Go. No WebMCP |
 | [Catalog libraries](packages/catalog) | ✍️ Write a catalog in TypeScript, Python, Go, Rust or Pkl |
 
 You do not need these packages: any program that follows the [specification](spec/README.md) and passes `acid-cat conform` is an implementation. [packages/README.md](packages/README.md) lists every package and compares the cores.
@@ -212,9 +217,10 @@ The MCP server of the site, `https://acidcat.hebilicious.workers.dev/mcp`, also 
 - [x] `acid-cat conform`: test a running implementation through each protocol surface
 - [x] Cores in TypeScript: `@acid-cat/core-ts` and `@acid-cat/core-effect`
 - [x] A core in Rust: `acid-cat-core`
+- [x] A core in Go: `packages/core-go`
 - [ ] Cores in more languages
-- [x] Documentation site at [acidcat.hebilicious.workers.dev](https://acidcat.hebilicious.workers.dev) ([`site/`](site/README.md)), built with [vaporpress](https://github.com/Hebilicious/vaporpress) and served to agents through [`@vaporpress/acidcat`](https://www.npmjs.com/package/@vaporpress/acidcat)
-- [x] vaporpress in a repository of its own: [Hebilicious/vaporpress](https://github.com/Hebilicious/vaporpress), published to npm
+- [x] Documentation site at [acidcat.hebilicious.workers.dev](https://acidcat.hebilicious.workers.dev) ([`site/`](site/README.md)), built with [vaporpress](vaporpress/README.md) and served to agents through AcidCat
+- [ ] Move vaporpress to a repository of its own
 
 ## 🛠️ Development
 
@@ -229,7 +235,11 @@ moon run verify   # every check and test, as in CI
 | Command | Use |
 | --- | --- |
 | `moon run :test` | Test all packages |
+<<<<<<< HEAD
 | `moon run lint` | Lint all TypeScript and check Rust formatting with `cargo fmt` |
+=======
+| `moon run lint` | Lint all TypeScript, check that all Rust has the format of `cargo fmt`, and check that all Go has the format of `gofmt` |
+>>>>>>> 341ba09e (feat(core-go): add Go generator, aircon example, docs, site, and skill)
 | `moon run examples` | Write every catalog in canonical form |
 | `moon run model:generate` | Write the cases of the [formal model](model/README.md) into each core |
 | `moon run site:dev` | Serve the [site](site/README.md) locally |
