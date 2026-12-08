@@ -1,0 +1,1050 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/cli"
+	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
+	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
+	"github.com/Hebilicious/acidcat/packages/core-go/remote"
+)
+
+const (
+	pollBuffer              = 5
+	pollLeaseMs             = 1000
+	webhookMinTTLMs         = 1000
+	webhookMaxSubscriptions = 3
+)
+
+type Fixture struct {
+	switchWatch *acidcat.Watch[acidcat.Availability]
+	holds       *holds
+	watchers    *watchers
+}
+
+func newFixture(blocks bool) *Fixture {
+	return &Fixture{
+		switchWatch: acidcat.NewWatch(acidcat.Available()),
+		holds:       newHolds(blocks),
+		watchers:    newWatchers(),
+	}
+}
+
+type holdEntry struct {
+	id       uint64
+	key      string
+	released chan struct{}
+}
+
+type holds struct {
+	next   atomic.Uint64
+	mu     sync.Mutex
+	items  map[uint64]*holdEntry
+	blocks bool
+}
+
+func newHolds(blocks bool) *holds {
+	return &holds{
+		items:  map[uint64]*holdEntry{},
+		blocks: blocks,
+	}
+}
+
+func (h *holds) hold(ctx context.Context, key string, marker *string) {
+	id := h.next.Add(1)
+	released := make(chan struct{}, 1)
+	h.mu.Lock()
+	h.items[id] = &holdEntry{id: id, key: key, released: released}
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.items, id)
+		h.mu.Unlock()
+	}()
+	if h.blocks {
+		blockIgnoringCancellation(ctx, marker)
+		return
+	}
+	if marker != nil && *marker != "" {
+		_ = os.WriteFile(*marker, nil, 0o600)
+		defer func() { _ = os.Remove(*marker) }()
+	}
+	select {
+	case <-ctx.Done():
+	case <-released:
+	}
+}
+
+func (h *holds) held() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	entries := make([]*holdEntry, 0, len(h.items))
+	for _, e := range h.items {
+		entries = append(entries, e)
+	}
+	slices.SortFunc(entries, func(a, b *holdEntry) int {
+		if a.id < b.id {
+			return -1
+		}
+		if a.id > b.id {
+			return 1
+		}
+		return 0
+	})
+	keys := make([]string, len(entries))
+	for i, e := range entries {
+		keys[i] = e.key
+	}
+	return keys
+}
+
+func (h *holds) release(key string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, e := range h.items {
+		if e.key == key {
+			select {
+			case e.released <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+type watcherEntry struct {
+	id  uint64
+	key string
+	ch  chan string
+}
+
+type watchers struct {
+	next  atomic.Uint64
+	mu    sync.Mutex
+	items map[uint64]*watcherEntry
+}
+
+func newWatchers() *watchers {
+	return &watchers{items: map[uint64]*watcherEntry{}}
+}
+
+func (w *watchers) add(key string) (uint64, chan string) {
+	id := w.next.Add(1)
+	ch := make(chan string, 64)
+	w.mu.Lock()
+	w.items[id] = &watcherEntry{id: id, key: key, ch: ch}
+	w.mu.Unlock()
+	return id, ch
+}
+
+func (w *watchers) remove(id uint64) {
+	w.mu.Lock()
+	delete(w.items, id)
+	w.mu.Unlock()
+}
+
+func (w *watchers) watching() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	entries := make([]*watcherEntry, 0, len(w.items))
+	for _, e := range w.items {
+		entries = append(entries, e)
+	}
+	slices.SortFunc(entries, func(a, b *watcherEntry) int {
+		if a.id < b.id {
+			return -1
+		}
+		if a.id > b.id {
+			return 1
+		}
+		return 0
+	})
+	keys := make([]string, len(entries))
+	for i, e := range entries {
+		keys[i] = e.key
+	}
+	return keys
+}
+
+func (w *watchers) signal(key, value string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delivered := 0
+	for _, e := range w.items {
+		if e.key == key {
+			select {
+			case e.ch <- value:
+				delivered++
+			default:
+			}
+		}
+	}
+	return delivered
+}
+
+func blockIgnoringCancellation(ctx context.Context, marker *string) {
+	if marker != nil && *marker != "" {
+		path := *marker
+		go func() {
+			<-ctx.Done()
+			_ = os.WriteFile(path+".cancelled", nil, 0o600)
+		}()
+		_ = os.WriteFile(path, nil, 0o600)
+	}
+	select {}
+}
+
+type textPayload struct {
+	Text string `json:"text"`
+}
+
+type readingPayload struct {
+	Text string         `json:"text" acidcat:"contentMediaType=text/plain"`
+	Data map[string]any `json:"data,omitempty"`
+}
+
+type keyPayload struct {
+	Key string `json:"key"`
+}
+
+type holdInput struct {
+	Key    string  `json:"key"`
+	Marker *string `json:"marker,omitempty"`
+}
+
+type keysOutput struct {
+	Keys []string `json:"keys"`
+}
+
+type tickPayload struct {
+	N int64 `json:"n"`
+}
+
+type parity string
+
+const (
+	parityEven parity = "even"
+	parityOdd  parity = "odd"
+)
+
+func (parity) AcidCatSchema() map[string]any {
+	return map[string]any{"type": "string", "enum": []any{"even", "odd"}}
+}
+
+type tagValue string
+
+const (
+	tagThree tagValue = "three"
+	tagFive  tagValue = "five"
+)
+
+func (tagValue) AcidCatSchema() map[string]any {
+	return map[string]any{"type": "string", "enum": []any{"three", "five"}}
+}
+
+type numbered struct {
+	N      int64      `json:"n" acidcat:"min=1,max=100"`
+	Parity parity     `json:"parity"`
+	Tags   []tagValue `json:"tags"`
+}
+
+func makeNumbered(n int64) numbered {
+	p := parityOdd
+	if n%2 == 0 {
+		p = parityEven
+	}
+	tags := []tagValue{}
+	if n%3 == 0 {
+		tags = append(tags, tagThree)
+	}
+	if n%5 == 0 {
+		tags = append(tags, tagFive)
+	}
+	return numbered{N: n, Parity: p, Tags: tags}
+}
+
+type pageFilter struct {
+	Field     string            `json:"field"`
+	Op        acidcat.FilterOp  `json:"op"`
+	RawValues []json.RawMessage `json:"values"`
+	NValues   []int64           `json:"-"`
+	PValues   []parity          `json:"-"`
+	TValues   []tagValue        `json:"-"`
+}
+
+func (f *pageFilter) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Field  string            `json:"field"`
+		Op     acidcat.FilterOp  `json:"op"`
+		Values []json.RawMessage `json:"values"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	f.Field = raw.Field
+	f.Op = raw.Op
+	f.RawValues = raw.Values
+	switch raw.Field {
+	case "n":
+		f.NValues = make([]int64, len(raw.Values))
+		for i, v := range raw.Values {
+			if err := json.Unmarshal(v, &f.NValues[i]); err != nil {
+				return err
+			}
+		}
+	case "parity":
+		f.PValues = make([]parity, len(raw.Values))
+		for i, v := range raw.Values {
+			if err := json.Unmarshal(v, &f.PValues[i]); err != nil {
+				return err
+			}
+		}
+	case "tags":
+		f.TValues = make([]tagValue, len(raw.Values))
+		for i, v := range raw.Values {
+			if err := json.Unmarshal(v, &f.TValues[i]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (f pageFilter) keeps(item numbered) bool {
+	switch f.Field {
+	case "n":
+		return acidcat.Keeps(f.Op, f.NValues, item.N)
+	case "parity":
+		return acidcat.Keeps(f.Op, f.PValues, item.Parity)
+	case "tags":
+		return acidcat.KeepsList(f.Op, f.TValues, item.Tags)
+	default:
+		return false
+	}
+}
+
+type pagesInput struct {
+	Count   int64        `json:"count"`
+	Limit   *int64       `json:"limit,omitempty"`
+	Cursor  *string      `json:"cursor,omitempty"`
+	Filters []pageFilter `json:"where,omitempty"`
+}
+
+type pageOutput struct {
+	Items      []numbered               `json:"items" acidcat:"maxItems=10"`
+	NextCursor acidcat.Nullable[string] `json:"nextCursor"`
+}
+
+func afterCursor(cursor string, has bool) int64 {
+	if !has {
+		return 1
+	}
+	n, err := strconv.ParseInt(cursor, 10, 64)
+	if err != nil || n < 0 {
+		return 1
+	}
+	return n + 1
+}
+
+func computePage(in pagesInput) pageOutput {
+	start := int64(1)
+	if in.Cursor != nil {
+		start = afterCursor(*in.Cursor, true)
+	}
+	limit := 10
+	if in.Limit != nil {
+		limit = int(*in.Limit)
+	}
+	items := []numbered{}
+	more := false
+	for n := start; n <= in.Count; n++ {
+		item := makeNumbered(n)
+		keep := true
+		for _, f := range in.Filters {
+			if !f.keeps(item) {
+				keep = false
+				break
+			}
+		}
+		if !keep {
+			continue
+		}
+		if len(items) < limit {
+			items = append(items, item)
+		} else {
+			more = true
+			break
+		}
+	}
+	next := acidcat.Null[string]()
+	if more && len(items) > 0 {
+		next = acidcat.Some(strconv.FormatInt(items[len(items)-1].N, 10))
+	}
+	return pageOutput{Items: items, NextCursor: next}
+}
+
+type watchedPayload struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+type switchInput struct {
+	On bool `json:"on" acidcat:"x-mcp-header=On"`
+}
+
+type nothingInput struct{}
+
+type deliveredOutput struct {
+	Delivered int `json:"delivered"`
+}
+
+type refusedFailure struct {
+	Reason string `json:"reason"`
+}
+
+func (refusedFailure) FailureTag() string { return "Refused" }
+
+type modeValue string
+
+func (modeValue) AcidCatSchema() map[string]any {
+	return map[string]any{"type": "string", "enum": []any{"fast", "slow"}}
+}
+
+type flagsPayload struct {
+	Mode    modeValue      `json:"mode"`
+	Count   *int64         `json:"count,omitempty"`
+	Ratio   *float64       `json:"ratio,omitempty"`
+	Label   *string        `json:"label,omitempty"`
+	Verbose *bool          `json:"verbose,omitempty"`
+	Extra   map[string]any `json:"extra,omitempty"`
+	Steps   []int64        `json:"steps,omitempty"`
+	Tags    []string       `json:"tags,omitempty"`
+}
+
+type notePayload struct {
+	Text string `json:"text"`
+	Loud *bool  `json:"loud,omitempty"`
+}
+
+type ticksInput struct {
+	Count int64   `json:"count" acidcat:"min=0,max=100"`
+	Gap   *int64  `json:"gap,omitempty" acidcat:"min=1,max=100"`
+	Key   *string `json:"key,omitempty" acidcat:"x-mcp-header=Key"`
+}
+
+type watchInput struct {
+	Key    string  `json:"key"`
+	Marker *string `json:"marker,omitempty"`
+}
+
+var everywhere = []string{"app", "mcp", "cli", "api"}
+
+func mcpTarget(skill string) acidcat.Target {
+	return acidcat.Target{
+		Surfaces: []string{"mcp"},
+		Options: map[string]any{
+			"mcp": map[string]any{
+				"skills": []any{skill},
+			},
+		},
+	}
+}
+
+func fixtureSkill(name string) acidcat.Skill {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		panic("cannot determine fixture path")
+	}
+	dir := filepath.Join(filepath.Dir(file), "..", "..", "..", "cli", "conformance", "mcp-skills", name)
+	skill, err := acidcat.ReadSkillDir(name, dir)
+	if err != nil {
+		panic(fmt.Sprintf("the files of the skill %s can be read: %v", name, err))
+	}
+	return skill
+}
+
+func wrapCap(provider acidcat.Provider, def *acidcat.CapabilityDefinition[*Fixture]) *acidcat.CapabilityDefinition[*Fixture] {
+	if provider != nil {
+		return def.Forward(func(*Fixture) acidcat.Provider { return provider })
+	}
+	return def
+}
+
+func wrapEvent(provider acidcat.Provider, def *acidcat.EventDefinition[*Fixture]) *acidcat.EventDefinition[*Fixture] {
+	if provider != nil {
+		return def.Forward(func(*Fixture) acidcat.Provider { return provider })
+	}
+	return def
+}
+
+func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
+	noteSchema := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []any{"text"},
+		"properties": map[string]any{
+			"text": map[string]any{"type": "string"},
+			"loud": map[string]any{"type": "boolean"},
+		},
+	}
+	filterOpSchema := map[string]any{
+		"type": "string",
+		"enum": []any{"=", "!="},
+	}
+	pagesInputSchema := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []any{"count"},
+		"properties": map[string]any{
+			"count":  map[string]any{"type": "integer", "minimum": float64(0), "maximum": float64(100)},
+			"limit":  map[string]any{"type": "integer", "minimum": float64(1), "maximum": float64(10)},
+			"cursor": map[string]any{"type": "string"},
+			"where": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"anyOf": []any{
+						map[string]any{
+							"type":                 "object",
+							"additionalProperties": false,
+							"required":             []any{"field", "op", "values"},
+							"properties": map[string]any{
+								"field": map[string]any{"const": "n"},
+								"op":    filterOpSchema,
+								"values": map[string]any{
+									"type":     "array",
+									"minItems": float64(1),
+									"items":    map[string]any{"type": "integer", "minimum": float64(1), "maximum": float64(100)},
+								},
+							},
+						},
+						map[string]any{
+							"type":                 "object",
+							"additionalProperties": false,
+							"required":             []any{"field", "op", "values"},
+							"properties": map[string]any{
+								"field": map[string]any{"const": "parity"},
+								"op":    filterOpSchema,
+								"values": map[string]any{
+									"type":     "array",
+									"minItems": float64(1),
+									"items":    map[string]any{"type": "string", "enum": []any{"even", "odd"}},
+								},
+							},
+						},
+						map[string]any{
+							"type":                 "object",
+							"additionalProperties": false,
+							"required":             []any{"field", "op", "values"},
+							"properties": map[string]any{
+								"field": map[string]any{"const": "tags"},
+								"op":    filterOpSchema,
+								"values": map[string]any{
+									"type":     "array",
+									"minItems": float64(1),
+									"items":    map[string]any{"type": "string", "enum": []any{"three", "five"}},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	app := acidcat.NewApp[*Fixture]().
+		Title("Fixture").
+		Description("One capability or event for each behavior that acid-cat conform tests.").
+		Target("app", "typescript", "webmcp").
+		TargetWith("mcp", mcpTarget("fixture-guide")).
+		TargetWith("mcp-other", mcpTarget("fixture-other")).
+		Skill(fixtureSkill("fixture-guide")).
+		Skill(fixtureSkill("fixture-other")).
+		TargetWith("cli", acidcat.Target{
+			Surfaces: []string{"cli"},
+			Options: map[string]any{
+				"cli": map[string]any{
+					"aliases": map[string]any{
+						"say":          map[string]any{"capability": "fixture.echo"},
+						"raw":          map[string]any{"capability": "fixture.raw"},
+						"release":      map[string]any{"capability": "fixture.release"},
+						"held-keys":    map[string]any{"capability": "fixture.held"},
+						"--hello":      map[string]any{"capability": "fixture.echo", "input": map[string]any{"text": "hello"}},
+						"quick":        map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}},
+						"fixture":      map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "slow"}},
+						"fixed-note":   map[string]any{"capability": "fixture.note", "input": map[string]any{"text": "fixed"}},
+						"ticks":        map[string]any{"event": "fixture.ticks", "input": map[string]any{"count": 2}},
+						"broken-ticks": map[string]any{"event": "fixture.broken"},
+						"echoes":       map[string]any{"event": "fixture.echoes"},
+						"notes":        map[string]any{"capability": "fixture.raw"},
+						"notes add":    map[string]any{"capability": "fixture.note"},
+						"notes loud":   map[string]any{"capability": "fixture.note", "input": map[string]any{"loud": true}},
+						"shout hello":  map[string]any{"capability": "fixture.echo", "input": map[string]any{"text": "HELLO"}},
+						"pick":         map[string]any{"capability": "fixture.flags", "arguments": []any{"mode", "label"}},
+						"steps":        map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}, "arguments": []any{"steps"}},
+						"ticks-to":     map[string]any{"event": "fixture.ticks", "arguments": []any{"count"}},
+						"page":         map[string]any{"capability": "fixture.document", "arguments": []any{"text"}},
+						"read":         map[string]any{"capability": "fixture.read", "arguments": []any{"text"}},
+						"pages":        map[string]any{"capability": "fixture.pages"},
+					},
+					"default": "quick",
+				},
+			},
+		}).
+		Target("api", "http").
+		Type("Note", noteSchema).
+		OnDefect(func(string, acidcat.Defect) {}).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, textPayload, textPayload, acidcat.NoFailure](
+				"fixture.echo", "Return the input text.",
+			).Audience(everywhere...).ReadOnly().Run(func(_ context.Context, in textPayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (textPayload, error) {
+				return in, nil
+			}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, acidcat.NoInput, acidcat.NoOutput, refusedFailure](
+				"fixture.refuse", "Always return the failure Refused.",
+			).Audience(everywhere...).Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Fixture, refusedFailure]) (acidcat.NoOutput, error) {
+				return acidcat.NoOutput{}, call.Fail(refusedFailure{Reason: "No."})
+			}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, acidcat.NoInput, acidcat.NoOutput, acidcat.NoFailure](
+				"fixture.crash", "Always fail with a defect.",
+			).Audience(everywhere...).Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+				return acidcat.NoOutput{}, acidcat.NewDefect("secret internal detail")
+			}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, holdInput, keyPayload, acidcat.NoFailure](
+				"fixture.hold",
+				"Hold until fixture.release releases the key, then return the key. While the call holds, fixture.held gives the key. With a marker, the call writes a file at that path when it starts to hold, and deletes the file when it ends.",
+			).Audience(everywhere...).Run(func(ctx context.Context, in holdInput, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (keyPayload, error) {
+				call.Context().holds.hold(ctx, in.Key, in.Marker)
+				return keyPayload{Key: in.Key}, nil
+			}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, acidcat.NoInput, keysOutput, acidcat.NoFailure](
+				"fixture.held", "Return the keys of the calls to fixture.hold that hold now.",
+			).Audience(everywhere...).ReadOnly().Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (keysOutput, error) {
+				return keysOutput{Keys: call.Context().holds.held()}, nil
+			}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, notePayload, notePayload, acidcat.NoFailure](
+				"fixture.note", "Return the input. The input schema is a $ref with a description beside it.",
+			).Audience("cli").
+				InputSchema(map[string]any{"$ref": "#/$defs/Note", "description": "The note."}).
+				OutputSchema(map[string]any{"$ref": "#/$defs/Note"}).
+				Run(func(_ context.Context, in notePayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (notePayload, error) {
+					return in, nil
+				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, map[string]any, map[string]any, acidcat.NoFailure](
+				"fixture.raw", "Return the input. The input schema has no top-level properties member.",
+			).Audience("cli").
+				InputSchema(map[string]any{"type": "object"}).
+				OutputSchema(map[string]any{"type": "object"}).
+				Run(func(_ context.Context, in map[string]any, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (map[string]any, error) {
+					return in, nil
+				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, textPayload, string, acidcat.NoFailure](
+				"fixture.document", "Return the input text as a plain-text document.",
+			).Audience("cli").ReadOnly().
+				OutputSchema(map[string]any{"type": "string", "contentMediaType": "text/plain"}).
+				Run(func(_ context.Context, in textPayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (string, error) {
+					return in.Text, nil
+				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, readingPayload, readingPayload, acidcat.NoFailure](
+				"fixture.read", "Return the input. The text is a plain-text document.",
+			).Audience("cli").ReadOnly().
+				Run(func(_ context.Context, in readingPayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (readingPayload, error) {
+					return in, nil
+				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, pagesInput, pageOutput, acidcat.NoFailure](
+				"fixture.pages",
+				"Return the page of the items n = 1 to count that match where, after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
+			).Audience("mcp", "cli", "api").ReadOnly().
+				InputSchema(pagesInputSchema).
+				Run(func(_ context.Context, in pagesInput, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (pageOutput, error) {
+					return computePage(in), nil
+				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, keyPayload, acidcat.NoOutput, acidcat.NoFailure](
+				"fixture.release", "Release the calls to fixture.hold that hold the key.",
+			).Audience(everywhere...).Run(func(_ context.Context, in keyPayload, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+				call.Context().holds.release(in.Key)
+				return acidcat.NoOutput{}, nil
+			}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, acidcat.NoInput, acidcat.NoOutput, acidcat.NoFailure](
+				"fixture.hidden", "Only the app target can use this capability.",
+			).Audience("app").Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+				return acidcat.NoOutput{}, nil
+			}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, nothingInput, acidcat.NoOutput, acidcat.NoFailure](
+				"fixture.toggle", "Available only while the switch is on.",
+			).Audience(everywhere...).
+				InputSchema(map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}).
+				Availability(func(f *Fixture) *acidcat.Watcher[acidcat.Availability] {
+					return f.switchWatch.Subscribe()
+				}).
+				Run(func(_ context.Context, _ nothingInput, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+					return acidcat.NoOutput{}, nil
+				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, switchInput, acidcat.NoOutput, acidcat.NoFailure](
+				"fixture.switch.set", "Turn the switch on or off. The switch controls the availability of fixture.toggle.",
+			).Audience(everywhere...).Destructive(true).Idempotent(true).
+				Run(func(_ context.Context, in switchInput, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+					if in.On {
+						call.Context().switchWatch.Set(acidcat.Available())
+					} else {
+						call.Context().switchWatch.Set(acidcat.Unavailable("The switch is off."))
+					}
+					return acidcat.NoOutput{}, nil
+				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, flagsPayload, flagsPayload, acidcat.NoFailure](
+				"fixture.flags", "Return the input. The input has one property for each kind of command-line flag.",
+			).Audience("cli").Run(func(_ context.Context, in flagsPayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (flagsPayload, error) {
+				return in, nil
+			}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, watchedPayload, deliveredOutput, acidcat.NoFailure](
+				"fixture.signal",
+				"Give an occurrence of fixture.watch to each subscription that watches the key. Return the number of these subscriptions.",
+			).Audience(everywhere...).Destructive(false).Idempotent(false).
+				Run(func(_ context.Context, in watchedPayload, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (deliveredOutput, error) {
+					return deliveredOutput{Delivered: call.Context().watchers.signal(in.Key, in.Value)}, nil
+				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, acidcat.NoInput, keysOutput, acidcat.NoFailure](
+				"fixture.watching", "Return the keys of the subscriptions to fixture.watch that are active now.",
+			).Audience(everywhere...).ReadOnly().
+				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (keysOutput, error) {
+					return keysOutput{Keys: call.Context().watchers.watching()}, nil
+				}),
+		)).
+		Event(wrapEvent(provider,
+			acidcat.NewEvent[*Fixture, ticksInput, tickPayload](
+				"fixture.ticks",
+				"Give the occurrences n = 1 to count, with the eventId and the cursor String(n), then end. With a cursor c, start at c + 1. With a gap g, the occurrence n = g has truncated: true, as if the source skipped occurrences before it. The key changes nothing: it gives the subscriptions of each test their own input.",
+			).Audience(everywhere...).Subscribe(func(ctx context.Context, in ticksInput, sub *acidcat.Subscription[*Fixture], emit func(acidcat.Emitted[tickPayload]) error) error {
+				cursor, hasCursor := sub.Cursor()
+				first := afterCursor(cursor, hasCursor)
+				for n := first; n <= in.Count; n++ {
+					id := strconv.FormatInt(n, 10)
+					ev := acidcat.Emit(tickPayload{N: n}).EventID(id).Cursor(id)
+					if in.Gap != nil && *in.Gap == n {
+						ev = ev.Truncated()
+					}
+					if err := emit(ev); err != nil {
+						return err
+					}
+				}
+				return nil
+			}),
+		)).
+		Event(wrapEvent(provider,
+			acidcat.NewEvent[*Fixture, watchInput, watchedPayload](
+				"fixture.watch",
+				"Give an occurrence each time that fixture.signal gets the key. Never end. With a marker, write a file at that path when the subscription starts, and delete the file when it ends.",
+			).Audience(everywhere...).Subscribe(func(ctx context.Context, in watchInput, sub *acidcat.Subscription[*Fixture], emit func(acidcat.Emitted[watchedPayload]) error) error {
+				f := sub.Context()
+				if f.holds.blocks {
+					blockIgnoringCancellation(ctx, in.Marker)
+					return nil
+				}
+				id, ch := f.watchers.add(in.Key)
+				defer f.watchers.remove(id)
+				if in.Marker != nil && *in.Marker != "" {
+					_ = os.WriteFile(*in.Marker, nil, 0o600)
+					defer func() { _ = os.Remove(*in.Marker) }()
+				}
+				for {
+					select {
+					case <-ctx.Done():
+						return nil
+					case val := <-ch:
+						if err := emit(acidcat.Emit(watchedPayload{Key: in.Key, Value: val})); err != nil {
+							return err
+						}
+					}
+				}
+			}),
+		)).
+		Event(wrapEvent(provider,
+			acidcat.NewEvent[*Fixture, acidcat.NoInput, tickPayload](
+				"fixture.broken", "Give the occurrence n = 1, then fail with a defect.",
+			).Audience(everywhere...).Subscribe(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Subscription[*Fixture], emit func(acidcat.Emitted[tickPayload]) error) error {
+				if err := emit(acidcat.Emit(tickPayload{N: 1})); err != nil {
+					return err
+				}
+				return acidcat.NewDefect("secret internal detail")
+			}),
+		)).
+		Event(wrapEvent(provider,
+			acidcat.NewEvent[*Fixture, map[string]any, map[string]any](
+				"fixture.echoes", "Give one occurrence whose data is the input, then end.",
+			).Audience("cli").
+				InputSchema(map[string]any{"type": "object"}).
+				PayloadSchema(map[string]any{"type": "object"}).
+				Subscribe(func(_ context.Context, in map[string]any, _ *acidcat.Subscription[*Fixture], emit func(acidcat.Emitted[map[string]any]) error) error {
+					return emit(acidcat.Emit(in))
+				}),
+		)).
+		Event(wrapEvent(provider,
+			acidcat.NewEvent[*Fixture, acidcat.NoInput, acidcat.NoPayload](
+				"fixture.secret", "Only the app target can follow this event. It never gives an occurrence.",
+			).Audience("app").Subscribe(func(ctx context.Context, _ acidcat.NoInput, _ *acidcat.Subscription[*Fixture], _ func(acidcat.Emitted[acidcat.NoPayload]) error) error {
+				<-ctx.Done()
+				return nil
+			}),
+		))
+
+	built, err := app.Build()
+	if err != nil {
+		panic(fmt.Sprintf("the fixture does not conform: %v", err))
+	}
+	return built
+}
+
+type serveInput struct {
+	Marker string `json:"marker"`
+	Stuck  bool   `json:"stuck,omitempty"`
+}
+
+type closedOutput struct {
+	Closed bool `json:"closed"`
+}
+
+func buildServingUntilCancelled() *acidcat.Application[struct{}] {
+	built, err := acidcat.NewApp[struct{}]().
+		Target("cli", "cli").
+		Capability(
+			acidcat.NewCapability[struct{}, serveInput, closedOutput, acidcat.NoFailure](
+				"fixture.serve",
+				"Write a file at the marker path, and serve until the call is cancelled. Then write a file at the marker path with .closed after it, and return closed. With stuck, never end.",
+			).Audience("cli").FinishAfterCancel().Run(func(ctx context.Context, in serveInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (closedOutput, error) {
+				_ = os.WriteFile(in.Marker, nil, 0o600)
+				<-ctx.Done()
+				if in.Stuck {
+					select {}
+				}
+				_ = os.WriteFile(in.Marker+".closed", nil, 0o600)
+				return closedOutput{Closed: true}, nil
+			}),
+		).Build()
+	if err != nil {
+		panic(fmt.Sprintf("the serving fixture does not conform: %v", err))
+	}
+	return built
+}
+
+func signingKey(kid string) map[string]any {
+	seed := make([]byte, 32)
+	if _, err := rand.Read(seed); err != nil {
+		panic(err)
+	}
+	return map[string]any{
+		"kty": "OKP",
+		"crv": "Ed25519",
+		"kid": kid,
+		"d":   base64.RawURLEncoding.EncodeToString(seed),
+	}
+}
+
+func pollOptions() mcp.PollOptions {
+	opts := mcp.DefaultPollOptions()
+	opts.BufferLimit = pollBuffer
+	return opts
+}
+
+func main() {
+	args := os.Args[1:]
+	if len(args) == 0 {
+		usageExit()
+	}
+	app := buildFixture(nil)
+	appCtx := newFixture(false)
+
+	switch args[0] {
+	case "catalog":
+		_, _ = io.WriteString(os.Stdout, app.RenderCatalog())
+
+	case "serve":
+		httpOpts := httpapi.DefaultOptions()
+		httpOpts.Base = "/api"
+		apiSurf := httpapi.NewSurface(app, appCtx, httpOpts)
+
+		cliOpts := httpapi.DefaultOptions()
+		cliOpts.Target = "cli"
+		cliOpts.Base = "/cli"
+		cliSurf := httpapi.NewSurface(app, appCtx, cliOpts)
+
+		var webhooks *mcp.WebhookOptions
+		for i := 1; i < len(args); i++ {
+			if args[i] == "--webhook-ca" && i+1 < len(args) {
+				pemBytes, err := os.ReadFile(args[i+1])
+				if err != nil {
+					panic(err)
+				}
+				wh := mcp.DefaultWebhookOptions()
+				wh.AllowPrivateNetworks = true
+				wh.TrustedCertificates = []string{string(pemBytes)}
+				wh.RetryDelay = func(uint32) time.Duration { return 50 * time.Millisecond }
+				wh.MinTTL = webhookMinTTLMs * time.Millisecond
+				wh.MaxSubscriptions = webhookMaxSubscriptions
+				wh.SigningKeys = []map[string]any{signingKey("fixture-1"), signingKey("fixture-2")}
+				wh.EgressIPRanges = []string{"203.0.113.0/24", "2001:db8::/32"}
+				webhooks = &wh
+			}
+		}
+
+		mcpOpts := mcp.NewOptions("fixture", "0.0.0")
+		mcpOpts.Poll = pollOptions()
+		mcpOpts.Principal = func(h http.Header) (string, bool) {
+			auth := h.Get("Authorization")
+			if token, ok := strings.CutPrefix(auth, "Bearer "); ok && token != "" {
+				return token, true
+			}
+			return "", false
+		}
+		mcpOpts.Webhooks = webhooks
+		mcpSurf := mcp.NewSurface(app, appCtx, mcpOpts)
+
+		leaseOpts := mcp.NewOptions("fixture", "0.0.0")
+		leaseOpts.Poll = mcp.DefaultPollOptions()
+		leaseOpts.Poll.Lease = pollLeaseMs * time.Millisecond
+		mcpLeaseSurf := mcp.NewSurface(app, newFixture(false), leaseOpts)
+
+		routes := []remote.Route{
+			{Prefix: "/api", Handler: apiSurf},
+			{Prefix: "/cli", Handler: cliSurf},
+			{Prefix: "/mcp", Handler: mcpSurf},
+			{Prefix: "/mcp-lease", Handler: mcpLeaseSurf},
+		}
+		served, err := remote.Serve("127.0.0.1:0", routes)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(served.URL())
+		select {}
+
+	case "mcp-stdio":
+		opts := mcp.NewStdioOptions("fixture", "0.0.0")
+		opts.Poll = pollOptions()
+		mcp.ServeStdio(app, appCtx, opts)
+
+	case "cli":
+		code := cli.RunCLIProcess(app, appCtx, cli.NewCLIOptions("fixture", "0.0.0"), args[1:])
+		os.Exit(code)
+
+	case "cli-then-host", "host-then-cli", "cli-then-host-with-no-handler":
+		mode := args[0]
+		var sigCh chan os.Signal
+		if mode == "host-then-cli" {
+			sigCh = make(chan os.Signal, 4)
+			signal.Notify(sigCh, os.Interrupt, syscall.SIGINT)
+		}
+		cli.RunCLIProcess(app, appCtx, cli.NewCLIOptions("fixture", "0.0.0"), args[1:])
+		if mode == "cli-then-host-with-no-handler" {
+			fmt.Fprintln(os.Stderr, "returned")
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			fmt.Fprintln(os.Stderr, "still running")
+			os.Exit(0)
+		}
+		if sigCh == nil {
+			sigCh = make(chan os.Signal, 4)
+			signal.Notify(sigCh, os.Interrupt, syscall.SIGINT)
+		}
+		fmt.Fprintln(os.Stderr, "returned")
+		<-sigCh
+		fmt.Fprintln(os.Stderr, "interrupt 1")
+		<-sigCh
+		fmt.Fprintln(os.Stderr, "interrupt 2")
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		fmt.Fprintln(os.Stderr, "still running")
+		os.Exit(0)
+
+	case "cli-forwarded":
+		if len(args) < 2 {
+			panic("missing server URL")
+		}
+		client, err := httpapi.NewClient(args[1])
+		if err != nil {
+			panic(err)
+		}
+		forwarded := buildFixture(client)
+		code := cli.RunCLIProcess(forwarded, appCtx, cli.NewCLIOptions("fixture", "0.0.0"), args[2:])
+		os.Exit(code)
+
+	case "cli-blocking":
+		opts := cli.NewCLIOptions("fixture", "0.0.0")
+		if msText := os.Getenv("FIXTURE_INTERRUPT_GRACE_MS"); msText != "" {
+			ms, err := strconv.Atoi(msText)
+			if err != nil {
+				panic(err)
+			}
+			opts = opts.WithInterruptGrace(time.Duration(ms) * time.Millisecond)
+		}
+		code := cli.RunCLIProcess(app, newFixture(true), opts, args[1:])
+		os.Exit(code)
+
+	case "cli-finishing":
+		msText := os.Getenv("FIXTURE_INTERRUPT_GRACE_MS")
+		ms, err := strconv.Atoi(msText)
+		if err != nil {
+			panic(errors.New("FIXTURE_INTERRUPT_GRACE_MS must be an integer"))
+		}
+		code := cli.RunCLIProcess(
+			buildServingUntilCancelled(),
+			struct{}{},
+			cli.NewCLIOptions("fixture", "0.0.0").WithInterruptGrace(time.Duration(ms)*time.Millisecond),
+			args[1:],
+		)
+		os.Exit(code)
+
+	default:
+		usageExit()
+	}
+}
+
+func usageExit() {
+	fmt.Fprintln(os.Stderr, "Usage: fixture <catalog|serve|mcp-stdio|cli|cli-blocking|cli-finishing|cli-then-host|host-then-cli|cli-then-host-with-no-handler|cli-forwarded> [args]")
+	os.Exit(2)
+}
