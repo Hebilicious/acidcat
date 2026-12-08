@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.29.0...@acid-cat/spec-ts@0.30.0) (2026-12-08)
+
+
+### Features
+
+* **core-go:** add Go generator, aircon example, docs, site, and skill ([#339](https://github.com/Hebilicious/acidcat/issues/339)) ([40687ac](https://github.com/Hebilicious/acidcat/commit/40687ac52324f50a209b9fe94c9d37c4eb6234f7))
+
 ## [0.29.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.28.0...@acid-cat/spec-ts@0.29.0) (2026-12-08)
 
 
