@@ -116,7 +116,7 @@ A failed check of a SHOULD rule gives a warning, marked `!`, and passes. The exi
 
 Through `--mcp` and `--mcp-stdio`, `conform` also tests the [skills](/spec/surfaces/mcp/#skills) of the fixture.
 
-`conform()`, `serve()` and `createTestHost()` also come from `@acid-cat/cli`, for use in code. `createTestHost()` makes the W3C-faithful test WebMCP host that `conform --webmcp` injects, for testing an application's own web page. `checkMcpSkills(url, catalog, target)` runs the skill checks against any MCP server through HTTP, for a catalog and one of its targets. This `serve()` is for tests only: it listens on `127.0.0.1`, on a free port, with plain HTTP.
+`conform()`, `serve()`, `createTestHost()` and `createNativeWebMcpClient()` also come from `@acid-cat/cli`, for use in code. `createTestHost()` makes a W3C-faithful test WebMCP host for in-process testing (the same host that `conform({ webmcp: install })` uses), and `createNativeWebMcpClient()` drives a browser's native `document.modelContext` (`getTools` / `executeTool`) without replacing it. `checkMcpSkills(url, catalog, target)` runs the skill checks against any MCP server through HTTP, for a catalog and one of its targets. This `serve()` is for tests only: it listens on `127.0.0.1`, on a free port, with plain HTTP.
 
 ## Output
 

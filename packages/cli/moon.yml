@@ -34,8 +34,7 @@ tasks:
     inputs: ["src/**/*.ts", "test/**/*.ts", "examples/**/*.ts", "/test-support/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]
 
   browser:
-    description: "Install Chromium for `acid-cat conform --webmcp`. It does nothing if Chromium is installed."
-    command: "playwright"
-    args: ["install", "chromium"]
+    description: "Install Chromium for `acid-cat conform --webmcp`. Skipped in CI where Playwright installs and caches browsers before running Moon."
+    script: 'test -n "${CI:-}" || playwright install chromium'
     options:
       cache: false

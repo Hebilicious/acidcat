@@ -52,7 +52,7 @@ sidebar:
 
    - `--mcp` and `--http` take the URL of a running server. For HTTP, give the base URL, before `/capabilities`.
    - `--cli` and `--mcp-stdio` take a command. `conform` starts the program as a process.
-   - `--webmcp` takes a page that serves the `app` target. `conform` opens it in Chromium with a test host.
+   - `--webmcp` takes a page that serves the `app` target. `conform` opens it in Chromium with WebMCP enabled (`--enable-features=WebMCP`) and drives native `document.modelContext`.
 
 4. **Read the result.**
 

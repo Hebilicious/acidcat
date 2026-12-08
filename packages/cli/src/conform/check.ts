@@ -232,7 +232,12 @@ export interface AnnotatedTool {
     | undefined;
 }
 
-export function expectToolHints(tools: readonly AnnotatedTool[], target: string): void {
+export function expectToolHints(
+  tools: readonly AnnotatedTool[],
+  target: string,
+  options?: { readonly requireWriteHints?: boolean },
+): void {
+  const requireWriteHints = options?.requireWriteHints ?? true;
   for (const id of idsOf(target)) {
     const tool = tools.find((entry) => entry.name === id);
     expect(tool !== undefined, `missing tool ${id}`);
@@ -245,12 +250,16 @@ export function expectToolHints(tools: readonly AnnotatedTool[], target: string)
       expect(hints?.readOnlyHint === undefined || hints.readOnlyHint === false, `${id} must not have readOnlyHint: true`);
     }
     if (capability.destructive !== undefined) {
-      expect(hints?.destructiveHint === capability.destructive, `${id} must have destructiveHint: ${String(capability.destructive)}`);
+      if (requireWriteHints || hints?.destructiveHint !== undefined) {
+        expect(hints?.destructiveHint === capability.destructive, `${id} must have destructiveHint: ${String(capability.destructive)}`);
+      }
     } else if (capability.readOnly !== true) {
       expect(hints?.destructiveHint === undefined || hints.destructiveHint === true, `${id} has no destructive member, so it must have no destructiveHint or the default true`);
     }
     if (capability.idempotent !== undefined) {
-      expect(hints?.idempotentHint === capability.idempotent, `${id} must have idempotentHint: ${String(capability.idempotent)}`);
+      if (requireWriteHints || hints?.idempotentHint !== undefined) {
+        expect(hints?.idempotentHint === capability.idempotent, `${id} must have idempotentHint: ${String(capability.idempotent)}`);
+      }
     } else if (capability.readOnly !== true) {
       expect(hints?.idempotentHint === undefined || hints.idempotentHint === false, `${id} has no idempotent member, so it must have no idempotentHint or the default false`);
     }

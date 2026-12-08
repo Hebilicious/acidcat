@@ -58,6 +58,16 @@ jobs:
       # The runner image has the system libraries of Chromium, but not all those of Firefox and WebKit.
       - run: pnpm --dir packages/cli exec playwright install-deps firefox webkit
 
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .moon/cache/hashes
+            .moon/cache/outputs
+            .moon/cache/states
+          key: moon-cache-${{ runner.os }}-${{ hashFiles('.prototools', 'pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            moon-cache-${{ runner.os }}-${{ hashFiles('.prototools', 'pnpm-lock.yaml') }}-
+
       - run: moon run verify
 
       - name: Test Go modules with declared minimum Go version
