@@ -6,15 +6,10 @@ use super::{RpcAnswer, RpcError};
 use crate::facts_generated::{
     MCP_MISSING_URI, MCP_RESOURCE_NOT_FOUND, MCP_SKILL_NOT_FOUND, MCP_SKILLS_EXTENSION,
 };
-use crate::session::Session;
 use crate::skill::ServedSkill;
 
-fn served<C: Send + Sync + 'static>(session: &Session<C>) -> &[Arc<ServedSkill>] {
-    session.application().skills(session.target())
-}
-
-pub(crate) fn serves_skills<C: Send + Sync + 'static>(session: &Session<C>) -> bool {
-    !served(session).is_empty()
+pub(crate) fn serves_skills(skills: &[Arc<ServedSkill>]) -> bool {
+    !skills.is_empty()
 }
 
 pub(crate) fn add_capabilities(capabilities: &mut Value) {
@@ -22,12 +17,11 @@ pub(crate) fn add_capabilities(capabilities: &mut Value) {
     capabilities["extensions"][MCP_SKILLS_EXTENSION] = json!({});
 }
 
-pub(crate) fn answer<C: Send + Sync + 'static>(
-    session: &Session<C>,
+pub(crate) fn answer(
+    skills: &[Arc<ServedSkill>],
     method: &str,
     params: &Map<String, Value>,
 ) -> Option<RpcAnswer> {
-    let skills = served(session);
     if skills.is_empty() {
         return None;
     }

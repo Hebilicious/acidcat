@@ -23,6 +23,7 @@ use super::{
 use crate::app::Application;
 use crate::remote::KEEPALIVE;
 use crate::session::{DEFAULT_BUFFER_LIMIT, Session};
+use crate::skill::ServedSkill;
 
 const OUTPUT_QUEUE: usize = 64;
 
@@ -63,6 +64,10 @@ impl McpStdioOptions {
 
 /// Serve the MCP server on the standard input and output of the process, until standard input ends. The logs go to
 /// standard error.
+///
+/// # Panics
+///
+/// If a skill of `options.target` has no files or breaks the rules of `spec/surfaces/mcp.md#skills`.
 pub async fn serve_stdio<C: Send + Sync + 'static>(
     app: Arc<Application<C>>,
     context: Arc<C>,
@@ -80,6 +85,10 @@ pub async fn serve_stdio<C: Send + Sync + 'static>(
 
 /// Serve the MCP server on the lines of `input` until the input ends. Then the session closes: the calls in progress
 /// are cancelled, and the function returns when the last messages are written.
+///
+/// # Panics
+///
+/// If a skill of `options.target` has no files or breaks the rules of `spec/surfaces/mcp.md#skills`.
 pub async fn run_stdio<C, R, W>(
     app: Arc<Application<C>>,
     context: Arc<C>,
@@ -91,6 +100,9 @@ pub async fn run_stdio<C, R, W>(
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin + Send + 'static,
 {
+    let skills = app
+        .resolve_skills(&options.target)
+        .unwrap_or_else(|error| panic!("{error}"));
     let (sender, mut lines) = mpsc::channel::<String>(OUTPUT_QUEUE);
     let writer = tokio::spawn(async move {
         while let Some(line) = lines.recv().await {
@@ -118,6 +130,7 @@ pub async fn run_stdio<C, R, W>(
         listed: Mutex::new(available_ids(&session)),
         session,
         open,
+        skills,
         leases: PollLeases::new(options.poll.clone()),
         instructions,
         options,
@@ -191,6 +204,7 @@ fn available_ids<C: Send + Sync + 'static>(session: &Session<C>) -> String {
 struct Server<C> {
     session: Session<C>,
     open: OpenSession<C>,
+    skills: Vec<Arc<ServedSkill>>,
     leases: Arc<PollLeases>,
     instructions: Option<String>,
     options: McpStdioOptions,
@@ -362,7 +376,7 @@ impl<C: Send + Sync + 'static> Server<C> {
         let session = &self.session;
         match method {
             "server/discover" => {
-                let mut result = json!({ "supportedVersions": supported, "capabilities": capabilities(session, true) });
+                let mut result = json!({ "supportedVersions": supported, "capabilities": capabilities(session, &self.skills, true) });
                 if let Some(instructions) = &self.instructions {
                     result["instructions"] = json!(instructions);
                 }
@@ -414,7 +428,7 @@ impl<C: Send + Sync + 'static> Server<C> {
                 _ => {}
             }
         }
-        if modern && let Some(answer) = skills::answer(session, method, &params) {
+        if modern && let Some(answer) = skills::answer(&self.skills, method, &params) {
             let answer = answer.map(|result| complete(Value::Object(result), true));
             return self.answer(&id, answer).await;
         }

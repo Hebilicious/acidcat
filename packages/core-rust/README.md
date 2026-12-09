@@ -257,7 +257,7 @@ let app = App::new()
     .build();
 ```
 
-`App::build` fails when a skill of a target has no files, a path that is not valid, no `SKILL.md`, a frontmatter with no string `name` and `description`, a `name` that is not the name of the skill, more than 512 files, or more than 16 MiB of files. It also fails when a target has `options.mcp` but not the surface `mcp`, or a skill name that is not valid or is in the list two times.
+`App::build` fails when a target has `options.mcp` without the surface `mcp`, names a skill that is not valid or is in the list two times, or registers two skills with the same name. `McpSurface::new`, `McpSurface::with_request_context`, `run_stdio`, and `serve_stdio` panic when a skill of their served target has no files, a path that is not valid, no `SKILL.md`, a frontmatter with no string `name` and `description`, a `name` that is not the name of the skill, more than 512 files, or more than 16 MiB of files. Non-MCP targets on the same application build and run without skill files for unserved MCP targets.
 
 ### Serving the remote surfaces
 

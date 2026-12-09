@@ -140,7 +140,7 @@ When the catalog file has another owner, such as a Pkl module, generate the decl
 
 The field `text_only` of `McpOptions` and of `McpStdioOptions` serves the tools as [text only](/spec/surfaces/mcp/#tools): no tool has `outputSchema`, and a tool result gives its value once, as JSON text, with no `structuredContent`. This costs an agent fewer tokens. It is `false` by default.
 
-The MCP server of a target serves the [skills](/spec/surfaces/mcp/#skills) that the target names in `options.mcp.skills`. `App::skill` gives the files of each skill: `Skill::read_dir(name, directory)` reads the files of a directory, and `Skill::new(name).file(path, bytes)` gives one file. `App::build` gives errors when a skill of a target has no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface.
+The MCP server of a target serves the [skills](/spec/surfaces/mcp/#skills) that the target names in `options.mcp.skills`. `App::skill` gives the files of each skill: `Skill::read_dir(name, directory)` reads the files of a directory, and `Skill::new(name).file(path, bytes)` gives one file. `McpSurface::new`, `McpSurface::with_request_context`, `run_stdio`, and `serve_stdio` validate the served target's skills when the MCP server starts and panic when a skill has no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface. Non-MCP targets on the same application build and run without skill files for unserved MCP targets.
 
 ```rust
 let app = App::new()

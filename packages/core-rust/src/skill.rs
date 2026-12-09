@@ -7,15 +7,20 @@ use base64::Engine;
 #[cfg(feature = "native")]
 use base64::engine::general_purpose::STANDARD;
 use regex::Regex;
+#[cfg(any(feature = "native", test))]
 use saphyr::{LoadableYamlNode, Scalar, Yaml};
-use serde_json::{Map, Number, Value};
+#[cfg(any(feature = "native", test))]
+use serde_json::Number;
+use serde_json::{Map, Value};
+#[cfg(feature = "native")]
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "native")]
 use crate::facts_generated::{
     MCP_SKILL_BINARY_MEDIA_TYPE, MCP_SKILL_FILE, MCP_SKILL_MARKDOWN_MEDIA_TYPE,
-    MCP_SKILL_MAX_BYTES, MCP_SKILL_MAX_FILES, MCP_SKILL_NAME_MAX_LENGTH, MCP_SKILL_NAME_PATTERN,
-    MCP_SKILL_SCHEME, MCP_SKILL_TEXT_MEDIA_TYPE, skill_messages,
+    MCP_SKILL_MAX_BYTES, MCP_SKILL_MAX_FILES, MCP_SKILL_SCHEME, MCP_SKILL_TEXT_MEDIA_TYPE,
 };
+use crate::facts_generated::{MCP_SKILL_NAME_MAX_LENGTH, MCP_SKILL_NAME_PATTERN, skill_messages};
 use crate::filled;
 
 static SKILL_NAME: LazyLock<Regex> =
@@ -135,7 +140,7 @@ pub(crate) fn target_skills(
     skills
 }
 
-#[cfg_attr(not(feature = "native"), allow(dead_code))]
+#[cfg(feature = "native")]
 pub(crate) struct SkillFile {
     pub(crate) path: String,
     pub(crate) uri: String,
@@ -145,7 +150,7 @@ pub(crate) struct SkillFile {
     pub(crate) content: FileContent,
 }
 
-#[cfg_attr(not(feature = "native"), allow(dead_code))]
+#[cfg(feature = "native")]
 pub(crate) enum FileContent {
     Text(String),
     Blob(Vec<u8>),
@@ -161,7 +166,7 @@ impl FileContent {
     }
 }
 
-#[cfg_attr(not(feature = "native"), allow(dead_code))]
+#[cfg(feature = "native")]
 pub(crate) struct ServedSkill {
     pub(crate) name: String,
     pub(crate) uri: String,
@@ -169,6 +174,7 @@ pub(crate) struct ServedSkill {
     pub(crate) files: Vec<SkillFile>,
 }
 
+#[cfg(feature = "native")]
 pub(crate) fn skill_uri(name: &str, path: &str) -> String {
     format!("{MCP_SKILL_SCHEME}://{name}/{path}")
 }
@@ -180,6 +186,7 @@ impl ServedSkill {
     }
 }
 
+#[cfg(feature = "native")]
 pub(crate) fn served_skill(name: &str, given: Option<&Skill>) -> Result<ServedSkill, String> {
     let files = match given {
         Some(skill) if !skill.files.is_empty() => &skill.files,
@@ -245,6 +252,7 @@ pub(crate) fn served_skill(name: &str, given: Option<&Skill>) -> Result<ServedSk
     })
 }
 
+#[cfg(feature = "native")]
 fn path_problem(path: &str) -> Option<String> {
     let bad = path.split('/').find(|segment| {
         segment.is_empty() || *segment == "." || *segment == ".." || segment.contains('\\')
@@ -258,6 +266,7 @@ fn path_problem(path: &str) -> Option<String> {
     ))
 }
 
+#[cfg(feature = "native")]
 fn media_type(path: &str, utf8: bool) -> &'static str {
     if path.ends_with(".md") {
         MCP_SKILL_MARKDOWN_MEDIA_TYPE
@@ -268,6 +277,7 @@ fn media_type(path: &str, utf8: bool) -> &'static str {
     }
 }
 
+#[cfg(any(feature = "native", test))]
 fn frontmatter_text(text: &str) -> Option<&str> {
     let rest = text
         .strip_prefix("---\n")
@@ -283,6 +293,7 @@ fn frontmatter_text(text: &str) -> Option<&str> {
     None
 }
 
+#[cfg(any(feature = "native", test))]
 fn frontmatter(text: Option<&str>) -> Result<Map<String, Value>, String> {
     let Some(yaml) = text.and_then(frontmatter_text) else {
         return Err(skill_messages::NO_FRONTMATTER.into());
@@ -299,6 +310,7 @@ fn frontmatter(text: Option<&str>) -> Result<Map<String, Value>, String> {
     validate_frontmatter(mapping)
 }
 
+#[cfg(any(feature = "native", test))]
 fn validate_frontmatter(mapping: Map<String, Value>) -> Result<Map<String, Value>, String> {
     if !mapping.get("name").is_some_and(Value::is_string)
         || !mapping.get("description").is_some_and(Value::is_string)
@@ -308,6 +320,7 @@ fn validate_frontmatter(mapping: Map<String, Value>) -> Result<Map<String, Value
     Ok(mapping)
 }
 
+#[cfg(any(feature = "native", test))]
 fn json_of(node: &Yaml) -> Option<Value> {
     match node {
         Yaml::Value(Scalar::Null) => Some(Value::Null),

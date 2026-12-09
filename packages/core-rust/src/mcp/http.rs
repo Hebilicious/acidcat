@@ -29,6 +29,7 @@ use crate::remote::{
     header_text, json_response, read_request, request_origin, sse_message, sse_response,
 };
 use crate::session::{DEFAULT_BUFFER_LIMIT, Session};
+use crate::skill::ServedSkill;
 
 /// The identity of the client of a request, from its headers: the principal (spec/surfaces/mcp.md#webhook).
 pub type Principal = Arc<dyn Fn(&HeaderMap) -> Option<String> + Send + Sync>;
@@ -92,6 +93,7 @@ struct Inner<C> {
     context: Contexts<C>,
     options: McpOptions,
     instructions: Option<String>,
+    skills: Vec<Arc<ServedSkill>>,
     leases: Arc<PollLeases>,
     webhooks: Option<Arc<Webhooks>>,
     card: Option<Card>,
@@ -157,7 +159,8 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
     /// description that does not have 1 to 100 characters, a given URL that is not an absolute `http` or `https` URL
     /// with a host, a version that is a range or is longer than 255 characters with the Server Card on, a webhook
     /// signing key that is not a private Ed25519 JWK, two signing keys with the same `kid`, an egress range that is not
-    /// CIDR text, or signing keys or egress ranges with the Server Card off.
+    /// CIDR text, signing keys or egress ranges with the Server Card off, or a skill of `options.target` that has no
+    /// files or breaks the rules of `spec/surfaces/mcp.md#skills`.
     pub fn new(app: Arc<Application<C>>, context: Arc<C>, options: McpOptions) -> Self {
         Self::with_contexts(app, Contexts::Shared(context), options)
     }
@@ -182,6 +185,9 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
     }
 
     fn with_contexts(app: Arc<Application<C>>, context: Contexts<C>, options: McpOptions) -> Self {
+        let skills = app
+            .resolve_skills(&options.target)
+            .unwrap_or_else(|error| panic!("{error}"));
         let instructions = options
             .instructions
             .clone()
@@ -214,6 +220,7 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                 context,
                 options,
                 instructions,
+                skills,
                 leases,
                 webhooks,
                 card,
@@ -377,7 +384,10 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
             "server/discover" => {
                 let mut result = Map::new();
                 result.insert("supportedVersions".into(), json!([PROTOCOL_VERSION]));
-                result.insert("capabilities".into(), capabilities(&session, false));
+                result.insert(
+                    "capabilities".into(),
+                    capabilities(&session, &self.inner.skills, false),
+                );
                 if let Some(instructions) = &self.inner.instructions {
                     result.insert("instructions".into(), json!(instructions));
                 }
@@ -470,7 +480,7 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                     Err(error) => rpc(200, &id, Err(error)),
                 }
             }
-            _ => match skills::answer(&session, method, &message.params) {
+            _ => match skills::answer(&self.inner.skills, method, &message.params) {
                 Some(Ok(result)) => complete(result, true),
                 Some(Err(error)) => rpc(200, &id, Err(error)),
                 None => rpc(
