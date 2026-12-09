@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/mcp-handshake@0.39.0...@acid-cat/mcp-handshake@0.40.0) (2026-12-09)
+
+
+### Features
+
+* **http:** add server response header hooks and dynamic HTTP client header hooks ([#397](https://github.com/Hebilicious/acidcat/issues/397)) ([15b1b1a](https://github.com/Hebilicious/acidcat/commit/15b1b1a33d05365bcd75315274289b68a3f1ab65))
+
 ## [0.39.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/mcp-handshake@0.38.0...@acid-cat/mcp-handshake@0.39.0) (2026-12-09)
 
 

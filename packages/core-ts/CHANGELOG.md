@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.40.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.39.0...@acid-cat/core-ts@0.40.0) (2026-12-09)
+
+
+### Features
+
+* **http:** add server response header hooks and dynamic HTTP client header hooks ([#397](https://github.com/Hebilicious/acidcat/issues/397)) ([15b1b1a](https://github.com/Hebilicious/acidcat/commit/15b1b1a33d05365bcd75315274289b68a3f1ab65))
+* **spec:** support per-capability auth and rate-limit call failures ([#401](https://github.com/Hebilicious/acidcat/issues/401)) ([7c115fe](https://github.com/Hebilicious/acidcat/commit/7c115fe26c53e6622fac2b991a9070e62d8e17c1))
+
 ## [0.39.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.38.0...@acid-cat/core-ts@0.39.0) (2026-12-09)
 
 
