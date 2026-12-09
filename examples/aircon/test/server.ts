@@ -84,6 +84,47 @@ export async function assertWebSocketEvents(context: TestContext, program: reado
   assert.equal(ended.done, true);
 }
 
+export async function assertCapabilityStream(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
+  const server = await startServer(context, program);
+  const client = httpClient(server.url);
+  assert.partialDeepStrictEqual(await client.state?.("aircon.status.get"), {
+    ok: true,
+    value: { power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 },
+  });
+  const stream = await client.observe?.();
+  assert.ok(stream !== undefined && !("kind" in stream));
+  const iterator = stream[Symbol.asyncIterator]();
+
+  const first = await iterator.next();
+  assert.equal(first.done, false);
+  if (first.done) assert.fail("expected initial availability update");
+  assert.equal(first.value.type, "availability");
+
+  const second = await iterator.next();
+  assert.equal(second.done, false);
+  if (second.done) assert.fail("expected initial state update");
+  assert.partialDeepStrictEqual(second.value, {
+    type: "state",
+    id: "aircon.status.get",
+    value: { power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 },
+  });
+
+  assert.deepEqual(await client.invoke("aircon.power.set", { on: true }), { ok: true, value: null });
+  const third = await iterator.next();
+  assert.equal(third.done, false);
+  if (third.done) assert.fail("expected live state update");
+  assert.partialDeepStrictEqual(third.value, {
+    type: "state",
+    id: "aircon.status.get",
+    value: { power: true },
+  });
+  assert.partialDeepStrictEqual(await client.state?.("aircon.status.get"), { ok: true, value: { power: true } });
+
+  assert.equal(await server.interrupt(), 0);
+  const ended = await iterator.next();
+  assert.equal(ended.done, true);
+}
+
 const SERVE_HELP = "Usage: aircon serve [--port <integer>]\n\nServe the unit to the command lines of other machines, until the program stops.\n";
 
 export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {

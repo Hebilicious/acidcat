@@ -37,6 +37,7 @@ const (
 
 type Fixture struct {
 	switchWatch *acidcat.Watch[acidcat.Availability]
+	switchState *acidcat.Watch[switchState]
 	holds       *holds
 	watchers    *watchers
 }
@@ -44,6 +45,7 @@ type Fixture struct {
 func newFixture(blocks bool) *Fixture {
 	return &Fixture{
 		switchWatch: acidcat.NewWatch(acidcat.Available()),
+		switchState: acidcat.NewWatch(switchState{On: true}),
 		holds:       newHolds(blocks),
 		watchers:    newWatchers(),
 	}
@@ -425,6 +427,10 @@ type switchInput struct {
 	On bool `json:"on" acidcat:"x-mcp-header=On"`
 }
 
+type switchState struct {
+	On bool `json:"on"`
+}
+
 type nothingInput struct{}
 
 type deliveredOutput struct {
@@ -752,17 +758,22 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 				}),
 		)).
 		Capability(wrapCap(provider,
-			acidcat.NewCapability[*Fixture, switchInput, acidcat.NoOutput, acidcat.NoFailure](
-				"fixture.switch.set", "Turn the switch on or off. The switch controls the availability of fixture.toggle.",
-			).Audience(everywhere...).Destructive(true).Idempotent(true).
-				Run(func(_ context.Context, in switchInput, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (acidcat.NoOutput, error) {
-					if in.On {
-						call.Context().switchWatch.Set(acidcat.Available())
-					} else {
-						call.Context().switchWatch.Set(acidcat.Unavailable("The switch is off."))
-					}
-					return acidcat.NoOutput{}, nil
-				}),
+			acidcat.WithState(
+				acidcat.NewCapability[*Fixture, switchInput, acidcat.NoOutput, acidcat.NoFailure](
+					"fixture.switch.set", "Turn the switch on or off. The switch controls the availability of fixture.toggle.",
+				).Audience(everywhere...).Destructive(true).Idempotent(true),
+				func(f *Fixture) *acidcat.Watcher[switchState] {
+					return f.switchState.Subscribe()
+				},
+			).Run(func(_ context.Context, in switchInput, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+				if in.On {
+					call.Context().switchWatch.Set(acidcat.Available())
+				} else {
+					call.Context().switchWatch.Set(acidcat.Unavailable("The switch is off."))
+				}
+				call.Context().switchState.Set(switchState{On: in.On})
+				return acidcat.NoOutput{}, nil
+			}),
 		)).
 		Capability(wrapCap(provider,
 			acidcat.NewCapability[*Fixture, flagsPayload, flagsPayload, acidcat.NoFailure](

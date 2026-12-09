@@ -18,6 +18,7 @@ import {
   assertStatusRestoredFromStandardInput,
   assertTheFirstForwardedCallChecksTheServer,
   assertUnixSocketCli,
+  assertCapabilityStream,
   assertWebSocketEvents,
   firstLine,
   startServer,
@@ -136,5 +137,9 @@ export function testCompiledCliCore(name: string, aircon: string): void {
 
   test(`aircon serve streams aircon.status.changed over HTTP WebSockets on ${name}`, async (context) => {
     await assertWebSocketEvents(context, [aircon]);
+  });
+
+  test(`aircon serve streams capability availability and state over HTTP on ${name}`, async (context) => {
+    await assertCapabilityStream(context, [aircon]);
   });
 }

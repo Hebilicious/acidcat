@@ -768,7 +768,18 @@
         "type": "object"
       },
       "destructive": true,
-      "idempotent": true
+      "idempotent": true,
+      "state": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      }
     },
     "fixture.toggle": {
       "description": "Available only while the switch is on.",

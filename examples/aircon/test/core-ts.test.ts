@@ -19,7 +19,7 @@ import { serve } from "@acid-cat/core-ts/node";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
-import { assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertCapabilityStream, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -278,4 +278,8 @@ test("forwarded core-ts session runs typed calls, omitted input/output declarati
 
   const bad = await session.call(catalog.airconTemperatureSet, { celsius: 99 }).catch((error: unknown) => error);
   assert.ok(bad instanceof CallFailureError && bad.kind === "invalid-input");
+});
+
+test("aircon serve streams capability availability and state over HTTP", async (context) => {
+  await assertCapabilityStream(context, [process.execPath, program]);
 });

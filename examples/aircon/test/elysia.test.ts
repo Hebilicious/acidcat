@@ -69,6 +69,9 @@ test("the HTTP surface is mounted at /api, and a foreign origin is rejected", as
   const response = await app.handle(request("/api/capabilities/aircon.power.set", { method: "POST", body: { on: true } }));
   assert.deepEqual(await response.json(), { ok: true, value: null });
   assert.equal(unit.state.power, true);
+  const state = await app.handle(request("/api/capabilities/aircon.status.get/state"));
+  assert.equal(state.status, 200);
+  assert.partialDeepStrictEqual(await state.json(), { power: true });
   assert.equal((await app.handle(request("/status", { origin: "https://example.com" }))).status, 403);
 });
 

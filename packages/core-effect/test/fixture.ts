@@ -1,6 +1,6 @@
 import { unavailable, AVAILABLE } from "@acid-cat/spec-ts";
 import type { Availability } from "@acid-cat/spec-ts";
-import { Context, Deferred, Effect, Layer, PubSub, Schema, Stream, SubscriptionRef } from "effect";
+import { Context, Deferred, Effect, Layer, PubSub, Schema, SchemaTransformation, Stream, SubscriptionRef } from "effect";
 
 import * as App from "../src/App.ts";
 import * as Capability from "../src/Capability.ts";
@@ -10,6 +10,21 @@ import type * as Provider from "../src/Provider.ts";
 export class Switch extends Context.Service<Switch, SubscriptionRef.SubscriptionRef<Availability>>()("fixture/Switch") {}
 
 export const position = (on: boolean): Availability => (on ? AVAILABLE : unavailable("The switch is off."));
+
+const SwitchAvailability = Schema.Union([
+  Schema.Struct({ available: Schema.Literal(true) }),
+  Schema.Struct({ available: Schema.Literal(false), reason: Schema.String }),
+]);
+
+const SwitchState = Schema.Struct({ on: Schema.Boolean }).pipe(
+  Schema.decodeTo(
+    SwitchAvailability,
+    SchemaTransformation.transform({
+      decode: ({ on }) => position(on),
+      encode: (availability) => ({ on: availability.available }),
+    }),
+  ),
+);
 
 export const switchLayer = Layer.effect(Switch, SubscriptionRef.make(position(true)));
 
@@ -317,6 +332,7 @@ export const fixture = App.make({
       destructive: true,
       idempotent: true,
       input: Schema.Struct({ on: Schema.Boolean.annotate({ "x-mcp-header": "On" }) }),
+      state: { schema: SwitchState, value: Switch },
       run: ({ on }) =>
         Effect.gen(function* () {
           yield* SubscriptionRef.set(yield* Switch, position(on));

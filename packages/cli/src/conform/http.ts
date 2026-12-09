@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import { HTTP_CORS_ALLOW_METHODS, HTTP_CORS_DEFAULT_ALLOW_HEADERS } from "@acid-cat/spec-ts";
-
+import {
+  HTTP_CAPABILITIES_STREAM_PATH,
+  HTTP_CAPABILITY_STATE_SUFFIX,
+  HTTP_CORS_ALLOW_METHODS,
+  HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+  parseCapabilityUpdate,
+} from "@acid-cat/spec-ts";
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
@@ -143,8 +148,93 @@ export async function checkHttp(
     ],
   });
 
+  await checkAvailabilityAndState(checks, base, options.deadline, post, kindOf);
   await checkEvents(checks, base);
   return checks;
+}
+
+const AVAILABILITY_AND_STATE = `${RULE}#availability-and-state`;
+
+async function checkAvailabilityAndState(
+  checks: Checks,
+  base: string,
+  deadline: number,
+  post: (signal: AbortSignal, id: string, body: unknown, headers?: Record<string, string>) => Promise<Response>,
+  kindOf: (response: Response) => Promise<unknown>,
+): Promise<void> {
+  await checks.run("GET /capabilities/{id}/state gives the current state of a stateful capability", AVAILABILITY_AND_STATE, async (signal) => {
+    const response = await fetch(`${base}/capabilities/fixture.switch.set${HTTP_CAPABILITY_STATE_SUFFIX}`, { signal });
+    expectEqual(response.status, 200, "status");
+    expectEqual(await readJson(response), { on: true }, "initial state");
+  });
+  for (const [name, id] of [
+    ["GET /capabilities/{id}/state for a capability with no state has the status 404", "fixture.echo"],
+    ["GET /capabilities/{id}/state for a capability outside the target has the status 404", "fixture.hidden"],
+  ] as const) {
+    await checks.run(name, AVAILABILITY_AND_STATE, async (signal) => {
+      const response = await fetch(`${base}/capabilities/${id}${HTTP_CAPABILITY_STATE_SUFFIX}`, { signal });
+      expectEqual(response.status, 404, "status");
+      expectEqual(await kindOf(response), "unknown-capability", "kind");
+    });
+  }
+  await checks.run("GET /capabilities/stream rejects a forbidden origin with 403", AVAILABILITY_AND_STATE, async (signal) => {
+    const response = await fetch(`${base}${HTTP_CAPABILITIES_STREAM_PATH}`, { headers: { Origin: FORBIDDEN_ORIGIN }, signal });
+    expectEqual(response.status, 403, "status");
+  });
+  await checks.run("GET /capabilities/stream sends initial snapshots and live availability and state updates", AVAILABILITY_AND_STATE, async (signal) => {
+    const controller = new AbortController();
+    const response = await fetch(`${base}${HTTP_CAPABILITIES_STREAM_PATH}`, { signal: AbortSignal.any([signal, controller.signal]) });
+    if (response.status !== 200) {
+      controller.abort();
+      throw new Error(`GET ${HTTP_CAPABILITIES_STREAM_PATH} must start a stream with status 200, got ${response.status}`);
+    }
+    expect(response.headers.get("Content-Type")?.startsWith("text/event-stream") === true, `the media type must be text/event-stream, got ${response.headers.get("Content-Type")}`);
+    expectEqual(response.headers.get("Cache-Control"), "no-store", "Cache-Control");
+    const reader = sseReader(response);
+    const nextUpdate = async () => {
+      const message = await reader.next();
+      expect(message?.event === "next", `expected event: next, got ${JSON.stringify(message)}`);
+      const update = parseCapabilityUpdate(parseJson(message.data));
+      expect(update !== undefined, `invalid capability update: ${message.data}`);
+      return update;
+    };
+    try {
+      const first = await nextUpdate();
+      expect(first.type === "availability", `first update must be availability, got ${JSON.stringify(first)}`);
+      expectEqual(sorted(first.capabilities.map((entry) => entry.id)), idsOf("api"), "initial stream capability ids");
+      const second = await nextUpdate();
+      expectEqual(second, { type: "state", id: "fixture.switch.set", value: { on: true } }, "initial state update");
+
+      const waitForSwitch = async (expectedOn: boolean) => {
+        let sawAvailability = false;
+        let sawState = false;
+        while (!sawAvailability || !sawState) {
+          const update = await nextUpdate();
+          if (update.type === "availability") {
+            const toggle = update.capabilities.find((entry) => entry.id === "fixture.toggle");
+            if (toggle !== undefined && (expectedOn ? toggle.available : !toggle.available && typeof toggle.reason === "string")) {
+              sawAvailability = true;
+            }
+          } else if (update.id === "fixture.switch.set" && isObject(update.value) && update.value.on === expectedOn) {
+            sawState = true;
+          }
+        }
+      };
+
+      await post(signal, "fixture.switch.set", { on: false });
+      await waitForSwitch(false);
+
+      const offState = await fetch(`${base}/capabilities/fixture.switch.set${HTTP_CAPABILITY_STATE_SUFFIX}`, { signal });
+      expectEqual(offState.status, 200, "state status after toggle off");
+      expectEqual(await readJson(offState), { on: false }, "state body after toggle off");
+
+      await post(signal, "fixture.switch.set", { on: true });
+      await waitForSwitch(true);
+    } finally {
+      controller.abort();
+      await post(AbortSignal.timeout(deadline), "fixture.switch.set", { on: true });
+    }
+  });
 }
 
 const EVENTS = `${RULE}#events`;
