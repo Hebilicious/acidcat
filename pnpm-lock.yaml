@@ -596,6 +596,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.1.3
+      everystate:
+        specifier: 'catalog:'
+        version: 0.4.6
       fast-check:
         specifier: 'catalog:'
         version: 4.10.2

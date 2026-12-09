@@ -256,9 +256,14 @@ A check that never fails proves nothing. Each model has a companion `<Model>Brok
 3. Checks each `Broken<property>` with only its property and fails unless everystate rejects it naming `<property>`.
 4. Runs `everystate conform` against `FixtureSession.tla` to confirm that the two-step trace `[Call(c1), Call(c2), Cancel(c1), CallEnds(c2, "cancelled")]` is rejected at line 4, and that a valid cancel-and-release trace conforms.
 
+### Traces of conform
+
+`acid-cat conform` records joint traces per session across every protocol surface (MCP over HTTP and stdio, HTTP SSE and WebSockets, CLI, WebMCP) and language surfaces (`--language`), and checks each joint trace with everystate against `Session.tla` and `FixtureSession.tla` ([The lifecycle of sessions](../spec/conformance.md#the-lifecycle-of-sessions)). Concurrent held-call cancellation checks use `FixtureSession.tla` so ending an uncancelled held call fails with an `everystate:` mismatch report. `@acid-cat/cli` reads `Session.tla`, `FixtureSession.tla` and `Facts.tla` from the nearest `lifecycle/` or `model/lifecycle/` directory above its module: `model/lifecycle/` in the repository, and the copy in `dist/lifecycle/` in the published package.
+
 ### Change a lifecycle rule
 
 1. Change the action in the model that follows the rule, and the comment that names the sentence of the specification.
 2. For a new guarantee, add a property to the model and to its `.cfg` file, and add `Broken<property>` to its `*Broken.tla` file.
 3. Run `moon run model:lifecycle`. On a violation, read the trace that everystate prints as steps of a client, and fix the model or the rule.
 4. To check one model by hand from `model/lifecycle`: `../node_modules/.bin/everystate Session.tla`.
+5. Run the tests of `@acid-cat/cli` and each core. They run `acid-cat conform`, which checks its joint session traces against the changed models.

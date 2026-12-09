@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isThreeOrFive, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isOutcome, isThreeOrFive, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
 import type { StartsCounts } from "./check.ts";
+import { callFailureKind, outcomeName, recordCall, Sessions } from "./lifecycle.ts";
+import type { Session } from "./lifecycle.ts";
 import { sseReader } from "./sse.ts";
 import { checkWebSocketEvents } from "./ws.ts";
 
@@ -21,13 +23,24 @@ async function entriesOf(response: Response): Promise<readonly Entry[]> {
 
 export async function checkHttp(base: string, options: { readonly maximumBytes: number; readonly deadline: number; readonly signal?: AbortSignal | undefined }): Promise<Checks> {
   const checks = new Checks("http", options.deadline, options.signal);
+  const sessions = new Sessions();
   const post = (signal: AbortSignal, id: string, body: unknown, headers: Record<string, string> = {}) =>
-    fetch(`${base}/capabilities/${id}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...headers },
-      body: typeof body === "string" ? body : body instanceof Uint8Array ? new Blob([new Uint8Array(body)]) : JSON.stringify(body),
+    recordCall(
+      sessions.open("a request"),
+      `POST /capabilities/${id}`,
       signal,
-    });
+      () =>
+        fetch(`${base}/capabilities/${id}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body: typeof body === "string" ? body : body instanceof Uint8Array ? new Blob([new Uint8Array(body)]) : JSON.stringify(body),
+          signal,
+        }),
+      async (response) => {
+        const outcome = await readJson(response.clone()).catch(() => undefined);
+        return isOutcome(outcome) ? outcomeName(outcome) : undefined;
+      },
+    );
   const kindOf = async (response: Response) => memberOf(await readJson(response), "kind");
   const starts = async (signal: AbortSignal): Promise<StartsCounts> => {
     const response = await post(signal, "fixture.starts", {});
@@ -122,7 +135,8 @@ export async function checkHttp(base: string, options: { readonly maximumBytes: 
     expectEqual((await starts(signal)).echo, before.echo, "fixture.echo start count after invalid input");
   });
 
-  await checkEvents(checks, base, starts, options.maximumBytes);
+  await checkEvents(checks, base, post, starts, options.maximumBytes, sessions);
+  await sessions.check(checks);
   return checks;
 }
 
@@ -134,19 +148,54 @@ interface Stream {
   close(): void;
 }
 
-async function checkEvents(checks: Checks, base: string, starts: (signal: AbortSignal) => Promise<StartsCounts>, maximumBytes: number): Promise<void> {
-  const subscribe = (signal: AbortSignal, id: string, input: unknown, headers: Record<string, string> = {}) =>
-    fetch(`${base}/events/${id}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(input), signal });
-  const open = async (signal: AbortSignal, id: string, input: unknown, headers: Record<string, string> = {}): Promise<Stream> => {
+type Post = (signal: AbortSignal, id: string, body: unknown) => Promise<Response>;
+
+const END_OF_MESSAGE: { readonly [event: string]: string } = { complete: "complete", error: "internal" };
+
+async function checkEvents(
+  checks: Checks,
+  base: string,
+  post: Post,
+  starts: (signal: AbortSignal) => Promise<StartsCounts>,
+  maximumBytes: number,
+  sessions: Sessions,
+): Promise<void> {
+  const subscribe = async (signal: AbortSignal, id: string, input: unknown, headers: Record<string, string> = {}, session: Session = sessions.open("a request")) => {
+    const watch = session.watch(`POST /events/${id}`);
+    const response = await fetch(`${base}/events/${id}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(input), signal });
+    if (response.status === 200) watch.started();
+    else watch.failed(callFailureKind(memberOf(await readJson(response.clone()).catch(() => undefined), "kind")));
+    return { response, watch };
+  };
+  const open = async (signal: AbortSignal, id: string, input: unknown, headers: Record<string, string> = {}, session?: Session): Promise<Stream> => {
     const controller = new AbortController();
-    const response = await subscribe(AbortSignal.any([signal, controller.signal]), id, input, headers);
+    const { response, watch } = await subscribe(AbortSignal.any([signal, controller.signal]), id, input, headers, session);
     if (response.status !== 200) {
       controller.abort();
       throw new Error(`POST /events/${id} must start a stream with the status 200, got ${response.status}`);
     }
     expect(response.headers.get("Content-Type")?.startsWith("text/event-stream") === true, `the media type must be text/event-stream, got ${response.headers.get("Content-Type")}`);
     expectEqual(response.headers.get("Cache-Control"), "no-store", "Cache-Control");
-    return { response, reader: sseReader(response), close: () => controller.abort() };
+    const raw = sseReader(response);
+    const reader: ReturnType<typeof sseReader> = {
+      next: async () => {
+        const message = await raw.next();
+        if (message !== undefined && message.event !== undefined) {
+          if (message.event === "next") watch.occurrence();
+          else if (Object.hasOwn(END_OF_MESSAGE, message.event)) watch.ended(END_OF_MESSAGE[message.event] ?? message.event);
+        }
+        return message;
+      },
+      cancel: async () => {
+        watch.cancel();
+        await raw.cancel();
+      },
+    };
+    const close = () => {
+      watch.cancel();
+      controller.abort();
+    };
+    return { response, reader, close };
   };
   const nextOccurrence = async (stream: Stream, id: string) => {
     const message = await stream.reader.next();
@@ -162,14 +211,14 @@ async function checkEvents(checks: Checks, base: string, starts: (signal: AbortS
     expectEqual(await stream.reader.next(), undefined, "the stream after event: complete");
   };
   const watching = async (signal: AbortSignal): Promise<readonly string[]> => {
-    const response = await fetch(`${base}/capabilities/fixture.watching`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal });
+    const response = await post(signal, "fixture.watching", {});
     const keys = memberOf(memberOf(await readJson(response), "value"), "keys");
     expect(isStringArray(keys), `fixture.watching must give a list of keys, got ${JSON.stringify(keys)}`);
     return keys;
   };
   const count = (keys: readonly string[], key: string) => keys.filter((each) => each === key).length;
   const signalKey = async (signal: AbortSignal, key: string, value: string) => {
-    const response = await fetch(`${base}/capabilities/fixture.signal`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, value }), signal });
+    const response = await post(signal, "fixture.signal", { key, value });
     const delivered = memberOf(memberOf(await readJson(response), "value"), "delivered");
     expect(typeof delivered === "number", `fixture.signal must give the number of subscriptions, got ${JSON.stringify(delivered)}`);
     return delivered;
@@ -186,7 +235,7 @@ async function checkEvents(checks: Checks, base: string, starts: (signal: AbortS
     ["a subscription with invalid input has the status 422", "fixture.ticks", { count: 101 }, 422, "invalid-input"],
   ] as const) {
     await checks.run(name, EVENTS, async (signal) => {
-      const response = await subscribe(signal, id, input);
+      const { response } = await subscribe(signal, id, input);
       expectEqual(response.status, status, "status");
       const body = await readJson(response);
       expectEqual(memberOf(body, "kind"), kind, "kind");
@@ -242,9 +291,10 @@ async function checkEvents(checks: Checks, base: string, starts: (signal: AbortS
     }
   });
   await checks.run("each subscription gets the things that happen, and closing one stream cancels only its subscription", EVENTS, async (signal) => {
+    const session = sessions.open("two concurrent SSE subscriptions");
     const key = randomUUID();
-    const first = open(signal, "fixture.watch", { key });
-    const second = open(signal, "fixture.watch", { key });
+    const first = open(signal, "fixture.watch", { key }, {}, session);
+    const second = open(signal, "fixture.watch", { key }, {}, session);
     first.catch(() => undefined);
     second.catch(() => undefined);
     try {
@@ -264,10 +314,10 @@ async function checkEvents(checks: Checks, base: string, starts: (signal: AbortS
 
   await checks.run("input is validated before a subscription starts", "spec/events.md#subscribing", async (signal) => {
     const before = await starts(signal);
-    const response = await subscribe(signal, "fixture.ticks", { count: 101 });
+    const { response } = await subscribe(signal, "fixture.ticks", { count: 101 });
     expectEqual(response.status, 422, "status");
     expectEqual(memberOf(await readJson(response), "kind"), "invalid-input", "kind");
     expectEqual((await starts(signal)).ticks, before.ticks, "fixture.ticks start count after invalid input");
   });
-  await checkWebSocketEvents(checks, base, watching, signalKey, starts, maximumBytes);
+  await checkWebSocketEvents(checks, base, watching, signalKey, starts, maximumBytes, sessions);
 }

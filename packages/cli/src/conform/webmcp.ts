@@ -2,7 +2,9 @@ import { REFERENCE, visitObjects } from "@acid-cat/spec-ts";
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { abortable, Checks, expect, expectEqual, expectToolHints, fixture, idsOf, sorted, startsOf, until } from "./check.ts";
+import { abortable, Checks, expect, expectEqual, expectToolHints, fixture, idsOf, isOutcome, sorted, startsOf, until } from "./check.ts";
+import { callFailureKind, outcomeName, recordCall, Sessions } from "./lifecycle.ts";
+import type { Session } from "./lifecycle.ts";
 
 const RULE = "spec/surfaces/webmcp.md";
 
@@ -144,6 +146,27 @@ function driverOf(host: HostAccess): WebMcpDriver {
   };
 }
 
+function webMcpOutcome(call: ToolCall): string | undefined {
+  if ("missing" in call) return "unknown-capability";
+  if ("rejected" in call) return callFailureKind(call.rejected.kind);
+  return isOutcome(call.resolved) ? outcomeName(call.resolved) : undefined;
+}
+
+export function recordedDriver(driver: WebMcpDriver, session: Session): WebMcpDriver {
+  return {
+    tools: (signal) => driver.tools(signal),
+    call: (name, input, options = {}) => {
+      const cancel = options.cancel === undefined || options.signal === undefined ? (options.cancel ?? options.signal) : AbortSignal.any([options.cancel, options.signal]);
+      return recordCall(session, name, cancel, () => driver.call(name, input, options), webMcpOutcome);
+    },
+    returnValueUsed: (signal) => driver.returnValueUsed(signal),
+    close: async () => {
+      await driver.close();
+      session.closes();
+    },
+  };
+}
+
 /**
  * Install the implementation on a host in the same process. Return a function that removes it, or nothing. The
  * implementation serves the `app` target of the fixture, with its switch on.
@@ -232,8 +255,11 @@ async function heldKeys(driver: WebMcpDriver, signal: AbortSignal): Promise<read
   return keys;
 }
 
-export async function checkWebMcp(driver: WebMcpDriver, options: { readonly deadline: number; readonly signal?: AbortSignal | undefined }): Promise<Checks> {
+export async function checkWebMcp(rawDriver: WebMcpDriver, options: { readonly deadline: number; readonly signal?: AbortSignal | undefined }): Promise<Checks> {
   const checks = new Checks("webmcp", options.deadline, options.signal);
+  const sessions = new Sessions();
+  const session = sessions.open("the WebMCP host");
+  const driver = recordedDriver(rawDriver, session);
   const capabilities = fixture.capabilities;
   const expected = idsOf(TARGET);
 
@@ -291,21 +317,47 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
     expectEqual((await readStarts()).echo, before.echo, "fixture.echo start count after invalid input");
   });
   await checks.run("the signal of the host cancels a call, as an AbortError", `${RULE}#tools`, async (signal) => {
-    const key = "cancel";
+    expect((await names(rawDriver, signal)).includes("fixture.hold"), "fixture.hold must be registered");
+    const cancelKey = "cancel";
+    const keepKey = "keep";
+    const fixtureSession = sessions.open("WebMCP held calls", { mode: "fixture" });
     const cancel = new AbortController();
-    const call = driver.call("fixture.hold", { key }, { signal, cancel: cancel.signal });
-    void call.catch(() => undefined);
-    const read = () => heldKeys(driver, signal);
+    const cancelTrace = fixtureSession.startCall(`fixture.hold (${cancelKey})`);
+    const keepTrace = fixtureSession.startCall(`fixture.hold (${keepKey})`);
+    const cancelCall = rawDriver.call("fixture.hold", { key: cancelKey }, { signal, cancel: cancel.signal }).then((result) => {
+      cancelTrace.ended(webMcpOutcome(result));
+      return result;
+    });
+    const keepCall = rawDriver.call("fixture.hold", { key: keepKey }, { signal }).then((result) => {
+      keepTrace.ended(webMcpOutcome(result));
+      return result;
+    });
+    void cancelCall.catch(() => undefined);
+    void keepCall.catch(() => undefined);
+    sessions.wait(Promise.allSettled([cancelCall, keepCall]));
+    const read = () => heldKeys(rawDriver, signal);
     try {
-      await until(`fixture.held gives ${key}`, read, (held) => held.includes(key), signal);
+      await until(`fixture.held gives ${cancelKey} and ${keepKey}`, read, (held) => held.includes(cancelKey) && held.includes(keepKey), signal);
+      cancelTrace.cancel();
       cancel.abort();
-      const result = await call;
+      const result = await cancelCall;
       expect("rejected" in result, `the call must reject, got ${JSON.stringify(result)}`);
       expectEqual(result.rejected.kind, "cancelled", "kind");
       expectEqual(result.rejected.name, "AbortError", "name");
-      await until("the cancelled call stops holding", read, (held) => !held.includes(key), signal);
+      const remaining = await until("the cancelled call stops holding", read, (held) => !held.includes(cancelKey), signal);
+      expect(remaining.includes(keepKey), "a call that was not cancelled stopped holding");
+      keepTrace.release();
+      await rawDriver.call("fixture.release", { key: keepKey }, { signal });
+      expectEqual(await keepCall, { resolved: { ok: true, value: { key: keepKey } } }, "outcome of the kept call");
     } finally {
-      await driver.call("fixture.release", { key }, { signal: AbortSignal.timeout(options.deadline) }).catch(() => undefined);
+      const cleanup = AbortSignal.timeout(options.deadline);
+      for (const [trace, key] of [
+        [cancelTrace, cancelKey],
+        [keepTrace, keepKey],
+      ] as const) {
+        if (!trace.isEnded) trace.release();
+        await rawDriver.call("fixture.release", { key }, { signal: cleanup }).catch(() => undefined);
+      }
     }
   });
   await checks.run("a tool is removed while its capability is unavailable, and registered again after", `${RULE}#tools`, async (signal) => {
@@ -317,5 +369,7 @@ export async function checkWebMcp(driver: WebMcpDriver, options: { readonly dead
     await until("fixture.toggle is registered again", () => names(driver, signal), toggle(true), signal);
   });
 
+  session.closes();
+  await sessions.check(checks);
   return checks;
 }
