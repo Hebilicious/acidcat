@@ -54,6 +54,14 @@ export function corsPreflight(surface: "http" | "mcp", request: Request, allowed
   });
 }
 
+export async function applyResponseHook(response: Response, hook: (headers: Headers) => void | Promise<void>): Promise<Response> {
+  const contentType = response.headers.get("Content-Type");
+  const headers = new Headers(response.headers);
+  await hook(headers);
+  if (contentType !== null) headers.set("Content-Type", contentType);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 export function withCorsHeaders(request: Request, allowedOrigins: AllowedOrigins | undefined, response: Response): Response {
   const allowed = allowedOrigins ?? [];
   if (typeof allowed !== "function" && allowed.length === 0) return response;

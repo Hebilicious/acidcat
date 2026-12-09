@@ -55,9 +55,10 @@ test("a call failure rejects", async () => {
 test("the HTTP surface is at /api", async () => {
   const response = await fetch(`${served.url}/api/capabilities/aircon.fan.set`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Request-Id": "capn-1" },
     body: JSON.stringify({ speed: "high" }),
   });
+  assert.equal(response.headers.get("X-Request-Id"), "capn-1");
   assert.deepEqual(await response.json(), { ok: true, value: null });
   assert.equal(unit.state.fan, "high");
 });

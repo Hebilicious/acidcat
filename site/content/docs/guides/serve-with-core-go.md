@@ -172,7 +172,7 @@ err := remote.ServeUntilCancelled(ctx, listen, routes, func(url string) {
 
 The close ends each open subscription as complete, and answers each call in progress before it returns.
 
-Each request gets its own session. `httpapi.NewSurfaceWithRequestContext` and `mcp.NewSurfaceWithRequestContext` build a context for each request, and can refuse a request with a `*remote.Refusal`, for example to authenticate callers.
+Each request gets its own session. `httpapi.WithRequestContext` and `mcp.WithRequestContext` build a context for each request, and can refuse a request with a `*remote.Refusal`, for example to authenticate callers. Chain `.OnResponse(func(headers http.Header, r *http.Request, status int, ctx C))` on `httpapi.Surface` or `mcp.Surface` to stamp response headers after execution and before writing the response; on `*httpapi.Client`, chain `.DynamicHeaders(...)` and `.OnResponse(...)` for dynamic per-request headers and response header inspection.
 
 ## The command line
 

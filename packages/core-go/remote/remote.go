@@ -283,6 +283,69 @@ func (r *Refusal) Write(w http.ResponseWriter) {
 	WriteJSON(w, r.Status, map[string]any{"message": r.Message})
 }
 
+type ResponseHook[C any] func(headers http.Header, r *http.Request, status int, ctx C)
+
+type decoratedResponseWriter[C any] struct {
+	w              http.ResponseWriter
+	r              *http.Request
+	ctx            C
+	hook           ResponseHook[C]
+	allowedOrigins []string
+	wroteHeader    bool
+}
+
+func WrapResponseWriter[C any](w http.ResponseWriter, r *http.Request, ctx C, hook ResponseHook[C], allowedOrigins []string) http.ResponseWriter {
+	if hook == nil {
+		return w
+	}
+	return &decoratedResponseWriter[C]{
+		w:              w,
+		r:              r,
+		ctx:            ctx,
+		hook:           hook,
+		allowedOrigins: allowedOrigins,
+	}
+}
+
+func (d *decoratedResponseWriter[C]) Header() http.Header {
+	return d.w.Header()
+}
+
+func (d *decoratedResponseWriter[C]) WriteHeader(status int) {
+	if d.wroteHeader {
+		return
+	}
+	d.wroteHeader = true
+	ct := d.w.Header().Get("Content-Type")
+	hasCT := len(d.w.Header().Values("Content-Type")) > 0
+	d.hook(d.w.Header(), d.r, status, d.ctx)
+	if hasCT {
+		d.w.Header().Set("Content-Type", ct)
+	}
+	ApplyCORSHeaders(d.w, d.r, d.allowedOrigins)
+	d.w.WriteHeader(status)
+}
+
+func (d *decoratedResponseWriter[C]) Write(p []byte) (int, error) {
+	if !d.wroteHeader {
+		d.WriteHeader(http.StatusOK)
+	}
+	return d.w.Write(p)
+}
+
+func (d *decoratedResponseWriter[C]) Flush() {
+	if !d.wroteHeader {
+		d.WriteHeader(http.StatusOK)
+	}
+	if flusher, ok := d.w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (d *decoratedResponseWriter[C]) Unwrap() http.ResponseWriter {
+	return d.w
+}
+
 type RequestContextFunc[C any] func(r *http.Request) (C, *Refusal)
 
 type Contexts[C any] struct {

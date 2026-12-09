@@ -82,6 +82,7 @@ type Surface[C any] struct {
 	leases       *pollLeases
 	webhooks     *webhooks
 	card         *card
+	onResponse   remote.ResponseHook[C]
 }
 
 func NewSurface[C any](app *acidcat.Application[C], appCtx C, options Options) *Surface[C] {
@@ -90,6 +91,12 @@ func NewSurface[C any](app *acidcat.Application[C], appCtx C, options Options) *
 
 func WithRequestContext[C any](app *acidcat.Application[C], makeCtx remote.RequestContextFunc[C], options Options) *Surface[C] {
 	return newSurfaceWithContexts(app, remote.PerRequestContext(makeCtx), options)
+}
+
+func (s *Surface[C]) OnResponse(hook remote.ResponseHook[C]) *Surface[C] {
+	copied := *s
+	copied.onResponse = hook
+	return &copied
 }
 
 func newSurfaceWithContexts[C any](app *acidcat.Application[C], contexts remote.Contexts[C], options Options) *Surface[C] {
@@ -229,6 +236,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refusal.Write(w)
 		return
 	}
+	w = remote.WrapResponseWriter(w, r, appCtx, s.onResponse, s.options.AllowedOrigins)
 
 	msg := readRPCMessage(body)
 	verHeader := r.Header.Get("MCP-Protocol-Version")

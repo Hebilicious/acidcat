@@ -10,7 +10,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use futures::future::BoxFuture;
 use futures::stream::{BoxStream, StreamExt};
-use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, header};
+pub use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use http::{Method, Request, Response, header};
 use http_body::Frame;
 use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Empty, Full, StreamBody};
@@ -429,6 +430,29 @@ impl Refusal {
             }
         }
         response
+    }
+}
+
+/// Decorates response headers after request execution and before the per-request context drops.
+pub type ResponseHook<C> =
+    Arc<dyn Fn(&http::request::Parts, StatusCode, &C, &mut HeaderMap) + Send + Sync>;
+
+pub(crate) fn apply_response_hook<C>(
+    hook: Option<&ResponseHook<C>>,
+    parts: &http::request::Parts,
+    context: &C,
+    response: &mut Response<ResponseBody>,
+) {
+    let Some(hook) = hook else {
+        return;
+    };
+    let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
+    let status = response.status();
+    hook(parts, status, context, response.headers_mut());
+    if let Some(content_type) = content_type {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, content_type);
     }
 }
 

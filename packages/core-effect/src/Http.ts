@@ -20,16 +20,16 @@ import type * as App from "./App.ts";
 import { cancelOnAbort } from "./internal/cancel.ts";
 import * as HttpClient from "./internal/httpClient.ts";
 import { withHeartbeat } from "./internal/idle.ts";
-import type { IncomingRequest } from "./Remote.ts";
-import { answerWith, closeUnlessStreaming, closeWithServer, eventStream } from "./internal/web.ts";
+import type { IncomingRequest, ResponseDecoration } from "./Remote.ts";
+import { answerWith, closeUnlessStreaming, closeWithServer, decorateResponse, eventStream } from "./internal/web.ts";
 import type { Streaming } from "./internal/web.ts";
 import * as Session from "./Session.ts";
 
 export type { HttpWebSocket, HttpWebSocketUpgrade } from "@acid-cat/shared-ts/http-ws";
 export type { AllowedOrigins } from "@acid-cat/spec-ts";
-export type { HttpClientWebSocket, HttpEventTransport, WebSocketFactory } from "./internal/httpClient.ts";
+export type { ClientHeaders, ClientResponse, HttpClientWebSocket, HttpEventTransport, WebSocketFactory } from "./internal/httpClient.ts";
 
-export interface Options {
+export interface Options<R = never> {
   /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
   readonly allowedOrigins?: AllowedOrigins | undefined;
   /** The target that the API serves. The default is `"api"`. */
@@ -66,6 +66,8 @@ export interface Options {
   readonly eventBuffer?: number | undefined;
   /** When this signal aborts, active SSE and WebSocket subscriptions end cleanly as complete (spec/surfaces/README.md#remote-surfaces). */
   readonly closing?: AbortSignal | undefined;
+  /** Decorate response headers after execution and before the per-request scope closes. */
+  readonly onResponse?: ((response: ResponseDecoration) => Effect.Effect<void, never, R>) | undefined;
 }
 
 export interface WebHandler {
@@ -108,20 +110,20 @@ export const client = (base: string, options?: ClientOptions): Client => HttpCli
  * find the caller. When the layer fails with a `Remote.Refusal`, the handler answers with the refusal before it opens
  * a session.
  */
-export function toWebHandler<R, E>(
+export function toWebHandler<R, E, RO = never>(
   app: App.App<R>,
-  layer: Layer.Layer<R, E, IncomingRequest>,
-  options: Options & { readonly services: "per-request" },
+  layer: Layer.Layer<R | RO, E, IncomingRequest>,
+  options: Options<RO> & { readonly services: "per-request" },
 ): WebHandler;
-export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, options: Options): WebHandler;
+export function toWebHandler<R, E, RO = never>(app: App.App<R>, layer: Layer.Layer<R | RO, E>, options: Options<RO>): WebHandler;
 export function toWebHandler(app: App.App<never>, options: Options): WebHandler;
-export function toWebHandler<R, E>(
-  ...args: [app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options] | [app: App.App<never>, options: Options]
+export function toWebHandler<R, E, RO = never>(
+  ...args: [app: App.App<R>, layer: Layer.Layer<R | RO, E, IncomingRequest>, options: Options<RO>] | [app: App.App<never>, options: Options]
 ): WebHandler {
   return args.length === 2 ? webHandler(args[0], Layer.empty, args[1]) : webHandler(...args);
 }
 
-function webHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options): WebHandler {
+function webHandler<R, E, RO>(app: App.App<R>, layer: Layer.Layer<R | RO, E, IncomingRequest>, options: Options<RO>): WebHandler {
   const { answer, openContext } = answerWith(layer, options.services);
   const ws = createHttpWebSocket(
     {
@@ -150,7 +152,7 @@ function webHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequ
  * Serve an already-upgraded WebSocket connection for `request` using the services in the Effect context.
  * The services must stay open until this Effect completes.
  */
-export const handleWebSocket = <R>(app: App.App<R>, request: Request, socket: HttpWebSocket, options: Options): Effect.Effect<void, never, R> =>
+export const handleWebSocket = <R, RO = never>(app: App.App<R>, request: Request, socket: HttpWebSocket, options: Options<RO>): Effect.Effect<void, never, R> =>
   Effect.flatMap(Effect.context<R>(), (context) =>
     Effect.promise(() =>
       serveHttpWebSocket(
@@ -171,7 +173,7 @@ export const handleWebSocket = <R>(app: App.App<R>, request: Request, socket: Ht
     ),
   );
 
-const openWsSession = <R>(app: App.App<R>, options: Options, release: () => Promise<void>): Effect.Effect<WsSession, never, R> =>
+const openWsSession = <R, RO = never>(app: App.App<R>, options: Options<RO>, release: () => Promise<void>): Effect.Effect<WsSession, never, R> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<R>();
     const sessionScope = yield* Scope.make();
@@ -252,7 +254,7 @@ const openWsSession = <R>(app: App.App<R>, options: Options, release: () => Prom
  * A host that builds the services itself provides them to this Effect. The services must stay open until the stream
  * of a subscription ends.
  */
-export const handle = <R>(app: App.App<R>, request: Request, options: Options): Effect.Effect<Response, never, R> => {
+export const handle = <R, RO = never>(app: App.App<R>, request: Request, options: Options<RO>): Effect.Effect<Response, never, R | RO> => {
   const preflight = corsPreflight("http", request, options.allowedOrigins);
   if (preflight !== undefined) return Effect.succeed(preflight);
   return Effect.flatMap(
@@ -261,7 +263,7 @@ export const handle = <R>(app: App.App<R>, request: Request, options: Options): 
   ).pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, response)));
 };
 
-const respond = <R>(app: App.App<R>, request: Request, body: string, options: Options, scope: Scope.Closeable): Effect.Effect<Response, never, R> =>
+const respond = <R, RO>(app: App.App<R>, request: Request, body: string, options: Options<RO>, scope: Scope.Closeable): Effect.Effect<Response, never, R | RO> =>
   Effect.gen(function* () {
     const url = new URL(request.url);
     const path = pathUnder(url.pathname, options.base ?? "");
@@ -305,7 +307,7 @@ const respond = <R>(app: App.App<R>, request: Request, body: string, options: Op
     if (route.kind === "event") return yield* subscribe(session, route.id, input, request, url, options, scope);
     const outcome = yield* session.invoke(route.id, input).pipe(cancelOnAbort(request.signal));
     return jsonResponse(httpStatus(outcome), isCallFailure(outcome) ? { kind: outcome.kind, message: outcome.message } : outcome);
-  }).pipe(closeUnlessStreaming(scope));
+  }).pipe(Effect.flatMap(decorateResponse(options.onResponse, request)), closeUnlessStreaming(scope));
 
 const failureBeforeInput = <R>(
   app: App.App<R>,
@@ -342,11 +344,11 @@ function routeOf(path: string): { readonly kind: "capability" | "event"; readonl
   return undefined;
 }
 
-const sseResponse = <A>(
+const sseResponse = <A, RO = never>(
   stream: Stream.Stream<A, Session.CallFailed>,
   format: (value: A) => string,
   request: Request,
-  options: Options,
+  options: Options<RO>,
   scope: Scope.Closeable,
 ): Effect.Effect<Streaming> =>
   Effect.gen(function* () {
@@ -361,10 +363,10 @@ const sseResponse = <A>(
     return eventStream(body, request, scope);
   });
 
-const streamCapabilities = <R>(
+const streamCapabilities = <R, RO = never>(
   session: Session.Session<R>,
   request: Request,
-  options: Options,
+  options: Options<RO>,
   scope: Scope.Closeable,
 ): Effect.Effect<Response | Streaming> =>
   Effect.gen(function* () {
@@ -377,13 +379,13 @@ const streamCapabilities = <R>(
     return yield* sseResponse(started.success, httpCapabilityStreamMessage.next, request, options, scope);
   });
 
-const subscribe = <R>(
+const subscribe = <R, RO = never>(
   session: Session.Session<R>,
   id: string,
   input: unknown,
   request: Request,
   url: URL,
-  options: Options,
+  options: Options<RO>,
   scope: Scope.Closeable,
 ): Effect.Effect<Response | Streaming> =>
   Effect.gen(function* () {

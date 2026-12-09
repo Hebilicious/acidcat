@@ -178,7 +178,7 @@ serve_until_cancelled(listen, routes, call.cancel_token(), |url| {
 
 The close ends each open subscription as complete, and answers each call in progress before it returns.
 
-Each request gets its own session. `HttpSurface::with_request_context` and `McpSurface::with_request_context` build a context for each request, and can refuse a request with a `Refusal`, for example to authenticate callers.
+Each request gets its own session. `HttpSurface::with_request_context` and `McpSurface::with_request_context` build a context for each request, and can refuse a request with a `Refusal`, for example to authenticate callers. Chain `.on_response(|parts, status, context, headers| ...)` on `HttpSurface` or `McpSurface` to stamp response headers after execution and before the context drops; on `HttpClient`, chain `.dynamic_headers(...)` and `.on_response(...)` for dynamic per-request headers and response header inspection.
 
 ## The command line
 

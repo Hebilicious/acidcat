@@ -1,4 +1,4 @@
-import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
+import { appendHeaderEntries, broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
 import { HttpWsPool } from "@acid-cat/shared-ts/http-ws-client";
 import type { WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
 import {
@@ -36,12 +36,22 @@ export interface Client extends Shape {
   readonly base: string;
 }
 
+export type ClientHeaders = Readonly<Record<string, string>> | (() => Effect.Effect<Readonly<Record<string, string>>>);
+
+export interface ClientResponse {
+  readonly status: number;
+  readonly headers: Headers;
+}
+
 export interface ClientOptions {
   /**
-   * The headers that the client adds to each request, for example `{ Authorization: "Bearer …" }`. The client never
-   * writes them to its errors or to its call failures.
+   * The headers that the client adds to each request, for example `{ Authorization: "Bearer …" }`, or a function that
+   * returns an Effect producing them before each request. The client never writes them to its errors or to its call
+   * failures.
    */
-  readonly headers?: Readonly<Record<string, string>> | undefined;
+  readonly headers?: ClientHeaders | undefined;
+  /** Inspect each HTTP response status and headers before the call returns. */
+  readonly onResponse?: ((response: ClientResponse) => Effect.Effect<void>) | undefined;
   /**
    * The HTTP client that sends the requests. The default is `FetchHttpClient.layer` of `effect/http`, which uses
    * `globalThis.fetch`. Give another layer for another transport, for example to trust the certificate of a server, or
@@ -57,28 +67,46 @@ export interface ClientOptions {
 
 export function make(base: string, options: ClientOptions = {}): Client {
   const root = serverBase(base);
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(options.headers ?? {})) {
-    try {
-      headers.append(name, value);
-    } catch {
-      throw new Error(`The header ${name} is not valid.`);
-    }
-  }
-  const layer = options.layer ?? FetchHttpClient.layer;
+  const rawHeaders = options.headers;
+  const staticHeaders = typeof rawHeaders === "function" ? undefined : new Headers();
   const headerEntries: Record<string, string> = {};
-  for (const [name, value] of Object.entries(options.headers ?? {})) headerEntries[name] = value;
-  const wsPool = options.events === "websocket" ? new HttpWsPool({ base: root, headers: headerEntries, webSocket: options.webSocket }) : undefined;
+  if (staticHeaders !== undefined && typeof rawHeaders !== "function") {
+    const entries = rawHeaders ?? {};
+    const invalid = appendHeaderEntries(staticHeaders, entries);
+    if (invalid !== undefined) throw new Error(invalid);
+    for (const [name, value] of Object.entries(entries)) headerEntries[name] = value;
+  }
+  const dynamicHeaders = typeof rawHeaders === "function" ? rawHeaders : undefined;
+  const onResponse = options.onResponse;
+  const layer = options.layer ?? FetchHttpClient.layer;
+  const wsPool =
+    options.events === "websocket"
+      ? new HttpWsPool({
+          base: root,
+          headers: dynamicHeaders === undefined ? headerEntries : () => Effect.runPromise(dynamicHeaders()),
+          webSocket: options.webSocket,
+        })
+      : undefined;
   const unreachable = callFailure("unavailable", `The server at ${root} does not answer.`);
 
   const send = (method: "GET" | "POST", path: string, body: unknown, extra: Readonly<Record<string, string>> = {}) =>
     Effect.gen(function* () {
+      const requestHeaders = new Headers(staticHeaders);
+      if (dynamicHeaders !== undefined) {
+        const entries = yield* dynamicHeaders();
+        const invalid = appendHeaderEntries(requestHeaders, entries);
+        if (invalid !== undefined) return yield* new CallFailed(callFailure("invalid-input", invalid));
+      }
       const http = HttpClient.withScope(Context.get(yield* Layer.build(layer), HttpClient.HttpClient));
       let request = HttpClientRequest.make(method)(`${root}${path}`, {
-        headers: { ...Object.fromEntries(headers), Accept: `application/json, ${SSE_MEDIA_TYPE}`, ...extra },
+        headers: { ...Object.fromEntries(requestHeaders), Accept: `application/json, ${SSE_MEDIA_TYPE}`, ...extra },
       });
       if (method === "POST") request = HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json");
-      return yield* http.execute(request).pipe(Effect.mapError(() => new CallFailed(unreachable)));
+      const answer = yield* http.execute(request).pipe(Effect.mapError(() => new CallFailed(unreachable)));
+      if (onResponse !== undefined) {
+        yield* onResponse({ status: answer.status, headers: new Headers(answer.headers) });
+      }
+      return answer;
     });
 
   const capabilities = Effect.scoped(

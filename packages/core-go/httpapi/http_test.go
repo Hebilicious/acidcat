@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -483,5 +485,203 @@ func TestHTTPAvailabilityAndCapabilityStateStream(t *testing.T) {
 		if !ok {
 			break
 		}
+	}
+}
+
+func TestHTTPOnResponseAndDynamicClientHeaders(t *testing.T) {
+	type bmCtx struct {
+		mu       sync.Mutex
+		bookmark string
+	}
+	type advanceOut struct {
+		Seen string `json:"seen"`
+		Next string `json:"next"`
+	}
+	type pingPayload struct {
+		Bookmark string `json:"bookmark"`
+	}
+
+	app, err := acidcat.NewApp[*bmCtx]().
+		Title("Bookmark").
+		Target("api", "http").
+		Capability(
+			acidcat.NewCapability[*bmCtx, acidcat.NoInput, advanceOut, acidcat.NoFailure]("bookmark.advance", "Advance the request bookmark.").
+				Audience("api").
+				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*bmCtx, acidcat.NoFailure]) (advanceOut, error) {
+					ctx := call.Context()
+					ctx.mu.Lock()
+					seen := ctx.bookmark
+					next := seen + "-next"
+					ctx.bookmark = next
+					ctx.mu.Unlock()
+					return advanceOut{Seen: seen, Next: next}, nil
+				}),
+		).
+		Event(
+			acidcat.NewEvent[*bmCtx, acidcat.NoInput, pingPayload]("bookmark.ping", "Emit the current bookmark once.").
+				Audience("api").
+				Subscribe(func(_ context.Context, _ acidcat.NoInput, sub *acidcat.Subscription[*bmCtx], emit func(acidcat.Emitted[pingPayload]) error) error {
+					ctx := sub.Context()
+					ctx.mu.Lock()
+					bm := ctx.bookmark
+					ctx.mu.Unlock()
+					return emit(acidcat.Emit(pingPayload{Bookmark: bm}))
+				}),
+		).
+		Build()
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+
+	origin := "https://app.example.com"
+	var hookCalls atomic.Int32
+	opts := httpapi.DefaultOptions()
+	opts.AllowedOrigins = []string{origin}
+	opts.Base = "/api"
+	surface := httpapi.WithRequestContext(app, func(r *http.Request) (*bmCtx, *remote.Refusal) {
+		if r.Header.Get("X-Deny") == "1" {
+			return nil, remote.NewRefusal(http.StatusTooManyRequests, "Slow down.").Header("Retry-After", "8")
+		}
+		bm := r.Header.Get("x-d1-bookmark")
+		if bm == "" {
+			bm = "g0"
+		}
+		return &bmCtx{bookmark: bm}, nil
+	}, opts).OnResponse(func(h http.Header, r *http.Request, status int, ctx *bmCtx) {
+		hookCalls.Add(1)
+		ctx.mu.Lock()
+		bm := ctx.bookmark
+		ctx.mu.Unlock()
+		h.Set("x-d1-bookmark", bm)
+		h.Set("X-Status-Seen", fmt.Sprintf("%d", status))
+		h.Set("Content-Type", "text/plain")
+		h.Set("Vary", "X-Tenant")
+		if reqID := r.Header.Get("X-Request-Id"); reqID != "" {
+			h.Set("X-Request-Id", reqID)
+		}
+	})
+
+	preReq := httptest.NewRequest(http.MethodOptions, "http://localhost/api/capabilities", nil)
+	preReq.Header.Set("Origin", origin)
+	preRec := httptest.NewRecorder()
+	surface.ServeHTTP(preRec, preReq)
+	if preRec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d", preRec.Code)
+	}
+	denyReq := httptest.NewRequest(http.MethodGet, "http://localhost/api/capabilities", nil)
+	denyReq.Header.Set("Origin", origin)
+	denyReq.Header.Set("X-Deny", "1")
+	denyRec := httptest.NewRecorder()
+	surface.ServeHTTP(denyRec, denyReq)
+	if denyRec.Code != http.StatusTooManyRequests || denyRec.Header().Get("Retry-After") != "8" {
+		t.Fatalf("expected 429 Retry-After 8, got %d %q", denyRec.Code, denyRec.Header().Get("Retry-After"))
+	}
+	if hookCalls.Load() != 0 {
+		t.Fatalf("expected 0 hook calls on preflight/refusal, got %d", hookCalls.Load())
+	}
+
+	srv, err := remote.Serve("127.0.0.1:0", []remote.Route{{Prefix: "/api", Handler: surface}})
+	if err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	defer srv.Close()
+
+	var bmMu sync.Mutex
+	clientBookmark := "g1"
+	var denyNext atomic.Bool
+	var lastStatus int
+	var lastRetryAfter string
+
+	baseClient, err := httpapi.NewClient(srv.URL() + "/api")
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	client := baseClient.
+		DynamicHeaders(func(_ context.Context) http.Header {
+			bmMu.Lock()
+			bm := clientBookmark
+			bmMu.Unlock()
+			h := http.Header{"X-D1-Bookmark": {bm}}
+			if denyNext.Load() {
+				h.Set("X-Deny", "1")
+			}
+			return h
+		}).
+		OnResponse(func(_ context.Context, status int, h http.Header) {
+			bmMu.Lock()
+			lastStatus = status
+			lastRetryAfter = h.Get("Retry-After")
+			if next := h.Get("X-D1-Bookmark"); next != "" {
+				clientBookmark = next
+			}
+			bmMu.Unlock()
+		})
+
+	out1 := client.Invoke(context.Background(), "bookmark.advance", map[string]any{})
+	if out1.Kind != acidcat.OutcomeValue || out1.Value.(map[string]any)["next"] != "g1-next" {
+		t.Fatalf("expected g1-next, got %+v", out1)
+	}
+	out2 := client.Invoke(context.Background(), "bookmark.advance", map[string]any{})
+	if out2.Kind != acidcat.OutcomeValue || out2.Value.(map[string]any)["seen"] != "g1-next" || out2.Value.(map[string]any)["next"] != "g1-next-next" {
+		t.Fatalf("expected g1-next -> g1-next-next, got %+v", out2)
+	}
+
+	denyNext.Store(true)
+	limited := client.Invoke(context.Background(), "bookmark.advance", map[string]any{})
+	if limited.Kind != acidcat.OutcomeCallFailure {
+		t.Fatalf("expected call failure on 429, got %+v", limited)
+	}
+	if lastStatus != http.StatusTooManyRequests || lastRetryAfter != "8" {
+		t.Fatalf("expected client OnResponse to observe 429 Retry-After 8, got %d %q", lastStatus, lastRetryAfter)
+	}
+	denyNext.Store(false)
+
+	sse, cf := client.Subscribe(context.Background(), "bookmark.ping", map[string]any{}, acidcat.SubscribeOptions{})
+	if cf != nil {
+		t.Fatalf("SSE subscribe failed: %v", cf)
+	}
+	item, ok, err := sse.Next(context.Background())
+	if err != nil || !ok || item.Data.(map[string]any)["bookmark"] != "g1-next-next" {
+		t.Fatalf("unexpected SSE item: %+v %v %v", item, ok, err)
+	}
+	sse.Cancel()
+
+	wsClient := baseClient.Events(httpapi.EventTransportWebSocket).DynamicHeaders(func(_ context.Context) http.Header {
+		return http.Header{"X-D1-Bookmark": {"ws-g9"}}
+	})
+	ws, cf := wsClient.Subscribe(context.Background(), "bookmark.ping", map[string]any{}, acidcat.SubscribeOptions{})
+	if cf != nil {
+		t.Fatalf("WS subscribe failed: %v", cf)
+	}
+	wsItem, ok, err := ws.Next(context.Background())
+	if err != nil || !ok || wsItem.Data.(map[string]any)["bookmark"] != "ws-g9" {
+		t.Fatalf("unexpected WS item: %+v %v %v", wsItem, ok, err)
+	}
+	ws.Cancel()
+
+	corsReq := httptest.NewRequest(http.MethodPost, "http://localhost/api/capabilities/bookmark.advance", strings.NewReader("{}"))
+	corsReq.Header.Set("Origin", origin)
+	corsReq.Header.Set("Content-Type", "application/json")
+	corsReq.Header.Set("x-d1-bookmark", "c1")
+	corsReq.Header.Set("X-Request-Id", "req-go")
+	corsRec := httptest.NewRecorder()
+	surface.ServeHTTP(corsRec, corsReq)
+	if corsRec.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("expected Content-Type application/json, got %q", corsRec.Header().Get("Content-Type"))
+	}
+	if corsRec.Header().Get("x-d1-bookmark") != "c1-next" || corsRec.Header().Get("X-Request-Id") != "req-go" {
+		t.Fatalf("unexpected decorated headers: bm=%q reqId=%q", corsRec.Header().Get("x-d1-bookmark"), corsRec.Header().Get("X-Request-Id"))
+	}
+	vary := strings.ToLower(corsRec.Header().Get("Vary"))
+	if !strings.Contains(vary, "origin") || !strings.Contains(vary, "x-tenant") {
+		t.Fatalf("expected Vary to contain X-Tenant and Origin, got %q", corsRec.Header().Get("Vary"))
+	}
+
+	badClient := baseClient.DynamicHeaders(func(_ context.Context) http.Header {
+		return http.Header{"Authorization": {"Bearer secret\nnewline"}}
+	})
+	badOut := badClient.Invoke(context.Background(), "bookmark.advance", map[string]any{})
+	if badOut.Kind != acidcat.OutcomeCallFailure || badOut.CallFailure.Kind != acidcat.KindInvalidInput || strings.Contains(badOut.CallFailure.Message, "secret") {
+		t.Fatalf("expected invalid-input without secret leak, got %+v", badOut)
 	}
 }

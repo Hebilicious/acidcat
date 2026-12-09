@@ -56,7 +56,13 @@ export async function assertStatusRestoredFromStandardInput(context: TestContext
 
 export async function assertWebSocketEvents(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
   const server = await startServer(context, program);
-  const client = httpClient(server.url, { events: "websocket" });
+  let requestIndex = 0;
+  const echoed: (string | null)[] = [];
+  const client = httpClient(server.url, {
+    events: "websocket",
+    headers: () => ({ "X-Request-Id": `aircon-${++requestIndex}` }),
+    onResponse: ({ headers }) => void echoed.push(headers.get("X-Request-Id")),
+  });
   const firstStream = await client.subscribe("aircon.status.changed", {});
   assert.ok(!("kind" in firstStream));
   const secondStream = await client.subscribe("aircon.status.changed", {});
@@ -74,6 +80,7 @@ export async function assertWebSocketEvents(context: TestContext, program: reado
 
   await first.return?.();
   assert.deepEqual(await client.invoke("aircon.fan.set", { speed: "high" }), { ok: true, value: null });
+  assert.deepEqual(echoed, ["aircon-2", "aircon-3"]);
   const after = await second.next();
   assert.equal(after.done, false);
   if (after.done) assert.fail("expected occurrence on remaining subscription");

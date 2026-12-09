@@ -34,7 +34,16 @@ const serverRun = capability({
   finishAfterCancel: true,
   run: ({ port }, { signal, application }) =>
     serveUntilCancelled(
-      { "/api": httpHandler(application, { target: "api", base: "/api" }) },
+      {
+        "/api": httpHandler(application, {
+          target: "api",
+          base: "/api",
+          onResponse: ({ request, headers }) => {
+            const requestId = request.headers.get("X-Request-Id");
+            if (requestId !== null) headers.set("X-Request-Id", requestId);
+          },
+        }),
+      },
       { ...(socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }), signal, listening: ({ url }) => console.error(`${url}/api`) },
     ),
 });

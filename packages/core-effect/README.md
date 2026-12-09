@@ -567,6 +567,8 @@ A poll lease or webhook subscription keeps the services, and so the caller, of t
 
 `Mcp.handle(app, request, options)` and `Http.handle(app, request, options)` answer one request for a host that builds the services itself. Give `Remote.IncomingRequest` the value `Remote.headOf(request)`. For poll and webhook delivery, use `Mcp.makeHandle` ([Poll delivery](#poll-delivery)).
 
+Pass `onResponse: ({ request, status, headers }) => Effect.Effect<void, never, R>` to `Http.toWebHandler`, `Http.handle`, `Mcp.toWebHandler`, `Mcp.handle`, `Mcp.makeHandle`, or `Mcp.withEvents` to stamp response headers from per-request services after execution and before the scope closes. Protocol `Content-Type` stays unchanged, `Vary` merges with CORS `Origin`, and `Mcp.withHandshake` forwards custom headers.
+
 ### Command line
 
 The command line serves the catalog of the `cli` target as the [CLI surface](../../spec/surfaces/cli.md#commands) defines: command paths, flags, repeated flags, `call`, `list`, usage, help and exit codes. Effect logs go to standard error.
@@ -759,6 +761,7 @@ A program runs some capabilities itself, and [forwards](#forward-to-a-provider) 
 
 - `options.headers` go on each request and are never written to the output.
 - `options.events` selects `"sse"` (default) or `"websocket"` to multiplex subscriptions over one `GET {base}/events` WebSocket connection. `options.webSocket` overrides the WebSocket factory (default `globalThis.WebSocket`).
+- `options.headers` accepts a static object or a function returning `Effect.Effect<Readonly<Record<string, string>>>` evaluated before each request and WebSocket connection, and `options.onResponse` inspects `{ status, headers }` on every HTTP response before the call returns.
 - `options.layer` gives the `effect/http` client. The default `FetchHttpClient.layer` uses `globalThis.fetch`; pass another, for example to trust a certificate. The client builds the layer for each request, and keeps it until the response is read.
 - To reach a server on a Unix socket, pass `NodeHttpClient.layerUndiciOptions({ connect: { socketPath } })` from `@effect/platform-node/NodeHttpClient` (and `webSocket: NodeServer.unixSocketWebSocket(socketPath)` when `events` is `"websocket"`), with a base URL such as `http://localhost/api`. The URL gives the path and the `Host` header. A socket that does not exist gives `unavailable`. Serve with the option `path` of `NodeServer.serveUntilCancelled` or `NodeServer.serve`. With `AIRCON_SOCKET` set, [`examples/aircon/core-effect`](../../examples/aircon/core-effect/aircon.ts) does this.
 - `Http.client` throws when `base` is not an `http` or `https` URL or a header is invalid. The message contains no header value.

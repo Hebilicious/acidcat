@@ -105,11 +105,16 @@ export function mcpApi(options: McpApiOptions = {}) {
   );
   const application = HttpRouter.toWebHandler(server, { disableLogger: true });
   const serverCard = { name: "dev.acid-cat/aircon" };
-  const withEvents = Mcp.withEvents(aircon, unit, application.handler, { allowedOrigins, serverCard });
-  const surface = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp", serverCard });
-  const textOnly = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-text", serverCard, textOnly: true });
+  const echoRequestId = ({ request, headers }: { readonly request: Request; readonly headers: Headers }) =>
+    Effect.sync(() => {
+      const requestId = request.headers.get("X-Request-Id");
+      if (requestId !== null) headers.set("X-Request-Id", requestId);
+    });
+  const withEvents = Mcp.withEvents(aircon, unit, application.handler, { allowedOrigins, serverCard, onResponse: echoRequestId });
+  const surface = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp", serverCard, onResponse: echoRequestId });
+  const textOnly = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-text", serverCard, textOnly: true, onResponse: echoRequestId });
   // For clients that still open the session with the `initialize` handshake of revision 2025-11-25 or 2025-06-18.
-  const beforeHandshake = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard });
+  const beforeHandshake = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard, onResponse: echoRequestId });
   const legacy = Mcp.withHandshake(beforeHandshake);
 
   return {

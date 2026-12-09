@@ -3,6 +3,7 @@ import { SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
 import { Cause, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect";
 
 import { headOf, IncomingRequest, Refusal, refusalResponse } from "../Remote.ts";
+import type { ResponseDecoration } from "../Remote.ts";
 
 export type Keep = (holder: Scope.Scope) => Effect.Effect<void>;
 
@@ -79,6 +80,21 @@ const noRequest = { method: "", url: "", headers: new Headers() };
 export interface Streaming {
   readonly streaming: Response;
 }
+
+export const decorateResponse =
+  <R>(onResponse: ((response: ResponseDecoration) => Effect.Effect<void, never, R>) | undefined, request: Request) =>
+  (answer: Response | Streaming): Effect.Effect<Response | Streaming, never, R> => {
+    if (onResponse === undefined) return Effect.succeed(answer);
+    const response = "streaming" in answer ? answer.streaming : answer;
+    return Effect.gen(function* () {
+      const contentType = response.headers.get("Content-Type");
+      const headers = new Headers(response.headers);
+      yield* onResponse({ request, status: response.status, headers });
+      if (contentType !== null) headers.set("Content-Type", contentType);
+      const decorated = new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+      return "streaming" in answer ? { streaming: decorated } : decorated;
+    });
+  };
 
 export const closeUnlessStreaming =
   (scope: Scope.Closeable) =>

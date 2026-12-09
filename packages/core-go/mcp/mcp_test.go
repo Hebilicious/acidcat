@@ -450,3 +450,110 @@ func TestSkillsValidatedOnlyForServedMCPTarget(t *testing.T) {
 		RunStdio(app, struct{}{}, NewStdioOptions("test", "1.0.0"), strings.NewReader(""), &bytes.Buffer{})
 	}, want)
 }
+
+func TestMCPOnResponseDecoratesHeaders(t *testing.T) {
+	type bmCtx struct {
+		mu       sync.Mutex
+		bookmark string
+	}
+	type advanceOut struct {
+		Next string `json:"next"`
+	}
+
+	app, err := acidcat.NewApp[*bmCtx]().
+		Title("Bookmark").
+		Target("mcp", "mcp").
+		Capability(
+			acidcat.NewCapability[*bmCtx, acidcat.NoInput, advanceOut, acidcat.NoFailure]("bookmark.advance", "Advance the request bookmark.").
+				Audience("mcp").
+				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*bmCtx, acidcat.NoFailure]) (advanceOut, error) {
+					ctx := call.Context()
+					ctx.mu.Lock()
+					ctx.bookmark += "-next"
+					next := ctx.bookmark
+					ctx.mu.Unlock()
+					return advanceOut{Next: next}, nil
+				}),
+		).
+		Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	origin := "https://app.example.com"
+	opts := NewOptions("bm", "0.0.0")
+	opts.AllowedOrigins = []string{origin}
+	surface := WithRequestContext(app, func(r *http.Request) (*bmCtx, *remote.Refusal) {
+		bm := r.Header.Get("x-d1-bookmark")
+		if bm == "" {
+			bm = "m0"
+		}
+		return &bmCtx{bookmark: bm}, nil
+	}, opts).OnResponse(func(h http.Header, r *http.Request, _ int, ctx *bmCtx) {
+		ctx.mu.Lock()
+		bm := ctx.bookmark
+		ctx.mu.Unlock()
+		h.Set("x-d1-bookmark", bm)
+		h.Set("Content-Type", "text/plain")
+		h.Set("Vary", "X-Tenant")
+		if reqID := r.Header.Get("X-Request-Id"); reqID != "" {
+			h.Set("X-Request-Id", reqID)
+		}
+	})
+	defer surface.Close()
+
+	body, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "bookmark.advance",
+			"arguments": map[string]any{},
+			"_meta":     map[string]any{protocolVerKey: ProtocolVersion},
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", bytes.NewReader(body))
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("MCP-Protocol-Version", ProtocolVersion)
+	req.Header.Set("Mcp-Method", "tools/call")
+	req.Header.Set("Mcp-Name", "bookmark.advance")
+	req.Header.Set("x-d1-bookmark", "m1")
+	req.Header.Set("X-Request-Id", "req-mcp-go")
+	rec := httptest.NewRecorder()
+	surface.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("expected Content-Type application/json, got %q", rec.Header().Get("Content-Type"))
+	}
+	if rec.Header().Get("x-d1-bookmark") != "m1-next" || rec.Header().Get("X-Request-Id") != "req-mcp-go" {
+		t.Fatalf("unexpected headers: bm=%q reqId=%q", rec.Header().Get("x-d1-bookmark"), rec.Header().Get("X-Request-Id"))
+	}
+	vary := strings.ToLower(rec.Header().Get("Vary"))
+	if !strings.Contains(vary, "origin") || !strings.Contains(vary, "x-tenant") {
+		t.Fatalf("expected Vary to merge Origin and X-Tenant, got %q", rec.Header().Get("Vary"))
+	}
+
+	hsBody, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "bookmark.advance", "arguments": map[string]any{}},
+	})
+	hsReq := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", bytes.NewReader(hsBody))
+	hsReq.Header.Set("Origin", origin)
+	hsReq.Header.Set("Content-Type", "application/json")
+	hsReq.Header.Set("MCP-Protocol-Version", "2025-11-25")
+	hsReq.Header.Set("x-d1-bookmark", "h1")
+	hsReq.Header.Set("X-Request-Id", "req-hs-go")
+	hsRec := httptest.NewRecorder()
+	surface.ServeHTTP(hsRec, hsReq)
+	if hsRec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", hsRec.Code)
+	}
+	if hsRec.Header().Get("x-d1-bookmark") != "h1-next" || hsRec.Header().Get("X-Request-Id") != "req-hs-go" {
+		t.Fatalf("unexpected handshake headers: bm=%q reqId=%q", hsRec.Header().Get("x-d1-bookmark"), hsRec.Header().Get("X-Request-Id"))
+	}
+}

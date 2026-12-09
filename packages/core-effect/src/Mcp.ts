@@ -37,9 +37,9 @@ import type { Opener, Polls, PollOptions } from "./internal/poll.ts";
 import { refsOf } from "./internal/served.ts";
 import { makeWebhooks } from "./internal/webhooks.ts";
 import type { WebhookOptions, Webhooks } from "./internal/webhooks.ts";
-import { answerWith, closeUnlessStreaming, closeWithServer, eventStream, keepNothing, servedLike } from "./internal/web.ts";
+import { answerWith, closeUnlessStreaming, closeWithServer, decorateResponse, eventStream, keepNothing, servedLike } from "./internal/web.ts";
 import type { Keep, Streaming } from "./internal/web.ts";
-import type { IncomingRequest } from "./Remote.ts";
+import type { IncomingRequest, ResponseDecoration } from "./Remote.ts";
 import * as Session from "./Session.ts";
 
 export type { PollOptions } from "./internal/poll.ts";
@@ -55,7 +55,7 @@ export type { WebhookOptions, WebhookRequest, WebhookResponse, WebhookSender } f
 export { mcpHandshake as withHandshake } from "@acid-cat/mcp-handshake";
 export type { McpHandshakeOptions as HandshakeOptions } from "@acid-cat/mcp-handshake";
 
-export interface Options {
+export interface Options<R = never> {
   /** The name and version that the server tells to clients. */
   readonly name: string;
   readonly version: string;
@@ -115,6 +115,8 @@ export interface Options {
   readonly serverCard?: McpServerCardSettings | false | undefined;
   /** When this signal aborts, active `events/stream` subscriptions end cleanly as complete (spec/surfaces/README.md#remote-surfaces). */
   readonly closing?: AbortSignal | undefined;
+  /** Decorate response headers after execution and before the per-request scope closes. */
+  readonly onResponse?: ((response: ResponseDecoration) => Effect.Effect<void, never, R>) | undefined;
 }
 
 export interface WebHandler {
@@ -156,9 +158,13 @@ const makeDeliveries = (options: Pick<Options, "poll" | "webhooks">): Effect.Eff
  * The server serves the skills of the target (spec/surfaces/mcp.md#skills) from the `skills` of the application. It
  * throws a `TypeError` when a skill of the target has no files or breaks a rule.
  */
-export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options & { readonly services: "per-request" }): WebHandler;
-export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, options: Options): WebHandler;
-export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, IncomingRequest>, options: Options): WebHandler {
+export function toWebHandler<R, E, RO = never>(
+  app: App.App<R>,
+  layer: Layer.Layer<R | RO, E, IncomingRequest>,
+  options: Options<RO> & { readonly services: "per-request" },
+): WebHandler;
+export function toWebHandler<R, E, RO = never>(app: App.App<R>, layer: Layer.Layer<R | RO, E>, options: Options<RO>): WebHandler;
+export function toWebHandler<R, E, RO = never>(app: App.App<R>, layer: Layer.Layer<R | RO, E, IncomingRequest>, options: Options<RO>): WebHandler {
   const identity = cardIdentity(app, options);
   const skills = skillsOf(app, options.target ?? "mcp");
   const { answer, dispose: release } = answerWith(layer, options.services);
@@ -189,7 +195,7 @@ export function toWebHandler<R, E>(app: App.App<R>, layer: Layer.Layer<R, E, Inc
  * webhook methods answer `Unsupported`. Use `makeHandle` for a server that also delivers with poll and webhooks.
  * A skill of the target that has no files or breaks a rule is a defect.
  */
-export const handle = <R>(app: App.App<R>, request: Request, options: Options) =>
+export const handle = <R, RO = never>(app: App.App<R>, request: Request, options: Options<RO>) =>
   Effect.flatMap(Effect.sync(() => skillsOf(app, options.target ?? "mcp")), (skills) =>
     Effect.flatMap(answerCard(request, cardIdentity(app, options), undefined), (card) =>
       card !== undefined ? Effect.succeed(card) : answerAdmitted(app, request, options, { polls: undefined, webhooks: undefined, skills, keep: keepNothing }),
@@ -202,7 +208,7 @@ export const handle = <R>(app: App.App<R>, request: Request, options: Options) =
  * services of a request must stay open until the stream of `events/stream` ends, and until each lease and webhook
  * subscription that the request started ends. A skill of the target that has no files or breaks a rule is a defect.
  */
-export const makeHandle = <R>(app: App.App<R>, options: Options) =>
+export const makeHandle = <R, RO = never>(app: App.App<R>, options: Options<RO>) =>
   Effect.gen(function* () {
     const identity = yield* Effect.sync(() => cardIdentity(app, options));
     const skills = yield* Effect.sync(() => skillsOf(app, options.target ?? "mcp"));
@@ -213,7 +219,7 @@ export const makeHandle = <R>(app: App.App<R>, options: Options) =>
       );
   });
 
-const answerAdmitted = <R>(app: App.App<R>, request: Request, options: Options, state: Served) => {
+const answerAdmitted = <R, RO>(app: App.App<R>, request: Request, options: Options<RO>, state: Served) => {
   const preflight = corsPreflight("mcp", request, options.allowedOrigins);
   if (preflight !== undefined) return Effect.succeed(preflight);
   return Effect.flatMap(
@@ -225,7 +231,7 @@ const answerAdmitted = <R>(app: App.App<R>, request: Request, options: Options, 
   ).pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, response)));
 };
 
-const cardIdentity = <R>(app: App.App<R>, options: Options): McpServerCardIdentity | undefined => {
+const cardIdentity = <R, RO>(app: App.App<R>, options: Options<RO>): McpServerCardIdentity | undefined => {
   const settings = mcpServerCardSettings(options.serverCard, publishesOnServerCard(options.webhooks));
   if (settings === undefined) return undefined;
   return mcpServerCardIdentity(settings, { name: options.name, version: options.version, descriptions: [app.description, options.instructions, options.name] });
@@ -257,7 +263,7 @@ async function admit(request: Request, options: Pick<Options, "allowedOrigins" |
   return { request: servedLike(new Request(request.url, { body: body.text, headers: request.headers, method: "POST", signal: request.signal }), request), message };
 }
 
-const respond = <R>(app: App.App<R>, admitted: Admitted, options: Options, scope: Scope.Closeable, state: Served) =>
+const respond = <R, RO>(app: App.App<R>, admitted: Admitted, options: Options<RO>, scope: Scope.Closeable, state: Served) =>
   Effect.gen(function* () {
     const skill = skillRequestOf(admitted, state.skills, options);
     if (skill !== undefined) return yield* answerSkill(admitted.request, skill);
@@ -288,7 +294,7 @@ const respond = <R>(app: App.App<R>, admitted: Admitted, options: Options, scope
     if (sent === undefined) return new Response(null, { status: 500 });
     const response = HttpServerResponse.toWeb(sent);
     return discoversSkills(state.skills, admitted.message) ? yield* discoveredWithSkills(response, state.skills) : response;
-  }).pipe(closeUnlessStreaming(scope));
+  }).pipe(Effect.flatMap(decorateResponse(options.onResponse, admitted.request)), closeUnlessStreaming(scope));
 
 const answerSkill = (http: Request, skill: SkillAnswer): Effect.Effect<Response> => {
   const refused = refusedHeaders(http, skill.request, undefined);
@@ -309,12 +315,12 @@ const eventsRequestOf = (admitted: Admitted): McpEvents.RevisionRequest | undefi
 const skillRequestOf = (admitted: Admitted, skills: McpSkills, server: Pick<Options, "name" | "version"> | undefined): SkillAnswer | undefined =>
   ofRevision(admitted) ? skillAnswerOf(skills, admitted.message, server) : undefined;
 
-const answerEvents = <R>(
+const answerEvents = <R, RO>(
   app: App.App<R>,
   session: Session.Session<R>,
   events: McpEvents.RevisionRequest,
   request: Request,
-  options: EventsOptions,
+  options: EventsOptions<RO>,
   scope: Scope.Closeable,
   state: Deliveries & { readonly keep: Keep },
 ) =>
@@ -333,9 +339,9 @@ const answerEvents = <R>(
     return yield* respondToEvents(session, events, request, answerOptions, scope, options.closing);
   });
 
-export type EventsOptions = Pick<
-  Options,
-  "allowedOrigins" | "target" | "maximumBytes" | "services" | "heartbeatMs" | "eventBuffer" | "principal" | "poll" | "webhooks" | "serverCard" | "closing"
+export type EventsOptions<R = never> = Pick<
+  Options<R>,
+  "allowedOrigins" | "target" | "maximumBytes" | "services" | "heartbeatMs" | "eventBuffer" | "principal" | "poll" | "webhooks" | "serverCard" | "closing" | "onResponse"
 >;
 
 /**
@@ -368,18 +374,23 @@ export const eventsExtensions: { readonly [name: string]: JsonObject } = McpEven
  * itself, and adds the capabilities of the skills to the answer of `server` to `server/discover`. It throws a
  * `TypeError` when a skill of the target has no files or breaks a rule.
  */
-export function withEvents<R, E>(
+export function withEvents<R, E, RO = never>(
   app: App.App<R>,
-  layer: Layer.Layer<R, E, IncomingRequest>,
+  layer: Layer.Layer<R | RO, E, IncomingRequest>,
   server: (request: Request) => Promise<Response>,
-  options: EventsOptions & { readonly services: "per-request" },
+  options: EventsOptions<RO> & { readonly services: "per-request" },
 ): WebHandler;
-export function withEvents<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, server: (request: Request) => Promise<Response>, options: EventsOptions): WebHandler;
-export function withEvents<R, E>(
+export function withEvents<R, E, RO = never>(
   app: App.App<R>,
-  layer: Layer.Layer<R, E, IncomingRequest>,
+  layer: Layer.Layer<R | RO, E>,
   server: (request: Request) => Promise<Response>,
-  options: EventsOptions,
+  options: EventsOptions<RO>,
+): WebHandler;
+export function withEvents<R, E, RO = never>(
+  app: App.App<R>,
+  layer: Layer.Layer<R | RO, E, IncomingRequest>,
+  server: (request: Request) => Promise<Response>,
+  options: EventsOptions<RO>,
 ): WebHandler {
   const cardSettings = mcpServerCardSettings(options.serverCard, publishesOnServerCard(options.webhooks));
   const target = options.target ?? "mcp";
@@ -392,7 +403,11 @@ export function withEvents<R, E>(
     const admitted = await admit(request, options);
     if (admitted instanceof Response) return admitted;
     const skill = skillRequestOf(admitted, skills, undefined);
-    if (skill !== undefined) return answer(admitted.request, (requestScope) => answerSkill(admitted.request, skill).pipe(closeUnlessStreaming(requestScope)));
+    if (skill !== undefined) {
+      return answer(admitted.request, (requestScope) =>
+        answerSkill(admitted.request, skill).pipe(Effect.flatMap(decorateResponse(options.onResponse, admitted.request)), closeUnlessStreaming(requestScope)),
+      );
+    }
     const events = hasEvents ? eventsRequestOf(admitted) : undefined;
     if (events === undefined) {
       const response = await server(admitted.request);
@@ -402,7 +417,7 @@ export function withEvents<R, E>(
       Effect.gen(function* () {
         const session = yield* Session.make(app, { target, eventBuffer: options.eventBuffer }).pipe(Scope.provide(requestScope));
         return yield* answerEvents(app, session, events, admitted.request, options, requestScope, { ...deliveries, keep });
-      }).pipe(closeUnlessStreaming(requestScope)),
+      }).pipe(Effect.flatMap(decorateResponse(options.onResponse, admitted.request)), closeUnlessStreaming(requestScope)),
     );
   };
   const handler = async (request: Request): Promise<Response> => {

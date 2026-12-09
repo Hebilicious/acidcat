@@ -290,6 +290,7 @@ let surface = HttpSurface::with_request_context(app, move |parts: &http::request
 
 - A `Refusal` answers with its status, headers and the JSON body `{ "message" }`. No capability runs. `Refusal::new` panics when the status is outside 400 to 599.
 - The core drops the context when the request's session ends. Release resources in `Drop`.
+- Chain `.on_response(|parts, status, context, headers| ...)` on `HttpSurface` or `McpSurface` to stamp response headers after execution and before the context drops. Protocol `Content-Type` stays unchanged and `Vary` merges with CORS `Origin`.
 - An MCP poll lease or webhook subscription keeps the context of the request that started it until it ends ([Subscriptions that outlive a request](../../spec/surfaces/mcp.md#subscriptions-that-outlive-a-request)). Set `McpOptions::principal` from the same caller: without a principal, two callers that poll the same event with the same input share one [lease](../../spec/surfaces/mcp.md#poll).
 - The command line and MCP through stdio have one context for the whole process.
 
@@ -535,6 +536,7 @@ let app = match std::env::var("AIRCON_URL") {
 ```
 
 - The server serves the target `api`, which does not have `aircon.server.run`, so a client of the server cannot start a server on it.
+- On `HttpClient`, chain `.dynamic_headers(|| vec![...])` to compute per-request and WebSocket headers dynamically, and `.on_response(|status, headers| ...)` to inspect every HTTP response status and headers before the call returns.
 - A program can wrap a forwarded call with logic of its own: in [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs), `aircon.status.export` reads the status through the client, and writes the file on the machine of the command line.
 - `HttpClient::header(name, value)` adds a header to each request, for example `.header("Authorization", &format!("Bearer {token}"))?`. The command line never writes it to the output.
 - `HttpClient::events(EventTransport::WebSocket)` multiplexes event subscriptions over one `GET {base}/events` WebSocket connection instead of server-sent events (`EventTransport::Sse` is the default). It reuses the client's headers (sent in `connection_init`), TLS trust settings and Unix socket transport.

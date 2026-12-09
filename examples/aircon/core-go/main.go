@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -142,7 +143,12 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 					opts := httpapi.DefaultOptions()
 					opts.Target = "api"
 					opts.Base = "/api"
-					apiSurf := httpapi.NewSurface(call.Application(), call.Context(), opts)
+					apiSurf := httpapi.NewSurface(call.Application(), call.Context(), opts).
+						OnResponse(func(headers http.Header, r *http.Request, _ int, _ *Unit) {
+							if id := r.Header.Get("X-Request-Id"); id != "" {
+								headers.Set("X-Request-Id", id)
+							}
+						})
 					routes := []remote.Route{{Prefix: "/api", Handler: apiSurf}}
 					listen := remote.Listen{Address: "0.0.0.0:0"}
 					if sock := os.Getenv("AIRCON_SOCKET"); sock != "" {

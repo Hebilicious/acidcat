@@ -13,7 +13,15 @@ export const openSession = (options: ApiOptions): Session<Context> =>
   createSession(aircon, { target: "api", context: { unit: options.unit } });
 
 export const httpSurface = (options: ApiOptions, base: string) =>
-  httpHandler(aircon, { allowedOrigins: options.allowedOrigins ?? [], context: { unit: options.unit }, base });
+  httpHandler(aircon, {
+    allowedOrigins: options.allowedOrigins ?? [],
+    context: { unit: options.unit },
+    base,
+    onResponse: ({ request, headers }) => {
+      const requestId = request.headers.get("X-Request-Id");
+      if (requestId !== null) headers.set("X-Request-Id", requestId);
+    },
+  });
 
 /** True if the request comes from an origin that the API does not allow (spec/surfaces/README.md#remote-surfaces). */
 export function foreignOrigin(request: Request, options: ApiOptions): boolean {

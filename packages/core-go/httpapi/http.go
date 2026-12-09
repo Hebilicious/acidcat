@@ -66,9 +66,10 @@ func normalizeOptions(opts Options) Options {
 }
 
 type Surface[C any] struct {
-	app     *acidcat.Application[C]
-	context remote.Contexts[C]
-	options Options
+	app        *acidcat.Application[C]
+	context    remote.Contexts[C]
+	options    Options
+	onResponse remote.ResponseHook[C]
 }
 
 func NewSurface[C any](app *acidcat.Application[C], appCtx C, options Options) *Surface[C] {
@@ -85,6 +86,12 @@ func WithRequestContext[C any](app *acidcat.Application[C], makeCtx remote.Reque
 		context: remote.PerRequestContext(makeCtx),
 		options: normalizeOptions(options),
 	}
+}
+
+func (s *Surface[C]) OnResponse(hook remote.ResponseHook[C]) *Surface[C] {
+	copied := *s
+	copied.onResponse = hook
+	return &copied
 }
 
 func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -125,6 +132,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refusal.Write(w)
 		return
 	}
+	w = remote.WrapResponseWriter(w, r, appCtx, s.onResponse, s.options.AllowedOrigins)
 
 	session := acidcat.OpenSession(s.app, s.options.Target, appCtx, acidcat.WithBufferLimit(s.options.BufferLimit))
 	defer session.Close()

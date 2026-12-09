@@ -21,8 +21,9 @@ use crate::provider::CapabilityUpdate;
 use crate::remote::close_with_server;
 use crate::remote::{
     Contexts, DEFAULT_MAXIMUM_BYTES, Handler, KEEPALIVE, OnDrop, Refusal, Rejection, RequestBody,
-    ResponseBody, Rules, apply_cors_headers, cors_preflight, empty_response, header_text,
-    json_response, read_request, request_origin, screen, sse_message, sse_response,
+    ResponseBody, ResponseHook, Rules, apply_cors_headers, apply_response_hook, cors_preflight,
+    empty_response, header_text, json_response, read_request, request_origin, screen, sse_message,
+    sse_response,
 };
 use crate::session::{DEFAULT_BUFFER_LIMIT, Session, SubscribeOptions};
 use crate::subscription::Occurrence;
@@ -83,6 +84,7 @@ pub struct HttpSurface<C> {
     app: Arc<Application<C>>,
     context: Contexts<C>,
     options: Arc<HttpOptions>,
+    on_response: Option<ResponseHook<C>>,
 }
 
 impl<C> Clone for HttpSurface<C> {
@@ -91,6 +93,7 @@ impl<C> Clone for HttpSurface<C> {
             app: self.app.clone(),
             context: self.context.clone(),
             options: self.options.clone(),
+            on_response: self.on_response.clone(),
         }
     }
 }
@@ -102,6 +105,7 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
             app,
             context: Contexts::Shared(context),
             options: Arc::new(options),
+            on_response: None,
         }
     }
 
@@ -121,7 +125,20 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
             app,
             context: Contexts::per_request(make),
             options: Arc::new(options),
+            on_response: None,
         }
+    }
+
+    /// Decorate response headers after execution and before the context drops.
+    pub fn on_response<F>(mut self, hook: F) -> Self
+    where
+        F: Fn(&http::request::Parts, http::StatusCode, &C, &mut http::HeaderMap)
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.on_response = Some(Arc::new(hook));
+        self
     }
 
     pub async fn handle(&self, request: Request<RequestBody>) -> Response<ResponseBody> {
@@ -193,8 +210,27 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
             Ok(context) => context,
             Err(refusal) => return refusal.response(),
         };
-        let session =
-            Session::with_buffer_limit(&self.app, &options.target, context, options.buffer_limit);
+        let mut response = self
+            .handle_with_context(&parts, &path, &text, &context)
+            .await;
+        apply_response_hook(self.on_response.as_ref(), &parts, &context, &mut response);
+        response
+    }
+
+    async fn handle_with_context(
+        &self,
+        parts: &http::request::Parts,
+        path: &str,
+        text: &str,
+        context: &Arc<C>,
+    ) -> Response<ResponseBody> {
+        let options = &self.options;
+        let session = Session::with_buffer_limit(
+            &self.app,
+            &options.target,
+            context.clone(),
+            options.buffer_limit,
+        );
         let close = session.clone();
         let guard = OnDrop(move || close.close());
 
@@ -205,7 +241,7 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
             }
             if path == HTTP_CAPABILITIES_STREAM_PATH {
                 #[cfg(feature = "native")]
-                close_with_server(&parts, &session);
+                close_with_server(parts, &session);
                 let updates = match session.observe(&CancellationToken::new()).await {
                     Ok(updates) => updates,
                     Err(failure) => return failure_response(&failure),
@@ -223,7 +259,7 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
                     Err(failure) => failure_response(&failure),
                 };
             }
-            return match path.as_str() {
+            return match path {
                 "/events" => json_response(
                     200,
                     &Value::Array(
@@ -251,7 +287,7 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
         let input: Value = if text.is_empty() {
             json!({})
         } else {
-            match serde_json::from_str(&text) {
+            match serde_json::from_str(text) {
                 Ok(input) => input,
                 Err(_) => return failure_response(&not_json(&session, kind, &id)),
             }
@@ -280,7 +316,7 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
                 });
                 let cursor = header_text(&parts.headers, "last-event-id").map(str::to_owned);
                 #[cfg(feature = "native")]
-                close_with_server(&parts, &session);
+                close_with_server(parts, &session);
                 let occurrences = match session
                     .open_subscription(
                         &id,
