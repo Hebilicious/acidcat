@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.41.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.40.0...@acid-cat/spec-ts@0.41.0) (2026-12-09)
+
+
+### Features
+
+* **attachments:** specify streaming attachments, model facts, and shared helpers ([#404](https://github.com/Hebilicious/acidcat/issues/404)) ([a3e75b2](https://github.com/Hebilicious/acidcat/commit/a3e75b2a1557e7da32c238e8029f7e5a47b6bd04))
+* **conform:** add attachment conformance checks, aircon examples, and documentation ([#406](https://github.com/Hebilicious/acidcat/issues/406)) ([50a85ef](https://github.com/Hebilicious/acidcat/commit/50a85efb51346b5abb267edb263f320c69997d07))
+
 ## [0.40.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.39.0...@acid-cat/spec-ts@0.40.0) (2026-12-09)
 
 
