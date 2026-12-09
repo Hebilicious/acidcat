@@ -19,8 +19,8 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use uuid::Uuid;
 
-use crate::fixture::{Fixture, fixture_app};
 use crate::workers::everystate_check;
+use crate::{fixture::Fixture, fixture_app};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transport {
@@ -63,9 +63,9 @@ pub fn action_size(action: &ScheduleAction) -> u64 {
         ScheduleAction::InvalidEcho => 3,
         ScheduleAction::Close => 4,
         ScheduleAction::Echo { text } => 5 + text.len() as u64,
-        ScheduleAction::Hold { slot } => 6 + u64::from(*slot),
-        ScheduleAction::Release { slot } => 6 + u64::from(*slot),
-        ScheduleAction::CancelCall { slot } => 6 + u64::from(*slot),
+        ScheduleAction::Hold { slot }
+        | ScheduleAction::Release { slot }
+        | ScheduleAction::CancelCall { slot } => 6 + u64::from(*slot),
         ScheduleAction::Watch { slot, mode } => {
             8 + u64::from(*slot) + u64::from(*mode == EventMode::WebSocket)
         }
@@ -83,24 +83,23 @@ pub fn schedule_size(schedule: &Schedule) -> u64 {
 }
 
 pub fn is_valid_schedule(schedule: &Schedule) -> bool {
-    if schedule.actions.is_empty() || schedule.actions.len() > 10 {
-        return false;
-    }
-    schedule.actions.iter().all(|action| match action {
-        ScheduleAction::Echo { text } => text.len() <= 24,
-        ScheduleAction::Signal { slot, value } => *slot < 4 && value.len() <= 24,
-        ScheduleAction::Hold { slot }
-        | ScheduleAction::Release { slot }
-        | ScheduleAction::CancelCall { slot }
-        | ScheduleAction::Watch { slot, .. }
-        | ScheduleAction::CancelSub { slot } => *slot < 4,
-        ScheduleAction::Ticks { count, .. } => *count <= 5,
-        ScheduleAction::Refuse
-        | ScheduleAction::Crash
-        | ScheduleAction::InvalidEcho
-        | ScheduleAction::Broken { .. }
-        | ScheduleAction::Close => true,
-    })
+    !schedule.actions.is_empty()
+        && schedule.actions.len() <= 10
+        && schedule.actions.iter().all(|action| match action {
+            ScheduleAction::Echo { text } => text.len() <= 24,
+            ScheduleAction::Signal { slot, value } => *slot < 4 && value.len() <= 24,
+            ScheduleAction::Hold { slot }
+            | ScheduleAction::Release { slot }
+            | ScheduleAction::CancelCall { slot }
+            | ScheduleAction::Watch { slot, .. }
+            | ScheduleAction::CancelSub { slot } => *slot < 4,
+            ScheduleAction::Ticks { count, .. } => *count <= 5,
+            ScheduleAction::Refuse
+            | ScheduleAction::Crash
+            | ScheduleAction::InvalidEcho
+            | ScheduleAction::Broken { .. }
+            | ScheduleAction::Close => true,
+        })
 }
 
 const TEXTS: &[&str] = &["alpha", "beta", "hello", "", "x-1", "café"];
@@ -152,11 +151,9 @@ fn gen_action(g: &mut Source) -> ScheduleAction {
 
 fn generate_schedule(g: &mut Source) -> Schedule {
     let len = g.int(1usize..=8);
-    let mut actions = Vec::with_capacity(len);
-    for _ in 0..len {
-        actions.push(gen_action(g));
+    Schedule {
+        actions: (0..len).map(|_| gen_action(g)).collect(),
     }
-    Schedule { actions }
 }
 
 fn shrink_schedule(
@@ -314,6 +311,8 @@ impl InProcessRustServer {
 }
 
 type HttpClient = Client<hyper_util::client::legacy::connect::HttpConnector, Full<Bytes>>;
+type WsStream =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 fn make_client() -> HttpClient {
     Client::builder(TokioExecutor::new()).build_http()
@@ -331,8 +330,18 @@ impl Trace {
         }
     }
 
-    fn push(&self, step: Value) {
-        self.steps.lock().unwrap().push(step);
+    fn step(&self, action: &str, id: &str) {
+        self.steps
+            .lock()
+            .unwrap()
+            .push(json!({ "action": action, "id": id }));
+    }
+
+    fn step_val(&self, action: &str, id: &str, value: &str) {
+        self.steps
+            .lock()
+            .unwrap()
+            .push(json!({ "action": action, "id": id, "value": value }));
     }
 
     fn snapshot(&self) -> Vec<Value> {
@@ -351,6 +360,126 @@ fn outcome_name(outcome: &Value) -> String {
         .to_owned()
 }
 
+fn json_post(url: &str, body: &Value) -> Result<Request<Full<Bytes>>, String> {
+    let bytes = serde_json::to_vec(body).expect("serialize request JSON");
+    Request::builder()
+        .method(Method::POST)
+        .uri(url)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Full::new(Bytes::from(bytes)))
+        .map_err(|err| format!("build request: {err}"))
+}
+
+fn mcp_post(
+    url: &str,
+    method: &str,
+    name: &str,
+    arguments: &Value,
+) -> Result<Request<Full<Bytes>>, String> {
+    let payload = json!({
+        "jsonrpc": "2.0",
+        "id": Uuid::new_v4().to_string(),
+        "method": method,
+        "params": {
+            "name": name,
+            "arguments": arguments,
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+            }
+        }
+    });
+    let bytes = serde_json::to_vec(&payload).expect("serialize mcp request");
+    Request::builder()
+        .method(Method::POST)
+        .uri(url)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("MCP-Protocol-Version", "2026-07-28")
+        .header("Mcp-Method", method)
+        .header("Mcp-Name", name)
+        .body(Full::new(Bytes::from(bytes)))
+        .map_err(|err| format!("build mcp request: {err}"))
+}
+
+fn response_is_sse(resp: &hyper::Response<hyper::body::Incoming>) -> bool {
+    resp.headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/event-stream"))
+}
+
+fn drain_sse_frames(buffer: &mut String, mut on_frame: impl FnMut(&str, &str)) {
+    *buffer = buffer.replace("\r\n", "\n");
+    while let Some(idx) = buffer.find("\n\n") {
+        let raw = buffer[..idx].to_owned();
+        *buffer = buffer[idx + 2..].to_owned();
+        let mut event_name = String::new();
+        let mut data_lines = Vec::new();
+        for line in raw.lines() {
+            if line.starts_with(':') || line.is_empty() {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("event:") {
+                event_name = rest.trim().to_owned();
+            } else if let Some(rest) = line.strip_prefix("data:") {
+                data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_owned());
+            }
+        }
+        if !event_name.is_empty() || !data_lines.is_empty() {
+            on_frame(&event_name, &data_lines.join("\n"));
+        }
+    }
+}
+
+async fn read_sse_stream(
+    resp: hyper::Response<hyper::body::Incoming>,
+    mut on_frame: impl FnMut(&str, &str),
+) -> Result<(), String> {
+    let mut body = resp.into_body();
+    let mut buffer = String::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|err| format!("sse frame error: {err}"))?;
+        if let Some(data) = frame.data_ref() {
+            buffer.push_str(&String::from_utf8_lossy(data));
+            drain_sse_frames(&mut buffer, &mut on_frame);
+        }
+    }
+    Ok(())
+}
+
+async fn ws_send_json(ws: &mut WsStream, msg: &Value) -> Result<(), String> {
+    ws.send(WsMessage::Text(msg.to_string().into()))
+        .await
+        .map_err(|err| format!("ws send: {err}"))
+}
+
+async fn connect_ws(http_base: &str) -> Result<WsStream, String> {
+    let ws_url = format!("{}/events", http_base.replacen("http://", "ws://", 1));
+    let mut req = ws_url
+        .into_client_request()
+        .map_err(|err| format!("ws request: {err}"))?;
+    req.headers_mut().insert(
+        "Sec-WebSocket-Protocol",
+        HeaderValue::from_static("acidcat.events.v1"),
+    );
+    let (mut ws, _) = tokio_tungstenite::connect_async(req)
+        .await
+        .map_err(|err| format!("ws connect: {err}"))?;
+    ws_send_json(&mut ws, &json!({ "type": "connection_init" })).await?;
+    let ack = ws
+        .next()
+        .await
+        .ok_or("ws closed before connection_ack")?
+        .map_err(|err| format!("ws ack read: {err}"))?;
+    let ack_json: Value = serde_json::from_str(ack.to_text().map_err(|e| format!("{e}"))?)
+        .map_err(|err| format!("ws ack parse: {err}"))?;
+    if ack_json["type"] != "connection_ack" {
+        return Err(format!("expected connection_ack, got {ack_json}"));
+    }
+    Ok(ws)
+}
+
 async fn invoke_http(
     client: &HttpClient,
     base: &str,
@@ -358,15 +487,8 @@ async fn invoke_http(
     input: &Value,
 ) -> Result<Value, String> {
     let url = format!("{base}/capabilities/{id}");
-    let body = serde_json::to_vec(input).expect("serialize input");
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri(&url)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Full::new(Bytes::from(body)))
-        .map_err(|err| format!("build request: {err}"))?;
     let resp = client
-        .request(req)
+        .request(json_post(&url, input)?)
         .await
         .map_err(|err| format!("http request {url}: {err}"))?;
     let bytes = resp
@@ -389,33 +511,8 @@ async fn invoke_mcp(
     id: &str,
     input: &Value,
 ) -> Result<Value, String> {
-    let rpc_id = Uuid::new_v4().to_string();
-    let payload = json!({
-        "jsonrpc": "2.0",
-        "id": rpc_id,
-        "method": "tools/call",
-        "params": {
-            "name": id,
-            "arguments": input,
-            "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-            }
-        }
-    });
-    let body = serde_json::to_vec(&payload).expect("serialize mcp request");
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri(url)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::ACCEPT, "application/json, text/event-stream")
-        .header("MCP-Protocol-Version", "2026-07-28")
-        .header("Mcp-Method", "tools/call")
-        .header("Mcp-Name", id)
-        .body(Full::new(Bytes::from(body)))
-        .map_err(|err| format!("build mcp request: {err}"))?;
     let resp = client
-        .request(req)
+        .request(mcp_post(url, "tools/call", id, input)?)
         .await
         .map_err(|err| format!("mcp request {id}: {err}"))?;
     let bytes = resp
@@ -444,15 +541,16 @@ async fn invoke_mcp(
             return Ok(json!({ "ok": true, "value": val }));
         }
         let text = result["content"][0]["text"].as_str().unwrap_or("{}");
-        let parsed: Value = serde_json::from_str(text).unwrap_or(json!({ "kind": "internal" }));
-        return Ok(parsed);
+        return Ok(serde_json::from_str(text).unwrap_or(json!({ "kind": "internal" })));
     }
     if let Some(err) = rpc.get("error") {
         let code = err.get("code").and_then(Value::as_i64).unwrap_or(0);
-        if code == -32602 {
-            return Ok(json!({ "kind": "unknown-capability", "message": err["message"] }));
-        }
-        return Ok(json!({ "kind": "internal", "message": err["message"] }));
+        let kind = if code == -32602 {
+            "unknown-capability"
+        } else {
+            "internal"
+        };
+        return Ok(json!({ "kind": kind, "message": err["message"] }));
     }
     Err(format!("unexpected MCP response: {rpc}"))
 }
@@ -470,41 +568,6 @@ async fn invoke(
     }
 }
 
-async fn read_sse_stream(
-    resp: hyper::Response<hyper::body::Incoming>,
-    mut on_frame: impl FnMut(&str, &str),
-) -> Result<(), String> {
-    let mut body = resp.into_body();
-    let mut buffer = String::new();
-    while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|err| format!("sse frame error: {err}"))?;
-        if let Some(data) = frame.data_ref() {
-            buffer.push_str(&String::from_utf8_lossy(data));
-            buffer = buffer.replace("\r\n", "\n");
-            while let Some(idx) = buffer.find("\n\n") {
-                let raw = buffer[..idx].to_owned();
-                buffer = buffer[idx + 2..].to_owned();
-                let mut event_name = String::new();
-                let mut data_lines = Vec::new();
-                for line in raw.lines() {
-                    if line.starts_with(':') || line.is_empty() {
-                        continue;
-                    }
-                    if let Some(rest) = line.strip_prefix("event:") {
-                        event_name = rest.trim().to_owned();
-                    } else if let Some(rest) = line.strip_prefix("data:") {
-                        data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_owned());
-                    }
-                }
-                if !event_name.is_empty() || !data_lines.is_empty() {
-                    on_frame(&event_name, &data_lines.join("\n"));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 async fn run_http_sse_finite(
     client: &HttpClient,
     base: &str,
@@ -513,26 +576,14 @@ async fn run_http_sse_finite(
     sub_id: &str,
     trace: &Trace,
 ) -> Result<Vec<Value>, String> {
-    trace.push(json!({ "action": "Subscribe", "id": sub_id }));
+    trace.step("Subscribe", sub_id);
     let url = format!("{base}/events/{event}");
-    let body = serde_json::to_vec(input).expect("serialize event input");
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri(&url)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Full::new(Bytes::from(body)))
-        .map_err(|err| format!("build sse request: {err}"))?;
     let resp = client
-        .request(req)
+        .request(json_post(&url, input)?)
         .await
         .map_err(|err| format!("sse request {url}: {err}"))?;
     let status = resp.status().as_u16();
-    let is_sse = resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/event-stream"));
-    if status != 200 || !is_sse {
+    if status != 200 || !response_is_sse(&resp) {
         let bytes = resp
             .into_body()
             .collect()
@@ -540,28 +591,22 @@ async fn run_http_sse_finite(
             .map_err(|err| format!("read error body: {err}"))?
             .to_bytes();
         let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(json!({ "kind": "internal" }));
-        trace.push(
-            json!({ "action": "SubscriptionFails", "id": sub_id, "value": outcome_name(&parsed) }),
-        );
+        trace.step_val("SubscriptionFails", sub_id, &outcome_name(&parsed));
         return Err(format!(
             "subscription failed with status {status}: {parsed}"
         ));
     }
-    trace.push(json!({ "action": "SubscriptionStarts", "id": sub_id }));
+    trace.step("SubscriptionStarts", sub_id);
     let mut payloads = Vec::new();
     read_sse_stream(resp, |event_name, data| match event_name {
         "next" => {
-            trace.push(json!({ "action": "Occurrence", "id": sub_id }));
+            trace.step("Occurrence", sub_id);
             if let Ok(occ) = serde_json::from_str::<Value>(data) {
                 payloads.push(occ["data"].clone());
             }
         }
-        "complete" => {
-            trace.push(json!({ "action": "SubscriptionEnds", "id": sub_id, "value": "complete" }));
-        }
-        "error" => {
-            trace.push(json!({ "action": "SubscriptionEnds", "id": sub_id, "value": "internal" }));
-        }
+        "complete" => trace.step_val("SubscriptionEnds", sub_id, "complete"),
+        "error" => trace.step_val("SubscriptionEnds", sub_id, "internal"),
         _ => {}
     })
     .await?;
@@ -576,49 +621,19 @@ async fn run_mcp_sse_finite(
     sub_id: &str,
     trace: &Trace,
 ) -> Result<Vec<Value>, String> {
-    trace.push(json!({ "action": "Subscribe", "id": sub_id }));
-    let rpc_id = Uuid::new_v4().to_string();
-    let payload = json!({
-        "jsonrpc": "2.0",
-        "id": rpc_id,
-        "method": "events/stream",
-        "params": {
-            "name": event,
-            "arguments": input,
-            "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-            }
-        }
-    });
-    let body = serde_json::to_vec(&payload).expect("serialize mcp sse request");
-    let req = Request::builder()
-        .method(Method::POST)
-        .uri(url)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header(header::ACCEPT, "application/json, text/event-stream")
-        .header("MCP-Protocol-Version", "2026-07-28")
-        .header("Mcp-Method", "events/stream")
-        .header("Mcp-Name", event)
-        .body(Full::new(Bytes::from(body)))
-        .map_err(|err| format!("build mcp sse request: {err}"))?;
+    trace.step("Subscribe", sub_id);
     let resp = client
-        .request(req)
+        .request(mcp_post(url, "events/stream", event, input)?)
         .await
         .map_err(|err| format!("mcp sse request {event}: {err}"))?;
-    let is_sse = resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/event-stream"));
-    if !is_sse {
+    if !response_is_sse(&resp) {
         let bytes = resp
             .into_body()
             .collect()
             .await
             .map_err(|err| format!("read mcp error body: {err}"))?
             .to_bytes();
-        trace.push(json!({ "action": "SubscriptionFails", "id": sub_id, "value": "internal" }));
+        trace.step_val("SubscriptionFails", sub_id, "internal");
         return Err(format!(
             "mcp events/stream did not return SSE: {}",
             String::from_utf8_lossy(&bytes)
@@ -626,34 +641,32 @@ async fn run_mcp_sse_finite(
     }
     let mut payloads = Vec::new();
     let mut started = false;
-    read_sse_stream(resp, |_event_name, data| {
+    read_sse_stream(resp, |_, data| {
         let Ok(msg) = serde_json::from_str::<Value>(data) else {
             return;
         };
         if let Some(method) = msg.get("method").and_then(Value::as_str) {
             if method == "notifications/events/active" {
                 started = true;
-                trace.push(json!({ "action": "SubscriptionStarts", "id": sub_id }));
+                trace.step("SubscriptionStarts", sub_id);
             } else if method == "notifications/events/event" {
-                trace.push(json!({ "action": "Occurrence", "id": sub_id }));
+                trace.step("Occurrence", sub_id);
                 payloads.push(msg["params"]["data"].clone());
             }
         } else if msg.get("id").is_some() {
-            if msg.get("error").is_some() {
-                if started {
-                    trace.push(
-                        json!({ "action": "SubscriptionEnds", "id": sub_id, "value": "internal" }),
-                    );
-                } else {
-                    trace.push(
-                        json!({ "action": "SubscriptionFails", "id": sub_id, "value": "internal" }),
-                    );
-                }
+            let (action, val) = if msg.get("error").is_some() {
+                (
+                    if started {
+                        "SubscriptionEnds"
+                    } else {
+                        "SubscriptionFails"
+                    },
+                    "internal",
+                )
             } else {
-                trace.push(
-                    json!({ "action": "SubscriptionEnds", "id": sub_id, "value": "complete" }),
-                );
-            }
+                ("SubscriptionEnds", "complete")
+            };
+            trace.step_val(action, sub_id, val);
         }
     })
     .await?;
@@ -667,87 +680,46 @@ async fn run_ws_finite(
     sub_id: &str,
     trace: &Trace,
 ) -> Result<Vec<Value>, String> {
-    let ws_url = format!("{}/events", http_base.replacen("http://", "ws://", 1));
-    let mut req = ws_url
-        .into_client_request()
-        .map_err(|err| format!("ws request: {err}"))?;
-    req.headers_mut().insert(
-        "Sec-WebSocket-Protocol",
-        HeaderValue::from_static("acidcat.events.v1"),
-    );
-    let (mut ws, _) = tokio_tungstenite::connect_async(req)
-        .await
-        .map_err(|err| format!("ws connect: {err}"))?;
-    ws.send(WsMessage::Text(
-        json!({ "type": "connection_init" }).to_string().into(),
-    ))
-    .await
-    .map_err(|err| format!("ws init send: {err}"))?;
-    let ack = ws
-        .next()
-        .await
-        .ok_or("ws closed before connection_ack")?
-        .map_err(|err| format!("ws ack read: {err}"))?;
-    let ack_json: Value = serde_json::from_str(ack.to_text().map_err(|e| format!("{e}"))?)
-        .map_err(|err| format!("ws ack parse: {err}"))?;
-    if ack_json["type"] != "connection_ack" {
-        return Err(format!("expected connection_ack, got {ack_json}"));
-    }
-
-    trace.push(json!({ "action": "Subscribe", "id": sub_id }));
-    ws.send(WsMessage::Text(
-        json!({
-            "type": "subscribe",
-            "id": sub_id,
-            "event": event,
-            "input": input
-        })
-        .to_string()
-        .into(),
-    ))
-    .await
-    .map_err(|err| format!("ws subscribe send: {err}"))?;
+    let mut ws = connect_ws(http_base).await?;
+    trace.step("Subscribe", sub_id);
+    ws_send_json(
+        &mut ws,
+        &json!({ "type": "subscribe", "id": sub_id, "event": event, "input": input }),
+    )
+    .await?;
 
     let mut payloads = Vec::new();
     let mut started = false;
     while let Some(msg) = ws.next().await {
-        let msg = msg.map_err(|err| format!("ws read: {err}"))?;
-        let WsMessage::Text(text) = msg else {
+        let WsMessage::Text(text) = msg.map_err(|err| format!("ws read: {err}"))? else {
             continue;
         };
         let parsed: Value = serde_json::from_str(&text)
             .map_err(|err| format!("ws message parse: {err}: {text}"))?;
         match parsed["type"].as_str() {
             Some("ping") => {
-                let _ = ws
-                    .send(WsMessage::Text(
-                        json!({ "type": "pong" }).to_string().into(),
-                    ))
-                    .await;
+                let _ = ws_send_json(&mut ws, &json!({ "type": "pong" })).await;
             }
             Some("subscribed") => {
                 started = true;
-                trace.push(json!({ "action": "SubscriptionStarts", "id": sub_id }));
+                trace.step("SubscriptionStarts", sub_id);
             }
             Some("next") => {
-                trace.push(json!({ "action": "Occurrence", "id": sub_id }));
+                trace.step("Occurrence", sub_id);
                 payloads.push(parsed["payload"]["data"].clone());
             }
             Some("complete") => {
-                trace.push(
-                    json!({ "action": "SubscriptionEnds", "id": sub_id, "value": "complete" }),
-                );
+                trace.step_val("SubscriptionEnds", sub_id, "complete");
                 break;
             }
             Some("error") => {
                 if started {
-                    trace.push(
-                        json!({ "action": "SubscriptionEnds", "id": sub_id, "value": "internal" }),
-                    );
+                    trace.step_val("SubscriptionEnds", sub_id, "internal");
                 } else {
-                    let kind = outcome_name(&parsed["payload"]);
-                    trace.push(
-                        json!({ "action": "SubscriptionFails", "id": sub_id, "value": kind }),
+                    trace.step_val(
+                        "SubscriptionFails",
+                        sub_id,
+                        &outcome_name(&parsed["payload"]),
                     );
                 }
                 break;
@@ -757,6 +729,30 @@ async fn run_ws_finite(
     }
     let _ = ws.close(None).await;
     Ok(payloads)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_finite_event(
+    client: &HttpClient,
+    transport: Transport,
+    mode: EventMode,
+    endpoint: &str,
+    event: &str,
+    input: &Value,
+    sub_id: &str,
+    trace: &Trace,
+) -> Result<Vec<Value>, String> {
+    match (transport, mode) {
+        (Transport::Http, EventMode::Sse) => {
+            run_http_sse_finite(client, endpoint, event, input, sub_id, trace).await
+        }
+        (Transport::Http, EventMode::WebSocket) => {
+            run_ws_finite(endpoint, event, input, sub_id, trace).await
+        }
+        (Transport::Mcp, _) => {
+            run_mcp_sse_finite(client, endpoint, event, input, sub_id, trace).await
+        }
+    }
 }
 
 async fn wait_until<F, Fut>(what: &str, mut check: F) -> Result<(), String>
@@ -776,6 +772,24 @@ where
     }
 }
 
+async fn wait_for_key(
+    client: &HttpClient,
+    transport: Transport,
+    endpoint: &str,
+    capability: &str,
+    key: &str,
+    present: bool,
+    what: &str,
+) -> Result<(), String> {
+    wait_until(what, || async {
+        let res = invoke(client, transport, endpoint, capability, &json!({})).await?;
+        Ok(res["value"]["keys"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(key)) == present))
+    })
+    .await
+}
+
 struct ActiveHold {
     call_id: String,
     key: String,
@@ -789,6 +803,132 @@ struct ActiveWatch {
     cancel_tx: Option<oneshot::Sender<()>>,
     received: Arc<Mutex<Vec<String>>>,
     join: tokio::task::JoinHandle<()>,
+}
+
+async fn run_watch_task(
+    transport: Transport,
+    use_ws: bool,
+    endpoint: String,
+    key: String,
+    sid: String,
+    trace: Trace,
+    received: Arc<Mutex<Vec<String>>>,
+    mut started_tx: Option<oneshot::Sender<()>>,
+    mut cancel_rx: oneshot::Receiver<()>,
+) {
+    let mut started = false;
+    let mark_started = |started: &mut bool, started_tx: &mut Option<oneshot::Sender<()>>| {
+        *started = true;
+        trace.step("SubscriptionStarts", &sid);
+        if let Some(tx) = started_tx.take() {
+            let _ = tx.send(());
+        }
+    };
+
+    if use_ws {
+        let Ok(mut ws) = connect_ws(&endpoint).await else {
+            return;
+        };
+        let _ = ws_send_json(
+            &mut ws,
+            &json!({ "type": "subscribe", "id": sid, "event": "fixture.watch", "input": { "key": key } }),
+        )
+        .await;
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut cancel_rx => {
+                    let _ = ws_send_json(&mut ws, &json!({ "type": "complete", "id": sid })).await;
+                    let _ = ws.close(None).await;
+                    let action = if started { "SubscriptionEnds" } else { "SubscriptionFails" };
+                    trace.step_val(action, &sid, "cancelled");
+                    break;
+                }
+                msg = ws.next() => {
+                    let Some(Ok(WsMessage::Text(text))) = msg else { break };
+                    let Ok(parsed) = serde_json::from_str::<Value>(&text) else { continue };
+                    match parsed["type"].as_str() {
+                        Some("ping") => {
+                            let _ = ws_send_json(&mut ws, &json!({ "type": "pong" })).await;
+                        }
+                        Some("subscribed") => mark_started(&mut started, &mut started_tx),
+                        Some("next") => {
+                            trace.step("Occurrence", &sid);
+                            if let Some(val) = parsed["payload"]["data"]["value"].as_str() {
+                                received.lock().unwrap().push(val.to_owned());
+                            }
+                        }
+                        Some("complete") => {
+                            trace.step_val("SubscriptionEnds", &sid, "complete");
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    let client = make_client();
+    let req = match transport {
+        Transport::Http => json_post(
+            &format!("{endpoint}/events/fixture.watch"),
+            &json!({ "key": key }),
+        ),
+        Transport::Mcp => mcp_post(
+            &endpoint,
+            "events/stream",
+            "fixture.watch",
+            &json!({ "key": key }),
+        ),
+    };
+    let Ok(req) = req else { return };
+    let Ok(resp) = client.request(req).await else {
+        return;
+    };
+    if transport == Transport::Http {
+        mark_started(&mut started, &mut started_tx);
+    }
+    let mut body = resp.into_body();
+    let mut buffer = String::new();
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut cancel_rx => {
+                drop(body);
+                let action = if started { "SubscriptionEnds" } else { "SubscriptionFails" };
+                trace.step_val(action, &sid, "cancelled");
+                break;
+            }
+            frame = body.frame() => {
+                let Some(Ok(frame)) = frame else { break };
+                let Some(data) = frame.data_ref() else { continue };
+                buffer.push_str(&String::from_utf8_lossy(data));
+                drain_sse_frames(&mut buffer, |ev, text| {
+                    if transport == Transport::Http && ev == "next" {
+                        trace.step("Occurrence", &sid);
+                        if let Ok(occ) = serde_json::from_str::<Value>(text)
+                            && let Some(val) = occ["data"]["value"].as_str()
+                        {
+                            received.lock().unwrap().push(val.to_owned());
+                        }
+                    } else if transport == Transport::Mcp
+                        && let Ok(msg) = serde_json::from_str::<Value>(text)
+                    {
+                        if msg["method"] == "notifications/events/active" {
+                            mark_started(&mut started, &mut started_tx);
+                        } else if msg["method"] == "notifications/events/event" {
+                            trace.step("Occurrence", &sid);
+                            if let Some(val) = msg["params"]["data"]["value"].as_str() {
+                                received.lock().unwrap().push(val.to_owned());
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
 }
 
 pub async fn run_schedule(
@@ -811,9 +951,9 @@ pub async fn run_schedule(
                 ScheduleAction::Echo { text } => {
                     call_seq += 1;
                     let cid = format!("e{call_seq}");
-                    session_trace.push(json!({ "action": "Call", "id": cid }));
+                    session_trace.step("Call", &cid);
                     let outcome = invoke(&client, transport, endpoint, "fixture.echo", &json!({ "text": text })).await?;
-                    session_trace.push(json!({ "action": "CallEnds", "id": cid, "value": outcome_name(&outcome) }));
+                    session_trace.step_val("CallEnds", &cid, &outcome_name(&outcome));
                     if outcome != json!({ "ok": true, "value": { "text": text } }) {
                         return Err(format!("fixture.echo({text:?}) returned {outcome}"));
                     }
@@ -821,9 +961,9 @@ pub async fn run_schedule(
                 ScheduleAction::Refuse => {
                     call_seq += 1;
                     let cid = format!("r{call_seq}");
-                    session_trace.push(json!({ "action": "Call", "id": cid }));
+                    session_trace.step("Call", &cid);
                     let outcome = invoke(&client, transport, endpoint, "fixture.refuse", &json!({})).await?;
-                    session_trace.push(json!({ "action": "CallEnds", "id": cid, "value": outcome_name(&outcome) }));
+                    session_trace.step_val("CallEnds", &cid, &outcome_name(&outcome));
                     if outcome.get("ok") != Some(&json!(false))
                         || outcome["error"]["_tag"] != json!("Refused")
                     {
@@ -833,9 +973,9 @@ pub async fn run_schedule(
                 ScheduleAction::Crash => {
                     call_seq += 1;
                     let cid = format!("x{call_seq}");
-                    session_trace.push(json!({ "action": "Call", "id": cid }));
+                    session_trace.step("Call", &cid);
                     let outcome = invoke(&client, transport, endpoint, "fixture.crash", &json!({})).await?;
-                    session_trace.push(json!({ "action": "CallEnds", "id": cid, "value": outcome_name(&outcome) }));
+                    session_trace.step_val("CallEnds", &cid, &outcome_name(&outcome));
                     if outcome["kind"] != json!("internal") {
                         return Err(format!("fixture.crash returned {outcome}"));
                     }
@@ -847,9 +987,9 @@ pub async fn run_schedule(
                         .ok_or_else(|| format!("fixture.starts missing echo count: {before}"))?;
                     call_seq += 1;
                     let cid = format!("i{call_seq}");
-                    session_trace.push(json!({ "action": "Call", "id": cid }));
+                    session_trace.step("Call", &cid);
                     let outcome = invoke(&client, transport, endpoint, "fixture.echo", &json!({ "text": 0 })).await?;
-                    session_trace.push(json!({ "action": "CallEnds", "id": cid, "value": outcome_name(&outcome) }));
+                    session_trace.step_val("CallEnds", &cid, &outcome_name(&outcome));
                     if outcome["kind"] != json!("invalid-input") {
                         return Err(format!("invalid fixture.echo returned {outcome}"));
                     }
@@ -870,39 +1010,40 @@ pub async fn run_schedule(
                     call_seq += 1;
                     let cid = format!("h{call_seq}");
                     let key = format!("hold-{run_id}-{slot}-{call_seq}");
-                    hold_trace.push(json!({ "action": "Call", "id": cid }));
+                    hold_trace.step("Call", &cid);
                     let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
-                    let client_clone = make_client();
-                    let endpoint_clone = endpoint.to_owned();
-                    let key_clone = key.clone();
-                    let cid_clone = cid.clone();
-                    let trace_clone = hold_trace.clone();
+                    let (endpoint_clone, key_clone, cid_clone, trace_clone) = (
+                        endpoint.to_owned(),
+                        key.clone(),
+                        cid.clone(),
+                        hold_trace.clone(),
+                    );
                     let join = tokio::spawn(async move {
+                        let client_clone = make_client();
                         let hold_input = json!({ "key": key_clone });
                         tokio::select! {
                             biased;
                             _ = cancel_rx => {
-                                trace_clone.push(json!({ "action": "CallEnds", "id": cid_clone, "value": "cancelled" }));
+                                trace_clone.step_val("CallEnds", &cid_clone, "cancelled");
                                 Ok(None)
                             }
                             res = invoke(&client_clone, transport, &endpoint_clone, "fixture.hold", &hold_input) => {
-                                match res {
-                                    Ok(outcome) => {
-                                        trace_clone.push(json!({ "action": "CallEnds", "id": cid_clone, "value": outcome_name(&outcome) }));
-                                        Ok(Some(outcome))
-                                    }
-                                    Err(err) => Err(err),
-                                }
+                                res.map(|outcome| {
+                                    trace_clone.step_val("CallEnds", &cid_clone, &outcome_name(&outcome));
+                                    Some(outcome)
+                                })
                             }
                         }
                     });
-                    let key_wait = key.clone();
-                    wait_until("fixture.hold key appears in fixture.held", || async {
-                        let held = invoke(&client, transport, endpoint, "fixture.held", &json!({})).await?;
-                        Ok(held["value"]["keys"]
-                            .as_array()
-                            .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(key_wait.as_str()))))
-                    })
+                    wait_for_key(
+                        &client,
+                        transport,
+                        endpoint,
+                        "fixture.held",
+                        &key,
+                        true,
+                        "fixture.hold key appears in fixture.held",
+                    )
                     .await?;
                     active_holds.insert(
                         *slot,
@@ -918,7 +1059,7 @@ pub async fn run_schedule(
                     let Some(hold) = active_holds.remove(slot) else {
                         continue;
                     };
-                    hold_trace.push(json!({ "action": "Release", "id": hold.call_id }));
+                    hold_trace.step("Release", &hold.call_id);
                     let _ = invoke(
                         &client,
                         transport,
@@ -943,20 +1084,22 @@ pub async fn run_schedule(
                     let Some(mut hold) = active_holds.remove(slot) else {
                         continue;
                     };
-                    hold_trace.push(json!({ "action": "CancelCall", "id": hold.call_id }));
+                    hold_trace.step("CancelCall", &hold.call_id);
                     if let Some(tx) = hold.cancel_tx.take() {
                         let _ = tx.send(());
                     }
                     let _ = tokio::time::timeout(Duration::from_secs(5), hold.join)
                         .await
                         .map_err(|_| format!("cancelled hold {} did not stop", hold.key))?;
-                    let key_wait = hold.key.clone();
-                    wait_until("cancelled hold key disappears from fixture.held", || async {
-                        let held = invoke(&client, transport, endpoint, "fixture.held", &json!({})).await?;
-                        Ok(held["value"]["keys"]
-                            .as_array()
-                            .is_some_and(|arr| !arr.iter().any(|v| v.as_str() == Some(key_wait.as_str()))))
-                    })
+                    wait_for_key(
+                        &client,
+                        transport,
+                        endpoint,
+                        "fixture.held",
+                        &hold.key,
+                        false,
+                        "cancelled hold key disappears from fixture.held",
+                    )
                     .await?;
                 }
                 ScheduleAction::Watch { slot, mode } => {
@@ -969,188 +1112,31 @@ pub async fn run_schedule(
                     let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
                     let (started_tx, started_rx) = oneshot::channel::<()>();
                     let received = Arc::new(Mutex::new(Vec::<String>::new()));
-                    let received_clone = received.clone();
-                    let endpoint_clone = endpoint.to_owned();
-                    let key_clone = key.clone();
-                    let sid_clone = sid.clone();
-                    let trace_clone = session_trace.clone();
                     let use_ws = transport == Transport::Http && *mode == EventMode::WebSocket;
-                    trace_clone.push(json!({ "action": "Subscribe", "id": sid }));
-                    let join = tokio::spawn(async move {
-                        let mut started_tx = Some(started_tx);
-                        let mut started = false;
-                        if use_ws {
-                            let ws_url = format!("{}/events", endpoint_clone.replacen("http://", "ws://", 1));
-                            let Ok(mut req) = ws_url.into_client_request() else { return };
-                            req.headers_mut().insert(
-                                "Sec-WebSocket-Protocol",
-                                HeaderValue::from_static("acidcat.events.v1"),
-                            );
-                            let Ok((mut ws, _)) = tokio_tungstenite::connect_async(req).await else { return };
-                            let _ = ws.send(WsMessage::Text(json!({ "type": "connection_init" }).to_string().into())).await;
-                            let _ = ws.next().await;
-                            let _ = ws.send(WsMessage::Text(
-                                json!({ "type": "subscribe", "id": sid_clone, "event": "fixture.watch", "input": { "key": key_clone } })
-                                    .to_string()
-                                    .into(),
-                            )).await;
-                            let mut cancel_rx = cancel_rx;
-                            loop {
-                                tokio::select! {
-                                    biased;
-                                    _ = &mut cancel_rx => {
-                                        let _ = ws.send(WsMessage::Text(json!({ "type": "complete", "id": sid_clone }).to_string().into())).await;
-                                        let _ = ws.close(None).await;
-                                        let action = if started { "SubscriptionEnds" } else { "SubscriptionFails" };
-                                        trace_clone.push(json!({ "action": action, "id": sid_clone, "value": "cancelled" }));
-                                        break;
-                                    }
-                                    msg = ws.next() => {
-                                        let Some(Ok(WsMessage::Text(text))) = msg else { break };
-                                        let Ok(parsed) = serde_json::from_str::<Value>(&text) else { continue };
-                                        match parsed["type"].as_str() {
-                                            Some("ping") => {
-                                                let _ = ws.send(WsMessage::Text(json!({ "type": "pong" }).to_string().into())).await;
-                                            }
-                                            Some("subscribed") => {
-                                                started = true;
-                                                trace_clone.push(json!({ "action": "SubscriptionStarts", "id": sid_clone }));
-                                                if let Some(tx) = started_tx.take() {
-                                                    let _ = tx.send(());
-                                                }
-                                            }
-                                            Some("next") => {
-                                                trace_clone.push(json!({ "action": "Occurrence", "id": sid_clone }));
-                                                if let Some(val) = parsed["payload"]["data"]["value"].as_str() {
-                                                    received_clone.lock().unwrap().push(val.to_owned());
-                                                }
-                                            }
-                                            Some("complete") => {
-                                                trace_clone.push(json!({ "action": "SubscriptionEnds", "id": sid_clone, "value": "complete" }));
-                                                break;
-                                            }
-                                            _ => {}
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            let client_clone = make_client();
-                            let req = match transport {
-                                Transport::Http => Request::builder()
-                                    .method(Method::POST)
-                                    .uri(format!("{endpoint_clone}/events/fixture.watch"))
-                                    .header(header::CONTENT_TYPE, "application/json")
-                                    .body(Full::new(Bytes::from(
-                                        serde_json::to_vec(&json!({ "key": key_clone })).unwrap(),
-                                    )))
-                                    .unwrap(),
-                                Transport::Mcp => {
-                                    let rpc_id = Uuid::new_v4().to_string();
-                                    Request::builder()
-                                        .method(Method::POST)
-                                        .uri(&endpoint_clone)
-                                        .header(header::CONTENT_TYPE, "application/json")
-                                        .header(header::ACCEPT, "application/json, text/event-stream")
-                                        .header("MCP-Protocol-Version", "2026-07-28")
-                                        .header("Mcp-Method", "events/stream")
-                                        .header("Mcp-Name", "fixture.watch")
-                                        .body(Full::new(Bytes::from(
-                                            serde_json::to_vec(&json!({
-                                                "jsonrpc": "2.0",
-                                                "id": rpc_id,
-                                                "method": "events/stream",
-                                                "params": {
-                                                    "name": "fixture.watch",
-                                                    "arguments": { "key": key_clone },
-                                                    "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-            }
-                                                }
-                                            }))
-                                            .unwrap(),
-                                        )))
-                                        .unwrap()
-                                }
-                            };
-                            let Ok(resp) = client_clone.request(req).await else { return };
-                            if transport == Transport::Http {
-                                started = true;
-                                trace_clone.push(json!({ "action": "SubscriptionStarts", "id": sid_clone }));
-                                if let Some(tx) = started_tx.take() {
-                                    let _ = tx.send(());
-                                }
-                            }
-                            let mut cancel_rx = cancel_rx;
-                            let mut body = resp.into_body();
-                            let mut buffer = String::new();
-                            loop {
-                                tokio::select! {
-                                    biased;
-                                    _ = &mut cancel_rx => {
-                                        drop(body);
-                                        let action = if started { "SubscriptionEnds" } else { "SubscriptionFails" };
-                                        trace_clone.push(json!({ "action": action, "id": sid_clone, "value": "cancelled" }));
-                                        break;
-                                    }
-                                    frame = body.frame() => {
-                                        let Some(Ok(frame)) = frame else { break };
-                                        let Some(data) = frame.data_ref() else { continue };
-                                        buffer.push_str(&String::from_utf8_lossy(data));
-                                        buffer = buffer.replace("\r\n", "\n");
-                                        while let Some(idx) = buffer.find("\n\n") {
-                                            let raw = buffer[..idx].to_owned();
-                                            buffer = buffer[idx + 2..].to_owned();
-                                            let mut ev = String::new();
-                                            let mut dl = Vec::new();
-                                            for line in raw.lines() {
-                                                if let Some(rest) = line.strip_prefix("event:") {
-                                                    ev = rest.trim().to_owned();
-                                                } else if let Some(rest) = line.strip_prefix("data:") {
-                                                    dl.push(rest.strip_prefix(' ').unwrap_or(rest).to_owned());
-                                                }
-                                            }
-                                            let text = dl.join("\n");
-                                            if transport == Transport::Http && ev == "next" {
-                                                trace_clone.push(json!({ "action": "Occurrence", "id": sid_clone }));
-                                                if let Ok(occ) = serde_json::from_str::<Value>(&text)
-                                                    && let Some(val) = occ["data"]["value"].as_str()
-                                                {
-                                                    received_clone.lock().unwrap().push(val.to_owned());
-                                                }
-                                            } else if transport == Transport::Mcp
-                                                && let Ok(msg) = serde_json::from_str::<Value>(&text)
-                                            {
-                                                if msg["method"] == "notifications/events/active" {
-                                                    started = true;
-                                                    trace_clone.push(json!({ "action": "SubscriptionStarts", "id": sid_clone }));
-                                                    if let Some(tx) = started_tx.take() {
-                                                        let _ = tx.send(());
-                                                    }
-                                                } else if msg["method"] == "notifications/events/event" {
-                                                    trace_clone.push(json!({ "action": "Occurrence", "id": sid_clone }));
-                                                    if let Some(val) = msg["params"]["data"]["value"].as_str() {
-                                                        received_clone.lock().unwrap().push(val.to_owned());
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    });
+                    session_trace.step("Subscribe", &sid);
+                    let join = tokio::spawn(run_watch_task(
+                        transport,
+                        use_ws,
+                        endpoint.to_owned(),
+                        key.clone(),
+                        sid.clone(),
+                        session_trace.clone(),
+                        received.clone(),
+                        Some(started_tx),
+                        cancel_rx,
+                    ));
                     let _ = tokio::time::timeout(Duration::from_secs(5), started_rx)
                         .await
                         .map_err(|_| format!("watch {key} did not start"))?;
-                    let key_wait = key.clone();
-                    wait_until("watch key appears in fixture.watching", || async {
-                        let watching = invoke(&client, transport, endpoint, "fixture.watching", &json!({})).await?;
-                        Ok(watching["value"]["keys"]
-                            .as_array()
-                            .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(key_wait.as_str()))))
-                    })
+                    wait_for_key(
+                        &client,
+                        transport,
+                        endpoint,
+                        "fixture.watching",
+                        &key,
+                        true,
+                        "watch key appears in fixture.watching",
+                    )
                     .await?;
                     active_watches.insert(
                         *slot,
@@ -1185,7 +1171,8 @@ pub async fn run_schedule(
                     let expected = value.clone();
                     wait_until("signalled occurrence received by watcher", || async {
                         let guard = recv.lock().unwrap();
-                        Ok(guard.len() > before_len && guard.last().map(String::as_str) == Some(expected.as_str()))
+                        Ok(guard.len() > before_len
+                            && guard.last().map(String::as_str) == Some(expected.as_str()))
                     })
                     .await?;
                 }
@@ -1193,61 +1180,65 @@ pub async fn run_schedule(
                     let Some(mut watch) = active_watches.remove(slot) else {
                         continue;
                     };
-                    session_trace.push(json!({ "action": "CancelSub", "id": watch.sub_id }));
+                    session_trace.step("CancelSub", &watch.sub_id);
                     if let Some(tx) = watch.cancel_tx.take() {
                         let _ = tx.send(());
                     }
                     let _ = tokio::time::timeout(Duration::from_secs(5), watch.join).await;
-                    let key_wait = watch.key.clone();
-                    wait_until("cancelled watch key disappears from fixture.watching", || async {
-                        let watching = invoke(&client, transport, endpoint, "fixture.watching", &json!({})).await?;
-                        Ok(watching["value"]["keys"]
-                            .as_array()
-                            .is_some_and(|arr| !arr.iter().any(|v| v.as_str() == Some(key_wait.as_str()))))
-                    })
+                    wait_for_key(
+                        &client,
+                        transport,
+                        endpoint,
+                        "fixture.watching",
+                        &watch.key,
+                        false,
+                        "cancelled watch key disappears from fixture.watching",
+                    )
                     .await?;
                 }
                 ScheduleAction::Ticks { count, mode } => {
                     sub_seq += 1;
                     let sid = format!("t{sub_seq}");
-                    let input = json!({ "count": count });
-                    let payloads = match (transport, mode) {
-                        (Transport::Http, EventMode::Sse) => {
-                            run_http_sse_finite(&client, endpoint, "fixture.ticks", &input, &sid, &session_trace).await?
-                        }
-                        (Transport::Http, EventMode::WebSocket) => {
-                            run_ws_finite(endpoint, "fixture.ticks", &input, &sid, &session_trace).await?
-                        }
-                        (Transport::Mcp, _) => {
-                            run_mcp_sse_finite(&client, endpoint, "fixture.ticks", &input, &sid, &session_trace).await?
-                        }
-                    };
-                    let expected: Vec<Value> = (1..=i64::from(*count)).map(|n| json!({ "n": n })).collect();
+                    let payloads = run_finite_event(
+                        &client,
+                        transport,
+                        *mode,
+                        endpoint,
+                        "fixture.ticks",
+                        &json!({ "count": count }),
+                        &sid,
+                        &session_trace,
+                    )
+                    .await?;
+                    let expected: Vec<Value> =
+                        (1..=i64::from(*count)).map(|n| json!({ "n": n })).collect();
                     if payloads != expected {
-                        return Err(format!("fixture.ticks({count}) payloads={payloads:?}, expected={expected:?}"));
+                        return Err(format!(
+                            "fixture.ticks({count}) payloads={payloads:?}, expected={expected:?}"
+                        ));
                     }
                 }
                 ScheduleAction::Broken { mode } => {
                     sub_seq += 1;
                     let sid = format!("b{sub_seq}");
-                    let payloads = match (transport, mode) {
-                        (Transport::Http, EventMode::Sse) => {
-                            run_http_sse_finite(&client, endpoint, "fixture.broken", &json!({}), &sid, &session_trace).await?
-                        }
-                        (Transport::Http, EventMode::WebSocket) => {
-                            run_ws_finite(endpoint, "fixture.broken", &json!({}), &sid, &session_trace).await?
-                        }
-                        (Transport::Mcp, _) => {
-                            run_mcp_sse_finite(&client, endpoint, "fixture.broken", &json!({}), &sid, &session_trace).await?
-                        }
-                    };
+                    let payloads = run_finite_event(
+                        &client,
+                        transport,
+                        *mode,
+                        endpoint,
+                        "fixture.broken",
+                        &json!({}),
+                        &sid,
+                        &session_trace,
+                    )
+                    .await?;
                     if payloads != vec![json!({ "n": 1 })] {
-                        return Err(format!("fixture.broken payloads={payloads:?}, expected [{{n:1}}]"));
+                        return Err(format!(
+                            "fixture.broken payloads={payloads:?}, expected [{{n:1}}]"
+                        ));
                     }
                 }
-                ScheduleAction::Close => {
-                    break;
-                }
+                ScheduleAction::Close => break,
             }
         }
         Ok(())
@@ -1255,7 +1246,7 @@ pub async fn run_schedule(
     .await;
 
     for (_, hold) in active_holds.drain() {
-        hold_trace.push(json!({ "action": "Release", "id": hold.call_id }));
+        hold_trace.step("Release", &hold.call_id);
         let _ = invoke(
             &client,
             transport,
@@ -1267,7 +1258,7 @@ pub async fn run_schedule(
         let _ = tokio::time::timeout(Duration::from_secs(3), hold.join).await;
     }
     for (_, mut watch) in active_watches.drain() {
-        session_trace.push(json!({ "action": "CancelSub", "id": watch.sub_id }));
+        session_trace.step("CancelSub", &watch.sub_id);
         if let Some(tx) = watch.cancel_tx.take() {
             let _ = tx.send(());
         }

@@ -28,6 +28,18 @@ pub enum CatalogMutation {
 }
 
 impl CatalogMutation {
+    const ALL_MUTATED: [CatalogMutation; 9] = [
+        CatalogMutation::DuplicateTarget,
+        CatalogMutation::MalformedId,
+        CatalogMutation::BlankDescription,
+        CatalogMutation::UndeclaredAudienceTarget,
+        CatalogMutation::NonObjectInput,
+        CatalogMutation::NonObjectPayload,
+        CatalogMutation::UnknownTypeRef,
+        CatalogMutation::CapabilityEventCollision,
+        CatalogMutation::EmptySurfaces,
+    ];
+
     fn rank(self) -> u64 {
         match self {
             CatalogMutation::None => 0,
@@ -54,6 +66,19 @@ pub struct TargetSpec {
     pub cli_default: Option<String>,
 }
 
+impl TargetSpec {
+    fn new(name: &str, surfaces: &[&str]) -> Self {
+        TargetSpec {
+            name: name.into(),
+            surfaces: surfaces.iter().map(|s| (*s).to_owned()).collect(),
+            description: None,
+            mcp_skills: vec![],
+            cli_aliases: vec![],
+            cli_default: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CliAliasSpec {
     pub name: String,
@@ -61,6 +86,18 @@ pub struct CliAliasSpec {
     pub target_id: String,
     pub fixed_input: Option<Map<String, Value>>,
     pub arguments: Vec<String>,
+}
+
+impl CliAliasSpec {
+    fn new(name: &str, is_event: bool, target_id: &str, arguments: &[&str]) -> Self {
+        CliAliasSpec {
+            name: name.into(),
+            is_event,
+            target_id: target_id.into(),
+            fixed_input: None,
+            arguments: arguments.iter().map(|s| (*s).to_owned()).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,18 +147,14 @@ pub struct CatalogSpec {
 }
 
 pub fn catalog_size(spec: &CatalogSpec) -> u64 {
-    let mut size: u64 = spec.mutation.rank() * 100;
-    if let Some(t) = &spec.title {
-        size += 1 + t.len() as u64;
-    }
-    if let Some(d) = &spec.description {
-        size += 1 + d.len() as u64;
-    }
+    let opt_str = |s: &Option<String>| s.as_ref().map_or(0, |v| 1 + v.len() as u64);
+    let mut size: u64 =
+        spec.mutation.rank() * 100 + opt_str(&spec.title) + opt_str(&spec.description);
     for t in &spec.targets {
         size += 5
             + t.name.len() as u64
             + t.surfaces.len() as u64
-            + t.description.as_ref().map_or(0, |d| 1 + d.len() as u64)
+            + opt_str(&t.description)
             + t.mcp_skills.len() as u64 * 2
             + t.cli_aliases.len() as u64 * 4
             + u64::from(t.cli_default.is_some());
@@ -152,150 +185,94 @@ pub fn catalog_size(spec: &CatalogSpec) -> u64 {
 }
 
 pub fn is_valid_catalog_spec(spec: &CatalogSpec) -> bool {
-    if spec.targets.is_empty() || spec.targets.len() > 5 {
-        return false;
-    }
-    if spec.capabilities.is_empty() || spec.capabilities.len() > 5 {
-        return false;
-    }
-    if spec.events.len() > 3 || spec.types.len() > 4 {
+    if spec.targets.is_empty()
+        || spec.targets.len() > 5
+        || spec.capabilities.is_empty()
+        || spec.capabilities.len() > 5
+        || spec.events.len() > 3
+        || spec.types.len() > 4
+    {
         return false;
     }
     let target_names: BTreeSet<&str> = spec.targets.iter().map(|t| t.name.as_str()).collect();
-    if target_names.len() != spec.targets.len() {
-        return false;
-    }
     let type_names: BTreeSet<&str> = spec.types.iter().map(|t| t.name.as_str()).collect();
-    if type_names.len() != spec.types.len() {
-        return false;
-    }
     let cap_ids: BTreeSet<&str> = spec.capabilities.iter().map(|c| c.id.as_str()).collect();
     let ev_ids: BTreeSet<&str> = spec.events.iter().map(|e| e.id.as_str()).collect();
-    if cap_ids.len() != spec.capabilities.len() || ev_ids.len() != spec.events.len() {
+    if target_names.len() != spec.targets.len()
+        || type_names.len() != spec.types.len()
+        || cap_ids.len() != spec.capabilities.len()
+        || ev_ids.len() != spec.events.len()
+        || !cap_ids.is_disjoint(&ev_ids)
+    {
         return false;
     }
-    if !cap_ids.is_disjoint(&ev_ids) {
+    let valid_entry = |desc: &str, aud: &[String]| {
+        !desc.trim().is_empty() && aud.iter().all(|a| target_names.contains(a.as_str()))
+    };
+    if !spec
+        .capabilities
+        .iter()
+        .all(|c| valid_entry(&c.description, &c.audience))
+        || !spec
+            .events
+            .iter()
+            .all(|e| valid_entry(&e.description, &e.audience))
+    {
         return false;
     }
-    for cap in &spec.capabilities {
-        if cap.description.trim().is_empty() {
-            return false;
-        }
-        if !cap
-            .audience
-            .iter()
-            .all(|a| target_names.contains(a.as_str()))
-        {
-            return false;
-        }
-    }
-    for ev in &spec.events {
-        if ev.description.trim().is_empty() {
-            return false;
-        }
-        if !ev
-            .audience
-            .iter()
-            .all(|a| target_names.contains(a.as_str()))
-        {
-            return false;
-        }
-    }
-    for target in &spec.targets {
-        if target.surfaces.is_empty() {
-            return false;
-        }
-        for alias in &target.cli_aliases {
-            if alias.is_event {
-                if !ev_ids.contains(alias.target_id.as_str()) {
-                    return false;
-                }
-            } else if !cap_ids.contains(alias.target_id.as_str()) {
-                return false;
-            }
-        }
-        if let Some(def) = &target.cli_default
-            && !target.cli_aliases.iter().any(|a| &a.name == def)
-        {
-            return false;
-        }
-    }
-    true
+    spec.targets.iter().all(|target| {
+        !target.surfaces.is_empty()
+            && target.cli_aliases.iter().all(|alias| {
+                let ids = if alias.is_event { &ev_ids } else { &cap_ids };
+                ids.contains(alias.target_id.as_str())
+            })
+            && target
+                .cli_default
+                .as_ref()
+                .is_none_or(|def| target.cli_aliases.iter().any(|a| &a.name == def))
+    })
 }
 
 fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
-    let title = if g.bool_with(0.6) {
-        Some(["Thermostat", "Lamp", "Sensor Hub", "Garage"][g.index(4)].to_owned())
-    } else {
-        None
-    };
-    let description = if g.bool_with(0.6) {
-        Some("Control a small device.".to_owned())
-    } else {
-        None
-    };
+    let title = g
+        .bool_with(0.6)
+        .then(|| ["Thermostat", "Lamp", "Sensor Hub", "Garage"][g.index(4)].to_owned());
+    let description = g.bool_with(0.6).then(|| "Control a small device.".into());
 
     let mut targets = Vec::new();
-    let include_cli = g.bool_with(0.75);
-    let include_mcp = g.bool_with(0.75);
-    let include_api = g.bool_with(0.65);
-    let include_app = g.bool_with(0.5);
-
+    let (include_cli, include_mcp, include_api, include_app) = (
+        g.bool_with(0.75),
+        g.bool_with(0.75),
+        g.bool_with(0.65),
+        g.bool_with(0.5),
+    );
     if include_cli || (!include_mcp && !include_api && !include_app) {
-        targets.push(TargetSpec {
-            name: "cli".into(),
-            surfaces: vec!["cli".into()],
-            description: if g.bool_with(0.4) {
-                Some("Operators on the command line.".into())
-            } else {
-                None
-            },
-            mcp_skills: vec![],
-            cli_aliases: vec![],
-            cli_default: None,
-        });
+        let mut t = TargetSpec::new("cli", &["cli"]);
+        t.description = g
+            .bool_with(0.4)
+            .then(|| "Operators on the command line.".into());
+        targets.push(t);
     }
     if include_mcp {
-        let mut mcp_skills = Vec::new();
+        let mut t = TargetSpec::new("mcp", &["mcp"]);
         if g.bool_with(0.6) {
-            mcp_skills.push("device-guide".into());
+            t.mcp_skills.push("device-guide".into());
             if g.bool_with(0.4) {
-                mcp_skills.push("safety-notes".into());
+                t.mcp_skills.push("safety-notes".into());
             }
         }
-        targets.push(TargetSpec {
-            name: "mcp".into(),
-            surfaces: vec!["mcp".into()],
-            description: None,
-            mcp_skills,
-            cli_aliases: vec![],
-            cli_default: None,
-        });
+        targets.push(t);
     }
     if include_api {
-        targets.push(TargetSpec {
-            name: "api".into(),
-            surfaces: vec!["http".into()],
-            description: None,
-            mcp_skills: vec![],
-            cli_aliases: vec![],
-            cli_default: None,
-        });
+        targets.push(TargetSpec::new("api", &["http"]));
     }
     if include_app {
-        let surfaces = if g.bool() {
-            vec!["typescript".into(), "webmcp".into()]
+        let surfaces: &[&str] = if g.bool() {
+            &["typescript", "webmcp"]
         } else {
-            vec!["rust".into()]
+            &["rust"]
         };
-        targets.push(TargetSpec {
-            name: "app".into(),
-            surfaces,
-            description: None,
-            mcp_skills: vec![],
-            cli_aliases: vec![],
-            cli_default: None,
-        });
+        targets.push(TargetSpec::new("app", surfaces));
     }
 
     let mut types = Vec::new();
@@ -303,10 +280,7 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
     if has_mode_type {
         types.push(TypeSpec {
             name: "Mode".into(),
-            schema: json!({
-                "enum": ["auto", "cool", "heat"],
-                "type": "string"
-            }),
+            schema: json!({ "enum": ["auto", "cool", "heat"], "type": "string" }),
         });
     }
     let has_note_type = g.bool_with(0.6);
@@ -314,10 +288,7 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
         types.push(TypeSpec {
             name: "Note".into(),
             schema: json!({
-                "properties": {
-                    "loud": { "type": "boolean" },
-                    "text": { "type": "string" }
-                },
+                "properties": { "loud": { "type": "boolean" }, "text": { "type": "string" } },
                 "required": ["text"],
                 "type": "object"
             }),
@@ -328,10 +299,7 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
         types.push(TypeSpec {
             name: "Reading".into(),
             schema: json!({
-                "properties": {
-                    "celsius": { "type": "number" },
-                    "room": { "type": "string" }
-                },
+                "properties": { "celsius": { "type": "number" }, "room": { "type": "string" } },
                 "required": ["celsius", "room"],
                 "type": "object"
             }),
@@ -340,24 +308,17 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
 
     let target_names: Vec<String> = targets.iter().map(|t| t.name.clone()).collect();
     let pick_audience = |g: &mut Source| -> Vec<String> {
-        let mut aud = Vec::new();
-        for name in &target_names {
-            if g.bool_with(0.65) {
-                aud.push(name.clone());
-            }
-        }
-        aud
+        target_names
+            .iter()
+            .filter(|_| g.bool_with(0.65))
+            .cloned()
+            .collect()
     };
 
-    let mut capabilities = Vec::new();
-
-    let mode_aud = {
-        let mut a = pick_audience(g);
-        if a.is_empty() {
-            a.push(target_names[0].clone());
-        }
-        a
-    };
+    let mut mode_aud = pick_audience(g);
+    if mode_aud.is_empty() {
+        mode_aud.push(target_names[0].clone());
+    }
     let mode_prop = if has_mode_type {
         json!({ "$ref": "#/$defs/Mode" })
     } else if g.bool_with(0.5) {
@@ -365,8 +326,7 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
     } else {
         json!({ "enum": ["auto", "cool", "heat"], "type": "string" })
     };
-    let mut mode_props = Map::new();
-    mode_props.insert("mode".into(), mode_prop);
+    let mut mode_props = Map::from_iter([("mode".into(), mode_prop)]);
     if g.bool_with(0.5) {
         mode_props.insert(
             "level".into(),
@@ -377,65 +337,40 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
             },
         );
     }
-    let mut failures = Vec::new();
-    if g.bool_with(0.7) {
-        failures.push(FailureSpec {
+    let failures = if g.bool_with(0.7) {
+        vec![FailureSpec {
             tag: "Offline".into(),
             schema: json!({
-                "properties": {
-                    "_tag": { "const": "Offline" },
-                    "reason": { "type": "string" }
-                },
+                "properties": { "_tag": { "const": "Offline" }, "reason": { "type": "string" } },
                 "required": ["_tag", "reason"],
                 "type": "object"
             }),
-        });
-    }
-    let state = if g.bool_with(0.5) {
-        Some(if has_mode_type {
-            json!({
-                "properties": { "mode": { "$ref": "#/$defs/Mode" } },
-                "required": ["mode"],
-                "type": "object"
-            })
-        } else {
-            json!({
-                "properties": { "on": { "type": "boolean" } },
-                "required": ["on"],
-                "type": "object"
-            })
-        })
+        }]
     } else {
-        None
+        vec![]
     };
-    capabilities.push(CapabilitySpec {
+    let state = g.bool_with(0.5).then(|| {
+        if has_mode_type {
+            json!({ "properties": { "mode": { "$ref": "#/$defs/Mode" } }, "required": ["mode"], "type": "object" })
+        } else {
+            json!({ "properties": { "on": { "type": "boolean" } }, "required": ["on"], "type": "object" })
+        }
+    });
+
+    let mut capabilities = vec![CapabilitySpec {
         id: "device.mode.set".into(),
         description: "Set the operating mode of the device.".into(),
         audience: mode_aud,
-        input: Some(json!({
-            "properties": Value::Object(mode_props),
-            "required": ["mode"],
-            "type": "object"
-        })),
-        output: if g.bool_with(0.5) {
-            Some(json!({
-                "properties": { "applied": { "type": "boolean" } },
-                "required": ["applied"],
-                "type": "object"
-            }))
-        } else {
-            None
-        },
+        input: Some(json!({ "properties": Value::Object(mode_props), "required": ["mode"], "type": "object" })),
+        output: g.bool_with(0.5).then(|| {
+            json!({ "properties": { "applied": { "type": "boolean" } }, "required": ["applied"], "type": "object" })
+        }),
         failures,
         read_only: false,
-        destructive: if g.bool_with(0.5) {
-            Some(g.bool())
-        } else {
-            None
-        },
-        idempotent: if g.bool_with(0.5) { Some(true) } else { None },
+        destructive: g.bool_with(0.5).then(|| g.bool()),
+        idempotent: g.bool_with(0.5).then_some(true),
         state,
-    });
+    }];
 
     if g.bool_with(0.75) {
         capabilities.push(CapabilitySpec {
@@ -446,11 +381,7 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
             output: Some(if has_reading_type {
                 json!({ "$ref": "#/$defs/Reading" })
             } else {
-                json!({
-                    "properties": { "ok": { "type": "boolean" } },
-                    "required": ["ok"],
-                    "type": "object"
-                })
+                json!({ "properties": { "ok": { "type": "boolean" } }, "required": ["ok"], "type": "object" })
             }),
             failures: vec![],
             read_only: true,
@@ -469,10 +400,7 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
                 json!({ "$ref": "#/$defs/Note" })
             } else {
                 json!({
-                    "properties": {
-                        "loud": { "type": "boolean" },
-                        "text": { "type": "string" }
-                    },
+                    "properties": { "loud": { "type": "boolean" }, "text": { "type": "string" } },
                     "required": ["text"],
                     "type": "object"
                 })
@@ -492,105 +420,71 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
             id: "device.readings".into(),
             description: "Emit a reading when the sensor reports a new value.".into(),
             audience: pick_audience(g),
-            input: if g.bool_with(0.5) {
-                Some(json!({
-                    "properties": {
-                        "room": { "type": "string", "x-mcp-header": "Room" }
-                    },
+            input: g.bool_with(0.5).then(|| {
+                json!({
+                    "properties": { "room": { "type": "string", "x-mcp-header": "Room" } },
                     "type": "object"
-                }))
-            } else {
-                None
-            },
+                })
+            }),
             payload: Some(if has_reading_type {
                 json!({ "$ref": "#/$defs/Reading" })
             } else {
-                json!({
-                    "properties": { "value": { "type": "integer" } },
-                    "required": ["value"],
-                    "type": "object"
-                })
+                json!({ "properties": { "value": { "type": "integer" } }, "required": ["value"], "type": "object" })
             }),
         });
     }
 
     if let Some(cli_target) = targets.iter_mut().find(|t| t.name == "cli") {
-        let mode_in_cli = capabilities
-            .iter()
-            .any(|c| c.id == "device.mode.set" && c.audience.iter().any(|a| a == "cli"));
-        if mode_in_cli && g.bool_with(0.65) {
-            let mut fixed = Map::new();
-            fixed.insert("mode".into(), json!("cool"));
-            cli_target.cli_aliases.push(CliAliasSpec {
-                name: "cool".into(),
-                is_event: false,
-                target_id: "device.mode.set".into(),
-                fixed_input: Some(fixed),
-                arguments: vec![],
-            });
+        let cap_in_cli = |id: &str| {
+            capabilities
+                .iter()
+                .any(|c| c.id == id && c.audience.iter().any(|a| a == "cli"))
+        };
+        if cap_in_cli("device.mode.set") && g.bool_with(0.65) {
+            let mut cool = CliAliasSpec::new("cool", false, "device.mode.set", &[]);
+            cool.fixed_input = Some(Map::from_iter([("mode".into(), json!("cool"))]));
+            cli_target.cli_aliases.push(cool);
             if g.bool_with(0.5) {
-                cli_target.cli_aliases.push(CliAliasSpec {
-                    name: "set-mode".into(),
-                    is_event: false,
-                    target_id: "device.mode.set".into(),
-                    fixed_input: None,
-                    arguments: vec!["mode".into()],
-                });
+                cli_target.cli_aliases.push(CliAliasSpec::new(
+                    "set-mode",
+                    false,
+                    "device.mode.set",
+                    &["mode"],
+                ));
             }
             if g.bool_with(0.4) {
                 cli_target.cli_default = Some("cool".into());
             }
         }
-        let status_in_cli = capabilities
-            .iter()
-            .any(|c| c.id == "device.status" && c.audience.iter().any(|a| a == "cli"));
-        if status_in_cli && g.bool_with(0.5) {
-            cli_target.cli_aliases.push(CliAliasSpec {
-                name: "--status".into(),
-                is_event: false,
-                target_id: "device.status".into(),
-                fixed_input: None,
-                arguments: vec![],
-            });
+        if cap_in_cli("device.status") && g.bool_with(0.5) {
+            cli_target
+                .cli_aliases
+                .push(CliAliasSpec::new("--status", false, "device.status", &[]));
         }
-        let note_in_cli = capabilities
-            .iter()
-            .any(|c| c.id == "device.note.send" && c.audience.iter().any(|a| a == "cli"));
-        if note_in_cli && g.bool_with(0.5) {
-            cli_target.cli_aliases.push(CliAliasSpec {
-                name: "note add".into(),
-                is_event: false,
-                target_id: "device.note.send".into(),
-                fixed_input: None,
-                arguments: vec!["text".into()],
-            });
+        if cap_in_cli("device.note.send") && g.bool_with(0.5) {
+            cli_target.cli_aliases.push(CliAliasSpec::new(
+                "note add",
+                false,
+                "device.note.send",
+                &["text"],
+            ));
         }
-        let readings_in_cli = events
+        if events
             .iter()
-            .any(|e| e.id == "device.readings" && e.audience.iter().any(|a| a == "cli"));
-        if readings_in_cli && g.bool_with(0.5) {
-            cli_target.cli_aliases.push(CliAliasSpec {
-                name: "readings".into(),
-                is_event: true,
-                target_id: "device.readings".into(),
-                fixed_input: None,
-                arguments: vec![],
-            });
+            .any(|e| e.id == "device.readings" && e.audience.iter().any(|a| a == "cli"))
+            && g.bool_with(0.5)
+        {
+            cli_target.cli_aliases.push(CliAliasSpec::new(
+                "readings",
+                true,
+                "device.readings",
+                &[],
+            ));
         }
     }
 
     let mutation = if g.bool_with(0.2) {
-        match g.int(0u8..=8) {
-            0 => CatalogMutation::DuplicateTarget,
-            1 => CatalogMutation::MalformedId,
-            2 => CatalogMutation::BlankDescription,
-            3 => CatalogMutation::UndeclaredAudienceTarget,
-            4 => CatalogMutation::NonObjectInput,
-            5 => CatalogMutation::NonObjectPayload,
-            6 => CatalogMutation::UnknownTypeRef,
-            7 => CatalogMutation::CapabilityEventCollision,
-            _ => CatalogMutation::EmptySurfaces,
-        }
+        CatalogMutation::ALL_MUTATED[g.index(CatalogMutation::ALL_MUTATED.len())]
     } else {
         CatalogMutation::None
     };
@@ -606,6 +500,19 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
     }
 }
 
+fn prune_target_aliases(target: &mut TargetSpec, removed_id: Option<(&str, bool)>) {
+    if let Some((id, is_event)) = removed_id {
+        target
+            .cli_aliases
+            .retain(|a| !(a.is_event == is_event && a.target_id == id));
+    }
+    if let Some(def) = &target.cli_default
+        && !target.cli_aliases.iter().any(|a| &a.name == def)
+    {
+        target.cli_default = None;
+    }
+}
+
 fn shrink_catalog_spec(
     spec: &CatalogSpec,
     visit: &mut dyn FnMut(CatalogSpec) -> ControlFlow<()>,
@@ -617,98 +524,67 @@ fn shrink_catalog_spec(
         }
         ControlFlow::Continue(())
     };
+    let mut try_mut = |mutate: &dyn Fn(&mut CatalogSpec)| -> ControlFlow<()> {
+        let mut next = spec.clone();
+        mutate(&mut next);
+        emit(next)
+    };
 
     if spec.mutation != CatalogMutation::None {
-        let mut clean = spec.clone();
-        clean.mutation = CatalogMutation::None;
-        emit(clean)?;
+        try_mut(&|s| s.mutation = CatalogMutation::None)?;
     }
     if spec.title.is_some() {
-        let mut next = spec.clone();
-        next.title = None;
-        emit(next)?;
+        try_mut(&|s| s.title = None)?;
     }
     if spec.description.is_some() {
-        let mut next = spec.clone();
-        next.description = None;
-        emit(next)?;
+        try_mut(&|s| s.description = None)?;
     }
-    if !spec.events.is_empty() {
-        for i in 0..spec.events.len() {
-            let mut next = spec.clone();
-            let removed_id = next.events.remove(i).id;
-            for target in &mut next.targets {
-                target
-                    .cli_aliases
-                    .retain(|a| !(a.is_event && a.target_id == removed_id));
-                if let Some(def) = &target.cli_default
-                    && !target.cli_aliases.iter().any(|a| &a.name == def)
-                {
-                    target.cli_default = None;
-                }
+    for i in 0..spec.events.len() {
+        try_mut(&|s| {
+            let id = s.events.remove(i).id;
+            for t in &mut s.targets {
+                prune_target_aliases(t, Some((&id, true)));
             }
-            emit(next)?;
-        }
+        })?;
     }
     if spec.capabilities.len() > 1 {
         for i in 0..spec.capabilities.len() {
-            let mut next = spec.clone();
-            let removed_id = next.capabilities.remove(i).id;
-            for target in &mut next.targets {
-                target
-                    .cli_aliases
-                    .retain(|a| !(!a.is_event && a.target_id == removed_id));
-                if let Some(def) = &target.cli_default
-                    && !target.cli_aliases.iter().any(|a| &a.name == def)
-                {
-                    target.cli_default = None;
+            try_mut(&|s| {
+                let id = s.capabilities.remove(i).id;
+                for t in &mut s.targets {
+                    prune_target_aliases(t, Some((&id, false)));
                 }
-            }
-            emit(next)?;
+            })?;
         }
     }
     for i in 0..spec.targets.len() {
         if spec.targets[i].cli_default.is_some() {
-            let mut next = spec.clone();
-            next.targets[i].cli_default = None;
-            emit(next)?;
+            try_mut(&|s| s.targets[i].cli_default = None)?;
         }
         if !spec.targets[i].cli_aliases.is_empty() {
-            let mut next = spec.clone();
-            next.targets[i].cli_aliases.pop();
-            if let Some(def) = &next.targets[i].cli_default
-                && !next.targets[i].cli_aliases.iter().any(|a| &a.name == def)
-            {
-                next.targets[i].cli_default = None;
-            }
-            emit(next)?;
+            try_mut(&|s| {
+                s.targets[i].cli_aliases.pop();
+                prune_target_aliases(&mut s.targets[i], None);
+            })?;
         }
         if !spec.targets[i].mcp_skills.is_empty() {
-            let mut next = spec.clone();
-            next.targets[i].mcp_skills.pop();
-            emit(next)?;
+            try_mut(&|s| {
+                s.targets[i].mcp_skills.pop();
+            })?;
         }
         if spec.targets[i].description.is_some() {
-            let mut next = spec.clone();
-            next.targets[i].description = None;
-            emit(next)?;
+            try_mut(&|s| s.targets[i].description = None)?;
         }
     }
     for i in 0..spec.capabilities.len() {
         if !spec.capabilities[i].failures.is_empty() {
-            let mut next = spec.clone();
-            next.capabilities[i].failures.clear();
-            emit(next)?;
+            try_mut(&|s| s.capabilities[i].failures.clear())?;
         }
         if spec.capabilities[i].state.is_some() {
-            let mut next = spec.clone();
-            next.capabilities[i].state = None;
-            emit(next)?;
+            try_mut(&|s| s.capabilities[i].state = None)?;
         }
         if spec.capabilities[i].output.is_some() {
-            let mut next = spec.clone();
-            next.capabilities[i].output = None;
-            emit(next)?;
+            try_mut(&|s| s.capabilities[i].output = None)?;
         }
     }
     ControlFlow::Continue(())
@@ -722,23 +598,23 @@ fn mutate_catalog_spec(spec: &CatalogSpec, g: &mut Source) -> CatalogSpec {
                 None
             } else {
                 Some("Mutated".into())
-            };
+            }
         }
         1 => {
             next.description = if next.description.is_some() {
                 None
             } else {
                 Some("Mutated description.".into())
-            };
+            }
         }
         2 => {
-            next.mutation = match g.int(0u8..=4) {
-                0 => CatalogMutation::None,
-                1 => CatalogMutation::MalformedId,
-                2 => CatalogMutation::BlankDescription,
-                3 => CatalogMutation::UndeclaredAudienceTarget,
-                _ => CatalogMutation::NonObjectInput,
-            };
+            next.mutation = [
+                CatalogMutation::None,
+                CatalogMutation::MalformedId,
+                CatalogMutation::BlankDescription,
+                CatalogMutation::UndeclaredAudienceTarget,
+                CatalogMutation::NonObjectInput,
+            ][g.index(5)];
         }
         3 if !next.capabilities.is_empty() => {
             let idx = g.index(next.capabilities.len());
@@ -760,6 +636,12 @@ pub fn catalog_spec_gen() -> BoxGen<CatalogSpec> {
         .boxed()
 }
 
+fn insert_opt(obj: &mut Map<String, Value>, key: &str, value: Option<Value>) {
+    if let Some(v) = value {
+        obj.insert(key.into(), v);
+    }
+}
+
 fn materialize_wire_spec(spec: &CatalogSpec) -> Value {
     let mut targets: Vec<Value> = spec
         .targets
@@ -772,35 +654,44 @@ fn materialize_wire_spec(spec: &CatalogSpec) -> Value {
             if !t.cli_aliases.is_empty() || t.cli_default.is_some() {
                 let mut cli = Map::new();
                 if !t.cli_aliases.is_empty() {
-                    let mut aliases = Map::new();
-                    for a in &t.cli_aliases {
-                        let mut entry = Map::new();
-                        if a.is_event {
-                            entry.insert("event".into(), json!(a.target_id));
-                        } else {
-                            entry.insert("capability".into(), json!(a.target_id));
-                        }
-                        if let Some(fixed) = &a.fixed_input {
-                            entry.insert("input".into(), Value::Object(fixed.clone()));
-                        }
-                        if !a.arguments.is_empty() {
-                            entry.insert("arguments".into(), json!(a.arguments));
-                        }
-                        aliases.insert(a.name.clone(), Value::Object(entry));
-                    }
+                    let aliases = t
+                        .cli_aliases
+                        .iter()
+                        .map(|a| {
+                            let mut entry = Map::new();
+                            entry.insert(
+                                if a.is_event { "event" } else { "capability" }.into(),
+                                json!(a.target_id),
+                            );
+                            insert_opt(
+                                &mut entry,
+                                "input",
+                                a.fixed_input.clone().map(Value::Object),
+                            );
+                            if !a.arguments.is_empty() {
+                                entry.insert("arguments".into(), json!(a.arguments));
+                            }
+                            (a.name.clone(), Value::Object(entry))
+                        })
+                        .collect();
                     cli.insert("aliases".into(), Value::Object(aliases));
                 }
-                if let Some(def) = &t.cli_default {
-                    cli.insert("default".into(), json!(def));
-                }
+                insert_opt(
+                    &mut cli,
+                    "default",
+                    t.cli_default.as_ref().map(|d| json!(d)),
+                );
                 options.insert("cli".into(), Value::Object(cli));
             }
-            let mut obj = Map::new();
-            obj.insert("name".into(), json!(t.name));
-            obj.insert("surfaces".into(), json!(t.surfaces));
-            if let Some(desc) = &t.description {
-                obj.insert("description".into(), json!(desc));
-            }
+            let mut obj = Map::from_iter([
+                ("name".into(), json!(t.name)),
+                ("surfaces".into(), json!(t.surfaces)),
+            ]);
+            insert_opt(
+                &mut obj,
+                "description",
+                t.description.as_ref().map(|d| json!(d)),
+            );
             if !options.is_empty() {
                 obj.insert("options".into(), Value::Object(options));
             }
@@ -818,18 +709,15 @@ fn materialize_wire_spec(spec: &CatalogSpec) -> Value {
         .capabilities
         .iter()
         .map(|c| {
-            let mut obj = Map::new();
-            obj.insert("id".into(), json!(c.id));
-            obj.insert("description".into(), json!(c.description));
-            obj.insert("audience".into(), json!(c.audience));
-            if let Some(input) = &c.input {
-                obj.insert("input".into(), input.clone());
-            }
-            if let Some(output) = &c.output {
-                obj.insert("output".into(), output.clone());
-            }
+            let mut obj = Map::from_iter([
+                ("id".into(), json!(c.id)),
+                ("description".into(), json!(c.description)),
+                ("audience".into(), json!(c.audience)),
+            ]);
+            insert_opt(&mut obj, "input", c.input.clone());
+            insert_opt(&mut obj, "output", c.output.clone());
             if !c.failures.is_empty() {
-                let fs: Vec<Value> = c
+                let fs = c
                     .failures
                     .iter()
                     .map(|f| json!({ "tag": f.tag, "schema": f.schema }))
@@ -839,15 +727,9 @@ fn materialize_wire_spec(spec: &CatalogSpec) -> Value {
             if c.read_only {
                 obj.insert("readOnly".into(), json!(true));
             }
-            if let Some(d) = c.destructive {
-                obj.insert("destructive".into(), json!(d));
-            }
-            if let Some(i) = c.idempotent {
-                obj.insert("idempotent".into(), json!(i));
-            }
-            if let Some(state) = &c.state {
-                obj.insert("state".into(), state.clone());
-            }
+            insert_opt(&mut obj, "destructive", c.destructive.map(|d| json!(d)));
+            insert_opt(&mut obj, "idempotent", c.idempotent.map(|i| json!(i)));
+            insert_opt(&mut obj, "state", c.state.clone());
             Value::Object(obj)
         })
         .collect();
@@ -856,16 +738,13 @@ fn materialize_wire_spec(spec: &CatalogSpec) -> Value {
         .events
         .iter()
         .map(|e| {
-            let mut obj = Map::new();
-            obj.insert("id".into(), json!(e.id));
-            obj.insert("description".into(), json!(e.description));
-            obj.insert("audience".into(), json!(e.audience));
-            if let Some(input) = &e.input {
-                obj.insert("input".into(), input.clone());
-            }
-            if let Some(payload) = &e.payload {
-                obj.insert("payload".into(), payload.clone());
-            }
+            let mut obj = Map::from_iter([
+                ("id".into(), json!(e.id)),
+                ("description".into(), json!(e.description)),
+                ("audience".into(), json!(e.audience)),
+            ]);
+            insert_opt(&mut obj, "input", e.input.clone());
+            insert_opt(&mut obj, "payload", e.payload.clone());
             Value::Object(obj)
         })
         .collect();
@@ -897,14 +776,12 @@ fn materialize_wire_spec(spec: &CatalogSpec) -> Value {
                 first["input"] = json!({ "type": "string" });
             }
         }
-        CatalogMutation::NonObjectPayload => {
-            events.push(json!({
-                "id": "device.bad-payload",
-                "description": "An event with a non-object payload.",
-                "audience": [],
-                "payload": { "type": "integer" }
-            }));
-        }
+        CatalogMutation::NonObjectPayload => events.push(json!({
+            "id": "device.bad-payload",
+            "description": "An event with a non-object payload.",
+            "audience": [],
+            "payload": { "type": "integer" }
+        })),
         CatalogMutation::UnknownTypeRef => {
             if let Some(first) = capabilities.first_mut() {
                 first["output"] = json!({ "$ref": "#/$defs/DoesNotExist" });
@@ -926,17 +803,30 @@ fn materialize_wire_spec(spec: &CatalogSpec) -> Value {
     }
 
     let mut root = Map::new();
-    if let Some(title) = &spec.title {
-        root.insert("title".into(), json!(title));
-    }
-    if let Some(desc) = &spec.description {
-        root.insert("description".into(), json!(desc));
-    }
+    insert_opt(&mut root, "title", spec.title.as_ref().map(|t| json!(t)));
+    insert_opt(
+        &mut root,
+        "description",
+        spec.description.as_ref().map(|d| json!(d)),
+    );
     root.insert("targets".into(), Value::Array(targets));
     root.insert("types".into(), Value::Array(types));
     root.insert("capabilities".into(), Value::Array(capabilities));
     root.insert("events".into(), Value::Array(events));
     Value::Object(root)
+}
+
+fn json_str_list(value: &Value, key: &str) -> Vec<String> {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn build_catalog_rust(wire: &Value) -> Result<String, String> {
@@ -946,20 +836,10 @@ pub fn build_catalog_rust(wire: &Value) -> Result<String, String> {
     );
     if let Some(targets) = wire.get("targets").and_then(Value::as_array) {
         for t in targets {
-            let name = t["name"].as_str().unwrap_or("");
-            let surfaces = t["surfaces"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
             catalog.target(
-                name,
+                t["name"].as_str().unwrap_or(""),
                 Target {
-                    surfaces,
+                    surfaces: json_str_list(t, "surfaces"),
                     description: t
                         .get("description")
                         .and_then(Value::as_str)
@@ -971,22 +851,11 @@ pub fn build_catalog_rust(wire: &Value) -> Result<String, String> {
     }
     if let Some(types) = wire.get("types").and_then(Value::as_array) {
         for ty in types {
-            let name = ty["name"].as_str().unwrap_or("");
-            catalog.r#type(name, ty["schema"].clone());
+            catalog.r#type(ty["name"].as_str().unwrap_or(""), ty["schema"].clone());
         }
     }
     if let Some(caps) = wire.get("capabilities").and_then(Value::as_array) {
         for c in caps {
-            let id = c["id"].as_str().unwrap_or("");
-            let audience = c["audience"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
             let failures = c
                 .get("failures")
                 .and_then(Value::as_array)
@@ -1002,10 +871,10 @@ pub fn build_catalog_rust(wire: &Value) -> Result<String, String> {
                 })
                 .unwrap_or_default();
             catalog.capability(
-                id,
+                c["id"].as_str().unwrap_or(""),
                 Capability {
                     description: c["description"].as_str().unwrap_or("").to_owned(),
-                    audience,
+                    audience: json_str_list(c, "audience"),
                     input: c.get("input").cloned(),
                     output: c.get("output").cloned(),
                     failures,
@@ -1019,21 +888,11 @@ pub fn build_catalog_rust(wire: &Value) -> Result<String, String> {
     }
     if let Some(events) = wire.get("events").and_then(Value::as_array) {
         for e in events {
-            let id = e["id"].as_str().unwrap_or("");
-            let audience = e["audience"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
             catalog.event(
-                id,
+                e["id"].as_str().unwrap_or(""),
                 Event {
                     description: e["description"].as_str().unwrap_or("").to_owned(),
-                    audience,
+                    audience: json_str_list(e, "audience"),
                     input: e.get("input").cloned(),
                     payload: e.get("payload").cloned(),
                 },
@@ -1098,11 +957,10 @@ fn pkl_property_key(key: &str) -> String {
         "typealias",
         "when",
     ];
-    let is_ident = !key.is_empty()
-        && key
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    let is_ident = key
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !is_ident {
         format!("[{}]", pkl_string(key))
@@ -1133,6 +991,14 @@ fn json_to_pkl(value: &Value) -> String {
     }
 }
 
+fn pkl_str_listing(value: &Value, key: &str) -> String {
+    json_str_list(value, key)
+        .iter()
+        .map(|s| pkl_string(s))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 fn render_pkl_source(wire: &Value) -> String {
     let catalog_pkl = repo_root().join("packages/catalog/pkl/Catalog.pkl");
     let mut lines = vec![format!(
@@ -1140,28 +1006,23 @@ fn render_pkl_source(wire: &Value) -> String {
         pkl_string(&catalog_pkl.to_string_lossy())
     )];
 
-    if let Some(title) = wire.get("title").and_then(Value::as_str) {
-        lines.push(format!("title = {}", pkl_string(title)));
-    }
-    if let Some(desc) = wire.get("description").and_then(Value::as_str) {
-        lines.push(format!("description = {}", pkl_string(desc)));
+    for key in ["title", "description"] {
+        if let Some(val) = wire.get(key).and_then(Value::as_str) {
+            lines.push(format!("{key} = {}", pkl_string(val)));
+        }
     }
 
     lines.push("targets {".into());
     if let Some(targets) = wire.get("targets").and_then(Value::as_array) {
         for t in targets {
-            let name = t["name"].as_str().unwrap_or("");
-            lines.push(format!("  [{}] {{", pkl_string(name)));
-            let surfaces: Vec<String> = t["surfaces"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(pkl_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            lines.push(format!("    surfaces {{ {} }}", surfaces.join("; ")));
+            lines.push(format!(
+                "  [{}] {{",
+                pkl_string(t["name"].as_str().unwrap_or(""))
+            ));
+            lines.push(format!(
+                "    surfaces {{ {} }}",
+                pkl_str_listing(t, "surfaces")
+            ));
             if let Some(desc) = t.get("description").and_then(Value::as_str) {
                 lines.push(format!("    description = {}", pkl_string(desc)));
             }
@@ -1173,25 +1034,22 @@ fn render_pkl_source(wire: &Value) -> String {
                         lines.push("      aliases {".into());
                         for (alias_name, alias_val) in aliases {
                             lines.push(format!("        [{}] {{", pkl_string(alias_name)));
-                            if let Some(cap) = alias_val.get("capability").and_then(Value::as_str) {
-                                lines.push(format!("          capability = {}", pkl_string(cap)));
-                            }
-                            if let Some(ev) = alias_val.get("event").and_then(Value::as_str) {
-                                lines.push(format!("          event = {}", pkl_string(ev)));
+                            for k in ["capability", "event"] {
+                                if let Some(v) = alias_val.get(k).and_then(Value::as_str) {
+                                    lines.push(format!("          {k} = {}", pkl_string(v)));
+                                }
                             }
                             if let Some(inp) = alias_val.get("input") {
                                 lines.push(format!("          input = {}", json_to_pkl(inp)));
                             }
-                            if let Some(args) = alias_val.get("arguments").and_then(Value::as_array)
+                            if alias_val
+                                .get("arguments")
+                                .and_then(Value::as_array)
+                                .is_some()
                             {
-                                let items: Vec<String> = args
-                                    .iter()
-                                    .filter_map(Value::as_str)
-                                    .map(pkl_string)
-                                    .collect();
                                 lines.push(format!(
                                     "          arguments {{ {} }}",
-                                    items.join("; ")
+                                    pkl_str_listing(alias_val, "arguments")
                                 ));
                             }
                             lines.push("        }".into());
@@ -1220,10 +1078,9 @@ fn render_pkl_source(wire: &Value) -> String {
     {
         lines.push("types {".into());
         for ty in types {
-            let name = ty["name"].as_str().unwrap_or("");
             lines.push(format!(
                 "  [{}] = {}",
-                pkl_string(name),
+                pkl_string(ty["name"].as_str().unwrap_or("")),
                 json_to_pkl(&ty["schema"])
             ));
         }
@@ -1233,35 +1090,31 @@ fn render_pkl_source(wire: &Value) -> String {
     lines.push("capabilities {".into());
     if let Some(caps) = wire.get("capabilities").and_then(Value::as_array) {
         for c in caps {
-            let id = c["id"].as_str().unwrap_or("");
-            let desc = c["description"].as_str().unwrap_or("");
-            let aud: Vec<String> = c["audience"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(pkl_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            lines.push(format!("  [{}] {{", pkl_string(id)));
-            lines.push(format!("    description = {}", pkl_string(desc)));
-            lines.push(format!("    audience {{ {} }}", aud.join("; ")));
-            if let Some(inp) = c.get("input") {
-                lines.push(format!("    input = {}", json_to_pkl(inp)));
-            }
-            if let Some(out) = c.get("output") {
-                lines.push(format!("    output = {}", json_to_pkl(out)));
+            lines.push(format!(
+                "  [{}] {{",
+                pkl_string(c["id"].as_str().unwrap_or(""))
+            ));
+            lines.push(format!(
+                "    description = {}",
+                pkl_string(c["description"].as_str().unwrap_or(""))
+            ));
+            lines.push(format!(
+                "    audience {{ {} }}",
+                pkl_str_listing(c, "audience")
+            ));
+            for k in ["input", "output"] {
+                if let Some(v) = c.get(k) {
+                    lines.push(format!("    {k} = {}", json_to_pkl(v)));
+                }
             }
             if let Some(failures) = c.get("failures").and_then(Value::as_array)
                 && !failures.is_empty()
             {
                 lines.push("    failures {".into());
                 for f in failures {
-                    let tag = f["tag"].as_str().unwrap_or("");
                     lines.push(format!(
                         "      [{}] = {}",
-                        pkl_string(tag),
+                        pkl_string(f["tag"].as_str().unwrap_or("")),
                         json_to_pkl(&f["schema"])
                     ));
                 }
@@ -1270,11 +1123,10 @@ fn render_pkl_source(wire: &Value) -> String {
             if c.get("readOnly").and_then(Value::as_bool) == Some(true) {
                 lines.push("    readOnly = true".into());
             }
-            if let Some(d) = c.get("destructive").and_then(Value::as_bool) {
-                lines.push(format!("    destructive = {d}"));
-            }
-            if let Some(i) = c.get("idempotent").and_then(Value::as_bool) {
-                lines.push(format!("    idempotent = {i}"));
+            for k in ["destructive", "idempotent"] {
+                if let Some(b) = c.get(k).and_then(Value::as_bool) {
+                    lines.push(format!("    {k} = {b}"));
+                }
             }
             if let Some(state) = c.get("state") {
                 lines.push(format!("    state = {}", json_to_pkl(state)));
@@ -1289,25 +1141,22 @@ fn render_pkl_source(wire: &Value) -> String {
     {
         lines.push("events {".into());
         for e in events {
-            let id = e["id"].as_str().unwrap_or("");
-            let desc = e["description"].as_str().unwrap_or("");
-            let aud: Vec<String> = e["audience"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(pkl_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            lines.push(format!("  [{}] {{", pkl_string(id)));
-            lines.push(format!("    description = {}", pkl_string(desc)));
-            lines.push(format!("    audience {{ {} }}", aud.join("; ")));
-            if let Some(inp) = e.get("input") {
-                lines.push(format!("    input = {}", json_to_pkl(inp)));
-            }
-            if let Some(payload) = e.get("payload") {
-                lines.push(format!("    payload = {}", json_to_pkl(payload)));
+            lines.push(format!(
+                "  [{}] {{",
+                pkl_string(e["id"].as_str().unwrap_or(""))
+            ));
+            lines.push(format!(
+                "    description = {}",
+                pkl_string(e["description"].as_str().unwrap_or(""))
+            ));
+            lines.push(format!(
+                "    audience {{ {} }}",
+                pkl_str_listing(e, "audience")
+            ));
+            for k in ["input", "payload"] {
+                if let Some(v) = e.get(k) {
+                    lines.push(format!("    {k} = {}", json_to_pkl(v)));
+                }
             }
             lines.push("  }".into());
         }
@@ -1330,6 +1179,19 @@ impl Default for CatalogDrivers {
     }
 }
 
+fn call_rendered(
+    worker: &Mutex<JsonLineWorker>,
+    request: &Value,
+    fallback_err: &str,
+) -> Result<String, String> {
+    let reply = worker.lock().unwrap().call(request);
+    if reply["ok"].as_bool() == Some(true) {
+        Ok(reply["rendered"].as_str().unwrap_or("").to_owned())
+    } else {
+        Err(reply["error"].as_str().unwrap_or(fallback_err).to_owned())
+    }
+}
+
 impl CatalogDrivers {
     pub fn new() -> Self {
         let scratch_dir = repo_root()
@@ -1345,40 +1207,25 @@ impl CatalogDrivers {
     }
 
     pub fn build_ts(&self, wire: &Value) -> Result<String, String> {
-        let reply = self
-            .ts
-            .lock()
-            .unwrap()
-            .call(&json!({ "op": "build", "spec": wire }));
-        if reply["ok"].as_bool() == Some(true) {
-            Ok(reply["rendered"].as_str().unwrap_or("").to_owned())
-        } else {
-            Err(reply["error"].as_str().unwrap_or("ts error").to_owned())
-        }
+        call_rendered(
+            &self.ts,
+            &json!({ "op": "build", "spec": wire }),
+            "ts error",
+        )
     }
 
     pub fn build_python(&self, wire: &Value) -> Result<String, String> {
-        let reply = self.python.lock().unwrap().call(&json!({ "spec": wire }));
-        if reply["ok"].as_bool() == Some(true) {
-            Ok(reply["rendered"].as_str().unwrap_or("").to_owned())
-        } else {
-            Err(reply["error"].as_str().unwrap_or("python error").to_owned())
-        }
+        call_rendered(&self.python, &json!({ "spec": wire }), "python error")
     }
 
     pub fn build_go(&self, wire: &Value) -> Result<String, String> {
-        let reply = self.go.lock().unwrap().call(&json!({ "spec": wire }));
-        if reply["ok"].as_bool() == Some(true) {
-            Ok(reply["rendered"].as_str().unwrap_or("").to_owned())
-        } else {
-            Err(reply["error"].as_str().unwrap_or("go error").to_owned())
-        }
+        call_rendered(&self.go, &json!({ "spec": wire }), "go error")
     }
 
     pub fn build_pkl(&self, wire: &Value) -> Result<String, String> {
         let pkl_file = self.scratch_dir.join("catalog.pkl");
-        let source = render_pkl_source(wire);
-        std::fs::write(&pkl_file, source).map_err(|err| format!("write pkl: {err}"))?;
+        std::fs::write(&pkl_file, render_pkl_source(wire))
+            .map_err(|err| format!("write pkl: {err}"))?;
         let output = Command::new("pkl")
             .args(["eval", "-f", "json"])
             .arg(&pkl_file)
@@ -1388,16 +1235,11 @@ impl CatalogDrivers {
             return Err(String::from_utf8_lossy(&output.stderr).into_owned());
         }
         let raw_json = String::from_utf8_lossy(&output.stdout).into_owned();
-        let reply = self
-            .ts
-            .lock()
-            .unwrap()
-            .call(&json!({ "op": "format", "json": raw_json }));
-        if reply["ok"].as_bool() == Some(true) {
-            Ok(reply["rendered"].as_str().unwrap_or("").to_owned())
-        } else {
-            Err(reply["error"].as_str().unwrap_or("format error").to_owned())
-        }
+        call_rendered(
+            &self.ts,
+            &json!({ "op": "format", "json": raw_json }),
+            "format error",
+        )
     }
 
     pub fn check_catalog(&self, rendered: &str) -> Result<(), Vec<String>> {
@@ -1409,16 +1251,12 @@ impl CatalogDrivers {
         if reply["ok"].as_bool() == Some(true) {
             Ok(())
         } else {
-            let errors = reply["errors"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_else(|| vec!["acid-cat check failed".to_owned()]);
-            Err(errors)
+            let errors = json_str_list(&reply, "errors");
+            Err(if errors.is_empty() {
+                vec!["acid-cat check failed".to_owned()]
+            } else {
+                errors
+            })
         }
     }
 
@@ -1436,34 +1274,26 @@ impl CatalogDrivers {
             Some(f) => f(out),
             None => out,
         });
-        let ts_res = self.build_ts(&wire);
-        let py_res = self.build_python(&wire);
-        let go_res = self.build_go(&wire);
+        let others = [
+            ("catalog-ts", self.build_ts(&wire)),
+            ("catalog-python", self.build_python(&wire)),
+            ("catalog-go", self.build_go(&wire)),
+        ];
         let pkl_res = self.build_pkl(&wire);
 
         if spec.mutation == CatalogMutation::None {
             let rust_json = rust_res.unwrap_or_else(|err| {
                 panic!("catalog-rust rejected valid catalog: {err}\nspec: {spec:?}")
             });
-            let ts_json = ts_res.unwrap_or_else(|err| {
-                panic!("catalog-ts rejected valid catalog: {err}\nspec: {spec:?}")
-            });
-            let py_json = py_res.unwrap_or_else(|err| {
-                panic!("catalog-python rejected valid catalog: {err}\nspec: {spec:?}")
-            });
-            let go_json = go_res.unwrap_or_else(|err| {
-                panic!("catalog-go rejected valid catalog: {err}\nspec: {spec:?}")
-            });
+            for (name, res) in others {
+                let json = res.unwrap_or_else(|err| {
+                    panic!("{name} rejected valid catalog: {err}\nspec: {spec:?}")
+                });
+                assert_eq!(json, rust_json, "{name} differs from catalog-rust");
+            }
             let pkl_json = pkl_res.unwrap_or_else(|err| {
                 panic!("catalog-pkl rejected valid catalog: {err}\nspec: {spec:?}")
             });
-
-            assert_eq!(ts_json, rust_json, "catalog-ts differs from catalog-rust");
-            assert_eq!(
-                py_json, rust_json,
-                "catalog-python differs from catalog-rust"
-            );
-            assert_eq!(go_json, rust_json, "catalog-go differs from catalog-rust");
             assert_eq!(pkl_json, rust_json, "catalog-pkl differs from catalog-rust");
 
             if let Err(errors) = self.check_catalog(&rust_json) {
@@ -1477,21 +1307,13 @@ impl CatalogDrivers {
                 "catalog-rust accepted invalid catalog ({:?})",
                 spec.mutation
             );
-            assert!(
-                ts_res.is_err(),
-                "catalog-ts accepted invalid catalog ({:?})",
-                spec.mutation
-            );
-            assert!(
-                py_res.is_err(),
-                "catalog-python accepted invalid catalog ({:?})",
-                spec.mutation
-            );
-            assert!(
-                go_res.is_err(),
-                "catalog-go accepted invalid catalog ({:?})",
-                spec.mutation
-            );
+            for (name, res) in others {
+                assert!(
+                    res.is_err(),
+                    "{name} accepted invalid catalog ({:?})",
+                    spec.mutation
+                );
+            }
             if let Ok(pkl_json) = pkl_res {
                 assert!(
                     self.check_catalog(&pkl_json).is_err(),

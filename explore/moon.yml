@@ -17,6 +17,7 @@ tasks:
       - "Cargo.toml"
       - "Cargo.lock"
       - "/packages/core-rust/src/**/*"
+      - "/packages/core-rust/examples/fixture/**/*"
       - "/packages/core-rust/Cargo.toml"
       - "/packages/catalog/rust/src/**/*"
       - "/packages/catalog/rust/Cargo.toml"
