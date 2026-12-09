@@ -17,22 +17,22 @@ tasks:
 
   test-programs:
     description: "Bundle each TypeScript program that the tests start as a process into .out/programs/. A bundle starts in less time than its source modules."
-    script: "node ../../scripts/bundle-programs.ts src/main.ts test/broken-fixture-program.ts && node ../../scripts/copy-lifecycle-model.ts --copy-to .out/programs/src/lifecycle"
-    inputs: ["src/**/*.ts", "test/broken-fixture*.ts", "conformance/*.acidcat.json", "package.json", "/scripts/bundle-programs.ts", "/scripts/copy-lifecycle-model.ts", "/model/lifecycle/*.tla", "/schemas/**/*.json", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-ts/test/fixture*.ts", "/packages/core-ts/test/file-marker.ts", "/packages/core-ts/test/language-adapter.ts", "/packages/core-ts/test/webhook-receiver.ts", "/test-support/**/*.ts"]
+    script: "node ../../scripts/bundle-programs.ts src/main.ts && node ../../scripts/copy-lifecycle-model.ts --copy-to .out/programs/src/lifecycle"
+    inputs: ["src/**/*.ts", "conformance/*.acidcat.json", "package.json", "/scripts/bundle-programs.ts", "/scripts/copy-lifecycle-model.ts", "/model/lifecycle/*.tla", "/schemas/**/*.json", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/test-support/**/*.ts"]
     outputs: [".out/programs/**/*"]
 
   test:
     deps: ["test-programs"]
-    description: "Test canonical form, the catalog of a target, bundling, the catalog rules, conform self-tests and the generated declarations. The test of the Rust declarations builds a program with cargo, in the target directory of core-rust."
+    description: "Test canonical form, the catalog of a target, bundling, the catalog rules, conform helpers and the generated declarations. The test of the Rust declarations builds a program with cargo, in the target directory of core-rust."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/**/*.json", "conformance/*.acidcat.json", "conformance/mcp-skills/**/*", "/model/lifecycle/*.tla", "/packages/catalog/testdata/invalid.json", "/test-support/**/*.ts", "/schemas/**/*.json", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/catalog/go/**/*.go", "/packages/catalog/go/go.mod", "/packages/catalog/rust/src/**/*.rs", "/packages/catalog/rust/Cargo.toml", "/packages/shared-ts/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-ts/test/fixture*.ts", "/packages/core-ts/test/file-marker.ts", "/packages/core-ts/test/language-adapter.ts", "/packages/core-ts/test/webhook-receiver.ts", "/packages/core-effect/src/**/*.ts", "/packages/core-go/**/*.go", "/packages/core-go/go.mod", "/packages/core-go/go.sum", "/packages/core-rust/src/**/*.rs", "/packages/core-rust/Cargo.toml", "/packages/core-rust/Cargo.lock"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/**/*.json", "conformance/*.acidcat.json", "conformance/mcp-skills/**/*", "/model/lifecycle/*.tla", "/packages/catalog/testdata/invalid.json", "/test-support/**/*.ts", "/schemas/**/*.json", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/catalog/go/**/*.go", "/packages/catalog/go/go.mod", "/packages/catalog/rust/src/**/*.rs", "/packages/catalog/rust/Cargo.toml", "/packages/shared-ts/src/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-effect/src/**/*.ts", "/packages/core-go/**/*.go", "/packages/core-go/go.mod", "/packages/core-go/go.sum", "/packages/core-rust/src/**/*.rs", "/packages/core-rust/Cargo.toml", "/packages/core-rust/Cargo.lock"]
 
   typecheck:
     description: "Type-check the sources, tests and examples."
     command: "tsc"
     args: ["-p", "."]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "examples/**/*.ts", "/model/lifecycle/*.tla", "/test-support/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-ts/test/fixture*.ts", "/packages/core-ts/test/file-marker.ts", "/packages/core-ts/test/language-adapter.ts", "/packages/core-ts/test/webhook-receiver.ts", "tsconfig.json", "/tsconfig.base.json"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "examples/**/*.ts", "/model/lifecycle/*.tla", "/test-support/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]
 
   browser:
     description: "Install Chromium for `acid-cat conform --webmcp`. It does nothing if Chromium is installed."

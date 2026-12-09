@@ -27,10 +27,10 @@ tasks:
     args: ["--test", "--test-timeout=60000", "test/"]
     env:
       NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
-    inputs: ["src/**/*.ts", "test/**/*.ts", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/model/lifecycle/*.tla", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json", "/packages/cli/conformance/mcp-skills/**/*"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/model/lifecycle/*.tla", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json", "/packages/cli/conformance/mcp-skills/**/*", "/packages/core-suite/src/**/*.ts"]
 
   typecheck:
     description: "Type-check the sources and tests."
     command: "tsc"
     args: ["-p", "."]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "/test-support/**/*.ts", "/packages/shared-ts/src/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "/test-support/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/core-suite/src/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]

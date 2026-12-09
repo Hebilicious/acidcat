@@ -1,10 +1,8 @@
 import { spawn } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 
-import { isArrayOf, isObject, memberOf, parseJson } from "../json.ts";
-import { abortable, Checks, expect, expectEqual } from "./check.ts";
-import { serve } from "./serve.ts";
-import type { WebHandler } from "./serve.ts";
+import { abortable, Checks, expect, expectEqual, isArrayOf, isObject, memberOf, parseJson, serve } from "@acid-cat/cli/conform-primitives";
+import type { WebHandler } from "@acid-cat/cli/conform-primitives";
 
 const RULE = "spec/surfaces/cli.md#server";
 const SECRET_TOKEN = "s3cr3t-t0k3n";

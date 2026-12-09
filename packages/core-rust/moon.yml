@@ -20,6 +20,7 @@ tasks:
       - "/packages/catalog/rust/src/**/*"
       - "/packages/catalog/rust/Cargo.toml"
       - "/packages/cli/src/**/*.ts"
+      - "/packages/core-suite/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/cli/conformance/*.acidcat.json"
       - "/packages/cli/conformance/mcp-skills/**/*"

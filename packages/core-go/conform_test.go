@@ -115,9 +115,9 @@ func startFixtureServer(t *testing.T, extraArgs ...string) *fixtureServer {
 	return nil
 }
 
-func assertConforms(t *testing.T, args []string, minimum int) map[string]any {
+func assertRunner(t *testing.T, prefix []string, label string, args []string, minimum int) map[string]any {
 	t.Helper()
-	cmdArgs := append([]string{"exec", "acid-cat", "conform", "--output", "json"}, args...)
+	cmdArgs := append(append(append([]string{}, prefix...), "--output", "json"), args...)
 	cmd := exec.Command("pnpm", cmdArgs...)
 	cmd.Dir = repoRoot(t)
 	var stdout, stderr bytes.Buffer
@@ -127,7 +127,7 @@ func assertConforms(t *testing.T, args []string, minimum int) map[string]any {
 
 	var report map[string]any
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
-		t.Fatalf("conform wrote no JSON report (%v):\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+		t.Fatalf("%s wrote no JSON report (%v):\nstdout:\n%s\nstderr:\n%s", label, err, stdout.String(), stderr.String())
 	}
 	checks, _ := report["checks"].([]any)
 	var problems []any
@@ -141,16 +141,26 @@ func assertConforms(t *testing.T, args []string, minimum int) map[string]any {
 	}
 	if len(problems) > 0 {
 		pretty, _ := json.MarshalIndent(problems, "", "  ")
-		t.Fatalf("conform reported %d problems:\n%s", len(problems), pretty)
+		t.Fatalf("%s reported %d problems:\n%s", label, len(problems), pretty)
 	}
 	if runErr != nil {
-		t.Fatalf("conform failed (%v):\nstdout:\n%s\nstderr:\n%s", runErr, stdout.String(), stderr.String())
+		t.Fatalf("%s failed (%v):\nstdout:\n%s\nstderr:\n%s", label, runErr, stdout.String(), stderr.String())
 	}
 	passedCount := int(report["passed"].(float64))
 	if passedCount < minimum {
 		t.Fatalf("%d checks passed, expected at least %d", passedCount, minimum)
 	}
 	return report
+}
+
+func assertConforms(t *testing.T, args []string, minimum int) map[string]any {
+	t.Helper()
+	return assertRunner(t, []string{"exec", "acid-cat", "conform"}, "conform", args, minimum)
+}
+
+func assertCoreSuite(t *testing.T, args []string, minimum int) map[string]any {
+	t.Helper()
+	return assertRunner(t, []string{"exec", "core-suite"}, "core-suite", args, minimum)
 }
 
 func generateTestCert(t *testing.T) (certPath, keyPath string) {
@@ -234,31 +244,33 @@ func TestConformMCPOverStdio(t *testing.T) {
 
 func TestConformHTTP(t *testing.T) {
 	server := startFixtureServer(t)
-	assertConforms(t, []string{
-		"--http", server.url + "/api",
+	assertConforms(t, []string{"--http", server.url + "/api"}, 20)
+	assertCoreSuite(t, []string{
 		"--context-http", server.url + "/context-api",
 		"--context-mcp", server.url + "/context-mcp",
 		"--context-token", "conform-token",
 		"--context-caller", "conform-caller",
-	}, 25)
+	}, 5)
 }
 
 func TestConformCLI(t *testing.T) {
 	command := fixtureBinaryPath + " cli"
 	blocking := fixtureBinaryPath + " cli-blocking"
-	assertConforms(t, []string{"--cli", command, "--cli-blocking", blocking}, 20)
+	assertConforms(t, []string{"--cli", command}, 20)
+	assertCoreSuite(t, []string{"--cli-blocking", blocking}, 2)
 }
 
 func TestConformCLIForwarded(t *testing.T) {
 	server := startFixtureServer(t)
 	command := fmt.Sprintf("%s cli-forwarded %s/cli", fixtureBinaryPath, server.url)
 	forwarded := fixtureBinaryPath + " cli-forwarded"
-	assertConforms(t, []string{"--cli", command, "--forwarded-cli", forwarded}, 25)
+	assertConforms(t, []string{"--cli", command}, 20)
+	assertCoreSuite(t, []string{"--forwarded-cli", forwarded}, 5)
 }
 
 func TestConformLanguage(t *testing.T) {
 	command := fixtureBinaryPath + " language"
-	assertConforms(t, []string{"--language", command}, 9)
+	assertCoreSuite(t, []string{"--language", command}, 9)
 }
 
 func TestConformServerStop(t *testing.T) {

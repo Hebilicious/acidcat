@@ -62,16 +62,17 @@ impl Drop for Server {
     }
 }
 
-fn assert_conforms(args: &[&str], minimum: usize) -> Value {
+fn assert_runner(prefix: &[&str], label: &str, args: &[&str], minimum: usize) -> Value {
     let output = Command::new("pnpm")
-        .args(["exec", "acid-cat", "conform", "--output", "json"])
+        .args(prefix)
+        .args(["--output", "json"])
         .args(args)
         .current_dir(repository())
         .output()
-        .expect("pnpm runs acid-cat conform");
+        .unwrap_or_else(|error| panic!("pnpm runs {label}: {error}"));
     let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
         panic!(
-            "conform writes no JSON report ({error}):\n{}\n{}",
+            "{label} writes no JSON report ({error}):\n{}\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         )
@@ -84,11 +85,11 @@ fn assert_conforms(args: &[&str], minimum: usize) -> Value {
         .collect();
     assert!(
         problems.is_empty(),
-        "conform reports problems: {problems:#?}"
+        "{label} reports problems: {problems:#?}"
     );
     assert!(
         output.status.success(),
-        "conform failed:\n{report:#}\n{}",
+        "{label} failed:\n{report:#}\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
     let passed = report["passed"]
@@ -99,6 +100,14 @@ fn assert_conforms(args: &[&str], minimum: usize) -> Value {
         "{passed} checks passed, expected {minimum} or more"
     );
     report
+}
+
+fn assert_conforms(args: &[&str], minimum: usize) -> Value {
+    assert_runner(&["exec", "acid-cat", "conform"], "conform", args, minimum)
+}
+
+fn assert_core_suite(args: &[&str], minimum: usize) -> Value {
+    assert_runner(&["exec", "core-suite"], "core-suite", args, minimum)
 }
 
 struct Scratch(PathBuf);
@@ -220,10 +229,9 @@ fn through_http() {
     let api = format!("{}/api", server.url);
     let context_http = format!("{}/context-api", server.url);
     let context_mcp = format!("{}/context-mcp", server.url);
-    assert_conforms(
+    assert_conforms(&["--http", &api], 20);
+    assert_core_suite(
         &[
-            "--http",
-            &api,
             "--context-http",
             &context_http,
             "--context-mcp",
@@ -233,7 +241,7 @@ fn through_http() {
             "--context-caller",
             "conform-caller",
         ],
-        25,
+        5,
     );
 }
 
@@ -241,13 +249,14 @@ fn through_http() {
 fn through_the_command_line() {
     let command = format!("{} cli", fixture().display());
     let blocking = format!("{} cli-blocking", fixture().display());
-    assert_conforms(&["--cli", &command, "--cli-blocking", &blocking], 20);
+    assert_conforms(&["--cli", &command], 20);
+    assert_core_suite(&["--cli-blocking", &blocking], 2);
 }
 
 #[test]
 fn through_the_language_surface() {
     let command = format!("{} language", fixture().display());
-    assert_conforms(&["--language", &command], 9);
+    assert_core_suite(&["--language", &command], 9);
 }
 
 #[test]
@@ -511,7 +520,8 @@ fn through_the_command_line_that_forwards_each_capability_and_event_to_a_server(
     let server = Server::start(&[]);
     let command = format!("{} cli-forwarded {}/cli", fixture().display(), server.url);
     let forwarded = format!("{} cli-forwarded", fixture().display());
-    assert_conforms(&["--cli", &command, "--forwarded-cli", &forwarded], 25);
+    assert_conforms(&["--cli", &command], 20);
+    assert_core_suite(&["--forwarded-cli", &forwarded], 5);
 }
 
 fn shape(catalog: &Value) -> Value {

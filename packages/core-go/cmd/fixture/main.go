@@ -41,35 +41,34 @@ type contextCounts struct {
 	released atomic.Int64
 }
 
-type Fixture struct {
-	switchWatch   *acidcat.Watch[acidcat.Availability]
-	switchState   *acidcat.Watch[switchState]
-	holds         *holds
-	watchers      *watchers
-	startsEcho    atomic.Int64
-	startsTicks   atomic.Int64
-	caller        string
-	contextCounts *contextCounts
-	perRequest    bool
-	closeOnce     sync.Once
+type requestContext struct {
+	caller    string
+	counts    *contextCounts
+	closeOnce sync.Once
 }
 
-func (f *Fixture) Close() error {
-	if f.perRequest && f.contextCounts != nil {
-		f.closeOnce.Do(func() {
-			f.contextCounts.released.Add(1)
-		})
-	}
+func (r *requestContext) Close() error {
+	r.closeOnce.Do(func() {
+		r.counts.released.Add(1)
+	})
 	return nil
+}
+
+type Fixture struct {
+	switchWatch *acidcat.Watch[acidcat.Availability]
+	switchState *acidcat.Watch[switchState]
+	holds       *holds
+	watchers    *watchers
+	startsEcho  atomic.Int64
+	startsTicks atomic.Int64
 }
 
 func newFixture(blocks bool) *Fixture {
 	return &Fixture{
-		switchWatch:   acidcat.NewWatch(acidcat.Available()),
-		switchState:   acidcat.NewWatch(switchState{On: true}),
-		holds:         newHolds(blocks),
-		watchers:      newWatchers(),
-		contextCounts: &contextCounts{},
+		switchWatch: acidcat.NewWatch(acidcat.Available()),
+		switchState: acidcat.NewWatch(switchState{On: true}),
+		holds:       newHolds(blocks),
+		watchers:    newWatchers(),
 	}
 }
 
@@ -833,25 +832,6 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 					return in, nil
 				}),
 		)).
-		Capability(wrapCap(provider,
-			acidcat.NewCapability[*Fixture, acidcat.NoInput, contextOutput, acidcat.NoFailure](
-				"fixture.context", "Return the caller, target, and per-request context counts.",
-			).Audience(everywhere...).ReadOnly().
-				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (contextOutput, error) {
-					f := call.Context()
-					var acquired, released int64
-					if f.contextCounts != nil {
-						acquired = f.contextCounts.acquired.Load()
-						released = f.contextCounts.released.Load()
-					}
-					return contextOutput{
-						Caller:   f.caller,
-						Target:   call.Target(),
-						Acquired: acquired,
-						Released: released,
-					}, nil
-				}),
-		)).
 		Event(wrapEvent(provider,
 			acidcat.NewEvent[*Fixture, ticksInput, tickPayload](
 				"fixture.ticks",
@@ -928,21 +908,47 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 				<-ctx.Done()
 				return nil
 			}),
-		)).
-		Event(wrapEvent(provider,
-			acidcat.NewEvent[*Fixture, acidcat.NoInput, contextPayload](
-				"fixture.context.stream", "Give one occurrence with the caller and the target of the subscription, then end.",
-			).Audience(everywhere...).Subscribe(func(_ context.Context, _ acidcat.NoInput, sub *acidcat.Subscription[*Fixture], emit func(acidcat.Emitted[contextPayload]) error) error {
-				return emit(acidcat.Emit(contextPayload{
-					Caller: sub.Context().caller,
-					Target: sub.Target(),
-				}))
-			}),
 		))
 
 	built, err := app.Build()
 	if err != nil {
 		panic(fmt.Sprintf("the fixture does not conform: %v", err))
+	}
+	return built
+}
+
+func buildContextFixture() *acidcat.Application[*requestContext] {
+	built, err := acidcat.NewApp[*requestContext]().
+		Title("AcidCat per-request context fixture").
+		Target("mcp", "mcp").
+		Target("api", "http").
+		Capability(
+			acidcat.NewCapability[*requestContext, acidcat.NoInput, contextOutput, acidcat.NoFailure](
+				"fixture.context", "Return the caller, target, and per-request context counts.",
+			).Audience("mcp", "api").ReadOnly().
+				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*requestContext, acidcat.NoFailure]) (contextOutput, error) {
+					ctx := call.Context()
+					return contextOutput{
+						Caller:   ctx.caller,
+						Target:   call.Target(),
+						Acquired: ctx.counts.acquired.Load(),
+						Released: ctx.counts.released.Load(),
+					}, nil
+				}),
+		).
+		Event(
+			acidcat.NewEvent[*requestContext, acidcat.NoInput, contextPayload](
+				"fixture.context.stream", "Give one occurrence with the caller and the target of the subscription, then end.",
+			).Audience("mcp", "api").Subscribe(func(_ context.Context, _ acidcat.NoInput, sub *acidcat.Subscription[*requestContext], emit func(acidcat.Emitted[contextPayload]) error) error {
+				return emit(acidcat.Emit(contextPayload{
+					Caller: sub.Context().caller,
+					Target: sub.Target(),
+				}))
+			}),
+		).
+		Build()
+	if err != nil {
+		panic(fmt.Sprintf("the context fixture does not conform: %v", err))
 	}
 	return built
 }
@@ -992,18 +998,14 @@ func signingKey(kid string) map[string]any {
 	}
 }
 
-func requestContextFactory() remote.RequestContextFunc[*Fixture] {
+func requestContextFactory() remote.RequestContextFunc[*requestContext] {
 	counts := &contextCounts{}
-	return func(r *http.Request) (*Fixture, *remote.Refusal) {
+	return func(r *http.Request) (*requestContext, *remote.Refusal) {
 		if r.Header.Get("Authorization") != "Bearer conform-token" {
 			return nil, remote.NewRefusal(http.StatusUnauthorized, "Give a valid token.").Header("WWW-Authenticate", "Bearer")
 		}
 		counts.acquired.Add(1)
-		f := newFixture(false)
-		f.caller = "conform-caller"
-		f.contextCounts = counts
-		f.perRequest = true
-		return f, nil
+		return &requestContext{caller: "conform-caller", counts: counts}, nil
 	}
 }
 
@@ -1075,11 +1077,12 @@ func main() {
 		textOnlyOpts.TextOnly = true
 		mcpTextOnlySurf := mcp.NewSurface(app, appCtx, textOnlyOpts)
 
+		contextApp := buildContextFixture()
 		contextAPIOpts := httpapi.DefaultOptions()
 		contextAPIOpts.Base = "/context-api"
-		contextAPISurf := httpapi.WithRequestContext(app, requestContextFactory(), contextAPIOpts)
+		contextAPISurf := httpapi.WithRequestContext(contextApp, requestContextFactory(), contextAPIOpts)
 
-		contextMCPSurf := mcp.WithRequestContext(app, requestContextFactory(), mcp.NewOptions("fixture", "0.0.0"))
+		contextMCPSurf := mcp.WithRequestContext(contextApp, requestContextFactory(), mcp.NewOptions("fixture", "0.0.0"))
 
 		routes := []remote.Route{
 			{Prefix: "/api", Handler: apiSurf},

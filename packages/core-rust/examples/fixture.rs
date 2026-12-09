@@ -38,15 +38,18 @@ impl Drop for ContextGuard {
     }
 }
 
+struct RequestContext {
+    caller: String,
+    context_counts: Arc<ContextCounts>,
+    _context_guard: ContextGuard,
+}
+
 pub struct Fixture {
     switch: watch::Sender<Availability>,
     switch_state: watch::Sender<SwitchState>,
     holds: Holds,
     watchers: Watchers,
     starts: Starts,
-    caller: String,
-    context_counts: Arc<ContextCounts>,
-    _context_guard: Option<ContextGuard>,
 }
 
 impl Default for Fixture {
@@ -57,9 +60,6 @@ impl Default for Fixture {
             holds: Holds::default(),
             watchers: Watchers::default(),
             starts: Starts::default(),
-            caller: String::new(),
-            context_counts: Arc::new(ContextCounts::default()),
-            _context_guard: None,
         }
     }
 }
@@ -823,25 +823,6 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                 .output::<Repeat>()
                 .run(|input, _| async move { Ok(input) }),
         )
-        .capability_forwarded_when_given(
-            &provider,
-            Capability::new(
-                "fixture.context",
-                "Return the caller, target, and per-request context counts.",
-            )
-            .audience(EVERYWHERE)
-            .read_only()
-            .output::<ContextOutput>()
-            .run(|(), call| async move {
-                let ctx = call.context();
-                Ok(ContextOutput {
-                    caller: ctx.caller.clone(),
-                    target: call.target().to_owned(),
-                    acquired: ctx.context_counts.acquired.load(Ordering::SeqCst),
-                    released: ctx.context_counts.released.load(Ordering::SeqCst),
-                })
-            }),
-        )
         .event_forwarded_when_given(
             &provider,
             Event::new(
@@ -908,13 +889,39 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                 .audience(["app"])
                 .subscribe(|(), _| futures::stream::pending()),
         )
-        .event_forwarded_when_given(
-            &provider,
-            Event::new(
+        .build()
+        .unwrap_or_else(|problems| panic!("the fixture does not conform: {problems:?}"))
+}
+
+fn context_fixture() -> Arc<Application<RequestContext>> {
+    App::new()
+        .title("AcidCat per-request context fixture")
+        .target("mcp", ["mcp"])
+        .target("api", ["http"])
+        .capability(
+            acid_cat_core::Capability::<RequestContext>::new(
+                "fixture.context",
+                "Return the caller, target, and per-request context counts.",
+            )
+            .audience(["mcp", "api"])
+            .read_only()
+            .output::<ContextOutput>()
+            .run(|(), call| async move {
+                let ctx = call.context();
+                Ok(ContextOutput {
+                    caller: ctx.caller.clone(),
+                    target: call.target().to_owned(),
+                    acquired: ctx.context_counts.acquired.load(Ordering::SeqCst),
+                    released: ctx.context_counts.released.load(Ordering::SeqCst),
+                })
+            }),
+        )
+        .event(
+            acid_cat_core::Event::<RequestContext>::new(
                 "fixture.context.stream",
                 "Give one occurrence with the caller and the target of the subscription, then end.",
             )
-            .audience(EVERYWHERE)
+            .audience(["mcp", "api"])
             .payload::<ContextPayload>()
             .subscribe(|(), subscription| {
                 let payload = ContextPayload {
@@ -925,7 +932,7 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
             }),
         )
         .build()
-        .unwrap_or_else(|problems| panic!("the fixture does not conform: {problems:?}"))
+        .unwrap_or_else(|problems| panic!("the context fixture does not conform: {problems:?}"))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1037,8 +1044,9 @@ async fn main() {
                     ..McpOptions::new("fixture", "0.0.0")
                 },
             );
+            let context_app = context_fixture();
             let context_api = HttpSurface::with_request_context(
-                app.clone(),
+                context_app.clone(),
                 request_context_factory(),
                 HttpOptions {
                     base: "/context-api".into(),
@@ -1046,7 +1054,7 @@ async fn main() {
                 },
             );
             let context_mcp = McpSurface::with_request_context(
-                app.clone(),
+                context_app,
                 request_context_factory(),
                 McpOptions::new("fixture", "0.0.0"),
             );
@@ -1224,9 +1232,11 @@ async fn main() {
     }
 }
 
-fn request_context_factory()
--> impl Fn(&http::request::Parts) -> std::future::Ready<Result<Fixture, acid_cat_core::remote::Refusal>>
-+ Send
+fn request_context_factory() -> impl Fn(
+    &http::request::Parts,
+) -> std::future::Ready<
+    Result<RequestContext, acid_cat_core::remote::Refusal>,
+> + Send
 + Sync
 + 'static {
     let counts = Arc::new(ContextCounts::default());
@@ -1238,11 +1248,10 @@ fn request_context_factory()
             == Some("Bearer conform-token");
         std::future::ready(if valid {
             counts.acquired.fetch_add(1, Ordering::SeqCst);
-            Ok(Fixture {
+            Ok(RequestContext {
                 caller: "conform-caller".into(),
                 context_counts: counts.clone(),
-                _context_guard: Some(ContextGuard(counts.clone())),
-                ..Fixture::default()
+                _context_guard: ContextGuard(counts.clone()),
             })
         } else {
             Err(

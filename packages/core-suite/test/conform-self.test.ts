@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { after, before, describe, test } from "node:test";
 
-import { conform } from "../src/index.ts";
-import type { Check } from "../src/index.ts";
+import { conform } from "@acid-cat/cli";
+import type { Check } from "@acid-cat/cli";
+
+import { coreSuite } from "../src/index.ts";
 import { CONTEXT_CALLER, CONTEXT_TOKEN, WEBHOOK_LIMITS } from "../../core-ts/test/fixture.ts";
 import { startBrokenFixture } from "./broken-fixture.ts";
 import type { BrokenFixture } from "./broken-fixture.ts";
+import { bundledProgram } from "./bundled-program.ts";
 
 const DEADLINE = 10_000;
 const TIMEOUT = 120_000;
@@ -223,7 +227,7 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
 
   test("forwarded-bad-cursor-sends-request fails only the forwarded bad-cursor check", { timeout: TIMEOUT }, async (t) => {
     const server = fixture();
-    const results = await conform({
+    const results = await coreSuite({
       signal: t.signal,
       forwardedCli: server.forwardedCliArgs("forwarded-bad-cursor-sends-request"),
     });
@@ -234,7 +238,7 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
 
   test("context-no-release fails all request-context release checks on HTTP and MCP", { timeout: TIMEOUT }, async (t) => {
     const server = fixture();
-    const results = await conform({
+    const results = await coreSuite({
       signal: t.signal,
       requestContext: {
         http: server.contextHttpUrl("context-no-release"),
@@ -255,7 +259,7 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
 
   test("blocking-ignores-second-interrupt fails only the second-interrupt checks", { timeout: TIMEOUT }, async (t) => {
     const server = fixture();
-    const results = await conform({
+    const results = await coreSuite({
       signal: t.signal,
       cliBlocking: server.cliBlockingArgs("blocking-ignores-second-interrupt"),
       deadline: DEADLINE,
@@ -268,7 +272,7 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
 
   test("language-wrong-error-name fails only the external handle errorName checks", { timeout: TIMEOUT }, async (t) => {
     const server = fixture();
-    const results = await conform({
+    const results = await coreSuite({
       signal: t.signal,
       language: server.languageArgs("language-wrong-error-name"),
       deadline: DEADLINE,
@@ -281,7 +285,7 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
 
   test("language-no-truncation fails only the slow-subscriber truncation check", { timeout: TIMEOUT }, async (t) => {
     const server = fixture();
-    const results = await conform({
+    const results = await coreSuite({
       signal: t.signal,
       language: server.languageArgs("language-no-truncation"),
       deadline: DEADLINE,
@@ -320,5 +324,20 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
     ]);
     const lifecycle = failed.find((result) => result.name === "webhook subscriptions follow the webhook lifecycle model");
     assert.match(lifecycle?.detail ?? "", /everystate:/);
+  });
+
+  test("core-suite CLI flag validation rejects invalid flag combinations and unknown flags", () => {
+    const main = bundledProgram("src/main.ts");
+    const cases: readonly (readonly [args: readonly string[], pattern: RegExp])[] = [
+      [[], /Give at least one check/],
+      [["--context-http", "http://127.0.0.1:1/api"], /--context-token and --context-caller whenever --context-http or --context-mcp/],
+      [["--context-token", "tok"], /--context-token and --context-caller need --context-http or --context-mcp/],
+      [["--no-such-flag"], /--no-such-flag|Unrecognized|unknown/i],
+    ];
+    for (const [args, pattern] of cases) {
+      const result = spawnSync(process.execPath, [main, ...args], { encoding: "utf-8" });
+      assert.equal(result.status, 1, `expected exit 1 for ${args.join(" ")}, got ${result.status}`);
+      assert.match(result.stderr, pattern, `unexpected stderr for ${args.join(" ")}: ${result.stderr}`);
+    }
   });
 });

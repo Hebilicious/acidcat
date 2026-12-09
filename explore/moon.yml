@@ -20,8 +20,8 @@ tasks:
       - "/packages/core-rust/Cargo.toml"
       - "/packages/catalog/rust/src/**/*"
       - "/packages/catalog/rust/Cargo.toml"
-      - "/packages/cli/test/broken-fixture.ts"
-      - "/packages/cli/test/broken-fixture-program.ts"
+      - "/packages/core-suite/test/broken-fixture.ts"
+      - "/packages/core-suite/test/broken-fixture-program.ts"
       - "/model/lifecycle/*.tla"
     toolchains: ["system"]
 
