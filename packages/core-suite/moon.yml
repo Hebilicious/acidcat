@@ -1,0 +1,109 @@
+language: "typescript"
+layer: "library"
+
+project:
+  title: "@acid-cat/core-suite"
+  description: "Private contributor multi-core test harness: language-surface, forwarding, blocking CLI, per-request context, broken-fixture self-tests, and generated-code conformance checks."
+
+toolchains:
+  default: ["javascript", "node", "pnpm"]
+
+tasks:
+  test-programs:
+    description: "Bundle the core-suite CLI and broken-fixture program into .out/programs/."
+    script: "node ../../scripts/bundle-programs.ts src/main.ts test/broken-fixture-program.ts && node ../../scripts/copy-lifecycle-model.ts --copy-to .out/programs/src/lifecycle"
+    inputs:
+      - "src/**/*.ts"
+      - "test/broken-fixture*.ts"
+      - "package.json"
+      - "/scripts/bundle-programs.ts"
+      - "/scripts/copy-lifecycle-model.ts"
+      - "/model/lifecycle/*.tla"
+      - "/schemas/**/*.json"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/cli/conformance/*.acidcat.json"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/shared-ts/src/**/*.ts"
+      - "/packages/catalog/typescript/src/**/*.ts"
+      - "/packages/mcp-handshake/src/**/*.ts"
+      - "/packages/core-ts/src/**/*.ts"
+      - "/packages/core-ts/test/fixture*.ts"
+      - "/packages/core-ts/test/file-marker.ts"
+      - "/packages/core-ts/test/language-adapter.ts"
+      - "/packages/core-ts/test/webhook-receiver.ts"
+      - "/test-support/**/*.ts"
+    outputs: [".out/programs/**/*"]
+
+  self-test:
+    deps: ["test-programs"]
+    description: "Run broken-fixture self-tests for acid-cat conform and core-suite, plus core-suite CLI flag validation."
+    command: "node"
+    args: ["--test", "test/conform-self.test.ts"]
+    inputs:
+      - "src/**/*.ts"
+      - "test/broken-fixture*.ts"
+      - "test/bundled-program.ts"
+      - "test/conform-self.test.ts"
+      - "/model/lifecycle/*.tla"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/cli/conformance/*.acidcat.json"
+      - "/packages/cli/conformance/mcp-skills/**/*"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/shared-ts/src/**/*.ts"
+      - "/packages/catalog/typescript/src/**/*.ts"
+      - "/packages/mcp-handshake/src/**/*.ts"
+      - "/packages/core-ts/src/**/*.ts"
+      - "/packages/core-ts/test/fixture*.ts"
+      - "/packages/core-ts/test/file-marker.ts"
+      - "/packages/core-ts/test/language-adapter.ts"
+      - "/packages/core-ts/test/webhook-receiver.ts"
+      - "/test-support/**/*.ts"
+
+  generate-conform:
+    deps: ["cli:test-programs"]
+    description: "Run generated fixture declarations for core-ts, core-effect, core-rust and core-go through acid-cat conform over HTTP."
+    command: "node"
+    args: ["--test", "test/generate-conform.test.ts"]
+    inputs:
+      - "test/generate-conform.test.ts"
+      - "/model/lifecycle/*.tla"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/cli/conformance/*.acidcat.json"
+      - "/packages/cli/conformance/mcp-skills/**/*"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/shared-ts/src/**/*.ts"
+      - "/packages/catalog/typescript/src/**/*.ts"
+      - "/packages/catalog/go/**/*.go"
+      - "/packages/catalog/go/go.mod"
+      - "/packages/catalog/rust/src/**/*.rs"
+      - "/packages/catalog/rust/Cargo.toml"
+      - "/packages/core-ts/src/**/*.ts"
+      - "/packages/core-effect/src/**/*.ts"
+      - "/packages/core-go/**/*.go"
+      - "/packages/core-go/go.mod"
+      - "/packages/core-go/go.sum"
+      - "/packages/core-rust/src/**/*.rs"
+      - "/packages/core-rust/Cargo.toml"
+      - "/packages/core-rust/Cargo.lock"
+
+  test:
+    description: "Run all core-suite self-tests and generated-code conformance tests."
+    command: "noop"
+    deps: ["self-test", "generate-conform"]
+
+  typecheck:
+    description: "Type-check the sources and tests."
+    command: "tsc"
+    args: ["-p", "."]
+    inputs:
+      - "src/**/*.ts"
+      - "test/**/*.ts"
+      - "/packages/cli/src/**/*.ts"
+      - "/packages/core-ts/src/**/*.ts"
+      - "/packages/core-ts/test/fixture*.ts"
+      - "/packages/core-ts/test/file-marker.ts"
+      - "/packages/core-ts/test/language-adapter.ts"
+      - "/packages/core-ts/test/webhook-receiver.ts"
+      - "/test-support/**/*.ts"
+      - "tsconfig.json"
+      - "/tsconfig.base.json"

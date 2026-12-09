@@ -3,16 +3,31 @@ import type { ChildProcessByStdio } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 
+import {
+  abortable,
+  checkProperties,
+  Checks,
+  eventIdsOf,
+  expect,
+  expectEqual,
+  expectOccurrence,
+  fixture,
+  idsOf,
+  isObject,
+  isOutcome,
+  isStringArray,
+  memberOf,
+  orStop,
+  outcomeName,
+  parseJson,
+  Sessions,
+  sorted,
+  startsOf,
+  until,
+} from "@acid-cat/cli/conform-primitives";
+import type { Invoke, JsonObject, Session, WatchTrace } from "@acid-cat/cli/conform-primitives";
 import { CALL_FAILURE_KINDS, targetCatalog } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, Occurrence, Outcome } from "@acid-cat/spec-ts";
-
-import { isObject, isStringArray, memberOf, parseJson } from "../json.ts";
-import type { JsonObject } from "../json.ts";
-import { abortable, Checks, eventIdsOf, expect, expectEqual, expectOccurrence, fixture, idsOf, isOutcome, orStop, sorted, startsOf, until } from "./check.ts";
-import { outcomeName, Sessions } from "./lifecycle.ts";
-import type { Session, WatchTrace } from "./lifecycle.ts";
-import { checkProperties } from "./properties.ts";
-import type { Invoke } from "./properties.ts";
 
 const PROGRAMMATIC_SESSIONS = "spec/surfaces/programmatic.md#sessions";
 const PROGRAMMATIC_HANDLES = "spec/surfaces/programmatic.md#handles";

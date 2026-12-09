@@ -151,7 +151,7 @@ export const CONTEXT_CALLER = "conform-caller";
 
 export function requestContextFixtureLayer() {
   const counts: ContextCounts = { acquired: 0, released: 0 };
-  const infoLayer = Layer.effect(
+  return Layer.effect(
     ContextInfo,
     Effect.gen(function* () {
       const request = yield* Remote.IncomingRequest;
@@ -167,7 +167,6 @@ export function requestContextFixtureLayer() {
       );
     }),
   );
-  return Layer.mergeAll(fixtureLayer, infoLayer);
 }
 
 export const POLL = { bufferLimit: 5 } as const;
@@ -528,19 +527,6 @@ export const fixture = App.make({
       output: Repeat,
       run: (input) => Effect.succeed(input),
     }),
-    Capability.make({
-      id: "fixture.context",
-      description: "Return the caller, target, and per-request context counts.",
-      audience: everywhere,
-      readOnly: true,
-      output: ContextOutput,
-      run: () =>
-        Effect.gen(function* () {
-          const info = yield* ContextInfo;
-          const target = yield* Session.Target;
-          return { caller: info.caller, target, acquired: info.counts.acquired, released: info.counts.released };
-        }),
-    }),
   ],
   events: [
     Event.make({
@@ -609,10 +595,35 @@ export const fixture = App.make({
       audience: ["app"],
       subscribe: () => Stream.never,
     }),
+  ],
+});
+
+export const contextFixture = App.make({
+  title: "AcidCat per-request context fixture",
+  targets: {
+    mcp: { surfaces: ["mcp"] },
+    api: { surfaces: ["http"] },
+  },
+  capabilities: [
+    Capability.make({
+      id: "fixture.context",
+      description: "Return the caller, target, and per-request context counts.",
+      audience: ["mcp", "api"],
+      readOnly: true,
+      output: ContextOutput,
+      run: () =>
+        Effect.gen(function* () {
+          const info = yield* ContextInfo;
+          const target = yield* Session.Target;
+          return { caller: info.caller, target, acquired: info.counts.acquired, released: info.counts.released };
+        }),
+    }),
+  ],
+  events: [
     Event.make({
       id: "fixture.context.stream",
       description: "Give one occurrence with the caller and the target of the subscription, then end.",
-      audience: everywhere,
+      audience: ["mcp", "api"],
       payload: ContextPayload,
       subscribe: () =>
         Stream.fromEffect(

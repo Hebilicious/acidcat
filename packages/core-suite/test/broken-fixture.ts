@@ -2,6 +2,8 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 
+import { isObject, memberOf, serve } from "@acid-cat/cli/conform-primitives";
+import type { StoppableServer, WebHandler, WebMcpInstall } from "@acid-cat/cli/conform-primitives";
 import { httpWebSocketOf } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketHandler } from "@acid-cat/shared-ts/http-ws";
 import { attachNodeWebSockets } from "@acid-cat/shared-ts/node-ws";
@@ -10,15 +12,10 @@ import { canonicalJson, encodeMcpHeaderValue, KEEPALIVE_MS } from "@acid-cat/spe
 import { createSession, httpHandler, installWebMcp, mcpHandler, memoryAttachmentStore, refuse } from "../../core-ts/src/index.ts";
 import type { HttpHandler, McpHandler, Refusal } from "../../core-ts/src/index.ts";
 import { webhookDelivery } from "../../core-ts/src/node.ts";
-import { CONTEXT_CALLER, CONTEXT_TOKEN, Holds, HoldsThatIgnoreCancellation, options, principalOf, Starts, Switch, toJsonSchema, Watchers, WatchersThatIgnoreCancellation, WEBHOOK_LIMITS } from "../../core-ts/test/fixture.ts";
-import type { Context, Marker } from "../../core-ts/test/fixture.ts";
+import { CONTEXT_CALLER, CONTEXT_TOKEN, contextFixture, Holds, HoldsThatIgnoreCancellation, options, principalOf, Starts, toJsonSchema, Watchers, WatchersThatIgnoreCancellation, WEBHOOK_LIMITS } from "../../core-ts/test/fixture.ts";
+import type { Marker, RequestContext } from "../../core-ts/test/fixture.ts";
 import { fixture } from "../../core-ts/test/fixture-skills.ts";
 import { testCertificate } from "../../core-ts/test/webhook-receiver.ts";
-import { serve } from "../src/conform/serve.ts";
-import type { WebHandler } from "../src/conform/serve.ts";
-import type { StoppableServer } from "../src/conform/server-stop.ts";
-import type { WebMcpInstall } from "../src/conform/webmcp.ts";
-import { isObject, memberOf } from "../src/json.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
 export const FAULTS = [
@@ -519,13 +516,12 @@ async function startAbruptStopServer(): Promise<StoppableServer> {
 
 function leakingRequestContextOptions() {
   const counts = { acquired: 0, released: 0 };
-  const shared = { switch: new Switch(), holds: new Holds(), watchers: new Watchers(), starts: new Starts() };
-  const createContext = (request: Request): Context | Refusal => {
+  const createContext = (request: Request): RequestContext | Refusal => {
     if (request.headers.get("Authorization") !== `Bearer ${CONTEXT_TOKEN}`) {
       return refuse(401, "Give a valid token.", { "WWW-Authenticate": "Bearer" });
     }
     counts.acquired += 1;
-    return { ...shared, caller: CONTEXT_CALLER, contextCounts: counts };
+    return { caller: CONTEXT_CALLER, contextCounts: counts };
   };
   return { createContext, toJsonSchema, onDefect: () => undefined };
 }
@@ -633,8 +629,8 @@ export async function startBrokenFixture(): Promise<BrokenFixture> {
   closers.push(() => textOnlyBroken.close());
 
   const contextApiBase = "/f/context-no-release/context-api";
-  routes[contextApiBase] = httpHandler(fixture, { allowedOrigins: [], base: contextApiBase, ...leakingRequestContextOptions() });
-  const contextMcpBroken = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...leakingRequestContextOptions() });
+  routes[contextApiBase] = httpHandler(contextFixture, { allowedOrigins: [], base: contextApiBase, ...leakingRequestContextOptions() });
+  const contextMcpBroken = mcpHandler(contextFixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...leakingRequestContextOptions() });
   routes["/f/context-no-release/context-mcp"] = contextMcpBroken;
   closers.push(() => contextMcpBroken.close());
 

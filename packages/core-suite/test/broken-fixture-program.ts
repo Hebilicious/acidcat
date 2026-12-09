@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { writeFileSync } from "node:fs";
 
+import { isObject } from "@acid-cat/cli/conform-primitives";
+
 import { cliMain, httpClient, mcpStdioMain, memoryAttachmentStore, runCli } from "../../core-ts/src/index.ts";
 import { fileMarker } from "../../core-ts/test/file-marker.ts";
 import { forwardedFixture, HoldsThatIgnoreCancellation, options, WatchersThatIgnoreCancellation } from "../../core-ts/test/fixture.ts";
 import { fixture } from "../../core-ts/test/fixture-skills.ts";
 import { runLanguageAdapter } from "../../core-ts/test/language-adapter.ts";
-import { isObject } from "../src/json.ts";
 import { faultOptions, isFault } from "./broken-fixture.ts";
 
 const [mode, fault, ...rest] = process.argv.slice(2);

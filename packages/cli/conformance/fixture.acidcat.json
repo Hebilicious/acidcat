@@ -273,39 +273,6 @@
         "type": "object"
       }
     },
-    "fixture.context": {
-      "description": "Return the caller, target, and per-request context counts.",
-      "audience": [
-        "app",
-        "mcp",
-        "cli",
-        "api"
-      ],
-      "output": {
-        "properties": {
-          "acquired": {
-            "type": "integer"
-          },
-          "caller": {
-            "type": "string"
-          },
-          "released": {
-            "type": "integer"
-          },
-          "target": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "caller",
-          "target",
-          "acquired",
-          "released"
-        ],
-        "type": "object"
-      },
-      "readOnly": true
-    },
     "fixture.crash": {
       "description": "Always fail with a defect.",
       "audience": [
@@ -1060,30 +1027,6 @@
         },
         "required": [
           "n"
-        ],
-        "type": "object"
-      }
-    },
-    "fixture.context.stream": {
-      "description": "Give one occurrence with the caller and the target of the subscription, then end.",
-      "audience": [
-        "app",
-        "mcp",
-        "cli",
-        "api"
-      ],
-      "payload": {
-        "properties": {
-          "caller": {
-            "type": "string"
-          },
-          "target": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "caller",
-          "target"
         ],
         "type": "object"
       }

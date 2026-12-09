@@ -1,13 +1,23 @@
 import { randomUUID } from "node:crypto";
 
+import {
+  Checks,
+  EVENTS_REVISION,
+  expect,
+  expectEqual,
+  httpChannel,
+  isObject,
+  mcpRequestHeaders,
+  memberOf,
+  META,
+  openWs,
+  parseJson,
+  readJson,
+  sseReader,
+  until,
+} from "@acid-cat/cli/conform-primitives";
 import { httpWebSocketUrl } from "@acid-cat/shared-ts/http-ws";
-import { httpWsClientMessage } from "@acid-cat/spec-ts";
-
-import { isObject, memberOf, parseJson, readJson } from "../json.ts";
-import { Checks, expect, expectEqual, expectOccurrence, until } from "./check.ts";
-import { EVENTS_REVISION, httpChannel, mcpRequestHeaders, META } from "./mcp.ts";
-import { sseReader } from "./sse.ts";
-import { openWs } from "./ws.ts";
+import { httpWsClientMessage, isOccurrence } from "@acid-cat/spec-ts";
 
 const REMOTE_RULE = "spec/surfaces/README.md#remote-surfaces";
 const WS_RULE = "spec/surfaces/http.md#websocket-events";
@@ -38,6 +48,12 @@ function readContextCounts(value: unknown, expectedCaller: string, expectedTarge
     `released must be a non-negative integer, got ${JSON.stringify(released)}`,
   );
   return { acquired, released };
+}
+
+function expectContextOccurrence(value: unknown, expectedCaller: string, expectedTarget: string, what: string): void {
+  expect(isOccurrence(value), `expected an occurrence, got ${JSON.stringify(value)}`);
+  expectEqual(value.name, "fixture.context.stream", "the name of the occurrence");
+  expectEqual(value.data, { caller: expectedCaller, target: expectedTarget }, what);
 }
 
 async function expectRefusal(response: Response, what: string): Promise<void> {
@@ -110,8 +126,7 @@ async function checkHttpRequestContext(
     try {
       const next = await reader.next();
       expectEqual(next?.event, "next", "first SSE event");
-      const occurrence = expectOccurrence(parseJson(next?.data ?? "null"), "fixture.context.stream");
-      expectEqual(occurrence.data, { caller, target: "api" }, "SSE occurrence data");
+      expectContextOccurrence(parseJson(next?.data ?? "null"), caller, "api", "SSE occurrence data");
       expectEqual((await reader.next())?.event, "complete", "complete SSE event");
       expectEqual(await reader.next(), undefined, "EOF after complete");
     } finally {
@@ -142,8 +157,7 @@ async function checkHttpRequestContext(
       expectEqual(sub.type, "subscribed", "subscribed");
       const next = await ws.next(signal);
       expect(next.type === "next", `expected next message, got ${JSON.stringify(next)}`);
-      const occurrence = expectOccurrence(next.payload, "fixture.context.stream");
-      expectEqual(occurrence.data, { caller, target: "api" }, "WebSocket occurrence data");
+      expectContextOccurrence(next.payload, caller, "api", "WebSocket occurrence data");
       expectEqual((await ws.next(signal)).type, "complete", "complete");
     } finally {
       ws.close();
@@ -216,8 +230,7 @@ async function checkMcpRequestContext(
       const params = memberOf(event, "params");
       expect(isObject(params), `expected notification params, got ${JSON.stringify(event)}`);
       const { _meta: _, ...occurrenceData } = params;
-      const occurrence = expectOccurrence(occurrenceData, "fixture.context.stream");
-      expectEqual(occurrence.data, { caller, target: "mcp" }, "MCP stream occurrence data");
+      expectContextOccurrence(occurrenceData, caller, "mcp", "MCP stream occurrence data");
       const complete = await stream.next();
       expectEqual(memberOf(complete, "id"), id, "result id");
       expectEqual(memberOf(memberOf(complete, "result"), "resultType"), "complete", "resultType");

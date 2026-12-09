@@ -241,20 +241,6 @@ struct Repeat {
 }
 
 #[derive(Serialize, JsonSchema)]
-struct ContextOutput {
-    caller: String,
-    target: String,
-    acquired: u64,
-    released: u64,
-}
-
-#[derive(Serialize, JsonSchema)]
-struct ContextPayload {
-    caller: String,
-    target: String,
-}
-
-#[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct Page {
     #[schemars(length(max = 10))]
@@ -661,23 +647,6 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             .output::<Repeat>()
             .run(|input, _| async move { Ok(input) }),
         )
-        .capability(
-            Capability::new(
-                "fixture.context",
-                "Return the caller, target, and per-request context counts.",
-            )
-            .audience(EVERYWHERE)
-            .read_only()
-            .output::<ContextOutput>()
-            .run(|(), call| async move {
-                Ok(ContextOutput {
-                    caller: String::new(),
-                    target: call.target().to_owned(),
-                    acquired: 0,
-                    released: 0,
-                })
-            }),
-        )
         .event(
             Event::new(
                 "fixture.ticks",
@@ -757,21 +726,6 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             )
             .audience(["app"])
             .subscribe(|(), _| futures::stream::pending()),
-        )
-        .event(
-            Event::new(
-                "fixture.context.stream",
-                "Give one occurrence with the caller and the target of the subscription, then end.",
-            )
-            .audience(EVERYWHERE)
-            .payload::<ContextPayload>()
-            .subscribe(|(), subscription| {
-                let payload = ContextPayload {
-                    caller: String::new(),
-                    target: subscription.target().to_owned(),
-                };
-                futures::stream::iter([Ok(Emitted::new(payload))])
-            }),
         )
         .build()
         .unwrap_or_else(|problems| panic!("fixture app does not conform: {problems:?}"))

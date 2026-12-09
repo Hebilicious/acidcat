@@ -4,6 +4,7 @@ projects:
   shared-ts: "packages/shared-ts"
   mcp-handshake: "packages/mcp-handshake"
   cli: "packages/cli"
+  core-suite: "packages/core-suite"
   core-effect: "packages/core-effect"
   core-ts: "packages/core-ts"
   catalog-typescript: "packages/catalog/typescript"
