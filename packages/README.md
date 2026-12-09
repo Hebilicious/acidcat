@@ -62,7 +62,7 @@ Each command of the command line of a core comes from the catalog. A server, or 
 | --- | --- | --- | --- |
 | Core for Rust | [`core-rust/`](core-rust) | crates.io `acid-cat-core` | Serve capabilities and events in Rust, on Tokio (default `native` feature) through the Rust, MCP, HTTP and CLI surfaces, or on `wasm32-unknown-unknown` (`default-features = false`) with `Application`, `Session`, and transport-agnostic HTTP and WebSocket framing |
 
-`acid-cat-core` does not use the TypeScript packages. It follows the specification, and its tests run `acid-cat conform` against the conformance fixture, which [`examples/fixture.rs`](core-rust/examples/fixture.rs) serves. It writes an application's catalog from its code with `acid-cat-catalog`. It has no WebMCP surface, because WebMCP runs in a web page. Rust code in the same process opens a `Session`, which serves the [Rust surface](../spec/surfaces/rust.md).
+`acid-cat-core` does not use the TypeScript packages. It follows the specification, and its tests run `acid-cat conform` against the conformance fixture, which [`examples/fixture/main.rs`](core-rust/examples/fixture/main.rs) serves. It writes an application's catalog from its code with `acid-cat-catalog`. It has no WebMCP surface, because WebMCP runs in a web page. Rust code in the same process opens a `Session`, which serves the [Rust surface](../spec/surfaces/rust.md).
 
 ## Reference implementation in Go
 

@@ -1,14 +1,17 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use acid_cat_core::{
-    App, Application, Availability, Defect, Emitted, FilterOp, Skill, Target, fail,
+    App, Application, Availability, CapabilityDefinition, Defect, Emitted, EventDefinition,
+    FilterOp, Provider, Skill, Target, fail,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, watch};
+use tokio_util::sync::CancellationToken;
 
 type Capability = acid_cat_core::Capability<Fixture>;
 type Event = acid_cat_core::Event<Fixture>;
@@ -19,14 +22,47 @@ struct Starts {
     ticks: AtomicU64,
 }
 
+pub struct Fixture {
+    switch: watch::Sender<Availability>,
+    switch_state: watch::Sender<SwitchState>,
+    holds: Holds,
+    watchers: Watchers,
+    starts: Starts,
+}
+
+impl Default for Fixture {
+    fn default() -> Self {
+        Fixture {
+            switch: watch::Sender::new(Availability::Available),
+            switch_state: watch::Sender::new(SwitchState { on: true }),
+            holds: Holds::default(),
+            watchers: Watchers::default(),
+            starts: Starts::default(),
+        }
+    }
+}
+
+impl Fixture {
+    pub fn blocking() -> Self {
+        Fixture {
+            holds: Holds {
+                blocks_its_thread: true,
+                ..Holds::default()
+            },
+            ..Fixture::default()
+        }
+    }
+}
+
 #[derive(Default)]
 struct Holds {
     next: AtomicU64,
     holding: Mutex<HashMap<u64, (String, Arc<Notify>)>>,
+    blocks_its_thread: bool,
 }
 
 impl Holds {
-    async fn hold(&self, key: String) {
+    async fn hold(&self, key: String, marker: Option<String>, cancel: CancellationToken) {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let released = Arc::new(Notify::new());
         self.holding
@@ -36,6 +72,10 @@ impl Holds {
         let _forget = Forget(|| {
             self.holding.lock().unwrap().remove(&id);
         });
+        if self.blocks_its_thread {
+            block_its_thread(&cancel, marker);
+        }
+        let _marker = marker.map(MarkerFileWhileAlive::write);
         released.notified().await;
     }
 
@@ -93,23 +133,114 @@ impl<F: FnMut()> Drop for Forget<F> {
     }
 }
 
-pub struct Fixture {
-    switch: watch::Sender<Availability>,
-    switch_state: watch::Sender<SwitchState>,
-    holds: Holds,
-    watchers: Watchers,
-    starts: Starts,
+fn block_its_thread(cancel: &CancellationToken, marker: Option<String>) -> ! {
+    let _cancelled = marker
+        .as_deref()
+        .map(|path| write_cancel_marker_then_hold_interrupt(cancel, path));
+    let _marker = marker.map(MarkerFileWhileAlive::write);
+    loop {
+        std::thread::park();
+    }
 }
 
-impl Default for Fixture {
-    fn default() -> Self {
-        Fixture {
-            switch: watch::Sender::new(Availability::Available),
-            switch_state: watch::Sender::new(SwitchState { on: true }),
-            holds: Holds::default(),
-            watchers: Watchers::default(),
-            starts: Starts::default(),
-        }
+struct CancelMarkerThenHoldInterrupt {
+    marker: String,
+}
+
+#[cfg(unix)]
+static INTERRUPTS: std::sync::OnceLock<(Mutex<usize>, std::sync::Condvar)> =
+    std::sync::OnceLock::new();
+
+#[cfg(unix)]
+pub fn has_interrupt_counter() -> bool {
+    INTERRUPTS.get().is_some()
+}
+
+#[cfg(unix)]
+pub fn count_interrupts() {
+    let (listening, listens) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("the runtime of the interrupts starts");
+        runtime.block_on(async {
+            let mut interrupts =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+                    .expect("the fixture listens to interrupts");
+            let (count, changed) =
+                INTERRUPTS.get_or_init(|| (Mutex::new(0), std::sync::Condvar::new()));
+            let _ = listening.send(());
+            while interrupts.recv().await.is_some() {
+                *count.lock().unwrap() += 1;
+                changed.notify_all();
+            }
+        });
+    });
+    let _ = listens.recv();
+}
+
+#[cfg(unix)]
+pub fn wait_for_interrupts(count: usize) {
+    let Some((seen, changed)) = INTERRUPTS.get() else {
+        return;
+    };
+    let test = parent_process();
+    let mut seen = seen.lock().unwrap();
+    while *seen < count && parent_process() == test {
+        seen = changed
+            .wait_timeout(seen, std::time::Duration::from_millis(5))
+            .unwrap()
+            .0;
+    }
+}
+
+// tokio_util wakes this waker inside the `cancel` of the token, so it holds that `cancel` while it waits.
+impl std::task::Wake for CancelMarkerThenHoldInterrupt {
+    fn wake(self: Arc<Self>) {
+        #[cfg(unix)]
+        wait_for_interrupts(1);
+        let _ = std::fs::write(format!("{}.cancelled", self.marker), "");
+        #[cfg(unix)]
+        wait_for_interrupts(2);
+    }
+}
+
+fn write_cancel_marker_then_hold_interrupt(
+    cancel: &CancellationToken,
+    marker: &str,
+) -> std::pin::Pin<Box<tokio_util::sync::WaitForCancellationFutureOwned>> {
+    let mut cancelled = Box::pin(cancel.clone().cancelled_owned());
+    let waker = std::task::Waker::from(Arc::new(CancelMarkerThenHoldInterrupt {
+        marker: marker.to_owned(),
+    }));
+    if cancelled
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(&waker))
+        .is_ready()
+    {
+        waker.wake();
+    }
+    cancelled
+}
+
+#[cfg(unix)]
+fn parent_process() -> u32 {
+    std::os::unix::process::parent_id()
+}
+
+struct MarkerFileWhileAlive(String);
+
+impl MarkerFileWhileAlive {
+    fn write(path: String) -> MarkerFileWhileAlive {
+        let _ = std::fs::write(&path, "");
+        MarkerFileWhileAlive(path)
+    }
+}
+
+impl Drop for MarkerFileWhileAlive {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
@@ -134,7 +265,6 @@ struct Key {
 #[derive(Deserialize, JsonSchema)]
 struct Hold {
     key: String,
-    #[allow(dead_code)]
     marker: Option<String>,
 }
 
@@ -347,6 +477,7 @@ struct Note {
     loud: Option<bool>,
 }
 
+// schemars writes a transparent newtype as the `$ref` of the wrapped type with the description beside it.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 #[schemars(description = "The note.")]
@@ -366,11 +497,47 @@ struct Ticks {
 #[derive(Deserialize, JsonSchema)]
 struct Watch {
     key: String,
-    #[allow(dead_code)]
     marker: Option<String>,
 }
 
 const EVERYWHERE: [&str; 4] = ["app", "mcp", "cli", "api"];
+
+trait ForwardedWhenGiven {
+    fn capability_forwarded_when_given<X, O, F>(
+        self,
+        provider: &Option<Arc<dyn Provider>>,
+        capability: CapabilityDefinition<Fixture, X, O, F>,
+    ) -> Self;
+    fn event_forwarded_when_given<X, P>(
+        self,
+        provider: &Option<Arc<dyn Provider>>,
+        event: EventDefinition<Fixture, X, P>,
+    ) -> Self;
+}
+
+impl ForwardedWhenGiven for App<Fixture> {
+    fn capability_forwarded_when_given<X, O, F>(
+        self,
+        provider: &Option<Arc<dyn Provider>>,
+        capability: CapabilityDefinition<Fixture, X, O, F>,
+    ) -> Self {
+        match provider.clone() {
+            Some(provider) => self.capability(capability.forward(move |_| provider.clone())),
+            None => self.capability(capability),
+        }
+    }
+
+    fn event_forwarded_when_given<X, P>(
+        self,
+        provider: &Option<Arc<dyn Provider>>,
+        event: EventDefinition<Fixture, X, P>,
+    ) -> Self {
+        match provider.clone() {
+            Some(provider) => self.event(event.forward(move |_| provider.clone())),
+            None => self.event(event),
+        }
+    }
+}
 
 fn mcp_target(skill: &str) -> Target {
     Target {
@@ -380,23 +547,27 @@ fn mcp_target(skill: &str) -> Target {
     }
 }
 
-fn fixture_skill(name: &str) -> Skill {
-    let directory = crate::repo_root()
-        .join("packages/cli/conformance/mcp-skills")
-        .join(name);
-    Skill::read_dir(name, directory)
-        .unwrap_or_else(|error| panic!("skill {name} can be read: {error}"))
+fn fixture_skill(skills_dir: &Path, name: &str) -> Skill {
+    Skill::read_dir(name, skills_dir.join(name))
+        .unwrap_or_else(|error| panic!("the files of the skill {name} can be read: {error}"))
 }
 
-pub fn fixture_app() -> Arc<Application<Fixture>> {
+pub fn fixture(skills_dir: &Path) -> Arc<Application<Fixture>> {
+    fixture_forwarded_to(skills_dir, None)
+}
+
+pub fn fixture_forwarded_to(
+    skills_dir: &Path,
+    provider: Option<Arc<dyn Provider>>,
+) -> Arc<Application<Fixture>> {
     App::new()
         .title("Fixture")
         .description("One capability or event for each behavior that acid-cat conform tests.")
         .target("app", ["typescript", "webmcp"])
         .target_with("mcp", mcp_target("fixture-guide"))
         .target_with("mcp-other", mcp_target("fixture-other"))
-        .skill(fixture_skill("fixture-guide"))
-        .skill(fixture_skill("fixture-other"))
+        .skill(fixture_skill(skills_dir, "fixture-guide"))
+        .skill(fixture_skill(skills_dir, "fixture-other"))
         .target_with(
             "cli",
             Target {
@@ -434,7 +605,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
         )
         .target("api", ["http"])
         .on_defect(|_, _| {})
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.echo", "Return the input text.")
                 .audience(EVERYWHERE)
                 .read_only()
@@ -445,18 +617,21 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
                     Ok(input)
                 }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.refuse", "Always return the failure Refused.")
                 .audience(EVERYWHERE)
                 .failures::<Refusal>()
                 .run(|(), _| async move { fail(Refusal::Refused { reason: "No.".into() }) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.crash", "Always fail with a defect.")
                 .audience(EVERYWHERE)
                 .run(|(), _| async move { Err(Defect::new("secret internal detail").into()) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.hold",
                 "Hold until fixture.release releases the key, then return the key. While the call holds, fixture.held gives the key. With a marker, the call writes a file at that path when it starts to hold, and deletes the file when it ends.",
@@ -464,12 +639,16 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             .audience(EVERYWHERE)
             .input::<Hold>()
             .output::<Key>()
-            .run(|Hold { key, .. }, call| async move {
-                call.context().holds.hold(key.clone()).await;
+            .run(|Hold { key, marker }, call| async move {
+                call.context()
+                    .holds
+                    .hold(key.clone(), marker, call.cancel_token().clone())
+                    .await;
                 Ok(Key { key })
             }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.held",
                 "Return the keys of the calls to fixture.hold that hold now.",
@@ -483,7 +662,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
                 })
             }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.note",
                 "Return the input. The input schema is a $ref with a description beside it.",
@@ -493,7 +673,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             .output::<Note>()
             .run(|NoteInput(note), _| async move { Ok(note) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.raw",
                 "Return the input. The input schema has no top-level properties member.",
@@ -503,7 +684,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             .output_schema::<Map<String, Value>>(json!({ "type": "object" }))
             .run(|input, _| async move { Ok(input) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.document",
                 "Return the input text as a plain-text document.",
@@ -516,7 +698,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             )
             .run(|Text { text }, _| async move { Ok(text) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.read",
                 "Return the input. The text is a plain-text document.",
@@ -527,7 +710,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             .output::<Reading>()
             .run(|reading, _| async move { Ok(reading) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.pages",
                 "Return the page of the items n = 1 to count that match where, after the cursor. A page has limit items, 10 by default. Its nextCursor is String(n) of its last item, or null on the last page.",
@@ -538,7 +722,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             .output::<Page>()
             .run(|input, _| async move { Ok(page(input)) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.release",
                 "Release the calls to fixture.hold that hold the key.",
@@ -550,19 +735,22 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
                 Ok(())
             }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.hidden", "Only the app target can use this capability.")
                 .audience(["app"])
                 .run(|(), _| async move { Ok(()) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new("fixture.toggle", "Available only while the switch is on.")
                 .audience(EVERYWHERE)
                 .input::<Nothing>()
                 .availability(|context: &Fixture| context.switch.subscribe())
                 .run(|_, _| async move { Ok(()) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.switch.set",
                 "Turn the switch on or off. The switch controls the availability of fixture.toggle.",
@@ -582,7 +770,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
                 Ok(())
             }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.flags",
                 "Return the input. The input has one property for each kind of command-line flag.",
@@ -592,7 +781,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             .output::<Flags>()
             .run(|input, _| async move { Ok(input) }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.signal",
                 "Give an occurrence of fixture.watch to each subscription that watches the key. Return the number of these subscriptions.",
@@ -608,7 +798,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
                 })
             }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.watching",
                 "Return the keys of the subscriptions to fixture.watch that are active now.",
@@ -622,7 +813,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
                 })
             }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.starts",
                 "Return how many times fixture.echo and fixture.ticks have started.",
@@ -637,7 +829,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
                 })
             }),
         )
-        .capability(
+        .capability_forwarded_when_given(
+            &provider,
             Capability::new(
                 "fixture.repeat",
                 "Return the input. The items property is a required repeated flag.",
@@ -647,7 +840,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             .output::<Repeat>()
             .run(|input, _| async move { Ok(input) }),
         )
-        .event(
+        .event_forwarded_when_given(
+            &provider,
             Event::new(
                 "fixture.ticks",
                 "Give the occurrences n = 1 to count, with the eventId and the cursor String(n), then end. With a cursor c, start at c + 1. With a gap g, the occurrence n = g has truncated: true, as if the source skipped occurrences before it. The key changes nothing: it gives the subscriptions of each test their own input.",
@@ -674,7 +868,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
                 }))
             }),
         )
-        .event(
+        .event_forwarded_when_given(
+            &provider,
             Event::new(
                 "fixture.watch",
                 "Give an occurrence each time that fixture.signal gets the key. Never end. With a marker, write a file at that path when the subscription starts, and delete the file when it ends.",
@@ -682,20 +877,26 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             .audience(EVERYWHERE)
             .input::<Watch>()
             .payload::<Watched>()
-            .subscribe(|Watch { key, .. }, subscription| {
+            .subscribe(|Watch { key, marker }, subscription| {
                 let context = subscription.context_arc();
+                let cancel = subscription.cancel_token().clone();
                 async_stream::stream! {
+                    if context.holds.blocks_its_thread {
+                        block_its_thread(&cancel, marker);
+                    }
                     let (sender, mut values) = mpsc::unbounded_channel();
                     let id = context.watchers.next.fetch_add(1, Ordering::Relaxed);
                     context.watchers.watching.lock().unwrap().insert(id, (key.clone(), sender));
                     let _forget = Forget(|| { context.watchers.watching.lock().unwrap().remove(&id); });
+                    let _marker = marker.map(MarkerFileWhileAlive::write);
                     while let Some(value) = values.recv().await {
                         yield Ok(Emitted::new(Watched { key: key.clone(), value }));
                     }
                 }
             }),
         )
-        .event(
+        .event_forwarded_when_given(
+            &provider,
             Event::new(
                 "fixture.broken",
                 "Give the occurrence n = 1, then fail with a defect.",
@@ -709,7 +910,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
                 ])
             }),
         )
-        .event(
+        .event_forwarded_when_given(
+            &provider,
             Event::new(
                 "fixture.echoes",
                 "Give one occurrence whose data is the input, then end.",
@@ -719,7 +921,8 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             .payload_schema::<Map<String, Value>>(json!({ "type": "object" }))
             .subscribe(|input, _| futures::stream::iter([Ok(Emitted::new(input))])),
         )
-        .event(
+        .event_forwarded_when_given(
+            &provider,
             Event::new(
                 "fixture.secret",
                 "Only the app target can follow this event. It never gives an occurrence.",
@@ -728,5 +931,5 @@ pub fn fixture_app() -> Arc<Application<Fixture>> {
             .subscribe(|(), _| futures::stream::pending()),
         )
         .build()
-        .unwrap_or_else(|problems| panic!("fixture app does not conform: {problems:?}"))
+        .unwrap_or_else(|problems| panic!("the fixture does not conform: {problems:?}"))
 }

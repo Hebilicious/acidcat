@@ -77,7 +77,7 @@ async fn main() {
 }
 ```
 
-[`examples/fixture.rs`](examples/fixture.rs), the conformance fixture, uses every surface.
+[`examples/fixture/main.rs`](examples/fixture/main.rs), the conformance fixture, uses every surface.
 
 ## Capabilities
 

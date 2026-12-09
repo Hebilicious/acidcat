@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -8,10 +9,10 @@ use serde_json::Value;
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
-use crate::fixture::{Fixture, fixture_app};
 use crate::workers::{
     JsonLineWorker, core_go_fixture_binary, spawn_effect_cli_worker, spawn_node_worker,
 };
+use crate::{fixture::Fixture, fixture_app};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FlagArg {
@@ -21,6 +22,22 @@ pub struct FlagArg {
 }
 
 impl FlagArg {
+    fn val(name: &str, value: String, equals_form: bool) -> Self {
+        FlagArg {
+            name: name.into(),
+            value: Some(value),
+            equals_form,
+        }
+    }
+
+    fn bare(name: &str) -> Self {
+        FlagArg {
+            name: name.into(),
+            value: None,
+            equals_form: false,
+        }
+    }
+
     pub fn push_args(&self, out: &mut Vec<String>) {
         match &self.value {
             Some(value) if self.equals_form => out.push(format!("{}={value}", self.name)),
@@ -73,7 +90,37 @@ pub enum CliCommand {
     },
 }
 
+fn strs(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
 impl CliCommand {
+    fn cap(path: &[&str], flags: Vec<FlagArg>, help: bool) -> Self {
+        CliCommand::Capability {
+            path: strs(path),
+            flags,
+            separator: false,
+            trailing: vec![],
+            help,
+        }
+    }
+
+    fn alias(
+        words: &[&str],
+        positionals: Vec<String>,
+        flags: Vec<FlagArg>,
+        separator: bool,
+        help: bool,
+    ) -> Self {
+        CliCommand::Alias {
+            words: strs(words),
+            positionals,
+            flags,
+            separator,
+            help,
+        }
+    }
+
     pub fn to_args(&self) -> Vec<String> {
         let mut out = Vec::new();
         match self {
@@ -84,35 +131,21 @@ impl CliCommand {
                 }
             }
             CliCommand::DefaultAlias { flags, help } => {
-                for flag in flags {
-                    flag.push_args(&mut out);
-                }
+                flags.iter().for_each(|f| f.push_args(&mut out));
                 if *help {
                     out.push("--help".into());
                 }
             }
             CliCommand::Capability {
-                path,
+                path: head,
                 flags,
                 separator,
-                trailing,
+                trailing: tail,
                 help,
-            } => {
-                if *separator {
-                    out.push("--".into());
-                }
-                out.extend(path.iter().cloned());
-                for flag in flags {
-                    flag.push_args(&mut out);
-                }
-                if *help {
-                    out.push("--help".into());
-                }
-                out.extend(trailing.iter().cloned());
             }
-            CliCommand::Alias {
-                words,
-                positionals,
+            | CliCommand::Alias {
+                words: head,
+                positionals: tail,
                 flags,
                 separator,
                 help,
@@ -120,14 +153,12 @@ impl CliCommand {
                 if *separator {
                     out.push("--".into());
                 }
-                out.extend(words.iter().cloned());
-                for flag in flags {
-                    flag.push_args(&mut out);
-                }
+                out.extend(head.iter().cloned());
+                flags.iter().for_each(|f| f.push_args(&mut out));
                 if *help {
                     out.push("--help".into());
                 }
-                out.extend(positionals.iter().cloned());
+                out.extend(tail.iter().cloned());
             }
             CliCommand::GenericCall { id, json_arg } => {
                 out.push("call".into());
@@ -146,9 +177,7 @@ impl CliCommand {
                 if let Some(arg) = json_arg {
                     out.push(arg.clone());
                 }
-                for flag in flags {
-                    flag.push_args(&mut out);
-                }
+                flags.iter().for_each(|f| f.push_args(&mut out));
             }
         }
         out
@@ -228,19 +257,24 @@ pub fn cli_size(cmd: &CliCommand) -> u64 {
     }
 }
 
-fn is_repeatable_flag(name: &str) -> bool {
-    matches!(name, "--steps" | "--tags" | "--where" | "--items")
-}
-
-fn canonical_flag_key(name: &str) -> &str {
-    name.strip_prefix("--no-")
-        .unwrap_or_else(|| name.strip_prefix("--").unwrap_or(name))
-}
-
-fn has_no_duplicate_scalar_flags(flags: &[FlagArg]) -> bool {
-    let mut seen = std::collections::HashSet::new();
+fn has_valid_flags(flags: &[FlagArg]) -> bool {
+    if flags.len() > 5 {
+        return false;
+    }
+    let mut seen = HashSet::new();
     for flag in flags {
-        if !is_repeatable_flag(&flag.name) && !seen.insert(canonical_flag_key(&flag.name)) {
+        if !flag.name.starts_with('-') {
+            return false;
+        }
+        let repeatable = matches!(
+            flag.name.as_str(),
+            "--steps" | "--tags" | "--where" | "--items"
+        );
+        let key = flag
+            .name
+            .strip_prefix("--no-")
+            .unwrap_or_else(|| flag.name.strip_prefix("--").unwrap_or(&flag.name));
+        if !repeatable && !seen.insert(key) {
             return false;
         }
     }
@@ -248,12 +282,9 @@ fn has_no_duplicate_scalar_flags(flags: &[FlagArg]) -> bool {
 }
 
 pub fn is_valid_cli_command(cmd: &CliCommand) -> bool {
-    let valid_flag = |f: &FlagArg| f.name.starts_with('-') && !f.name.is_empty();
     match cmd {
         CliCommand::List { .. } => true,
-        CliCommand::DefaultAlias { flags, .. } => {
-            flags.len() <= 5 && flags.iter().all(valid_flag) && has_no_duplicate_scalar_flags(flags)
-        }
+        CliCommand::DefaultAlias { flags, .. } => has_valid_flags(flags),
         CliCommand::Capability {
             path,
             flags,
@@ -263,9 +294,7 @@ pub fn is_valid_cli_command(cmd: &CliCommand) -> bool {
             !path.is_empty()
                 && path.len() <= 3
                 && path.iter().all(|s| !s.is_empty())
-                && flags.len() <= 5
-                && flags.iter().all(valid_flag)
-                && has_no_duplicate_scalar_flags(flags)
+                && has_valid_flags(flags)
                 && trailing.len() <= 3
                 && !(path.len() >= 2
                     && path[0] == "fixture"
@@ -282,9 +311,7 @@ pub fn is_valid_cli_command(cmd: &CliCommand) -> bool {
                 && words.len() <= 2
                 && words.iter().all(|s| !s.is_empty())
                 && positionals.len() <= 4
-                && flags.len() <= 5
-                && flags.iter().all(valid_flag)
-                && has_no_duplicate_scalar_flags(flags)
+                && has_valid_flags(flags)
         }
         CliCommand::GenericCall { id, json_arg } => {
             !id.is_empty()
@@ -294,11 +321,7 @@ pub fn is_valid_cli_command(cmd: &CliCommand) -> bool {
                         .is_some_and(|j| j.contains("\"key\":\"")))
         }
         CliCommand::GenericWatch { id, flags, .. } => {
-            !id.is_empty()
-                && id != "fixture.watch"
-                && flags.len() <= 5
-                && flags.iter().all(valid_flag)
-                && has_no_duplicate_scalar_flags(flags)
+            !id.is_empty() && id != "fixture.watch" && has_valid_flags(flags)
         }
     }
 }
@@ -329,67 +352,84 @@ const SAMPLE_FILTERS: &[&str] = &[
     "badfilter",
 ];
 
-fn pick_str(g: &mut Source, choices: &[&str]) -> String {
+fn pick(g: &mut Source, choices: &[&str]) -> String {
     choices[g.index(choices.len())].to_owned()
+}
+
+fn push_flag(
+    g: &mut Source,
+    flags: &mut Vec<FlagArg>,
+    prob: f64,
+    name: &str,
+    choices: &[&str],
+    eq_prob: f64,
+) {
+    if g.bool_with(prob) {
+        flags.push(FlagArg::val(name, pick(g, choices), g.bool_with(eq_prob)));
+    }
+}
+
+fn maybe_single_flag(
+    g: &mut Source,
+    prob: f64,
+    name: &str,
+    choices: &[&str],
+    eq_prob: f64,
+) -> Vec<FlagArg> {
+    let mut flags = Vec::new();
+    push_flag(g, &mut flags, prob, name, choices, eq_prob);
+    flags
 }
 
 fn gen_flags_for_flags_cap(g: &mut Source, include_mode: bool) -> Vec<FlagArg> {
     let mut flags = Vec::new();
-    let mut used = std::collections::HashSet::new();
+    let mut used = HashSet::new();
     if include_mode && g.bool_with(0.85) {
-        let mode = pick_str(g, &["fast", "slow", "invalid"]);
         used.insert("mode");
-        flags.push(FlagArg {
-            name: "--mode".into(),
-            value: Some(mode),
-            equals_form: g.bool_with(0.3),
-        });
+        flags.push(FlagArg::val(
+            "--mode",
+            pick(g, &["fast", "slow", "invalid"]),
+            g.bool_with(0.3),
+        ));
     }
     let extra_count = g.int(0usize..=3);
     for _ in 0..extra_count {
         if flags.len() >= 5 {
             break;
         }
-        let kind = g.int(0u8..=7);
-        let flag = match kind {
-            0 if used.insert("count") => FlagArg {
-                name: "--count".into(),
-                value: Some(pick_str(g, &["0", "1", "-5", "42", "2.0", "2.5", "abc"])),
-                equals_form: g.bool_with(0.3),
-            },
-            1 if used.insert("ratio") => FlagArg {
-                name: "--ratio".into(),
-                value: Some(pick_str(g, &["0", "0.5", "-1.25", "10", "nan", "abc"])),
-                equals_form: g.bool_with(0.3),
-            },
-            2 if used.insert("label") => FlagArg {
-                name: "--label".into(),
-                value: Some(pick_str(g, SAMPLE_STRINGS)),
-                equals_form: g.bool_with(0.3),
-            },
-            3 if used.insert("verbose") => FlagArg {
-                name: "--verbose".into(),
-                value: None,
-                equals_form: false,
-            },
-            4 if used.insert("extra") => FlagArg {
-                name: "--extra".into(),
-                value: Some(pick_str(
+        let flag = match g.int(0u8..=7) {
+            0 if used.insert("count") => FlagArg::val(
+                "--count",
+                pick(g, &["0", "1", "-5", "42", "2.0", "2.5", "abc"]),
+                g.bool_with(0.3),
+            ),
+            1 if used.insert("ratio") => FlagArg::val(
+                "--ratio",
+                pick(g, &["0", "0.5", "-1.25", "10", "nan", "abc"]),
+                g.bool_with(0.3),
+            ),
+            2 if used.insert("label") => {
+                FlagArg::val("--label", pick(g, SAMPLE_STRINGS), g.bool_with(0.3))
+            }
+            3 if used.insert("verbose") => FlagArg::bare("--verbose"),
+            4 if used.insert("extra") => FlagArg::val(
+                "--extra",
+                pick(
                     g,
                     &["{}", "{\"a\":1}", "{\"nested\":{\"b\":true}}", "[]", "{bad"],
-                )),
-                equals_form: g.bool_with(0.3),
-            },
-            5 => FlagArg {
-                name: "--steps".into(),
-                value: Some(pick_str(g, &["1", "2", "-3", "[]", "[1,2]", "nope"])),
-                equals_form: g.bool_with(0.3),
-            },
-            6 => FlagArg {
-                name: "--tags".into(),
-                value: Some(pick_str(g, &["alpha", "beta", "[]", "[\"x\",\"y\"]"])),
-                equals_form: g.bool_with(0.3),
-            },
+                ),
+                g.bool_with(0.3),
+            ),
+            5 => FlagArg::val(
+                "--steps",
+                pick(g, &["1", "2", "-3", "[]", "[1,2]", "nope"]),
+                g.bool_with(0.3),
+            ),
+            6 => FlagArg::val(
+                "--tags",
+                pick(g, &["alpha", "beta", "[]", "[\"x\",\"y\"]"]),
+                g.bool_with(0.3),
+            ),
             7 if used.insert("unknown-flag") => FlagArg {
                 name: "--unknown-flag".into(),
                 value: if g.bool() { Some("x".into()) } else { None },
@@ -402,9 +442,258 @@ fn gen_flags_for_flags_cap(g: &mut Source, include_mode: bool) -> Vec<FlagArg> {
     flags
 }
 
+fn generate_capability_command(g: &mut Source) -> CliCommand {
+    match g.int(0u8..=15) {
+        0 => CliCommand::cap(
+            &["fixture", "echo"],
+            maybe_single_flag(g, 0.85, "--text", SAMPLE_STRINGS, 0.35),
+            g.bool_with(0.1),
+        ),
+        1 => CliCommand::cap(&["fixture", "refuse"], vec![], g.bool_with(0.1)),
+        2 => CliCommand::cap(&["fixture", "crash"], vec![], g.bool_with(0.1)),
+        3 => CliCommand::cap(
+            &["fixture", "flags"],
+            gen_flags_for_flags_cap(g, true),
+            g.bool_with(0.08),
+        ),
+        4 => {
+            let mut flags = maybe_single_flag(g, 0.85, "--text", SAMPLE_STRINGS, 0.3);
+            if g.bool_with(0.5) {
+                flags.push(FlagArg::bare("--loud"));
+            }
+            CliCommand::cap(&["fixture", "note"], flags, g.bool_with(0.1))
+        }
+        5 => CliCommand::cap(
+            &["fixture", "document"],
+            maybe_single_flag(g, 0.85, "--text", SAMPLE_STRINGS, 0.3),
+            g.bool_with(0.1),
+        ),
+        6 => {
+            let mut flags = maybe_single_flag(g, 0.85, "--text", SAMPLE_STRINGS, 0.3);
+            push_flag(
+                g,
+                &mut flags,
+                0.5,
+                "--data",
+                &["{}", "{\"k\":1}", "{bad"],
+                0.3,
+            );
+            CliCommand::cap(&["fixture", "read"], flags, g.bool_with(0.1))
+        }
+        7 => {
+            let mut flags = Vec::new();
+            push_flag(
+                g,
+                &mut flags,
+                0.85,
+                "--count",
+                &["0", "5", "15", "25", "-1", "200", "2.5"],
+                0.3,
+            );
+            push_flag(
+                g,
+                &mut flags,
+                0.45,
+                "--limit",
+                &["1", "3", "10", "0", "11", "abc"],
+                0.3,
+            );
+            push_flag(
+                g,
+                &mut flags,
+                0.35,
+                "--cursor",
+                &["0", "3", "10", "bad"],
+                0.3,
+            );
+            push_flag(g, &mut flags, 0.6, "--where", SAMPLE_FILTERS, 0.3);
+            CliCommand::cap(&["fixture", "pages"], flags, g.bool_with(0.1))
+        }
+        8 => {
+            let n = g.int(0usize..=3);
+            let flags = (0..n)
+                .map(|_| {
+                    FlagArg::val(
+                        "--items",
+                        pick(g, &["one", "two", "[]", "[\"a\",\"b\"]"]),
+                        g.bool_with(0.3),
+                    )
+                })
+                .collect();
+            CliCommand::cap(&["fixture", "repeat"], flags, false)
+        }
+        9 => CliCommand::cap(&["fixture", "held"], vec![], false),
+        10 => CliCommand::cap(&["fixture", "toggle"], vec![], false),
+        11 => CliCommand::cap(
+            &["fixture", "switch", "set"],
+            if g.bool_with(0.8) {
+                vec![FlagArg::bare("--on")]
+            } else {
+                vec![]
+            },
+            false,
+        ),
+        12 => CliCommand::cap(
+            &["fixture", "release"],
+            maybe_single_flag(g, 0.8, "--key", &["k1", "k2", ""], 0.3),
+            false,
+        ),
+        13 => CliCommand::cap(&["fixture", "starts"], vec![], false),
+        14 => CliCommand::cap(&["fixture", "hold"], vec![], false),
+        _ => CliCommand::Capability {
+            path: vec![
+                pick(g, &["fixture", "unknown"]),
+                pick(g, &["nope", "hidden", "echo"]),
+            ],
+            flags: vec![],
+            separator: g.bool_with(0.25),
+            trailing: if g.bool_with(0.3) {
+                vec![pick(g, &["extra", "--text"])]
+            } else {
+                vec![]
+            },
+            help: false,
+        },
+    }
+}
+
+fn generate_alias_command(g: &mut Source) -> CliCommand {
+    match g.int(0u8..=15) {
+        0 => CliCommand::alias(
+            &["say"],
+            vec![],
+            maybe_single_flag(g, 0.85, "--text", SAMPLE_STRINGS, 0.3),
+            false,
+            g.bool_with(0.1),
+        ),
+        1 => CliCommand::alias(
+            &["--hello"],
+            vec![],
+            maybe_single_flag(g, 0.2, "--text", &["override"], 0.0),
+            false,
+            g.bool_with(0.15),
+        ),
+        2 => CliCommand::alias(
+            &["quick"],
+            vec![],
+            gen_flags_for_flags_cap(g, false),
+            false,
+            g.bool_with(0.1),
+        ),
+        3 => CliCommand::alias(
+            &["fixture"],
+            vec![],
+            gen_flags_for_flags_cap(g, false),
+            false,
+            g.bool_with(0.1),
+        ),
+        4 => CliCommand::alias(
+            &["notes", "add"],
+            vec![],
+            vec![FlagArg::val(
+                "--text",
+                pick(g, SAMPLE_STRINGS),
+                g.bool_with(0.3),
+            )],
+            false,
+            g.bool_with(0.1),
+        ),
+        5 => CliCommand::alias(
+            &["notes", "loud"],
+            vec![],
+            maybe_single_flag(g, 0.85, "--text", SAMPLE_STRINGS, 0.3),
+            false,
+            g.bool_with(0.1),
+        ),
+        6 => CliCommand::alias(
+            &["shout", "hello"],
+            vec![],
+            vec![],
+            false,
+            g.bool_with(0.15),
+        ),
+        7 => CliCommand::alias(
+            &["fixed-note"],
+            vec![],
+            if g.bool_with(0.5) {
+                vec![FlagArg::bare("--loud")]
+            } else {
+                vec![]
+            },
+            false,
+            g.bool_with(0.1),
+        ),
+        8 => {
+            let mut positionals = vec![pick(g, &["fast", "slow", "invalid"])];
+            if g.bool_with(0.6) {
+                positionals.push(pick(g, SAMPLE_STRINGS));
+            }
+            let sep = g.bool_with(0.25) || positionals.iter().any(|p| p.starts_with('-'));
+            CliCommand::alias(
+                &["pick"],
+                positionals,
+                maybe_single_flag(g, 0.4, "--count", &["1", "5", "bad"], 0.0),
+                sep,
+                g.bool_with(0.1),
+            )
+        }
+        9 => {
+            let n = g.int(0usize..=3);
+            let positionals: Vec<String> = (0..n)
+                .map(|_| pick(g, &["1", "2", "10", "-3", "bad"]))
+                .collect();
+            let sep = g.bool_with(0.25) || positionals.iter().any(|p| p.starts_with('-'));
+            CliCommand::alias(&["steps"], positionals, vec![], sep, g.bool_with(0.1))
+        }
+        10 => {
+            let text = pick(g, SAMPLE_STRINGS);
+            let sep = text.starts_with('-') || g.bool_with(0.2);
+            CliCommand::alias(&["page"], vec![text], vec![], sep, false)
+        }
+        11 => {
+            let text = pick(g, SAMPLE_STRINGS);
+            let sep = text.starts_with('-') || g.bool_with(0.2);
+            CliCommand::alias(
+                &["read"],
+                vec![text],
+                maybe_single_flag(g, 0.4, "--data", &["{}", "{\"n\":2}", "{bad"], 0.0),
+                sep,
+                false,
+            )
+        }
+        12 => CliCommand::alias(
+            &["ticks-to"],
+            vec![pick(g, &["0", "1", "3", "-1", "bad"])],
+            maybe_single_flag(g, 0.4, "--cursor", &["0", "1", "2"], 0.0),
+            false,
+            false,
+        ),
+        13 => CliCommand::alias(
+            &["ticks"],
+            vec![],
+            maybe_single_flag(g, 0.4, "--max-age-ms", &["100", "0", "-1", "bad"], 0.0),
+            false,
+            false,
+        ),
+        14 => CliCommand::Alias {
+            words: vec![pick(g, &["raw", "notes", "echoes"])],
+            positionals: vec![pick(g, &["{}", "{\"k\":\"v\"}", "[]", "{bad"])],
+            flags: vec![],
+            separator: false,
+            help: false,
+        },
+        _ => CliCommand::Alias {
+            words: vec![pick(g, &["held-keys", "broken-ticks", "pages"])],
+            positionals: vec![],
+            flags: maybe_single_flag(g, 0.5, "--count", &["4"], 0.0),
+            separator: false,
+            help: false,
+        },
+    }
+}
+
 fn generate_cli_command(g: &mut Source) -> CliCommand {
-    let branch = g.int(0u8..=99);
-    match branch {
+    match g.int(0u8..=99) {
         0..=5 => CliCommand::List {
             help: g.bool_with(0.25),
         },
@@ -412,456 +701,10 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
             flags: gen_flags_for_flags_cap(g, false),
             help: g.bool_with(0.15),
         },
-        16..=52 => {
-            let cap = g.int(0u8..=15);
-            match cap {
-                0 => CliCommand::Capability {
-                    path: vec!["fixture".into(), "echo".into()],
-                    flags: if g.bool_with(0.85) {
-                        vec![FlagArg {
-                            name: "--text".into(),
-                            value: Some(pick_str(g, SAMPLE_STRINGS)),
-                            equals_form: g.bool_with(0.35),
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    separator: false,
-                    trailing: vec![],
-                    help: g.bool_with(0.1),
-                },
-                1 => CliCommand::Capability {
-                    path: vec!["fixture".into(), "refuse".into()],
-                    flags: vec![],
-                    separator: false,
-                    trailing: vec![],
-                    help: g.bool_with(0.1),
-                },
-                2 => CliCommand::Capability {
-                    path: vec!["fixture".into(), "crash".into()],
-                    flags: vec![],
-                    separator: false,
-                    trailing: vec![],
-                    help: g.bool_with(0.1),
-                },
-                3 => CliCommand::Capability {
-                    path: vec!["fixture".into(), "flags".into()],
-                    flags: gen_flags_for_flags_cap(g, true),
-                    separator: false,
-                    trailing: vec![],
-                    help: g.bool_with(0.08),
-                },
-                4 => {
-                    let mut flags = Vec::new();
-                    if g.bool_with(0.85) {
-                        flags.push(FlagArg {
-                            name: "--text".into(),
-                            value: Some(pick_str(g, SAMPLE_STRINGS)),
-                            equals_form: g.bool_with(0.3),
-                        });
-                    }
-                    if g.bool_with(0.5) {
-                        flags.push(FlagArg {
-                            name: "--loud".into(),
-                            value: None,
-                            equals_form: false,
-                        });
-                    }
-                    CliCommand::Capability {
-                        path: vec!["fixture".into(), "note".into()],
-                        flags,
-                        separator: false,
-                        trailing: vec![],
-                        help: g.bool_with(0.1),
-                    }
-                }
-                5 => CliCommand::Capability {
-                    path: vec!["fixture".into(), "document".into()],
-                    flags: if g.bool_with(0.85) {
-                        vec![FlagArg {
-                            name: "--text".into(),
-                            value: Some(pick_str(g, SAMPLE_STRINGS)),
-                            equals_form: g.bool_with(0.3),
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    separator: false,
-                    trailing: vec![],
-                    help: g.bool_with(0.1),
-                },
-                6 => {
-                    let mut flags = Vec::new();
-                    if g.bool_with(0.85) {
-                        flags.push(FlagArg {
-                            name: "--text".into(),
-                            value: Some(pick_str(g, SAMPLE_STRINGS)),
-                            equals_form: g.bool_with(0.3),
-                        });
-                    }
-                    if g.bool_with(0.5) {
-                        flags.push(FlagArg {
-                            name: "--data".into(),
-                            value: Some(pick_str(g, &["{}", "{\"k\":1}", "{bad"])),
-                            equals_form: g.bool_with(0.3),
-                        });
-                    }
-                    CliCommand::Capability {
-                        path: vec!["fixture".into(), "read".into()],
-                        flags,
-                        separator: false,
-                        trailing: vec![],
-                        help: g.bool_with(0.1),
-                    }
-                }
-                7 => {
-                    let mut flags = Vec::new();
-                    if g.bool_with(0.85) {
-                        flags.push(FlagArg {
-                            name: "--count".into(),
-                            value: Some(pick_str(g, &["0", "5", "15", "25", "-1", "200", "2.5"])),
-                            equals_form: g.bool_with(0.3),
-                        });
-                    }
-                    if g.bool_with(0.45) {
-                        flags.push(FlagArg {
-                            name: "--limit".into(),
-                            value: Some(pick_str(g, &["1", "3", "10", "0", "11", "abc"])),
-                            equals_form: g.bool_with(0.3),
-                        });
-                    }
-                    if g.bool_with(0.35) {
-                        flags.push(FlagArg {
-                            name: "--cursor".into(),
-                            value: Some(pick_str(g, &["0", "3", "10", "bad"])),
-                            equals_form: g.bool_with(0.3),
-                        });
-                    }
-                    if g.bool_with(0.6) {
-                        flags.push(FlagArg {
-                            name: "--where".into(),
-                            value: Some(pick_str(g, SAMPLE_FILTERS)),
-                            equals_form: g.bool_with(0.3),
-                        });
-                    }
-                    CliCommand::Capability {
-                        path: vec!["fixture".into(), "pages".into()],
-                        flags,
-                        separator: false,
-                        trailing: vec![],
-                        help: g.bool_with(0.1),
-                    }
-                }
-                8 => {
-                    let mut flags = Vec::new();
-                    let n = g.int(0usize..=3);
-                    for _ in 0..n {
-                        flags.push(FlagArg {
-                            name: "--items".into(),
-                            value: Some(pick_str(g, &["one", "two", "[]", "[\"a\",\"b\"]"])),
-                            equals_form: g.bool_with(0.3),
-                        });
-                    }
-                    CliCommand::Capability {
-                        path: vec!["fixture".into(), "repeat".into()],
-                        flags,
-                        separator: false,
-                        trailing: vec![],
-                        help: false,
-                    }
-                }
-                9 => CliCommand::Capability {
-                    path: vec!["fixture".into(), "held".into()],
-                    flags: vec![],
-                    separator: false,
-                    trailing: vec![],
-                    help: false,
-                },
-                10 => CliCommand::Capability {
-                    path: vec!["fixture".into(), "toggle".into()],
-                    flags: vec![],
-                    separator: false,
-                    trailing: vec![],
-                    help: false,
-                },
-                11 => CliCommand::Capability {
-                    path: vec!["fixture".into(), "switch".into(), "set".into()],
-                    flags: if g.bool_with(0.8) {
-                        vec![FlagArg {
-                            name: "--on".into(),
-                            value: None,
-                            equals_form: false,
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    separator: false,
-                    trailing: vec![],
-                    help: false,
-                },
-                12 => CliCommand::Capability {
-                    path: vec!["fixture".into(), "release".into()],
-                    flags: if g.bool_with(0.8) {
-                        vec![FlagArg {
-                            name: "--key".into(),
-                            value: Some(pick_str(g, &["k1", "k2", ""])),
-                            equals_form: g.bool_with(0.3),
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    separator: false,
-                    trailing: vec![],
-                    help: false,
-                },
-                13 => CliCommand::Capability {
-                    path: vec!["fixture".into(), "starts".into()],
-                    flags: vec![],
-                    separator: false,
-                    trailing: vec![],
-                    help: false,
-                },
-                14 => CliCommand::Capability {
-                    path: vec!["fixture".into(), "hold".into()],
-                    flags: vec![],
-                    separator: false,
-                    trailing: vec![],
-                    help: false,
-                },
-                _ => CliCommand::Capability {
-                    path: vec![
-                        pick_str(g, &["fixture", "unknown"]),
-                        pick_str(g, &["nope", "hidden", "echo"]),
-                    ],
-                    flags: vec![],
-                    separator: g.bool_with(0.25),
-                    trailing: if g.bool_with(0.3) {
-                        vec![pick_str(g, &["extra", "--text"])]
-                    } else {
-                        vec![]
-                    },
-                    help: false,
-                },
-            }
-        }
-        53..=82 => {
-            let alias = g.int(0u8..=15);
-            match alias {
-                0 => CliCommand::Alias {
-                    words: vec!["say".into()],
-                    positionals: vec![],
-                    flags: if g.bool_with(0.85) {
-                        vec![FlagArg {
-                            name: "--text".into(),
-                            value: Some(pick_str(g, SAMPLE_STRINGS)),
-                            equals_form: g.bool_with(0.3),
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    separator: false,
-                    help: g.bool_with(0.1),
-                },
-                1 => CliCommand::Alias {
-                    words: vec!["--hello".into()],
-                    positionals: vec![],
-                    flags: if g.bool_with(0.2) {
-                        vec![FlagArg {
-                            name: "--text".into(),
-                            value: Some("override".into()),
-                            equals_form: false,
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    separator: false,
-                    help: g.bool_with(0.15),
-                },
-                2 => CliCommand::Alias {
-                    words: vec!["quick".into()],
-                    positionals: vec![],
-                    flags: gen_flags_for_flags_cap(g, false),
-                    separator: false,
-                    help: g.bool_with(0.1),
-                },
-                3 => CliCommand::Alias {
-                    words: vec!["fixture".into()],
-                    positionals: vec![],
-                    flags: gen_flags_for_flags_cap(g, false),
-                    separator: false,
-                    help: g.bool_with(0.1),
-                },
-                4 => CliCommand::Alias {
-                    words: vec!["notes".into(), "add".into()],
-                    positionals: vec![],
-                    flags: vec![FlagArg {
-                        name: "--text".into(),
-                        value: Some(pick_str(g, SAMPLE_STRINGS)),
-                        equals_form: g.bool_with(0.3),
-                    }],
-                    separator: false,
-                    help: g.bool_with(0.1),
-                },
-                5 => CliCommand::Alias {
-                    words: vec!["notes".into(), "loud".into()],
-                    positionals: vec![],
-                    flags: if g.bool_with(0.85) {
-                        vec![FlagArg {
-                            name: "--text".into(),
-                            value: Some(pick_str(g, SAMPLE_STRINGS)),
-                            equals_form: g.bool_with(0.3),
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    separator: false,
-                    help: g.bool_with(0.1),
-                },
-                6 => CliCommand::Alias {
-                    words: vec!["shout".into(), "hello".into()],
-                    positionals: vec![],
-                    flags: vec![],
-                    separator: false,
-                    help: g.bool_with(0.15),
-                },
-                7 => CliCommand::Alias {
-                    words: vec!["fixed-note".into()],
-                    positionals: vec![],
-                    flags: if g.bool_with(0.5) {
-                        vec![FlagArg {
-                            name: "--loud".into(),
-                            value: None,
-                            equals_form: false,
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    separator: false,
-                    help: g.bool_with(0.1),
-                },
-                8 => {
-                    let mut positionals = vec![pick_str(g, &["fast", "slow", "invalid"])];
-                    if g.bool_with(0.6) {
-                        positionals.push(pick_str(g, SAMPLE_STRINGS));
-                    }
-                    let sep = g.bool_with(0.25) || positionals.iter().any(|p| p.starts_with('-'));
-                    CliCommand::Alias {
-                        words: vec!["pick".into()],
-                        positionals,
-                        flags: if g.bool_with(0.4) {
-                            vec![FlagArg {
-                                name: "--count".into(),
-                                value: Some(pick_str(g, &["1", "5", "bad"])),
-                                equals_form: false,
-                            }]
-                        } else {
-                            vec![]
-                        },
-                        separator: sep,
-                        help: g.bool_with(0.1),
-                    }
-                }
-                9 => {
-                    let n = g.int(0usize..=3);
-                    let mut positionals = Vec::with_capacity(n);
-                    for _ in 0..n {
-                        positionals.push(pick_str(g, &["1", "2", "10", "-3", "bad"]));
-                    }
-                    let sep = g.bool_with(0.25) || positionals.iter().any(|p| p.starts_with('-'));
-                    CliCommand::Alias {
-                        words: vec!["steps".into()],
-                        positionals,
-                        flags: vec![],
-                        separator: sep,
-                        help: g.bool_with(0.1),
-                    }
-                }
-                10 => {
-                    let text = pick_str(g, SAMPLE_STRINGS);
-                    let sep = text.starts_with('-') || g.bool_with(0.2);
-                    CliCommand::Alias {
-                        words: vec!["page".into()],
-                        positionals: vec![text],
-                        flags: vec![],
-                        separator: sep,
-                        help: false,
-                    }
-                }
-                11 => {
-                    let text = pick_str(g, SAMPLE_STRINGS);
-                    let sep = text.starts_with('-') || g.bool_with(0.2);
-                    CliCommand::Alias {
-                        words: vec!["read".into()],
-                        positionals: vec![text],
-                        flags: if g.bool_with(0.4) {
-                            vec![FlagArg {
-                                name: "--data".into(),
-                                value: Some(pick_str(g, &["{}", "{\"n\":2}", "{bad"])),
-                                equals_form: false,
-                            }]
-                        } else {
-                            vec![]
-                        },
-                        separator: sep,
-                        help: false,
-                    }
-                }
-                12 => CliCommand::Alias {
-                    words: vec!["ticks-to".into()],
-                    positionals: vec![pick_str(g, &["0", "1", "3", "-1", "bad"])],
-                    flags: if g.bool_with(0.4) {
-                        vec![FlagArg {
-                            name: "--cursor".into(),
-                            value: Some(pick_str(g, &["0", "1", "2"])),
-                            equals_form: false,
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    separator: false,
-                    help: false,
-                },
-                13 => CliCommand::Alias {
-                    words: vec!["ticks".into()],
-                    positionals: vec![],
-                    flags: if g.bool_with(0.4) {
-                        vec![FlagArg {
-                            name: "--max-age-ms".into(),
-                            value: Some(pick_str(g, &["100", "0", "-1", "bad"])),
-                            equals_form: false,
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    separator: false,
-                    help: false,
-                },
-                14 => CliCommand::Alias {
-                    words: vec![pick_str(g, &["raw", "notes", "echoes"])],
-                    positionals: vec![pick_str(g, &["{}", "{\"k\":\"v\"}", "[]", "{bad"])],
-                    flags: vec![],
-                    separator: false,
-                    help: false,
-                },
-                _ => CliCommand::Alias {
-                    words: vec![pick_str(g, &["held-keys", "broken-ticks", "pages"])],
-                    positionals: vec![],
-                    flags: if g.bool_with(0.5) {
-                        vec![FlagArg {
-                            name: "--count".into(),
-                            value: Some("4".into()),
-                            equals_form: false,
-                        }]
-                    } else {
-                        vec![]
-                    },
-                    separator: false,
-                    help: false,
-                },
-            }
-        }
-        83..=92 => {
-            let id = pick_str(
+        16..=52 => generate_capability_command(g),
+        53..=82 => generate_alias_command(g),
+        83..=92 => CliCommand::GenericCall {
+            id: pick(
                 g,
                 &[
                     "fixture.echo",
@@ -875,9 +718,9 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
                     "fixture.hidden",
                     "fixture.unknown",
                 ],
-            );
-            let json_arg = if g.bool_with(0.85) {
-                Some(pick_str(
+            ),
+            json_arg: g.bool_with(0.85).then(|| {
+                pick(
                     g,
                     &[
                         "{}",
@@ -890,14 +733,11 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
                         "[]",
                         "{bad",
                     ],
-                ))
-            } else {
-                None
-            };
-            CliCommand::GenericCall { id, json_arg }
-        }
+                )
+            }),
+        },
         _ => {
-            let id = pick_str(
+            let id = pick(
                 g,
                 &[
                     "fixture.ticks",
@@ -910,27 +750,15 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
             let mut flags = Vec::new();
             let mut json_arg = None;
             if id == "fixture.ticks" && g.bool_with(0.85) {
-                flags.push(FlagArg {
-                    name: "--count".into(),
-                    value: Some(pick_str(g, &["0", "2", "3", "-1", "bad"])),
-                    equals_form: g.bool_with(0.3),
-                });
-                if g.bool_with(0.4) {
-                    flags.push(FlagArg {
-                        name: "--cursor".into(),
-                        value: Some(pick_str(g, &["0", "1", "5"])),
-                        equals_form: false,
-                    });
-                }
-                if g.bool_with(0.3) {
-                    flags.push(FlagArg {
-                        name: "--max-age-ms".into(),
-                        value: Some(pick_str(g, &["100", "-5", "bad"])),
-                        equals_form: false,
-                    });
-                }
+                flags.push(FlagArg::val(
+                    "--count",
+                    pick(g, &["0", "2", "3", "-1", "bad"]),
+                    g.bool_with(0.3),
+                ));
+                push_flag(g, &mut flags, 0.4, "--cursor", &["0", "1", "5"], 0.0);
+                push_flag(g, &mut flags, 0.3, "--max-age-ms", &["100", "-5", "bad"], 0.0);
             } else if id == "fixture.echoes" {
-                json_arg = Some(pick_str(g, &["{}", "{\"x\":1}", "{bad"]));
+                json_arg = Some(pick(g, &["{}", "{\"x\":1}", "{bad"]));
             }
             CliCommand::GenericWatch {
                 id,
@@ -989,18 +817,25 @@ pub fn shrink_cli_command(
         ControlFlow::Continue(())
     };
 
+    if !matches!(cmd, CliCommand::List { .. }) {
+        emit(CliCommand::List { help: false })?;
+    }
+
+    let mut shrink_with = |mutate: &dyn Fn(&mut CliCommand)| -> ControlFlow<()> {
+        let mut cand = cmd.clone();
+        mutate(&mut cand);
+        emit(cand)
+    };
+
     match cmd {
-        CliCommand::List { help } => {
-            if *help {
-                emit(CliCommand::List { help: false })?;
-            }
-        }
+        CliCommand::List { help: true } => emit(CliCommand::List { help: false })?,
+        CliCommand::List { help: false } => {}
         CliCommand::DefaultAlias { flags, help } => {
-            emit(CliCommand::List { help: false })?;
             if *help {
-                emit(CliCommand::DefaultAlias {
-                    flags: flags.clone(),
-                    help: false,
+                shrink_with(&|c| {
+                    if let CliCommand::DefaultAlias { help, .. } = c {
+                        *help = false;
+                    }
                 })?;
             }
             for next_flags in shrink_flags(flags) {
@@ -1011,105 +846,62 @@ pub fn shrink_cli_command(
             }
         }
         CliCommand::Capability {
-            path,
             flags,
             separator,
-            trailing,
+            trailing: tail,
             help,
+            ..
+        }
+        | CliCommand::Alias {
+            flags,
+            separator,
+            positionals: tail,
+            help,
+            ..
         } => {
-            emit(CliCommand::List { help: false })?;
             if *help {
-                emit(CliCommand::Capability {
-                    path: path.clone(),
-                    flags: flags.clone(),
-                    separator: *separator,
-                    trailing: trailing.clone(),
-                    help: false,
+                shrink_with(&|c| match c {
+                    CliCommand::Capability { help, .. } | CliCommand::Alias { help, .. } => {
+                        *help = false;
+                    }
+                    _ => {}
                 })?;
             }
             if *separator {
-                emit(CliCommand::Capability {
-                    path: path.clone(),
-                    flags: flags.clone(),
-                    separator: false,
-                    trailing: trailing.clone(),
-                    help: *help,
+                shrink_with(&|c| match c {
+                    CliCommand::Capability { separator, .. }
+                    | CliCommand::Alias { separator, .. } => *separator = false,
+                    _ => {}
                 })?;
             }
-            for i in 0..trailing.len() {
-                let mut next = trailing.clone();
-                next.remove(i);
-                emit(CliCommand::Capability {
-                    path: path.clone(),
-                    flags: flags.clone(),
-                    separator: *separator,
-                    trailing: next,
-                    help: *help,
-                })?;
-            }
-            for next_flags in shrink_flags(flags) {
-                emit(CliCommand::Capability {
-                    path: path.clone(),
-                    flags: next_flags,
-                    separator: *separator,
-                    trailing: trailing.clone(),
-                    help: *help,
-                })?;
-            }
-        }
-        CliCommand::Alias {
-            words,
-            positionals,
-            flags,
-            separator,
-            help,
-        } => {
-            emit(CliCommand::List { help: false })?;
-            if *help {
-                emit(CliCommand::Alias {
-                    words: words.clone(),
-                    positionals: positionals.clone(),
-                    flags: flags.clone(),
-                    separator: *separator,
-                    help: false,
-                })?;
-            }
-            if *separator {
-                emit(CliCommand::Alias {
-                    words: words.clone(),
-                    positionals: positionals.clone(),
-                    flags: flags.clone(),
-                    separator: false,
-                    help: *help,
-                })?;
-            }
-            for i in 0..positionals.len() {
-                let mut next = positionals.clone();
-                next.remove(i);
-                emit(CliCommand::Alias {
-                    words: words.clone(),
-                    positionals: next,
-                    flags: flags.clone(),
-                    separator: *separator,
-                    help: *help,
+            for i in 0..tail.len() {
+                shrink_with(&|c| match c {
+                    CliCommand::Capability { trailing, .. } => {
+                        trailing.remove(i);
+                    }
+                    CliCommand::Alias { positionals, .. } => {
+                        positionals.remove(i);
+                    }
+                    _ => {}
                 })?;
             }
             for next_flags in shrink_flags(flags) {
-                emit(CliCommand::Alias {
-                    words: words.clone(),
-                    positionals: positionals.clone(),
-                    flags: next_flags,
-                    separator: *separator,
-                    help: *help,
-                })?;
+                let mut cand = cmd.clone();
+                match &mut cand {
+                    CliCommand::Capability { flags, .. } | CliCommand::Alias { flags, .. } => {
+                        *flags = next_flags;
+                    }
+                    _ => {}
+                }
+                emit(cand)?;
             }
         }
-        CliCommand::GenericCall { id, json_arg } => {
-            emit(CliCommand::List { help: false })?;
+        CliCommand::GenericCall { json_arg, .. } => {
             if json_arg.is_some() {
-                emit(CliCommand::GenericCall {
-                    id: id.clone(),
-                    json_arg: None,
+                shrink_with(&|c| {
+                    if let CliCommand::GenericCall { json_arg, .. } = c {
+                        *json_arg = None;
+                    }
                 })?;
             }
         }
@@ -1118,7 +910,6 @@ pub fn shrink_cli_command(
             json_arg,
             flags,
         } => {
-            emit(CliCommand::List { help: false })?;
             if json_arg.is_some() {
                 emit(CliCommand::GenericWatch {
                     id: id.clone(),
@@ -1159,19 +950,8 @@ fn mutate_cli_command(cmd: &CliCommand, g: &mut Source) -> CliCommand {
             help,
             separator,
             ..
-        } => {
-            if g.bool_with(0.25) {
-                *help = !*help;
-            } else if g.bool_with(0.25) {
-                *separator = !*separator;
-            } else if !flags.is_empty() && g.bool() {
-                let idx = g.index(flags.len());
-                flags[idx].equals_form = !flags[idx].equals_form;
-            } else {
-                return generate_cli_command(g);
-            }
         }
-        CliCommand::Alias {
+        | CliCommand::Alias {
             flags,
             help,
             separator,
@@ -1192,7 +972,7 @@ fn mutate_cli_command(cmd: &CliCommand, g: &mut Source) -> CliCommand {
             *json_arg = if json_arg.is_some() && g.bool() {
                 None
             } else {
-                Some(pick_str(g, &["{}", "{\"text\":\"m\"}", "{bad"]))
+                Some(pick(g, &["{}", "{\"text\":\"m\"}", "{bad"]))
             };
         }
         CliCommand::GenericWatch { flags, .. } => {
@@ -1241,16 +1021,16 @@ impl RustCliRunner {
             .enable_all()
             .build()
             .expect("build tokio runtime for rust CLI runner");
-        let app = fixture_app();
-        RustCliRunner { rt, app }
+        RustCliRunner {
+            rt,
+            app: fixture_app(),
+        }
     }
 
     pub fn run(&self, args: &[String]) -> CliResult {
         let out = Arc::new(Mutex::new(String::new()));
         let err = Arc::new(Mutex::new(String::new()));
-        let out_line = out.clone();
-        let out_raw = out.clone();
-        let err_line = err.clone();
+        let (out_line, out_raw, err_line) = (out.clone(), out.clone(), err.clone());
         let mut io = CliIo {
             stdout: Box::new(move |text| {
                 let mut buf = out_line.lock().unwrap();
@@ -1262,17 +1042,20 @@ impl RustCliRunner {
                 buf.push_str(text);
                 buf.push('\n');
             }),
-            write: Box::new(move |text| {
-                out_raw.lock().unwrap().push_str(text);
-            }),
+            write: Box::new(move |text| out_raw.lock().unwrap().push_str(text)),
             stdin: Box::new(|| Ok(Vec::new())),
             cancel: CancellationToken::new(),
         };
         let options = CliOptions::new("fixture", "0.0.0");
-        let ctx = Arc::new(Fixture::default());
         let code = self
             .rt
-            .block_on(run_cli(&self.app, ctx, &options, args, &mut io))
+            .block_on(run_cli(
+                &self.app,
+                Arc::new(Fixture::default()),
+                &options,
+                args,
+                &mut io,
+            ))
             .expect("fixture CLI options are valid");
         let stdout = out.lock().unwrap().clone();
         let stderr = err.lock().unwrap().clone();
@@ -1365,19 +1148,11 @@ fn normalize_json(value: &Value) -> Value {
             Value::Object(sorted)
         }
         Value::Array(items) => Value::Array(items.iter().map(normalize_json).collect()),
-        Value::Number(num) => {
-            if let Some(f) = num.as_f64() {
-                if f == 0.0 {
-                    serde_json::json!(0)
-                } else if f.fract() == 0.0 && f.abs() < 1e15 {
-                    serde_json::json!(f as i64)
-                } else {
-                    Value::Number(num.clone())
-                }
-            } else {
-                Value::Number(num.clone())
-            }
-        }
+        Value::Number(num) => match num.as_f64() {
+            Some(f) if f == 0.0 => serde_json::json!(0),
+            Some(f) if f.fract() == 0.0 && f.abs() < 1e15 => serde_json::json!(f as i64),
+            _ => Value::Number(num.clone()),
+        },
         _ => value.clone(),
     }
 }
@@ -1398,33 +1173,60 @@ fn normalize_list_output(stdout: &str) -> Result<Value, String> {
 }
 
 fn normalize_occurrences(stdout: &str) -> Result<Vec<Value>, String> {
-    let mut items = Vec::new();
-    for line in stdout.lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let mut parsed: Value = serde_json::from_str(line)
-            .map_err(|err| format!("occurrence line is not JSON: {err}: {line}"))?;
-        if let Some(obj) = parsed.as_object_mut() {
-            obj.remove("timestamp");
-            let name = obj.get("name").and_then(Value::as_str).unwrap_or("");
-            if name != "fixture.ticks" {
-                obj.remove("eventId");
+    stdout
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let mut parsed: Value = serde_json::from_str(line)
+                .map_err(|err| format!("occurrence line is not JSON: {err}: {line}"))?;
+            if let Some(obj) = parsed.as_object_mut() {
+                obj.remove("timestamp");
+                if obj.get("name").and_then(Value::as_str) != Some("fixture.ticks") {
+                    obj.remove("eventId");
+                }
             }
-        }
-        items.push(normalize_json(&parsed));
-    }
-    Ok(items)
+            Ok(normalize_json(&parsed))
+        })
+        .collect()
 }
 
 fn call_failure_kind(stderr: &str) -> Option<String> {
-    let trimmed = stderr.trim();
-    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed)
-        && let Some(kind) = map.get("kind").and_then(Value::as_str)
-    {
-        return Some(kind.to_owned());
+    let Value::Object(map) = serde_json::from_str::<Value>(stderr.trim()).ok()? else {
+        return None;
+    };
+    map.get("kind").and_then(Value::as_str).map(str::to_owned)
+}
+
+fn assert_error_exit(name: &str, res: &CliResult, is_event: bool, args: &[String]) {
+    if !is_event || res.code != 5 {
+        assert!(
+            res.stdout.is_empty(),
+            "{name} wrote stdout on error exit {} for args {args:?}: {:?}",
+            res.code,
+            res.stdout
+        );
     }
-    None
+    assert!(
+        !res.stderr.trim().is_empty(),
+        "{name} wrote empty stderr on error exit {} for args {args:?}",
+        res.code
+    );
+}
+
+fn assert_occurrences_equal(
+    label: &str,
+    reference_name: &str,
+    reference: &CliResult,
+    name: &str,
+    res: &CliResult,
+    args: &[String],
+) {
+    let ref_occ = normalize_occurrences(&reference.stdout).expect("reference occurrences parse");
+    let other_occ = normalize_occurrences(&res.stdout).expect("other occurrences parse");
+    assert_eq!(
+        other_occ, ref_occ,
+        "{label} mismatch for args {args:?}: {name} vs {reference_name}"
+    );
 }
 
 pub fn assert_cli_agreement(
@@ -1443,21 +1245,8 @@ pub fn assert_cli_agreement(
         "{reference_name} gave unexpected exit code {} for args {args:?}",
         reference.code
     );
-
     if matches!(reference.code, 2 | 3 | 4 | 5) {
-        if !is_event || reference.code != 5 {
-            assert!(
-                reference.stdout.is_empty(),
-                "{reference_name} wrote stdout on error exit {} for args {args:?}: {:?}",
-                reference.code,
-                reference.stdout
-            );
-        }
-        assert!(
-            !reference.stderr.trim().is_empty(),
-            "{reference_name} wrote empty stderr on error exit {} for args {args:?}",
-            reference.code
-        );
+        assert_error_exit(reference_name, reference, is_event, &args);
     }
 
     for (name, res) in others {
@@ -1468,19 +1257,7 @@ pub fn assert_cli_agreement(
         );
 
         if matches!(res.code, 2 | 3 | 4 | 5) {
-            if !is_event || res.code != 5 {
-                assert!(
-                    res.stdout.is_empty(),
-                    "{name} wrote stdout on error exit {} for args {args:?}: {:?}",
-                    res.code,
-                    res.stdout
-                );
-            }
-            assert!(
-                !res.stderr.trim().is_empty(),
-                "{name} wrote empty stderr on error exit {} for args {args:?}",
-                res.code
-            );
+            assert_error_exit(name, res, is_event, &args);
             if let (Some(ref_kind), Some(other_kind)) = (
                 call_failure_kind(&reference.stderr),
                 call_failure_kind(&res.stderr),
@@ -1491,13 +1268,13 @@ pub fn assert_cli_agreement(
                 );
             }
             if is_event && res.code == 5 {
-                let ref_occ =
-                    normalize_occurrences(&reference.stdout).expect("reference occurrences parse");
-                let other_occ =
-                    normalize_occurrences(&res.stdout).expect("other occurrences parse");
-                assert_eq!(
-                    other_occ, ref_occ,
-                    "event occurrences before internal end mismatch for args {args:?}: {name} vs {reference_name}"
+                assert_occurrences_equal(
+                    "event occurrences before internal end",
+                    reference_name,
+                    reference,
+                    name,
+                    res,
+                    &args,
                 );
             }
             continue;
@@ -1531,12 +1308,13 @@ pub fn assert_cli_agreement(
         }
 
         if is_event && res.code == 0 {
-            let ref_occ =
-                normalize_occurrences(&reference.stdout).expect("reference occurrences parse");
-            let other_occ = normalize_occurrences(&res.stdout).expect("other occurrences parse");
-            assert_eq!(
-                other_occ, ref_occ,
-                "event occurrences mismatch for args {args:?}: {name} vs {reference_name}"
+            assert_occurrences_equal(
+                "event occurrences",
+                reference_name,
+                reference,
+                name,
+                res,
+                &args,
             );
             continue;
         }

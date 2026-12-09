@@ -38,7 +38,7 @@ sidebar:
    | `fixture.hold` | Holds until `fixture.release` releases its `key` |
    | `fixture.toggle` | Available only while the switch is on |
 
-   Then serve each surface that your core has. The fixture of each core in the repository is a working example, for example [`packages/core-ts/test/fixture.ts`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/test/fixture.ts), [`packages/core-rust/examples/fixture.rs`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/examples/fixture.rs) and [`packages/core-go/cmd/fixture/main.go`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-go/cmd/fixture/main.go).
+   Then serve each surface that your core has. The fixture of each core in the repository is a working example, for example [`packages/core-ts/test/fixture.ts`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/test/fixture.ts), [`packages/core-rust/examples/fixture/main.rs`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/examples/fixture/main.rs) and [`packages/core-go/cmd/fixture/main.go`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-go/cmd/fixture/main.go).
 
 3. **Run conform against each surface.**
 
