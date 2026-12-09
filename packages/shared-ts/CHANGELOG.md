@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.41.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.40.0...@acid-cat/shared-ts@0.41.0) (2026-12-09)
+
+
+### Features
+
+* **attachments:** specify streaming attachments, model facts, and shared helpers ([#404](https://github.com/Hebilicious/acidcat/issues/404)) ([a3e75b2](https://github.com/Hebilicious/acidcat/commit/a3e75b2a1557e7da32c238e8029f7e5a47b6bd04))
+* **cores:** implement streaming attachments across all four cores ([#405](https://github.com/Hebilicious/acidcat/issues/405)) ([36edede](https://github.com/Hebilicious/acidcat/commit/36ededea607fcfe3e8dedc9faefe627c9fe4e711))
+
 ## [0.40.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.39.0...@acid-cat/shared-ts@0.40.0) (2026-12-09)
 
 

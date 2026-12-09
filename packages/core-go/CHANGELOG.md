@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.8.0...packages/core-go/v0.9.0) (2026-12-09)
+
+
+### Features
+
+* **attachments:** specify streaming attachments, model facts, and shared helpers ([#404](https://github.com/Hebilicious/acidcat/issues/404)) ([a3e75b2](https://github.com/Hebilicious/acidcat/commit/a3e75b2a1557e7da32c238e8029f7e5a47b6bd04))
+* **conform:** add attachment conformance checks, aircon examples, and documentation ([#406](https://github.com/Hebilicious/acidcat/issues/406)) ([50a85ef](https://github.com/Hebilicious/acidcat/commit/50a85efb51346b5abb267edb263f320c69997d07))
+* **cores:** implement streaming attachments across all four cores ([#405](https://github.com/Hebilicious/acidcat/issues/405)) ([36edede](https://github.com/Hebilicious/acidcat/commit/36ededea607fcfe3e8dedc9faefe627c9fe4e711))
+
 ## [0.8.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.7.0...packages/core-go/v0.8.0) (2026-12-09)
 
 

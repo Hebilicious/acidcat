@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.41.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.40.0...@acid-cat/core-effect@0.41.0) (2026-12-09)
+
+
+### Features
+
+* **conform:** add attachment conformance checks, aircon examples, and documentation ([#406](https://github.com/Hebilicious/acidcat/issues/406)) ([50a85ef](https://github.com/Hebilicious/acidcat/commit/50a85efb51346b5abb267edb263f320c69997d07))
+* **cores:** implement streaming attachments across all four cores ([#405](https://github.com/Hebilicious/acidcat/issues/405)) ([36edede](https://github.com/Hebilicious/acidcat/commit/36ededea607fcfe3e8dedc9faefe627c9fe4e711))
+
 ## [0.40.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.39.0...@acid-cat/core-effect@0.40.0) (2026-12-09)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.41.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.40.0...@acid-cat/cli@0.41.0) (2026-12-09)
+
+
+### Features
+
+* **conform:** add attachment conformance checks, aircon examples, and documentation ([#406](https://github.com/Hebilicious/acidcat/issues/406)) ([50a85ef](https://github.com/Hebilicious/acidcat/commit/50a85efb51346b5abb267edb263f320c69997d07))
+
 ## [0.40.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.39.0...@acid-cat/cli@0.40.0) (2026-12-09)
 
 
