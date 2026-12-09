@@ -257,4 +257,29 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
       "cli blocking: a blocking watch exits immediately with 130 on a second interrupt",
     ]);
   });
+
+  test("language-wrong-error-name fails only the external handle errorName checks", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({
+      signal: t.signal,
+      language: server.languageArgs("language-wrong-error-name"),
+      deadline: DEADLINE,
+    });
+    assertFailedChecks(results, [
+      "language: a subscription rejects unknown events, invalid input, invalid maxAgeMs and pre-cancelled starts before running",
+      "language: external handle calls reject with TypeError for invalid-input and AbortError for cancelled",
+    ]);
+  });
+
+  test("language-no-truncation fails only the slow-subscriber truncation check", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({
+      signal: t.signal,
+      language: server.languageArgs("language-no-truncation"),
+      deadline: DEADLINE,
+    });
+    assertFailedChecks(results, [
+      "language: a slow subscriber loses the oldest occurrences and sees truncated: true on the next occurrence",
+    ]);
+  });
 });

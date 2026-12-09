@@ -250,9 +250,17 @@ export function expectToolHints(tools: readonly AnnotatedTool[], target: string)
   }
 }
 
+function normalizeJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeJson);
+  if (isObject(value)) {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, normalizeJson(value[key])]));
+  }
+  return value;
+}
+
 export function expectEqual(actual: unknown, expected: unknown, what: string): void {
-  const a = JSON.stringify(actual);
-  const b = JSON.stringify(expected);
+  const a = JSON.stringify(normalizeJson(actual));
+  const b = JSON.stringify(normalizeJson(expected));
   if (a !== b) throw new Error(`${what}: expected ${b}, got ${a}`);
 }
 

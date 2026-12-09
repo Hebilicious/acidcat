@@ -6,8 +6,8 @@ import conformanceFixture from "@acid-cat/cli/conformance/fixture.acidcat.json" 
 import { isJsonObject } from "@acid-cat/spec-ts";
 import { z } from "zod";
 
-import { AVAILABLE, CallFailureError, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, fail, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli } from "../src/index.ts";
-import type { App, CliAlias, CliOptions, ModelContextTool, Outcome } from "../src/index.ts";
+import { AVAILABLE, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, fail, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli } from "../src/index.ts";
+import type { App, CliAlias, CliOptions, ModelContextTool } from "../src/index.ts";
 import { Holds, options, readJson, Starts, Switch, toJsonSchema, Watchers } from "./fixture.ts";
 import { fixture } from "./fixture-skills.ts";
 import type { Context } from "./fixture.ts";
@@ -47,61 +47,6 @@ test("an input that is a union of objects is an object schema, and the catalog c
   const text = renderCatalog(app, { toJsonSchema });
   assert.deepEqual(check(JSON.parse(text), text), { errors: [], warnings: [] });
   assert.equal(catalogOf(app, { toJsonSchema }).capabilities["probe.find"]?.input?.type, "object");
-});
-
-const kindOf = (outcome: Outcome<unknown, unknown>) => ("kind" in outcome ? outcome.kind : undefined);
-
-test("a call gives a value, a failure or a call failure", async () => {
-  const session = createSession(fixture, { target: "mcp", ...options() });
-  assert.deepEqual(await session.invoke("fixture.echo", { text: "hi" }), { ok: true, value: { text: "hi" } });
-  assert.deepEqual(await session.invoke("fixture.refuse", {}), { ok: false, error: { _tag: "Refused", reason: "No." } });
-  const invalid = await session.invoke("fixture.echo", { text: 1 });
-  assert.ok("kind" in invalid);
-  assert.equal(invalid.kind, "invalid-input");
-  assert.match(invalid.message, /^text: /);
-  assert.deepEqual(await session.invoke("fixture.crash", {}), { kind: "internal", message: "The capability failed." });
-  assert.equal(kindOf(await session.invoke("fixture.hidden", {})), "unknown-capability");
-  assert.equal(kindOf(await session.invoke("fixture.missing", {})), "unknown-capability");
-  await session.dispose();
-});
-
-test("handles follow the TypeScript surface", async () => {
-  const session = createSession(fixture, { target: "app", ...options() });
-  const echo = session.handles.get("fixture.echo");
-  const crash = session.handles.get("fixture.crash");
-  assert.ok(echo !== undefined && crash !== undefined);
-  assert.deepEqual(await echo.invokeExternal({ text: "hi" }), { ok: true, value: { text: "hi" } });
-  const error = await crash.invokeExternal({}).catch((caught: unknown) => caught);
-  assert.ok(error instanceof CallFailureError);
-  assert.equal(error.kind, "internal");
-  await session.dispose();
-});
-
-test("availability, cancellation and closing", async () => {
-  const context = options();
-  const session = createSession(fixture, { target: "mcp", ...context });
-  let changes = 0;
-  session.onChange(() => (changes += 1));
-  context.context.switch.set(false);
-  assert.equal(changes, 1);
-  assert.deepEqual(await session.invoke("fixture.toggle", {}), { kind: "unavailable", message: "The switch is off." });
-  const toggle = session.handles.get("fixture.toggle");
-  assert.ok(toggle !== undefined);
-  const unavailable = await toggle.invokeExternal({}).catch((caught: unknown) => caught);
-  assert.ok(unavailable instanceof CallFailureError);
-  assert.equal(unavailable.kind, "unavailable");
-  context.context.switch.set(true);
-  assert.deepEqual(await toggle.invokeExternal({}), { ok: true, value: null });
-
-  const controller = new AbortController();
-  const held = session.invoke("fixture.hold", { key: "cancelled" }, { signal: controller.signal });
-  controller.abort();
-  assert.equal(kindOf(await held), "cancelled");
-
-  const pending = session.invoke("fixture.hold", { key: "pending" });
-  await session.dispose();
-  assert.equal(kindOf(await pending), "cancelled");
-  assert.equal(kindOf(await session.invoke("fixture.echo", { text: "x" })), "cancelled");
 });
 
 test("a call of a capability that finishes after a cancellation, cancelled through a handle, ends with the outcome of the capability", async () => {

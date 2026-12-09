@@ -6,7 +6,7 @@ sidebar:
   label: Go core
 ---
 
-`github.com/Hebilicious/acidcat/packages/core-go` is the core for Go. It serves capabilities and events through the Go, MCP, HTTP and CLI surfaces, and passes every `acid-cat conform` check for the protocol surfaces. You declare everything in code, and the core writes the catalog from it.
+`github.com/Hebilicious/acidcat/packages/core-go` is the core for Go. It serves capabilities and events through the Go, MCP, HTTP and CLI surfaces, and passes every `acid-cat conform` check for these surfaces. You declare everything in code, and the core writes the catalog from it.
 
 ```sh
 go get github.com/Hebilicious/acidcat/packages/core-go

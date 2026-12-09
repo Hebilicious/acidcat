@@ -39,10 +39,11 @@ You serve the fixture with your core, and give each surface to `conform`:
 ```sh
 acid-cat conform --mcp http://127.0.0.1:3000/mcp --http http://127.0.0.1:3000/api \
   --cli "node cli.ts" --mcp-stdio "node mcp.ts" \
+  --language "node language.ts" \
   --webmcp http://127.0.0.1:3000/page
 ```
 
-Through each surface, `conform` tests the list of capabilities, each outcome and each kind of call failure, availability, cancellation, events and their occurrences, and the rejections of remote surfaces. A failed check of a SHOULD rule gives a warning and passes. The exit code is 1 if a check fails.
+Through each surface, `conform` tests the list of capabilities, each outcome and each kind of call failure, availability, state (through `--language`), cancellation, events and their occurrences, and the rejections of remote surfaces. A failed check of a SHOULD rule gives a warning and passes. The exit code is 1 if a check fails.
 
 Each core in the repository runs `acid-cat conform` in its tests. A core in another language does the same.
 

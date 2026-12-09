@@ -3,37 +3,13 @@ package acidcat
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 )
-
-type testServices struct {
-	online *Watch[Availability]
-	state  *Watch[testStatus]
-}
-
-type testStatus struct {
-	Power bool    `json:"power"`
-	Temp  float64 `json:"temp"`
-}
-
-type testTempInput struct {
-	Celsius float64 `json:"celsius" acidcat:"min=16,max=31"`
-	Count   *int64  `json:"count,omitempty"`
-}
-
-type testOffline struct {
-	Since *string `json:"since,omitempty"`
-}
-
-func (testOffline) FailureTag() string { return "Offline" }
 
 type testTickInput struct {
 	Count int64 `json:"count" acidcat:"min=0,max=100"`
@@ -43,16 +19,9 @@ type testTick struct {
 	N int64 `json:"n"`
 }
 
-func newTestServices() *testServices {
-	return &testServices{
-		online: NewWatch(Available()),
-		state:  NewWatch(testStatus{Power: false, Temp: 22}),
-	}
-}
-
-func TestSessionInvokeOutcomesAndValidation(t *testing.T) {
+func TestInvokePanicRecoveryAndFailCall(t *testing.T) {
 	var defects []string
-	app, err := NewApp[*testServices]().
+	app, err := NewApp[struct{}]().
 		Title("Test").
 		Description("Test application.").
 		Target("app", "go").
@@ -60,41 +29,16 @@ func TestSessionInvokeOutcomesAndValidation(t *testing.T) {
 			defects = append(defects, id+": "+d.Error())
 		}).
 		Capability(
-			WithState(
-				NewCapability[*testServices, NoInput, testStatus, testOffline]("unit.status.get", "Read status.").
-					Audience("app").
-					ReadOnly(),
-				func(s *testServices) *Watcher[testStatus] { return s.state.Subscribe() },
-			).Run(func(_ context.Context, _ NoInput, call *Call[*testServices, testOffline]) (testStatus, error) {
-				if !call.Context().online.Get().Available {
-					return testStatus{}, call.Fail(testOffline{})
-				}
-				return call.Context().state.Get(), nil
-			}),
-		).
-		Capability(
-			NewCapability[*testServices, testTempInput, NoOutput, testOffline]("unit.temp.set", "Set temp.").
+			NewCapability[struct{}, NoInput, NoOutput, NoFailure]("unit.panic", "Panic.").
 				Audience("app").
-				Availability(func(s *testServices) *Watcher[Availability] { return s.online.Subscribe() }).
-				Run(func(_ context.Context, in testTempInput, call *Call[*testServices, testOffline]) (NoOutput, error) {
-					call.Context().state.Update(func(cur testStatus) (testStatus, bool) {
-						cur.Temp = in.Celsius
-						return cur, true
-					})
-					return NoOutput{}, nil
-				}),
-		).
-		Capability(
-			NewCapability[*testServices, NoInput, NoOutput, NoFailure]("unit.panic", "Panic.").
-				Audience("app").
-				Run(func(_ context.Context, _ NoInput, _ *Call[*testServices, NoFailure]) (NoOutput, error) {
+				Run(func(_ context.Context, _ NoInput, _ *Call[struct{}, NoFailure]) (NoOutput, error) {
 					panic("secret boom")
 				}),
 		).
 		Capability(
-			NewCapability[*testServices, NoInput, NoOutput, NoFailure]("unit.callfail", "Call fail.").
+			NewCapability[struct{}, NoInput, NoOutput, NoFailure]("unit.callfail", "Call fail.").
 				Audience("app").
-				Run(func(_ context.Context, _ NoInput, call *Call[*testServices, NoFailure]) (NoOutput, error) {
+				Run(func(_ context.Context, _ NoInput, call *Call[struct{}, NoFailure]) (NoOutput, error) {
 					return NoOutput{}, call.FailCall(KindUnavailable, "pump starting")
 				}),
 		).
@@ -103,33 +47,8 @@ func TestSessionInvokeOutcomesAndValidation(t *testing.T) {
 		t.Fatalf("build failed: %v", err)
 	}
 
-	svc := newTestServices()
-	session := OpenSession(app, "app", svc)
+	session := OpenSession(app, "app", struct{}{})
 	defer session.Close()
-
-	out := session.Invoke(context.Background(), "unit.temp.set", map[string]any{"celsius": 24.5, "count": 2.0})
-	if out.Kind != OutcomeValue || out.Value != nil {
-		t.Fatalf("expected nil value outcome, got %+v", out)
-	}
-
-	sw := session.State("unit.status.get")
-	if sw == nil {
-		t.Fatal("expected state watch")
-	}
-	snap, _ := sw.Snapshot().(map[string]any)
-	if snap["temp"] != 24.5 {
-		t.Fatalf("expected temp 24.5, got %v", snap["temp"])
-	}
-
-	invalid := session.Invoke(context.Background(), "unit.temp.set", map[string]any{"celsius": 40})
-	if invalid.Kind != OutcomeCallFailure || invalid.CallFailure.Kind != KindInvalidInput {
-		t.Fatalf("expected invalid-input, got %+v", invalid)
-	}
-
-	unknown := session.Invoke(context.Background(), "unit.nope", map[string]any{})
-	if unknown.Kind != OutcomeCallFailure || unknown.CallFailure.Kind != KindUnknownCapability {
-		t.Fatalf("expected unknown-capability, got %+v", unknown)
-	}
 
 	cfOut := session.Invoke(context.Background(), "unit.callfail", map[string]any{})
 	if cfOut.Kind != OutcomeCallFailure || cfOut.CallFailure.Kind != KindUnavailable || cfOut.CallFailure.Message != "pump starting" {
@@ -145,27 +64,6 @@ func TestSessionInvokeOutcomesAndValidation(t *testing.T) {
 	}
 	if len(defects) != 1 || !strings.Contains(defects[0], "secret boom") {
 		t.Fatalf("expected defect recorded, got %v", defects)
-	}
-
-	changes := session.AvailabilityChanges()
-	svc.online.Set(Unavailable("unit offline"))
-	select {
-	case <-changes:
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for availability change")
-	}
-	unavail := session.Invoke(context.Background(), "unit.temp.set", map[string]any{"celsius": 22})
-	if unavail.Kind != OutcomeCallFailure || unavail.CallFailure.Kind != KindUnavailable || unavail.CallFailure.Message != "unit offline" {
-		t.Fatalf("expected unavailable, got %+v", unavail)
-	}
-
-	failOut := session.Invoke(context.Background(), "unit.status.get", map[string]any{})
-	if failOut.Kind != OutcomeFailure {
-		t.Fatalf("expected failure outcome, got %+v", failOut)
-	}
-	failObj, _ := failOut.Failure.(map[string]any)
-	if failObj["_tag"] != "Offline" {
-		t.Fatalf("expected _tag Offline, got %v", failObj)
 	}
 }
 
@@ -208,32 +106,14 @@ func TestFinishAfterCancel(t *testing.T) {
 	}
 }
 
-func TestSubscriptionsBufferTruncationAndErrors(t *testing.T) {
+func TestSubscribeRejectsNaNMaxAgeMs(t *testing.T) {
 	app, err := NewApp[struct{}]().
 		Target("app", "go").
-		OnDefect(func(string, Defect) {}).
 		Event(
 			NewEvent[struct{}, testTickInput, testTick]("unit.ticks", "Ticks.").
 				Audience("app").
-				Subscribe(func(_ context.Context, in testTickInput, sub *Subscription[struct{}], emit func(Emitted[testTick]) error) error {
-					var start int64 = 1
-					if cursor, ok := sub.Cursor(); ok && cursor == "2" {
-						start = 3
-					}
-					for i := start; i <= in.Count; i++ {
-						if err := emit(Emit(testTick{N: i}).Cursor(string(rune('0' + i)))); err != nil {
-							return err
-						}
-					}
+				Subscribe(func(_ context.Context, _ testTickInput, _ *Subscription[struct{}], _ func(Emitted[testTick]) error) error {
 					return nil
-				}),
-		).
-		Event(
-			NewEvent[struct{}, NoInput, testTick]("unit.broken", "Broken.").
-				Audience("app").
-				Subscribe(func(_ context.Context, _ NoInput, _ *Subscription[struct{}], emit func(Emitted[testTick]) error) error {
-					_ = emit(Emit(testTick{N: 1}))
-					return errors.New("secret error")
 				}),
 		).
 		Build()
@@ -241,48 +121,12 @@ func TestSubscriptionsBufferTruncationAndErrors(t *testing.T) {
 		t.Fatalf("build: %v", err)
 	}
 
-	session := OpenSession(app, "app", struct{}{}, WithBufferLimit(2))
+	session := OpenSession(app, "app", struct{}{})
 	defer session.Close()
 
 	nan := math.NaN()
 	if _, cf := session.Subscribe(context.Background(), "unit.ticks", map[string]any{"count": 1}, SubscribeOptions{MaxAgeMs: &nan}); cf == nil || cf.Kind != KindInvalidInput {
 		t.Fatalf("expected invalid-input for NaN maxAgeMs, got %+v", cf)
-	}
-
-	occ, cf := session.Subscribe(context.Background(), "unit.ticks", map[string]any{"count": 4}, SubscribeOptions{Cursor: "2"})
-	if cf != nil {
-		t.Fatalf("subscribe failed: %v", cf)
-	}
-	var got []float64
-	for {
-		item, ok, err := occ.Next(context.Background())
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !ok {
-			break
-		}
-		got = append(got, item.Data.(map[string]any)["n"].(float64))
-	}
-	if !slices.Equal(got, []float64{3, 4}) {
-		t.Fatalf("expected [3 4], got %v", got)
-	}
-
-	broken, cf := session.Subscribe(context.Background(), "unit.broken", map[string]any{}, SubscribeOptions{})
-	if cf != nil {
-		t.Fatalf("subscribe broken: %v", cf)
-	}
-	first, ok, err := broken.Next(context.Background())
-	if !ok || err != nil || first.Data.(map[string]any)["n"].(float64) != 1 {
-		t.Fatalf("expected first occurrence n=1, got %+v %v %v", first, ok, err)
-	}
-	_, ok, err = broken.Next(context.Background())
-	if ok || err == nil {
-		t.Fatalf("expected internal error, got ok=%v err=%v", ok, err)
-	}
-	var callFail *CallFailure
-	if !errors.As(err, &callFail) || callFail.Kind != KindInternal || strings.Contains(callFail.Message, "secret error") {
-		t.Fatalf("unexpected error: %v", err)
 	}
 }
 

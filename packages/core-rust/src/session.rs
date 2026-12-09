@@ -211,7 +211,10 @@ impl<C: Send + Sync + 'static> Session<C> {
             return None;
         }
         let source = served.capability.definition.state.as_ref()?.1.as_ref()?;
-        Some(StateWatch::new(source(&self.inner.context)))
+        Some(StateWatch::new(
+            source(&self.inner.context),
+            self.inner.closing.clone(),
+        ))
     }
 
     /// The token that is cancelled when the session starts to close.

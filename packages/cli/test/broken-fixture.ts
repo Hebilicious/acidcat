@@ -38,6 +38,8 @@ export const FAULTS = [
   "forwarded-bad-cursor-sends-request",
   "context-no-release",
   "blocking-ignores-second-interrupt",
+  "language-wrong-error-name",
+  "language-no-truncation",
 ] as const;
 
 export type Fault = (typeof FAULTS)[number];
@@ -78,6 +80,8 @@ export function faultOptions(fault: Fault, { marker, starts = new Starts() }: { 
     case "forwarded-bad-cursor-sends-request":
     case "context-no-release":
     case "blocking-ignores-second-interrupt":
+    case "language-wrong-error-name":
+    case "language-no-truncation":
       return options(new Holds(marker), new Watchers(marker), starts);
   }
 }
@@ -485,6 +489,7 @@ export interface BrokenFixture {
   cliBlockingArgs(fault: Fault): readonly string[];
   mcpStdioArgs(fault: Fault): readonly string[];
   mcpStdioTextOnlyArgs(fault: Fault): readonly string[];
+  languageArgs(fault: Fault): readonly string[];
   webmcp(fault: Fault): WebMcpInstall;
   serverStop(fault: Fault): () => Promise<StoppableServer>;
   close(): Promise<void>;
@@ -525,6 +530,7 @@ export async function startBrokenFixture(): Promise<BrokenFixture> {
     cliBlockingArgs: (fault) => [process.execPath, bundledProgram("test/broken-fixture-program.ts"), "cli-blocking", fault],
     mcpStdioArgs: (fault) => [process.execPath, bundledProgram("test/broken-fixture-program.ts"), "mcp-stdio", fault],
     mcpStdioTextOnlyArgs: (fault) => [process.execPath, bundledProgram("test/broken-fixture-program.ts"), "mcp-stdio-text-only", fault],
+    languageArgs: (fault) => [process.execPath, bundledProgram("test/broken-fixture-program.ts"), "language", fault],
     webmcp: (fault) => (modelContext) => {
       const starts = new Starts();
       const session = createSession(fixture, { target: "app", ...faultOptions(fault, { starts }) });

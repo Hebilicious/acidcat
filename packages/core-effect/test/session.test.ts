@@ -5,12 +5,13 @@ import { check } from "@acid-cat/cli";
 import { isJsonObject } from "@acid-cat/spec-ts";
 import type { Availability } from "@acid-cat/spec-ts";
 import type { CatalogDocument } from "@acid-cat/spec-ts";
-import { Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Stream, SubscriptionRef } from "effect";
+import { Effect, Fiber, Layer, Queue, Schema, Stream, SubscriptionRef } from "effect";
+import type { Scope } from "effect";
 
 import { App, Capability, Event, Session } from "../src/index.ts";
-import { echo, fixture, fixtureLayer, hidden, Holds, holdsLayer, position, refuse, Starts, startsLayer, Switch, switchLayer, Watchers, watchersLayer } from "./fixture.ts";
+import { echo, fixture, fixtureLayer, hidden, Holds, position, refuse, Starts, Switch, SwitchState, Watchers } from "./fixture.ts";
 
-const withSession = <A, E>(target: string, body: (session: Session.Session<Switch | Holds | Watchers | Starts>) => Effect.Effect<A, E, Switch | Scope.Scope>) =>
+const withSession = <A, E>(target: string, body: (session: Session.Session<Switch | SwitchState | Holds | Watchers | Starts>) => Effect.Effect<A, E, Switch | Scope.Scope>) =>
   Effect.runPromise(
     Effect.scoped(Effect.flatMap(Session.make(fixture, { target }), body)).pipe(Effect.provide(Layer.fresh(fixtureLayer))),
   );
@@ -61,17 +62,6 @@ test("an input that is a union of objects is an object schema, and the catalog c
   assert.deepEqual(check(JSON.parse(text), text), { errors: [], warnings: [] });
   assert.equal(capabilityIn(App.document(app), "probe.find").input?.type, "object");
 });
-
-test("a call gives a value, a failure or a call failure", () =>
-  withSession("mcp", (session) =>
-    Effect.gen(function* () {
-      assert.deepEqual(yield* session.invoke("fixture.echo", { text: "hi" }), { ok: true, value: { text: "hi" } });
-      assert.deepEqual(yield* session.invoke("fixture.refuse", {}), { ok: false, error: { _tag: "Refused", reason: "No." } });
-      const invalid = yield* session.invoke("fixture.echo", { text: 1 });
-      assert.equal("kind" in invalid && invalid.kind, "invalid-input");
-      assert.deepEqual(yield* session.invoke("fixture.crash", {}), { kind: "internal", message: "The capability failed." });
-    }),
-  ));
 
 test("a capability and an event with no input schema get an empty object", async () => {
   const seen: unknown[] = [];
@@ -126,18 +116,6 @@ test("a capability outside the target is the same as an unknown id", () =>
     }),
   ));
 
-test("a call is decided on the availability at the moment that it comes in", () =>
-  withSession("mcp", (session) =>
-    Effect.gen(function* () {
-      const switchRef = yield* Switch;
-      yield* SubscriptionRef.set(switchRef, position(false));
-      assert.deepEqual(yield* session.availability("fixture.toggle"), { available: false, reason: "The switch is off." });
-      assert.deepEqual(yield* session.invoke("fixture.toggle", {}), { kind: "unavailable", message: "The switch is off." });
-      yield* SubscriptionRef.set(switchRef, position(true));
-      assert.deepEqual(yield* session.invoke("fixture.toggle", {}), { ok: true, value: null });
-    }),
-  ));
-
 test("changes announce each change after they start, and follow the availability only while they run", () =>
   withSession("mcp", (session) =>
     Effect.gen(function* () {
@@ -162,24 +140,6 @@ test("changes announce each change after they start, and follow the availability
       assert.equal(switchRef.pubsub.subscribers.size, 0);
     }),
   ));
-
-test("closing a session cancels its calls, and later calls fail as cancelled", async () => {
-  const holding = Effect.runSync(Deferred.make<void>());
-  const marker = { write: () => Deferred.succeed(holding, undefined), remove: () => Effect.void };
-  const scope = await Effect.runPromise(Scope.make());
-  const session = await Effect.runPromise(
-    Session.make(fixture, { target: "mcp" }).pipe(Scope.provide(scope), Effect.provide(Layer.fresh(Layer.mergeAll(switchLayer, holdsLayer(marker), watchersLayer(), startsLayer)))),
-  );
-  const held = Effect.runPromise(session.invoke("fixture.hold", { key: "pending", marker: "holding" }));
-  await Effect.runPromise(Deferred.await(holding));
-  await Effect.runPromise(Scope.close(scope, Exit.void));
-  const outcome = await held;
-  assert.ok("kind" in outcome);
-  assert.equal(outcome.kind, "cancelled");
-  const later = await Effect.runPromise(session.invoke("fixture.echo", { text: "x" }));
-  assert.ok("kind" in later);
-  assert.equal(later.kind, "cancelled");
-});
 
 const callFailureKind = (error: unknown) => {
   assert.ok(error instanceof Session.CallFailed);

@@ -4,6 +4,7 @@ import { checkCli } from "./cli.ts";
 import { checkCliBlocking } from "./cli-blocking.ts";
 import { checkForwarding } from "./forwarding.ts";
 import { checkHttp } from "./http.ts";
+import { checkLanguage } from "./language.ts";
 import { checkMcp, httpChannel } from "./mcp.ts";
 import { checkMcpStdio } from "./mcp-stdio.ts";
 import { checkMcpSkills } from "./mcp-skills.ts";
@@ -59,6 +60,8 @@ export interface ConformOptions {
   readonly forwardedCli?: readonly string[] | undefined;
   /** The command that starts the blocking CLI fixture for interrupt grace and second-interrupt checks. */
   readonly cliBlocking?: readonly string[] | undefined;
+  /** The command that starts a language-surface JSON-lines adapter on stdin and stdout. */
+  readonly language?: readonly string[] | undefined;
   /** Per-request context surfaces to test with a bearer token and expected caller name. */
   readonly requestContext?: RequestContextOptions | undefined;
   /**
@@ -166,6 +169,10 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
   }
   if (options.cliBlocking !== undefined) {
     results.push(...(await checkCliBlocking(options.cliBlocking, { deadline, signal })).results);
+    signal?.throwIfAborted();
+  }
+  if (options.language !== undefined) {
+    for (const checks of await checkLanguage(options.language, { deadline, signal })) results.push(...checks.results);
     signal?.throwIfAborted();
   }
   if (options.requestContext !== undefined) {
