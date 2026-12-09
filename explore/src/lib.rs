@@ -1,12 +1,15 @@
 pub mod catalogs;
 pub mod cli;
+#[path = "../../packages/core-rust/examples/fixture/app.rs"]
 pub mod fixture;
 pub mod schedules;
 pub mod workers;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
+use acid_cat_core::Application;
 use ephyra::Config;
 
 pub fn repo_root() -> PathBuf {
@@ -14,6 +17,10 @@ pub fn repo_root() -> PathBuf {
         .parent()
         .expect("explore/ is inside the repository root")
         .to_path_buf()
+}
+
+pub fn fixture_app() -> Arc<Application<fixture::Fixture>> {
+    fixture::fixture(&repo_root().join("packages/cli/conformance/mcp-skills"))
 }
 
 pub fn default_budget() -> Duration {
