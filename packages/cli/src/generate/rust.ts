@@ -7,8 +7,11 @@ import {
   ESCAPES,
   failureSets,
   filterSchemas,
+  isCyclicRef,
   isPlain,
   isStruct,
+  mapValueSchema,
+  nullableInner,
   objectShape,
   referencedName,
   TAG,
@@ -71,21 +74,31 @@ function snakeCase(text: string): string {
 
 const rustVariants = (schema: JsonObject) => variantsOf(schema, (variant) => KEYWORDS.has(variant));
 
-function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlySet<string>, unique: (base: string) => string) {
+function rustTypes(
+  definitions: { readonly [name: string]: JsonObject },
+  definitionNames: ReadonlySet<string>,
+  failureTypes: ReadonlySet<string>,
+  unique: (base: string) => string,
+) {
   const blocks: string[] = [];
 
-  function fieldsOf(owner: string, schema: JsonObject, { failure = false, visibility = "pub " } = {}): readonly string[] {
+  function fieldsOf(owner: string, schema: JsonObject, { failure = false, visibility = "pub ", rootDefinition }: { readonly failure?: boolean; readonly visibility?: string; readonly rootDefinition?: string | undefined } = {}): readonly string[] {
     const { properties, required } = objectShape(schema) ?? { properties: {}, required: [] };
     const fieldName = uniqueNames([]);
     const listed = Object.entries(properties).filter(([property]) => !(failure && property === TAG));
     return listed.flatMap(([property, child]) => {
       const name = fieldName(snakeCase(property));
-      const type = (property === WHERE ? filtersForm(child, owner + words(property)) : undefined) ?? formOf(child, owner + words(property));
       const optional = !required.includes(property);
+      const baseType = (property === WHERE ? filtersForm(child, owner + words(property)) : undefined) ?? formOf(child, owner + words(property), rootDefinition);
+      const directRef = isJsonObject(child) ? referenced(child) : undefined;
+      const boxed = optional && directRef !== undefined && rootDefinition !== undefined && isCyclicRef(directRef, rootDefinition, definitions, definitionNames)
+        ? `Box<${baseType}>`
+        : baseType;
+      const type = optional && !boxed.startsWith("Option<") ? `Option<${boxed}>` : boxed;
       return [
         ...(name === property ? [] : [`#[serde(rename = ${rustString(property)})]`]),
         ...(optional ? ['#[serde(skip_serializing_if = "Option::is_none")]'] : []),
-        `${visibility}${identifier(name)}: ${optional ? `Option<${type}>` : type},`,
+        `${visibility}${identifier(name)}: ${type},`,
       ];
     });
   }
@@ -95,25 +108,38 @@ function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlyS
 
   const referenced = (schema: JsonObject) => referencedName(definitionNames, schema);
 
-  function declare(name: string, schema: unknown): void {
+  function declare(name: string, schema: unknown, rootDefinition = definitionNames.has(name) ? name : undefined): void {
     const slot = blocks.push("") - 1;
     const object = isJsonObject(schema) ? schema : {};
     const variants = rustVariants(object);
     if (isStruct(object) || (failureTypes.has(name) && objectShape(object) !== undefined)) {
-      blocks[slot] = `${DERIVE}\n${braced(`pub struct ${name}`, fieldsOf(name, object, { failure: failureTypes.has(name) }), "")}`;
+      blocks[slot] = `${DERIVE}\n${braced(`pub struct ${name}`, fieldsOf(name, object, { failure: failureTypes.has(name), rootDefinition }), "")}`;
     } else if (variants !== undefined) {
       const lines = variants.flatMap(([variant, value]) => [`#[serde(rename = ${rustString(value)})]`, `${variant},`]);
       blocks[slot] = `${DERIVE_ENUM}\n${braced(`pub enum ${name}`, lines, "")}`;
     } else {
-      blocks[slot] = `pub type ${name} = ${inlineForm(schema, name)};`;
+      blocks[slot] = `pub type ${name} = ${inlineForm(schema, name, rootDefinition)};`;
     }
   }
 
-  function inlineForm(schema: unknown, hint: string): string {
-    if (!isJsonObject(schema) || !isPlain(schema)) return VALUE;
+  function inlineForm(schema: unknown, hint: string, rootDefinition?: string): string {
+    if (!isJsonObject(schema)) return VALUE;
+    const inner = nullableInner(schema);
+    if (inner !== undefined) {
+      const ref = referenced(inner);
+      if (ref !== undefined && rootDefinition !== undefined && isCyclicRef(ref, rootDefinition, definitions, definitionNames)) {
+        return `Option<Box<${ref}>>`;
+      }
+      const innerType = formOf(inner, hint, rootDefinition);
+      if (innerType === VALUE || innerType.startsWith("Option<")) return innerType;
+      return `Option<${innerType}>`;
+    }
+    if (!isPlain(schema)) return VALUE;
     const name = referenced(schema);
     if (name !== undefined) return name;
     if (schema.$ref !== undefined || schema.enum !== undefined) return VALUE;
+    const mapValue = mapValueSchema(schema);
+    if (mapValue !== undefined) return `std::collections::BTreeMap<String, ${formOf(mapValue, `${hint}Value`)}>`;
     const type = typeName(schema);
     if (type === undefined) return VALUE;
     const primitive = PRIMITIVES.get(type);
@@ -139,11 +165,11 @@ function rustTypes(definitionNames: ReadonlySet<string>, failureTypes: ReadonlyS
     return `Vec<${name}>`;
   }
 
-  function formOf(schema: unknown, hint: string): string {
+  function formOf(schema: unknown, hint: string, rootDefinition?: string): string {
     const object = isJsonObject(schema) ? schema : {};
-    if (!isStruct(object) && rustVariants(object) === undefined) return inlineForm(schema, hint);
+    if (!isStruct(object) && rustVariants(object) === undefined) return inlineForm(schema, hint, rootDefinition);
     const name = unique(hint);
-    declare(name, schema);
+    declare(name, schema, rootDefinition);
     return name;
   }
 
@@ -174,7 +200,7 @@ export function generateRust(catalog: CatalogDocument): string {
     const reference = referencedName(definitionNames, schemaOf.get(name) ?? {});
     return reference === undefined ? [] : [reference];
   })));
-  const types = rustTypes(definitionNames, failureTypes, unique);
+  const types = rustTypes(definitions, definitionNames, failureTypes, unique);
 
   for (const schema of schemas) {
     if (schema.tag !== undefined) continue;

@@ -57,30 +57,41 @@ export function declarationsOf(catalog: CatalogDocument, core: string, reserved:
   refuseUnknownKeywords(catalog, core);
   const definitions = catalog.$defs ?? {};
   const unique = uniqueNames(reserved);
-  const schemas = new Map<string, NamedSchema>();
-  const register = (name: string, schema: JsonObject, extra: { readonly definition?: string; readonly tag?: string }) => {
-    const key = JSON.stringify([schema, extra.tag]);
-    const known = schemas.get(key);
-    if (known !== undefined) return known.name;
-    const named = { name: extra.definition ?? unique(name), schema, ...extra };
-    schemas.set(key, named);
-    return named.name;
-  };
+  const schemas: NamedSchema[] = [];
+  const definitionRefs = new Map<string, string>();
+  const failureSchemas = new Map<string, NamedSchema>();
   for (const name of Object.keys(definitions)) {
     if (unique(name) !== name) throw new GenerateError(`type ${name}: the generated file uses this name for its own code; give the type another name`);
   }
-  for (const name of Object.keys(definitions)) register(name, { $ref: `#/$defs/${name}` }, { definition: name });
+  for (const name of Object.keys(definitions)) {
+    const schema = { $ref: `#/$defs/${name}` };
+    definitionRefs.set(JSON.stringify(schema), name);
+    schemas.push({ name, schema, definition: name });
+  }
 
   const members = new Map<string, [string, string][]>();
   const failures = new Map<string, [string, string][]>();
   for (const [id, member, schema] of catalogSchemas(catalog)) {
     const tag = member.startsWith("failure ") ? member.slice("failure ".length) : undefined;
     if (tag === undefined) {
-      const name = register(words(id) + upperFirst(member), schema, {});
+      const knownDefinition = definitionRefs.get(JSON.stringify(schema));
+      let name: string;
+      if (knownDefinition !== undefined) {
+        name = knownDefinition;
+      } else {
+        name = unique(words(id) + upperFirst(member));
+        schemas.push({ name, schema });
+      }
       members.set(id, [...(members.get(id) ?? []), [member, name]]);
     } else {
-      const name = register(`Failure${words(tag)}`, schema, { tag });
-      failures.set(id, [...(failures.get(id) ?? []), [tag, name]]);
+      const key = JSON.stringify([schema, tag]);
+      let known = failureSchemas.get(key);
+      if (known === undefined) {
+        known = { name: unique(`Failure${words(tag)}`), schema, tag };
+        failureSchemas.set(key, known);
+        schemas.push(known);
+      }
+      failures.set(id, [...(failures.get(id) ?? []), [tag, known.name]]);
     }
   }
 
@@ -101,5 +112,5 @@ export function declarationsOf(catalog: CatalogDocument, core: string, reserved:
     ),
   ];
   const { title, description, targets } = catalog;
-  return { definitions, schemas: [...schemas.values()], declarations, application: { title, description, targets } };
+  return { definitions, schemas, declarations, application: { title, description, targets } };
 }

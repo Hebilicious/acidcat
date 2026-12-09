@@ -63,7 +63,7 @@ pub struct Reading {
     pub celsius: f64,
     pub fan: FanSpeed,
     pub mode: Mode,
-    pub note: serde_json::Value,
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -146,7 +146,7 @@ pub enum AirconReadingsListInputWhereItem {
     #[serde(rename = "note")]
     Note {
         op: acid_cat_core::FilterOp,
-        values: Vec<serde_json::Value>,
+        values: Vec<Option<String>>,
     },
 }
 
@@ -154,7 +154,7 @@ pub enum AirconReadingsListInputWhereItem {
 pub struct AirconReadingsListOutput {
     pub items: Vec<Reading>,
     #[serde(rename = "nextCursor")]
-    pub next_cursor: serde_json::Value,
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

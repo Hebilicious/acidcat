@@ -63,6 +63,63 @@ export function referencedName(definitionNames: ReadonlySet<string>, schema: Jso
   return name !== undefined && definitionNames.has(name) && isPlain(schema) && !others ? name : undefined;
 }
 
+function isNullBranch(schema: unknown): boolean {
+  if (!isJsonObject(schema)) return false;
+  const keys = Object.keys(schema).filter((keyword) => !VALUE_ONLY_KEYWORDS.has(keyword) && !keyword.startsWith("x-"));
+  return keys.length === 1 && ((keys[0] === "type" && schema.type === "null") || (keys[0] === "const" && schema.const === null));
+}
+
+export function nullableInner(schema: JsonObject): JsonObject | undefined {
+  if (Array.isArray(schema.type) && schema.type.length === 2 && schema.type.includes("null") && isPlain(schema) && schema.enum === undefined) {
+    const other: unknown = schema.type.find((entry) => entry !== "null");
+    if (typeof other === "string" && other !== "null") return { ...schema, type: other };
+  }
+  const keys = Object.keys(schema).filter((keyword) => !VALUE_ONLY_KEYWORDS.has(keyword) && !keyword.startsWith("x-"));
+  if (keys.length === 1 && (keys[0] === "anyOf" || keys[0] === "oneOf")) {
+    const union = schema[keys[0]];
+    if (Array.isArray(union) && union.length === 2) {
+      const first: unknown = union[0];
+      const second: unknown = union[1];
+      if (isNullBranch(first) && isJsonObject(second) && !isNullBranch(second)) return second;
+      if (isNullBranch(second) && isJsonObject(first) && !isNullBranch(first)) return first;
+    }
+  }
+  return undefined;
+}
+
+export function mapValueSchema(schema: JsonObject): JsonObject | undefined {
+  if (typeName(schema) !== "object" || !isPlain(schema) || !isJsonObject(schema.additionalProperties)) return undefined;
+  if (schema.$ref !== undefined || schema.enum !== undefined || schema.items !== undefined) return undefined;
+  if (schema.properties !== undefined && (!isJsonObject(schema.properties) || Object.keys(schema.properties).length > 0)) return undefined;
+  if (schema.required !== undefined && (!Array.isArray(schema.required) || schema.required.length > 0)) return undefined;
+  return schema.additionalProperties;
+}
+
+export function isCyclicRef(
+  target: string,
+  owner: string,
+  definitions: { readonly [name: string]: JsonObject },
+  definitionNames: ReadonlySet<string>,
+  seen = new Set<string>(),
+): boolean {
+  if (target === owner) return true;
+  if (seen.has(target)) return false;
+  seen.add(target);
+  const schema = definitions[target];
+  if (schema === undefined) return false;
+  const reaches = (node: unknown): boolean => {
+    if (!isJsonObject(node)) return false;
+    const inner = nullableInner(node);
+    if (inner !== undefined) return reaches(inner);
+    const ref = referencedName(definitionNames, node);
+    if (ref !== undefined) return isCyclicRef(ref, owner, definitions, definitionNames, seen);
+    const shape = objectShape(node);
+    if (shape !== undefined) return Object.values(shape.properties).some((child) => reaches(child));
+    return false;
+  };
+  return reaches(schema);
+}
+
 export function filterSchemas(
   schema: unknown,
   reserved: readonly string[],

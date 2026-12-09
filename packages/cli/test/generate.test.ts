@@ -990,3 +990,231 @@ test("programmatic generate exports produce the declarations for each core and t
   assert.throws(() => generateTs(unsupported), GenerateError);
   assert.throws(() => generateEffect(unsupported), GenerateError);
 });
+
+test("generate types two-branch nullable $ref and additionalProperties maps across go, rust, ts and effect", (t) => {
+  const { folder, file } = folderOf(t);
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["typescript", "rust", "go"] } },
+    $defs: {
+      Meta: { type: "object", properties: { label: { type: "string" } }, required: ["label"] },
+      Node: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          next: { anyOf: [{ $ref: "#/$defs/Node" }, { type: "null" }] },
+        },
+        required: ["id", "next"],
+      },
+    },
+    capabilities: {
+      "items.put": {
+        description: "Store nullable references and typed maps.",
+        audience: ["app"],
+        input: {
+          type: "object",
+          properties: {
+            primary: { anyOf: [{ $ref: "#/$defs/Meta" }, { type: "null" }], description: "Primary metadata." },
+            backup: { oneOf: [{ type: "null" }, { $ref: "#/$defs/Meta" }] },
+            node: { anyOf: [{ $ref: "#/$defs/Node" }, { type: "null" }] },
+            byKey: { type: "object", additionalProperties: { $ref: "#/$defs/Meta" } },
+            counts: { type: "object", additionalProperties: { type: "integer" } },
+            nullableByKey: { type: "object", additionalProperties: { anyOf: [{ $ref: "#/$defs/Meta" }, { type: "null" }] } },
+          },
+          required: ["primary", "byKey"],
+        },
+        output: { type: "object", additionalProperties: { $ref: "#/$defs/Meta" } },
+      },
+    },
+  }));
+
+  const goFolder = join(folder, "go");
+  mkdirSync(join(goFolder, "catalog"), { recursive: true });
+  const goOut = join(goFolder, "catalog", "catalog_generated.go");
+  assert.equal(generate(file, "go", goOut).status, 0);
+  assert.equal(spawnSync("gofmt", ["-l", goOut], { encoding: "utf-8" }).stdout.trim(), "");
+  const goSource = readFileSync(goOut, "utf-8");
+  assert.match(goSource, /Primary\s+acidcat\.Nullable\[Meta\]\s+`json:"primary"`/u);
+  assert.match(goSource, /Backup\s+acidcat\.Nullable\[Meta\]\s+`json:"backup,omitempty"`/u);
+  assert.match(goSource, /Next\s+\*Node\s+`json:"next"`/u);
+  assert.match(goSource, /ByKey\s+map\[string\]Meta\s+`json:"byKey"`/u);
+  assert.match(goSource, /Counts\s+map\[string\]int64\s+`json:"counts,omitempty"`/u);
+  assert.match(goSource, /NullableByKey\s+map\[string\]acidcat\.Nullable\[Meta\]\s+`json:"nullableByKey,omitempty"`/u);
+  assert.match(goSource, /type ItemsPutOutput = map\[string\]Meta/u);
+
+  const goProgram = runGo(goFolder, `package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"generated/catalog"
+)
+
+func main() {
+	put := catalog.ItemsPut[struct{}]().Run(func(_ context.Context, in catalog.ItemsPutInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (catalog.ItemsPutOutput, error) {
+		var _ acidcat.Nullable[catalog.Meta] = in.Primary
+		var _ map[string]catalog.Meta = in.ByKey
+		var _ map[string]int64 = in.Counts
+		var _ map[string]acidcat.Nullable[catalog.Meta] = in.NullableByKey
+		out := catalog.ItemsPutOutput{}
+		for k, v := range in.ByKey {
+			out[k] = v
+		}
+		if in.Primary.Valid {
+			out["primary"] = in.Primary.Value
+		}
+		return out, nil
+	})
+	app, err := catalog.Application[struct{}]().Capability(put).Build()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	session := acidcat.OpenSession(app, "app", struct{}{})
+	defer session.Close()
+	res := session.Invoke(context.Background(), "items.put", map[string]any{
+		"primary": map[string]any{"label": "main"},
+		"backup":  nil,
+		"node":    map[string]any{"id": "1", "next": map[string]any{"id": "2", "next": nil}},
+		"byKey":   map[string]any{"a": map[string]any{"label": "alpha"}},
+		"counts":  map[string]any{"x": 3},
+	})
+	if res.Kind != acidcat.OutcomeValue || !acidcat.JSONEqual(res.Value, map[string]any{"a": map[string]any{"label": "alpha"}, "primary": map[string]any{"label": "main"}}) {
+		fmt.Fprintf(os.Stderr, "unexpected outcome: %#v\\n", res)
+		os.Exit(1)
+	}
+}
+`);
+  assert.equal(goProgram.status, 0, goProgram.stderr);
+
+  const rustFolder = join(folder, "rust");
+  mkdirSync(join(rustFolder, "src"), { recursive: true });
+  const rustOut = join(rustFolder, "src", "catalog.rs");
+  assert.equal(generate(file, "rust", rustOut).status, 0);
+  const rustSource = readFileSync(rustOut, "utf-8");
+  assert.match(rustSource, /pub primary: Option<Meta>,/u);
+  assert.match(rustSource, /pub backup: Option<Meta>,/u);
+  assert.match(rustSource, /pub next: Option<Box<Node>>,/u);
+  assert.match(rustSource, /pub by_key: std::collections::BTreeMap<String, Meta>,/u);
+  assert.match(rustSource, /pub counts: Option<std::collections::BTreeMap<String, i64>>,/u);
+  assert.match(rustSource, /pub nullable_by_key: Option<std::collections::BTreeMap<String, Option<Meta>>>,/u);
+  assert.match(rustSource, /pub type ItemsPutOutput = std::collections::BTreeMap<String, Meta>;/u);
+
+  const rustProgram = runRust(rustFolder, `mod catalog;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use acid_cat_core::{Outcome, Session};
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+#[tokio::main]
+async fn main() {
+    let put = catalog::items_put::<()>().run(|input: catalog::ItemsPutInput, _| async move {
+        let mut out: BTreeMap<String, catalog::Meta> = input.by_key;
+        if let Some(primary) = input.primary {
+            out.insert("primary".into(), primary);
+        }
+        Ok(out)
+    });
+    let app = catalog::application().capability(put).build().expect("conforms");
+    let session = Session::open(&app, "app", Arc::new(()));
+    let cancel = CancellationToken::new();
+    let res = session.invoke("items.put", json!({
+        "primary": { "label": "main" },
+        "backup": null,
+        "node": { "id": "1", "next": { "id": "2", "next": null } },
+        "byKey": { "a": { "label": "alpha" } },
+        "counts": { "x": 3 },
+    }), &cancel).await;
+    assert_eq!(res, Outcome::Value(json!({ "a": { "label": "alpha" }, "primary": { "label": "main" } })));
+}
+`);
+  assert.equal(rustProgram.status, 0, rustProgram.stderr);
+
+  const tsOut = join(folder, "ts.ts");
+  const effectOut = join(folder, "effect.ts");
+  assert.equal(generate(file, "ts", tsOut).status, 0);
+  assert.equal(generate(file, "effect", effectOut).status, 0);
+  assert.match(readFileSync(tsOut, "utf-8"), /readonly "primary": Meta \| null;/u);
+  assert.match(readFileSync(tsOut, "utf-8"), /readonly "byKey": \{ readonly \[key: string\]: Meta \};/u);
+  assert.match(readFileSync(tsOut, "utf-8"), /export type ItemsPutOutput = \{ readonly \[key: string\]: Meta \};/u);
+
+  for (const core of ["ts", "effect"]) {
+    writeFileSync(join(folder, `check-${core}.ts`), `import type { ItemsPutInput, ItemsPutOutput, Meta } from "./${core}.ts";
+
+export const valid: ItemsPutInput = {
+  primary: null,
+  backup: { label: "b" },
+  byKey: { a: { label: "alpha" } },
+  counts: { x: 1 },
+  nullableByKey: { a: null, b: { label: "beta" } },
+};
+export const out: ItemsPutOutput = { a: { label: "alpha" } };
+export const checkMeta: Meta | undefined = out.a;
+// @ts-expect-error byKey values must be Meta, not strings.
+export const badMap: ItemsPutOutput = { a: "wrong" };
+// @ts-expect-error primary must be Meta | null, not a number.
+export const badPrimary: ItemsPutInput = { primary: 42, byKey: {} };
+`);
+  }
+  symlinkSync(fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url)), join(folder, "node_modules"));
+  writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({
+    extends: fileURLToPath(new URL("../../../tsconfig.base.json", import.meta.url)),
+    include: ["ts.ts", "effect.ts", "check-ts.ts", "check-effect.ts"],
+  }));
+  const compiler = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)), "-p", folder], { encoding: "utf-8" });
+  assert.equal(compiler.status, 0, compiler.stdout + compiler.stderr);
+});
+
+test("generate gives each capability and event its own stable schema type name when schemas are identical", () => {
+  const uidSchema = { type: "object", properties: { uid: { type: "string" } }, required: ["uid"] };
+  const base: Catalog = {
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["typescript", "rust", "go"] } },
+    $defs: { Status: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] } },
+    capabilities: {
+      "status.get": { description: "Read status.", audience: ["app"], output: { $ref: "#/$defs/Status" } },
+      "task.enqueue": { description: "Enqueue a task.", audience: ["app"], output: uidSchema },
+    },
+    events: {
+      "audit.logged": { description: "An audit entry was logged.", audience: ["app"], payload: uidSchema },
+    },
+  };
+  const withEarlier: Catalog = {
+    ...base,
+    capabilities: {
+      "frame.presign": { description: "Presign a frame upload.", audience: ["app"], input: uidSchema },
+      ...base.capabilities,
+    },
+  };
+
+  for (const core of ["ts", "effect", "rust", "go"] as const) {
+    const before = generateSource(base, core);
+    const after = generateSource(withEarlier, core);
+    assert.match(before, /\bTaskEnqueueOutput\b/u, `${core} before`);
+    assert.match(after, /\bFramePresignInput\b/u, `${core} after FramePresignInput`);
+    assert.match(after, /\bTaskEnqueueOutput\b/u, `${core} after TaskEnqueueOutput`);
+    assert.match(after, /\bAuditLoggedPayload\b/u, `${core} after AuditLoggedPayload`);
+    if (core === "ts" || core === "effect") {
+      assert.match(after, /taskEnqueue = \{\n[\s\S]*?output: TaskEnqueueOutput,/u, core);
+      assert.match(after, /framePresign = \{\n[\s\S]*?input: FramePresignInput,/u, core);
+      assert.match(after, /auditLogged = \{\n[\s\S]*?payload: AuditLoggedPayload,/u, core);
+      assert.match(after, /statusGet = \{\n[\s\S]*?output: Status,/u, core);
+    } else if (core === "go") {
+      assert.match(after, /func TaskEnqueue\[C any\]\(\) \*acidcat\.Capability\[C, acidcat\.NoInput, TaskEnqueueOutput, acidcat\.NoFailure\]/u);
+      assert.match(after, /func FramePresign\[C any\]\(\) \*acidcat\.Capability\[C, FramePresignInput, acidcat\.NoOutput, acidcat\.NoFailure\]/u);
+      assert.match(after, /func AuditLogged\[C any\]\(\) \*acidcat\.Event\[C, acidcat\.NoInput, AuditLoggedPayload\]/u);
+      assert.match(after, /func StatusGet\[C any\]\(\) \*acidcat\.Capability\[C, acidcat\.NoInput, Status, acidcat\.NoFailure\]/u);
+    } else {
+      assert.match(after, /pub fn task_enqueue<C>\(\) -> acid_cat_core::Capability<C, \(\), TaskEnqueueOutput,/u);
+      assert.match(after, /pub fn frame_presign<C>\(\) -> acid_cat_core::Capability<C, FramePresignInput, \(\),/u);
+      assert.match(after, /pub fn audit_logged<C>\(\) -> acid_cat_core::Event<C, \(\), AuditLoggedPayload,/u);
+      assert.match(after, /pub fn status_get<C>\(\) -> acid_cat_core::Capability<C, \(\), Status,/u);
+    }
+  }
+});
