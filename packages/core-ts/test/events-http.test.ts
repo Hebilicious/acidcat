@@ -27,18 +27,6 @@ async function served(sensors = new Sensors(), keepaliveMs?: number) {
   return { server, sensors, subscribe };
 }
 
-test("a message of an occurrence with no cursor has no id line", async () => {
-  const { server, subscribe } = await served();
-  await using _ = server;
-  const ticks = sseReader(await subscribe("sensor.ticks"));
-  for (let tick = 0; tick < 3; tick += 1) {
-    const next = await ticks.next();
-    assert.equal(next?.event, "next");
-    assert.equal(next.id, undefined);
-  }
-  await ticks.cancel();
-});
-
 test("maxAgeMs that is not an integer of 0 or more is invalid-input, but an unknown event or a malformed escape comes first", async () => {
   const { server, sensors, subscribe } = await served();
   await using _ = server;

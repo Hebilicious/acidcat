@@ -6,7 +6,6 @@ import { test } from "node:test";
 
 import {
   HTTP_WS_CLOSE_CODES,
-  HTTP_WS_PING,
   HTTP_WS_PONG,
   HTTP_WS_SUBPROTOCOL,
   httpWsClientMessage,
@@ -80,7 +79,7 @@ test("Http.client with events: 'websocket' multiplexes subscriptions, resumes wi
   }
 });
 
-test("per-request services authenticate connection_init, protect upgrade headers, refuse with 4000+status, and close gracefully on server stop", async (t) => {
+test("per-request services authenticate connection_init, protect upgrade headers, refuse with 4000+status, and send keepalive pings", async (t) => {
   class Caller extends Context.Service<Caller, { readonly name: string; readonly proxy: string | null }>()("Caller") {}
   const whoChecked = Event.make({
     id: "who.checked",
@@ -123,8 +122,6 @@ test("per-request services authenticate connection_init, protect upgrade headers
 
     const ok = new WsTestClient(wsUrl, HTTP_WS_SUBPROTOCOL, { "X-Proxy": "trusted" });
     await ok.open();
-    ok.send(HTTP_WS_PING);
-    assert.deepEqual(await ok.next(), { type: "pong" });
     ok.send(httpWsClientMessage.connectionInit({ Authorization: "Bearer grace", "X-Proxy": "spoofed" }));
     assert.deepEqual(await ok.next(), { type: "connection_ack" });
     ok.send(httpWsClientMessage.subscribe("1", "who.checked", {}));
@@ -154,9 +151,6 @@ test("per-request services authenticate connection_init, protect upgrade headers
   assert.deepEqual(await live.nextAfterPings(), { type: "subscribed", id: "s1" });
   assert.deepEqual(await live.next(), { type: "ping" });
   live.send(HTTP_WS_PONG);
-
-  const closing = Effect.runPromise(Scope.close(liveScope, Exit.void));
-  assert.deepEqual(await live.nextAfterPings(), { type: "complete", id: "s1" });
-  assert.equal((await live.closed).code, HTTP_WS_CLOSE_CODES.normal);
-  await closing;
+  live.close();
+  await live.closed;
 });

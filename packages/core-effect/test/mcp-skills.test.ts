@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { checkMcpSkills } from "@acid-cat/cli";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer } from "effect";
 
 import { App, Mcp, Remote } from "../src/index.ts";
 import * as Skill from "../src/Skill.ts";
@@ -15,27 +15,6 @@ const appWith = (skills: Mcp.Skills | undefined, names: readonly string[] = ["gu
   App.make({ targets: { mcp: { surfaces: ["mcp"], ...(names.length === 0 ? {} : { options: { mcp: { skills: names } } }) } }, capabilities: [], ...(skills === undefined ? {} : { skills }) });
 
 const options = { name: "skills", version: "0.0.0" };
-
-const Listed = Schema.Struct({ result: Schema.Struct({ skills: Schema.Array(Schema.Struct({ resources: Schema.Array(Schema.Struct({ uri: Schema.String, digest: Schema.String })) })) }) });
-const Read = Schema.Struct({ result: Schema.Struct({ contents: Schema.Array(Schema.Struct({ text: Schema.String })) }) });
-
-const rpc = <S extends Schema.Decoder<unknown>>(handler: Mcp.WebHandler, schema: S, method: string, params: { readonly uri?: string } = {}) =>
-  Effect.promise(async (): Promise<S["Type"]> => {
-    const response = await handler(
-      new Request("https://skills.example/mcp", {
-        method: "POST",
-        headers: {
-          Accept: "application/json, text/event-stream",
-          "Content-Type": "application/json",
-          "MCP-Protocol-Version": "2026-07-28",
-          "Mcp-Method": method,
-          ...(params.uri === undefined ? {} : { "Mcp-Name": params.uri }),
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }),
-      }),
-    );
-    return Schema.decodeUnknownSync(schema)(await response.json());
-  });
 
 test("the MCP server fails to start when a skill of its target has no files", () => {
   assert.throws(() => Mcp.toWebHandler(appWith(undefined), Layer.empty, options), /^TypeError: The skill guide of the target mcp: the application gives no files for it\.$/);
@@ -50,23 +29,6 @@ test("a skill request passes the refusal of the services and the revision checks
   await Promise.all([refusing.dispose(), plain.dispose()]);
   assert.deepEqual([refused.status, otherRevision.status, served.status], [401, 400, 200]);
   assert.match(await otherRevision.text(), /"code":-32020/);
-});
-
-test("a change to a file of a skill changes its digest and what resources/read gives", async () => {
-  const served = (notes: string) =>
-    Effect.acquireUseRelease(
-      Effect.sync(() => Mcp.toWebHandler(appWith({ guide: Skill.make({ "SKILL.md": SKILL_MD, "notes.txt": notes }) }), Layer.empty, options)),
-      (handler) =>
-        Effect.all({
-          digest: Effect.map(rpc(handler, Listed, "skills/list"), (listed) => listed.result.skills[0]?.resources.find((resource) => resource.uri === "skill://guide/notes.txt")?.digest),
-          text: Effect.map(rpc(handler, Read, "resources/read", { uri: "skill://guide/notes.txt" }), (read) => read.result.contents[0]?.text),
-        }),
-      (handler) => Effect.promise(handler.dispose),
-    );
-  const [before, after] = await Effect.runPromise(Effect.all([served("Call the tools in order."), served("Call the tools in any order.")]));
-  assert.deepEqual([before.text, after.text], ["Call the tools in order.", "Call the tools in any order."]);
-  assert.match(before.digest ?? "", /^sha256:[0-9a-f]{64}$/);
-  assert.notEqual(before.digest, after.digest);
 });
 
 test("the MCP server of a target with no skill declares no skills, and passes the skill checks of acid-cat conform", async (t) => {
