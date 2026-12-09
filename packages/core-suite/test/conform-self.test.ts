@@ -32,7 +32,7 @@ function assertFailedChecks(results: readonly Check[], expected: readonly string
   return failed;
 }
 
-describe("acid-cat conform fails the expected checks of a broken implementation, and returns", () => {
+describe("acid-cat conform fails the expected checks of a broken implementation, and returns", { concurrency: 4 }, () => {
   let broken: BrokenFixture | undefined;
 
   before(async () => {

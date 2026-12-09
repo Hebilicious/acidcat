@@ -1,0 +1,120 @@
+name: Setup CI toolchain and caches
+description: Install only the requested proto toolchains, pnpm dependencies, and build or browser caches.
+
+inputs:
+  tools:
+    description: Space-separated extra proto tools beyond node and pnpm (for example pkl rust go python uv).
+    required: false
+    default: ""
+  cache-key:
+    description: Stable key suffix for the proto toolchain cache.
+    required: true
+  wasm:
+    description: Install the wasm32-unknown-unknown Rust target.
+    required: false
+    default: "false"
+  rust-workspaces:
+    description: Newline-separated Rust workspaces to cache with Swatinem/rust-cache.
+    required: false
+    default: ""
+  rust-shared-key:
+    description: Shared key for Swatinem/rust-cache to keep job caches independent.
+    required: false
+    default: ""
+  go-cache:
+    description: Cache ~/.cache/go-build.
+    required: false
+    default: "false"
+  playwright:
+    description: "Playwright browsers to install: none, chromium, or all."
+    required: false
+    default: "none"
+
+runs:
+  using: composite
+  steps:
+    - name: Read moon version from .prototools
+      id: moon-version
+      shell: bash
+      run: echo "version=$(sed -n 's/^moon = "\([^"]*\)"/\1/p' .prototools)" >> "$GITHUB_OUTPUT"
+
+    - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
+      with:
+        auto-install: false
+        cache: true
+        cache-version: ci-${{ inputs.cache-key }}
+        moon-version: ${{ steps.moon-version.outputs.version }}
+
+    - name: Install requested proto tools
+      shell: bash
+      run: |
+        for tool in moon node pnpm ${{ inputs.tools }}; do
+          proto install --yes --quiet "$tool"
+        done
+
+    - name: Add wasm32 target
+      if: inputs.wasm == 'true'
+      shell: bash
+      run: |
+        rustup target add wasm32-unknown-unknown
+        rustup target add --toolchain "$(proto run rust -- --version | cut -d' ' -f2)" wasm32-unknown-unknown
+
+    - name: Locate pnpm store
+      id: pnpm-store
+      shell: bash
+      run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pnpm-store.outputs.path }}
+        key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: pnpm-store-${{ runner.os }}-
+
+    - name: Install workspace dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile --prefer-offline
+
+    - if: inputs.rust-workspaces != ''
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: ${{ inputs.rust-workspaces }}
+        shared-key: ${{ inputs.rust-shared-key }}
+        cache-workspace-crates: true
+
+    - if: inputs.go-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/go-build
+        key: go-build-${{ runner.os }}-${{ hashFiles('.prototools') }}-${{ hashFiles('packages/catalog/go/**', 'packages/core-go/**', 'examples/aircon/catalog/go/**', 'examples/aircon/core-go/**') }}
+        restore-keys: go-build-${{ runner.os }}-${{ hashFiles('.prototools') }}-
+
+    - id: playwright
+      if: inputs.playwright != 'none'
+      shell: bash
+      run: echo "version=$(pnpm --dir packages/cli exec playwright --version)" >> "$GITHUB_OUTPUT"
+
+    - id: browsers-chromium
+      if: inputs.playwright == 'chromium'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+
+    - if: inputs.playwright == 'chromium' && steps.browsers-chromium.outputs.cache-hit != 'true'
+      shell: bash
+      run: pnpm --dir packages/cli exec playwright install chromium
+
+    - id: browsers-all
+      if: inputs.playwright == 'all'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-firefox-webkit
+
+    - if: inputs.playwright == 'all' && steps.browsers-all.outputs.cache-hit != 'true'
+      shell: bash
+      run: pnpm --dir packages/cli exec playwright install chromium firefox webkit
+
+    - if: inputs.playwright == 'all'
+      shell: bash
+      run: pnpm --dir packages/cli exec playwright install-deps firefox webkit

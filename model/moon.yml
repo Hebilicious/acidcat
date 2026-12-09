@@ -11,8 +11,9 @@ toolchains:
 tasks:
   test:
     description: "Run the tests of the models, and type-check the modules of the properties."
-    script: "quint test --backend=typescript cli-output.qnt && quint test --backend=typescript cli-aliases.qnt && quint test --backend=typescript cli-filters.qnt && quint typecheck cli-output-properties.qnt && quint typecheck cli-alias-properties.qnt && quint typecheck cli-output-cases.qnt && quint typecheck cli-alias-cases.qnt && quint typecheck cli-filter-cases.qnt && quint typecheck facts.qnt"
-    inputs: ["*.qnt", "package.json", "/pnpm-workspace.yaml"]
+    command: "node"
+    args: ["scripts/test.ts"]
+    inputs: ["*.qnt", "scripts/test.ts", "package.json", "/pnpm-workspace.yaml"]
 
   prove:
     description: "Prove each property of the models with quint verify (Apalache), or only the invariants named after `--`. Apalache needs Java, which proto installs."
