@@ -6,8 +6,8 @@ import { readSchemas } from "../catalog.ts";
 import { declarationsOf } from "./model.ts";
 import type { NamedSchema } from "./model.ts";
 import {
-  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, definitionNamesOf, definitionsBlock, helperCode,
-  ownSchema, placesOf, sourceOf,
+  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, declaresTag, definitionNamesOf, definitionsBlock,
+  helperCode, ownSchema, placesOf, sourceOf,
 } from "./typescript.ts";
 import type { Helper } from "./typescript.ts";
 
@@ -88,7 +88,7 @@ export function generateEffect(catalog: CatalogDocument): string {
   }
   const blocks = [definitionsBlock(model), ...checks.values()];
   function expression(root: NamedSchema, runtime: string) {
-    const helper = root.tag === undefined ? "checked" : "checkedFailure";
+    const helper = root.tag === undefined || declaresTag(ownSchema(model, root), definitions) ? "checked" : "checkedFailure";
     if (needsCheck(root)) needed.add(helper);
     return `app.withJsonSchema(
   ${needsCheck(root) ? `${helper}(${runtime}, ${checkName(root.name)})` : runtime},

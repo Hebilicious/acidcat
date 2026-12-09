@@ -905,4 +905,68 @@ mod tests {
             assert_eq!(items[0].as_ref().unwrap().event_id, "1");
         }
     }
+
+    #[tokio::test]
+    async fn https_client_rejects_untrusted_and_invalid_pem_and_accepts_trusted_ca() {
+        let (cert_pem, server_config) = crate::client::test_tls_identity();
+        let acceptor = tokio_rustls::TlsAcceptor::from(server_config);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("TLS listener binds");
+        let port = listener.local_addr().expect("listener address").port();
+        let body = r#"{"ok":true,"value":{"pong":true}}"#;
+        let server = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(tls_stream) = acceptor.accept(stream).await else {
+                        return;
+                    };
+                    let service = hyper::service::service_fn(
+                        move |_request: Request<hyper::body::Incoming>| async move {
+                            Ok::<_, hyper::Error>(
+                                http::Response::builder()
+                                    .status(200)
+                                    .header("Content-Type", "application/json")
+                                    .body(Full::new(Bytes::from_static(body.as_bytes())))
+                                    .expect("valid HTTP response"),
+                            )
+                        },
+                    );
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(hyper_util::rt::TokioIo::new(tls_stream), service)
+                        .await;
+                });
+            }
+        });
+
+        let base = format!("https://127.0.0.1:{port}/api");
+        let untrusted = HttpClient::new(&base)
+            .expect("valid HTTPS URL")
+            .invoke("test.ping", &json!({}))
+            .await;
+        match untrusted {
+            Outcome::CallFailure(failure) => assert_eq!(failure.kind, Kind::Unavailable),
+            other => panic!("expected unavailable without trusted CA, got {other:?}"),
+        }
+
+        let invalid_pem = HttpClient::new(&base)
+            .expect("valid HTTPS URL")
+            .trust_certificate("not a valid pem")
+            .invoke("test.ping", &json!({}))
+            .await;
+        match invalid_pem {
+            Outcome::CallFailure(failure) => assert_eq!(failure.kind, Kind::Unavailable),
+            other => panic!("expected unavailable with invalid PEM, got {other:?}"),
+        }
+
+        let trusted = HttpClient::new(&base)
+            .expect("valid HTTPS URL")
+            .trust_certificate(cert_pem)
+            .invoke("test.ping", &json!({}))
+            .await;
+        assert_eq!(trusted, Outcome::Value(json!({ "pong": true })));
+
+        server.abort();
+    }
 }

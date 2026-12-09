@@ -2,9 +2,11 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -139,5 +141,48 @@ func TestClientURLValidationAndSSELineEndings(t *testing.T) {
 			t.Fatalf("expected eventId 1 for %q, got %+v %v %v", body, item, ok, err)
 		}
 		_ = ln.Close()
+	}
+}
+
+func TestHTTPClientTLS(t *testing.T) {
+	app, err := acidcat.NewApp[struct{}]().
+		Title("TLS Test").
+		Target("api", "http").
+		Capability(
+			acidcat.NewCapability[struct{}, acidcat.NoInput, map[string]any, acidcat.NoFailure]("test.ping", "Ping.").
+				Audience("api").
+				ReadOnly().
+				Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (map[string]any, error) {
+					return map[string]any{"pong": true}, nil
+				}),
+		).
+		Build()
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	surface := httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api"})
+	srv := httptest.NewTLSServer(surface)
+	defer srv.Close()
+
+	untrusted, err := httpapi.NewClient(srv.URL)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	out := untrusted.Invoke(context.Background(), "test.ping", map[string]any{})
+	if out.Kind != acidcat.OutcomeCallFailure || out.CallFailure.Kind != acidcat.KindUnavailable {
+		t.Fatalf("expected unavailable without trusted CA, got %+v", out)
+	}
+
+	invalidPEM := untrusted.TrustCertificate("not a valid pem")
+	out = invalidPEM.Invoke(context.Background(), "test.ping", map[string]any{})
+	if out.Kind != acidcat.OutcomeCallFailure || out.CallFailure.Kind != acidcat.KindUnavailable {
+		t.Fatalf("expected unavailable with invalid PEM, got %+v", out)
+	}
+
+	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	trusted := untrusted.TrustCertificate(certPEM)
+	out = trusted.Invoke(context.Background(), "test.ping", map[string]any{})
+	if out.Kind != acidcat.OutcomeValue || out.Value.(map[string]any)["pong"] != true {
+		t.Fatalf("expected pong=true with trusted CA, got %+v", out)
 	}
 }

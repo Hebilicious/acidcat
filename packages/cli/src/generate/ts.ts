@@ -3,8 +3,8 @@ import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
 import { declarationsOf, GenerateError } from "./model.ts";
 import {
-  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, definitionNamesOf, definitionsBlock, helperCode,
-  literal, ownSchema, placesOf, referencedType, sourceOf, typeNames,
+  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, declaresTag, definitionNamesOf, definitionsBlock,
+  helperCode, literal, ownSchema, placesOf, referencedType, sourceOf, typeNames,
 } from "./typescript.ts";
 import type { Helper } from "./typescript.ts";
 
@@ -112,7 +112,7 @@ export function generateTs(catalog: CatalogDocument): string {
   for (const schema of model.schemas) {
     const own = ownSchema(model, schema);
     const where = whereOf(schema);
-    const wrapper = schema.tag === undefined ? "standard" : "failure";
+    const wrapper = schema.tag === undefined || declaresTag(own, model.definitions) ? "standard" : "failure";
     needed.add(wrapper);
     const check = checkFunction(where, schema.name, own, schema.name);
     blocks.push(`export type ${schema.name} = ${typeOf(where, own)};

@@ -219,6 +219,65 @@ impl rustls::client::danger::ServerCertVerifier for Verifier {
 }
 
 #[cfg(test)]
+pub(crate) fn test_tls_identity() -> (String, Arc<rustls::ServerConfig>) {
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!(
+        "acid-cat-core-rust-tls-{}-{unique}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).expect("the TLS directory is created");
+    let cert_path = directory.join("cert.pem");
+    let key_path = directory.join("key.pem");
+    let status = Command::new("openssl")
+        .args([
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=DNS:localhost,IP:127.0.0.1",
+            "-keyout",
+        ])
+        .arg(&key_path)
+        .arg("-out")
+        .arg(&cert_path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("openssl runs");
+    assert!(status.success(), "openssl generates a test certificate");
+    let cert_pem = std::fs::read_to_string(&cert_path).expect("cert PEM reads");
+    let key_pem = std::fs::read_to_string(&key_path).expect("key PEM reads");
+    let _ = std::fs::remove_dir_all(&directory);
+
+    let certs: Vec<_> = rustls_pemfile::certs(&mut cert_pem.as_bytes())
+        .map(|entry| entry.expect("valid cert DER"))
+        .collect();
+    let key = rustls_pemfile::private_key(&mut key_pem.as_bytes())
+        .expect("valid key PEM")
+        .expect("private key present");
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let server_config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("ring supports default TLS versions")
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .expect("TLS server config builds");
+    (cert_pem, Arc::new(server_config))
+}
+
+#[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 

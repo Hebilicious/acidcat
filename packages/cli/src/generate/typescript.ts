@@ -106,6 +106,21 @@ export const definitionNamesOf = ({ schemas }: Declarations): ReadonlyMap<string
 export const ownSchema = ({ definitions }: Declarations, { definition, schema }: NamedSchema): JsonObject =>
   definition === undefined ? schema : (definitions[definition] ?? {});
 
+export function declaresTag(schema: JsonObject, definitions: { readonly [name: string]: JsonObject }, seen = new Set<string>()): boolean {
+  if (isJsonObject(schema.properties) && Object.hasOwn(schema.properties, "_tag")) return true;
+  if (Array.isArray(schema.required) && schema.required.includes("_tag")) return true;
+  const name = typeof schema.$ref === "string" ? REFERENCE.exec(schema.$ref)?.[1] : undefined;
+  if (name !== undefined && !seen.has(name)) {
+    seen.add(name);
+    const target = definitions[name];
+    if (target !== undefined && declaresTag(target, definitions, seen)) return true;
+  }
+  for (const branch of [schema.allOf, schema.anyOf, schema.oneOf]) {
+    if (Array.isArray(branch) && branch.some((member) => isJsonObject(member) && declaresTag(member, definitions, seen))) return true;
+  }
+  return false;
+}
+
 export function referencedType(definitionNames: ReadonlyMap<string, string>, where: string, schema: JsonObject): string {
   const name = typeof schema.$ref === "string" ? REFERENCE.exec(schema.$ref)?.[1] : undefined;
   const type = name === undefined ? undefined : definitionNames.get(name);
