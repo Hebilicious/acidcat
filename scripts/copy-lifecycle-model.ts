@@ -6,7 +6,7 @@ import path from "node:path";
 import { npmPackages, pack, root } from "./npm-packages.ts";
 
 const MODEL = path.join(root, "model", "lifecycle");
-const FILES = ["Session.tla", "FixtureSession.tla", "Facts.tla"];
+const FILES = ["Session.tla", "FixtureSession.tla", "PollLease.tla", "Webhook.tla", "Facts.tla"];
 const PACKED_DIRECTORY = "dist/lifecycle";
 
 const copyOnly = process.argv[2] === "--copy-to" ? process.argv[3] : undefined;

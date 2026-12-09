@@ -3,7 +3,7 @@ import { after, before, describe, test } from "node:test";
 
 import { conform } from "../src/index.ts";
 import type { Check } from "../src/index.ts";
-import { CONTEXT_CALLER, CONTEXT_TOKEN } from "../../core-ts/test/fixture.ts";
+import { CONTEXT_CALLER, CONTEXT_TOKEN, WEBHOOK_LIMITS } from "../../core-ts/test/fixture.ts";
 import { startBrokenFixture } from "./broken-fixture.ts";
 import type { BrokenFixture } from "./broken-fixture.ts";
 
@@ -289,5 +289,36 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
     assertFailedChecks(results, [
       "language: a slow subscriber loses the oldest occurrences and sees truncated: true on the next occurrence",
     ]);
+  });
+
+  test("lease-expires-without-cancelling fails the poll lease expiry check and poll lifecycle trace check", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({
+      signal: t.signal,
+      pollLease: { mcp: server.pollLeaseUrl("lease-expires-without-cancelling"), leaseMs: server.pollLeaseMs },
+      deadline: 2_000,
+    });
+    const failed = assertFailedChecks(results, [
+      "mcp: a lease that gets no poll for the lease time ends, and cancels its subscription",
+      "mcp: poll leases follow the poll lifecycle model",
+    ]);
+    const lifecycle = failed.find((result) => result.name === "poll leases follow the poll lifecycle model");
+    assert.match(lifecycle?.detail ?? "", /everystate:/);
+  });
+
+  test("webhook-refuses-renewal-at-limit fails the webhook limit check and webhook lifecycle trace check", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({
+      signal: t.signal,
+      mcp: server.webhookUrl("webhook-refuses-renewal-at-limit"),
+      webhook: { principal: "conform", otherPrincipal: "conform-other", ...server.webhookCertificate, ...WEBHOOK_LIMITS },
+      deadline: DEADLINE,
+    });
+    const failed = assertFailedChecks(results, [
+      "mcp: a new subscription over the limit of a principal is ResourceExhausted, and a renewal still works, and another principal can still subscribe",
+      "mcp: webhook subscriptions follow the webhook lifecycle model",
+    ]);
+    const lifecycle = failed.find((result) => result.name === "webhook subscriptions follow the webhook lifecycle model");
+    assert.match(lifecycle?.detail ?? "", /everystate:/);
   });
 });

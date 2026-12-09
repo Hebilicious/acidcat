@@ -216,7 +216,7 @@ The MCP server of the site, `https://acidcat.hebilicious.workers.dev/mcp`, also 
 ## 🗺️ Roadmap
 
 - [x] `acid-cat conform`: test a running implementation through each protocol surface and each language surface
-- [x] TLA+ [lifecycle models](model/README.md#lifecycle-models) (`Session.tla`, `FixtureSession.tla`, `Forwarding.tla`), with `acid-cat conform` checking joint session traces against them across every surface ([conformance](spec/conformance.md#the-lifecycle-of-sessions))
+- [x] TLA+ [lifecycle models](model/README.md#lifecycle-models) (`Session.tla`, `FixtureSession.tla`, `Forwarding.tla`, `PollLease.tla`, `Webhook.tla`), with `acid-cat conform` checking joint traces against them across every surface ([conformance](spec/conformance.md#the-lifecycle-of-sessions))
 - [x] Cores in TypeScript: `@acid-cat/core-ts` and `@acid-cat/core-effect`
 - [x] A core in Rust: `acid-cat-core`
 - [x] A core in Go: `packages/core-go`
@@ -240,7 +240,7 @@ moon run verify   # every check and test, as in CI
 | `moon run lint` | Lint all TypeScript, and check Rust formatting with `cargo fmt` and Go formatting with `gofmt` |
 | `moon run examples` | Write every catalog in canonical form |
 | `moon run model:generate` | Write the cases of the [formal model](model/README.md) into each core |
-| `moon run model:lifecycle` | Check the TLA+ [lifecycle models](model/README.md#lifecycle-models) (sessions, fixture holds and forwarding) with everystate |
+| `moon run model:lifecycle` | Check the TLA+ [lifecycle models](model/README.md#lifecycle-models) (sessions, fixture holds, forwarding, poll leases and webhook subscriptions) with everystate |
 | `moon run explore:run` | Run the on-demand Ephyra explorer over CLI, concurrent schedules and catalog libraries ([`explore/`](explore/README.md)) |
 | `moon run site:dev` | Serve the [site](site/README.md) locally |
 | `gh workflow run benchmark.yml` | Benchmark vaporpress against VitePress, Astro Starlight and Nuxt Docus ([`benchmarks/`](benchmarks/README.md)) |

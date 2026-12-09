@@ -8,7 +8,7 @@ const MODEL = join(import.meta.dirname, "..");
 const LIFECYCLE = join(MODEL, "lifecycle");
 const EVERYSTATE = join(MODEL, "node_modules", ".bin", "everystate");
 
-const SUITES = ["Session", "FixtureSession", "Forwarding"] as const;
+const SUITES = ["Session", "FixtureSession", "Forwarding", "PollLease", "Webhook"] as const;
 
 interface Step {
   readonly action: string;
@@ -168,7 +168,61 @@ try {
     ].join("\n") + "\n",
   );
 
-  const [suiteResults, cancelOtherResult, validHoldResult] = await Promise.all([
+  const pollExpireNoCancelTrace = join(scratch, "poll-expire-no-cancel.jsonl");
+  writeFileSync(
+    pollExpireNoCancelTrace,
+    [
+      JSON.stringify({ action: "PollOpen", params: ["k1"] }),
+      JSON.stringify({ action: "PollRenew", params: ["k1"] }),
+      JSON.stringify({ state: { lease: { k1: "expired", k2: "none" }, sub: { k1: "running", k2: "none" } } }),
+    ].join("\n") + "\n",
+  );
+
+  const validPollTrace = join(scratch, "valid-poll.jsonl");
+  writeFileSync(
+    validPollTrace,
+    [
+      JSON.stringify({ action: "PollOpen", params: ["k1"] }),
+      JSON.stringify({ action: "PollRenew", params: ["k1"] }),
+      JSON.stringify({ action: "LeaseExpires", params: ["k1"], state: { lease: { k1: "expired", k2: "none" }, sub: { k1: "cancelled", k2: "none" } } }),
+    ].join("\n") + "\n",
+  );
+
+  const webhookRefuseRenewTrace = join(scratch, "webhook-refuse-renew.jsonl");
+  writeFileSync(
+    webhookRefuseRenewTrace,
+    [
+      JSON.stringify({ action: "SubscribeStart", params: ["p1", "k1"] }),
+      JSON.stringify({ action: "VerifySucceeds", params: ["p1", "k1"] }),
+      JSON.stringify({ action: "SubscribeRejectLimit", params: ["p1", "k2"] }),
+      JSON.stringify({ action: "Renew", params: ["p1", "k1"], state: { renewalRefused: true } }),
+    ].join("\n") + "\n",
+  );
+
+  const validWebhookTrace = join(scratch, "valid-webhook.jsonl");
+  writeFileSync(
+    validWebhookTrace,
+    [
+      JSON.stringify({ action: "SubscribeStart", params: ["p1", "k1"] }),
+      JSON.stringify({ action: "VerifySucceeds", params: ["p1", "k1"] }),
+      JSON.stringify({ action: "SubscribeRejectLimit", params: ["p1", "k2"] }),
+      JSON.stringify({ action: "Renew", params: ["p1", "k1"] }),
+      JSON.stringify({ action: "SubscribeStart", params: ["p2", "k1"] }),
+      JSON.stringify({ action: "VerifySucceeds", params: ["p2", "k1"] }),
+      JSON.stringify({ action: "Unsubscribe", params: ["p1", "k1"] }),
+      JSON.stringify({ action: "Unsubscribe", params: ["p2", "k1"] }),
+    ].join("\n") + "\n",
+  );
+
+  const [
+    suiteResults,
+    cancelOtherResult,
+    validHoldResult,
+    pollExpireNoCancelResult,
+    validPollResult,
+    webhookRefuseRenewResult,
+    validWebhookResult,
+  ] = await Promise.all([
     Promise.all(
       suites.map(async ({ suite, configFile, brokenFile, variants }) => {
         const [main, brokenResults] = await Promise.all([
@@ -180,6 +234,10 @@ try {
     ),
     checkTrace("FixtureSession.tla", "FixtureSession.cfg", cancelOtherTrace),
     checkTrace("FixtureSession.tla", "FixtureSession.cfg", validHoldTrace),
+    checkTrace("PollLease.tla", "PollLease.cfg", pollExpireNoCancelTrace),
+    checkTrace("PollLease.tla", "PollLease.cfg", validPollTrace),
+    checkTrace("Webhook.tla", "Webhook.cfg", webhookRefuseRenewTrace),
+    checkTrace("Webhook.tla", "Webhook.cfg", validWebhookTrace),
   ]);
 
   for (const { suite, main, brokenResults } of suiteResults) {
@@ -210,6 +268,32 @@ try {
   );
   if (validHoldResult.status !== "conforms" || validHoldResult.matched !== 6) {
     problems.push(`FixtureSession.tla must accept the valid held-call trace (got ${JSON.stringify(validHoldResult)}).`);
+  }
+
+  console.log(
+    `PollLease trace [PollOpen(k1), PollRenew(k1), lease=expired/sub=running]: ${pollExpireNoCancelResult.status}${pollExpireNoCancelResult.line === undefined ? "" : ` at line ${pollExpireNoCancelResult.line}`}.`,
+  );
+  if (pollExpireNoCancelResult.status !== "mismatch" || pollExpireNoCancelResult.line !== 3 || pollExpireNoCancelResult.matched !== 2) {
+    problems.push(`PollLease.tla must reject lease expiry without cancelling sub at line 3 (got ${JSON.stringify(pollExpireNoCancelResult)}).`);
+  }
+
+  console.log(`PollLease trace [PollOpen(k1), PollRenew(k1), LeaseExpires(k1)]: ${validPollResult.status}.`);
+  if (validPollResult.status !== "conforms" || validPollResult.matched !== 3) {
+    problems.push(`PollLease.tla must accept the valid poll lease trace (got ${JSON.stringify(validPollResult)}).`);
+  }
+
+  console.log(
+    `Webhook trace [SubscribeStart(p1,k1), VerifySucceeds(p1,k1), SubscribeRejectLimit(p1,k2), Renew refused]: ${webhookRefuseRenewResult.status}${webhookRefuseRenewResult.line === undefined ? "" : ` at line ${webhookRefuseRenewResult.line}`}.`,
+  );
+  if (webhookRefuseRenewResult.status !== "mismatch" || webhookRefuseRenewResult.line !== 4 || webhookRefuseRenewResult.matched !== 3) {
+    problems.push(`Webhook.tla must reject refused renewal at limit at line 4 (got ${JSON.stringify(webhookRefuseRenewResult)}).`);
+  }
+
+  console.log(
+    `Webhook trace [SubscribeStart, VerifySucceeds, SubscribeRejectLimit, Renew, other principal, Unsubscribe]: ${validWebhookResult.status}.`,
+  );
+  if (validWebhookResult.status !== "conforms" || validWebhookResult.matched !== 8) {
+    problems.push(`Webhook.tla must accept the valid webhook lifecycle trace (got ${JSON.stringify(validWebhookResult)}).`);
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true });

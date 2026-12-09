@@ -21,7 +21,7 @@ tasks:
     inputs: ["*.qnt", "scripts/prove.ts", "package.json", "/pnpm-workspace.yaml", "/.prototools"]
 
   lifecycle:
-    description: "Check the lifecycle models of sessions, fixture holds and forwarding with everystate, and check that everystate rejects each broken variant for its property."
+    description: "Check the lifecycle models of sessions, fixture holds, forwarding, poll leases and webhook subscriptions with everystate, and check that everystate rejects each broken variant for its property."
     command: "node"
     args: ["scripts/lifecycle.ts"]
     inputs: ["lifecycle/**/*", "scripts/lifecycle.ts", "scripts/record.ts", "package.json", "/pnpm-workspace.yaml"]
