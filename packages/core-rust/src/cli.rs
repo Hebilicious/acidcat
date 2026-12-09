@@ -1298,6 +1298,9 @@ impl Printer<'_> {
             Kind::InvalidInput => exit::INVALID_INPUT,
             Kind::Unavailable => exit::UNAVAILABLE,
             Kind::Internal => exit::INTERNAL,
+            Kind::Unauthenticated => exit::UNAUTHENTICATED,
+            Kind::Forbidden => exit::FORBIDDEN,
+            Kind::RateLimited => exit::RATE_LIMITED,
             Kind::Cancelled => exit::CANCELLED,
         }
     }

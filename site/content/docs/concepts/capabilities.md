@@ -41,9 +41,9 @@ Each call ends one time, with one of three outcomes:
 | Failure | The capability did not do the operation, for a reason in its `failures` | `{ "ok": false, "error": <failure> }` |
 | Call failure | The call did not give a result | `{ "kind": <kind>, "message": <text> }` |
 
-A **failure** is data that the client can act on. Its `_tag` member gives its tag, for example `{ "_tag": "Offline" }`. A **call failure** is a problem with the call itself. Its kind is `cancelled`, `unknown-capability`, `unavailable`, `invalid-input` or `internal`.
+A **failure** is data that the client can act on. Its `_tag` member gives its tag, for example `{ "_tag": "Offline" }`. A **call failure** is a problem with the call itself. Its kind is `cancelled`, `unknown-capability`, `unavailable`, `invalid-input`, `unauthenticated`, `forbidden`, `rate-limited` or `internal`.
 
-An unexpected error in your code becomes the call failure `internal`. Its details stay on the server. Your code can also end a call with a call failure of its own, for example `unavailable` with the reason, and each surface gives the client that kind and that message.
+An unexpected error in your code becomes the call failure `internal`. Its details stay on the server. Your code can also end a call with a call failure of its own, for example `unavailable` with the reason, or `unauthenticated`, `forbidden` and `rate-limited` (with optional `retryAfterSeconds` on `rate-limited` or `unavailable`) on a mixed-visibility target, and each surface gives the client that kind, message and backoff hint.
 
 A program can [forward](/spec/invocation/#forwarding) a capability to another provider, for example to the HTTP surface of a server. The client gets the outcome of that provider without change.
 

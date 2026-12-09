@@ -12,14 +12,29 @@ pub enum Kind {
     UnknownCapability,
     Unavailable,
     InvalidInput,
+    Unauthenticated,
+    Forbidden,
+    RateLimited,
     Internal,
 }
 
-/// A call that did not give a result: `{ "kind", "message" }`.
+impl Kind {
+    pub fn supports_retry_after(self) -> bool {
+        matches!(self, Kind::RateLimited | Kind::Unavailable)
+    }
+}
+
+/// A call that did not give a result: `{ "kind", "message", "retryAfterSeconds"? }`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallFailure {
     pub kind: Kind,
     pub message: String,
+    #[serde(
+        rename = "retryAfterSeconds",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub retry_after_seconds: Option<u64>,
 }
 
 impl CallFailure {
@@ -27,7 +42,18 @@ impl CallFailure {
         Self {
             kind,
             message: message.into(),
+            retry_after_seconds: None,
         }
+    }
+
+    pub fn with_retry_after_seconds(mut self, seconds: u64) -> Self {
+        self.retry_after_seconds = self.kind.supports_retry_after().then_some(seconds);
+        self
+    }
+
+    pub(crate) fn effective_retry_after_seconds(&self) -> Option<u64> {
+        self.retry_after_seconds
+            .filter(|_| self.kind.supports_retry_after())
     }
 
     pub(crate) fn cancelled() -> Self {
@@ -35,7 +61,14 @@ impl CallFailure {
     }
 
     pub fn to_json(&self) -> Value {
-        json!({ "kind": self.kind.as_str(), "message": self.message })
+        match self.effective_retry_after_seconds() {
+            Some(seconds) => json!({
+                "kind": self.kind.as_str(),
+                "message": self.message,
+                "retryAfterSeconds": seconds,
+            }),
+            None => json!({ "kind": self.kind.as_str(), "message": self.message }),
+        }
     }
 }
 

@@ -26,9 +26,9 @@ A server serves one transport or both. The rules for the [server](#server) and t
   | Value | A tool result. Its text content is the JSON of the value. If the tool has `outputSchema`, `structuredContent` is the value |
   | Failure | A tool result with `isError: true`. Its text content is the JSON of `{ "ok": false, "error": <failure> }` |
   | `unknown-capability` | The JSON-RPC error `-32602`. The message gives the name of the tool |
-  | Other call failures | A tool result with `isError: true`. Its text content is the JSON of `{ "kind", "message" }` |
+  | Other call failures (`unauthenticated`, `forbidden`, `rate-limited`, `unavailable`, `invalid-input`, `cancelled`, `internal`) | A tool result with `isError: true`. Its text content is the JSON of `{ "kind", "message" }`, plus `"retryAfterSeconds"` if present on `rate-limited` or `unavailable` |
 
-  The `ok` member identifies a failure. A call failure has no `ok` member.
+  The `ok` member identifies a failure. A call failure has no `ok` member. On a target with both public and protected capabilities, `tools/list` stays accessible and protected or rate-limited tools end calls with `unauthenticated`, `forbidden` or `rate-limited` call failures. Through HTTP, a deployment MAY also set `WWW-Authenticate` or `Retry-After` headers on the response.
 
 ### Header annotations
 
@@ -52,7 +52,10 @@ The server serves events through the MCP events extension, `io.modelcontextproto
   | Kind | JSON-RPC error |
   | --- | --- |
   | `unknown-capability` | `NotFound` (`-32023`), with `data: { "kind": "event" }` |
-  | `unavailable` | `-32603`, with `data: { "kind": "unavailable" }` |
+  | `unauthenticated` | `Forbidden` (`-32024`), with `data: { "kind": "unauthenticated" }` |
+  | `forbidden` | `Forbidden` (`-32024`), with `data: { "kind": "forbidden" }` |
+  | `rate-limited` | `ResourceExhausted` (`-32025`), with `data: { "kind": "rate-limited" }` (plus `"retryAfterSeconds"` if present) |
+  | `unavailable` | `-32603`, with `data: { "kind": "unavailable" }` (plus `"retryAfterSeconds"` if present) |
   | `invalid-input` | `-32602` |
   | `internal` | `-32603` |
 

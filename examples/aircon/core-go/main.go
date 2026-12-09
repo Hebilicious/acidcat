@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Hebilicious/acidcat/examples/aircon/core-go/catalog"
@@ -27,17 +29,22 @@ type changeSub struct {
 }
 
 type Unit struct {
-	status   *acidcat.Watch[catalog.Status]
-	online   *acidcat.Watch[acidcat.Availability]
-	firmware string
+	status       *acidcat.Watch[catalog.Status]
+	online       *acidcat.Watch[acidcat.Availability]
+	firmware     string
+	adminToken   string
+	powerLimit   int
+	powerChanges *atomic.Int64
+	role         string
 
-	mu       sync.Mutex
-	schedule catalog.Schedule
+	mu       *sync.Mutex
+	schedule *catalog.Schedule
 	subs     map[*changeSub]struct{}
 	files    bool
 }
 
 func newUnit(files bool) *Unit {
+	sched := catalog.Schedule{Days: []catalog.Day{}, Hours: []int64{}}
 	return &Unit{
 		status: acidcat.NewWatch(catalog.Status{
 			Power:         false,
@@ -46,12 +53,22 @@ func newUnit(files bool) *Unit {
 			TargetCelsius: 22,
 			RoomCelsius:   25,
 		}),
-		online:   acidcat.NewWatch(acidcat.Available()),
-		firmware: "1.0.0",
-		schedule: catalog.Schedule{Days: []catalog.Day{}, Hours: []int64{}},
-		subs:     map[*changeSub]struct{}{},
-		files:    files,
+		online:       acidcat.NewWatch(acidcat.Available()),
+		firmware:     "1.0.0",
+		powerChanges: &atomic.Int64{},
+		mu:           &sync.Mutex{},
+		schedule:     &sched,
+		subs:         map[*changeSub]struct{}{},
+		files:        files,
 	}
+}
+
+func (u *Unit) withRequest(adminToken string, powerLimit int, role string) *Unit {
+	copied := *u
+	copied.adminToken = adminToken
+	copied.powerLimit = powerLimit
+	copied.role = role
+	return &copied
 }
 
 func (u *Unit) isOnline() bool {
@@ -143,12 +160,29 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 					opts := httpapi.DefaultOptions()
 					opts.Target = "api"
 					opts.Base = "/api"
-					apiSurf := httpapi.NewSurface(call.Application(), call.Context(), opts).
-						OnResponse(func(headers http.Header, r *http.Request, _ int, _ *Unit) {
-							if id := r.Header.Get("X-Request-Id"); id != "" {
-								headers.Set("X-Request-Id", id)
+					var apiSurf *httpapi.Surface[*Unit]
+					if adminToken := os.Getenv("AIRCON_ADMIN_TOKEN"); adminToken != "" {
+						powerLimit, _ := strconv.Atoi(os.Getenv("AIRCON_POWER_LIMIT"))
+						baseUnit := call.Context()
+						apiSurf = httpapi.WithRequestContext(call.Application(), func(r *http.Request) (*Unit, *remote.Refusal) {
+							auth := r.Header.Get("Authorization")
+							role := ""
+							if strings.HasPrefix(auth, "Bearer ") {
+								role = strings.TrimPrefix(auth, "Bearer ")
 							}
-						})
+							return baseUnit.withRequest(adminToken, powerLimit, role), nil
+						}, opts)
+					} else {
+						apiSurf = httpapi.NewSurface(call.Application(), call.Context(), opts)
+					}
+					apiSurf = apiSurf.OnResponse(func(headers http.Header, r *http.Request, status int, _ *Unit) {
+						if id := r.Header.Get("X-Request-Id"); id != "" {
+							headers.Set("X-Request-Id", id)
+						}
+						if status == http.StatusUnauthorized {
+							headers.Set("WWW-Authenticate", `Bearer realm="aircon"`)
+						}
+					})
 					routes := []remote.Route{{Prefix: "/api", Handler: apiSurf}}
 					listen := remote.Listen{Address: "0.0.0.0:0"}
 					if sock := os.Getenv("AIRCON_SOCKET"); sock != "" {
@@ -368,7 +402,19 @@ func buildAircon() (*acidcat.Application[*Unit], *cli.CLIOutput) {
 		).
 		Capability(
 			catalog.AirconPowerSet[*Unit]().Run(func(_ context.Context, in catalog.AirconPowerSetInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (acidcat.NoOutput, error) {
-				return acidcat.NoOutput{}, call.Context().change(func(s *catalog.Status) { s.Power = in.On })
+				u := call.Context()
+				if u.adminToken != "" {
+					if u.role == "" {
+						return acidcat.NoOutput{}, call.FailCall(acidcat.KindUnauthenticated, "Authentication required to change power.")
+					}
+					if u.role != u.adminToken {
+						return acidcat.NoOutput{}, call.FailCall(acidcat.KindForbidden, "Admin token required to change power.")
+					}
+					if u.powerLimit > 0 && int(u.powerChanges.Add(1)) > u.powerLimit {
+						return acidcat.NoOutput{}, acidcat.NewCallFailure(acidcat.KindRateLimited, "Power change rate limit exceeded.").WithRetryAfterSeconds(60)
+					}
+				}
+				return acidcat.NoOutput{}, u.change(func(s *catalog.Status) { s.Power = in.On })
 			}),
 		).
 		Capability(
@@ -400,7 +446,7 @@ func buildAircon() (*acidcat.Application[*Unit], *cli.CLIOutput) {
 				}
 				schedule := catalog.Schedule{Days: in.Days, Hours: hours}
 				call.Context().mu.Lock()
-				call.Context().schedule = schedule
+				*call.Context().schedule = schedule
 				call.Context().mu.Unlock()
 				return schedule, nil
 			}),

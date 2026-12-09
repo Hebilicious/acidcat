@@ -1,4 +1,4 @@
-import { AVAILABLE, capabilitiesFor, defineApp, eventsFor, fail, ok, unavailable, whereMatches } from "@acid-cat/core-ts";
+import { AVAILABLE, callFailure, capabilitiesFor, defineApp, eventsFor, fail, ok, unavailable, whereMatches } from "@acid-cat/core-ts";
 import type { App, Availability, Observable } from "@acid-cat/core-ts";
 
 import * as catalog from "./catalog.generated.ts";
@@ -22,6 +22,9 @@ export class Unit {
 
   state: State = { power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25, online: true, firmware: "1.0.0" };
   schedule: Schedule = { days: [], hours: [] };
+  adminToken?: string | undefined;
+  powerLimit?: number | undefined;
+  powerChanges = 0;
   readonly #listeners = new Set<(value: Availability) => void>();
 
   readonly online: Observable<Availability> = {
@@ -83,6 +86,7 @@ export class Unit {
 
 export interface Context {
   readonly unit: Unit;
+  readonly role?: string | undefined;
 }
 
 const capability = capabilitiesFor<Context>();
@@ -143,7 +147,18 @@ export const statusRestore = capability({
 
 export const powerSet = capability({
   ...catalog.airconPowerSet,
-  run: ({ on }, { context }) => change(context.unit, { power: on }),
+  run: ({ on }, { context }) => {
+    const { unit } = context;
+    if (unit.adminToken !== undefined) {
+      if (context.role === undefined) return callFailure("unauthenticated", "Authentication required to change power.");
+      if (context.role !== unit.adminToken) return callFailure("forbidden", "Admin token required to change power.");
+      if (unit.powerLimit !== undefined && unit.powerChanges >= unit.powerLimit) {
+        return callFailure("rate-limited", "Power change rate limit exceeded.", { retryAfterSeconds: 60 });
+      }
+      unit.powerChanges += 1;
+    }
+    return change(unit, { power: on });
+  },
 });
 
 export const modeSet = capability({

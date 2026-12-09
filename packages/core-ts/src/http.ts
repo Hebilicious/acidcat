@@ -1,6 +1,6 @@
 import { createHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
-import { admitted, applyResponseHook, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
+import { admitted, applyResponseHook, callFailureResponse, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import {
   CallFailureError,
   callFailure,
@@ -8,10 +8,10 @@ import {
   httpCapabilityStateId,
   httpCapabilityStreamMessage,
   httpEventMessage,
-  httpStatus,
   isCallFailure,
   isHttpWsUpgrade,
   KEEPALIVE_MS,
+  normalizeCallFailure,
   SSE_MEDIA_TYPE,
 } from "@acid-cat/spec-ts";
 import type { AllowedOrigins, CallFailure } from "@acid-cat/spec-ts";
@@ -136,7 +136,7 @@ export function httpHandler<Context>(
         const stateId = request.method === "GET" && path !== undefined ? httpCapabilityStateId(path) : undefined;
         if (stateId !== undefined) {
           const result = await session.state(stateId, { signal: request.signal });
-          response = "kind" in result ? jsonResponse(httpStatus(result), failureBody(result)) : jsonResponse(200, result.value);
+          response = "kind" in result ? callFailureResponse(result) : jsonResponse(200, result.value);
         } else if (request.method === "GET" && path === "/events") {
           response = jsonResponse(200, [...session.eventHandles.keys()].map((id) => ({ id })));
         } else if (request.method === "GET" && path === "/catalog" && resolved.serveCatalog !== false) {
@@ -156,10 +156,10 @@ export function httpHandler<Context>(
             }
             if (invalidJson) {
               const failure = notJson(session, route.kind, id, request.signal);
-              response = jsonResponse(httpStatus(failure), failureBody(failure));
+              response = callFailureResponse(failure);
             } else if (route.kind === "capability") {
               const outcome = await session.invoke(id, input, { signal: request.signal });
-              response = jsonResponse(httpStatus(outcome), isCallFailure(outcome) ? failureBody(outcome) : outcome);
+              response = isCallFailure(outcome) ? callFailureResponse(outcome) : jsonResponse(200, outcome);
             } else {
               const subscribed = await subscribe(session, id, input, url, request, {
                 keepaliveMs: resolved.keepaliveMs ?? KEEPALIVE_MS,
@@ -308,7 +308,7 @@ async function streamCapabilities(
 ): Promise<{ readonly response: Response; readonly streamOwnsClose: boolean }> {
   closeWithServer(request, session);
   const observed = await session.observe({ signal: request.signal });
-  if ("kind" in observed) return { response: jsonResponse(httpStatus(observed), failureBody(observed)), streamOwnsClose: false };
+  if ("kind" in observed) return { response: callFailureResponse(observed), streamOwnsClose: false };
   return { response: sseStream(observed[Symbol.asyncIterator](), httpCapabilityStreamMessage.next, stream), streamOwnsClose: true };
 }
 
@@ -326,12 +326,10 @@ async function subscribe(
     cursor: request.headers.get("Last-Event-ID") ?? undefined,
     maxAge: maxAgeOfText(url.searchParams.get("maxAgeMs")),
   });
-  if ("kind" in subscribed) return { response: jsonResponse(httpStatus(subscribed), failureBody(subscribed)), streamOwnsClose: false };
+  if ("kind" in subscribed) return { response: callFailureResponse(subscribed), streamOwnsClose: false };
   return { response: sseStream(subscribed, httpEventMessage.next, stream), streamOwnsClose: true };
 }
 
 function callFailureOf(error: unknown): CallFailure {
-  return error instanceof CallFailureError ? callFailure(error.kind, error.message) : callFailure("internal", "The event failed.");
+  return error instanceof CallFailureError ? normalizeCallFailure(error) : callFailure("internal", "The event failed.");
 }
-
-const failureBody = (failure: CallFailure) => ({ kind: failure.kind, message: failure.message });

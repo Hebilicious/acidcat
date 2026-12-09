@@ -1,6 +1,6 @@
 import { derivedFrom, isServedFrom } from "@acid-cat/shared-ts/forward";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
-import { AVAILABLE, callFailure, MISSING_CAPABILITY_MESSAGE, occurrenceOf, sameAvailability, targetCatalog, unavailable } from "@acid-cat/spec-ts";
+import { AVAILABLE, callFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, occurrenceOf, sameAvailability, targetCatalog, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, FiberSet, Option, Queue, Ref, Result, Schema, Scope, Stream, SubscriptionRef } from "effect";
 
@@ -403,7 +403,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         const cancel = yield* Deferred.make<void>();
         const settled = program.pipe(
           Effect.map((value): Outcome<A, E> => ({ ok: true, value })),
-          Effect.catchIf(isCallFailed, (failed) => Effect.succeed<Outcome<A, E>>(callFailure(failed.kind, failed.message))),
+          Effect.catchIf(isCallFailed, (failed) => Effect.succeed<Outcome<A, E>>(normalizeCallFailure(failed))),
           Effect.provideService(Cancellation, Deferred.await(cancel)),
         );
         const fiber = yield* FiberSet.run(running, inSession(settled));

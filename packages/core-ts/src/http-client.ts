@@ -3,19 +3,19 @@ import { HttpWsPool } from "@acid-cat/shared-ts/http-ws-client";
 import type { DynamicHeaders, WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
 import {
   AVAILABLE,
-  CALL_FAILURE_KINDS,
   CallFailureError,
   callFailure,
   HTTP_CAPABILITIES_STREAM_PATH,
   HTTP_CAPABILITY_STATE_SUFFIX,
   isJsonObject,
   isOccurrence,
+  parseCallFailure,
   parseCapabilityUpdate,
   parseListedCapability,
   SSE_MEDIA_TYPE,
   unavailable,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CallFailureKind, Occurrence } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, Occurrence } from "@acid-cat/spec-ts";
 
 import type { Provider, SubscribeOptions } from "./provider.ts";
 
@@ -132,11 +132,14 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
     return response;
   }
 
-  async function read(response: Response, signal: AbortSignal | undefined): Promise<{ readonly status: number; readonly body: unknown } | CallFailure> {
+  async function read(
+    response: Response,
+    signal: AbortSignal | undefined,
+  ): Promise<{ readonly status: number; readonly body: unknown; readonly retryAfter: string | null } | CallFailure> {
     const text = await boundedText(response, signal);
     if (typeof text !== "string") return text;
     try {
-      return { status: response.status, body: JSON.parse(text) };
+      return { status: response.status, body: JSON.parse(text), retryAfter: response.headers.get("Retry-After") };
     } catch {
       return notAnAnswer;
     }
@@ -149,7 +152,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       if (!(response instanceof Response)) return response;
       const answer = await read(response, callOptions.signal);
       if (!("status" in answer)) return answer;
-      if (answer.status !== 200) return failureOf(answer.body);
+      if (answer.status !== 200) return failureOf(answer.body, answer.retryAfter);
       if (!Array.isArray(answer.body)) return notAnAnswer;
       const served = new Map<string, Availability>();
       for (const item of answer.body) {
@@ -164,7 +167,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       if (!(response instanceof Response)) return response;
       const answer = await read(response, callOptions.signal);
       if (!("status" in answer)) return answer;
-      if (answer.status !== 200) return failureOf(answer.body);
+      if (answer.status !== 200) return failureOf(answer.body, answer.retryAfter);
       return { ok: true, value: answer.body };
     },
     async observe(observeOptions = {}) {
@@ -176,7 +179,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       if (!(response instanceof Response)) return response;
       const answer = await read(response, callOptions.signal);
       if (!("status" in answer)) return answer;
-      if (answer.status !== 200) return failureOf(answer.body);
+      if (answer.status !== 200) return failureOf(answer.body, answer.retryAfter);
       const { body } = answer;
       if (isJsonObject(body) && body.ok === true && "value" in body) return { ok: true, value: body.value };
       if (isJsonObject(body) && body.ok === false && "error" in body) return { ok: false, error: body.error };
@@ -202,7 +205,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
     if (!(response instanceof Response)) return response;
     if (response.status !== 200) {
       const answer = await read(response, signal);
-      return "status" in answer ? failureOf(answer.body) : answer;
+      return "status" in answer ? failureOf(answer.body, answer.retryAfter) : answer;
     }
     const mediaType = (response.headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase();
     if (mediaType !== SSE_MEDIA_TYPE || response.body === null) {
@@ -218,11 +221,8 @@ const aborted = (signal: AbortSignal | undefined): boolean => signal?.aborted ==
 
 const cancelled = () => callFailure("cancelled", "The call was cancelled.");
 
-const isCallFailureKind = (value: unknown): value is CallFailureKind => CALL_FAILURE_KINDS.some((kind) => kind === value);
-
-function failureOf(body: unknown): CallFailure {
-  if (isJsonObject(body) && isCallFailureKind(body.kind) && typeof body.message === "string") return callFailure(body.kind, body.message);
-  return notAnAnswer;
+function failureOf(body: unknown, retryAfter?: string | null): CallFailure {
+  return parseCallFailure(body, retryAfter) ?? notAnAnswer;
 }
 
 async function boundedText(response: Response, signal: AbortSignal | undefined): Promise<string | CallFailure> {

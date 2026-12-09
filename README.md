@@ -160,7 +160,7 @@ See [`acid-cat generate`](packages/cli/README.md#generate) for the generated out
 ## 🧳 Features
 
 - Each target sees only its own capabilities and events ([example](examples/aircon/README.md#command-line-only)).
-- Failures are typed data declared by tag. Unexpected errors become `internal`, and handlers can return call failures such as `unavailable`.
+- Failures are typed data declared by tag. Unexpected errors become `internal`, and handlers can return call failures such as `unavailable`, `unauthenticated` (HTTP 401), `forbidden` (HTTP 403) and `rate-limited` (HTTP 429, with optional `retryAfterSeconds` emitted as `Retry-After`) on mixed-visibility targets ([invocation](spec/invocation.md#call-failures), [HTTP](spec/surfaces/http.md#requests), [MCP](spec/surfaces/mcp.md#tools)).
 - Events stream occurrences over the CLI, MCP (push, poll and webhook delivery), HTTP (SSE and WebSockets), TypeScript, Rust and Go ([events](spec/events.md), [WebSockets](spec/surfaces/http.md#websocket-events)).
 - The [HTTP surface](spec/surfaces/http.md#availability-and-state) serves capability state snapshots (`GET /capabilities/{id}/state`) and a multiplexed SSE stream of live availability and state updates (`GET /capabilities/stream`).
 - MCP servers support [routing headers](spec/surfaces/mcp.md#headers), a [Server Card](spec/surfaces/mcp.md#server-card) with optional signed webhooks, and [text-only tool output](spec/surfaces/mcp.md#tools).

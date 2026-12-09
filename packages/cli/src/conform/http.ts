@@ -81,6 +81,9 @@ export async function checkHttp(
   for (const [name, id, input, status, kind] of [
     ["invalid input has the status 422", "fixture.echo", { text: 1 }, 422, "invalid-input"],
     ["a capability outside the target has the status 404", "fixture.hidden", {}, 404, "unknown-capability"],
+    ["an unauthenticated capability call has the status 401", "fixture.guard", { kind: "unauthenticated" }, 401, "unauthenticated"],
+    ["a forbidden capability call has the status 403", "fixture.guard", { kind: "forbidden" }, 403, "forbidden"],
+    ["a rate-limited capability call has the status 429", "fixture.guard", { kind: "rate-limited" }, 429, "rate-limited"],
     ["a defect has the status 500", "fixture.crash", {}, 500, "internal"],
   ] as const) {
     await checks.run(name, `${RULE}#requests`, async (signal) => {
@@ -89,6 +92,14 @@ export async function checkHttp(
       expectEqual(await kindOf(response), kind, "kind");
     });
   }
+  await checks.run("a rate-limited capability call with retryAfterSeconds sets Retry-After and includes retryAfterSeconds", `${RULE}#requests`, async (signal) => {
+    const response = await post(signal, "fixture.guard", { kind: "rate-limited", retryAfterSeconds: 60 });
+    expectEqual(response.status, 429, "status");
+    expectEqual(response.headers.get("retry-after"), "60", "Retry-After header");
+    const body = await readJson(response);
+    expectEqual(memberOf(body, "kind"), "rate-limited", "kind");
+    expectEqual(memberOf(body, "retryAfterSeconds"), 60, "retryAfterSeconds");
+  });
   await checks.run("an unavailable capability has the status 503", `${RULE}#requests`, async (signal) => {
     await post(signal, "fixture.switch.set", { on: false });
     try {
@@ -295,6 +306,9 @@ async function checkEvents(checks: Checks, base: string): Promise<void> {
     ["a subscription to an event outside the target has the status 404", "fixture.secret", {}, 404, "unknown-capability"],
     ["a subscription to the id of a capability has the status 404", "fixture.echo", { text: "x" }, 404, "unknown-capability"],
     ["a subscription with invalid input has the status 422", "fixture.ticks", { count: 101 }, 422, "invalid-input"],
+    ["an unauthenticated subscription has the status 401", "fixture.guarded", { kind: "unauthenticated" }, 401, "unauthenticated"],
+    ["a forbidden subscription has the status 403", "fixture.guarded", { kind: "forbidden" }, 403, "forbidden"],
+    ["a rate-limited subscription has the status 429", "fixture.guarded", { kind: "rate-limited" }, 429, "rate-limited"],
   ] as const) {
     await checks.run(name, EVENTS, async (signal) => {
       const response = await subscribe(signal, id, input);
@@ -304,6 +318,14 @@ async function checkEvents(checks: Checks, base: string): Promise<void> {
       expect(typeof memberOf(body, "message") === "string", `the call failure must have a message, got ${JSON.stringify(body)}`);
     });
   }
+  await checks.run("a rate-limited subscription with retryAfterSeconds sets Retry-After and includes retryAfterSeconds", EVENTS, async (signal) => {
+    const response = await subscribe(signal, "fixture.guarded", { kind: "rate-limited", retryAfterSeconds: 60 });
+    expectEqual(response.status, 429, "status");
+    expectEqual(response.headers.get("retry-after"), "60", "Retry-After header");
+    const body = await readJson(response);
+    expectEqual(memberOf(body, "kind"), "rate-limited", "kind");
+    expectEqual(memberOf(body, "retryAfterSeconds"), 60, "retryAfterSeconds");
+  });
   await checks.run("a subscription gives each occurrence as event: next, in order, then event: complete", EVENTS, async (signal) => {
     const stream = await open(signal, "fixture.ticks", { count: 3 });
     try {

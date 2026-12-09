@@ -11,6 +11,9 @@ impl Kind {
             Kind::UnknownCapability => "unknown-capability",
             Kind::Unavailable => "unavailable",
             Kind::InvalidInput => "invalid-input",
+            Kind::Unauthenticated => "unauthenticated",
+            Kind::Forbidden => "forbidden",
+            Kind::RateLimited => "rate-limited",
             Kind::Internal => "internal",
         }
     }
@@ -19,6 +22,9 @@ impl Kind {
         match self {
             Kind::UnknownCapability => 404,
             Kind::InvalidInput => 422,
+            Kind::Unauthenticated => 401,
+            Kind::Forbidden => 403,
+            Kind::RateLimited => 429,
             Kind::Unavailable => 503,
             Kind::Cancelled => 409,
             Kind::Internal => 500,
@@ -56,6 +62,9 @@ pub mod exit {
     pub const INVALID_INPUT: i32 = 3;
     pub const UNAVAILABLE: i32 = 4;
     pub const INTERNAL: i32 = 5;
+    pub const UNAUTHENTICATED: i32 = 6;
+    pub const FORBIDDEN: i32 = 7;
+    pub const RATE_LIMITED: i32 = 8;
     pub const CANCELLED: i32 = 130;
 }
 

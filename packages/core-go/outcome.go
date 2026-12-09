@@ -14,6 +14,9 @@ const (
 	KindUnknownCapability Kind = "unknown-capability"
 	KindUnavailable       Kind = "unavailable"
 	KindInvalidInput      Kind = "invalid-input"
+	KindUnauthenticated   Kind = "unauthenticated"
+	KindForbidden         Kind = "forbidden"
+	KindRateLimited       Kind = "rate-limited"
 	KindInternal          Kind = "internal"
 )
 
@@ -24,13 +27,35 @@ func (k Kind) HTTPStatus() int {
 	return 500
 }
 
+func (k Kind) SupportsRetryAfter() bool {
+	return k == KindRateLimited || k == KindUnavailable
+}
+
 type CallFailure struct {
-	Kind    Kind   `json:"kind"`
-	Message string `json:"message"`
+	Kind              Kind    `json:"kind"`
+	Message           string  `json:"message"`
+	RetryAfterSeconds *uint64 `json:"retryAfterSeconds,omitempty"`
 }
 
 func NewCallFailure(kind Kind, message string) *CallFailure {
 	return &CallFailure{Kind: kind, Message: message}
+}
+
+func (f *CallFailure) WithRetryAfterSeconds(seconds uint64) *CallFailure {
+	if f.Kind.SupportsRetryAfter() {
+		v := seconds
+		f.RetryAfterSeconds = &v
+	} else {
+		f.RetryAfterSeconds = nil
+	}
+	return f
+}
+
+func (f *CallFailure) EffectiveRetryAfterSeconds() (uint64, bool) {
+	if f == nil || f.RetryAfterSeconds == nil || !f.Kind.SupportsRetryAfter() {
+		return 0, false
+	}
+	return *f.RetryAfterSeconds, true
 }
 
 func CancelledCallFailure() *CallFailure {
@@ -42,10 +67,14 @@ func (f *CallFailure) Error() string {
 }
 
 func (f *CallFailure) ToJSON() map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"kind":    string(f.Kind),
 		"message": f.Message,
 	}
+	if seconds, ok := f.EffectiveRetryAfterSeconds(); ok {
+		out["retryAfterSeconds"] = seconds
+	}
+	return out
 }
 
 type OutcomeKind int

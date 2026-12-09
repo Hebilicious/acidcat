@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertMixedVisibilityHttpSurface } from "./server.ts";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -207,4 +208,9 @@ test("the HTTP surface under /api answers CORS preflight and echoes Access-Contr
   assert.equal(listed.status, 200);
   assert.equal(listed.headers.get("Access-Control-Allow-Origin"), origin);
   assert.equal(listed.headers.get("Vary"), "Origin");
+});
+
+test("the HTTP surface under /api supports mixed-visibility per-capability auth and rate-limiting", async () => {
+  const api = graphqlApi({ unit: new Unit(), adminToken: "admin-secret", powerLimit: 1 });
+  await assertMixedVisibilityHttpSurface(api);
 });

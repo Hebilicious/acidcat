@@ -2,11 +2,14 @@
 
 package facts
 
-var CallFailureKinds = []string{"cancelled", "unknown-capability", "unavailable", "invalid-input", "internal"}
+var CallFailureKinds = []string{"cancelled", "unknown-capability", "unavailable", "invalid-input", "unauthenticated", "forbidden", "rate-limited", "internal"}
 
 var HTTPStatus = map[string]int{
 	"unknown-capability": 404,
 	"invalid-input":      422,
+	"unauthenticated":    401,
+	"forbidden":          403,
+	"rate-limited":       429,
 	"unavailable":        503,
 	"cancelled":          409,
 	"internal":           500,
@@ -33,6 +36,9 @@ const (
 	ExitInvalidInput      = 3
 	ExitUnavailable       = 4
 	ExitInternal          = 5
+	ExitUnauthenticated   = 6
+	ExitForbidden         = 7
+	ExitRateLimited       = 8
 	ExitCancelled         = 130
 )
 

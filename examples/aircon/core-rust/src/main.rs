@@ -1,9 +1,10 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use acid_cat_core::cli::{CliFormats, CliOutput, CliUi, OutputDefault, OutputForm};
 use acid_cat_core::{
-    App, Application, Availability, CallFailure, Emitted, Outcome, Provider, RunResult, Skill,
-    fail, fail_call, lazy_provider,
+    App, Application, Availability, CallFailure, Emitted, Kind, Outcome, Provider, RunResult,
+    Skill, fail, fail_call, lazy_provider,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -27,8 +28,12 @@ pub struct Unit {
     changes: broadcast::Sender<Status>,
     online: watch::Sender<Availability>,
     firmware: String,
-    schedule: Mutex<Schedule>,
+    schedule: Arc<Mutex<Schedule>>,
     files: bool,
+    admin_token: Option<String>,
+    power_limit: Option<usize>,
+    power_changes: Arc<AtomicUsize>,
+    role: Option<String>,
 }
 
 impl Default for Unit {
@@ -44,11 +49,37 @@ impl Default for Unit {
             changes: broadcast::Sender::new(256),
             online: watch::Sender::new(Availability::Available),
             firmware: "1.0.0".into(),
-            schedule: Mutex::new(Schedule {
+            schedule: Arc::new(Mutex::new(Schedule {
                 days: Vec::new(),
                 hours: Vec::new(),
-            }),
+            })),
             files: false,
+            admin_token: None,
+            power_limit: None,
+            power_changes: Arc::new(AtomicUsize::new(0)),
+            role: None,
+        }
+    }
+}
+
+impl Unit {
+    fn for_request(
+        &self,
+        admin_token: Option<String>,
+        power_limit: Option<usize>,
+        role: Option<String>,
+    ) -> Self {
+        Unit {
+            status: self.status.clone(),
+            changes: self.changes.clone(),
+            online: self.online.clone(),
+            firmware: self.firmware.clone(),
+            schedule: self.schedule.clone(),
+            files: self.files,
+            admin_token,
+            power_limit,
+            power_changes: self.power_changes.clone(),
+            role,
         }
     }
 }
@@ -116,12 +147,44 @@ fn serving(app: App<Unit>) -> App<Unit> {
                         base: "/api".into(),
                         ..HttpOptions::default()
                     };
-                    let api = HttpSurface::new(call.application(), call.context_arc(), options)
-                        .on_response(|parts, _, _, headers| {
-                            if let Some(id) = parts.headers.get("x-request-id") {
-                                headers.insert(HeaderName::from_static("x-request-id"), id.clone());
-                            }
-                        });
+                    let api = if let Ok(admin_token) = std::env::var("AIRCON_ADMIN_TOKEN") {
+                        let power_limit = std::env::var("AIRCON_POWER_LIMIT")
+                            .ok()
+                            .and_then(|v| v.parse::<usize>().ok());
+                        let base_unit = call.context_arc();
+                        HttpSurface::with_request_context(
+                            call.application(),
+                            move |parts| {
+                                let role = parts
+                                    .headers
+                                    .get("authorization")
+                                    .and_then(|v| v.to_str().ok())
+                                    .and_then(|v| v.strip_prefix("Bearer "))
+                                    .map(str::to_owned);
+                                std::future::ready(Ok(base_unit.for_request(
+                                    Some(admin_token.clone()),
+                                    power_limit,
+                                    role,
+                                )))
+                            },
+                            options,
+                        )
+                    } else {
+                        HttpSurface::new(call.application(), call.context_arc(), options)
+                    }
+                    .on_response(|parts, status, _ctx, headers| {
+                        if let Some(id) = parts.headers.get("x-request-id") {
+                            headers.insert(HeaderName::from_static("x-request-id"), id.clone());
+                        }
+                        if status == acid_cat_core::remote::StatusCode::UNAUTHORIZED {
+                            headers.insert(
+                                HeaderName::from_static("www-authenticate"),
+                                acid_cat_core::remote::HeaderValue::from_static(
+                                    "Bearer realm=\"aircon\"",
+                                ),
+                            );
+                        }
+                    });
                     let listen = match std::env::var_os("AIRCON_SOCKET") {
                         Some(socket) => Listen::UnixSocket(socket.into()),
                         None => Listen::Address(
@@ -318,8 +381,36 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
         ))
         .capability(catalog::aircon_power_set::<Unit>().run(
             |AirconPowerSetInput { on }, call| async move {
-                call.context()
-                    .change::<FailureOffline>(|status| status.power = on)
+                let unit = call.context();
+                if let Some(admin_token) = &unit.admin_token {
+                    match unit.role.as_deref() {
+                        None => {
+                            return fail_call(CallFailure::new(
+                                Kind::Unauthenticated,
+                                "Authentication required to change power.",
+                            ));
+                        }
+                        Some(role) if role != admin_token => {
+                            return fail_call(CallFailure::new(
+                                Kind::Forbidden,
+                                "Admin token required to change power.",
+                            ));
+                        }
+                        _ => {}
+                    }
+                    if let Some(limit) = unit.power_limit
+                        && unit.power_changes.fetch_add(1, Ordering::SeqCst) >= limit
+                    {
+                        return fail_call(
+                            CallFailure::new(
+                                Kind::RateLimited,
+                                "Power change rate limit exceeded.",
+                            )
+                            .with_retry_after_seconds(60),
+                        );
+                    }
+                }
+                unit.change::<FailureOffline>(|status| status.power = on)
             },
         ))
         .capability(catalog::aircon_mode_set::<Unit>().run(

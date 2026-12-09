@@ -1,5 +1,6 @@
 import {
   CallFailureError,
+  callFailureJson,
   CLI_EXIT_CODES,
   CLI_RESUME_FLAGS,
   CLI_WATCH_EXIT_CODES,
@@ -31,6 +32,7 @@ import {
   INTERRUPT_GRACE_MS,
   isCallFailure,
   isJsonObject,
+  normalizeCallFailure,
   ownMember,
   MISSING_CAPABILITY_MESSAGE,
   unavailable,
@@ -200,7 +202,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   };
 
   const printFailure = (failure: CallFailure) =>
-    io.stderr(output === "human" ? `${ui.error("error")} (${failure.kind}): ${failure.message}` : JSON.stringify({ kind: failure.kind, message: failure.message }));
+    io.stderr(output === "human" ? `${ui.error("error")} (${failure.kind}): ${failure.message}` : JSON.stringify(callFailureJson(failure)));
   const printHuman = async (id: string, outcome: Exclude<Outcome<unknown, unknown>, CallFailure>): Promise<void> => {
     const format = formatOf(id);
     if (outcome.ok) {
@@ -294,7 +296,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       }
     } catch (error) {
       if (io.signal?.aborted === true) return CLI_WATCH_EXIT_CODES.cancelled;
-      return await print(error instanceof CallFailureError ? { kind: error.kind, message: error.message } : { kind: "internal", message: "The event failed." });
+      return await print(error instanceof CallFailureError ? normalizeCallFailure(error) : { kind: "internal", message: "The event failed." });
     }
     return io.signal?.aborted === true ? CLI_WATCH_EXIT_CODES.cancelled : CLI_WATCH_EXIT_CODES.complete;
   };

@@ -1,22 +1,32 @@
 import {
+  callFailureJson,
   CORS_EXPOSE_HEADERS,
   corsAllowHeaders,
   HTTP_CORS_ALLOW_METHODS,
   HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+  HTTP_STATUS,
   httpRejectionStatus,
   isAllowedOrigin,
   MCP_CORS_ALLOW_METHODS,
   MCP_CORS_DEFAULT_ALLOW_HEADERS,
   MCP_REJECTIONS,
   mergeVaryHeader,
+  normalizeRetryAfterSeconds,
   screenRequest,
 } from "@acid-cat/spec-ts";
-import type { AllowedOrigins, Rejection } from "@acid-cat/spec-ts";
+import type { AllowedOrigins, CallFailure, Rejection } from "@acid-cat/spec-ts";
 
 import { readBounded } from "./request-body.ts";
 
 export const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+export function callFailureResponse(failure: CallFailure): Response {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const retryAfter = normalizeRetryAfterSeconds(failure.kind, failure.retryAfterSeconds);
+  if (retryAfter !== undefined) headers["Retry-After"] = String(retryAfter);
+  return new Response(JSON.stringify(callFailureJson(failure)), { status: HTTP_STATUS[failure.kind], headers });
+}
 
 export function pathUnder(pathname: string, base: string): string | undefined {
   if (pathname !== base && !pathname.startsWith(`${base}/`)) return undefined;

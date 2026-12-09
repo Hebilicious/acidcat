@@ -1,17 +1,16 @@
 import { createHttpWebSocket, serveHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
-import { admitted, corsPreflight, jsonResponse, pathUnder, withCorsHeaders } from "@acid-cat/shared-ts/remote";
+import { admitted, callFailureResponse, corsPreflight, jsonResponse, pathUnder, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import {
   callFailure,
   HTTP_CAPABILITIES_STREAM_PATH,
-  HTTP_STATUS,
   httpCapabilityStateId,
   httpCapabilityStreamMessage,
   httpEventMessage,
-  httpStatus,
   isCallFailure,
   isHttpWsUpgrade,
   KEEPALIVE_MS,
+  normalizeCallFailure,
 } from "@acid-cat/spec-ts";
 import type { AllowedOrigins, CallFailure } from "@acid-cat/spec-ts";
 import { Cause, Effect, Exit, Layer, Scope, Stream } from "effect";
@@ -207,7 +206,7 @@ const openWsSession = <R, RO = never>(app: App.App<R>, options: Options<RO>, rel
         );
         if (started._tag === "Failure") {
           await closeSubScope();
-          return callFailure(started.failure.kind, started.failure.message);
+          return normalizeCallFailure(started.failure);
         }
         const stream = started.success;
         return {
@@ -229,7 +228,7 @@ const openWsSession = <R, RO = never>(app: App.App<R>, options: Options<RO>, rel
               } else {
                 const error = Cause.findErrorOption(result.cause);
                 if (error._tag === "Some" && error.value instanceof Session.CallFailed) {
-                  sink.onError(callFailure(error.value.kind, error.value.message));
+                  sink.onError(normalizeCallFailure(error.value));
                 } else {
                   sink.onError(callFailure("internal", "The event failed."));
                 }
@@ -271,7 +270,7 @@ const respond = <R, RO>(app: App.App<R>, request: Request, body: string, options
 
     if (request.method === "GET" && path === "/capabilities") {
       const listed = yield* session.capabilities.pipe(cancelOnAbort(request.signal));
-      if ("kind" in listed) return jsonResponse(HTTP_STATUS[listed.kind], { kind: listed.kind, message: listed.message });
+      if ("kind" in listed) return callFailureResponse(listed);
       return jsonResponse(200, listed);
     }
     if (request.method === "GET" && path === HTTP_CAPABILITIES_STREAM_PATH) {
@@ -280,11 +279,8 @@ const respond = <R, RO>(app: App.App<R>, request: Request, body: string, options
     const stateId = request.method === "GET" && path !== undefined ? httpCapabilityStateId(path) : undefined;
     if (stateId !== undefined) {
       const result = yield* Effect.result(session.readState(stateId)).pipe(cancelOnAbort(request.signal));
-      if ("kind" in result) return jsonResponse(HTTP_STATUS[result.kind], { kind: result.kind, message: result.message });
-      if (result._tag === "Failure") {
-        const { kind, message } = result.failure;
-        return jsonResponse(HTTP_STATUS[kind], { kind, message });
-      }
+      if ("kind" in result) return callFailureResponse(result);
+      if (result._tag === "Failure") return callFailureResponse(result.failure);
       return jsonResponse(200, result.success);
     }
     if (request.method === "GET" && path === "/events") {
@@ -301,12 +297,12 @@ const respond = <R, RO>(app: App.App<R>, request: Request, body: string, options
       input = body === "" ? {} : JSON.parse(body);
     } catch {
       const failure = yield* failureBeforeInput(app, session, route);
-      if (failure !== undefined) return jsonResponse(HTTP_STATUS[failure.kind], failure);
+      if (failure !== undefined) return callFailureResponse(failure);
       return jsonResponse(422, callFailure("invalid-input", "The request body is not JSON."));
     }
     if (route.kind === "event") return yield* subscribe(session, route.id, input, request, url, options, scope);
     const outcome = yield* session.invoke(route.id, input).pipe(cancelOnAbort(request.signal));
-    return jsonResponse(httpStatus(outcome), isCallFailure(outcome) ? { kind: outcome.kind, message: outcome.message } : outcome);
+    return isCallFailure(outcome) ? callFailureResponse(outcome) : jsonResponse(200, outcome);
   }).pipe(Effect.flatMap(decorateResponse(options.onResponse, request)), closeUnlessStreaming(scope));
 
 const failureBeforeInput = <R>(
@@ -372,10 +368,7 @@ const streamCapabilities = <R, RO = never>(
   Effect.gen(function* () {
     yield* closeWithServer(request, scope);
     const started = yield* Effect.result(session.observe.pipe(Scope.provide(scope)));
-    if (started._tag === "Failure") {
-      const { kind, message } = started.failure;
-      return jsonResponse(HTTP_STATUS[kind], { kind, message });
-    }
+    if (started._tag === "Failure") return callFailureResponse(started.failure);
     return yield* sseResponse(started.success, httpCapabilityStreamMessage.next, request, options, scope);
   });
 
@@ -398,9 +391,6 @@ const subscribe = <R, RO = never>(
         .subscribe(id, input, { ...(cursor === undefined ? {} : { cursor }), ...(maxAgeMs === undefined ? {} : { maxAgeMs }) })
         .pipe(Scope.provide(scope)),
     );
-    if (started._tag === "Failure") {
-      const { kind, message } = started.failure;
-      return jsonResponse(HTTP_STATUS[kind], { kind, message });
-    }
+    if (started._tag === "Failure") return callFailureResponse(started.failure);
     return yield* sseResponse(started.success, httpEventMessage.next, request, options, scope);
   });

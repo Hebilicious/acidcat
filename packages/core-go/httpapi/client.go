@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -278,7 +279,7 @@ func (c *Client) Capabilities(ctx context.Context) ([]acidcat.CapabilityAvailabi
 		return nil, cf
 	}
 	if status != http.StatusOK {
-		return nil, parseCallFailure(body)
+		return nil, parseCallFailure(body, resp.Header.Get("Retry-After"))
 	}
 	return parseCapabilityList(body)
 }
@@ -298,7 +299,7 @@ func (c *Client) StateValue(ctx context.Context, id string) (any, *acidcat.CallF
 		return nil, cf
 	}
 	if status != http.StatusOK {
-		return nil, parseCallFailure(body)
+		return nil, parseCallFailure(body, resp.Header.Get("Retry-After"))
 	}
 	return body, nil
 }
@@ -317,7 +318,7 @@ func (c *Client) openSSE(ctx context.Context, method, path string, body []byte, 
 		if rcf != nil {
 			return nil, nil, nil, rcf
 		}
-		return nil, nil, nil, parseCallFailure(parsed)
+		return nil, nil, nil, parseCallFailure(parsed, resp.Header.Get("Retry-After"))
 	}
 	if !strings.HasPrefix(resp.Header.Get("Content-Type"), facts.SSEMediaType) {
 		_ = resp.Body.Close()
@@ -373,7 +374,7 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 		return acidcat.CallFailureOutcome(cf)
 	}
 	if status != http.StatusOK {
-		return acidcat.CallFailureOutcome(parseCallFailure(body))
+		return acidcat.CallFailureOutcome(parseCallFailure(body, resp.Header.Get("Retry-After")))
 	}
 	obj, ok := body.(map[string]any)
 	if !ok {
@@ -478,7 +479,7 @@ func readSSEMessages(ctx context.Context, body io.Reader, onNext func(string) *a
 			if err := json.Unmarshal([]byte(data), &raw); err != nil {
 				end(notAnAnswer())
 			} else {
-				end(parseCallFailure(raw))
+				end(parseCallFailure(raw, ""))
 			}
 			ended = true
 		}
@@ -818,7 +819,7 @@ acked:
 					failAll = notAnAnswer()
 					goto done
 				}
-				cf := parseCallFailure(raw["payload"])
+				cf := parseCallFailure(raw["payload"], "")
 				clientConn.mu.Lock()
 				sub := clientConn.subscribers[id]
 				delete(clientConn.subscribers, id)
@@ -983,7 +984,19 @@ func readJSONResponse(ctx context.Context, resp *http.Response) (int, any, *acid
 	return resp.StatusCode, out, nil
 }
 
-func parseCallFailure(body any) *acidcat.CallFailure {
+func parseRetryAfterHeader(value string) (uint64, bool) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || !allASCIIDigits(trimmed) {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(trimmed, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func parseCallFailure(body any, retryAfterHeader string) *acidcat.CallFailure {
 	obj, ok := body.(map[string]any)
 	if !ok {
 		return notAnAnswer()
@@ -993,9 +1006,29 @@ func parseCallFailure(body any) *acidcat.CallFailure {
 	if !okK || !okM {
 		return notAnAnswer()
 	}
-	switch acidcat.Kind(kindStr) {
-	case acidcat.KindCancelled, acidcat.KindUnknownCapability, acidcat.KindUnavailable, acidcat.KindInvalidInput, acidcat.KindInternal:
-		return acidcat.NewCallFailure(acidcat.Kind(kindStr), msg)
+	kind := acidcat.Kind(kindStr)
+	switch kind {
+	case acidcat.KindCancelled,
+		acidcat.KindUnknownCapability,
+		acidcat.KindUnavailable,
+		acidcat.KindInvalidInput,
+		acidcat.KindUnauthenticated,
+		acidcat.KindForbidden,
+		acidcat.KindRateLimited,
+		acidcat.KindInternal:
+		cf := acidcat.NewCallFailure(kind, msg)
+		if rawRetry, exists := obj["retryAfterSeconds"]; exists && rawRetry != nil {
+			num, okNum := rawRetry.(float64)
+			if !okNum || math.IsNaN(num) || math.IsInf(num, 0) || num < 0 || math.Trunc(num) != num || num > 9007199254740991.0 {
+				return notAnAnswer()
+			}
+			cf.WithRetryAfterSeconds(uint64(num))
+		} else if kind.SupportsRetryAfter() {
+			if seconds, okHdr := parseRetryAfterHeader(retryAfterHeader); okHdr {
+				cf.WithRetryAfterSeconds(seconds)
+			}
+		}
+		return cf
 	default:
 		return notAnAnswer()
 	}

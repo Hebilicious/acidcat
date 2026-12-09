@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use acid_cat_core::{
-    App, Application, Availability, CapabilityDefinition, Defect, Emitted, EventDefinition,
-    FilterOp, Provider, Skill, Target, fail,
+    App, Application, Availability, CallFailure, CapabilityDefinition, Defect, Emitted,
+    EventDefinition, FilterOp, Kind, Provider, Skill, Target, fail, fail_call,
 };
 
 type Capability = acid_cat_core::Capability<Fixture>;
@@ -625,6 +625,26 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
         .capability_forwarded_when_given(
             &provider,
             Capability::new(
+                "fixture.guard",
+                "End with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+            )
+            .audience(EVERYWHERE)
+            .input::<GuardInput>()
+            .run(|GuardInput { kind, retry_after_seconds }, _| async move {
+                let kind = kind.into_kind();
+                let mut failure = CallFailure::new(
+                    kind,
+                    format!("Guard rejected with {}.", kind.as_str()),
+                );
+                if let Some(seconds) = retry_after_seconds {
+                    failure = failure.with_retry_after_seconds(seconds);
+                }
+                fail_call(failure)
+            }),
+        )
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new(
                 "fixture.hold",
                 "Hold until fixture.release releases the key, then return the key. While the call holds, fixture.held gives the key. With a marker, the call writes a file at that path when it starts to hold, and deletes the file when it ends.",
             )
@@ -813,6 +833,26 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
         )
         .event_forwarded_when_given(
             &provider,
+            Event::new(
+                "fixture.guarded",
+                "Refuse to start with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+            )
+            .audience(EVERYWHERE)
+            .input::<GuardInput>()
+            .try_subscribe(|GuardInput { kind, retry_after_seconds }, _| {
+                let kind = kind.into_kind();
+                let mut failure =
+                    CallFailure::new(kind, format!("Guard rejected event with {}.", kind.as_str()));
+                if let Some(seconds) = retry_after_seconds {
+                    failure = failure.with_retry_after_seconds(seconds);
+                }
+                Err::<futures::stream::Empty<Result<Emitted<acid_cat_core::NoPayload>, Defect>>, _>(
+                    failure,
+                )
+            }),
+        )
+        .event_forwarded_when_given(
+            &provider,
             Event::new("fixture.echoes", "Give one occurrence whose data is the input, then end.")
                 .audience(["cli"])
                 .input_schema::<Map<String, Value>>(json!({ "type": "object" }))
@@ -827,6 +867,31 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
         )
         .build()
         .unwrap_or_else(|problems| panic!("the fixture does not conform: {problems:?}"))
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+enum GuardKind {
+    Unauthenticated,
+    Forbidden,
+    RateLimited,
+}
+
+impl GuardKind {
+    fn into_kind(self) -> Kind {
+        match self {
+            GuardKind::Unauthenticated => Kind::Unauthenticated,
+            GuardKind::Forbidden => Kind::Forbidden,
+            GuardKind::RateLimited => Kind::RateLimited,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct GuardInput {
+    kind: GuardKind,
+    #[serde(rename = "retryAfterSeconds", default)]
+    retry_after_seconds: Option<u64>,
 }
 
 #[derive(Deserialize, JsonSchema)]

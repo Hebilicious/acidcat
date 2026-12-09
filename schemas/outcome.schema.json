@@ -30,8 +30,9 @@
       "type": "object",
       "required": ["kind", "message"],
       "properties": {
-        "kind": { "enum": ["cancelled", "unknown-capability", "unavailable", "invalid-input", "internal"] },
-        "message": { "type": "string" }
+        "kind": { "enum": ["cancelled", "unknown-capability", "unavailable", "invalid-input", "unauthenticated", "forbidden", "rate-limited", "internal"] },
+        "message": { "type": "string" },
+        "retryAfterSeconds": { "type": "integer", "minimum": 0 }
       },
       "additionalProperties": false
     }

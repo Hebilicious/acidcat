@@ -214,6 +214,17 @@ func blockIgnoringCancellation(ctx context.Context, marker *string) {
 	select {}
 }
 
+type guardKind string
+
+func (guardKind) AcidCatSchema() map[string]any {
+	return map[string]any{"type": "string", "enum": []any{"unauthenticated", "forbidden", "rate-limited"}}
+}
+
+type guardInput struct {
+	Kind              guardKind `json:"kind"`
+	RetryAfterSeconds *uint64   `json:"retryAfterSeconds,omitempty"`
+}
+
 type textPayload struct {
 	Text string `json:"text"`
 }
@@ -668,6 +679,18 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 			}),
 		)).
 		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, guardInput, acidcat.NoOutput, acidcat.NoFailure](
+				"fixture.guard", "End with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+			).Audience(everywhere...).Run(func(_ context.Context, in guardInput, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (acidcat.NoOutput, error) {
+				kind := acidcat.Kind(in.Kind)
+				cf := acidcat.NewCallFailure(kind, fmt.Sprintf("Guard rejected with %s.", kind))
+				if in.RetryAfterSeconds != nil {
+					cf.WithRetryAfterSeconds(*in.RetryAfterSeconds)
+				}
+				return acidcat.NoOutput{}, cf
+			}),
+		)).
+		Capability(wrapCap(provider,
 			acidcat.NewCapability[*Fixture, holdInput, keyPayload, acidcat.NoFailure](
 				"fixture.hold",
 				"Hold until fixture.release releases the key, then return the key. While the call holds, fixture.held gives the key. With a marker, the call writes a file at that path when it starts to hold, and deletes the file when it ends.",
@@ -855,6 +878,18 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 					return err
 				}
 				return acidcat.NewDefect("secret internal detail")
+			}),
+		)).
+		Event(wrapEvent(provider,
+			acidcat.NewEvent[*Fixture, guardInput, acidcat.NoPayload](
+				"fixture.guarded", "Refuse to start with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+			).Audience(everywhere...).TrySubscribe(func(_ context.Context, in guardInput, _ *acidcat.Subscription[*Fixture]) (func(context.Context, func(acidcat.Emitted[acidcat.NoPayload]) error) error, error) {
+				kind := acidcat.Kind(in.Kind)
+				cf := acidcat.NewCallFailure(kind, fmt.Sprintf("Guard rejected event with %s.", kind))
+				if in.RetryAfterSeconds != nil {
+					cf.WithRetryAfterSeconds(*in.RetryAfterSeconds)
+				}
+				return nil, cf
 			}),
 		)).
 		Event(wrapEvent(provider,

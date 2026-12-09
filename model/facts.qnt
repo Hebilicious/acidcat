@@ -3,7 +3,16 @@
 module facts {
   type RpcCode = NoCode | Code(int)
 
-  pure val CALL_FAILURE_KINDS: List[str] = ["cancelled", "unknown-capability", "unavailable", "invalid-input", "internal"]
+  pure val CALL_FAILURE_KINDS: List[str] = [
+    "cancelled",
+    "unknown-capability",
+    "unavailable",
+    "invalid-input",
+    "unauthenticated",
+    "forbidden",
+    "rate-limited",
+    "internal",
+  ]
 
   pure val CLI_EXIT_CODES: List[(str, int)] = [
     ("value", 0),
@@ -12,6 +21,9 @@ module facts {
     ("invalid-input", 3),
     ("unavailable", 4),
     ("internal", 5),
+    ("unauthenticated", 6),
+    ("forbidden", 7),
+    ("rate-limited", 8),
     ("cancelled", 130),
   ]
 
@@ -28,6 +40,9 @@ module facts {
   pure val HTTP_STATUS: List[(str, int)] = [
     ("unknown-capability", 404),
     ("invalid-input", 422),
+    ("unauthenticated", 401),
+    ("forbidden", 403),
+    ("rate-limited", 429),
     ("unavailable", 503),
     ("cancelled", 409),
     ("internal", 500),

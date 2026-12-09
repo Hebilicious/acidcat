@@ -1,4 +1,5 @@
 import { derivedFrom } from "@acid-cat/shared-ts/forward";
+import { normalizeCallFailure } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure } from "@acid-cat/spec-ts";
 import { Effect, Schema } from "effect";
 import type { Stream, SubscriptionRef } from "effect";
@@ -336,7 +337,7 @@ export function forward<const D extends Forwarded, R>(declaration: D, provider?:
 
 const notInput = "input: The input does not agree with the input schema.";
 
-const callFailed = ({ kind, message }: CallFailed): PipelineError => ({ _tag: "CallFailed", failure: { kind, message } });
+const callFailed = (error: CallFailed): PipelineError => ({ _tag: "CallFailed", failure: normalizeCallFailure(error) });
 
 function pipeline<In, Value, Error, R, RState>(parts: {
   readonly decode: (input: unknown) => Effect.Effect<In, string>;

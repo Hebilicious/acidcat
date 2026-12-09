@@ -455,7 +455,7 @@ const handler = httpHandler(aircon, {
 - The response has the refusal's status and headers and the JSON body `{ "message" }`. Keep internal data out of the message.
 - The status must be 400 to 599; otherwise `refuse` throws a `RangeError`. `isRefusal(value)` tests for a refusal.
 - On `mcpHandler`, also set `principal` from the same caller. Without it, two callers that poll the same event with the same input share one lease.
-- Pass `onResponse({ request, status, headers, context })` to `httpHandler` or `mcpHandler` to stamp response headers (such as `x-d1-bookmark` or `X-Request-Id`) after execution and before context disposal. Protocol `Content-Type` stays unchanged, `Vary` merges with CORS `Origin`, and `mcpHandshake` forwards custom headers.
+- Pass `onResponse({ request, status, headers, context })` to `httpHandler` or `mcpHandler` to stamp response headers (such as `x-d1-bookmark`, `X-Request-Id`, or `WWW-Authenticate` on 401) after execution and before context disposal. Protocol `Content-Type` stays unchanged, `Vary` merges with CORS `Origin`, and `mcpHandshake` forwards custom headers. On mixed-visibility targets, resolve caller identity in `createContext` without refusing anonymous requests and return `callFailure("unauthenticated" | "forbidden" | "rate-limited", message, { retryAfterSeconds })` from protected capabilities or events; `retryAfterSeconds` on `rate-limited` or `unavailable` is emitted automatically as HTTP `Retry-After` and preserved across MCP, WebSocket, CLI and forwarding.
 - The command line and MCP over stdio have one context for the whole program.
 
 ### Command line

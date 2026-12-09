@@ -685,3 +685,145 @@ func TestHTTPOnResponseAndDynamicClientHeaders(t *testing.T) {
 		t.Fatalf("expected invalid-input without secret leak, got %+v", badOut)
 	}
 }
+
+func TestHTTPMixedVisibilityAuthAndRateLimit(t *testing.T) {
+	type authCtx struct {
+		role string
+	}
+	type okOut struct {
+		OK bool `json:"ok"`
+	}
+
+	app, err := acidcat.NewApp[*authCtx]().
+		Title("Mixed").
+		Target("api", "http").
+		Capability(
+			acidcat.NewCapability[*authCtx, acidcat.NoInput, okOut, acidcat.NoFailure]("mixed.public", "Public.").
+				Audience("api").
+				Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[*authCtx, acidcat.NoFailure]) (okOut, error) {
+					return okOut{OK: true}, nil
+				}),
+		).
+		Capability(
+			acidcat.NewCapability[*authCtx, acidcat.NoInput, okOut, acidcat.NoFailure]("mixed.me", "Authenticated.").
+				Audience("api").
+				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*authCtx, acidcat.NoFailure]) (okOut, error) {
+					if call.Context().role == "" {
+						return okOut{}, call.FailCall(acidcat.KindUnauthenticated, "Authentication required.")
+					}
+					return okOut{OK: true}, nil
+				}),
+		).
+		Capability(
+			acidcat.NewCapability[*authCtx, acidcat.NoInput, okOut, acidcat.NoFailure]("mixed.admin", "Admin only.").
+				Audience("api").
+				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*authCtx, acidcat.NoFailure]) (okOut, error) {
+					if call.Context().role == "" {
+						return okOut{}, call.FailCall(acidcat.KindUnauthenticated, "Authentication required.")
+					}
+					if call.Context().role != "admin" {
+						return okOut{}, call.FailCall(acidcat.KindForbidden, "Admin role required.")
+					}
+					return okOut{OK: true}, nil
+				}),
+		).
+		Capability(
+			acidcat.NewCapability[*authCtx, acidcat.NoInput, okOut, acidcat.NoFailure]("mixed.limited", "Rate limited.").
+				Audience("api").
+				Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[*authCtx, acidcat.NoFailure]) (okOut, error) {
+					return okOut{}, acidcat.NewCallFailure(acidcat.KindRateLimited, "Too many requests.").WithRetryAfterSeconds(30)
+				}),
+		).
+		Build()
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+
+	opts := httpapi.DefaultOptions()
+	opts.Base = "/api"
+	surface := httpapi.WithRequestContext(app, func(r *http.Request) (*authCtx, *remote.Refusal) {
+		role := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if role == r.Header.Get("Authorization") {
+			role = ""
+		}
+		return &authCtx{role: role}, nil
+	}, opts).OnResponse(func(h http.Header, _ *http.Request, status int, _ *authCtx) {
+		if status == http.StatusUnauthorized {
+			h.Set("WWW-Authenticate", `Bearer realm="api"`)
+		}
+	})
+
+	srv, err := remote.Serve("127.0.0.1:0", []remote.Route{{Prefix: "/api", Handler: surface}})
+	if err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	defer srv.Close()
+
+	var mu sync.Mutex
+	role := ""
+	var lastStatus int
+	var lastHeaders http.Header
+
+	baseClient, err := httpapi.NewClient(srv.URL() + "/api")
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	client := baseClient.
+		DynamicHeaders(func(_ context.Context) http.Header {
+			mu.Lock()
+			r := role
+			mu.Unlock()
+			if r == "" {
+				return nil
+			}
+			return http.Header{"Authorization": {"Bearer " + r}}
+		}).
+		OnResponse(func(_ context.Context, status int, h http.Header) {
+			mu.Lock()
+			lastStatus = status
+			lastHeaders = h
+			mu.Unlock()
+		})
+
+	listed, cf := client.Capabilities(context.Background())
+	if cf != nil || len(listed) != 4 {
+		t.Fatalf("expected 4 listed capabilities, got %d cf=%v", len(listed), cf)
+	}
+	if out := client.Invoke(context.Background(), "mixed.public", map[string]any{}); out.Kind != acidcat.OutcomeValue {
+		t.Fatalf("expected public ok, got %+v", out)
+	}
+
+	if out := client.Invoke(context.Background(), "mixed.me", map[string]any{}); out.Kind != acidcat.OutcomeCallFailure || out.CallFailure.Kind != acidcat.KindUnauthenticated {
+		t.Fatalf("expected unauthenticated, got %+v", out)
+	}
+	if lastStatus != http.StatusUnauthorized || lastHeaders.Get("WWW-Authenticate") != `Bearer realm="api"` {
+		t.Fatalf("expected 401 with WWW-Authenticate, got %d %q", lastStatus, lastHeaders.Get("WWW-Authenticate"))
+	}
+
+	mu.Lock()
+	role = "user"
+	mu.Unlock()
+	if out := client.Invoke(context.Background(), "mixed.me", map[string]any{}); out.Kind != acidcat.OutcomeValue {
+		t.Fatalf("expected authenticated ok, got %+v", out)
+	}
+	if out := client.Invoke(context.Background(), "mixed.admin", map[string]any{}); out.Kind != acidcat.OutcomeCallFailure || out.CallFailure.Kind != acidcat.KindForbidden {
+		t.Fatalf("expected forbidden, got %+v", out)
+	}
+	if lastStatus != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", lastStatus)
+	}
+
+	mu.Lock()
+	role = "admin"
+	mu.Unlock()
+	if out := client.Invoke(context.Background(), "mixed.admin", map[string]any{}); out.Kind != acidcat.OutcomeValue {
+		t.Fatalf("expected admin ok, got %+v", out)
+	}
+
+	if out := client.Invoke(context.Background(), "mixed.limited", map[string]any{}); out.Kind != acidcat.OutcomeCallFailure || out.CallFailure.Kind != acidcat.KindRateLimited || out.CallFailure.RetryAfterSeconds == nil || *out.CallFailure.RetryAfterSeconds != 30 {
+		t.Fatalf("expected rate-limited with retryAfterSeconds 30, got %+v", out)
+	}
+	if lastStatus != http.StatusTooManyRequests || lastHeaders.Get("Retry-After") != "30" {
+		t.Fatalf("expected 429 with Retry-After 30, got %d %q", lastStatus, lastHeaders.Get("Retry-After"))
+	}
+}

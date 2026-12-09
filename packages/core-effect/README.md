@@ -567,7 +567,7 @@ A poll lease or webhook subscription keeps the services, and so the caller, of t
 
 `Mcp.handle(app, request, options)` and `Http.handle(app, request, options)` answer one request for a host that builds the services itself. Give `Remote.IncomingRequest` the value `Remote.headOf(request)`. For poll and webhook delivery, use `Mcp.makeHandle` ([Poll delivery](#poll-delivery)).
 
-Pass `onResponse: ({ request, status, headers }) => Effect.Effect<void, never, R>` to `Http.toWebHandler`, `Http.handle`, `Mcp.toWebHandler`, `Mcp.handle`, `Mcp.makeHandle`, or `Mcp.withEvents` to stamp response headers from per-request services after execution and before the scope closes. Protocol `Content-Type` stays unchanged, `Vary` merges with CORS `Origin`, and `Mcp.withHandshake` forwards custom headers.
+Pass `onResponse: ({ request, status, headers }) => Effect.Effect<void, never, R>` to `Http.toWebHandler`, `Http.handle`, `Mcp.toWebHandler`, `Mcp.handle`, `Mcp.makeHandle`, or `Mcp.withEvents` to stamp response headers (such as `x-d1-bookmark` or `WWW-Authenticate` on 401) from per-request services after execution and before the scope closes. Protocol `Content-Type` stays unchanged, `Vary` merges with CORS `Origin`, and `Mcp.withHandshake` forwards custom headers. On mixed-visibility targets, resolve optional caller identity in the per-request layer without refusing anonymous requests and fail protected capabilities or events with `new Session.CallFailed(callFailure("unauthenticated" | "forbidden" | "rate-limited", message, { retryAfterSeconds }))`; `retryAfterSeconds` on `rate-limited` or `unavailable` is emitted automatically as HTTP `Retry-After` and preserved across MCP, WebSocket, CLI and forwarding.
 
 ### Command line
 

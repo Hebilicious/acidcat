@@ -2,11 +2,12 @@ import { appendHeaderEntries, broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverB
 import { HttpWsPool } from "@acid-cat/shared-ts/http-ws-client";
 import type { WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
 import {
-  CALL_FAILURE_KINDS,
   callFailure,
   HTTP_CAPABILITIES_STREAM_PATH,
   HTTP_CAPABILITY_STATE_SUFFIX,
   isOccurrence,
+  normalizeCallFailure,
+  parseCallFailure,
   parseCapabilityUpdate,
   SSE_MEDIA_TYPE,
 } from "@acid-cat/spec-ts";
@@ -113,7 +114,7 @@ export function make(base: string, options: ClientOptions = {}): Client {
     Effect.gen(function* () {
       const answer = yield* send("GET", "/capabilities", undefined);
       const body = yield* readJson(answer);
-      if (answer.status !== 200) return yield* new CallFailed(failureOf(body));
+      if (answer.status !== 200) return yield* new CallFailed(failureOf(body, answer.headers["retry-after"]));
       const listed = Schema.decodeUnknownOption(CapabilityList)(body);
       if (Option.isNone(listed)) return yield* new CallFailed(notAnAnswer);
       return listed.value.map((item): Listed => (item.available ? { id: item.id, available: true } : { id: item.id, available: false, reason: item.reason }));
@@ -125,10 +126,10 @@ export function make(base: string, options: ClientOptions = {}): Client {
       Effect.gen(function* () {
         const answer = yield* send("POST", `/capabilities/${encodeURIComponent(id)}`, input);
         const body = yield* readJson(answer);
-        if (answer.status !== 200) return failureOf(body);
+        if (answer.status !== 200) return failureOf(body, answer.headers["retry-after"]);
         return Option.getOrElse(Schema.decodeUnknownOption(CallResult)(body), () => notAnAnswer);
       }),
-    ).pipe(Effect.catch((failed) => Effect.succeed({ kind: failed.kind, message: failed.message })));
+    ).pipe(Effect.catch((failed) => Effect.succeed(normalizeCallFailure(failed))));
 
   const openSse = <A>(
     method: "GET" | "POST",
@@ -139,7 +140,7 @@ export function make(base: string, options: ClientOptions = {}): Client {
   ): Effect.Effect<Stream.Stream<A, CallFailed>, CallFailed, Scope.Scope> =>
     Effect.gen(function* () {
       const answer = yield* send(method, path, body, extra);
-      if (answer.status !== 200) return yield* new CallFailed(failureOf(yield* readJson(answer)));
+      if (answer.status !== 200) return yield* new CallFailed(failureOf(yield* readJson(answer), answer.headers["retry-after"]));
       const mediaType = (answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
       if (mediaType !== SSE_MEDIA_TYPE) return yield* new CallFailed(notAnAnswer);
       return parse(answer.stream);
@@ -166,7 +167,7 @@ export function make(base: string, options: ClientOptions = {}): Client {
       Effect.gen(function* () {
         const answer = yield* send("GET", `/capabilities/${encodeURIComponent(id)}${HTTP_CAPABILITY_STATE_SUFFIX}`, undefined);
         const body = yield* readJson(answer);
-        if (answer.status !== 200) return yield* new CallFailed(failureOf(body));
+        if (answer.status !== 200) return yield* new CallFailed(failureOf(body, answer.headers["retry-after"]));
         return body;
       }),
     );
@@ -216,8 +217,6 @@ const subscribeWebSocket = (
     return Stream.fromQueue(queue).pipe(Stream.ensuring(Effect.sync(() => started.cancel())));
   });
 
-const CallFailureSchema = Schema.Struct({ kind: Schema.Literals(CALL_FAILURE_KINDS), message: Schema.String });
-
 const CallResult = Schema.Union([Schema.Struct({ ok: Schema.Literal(true), value: Schema.Json }), Schema.Struct({ ok: Schema.Literal(false), error: Schema.Json })]);
 
 const CapabilityList = Schema.Array(
@@ -231,8 +230,8 @@ const isHeaderValue = (text: string): boolean => /^[\t\x20-\x7e]*$/.test(text);
 
 const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
-function failureOf(body: unknown): CallFailure {
-  return Option.getOrElse(Schema.decodeUnknownOption(CallFailureSchema)(body), () => notAnAnswer);
+function failureOf(body: unknown, retryAfter?: string | null): CallFailure {
+  return parseCallFailure(body, retryAfter) ?? notAnAnswer;
 }
 
 const readJson = (answer: HttpClientResponse.HttpClientResponse): Effect.Effect<unknown, CallFailed> =>

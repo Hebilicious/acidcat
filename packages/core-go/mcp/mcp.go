@@ -446,11 +446,24 @@ func heartbeatGrant(params map[string]any, deployment time.Duration) (time.Durat
 }
 
 func subscribeError(failure *acidcat.CallFailure) *rpcError {
+	retryData := func(kind string) map[string]any {
+		data := map[string]any{"kind": kind}
+		if seconds, ok := failure.EffectiveRetryAfterSeconds(); ok {
+			data["retryAfterSeconds"] = seconds
+		}
+		return data
+	}
 	switch failure.Kind {
 	case acidcat.KindUnknownCapability:
 		return newRPCError(codeNotFound, failure.Message).withData(map[string]any{"kind": "event"})
+	case acidcat.KindUnauthenticated:
+		return newRPCError(codeForbidden, failure.Message).withData(map[string]any{"kind": "unauthenticated"})
+	case acidcat.KindForbidden:
+		return newRPCError(codeForbidden, failure.Message).withData(map[string]any{"kind": "forbidden"})
+	case acidcat.KindRateLimited:
+		return newRPCError(codeResourceExhausted, failure.Message).withData(retryData("rate-limited"))
 	case acidcat.KindUnavailable:
-		return newRPCError(codeInternal, failure.Message).withData(map[string]any{"kind": "unavailable"})
+		return newRPCError(codeInternal, failure.Message).withData(retryData("unavailable"))
 	case acidcat.KindInvalidInput:
 		return invalidParamsError(failure.Message)
 	default:

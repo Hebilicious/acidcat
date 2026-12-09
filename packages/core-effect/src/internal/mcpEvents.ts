@@ -11,7 +11,7 @@ import {
   mcpHeartbeatGrant,
   mcpSubscribeError,
 } from "@acid-cat/spec-ts";
-import type { CallFailure, CatalogDocument, JsonObject, Occurrence } from "@acid-cat/spec-ts";
+import type { CatalogDocument, JsonObject, Occurrence } from "@acid-cat/spec-ts";
 import { Effect, Schema, Stream } from "effect";
 import type { Option, Scope } from "effect";
 
@@ -160,8 +160,7 @@ export const answer = <R>(session: Session.Session<R>, request: RevisionRequest,
     const maxAge = maxAgeOf(params.success.maxAgeMs);
     const started = yield* Effect.result(session.subscribe(name, params.success.arguments ?? {}, resumeOf(cursor, maxAge)));
     if (started._tag === "Failure") {
-      const failure: CallFailure = { kind: started.failure.kind, message: started.failure.message };
-      return message(errorMessage(request.id, mcpSubscribeError(failure)));
+      return message(errorMessage(request.id, mcpSubscribeError(started.failure)));
     }
     const heartbeatMs = mcpHeartbeatGrant(params.success.heartbeatMs, options.defaultHeartbeatMs);
     return { _tag: "Stream", messages: streamMessages(request.id, started.success, heartbeatMs) };

@@ -2,6 +2,7 @@ import { checkCommandPaths, takenFlags } from "@acid-cat/shared-ts/cli-commands"
 import { filled, outputErrors, outputFlagHelp, outputRun, programArguments, ui } from "@acid-cat/shared-ts/cli-output";
 import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/shared-ts/cli-output.generated";
 import {
+  callFailureJson,
   CLI_EXIT_CODES,
   CLI_RESUME_FLAGS,
   CLI_WATCH_EXIT_CODES,
@@ -916,7 +917,7 @@ function isJsonText(text: string): boolean {
 const writeCallFailure = (failure: CallFailure) =>
   Effect.gen(function* () {
     const { form, ui } = yield* Presentation;
-    yield* Console.error(form === "json" ? JSON.stringify({ kind: failure.kind, message: failure.message }) : `${ui.error("error")} (${failure.kind}): ${failure.message}`);
+    yield* Console.error(form === "json" ? JSON.stringify(callFailureJson(failure)) : `${ui.error("error")} (${failure.kind}): ${failure.message}`);
   });
 
 const printFailure = (failure: CallFailure, code: number) =>

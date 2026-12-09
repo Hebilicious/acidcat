@@ -315,3 +315,70 @@ test("the MCP endpoints answer CORS preflight and echo Access-Control-Allow-Orig
     await corsApi.dispose();
   }
 });
+
+test("the MCP surface supports mixed-visibility per-capability auth and rate-limiting without blocking tools/list", async () => {
+  const guarded = mcpApi({ adminToken: "admin-secret", powerLimit: 1 });
+  const ToolCallResponse = z.object({
+    result: z.object({
+      isError: z.boolean().optional(),
+      content: z.array(z.object({ text: z.string() })),
+    }),
+  });
+  const callMcp = (method: string, params: Record<string, unknown>, extraHeaders: Record<string, string> = {}) =>
+    guarded.handler(
+      new Request("http://localhost/capabilities/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": "2026-07-28",
+          "Mcp-Method": method,
+          ...(typeof params.name === "string" ? { "Mcp-Name": params.name } : {}),
+          ...extraHeaders,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method,
+          params: {
+            ...params,
+            _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} },
+          },
+        }),
+      }),
+    );
+  try {
+    const listed = await callMcp("tools/list", {});
+    assert.equal(listed.status, 200);
+    const status = await callMcp("tools/call", { name: "aircon.status.get", arguments: {} });
+    assert.equal(status.status, 200);
+    assert.equal(ToolCallResponse.parse(await status.json()).result.isError, undefined);
+
+    const callPower = (token?: string) =>
+      callMcp(
+        "tools/call",
+        { name: "aircon.power.set", arguments: { on: true } },
+        { "Mcp-Param-On": "true", ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }) },
+      );
+
+    const unauth = await callPower();
+    const unauthRes = ToolCallResponse.parse(await unauth.json()).result;
+    assert.equal(unauthRes.isError, true);
+    assert.partialDeepStrictEqual(JSON.parse(unauthRes.content[0]?.text ?? "{}"), { kind: "unauthenticated" });
+
+    const forb = await callPower("guest");
+    const forbRes = ToolCallResponse.parse(await forb.json()).result;
+    assert.equal(forbRes.isError, true);
+    assert.partialDeepStrictEqual(JSON.parse(forbRes.content[0]?.text ?? "{}"), { kind: "forbidden" });
+
+    const allowed = await callPower("admin-secret");
+    assert.equal(ToolCallResponse.parse(await allowed.json()).result.isError, undefined);
+
+    const limited = await callPower("admin-secret");
+    const limitedRes = ToolCallResponse.parse(await limited.json()).result;
+    assert.equal(limitedRes.isError, true);
+    assert.partialDeepStrictEqual(JSON.parse(limitedRes.content[0]?.text ?? "{}"), { kind: "rate-limited", retryAfterSeconds: 60 });
+  } finally {
+    await guarded.dispose();
+  }
+});

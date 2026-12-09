@@ -132,6 +132,54 @@ export async function assertCapabilityStream(context: TestContext, program: read
   assert.equal(ended.done, true);
 }
 
+export async function assertMixedVisibilityHttpSurface(send: (request: Request) => Promise<Response>): Promise<void> {
+  const listed = await send(new Request("http://localhost/api/capabilities"));
+  assert.equal(listed.status, 200);
+  const status = await send(new Request("http://localhost/api/capabilities/aircon.status.get", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
+  assert.equal(status.status, 200);
+
+  const postPower = (token?: string) =>
+    send(
+      new Request("http://localhost/api/capabilities/aircon.power.set", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }) },
+        body: JSON.stringify({ on: true }),
+      }),
+    );
+
+  const unauth = await postPower();
+  assert.equal(unauth.status, 401);
+  assert.equal(unauth.headers.get("WWW-Authenticate"), 'Bearer realm="aircon"');
+  assert.partialDeepStrictEqual(await unauth.json(), { kind: "unauthenticated" });
+
+  const forb = await postPower("guest");
+  assert.equal(forb.status, 403);
+  assert.partialDeepStrictEqual(await forb.json(), { kind: "forbidden" });
+
+  const okResp = await postPower("admin-secret");
+  assert.equal(okResp.status, 200);
+  assert.deepEqual(await okResp.json(), { ok: true, value: null });
+
+  const limited = await postPower("admin-secret");
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("Retry-After"), "60");
+  assert.partialDeepStrictEqual(await limited.json(), { kind: "rate-limited", retryAfterSeconds: 60 });
+}
+
+export async function assertMixedVisibilityAuthAndRateLimit(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
+  const server = await startServer(context, program, { env: { ...process.env, AIRCON_ADMIN_TOKEN: "admin-secret", AIRCON_POWER_LIMIT: "1" } });
+  const base = server.url.replace(/\/api$/, "");
+  await assertMixedVisibilityHttpSurface((request) => {
+    const url = new URL(request.url);
+    return fetch(`${base}${url.pathname}${url.search}`, {
+      method: request.method,
+      headers: request.headers,
+      ...(request.method === "POST" ? { body: request.body, duplex: "half" } : {}),
+    });
+  });
+  assert.equal(await server.interrupt(), 0);
+}
+
 const SERVE_HELP = "Usage: aircon serve [--port <integer>]\n\nServe the unit to the command lines of other machines, until the program stops.\n";
 
 export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {

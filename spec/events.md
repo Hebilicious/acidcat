@@ -17,6 +17,9 @@ The client gives the id of the event and an input. It can also give a cursor (se
   | `unknown-capability` | The id is not an event in the catalog of the target |
   | `unavailable` | The provider cannot start the subscription now. The message gives the reason |
   | `invalid-input` | The input does not agree with the input schema of the event, or `maxAgeMs` is not valid |
+  | `unauthenticated` | The caller is not authenticated for this event |
+  | `forbidden` | The caller is not allowed to follow this event |
+  | `rate-limited` | The caller made too many requests |
   | `internal` | All other problems |
 
   If more than one kind applies, use the first kind in the table. The rules for the messages of call failures apply.

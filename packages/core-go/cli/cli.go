@@ -26,6 +26,9 @@ const (
 	ExitInvalidInput      = facts.ExitInvalidInput
 	ExitUnavailable       = facts.ExitUnavailable
 	ExitInternal          = facts.ExitInternal
+	ExitUnauthenticated   = facts.ExitUnauthenticated
+	ExitForbidden         = facts.ExitForbidden
+	ExitRateLimited       = facts.ExitRateLimited
 	ExitCancelled         = facts.ExitCancelled
 )
 
@@ -901,6 +904,12 @@ func (p *printer) callFailure(ioCfg *CLIIO, cf *acidcat.CallFailure) int {
 		return ExitUnavailable
 	case acidcat.KindInternal:
 		return ExitInternal
+	case acidcat.KindUnauthenticated:
+		return ExitUnauthenticated
+	case acidcat.KindForbidden:
+		return ExitForbidden
+	case acidcat.KindRateLimited:
+		return ExitRateLimited
 	case acidcat.KindCancelled:
 		return ExitCancelled
 	default:

@@ -1,14 +1,13 @@
-import { App, Capability, Http, Mcp, Session } from "@acid-cat/core-effect";
+import { App, Capability, Http, Mcp, Remote, Session } from "@acid-cat/core-effect";
 import type { Provider } from "@acid-cat/core-effect";
 import * as NodeServer from "@acid-cat/core-effect/NodeServer";
 import * as Skill from "@acid-cat/core-effect/Skill";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeStdio from "@effect/platform-node/NodeStdio";
-import { Console, Context, Effect, Option, SubscriptionRef } from "effect";
+import { Console, Context, Effect, Layer, Option, SubscriptionRef } from "effect";
 
 import * as catalog from "./catalog.generated.ts";
-import { onlineStatus, unitApp } from "./unit.ts";
-import type { Unit } from "./unit.ts";
+import { onlineStatus, RequestAuth, Unit, unitApp } from "./unit.ts";
 
 export * from "./unit.ts";
 
@@ -29,26 +28,61 @@ const statusExport = Capability.make({
   run: ({ path }) => Effect.flatMap(Effect.flatMap(onlineStatus, SubscriptionRef.get), (status) => written(path, status)),
 });
 
+const adminToken = process.env.AIRCON_ADMIN_TOKEN;
+const powerLimitRaw = process.env.AIRCON_POWER_LIMIT;
+const powerLimit = powerLimitRaw !== undefined && /^\d+$/.test(powerLimitRaw) ? Number(powerLimitRaw) : undefined;
+
+const requestAuthLayer = Layer.effect(
+  RequestAuth,
+  Remote.IncomingRequest.use((request) =>
+    Effect.sync(() => {
+      const auth = request.headers.get("Authorization") ?? "";
+      return { role: auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : undefined };
+    }),
+  ),
+);
+
 const serverRun = Capability.make({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
   run: ({ port }) =>
-    Effect.flatMap(Session.Application, (application) =>
-      NodeServer.serveUntilCancelled(
-        {
-          "/api": Http.toWebHandler(application, {
-            target: "api",
-            base: "/api",
-            onResponse: ({ request, headers }) =>
-              Effect.sync(() => {
-                const requestId = request.headers.get("X-Request-Id");
-                if (requestId !== null) headers.set("X-Request-Id", requestId);
-              }),
-          }),
-        },
+    Effect.gen(function* () {
+      const application = yield* Session.Application;
+      const unit = yield* Effect.serviceOption(Unit);
+      const api =
+        adminToken !== undefined && Option.isSome(unit)
+          ? Http.toWebHandler(
+              aircon,
+              Layer.merge(
+                Layer.succeed(Unit, { ...unit.value, adminToken, powerLimit }),
+                requestAuthLayer,
+              ),
+              {
+                target: "api",
+                base: "/api",
+                services: "per-request",
+                onResponse: ({ request, status, headers }) =>
+                  Effect.sync(() => {
+                    const requestId = request.headers.get("X-Request-Id");
+                    if (requestId !== null) headers.set("X-Request-Id", requestId);
+                    if (status === 401) headers.set("WWW-Authenticate", 'Bearer realm="aircon"');
+                  }),
+              },
+            )
+          : Http.toWebHandler(application, {
+              target: "api",
+              base: "/api",
+              onResponse: ({ request, headers }) =>
+                Effect.sync(() => {
+                  const requestId = request.headers.get("X-Request-Id");
+                  if (requestId !== null) headers.set("X-Request-Id", requestId);
+                }),
+            });
+      return yield* NodeServer.serveUntilCancelled(
+        { "/api": api },
         { ...(socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }), listening: ({ url }) => Console.error(`${url}/api`) },
-      ),
-    ),
+      );
+    }),
 });
 
 const mcpServe = Capability.make({
