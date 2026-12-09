@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.6.0...packages/core-go/v0.7.0) (2026-12-09)
+
+
+### Features
+
+* **cores:** support TLS 1.3 and custom listeners on native remote servers ([#399](https://github.com/Hebilicious/acidcat/issues/399)) ([3af90af](https://github.com/Hebilicious/acidcat/commit/3af90af622f3ab55545b9b6f80b90167ce4e3eb0))
+
+
+### Bug Fixes
+
+* **core-go:** require catalog/go v0.7.0 and verify Go module versions ([#389](https://github.com/Hebilicious/acidcat/issues/389)) ([7ad6986](https://github.com/Hebilicious/acidcat/commit/7ad69867521df436f7690de59c812198cf397300))
+* **cores:** validate MCP skill files per served target instead of App.Build ([#392](https://github.com/Hebilicious/acidcat/issues/392)) ([f2c588e](https://github.com/Hebilicious/acidcat/commit/f2c588ef057faa0ee3534a447aef83a84bb149ee))
+
 ## [0.6.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.5.0...packages/core-go/v0.6.0) (2026-12-09)
 
 

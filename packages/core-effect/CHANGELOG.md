@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.38.0...@acid-cat/core-effect@0.39.0) (2026-12-09)
+
+
+### Features
+
+* **cores:** support TLS 1.3 and custom listeners on native remote servers ([#399](https://github.com/Hebilicious/acidcat/issues/399)) ([3af90af](https://github.com/Hebilicious/acidcat/commit/3af90af622f3ab55545b9b6f80b90167ce4e3eb0))
+
 ## [0.38.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.37.0...@acid-cat/core-effect@0.38.0) (2026-12-09)
 
 

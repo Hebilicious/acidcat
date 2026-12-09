@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.38.0...@acid-cat/cli@0.39.0) (2026-12-09)
+
+
+### Miscellaneous Chores
+
+* **@acid-cat/cli:** Synchronize npm versions
+
 ## [0.38.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.37.0...@acid-cat/cli@0.38.0) (2026-12-09)
 
 
