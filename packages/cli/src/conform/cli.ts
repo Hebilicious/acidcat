@@ -368,6 +368,16 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const output = parseJson(result.stdout);
       expect(isDeepStrictEqual(output, expected), `standard output: expected ${JSON.stringify(expected)}, got ${JSON.stringify(output)}`);
     });
+    check("an optional object or repeated flag given an empty JSON object or array keeps that value", `${RULE}#commands`, async (signal) => {
+      const [flags, read] = await Promise.all([
+        call(signal, "fixture", "flags", "--mode", "fast", "--extra", "{}", "--steps", "[]", "--tags", "[]"),
+        call(signal, "fixture", "read", "--text", "ok", "--data", "{}"),
+      ]);
+      expectEqual(flags.code, 0, "fixture flags exit code");
+      expectEqual(parseJson(flags.stdout), { mode: "fast", extra: {}, steps: [], tags: [] }, "fixture flags output");
+      expectEqual(read.code, 0, "fixture read exit code");
+      expectEqual(parseJson(read.stdout), { text: "ok", data: {} }, "fixture read output");
+    });
     check("a required repeated flag must occur at least once, and gives its items", `${RULE}#commands`, async (signal) => {
       await expectUsageError(call(signal, "fixture", "repeat"), 3);
       const result = await call(signal, "fixture", "repeat", "--items", "a", "--items", "b");
@@ -386,6 +396,10 @@ export async function checkCli(command: readonly string[], options: { readonly d
       } finally {
         await rm(directory, { recursive: true, force: true });
       }
+    });
+    check("a capability or event without an input schema rejects a non-object JSON input", "spec/catalog.md#capabilities", async (signal) => {
+      await expectUsageError(call(signal, "call", "fixture.crash", "[]"), 3);
+      await expectUsageError(watch(signal, "watch", "fixture.broken", "[]"), 3);
     });
     check("a flag takes the next argument as its value, also when it starts with -", `${RULE}#commands`, async (signal) => {
       const result = await call(signal, "fixture", "echo", "--text", "-x");

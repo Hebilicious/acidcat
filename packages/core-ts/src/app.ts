@@ -147,7 +147,10 @@ function decoderOf<Context, Input, Value, Failures, State, Id extends string>(
 ): Decode<Context> {
   if (declaration.input === undefined) {
     const { run } = declaration;
-    return () => Promise.resolve({ start: (call) => run({}, call) });
+    return (input) =>
+      Promise.resolve(
+        isJsonObject(input) ? { start: (call) => run({}, call) } : { issues: [{ message: "Expected an object." }] },
+      );
   }
   const { input: schema, run } = declaration;
   return async (input) => {
@@ -266,7 +269,13 @@ export function defineEvent<Context, Input, Payload, Id extends string>(
 ): EventDefinition<Context, Input, Payload, Id> {
   if (declaration.input === undefined) {
     const { subscribe } = declaration;
-    return { ...declaration, decode: () => Promise.resolve({ start: (subscription) => subscribe({}, subscription) }) };
+    return {
+      ...declaration,
+      decode: (input) =>
+        Promise.resolve(
+          isJsonObject(input) ? { start: (subscription) => subscribe({}, subscription) } : { issues: [{ message: "Expected an object." }] },
+        ),
+    };
   }
   const { input: schema, subscribe } = declaration;
   return {

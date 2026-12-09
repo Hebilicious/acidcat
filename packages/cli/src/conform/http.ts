@@ -84,6 +84,7 @@ export async function checkHttp(base: string, options: { readonly maximumBytes: 
   });
   for (const [name, id, input, status, kind] of [
     ["invalid input has the status 422", "fixture.echo", { text: 1 }, 422, "invalid-input"],
+    ["a capability without an input schema rejects a non-object JSON input with 422", "fixture.crash", [], 422, "invalid-input"],
     ["a capability outside the target has the status 404", "fixture.hidden", {}, 404, "unknown-capability"],
     ["a defect has the status 500", "fixture.crash", {}, 500, "internal"],
   ] as const) {

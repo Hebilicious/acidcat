@@ -1,0 +1,46 @@
+language: "rust"
+layer: "automation"
+
+project:
+  title: "acid-cat-explore"
+  description: "Coverage-guided Ephyra explorer for AcidCat CLI, concurrent schedules and catalog libraries."
+
+tasks:
+  test:
+    description: "Verify Ephyra generators and shrinkers, and run the broken-fixture fault-detection gate."
+    command: "cargo"
+    args: ["test", "--test", "gate", "--", "--test-threads=1"]
+    inputs:
+      - "src/**/*"
+      - "tests/gate.rs"
+      - "helpers/**/*"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "/packages/core-rust/src/**/*"
+      - "/packages/core-rust/Cargo.toml"
+      - "/packages/catalog/rust/src/**/*"
+      - "/packages/catalog/rust/Cargo.toml"
+      - "/packages/cli/test/broken-fixture.ts"
+      - "/packages/cli/test/broken-fixture-program.ts"
+      - "/model/lifecycle/*.tla"
+    toolchains: ["system"]
+
+  run:
+    description: "Run the three Ephyra explorations (CLI, schedules, catalogs) within EPHYRA_BUDGET_MS."
+    command: "cargo"
+    args: ["test", "--test", "explore", "--", "--nocapture", "--test-threads=1"]
+    inputs: []
+    options:
+      cache: false
+      runInCI: false
+    toolchains: ["system"]
+
+  lint:
+    description: "Check Rust and Go formatting in explore/."
+    script: "cargo fmt --check && test -z \"$(gofmt -l helpers/catalog-go)\""
+    inputs:
+      - "src/**/*.rs"
+      - "tests/**/*.rs"
+      - "helpers/catalog-go/**/*.go"
+      - "Cargo.toml"
+    toolchains: ["system"]

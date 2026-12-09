@@ -261,6 +261,18 @@ func (s *Session[C]) internal(id string, defect Defect, message string) *CallFai
 	return NewCallFailure(KindInternal, message)
 }
 
+func isJSONObjectInput(input any) bool {
+	if m, ok := input.(map[string]any); ok {
+		return m != nil
+	}
+	raw, err := toJSONValue(input)
+	if err != nil {
+		return false
+	}
+	m, ok := raw.(map[string]any)
+	return ok && m != nil
+}
+
 func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 	if ctx == nil {
 		ctx = context.Background()
@@ -280,6 +292,8 @@ func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 		if issues := cap.input.Issues(input); issues != "" {
 			return CallFailureOutcome(NewCallFailure(KindInvalidInput, issues))
 		}
+	} else if !isJSONObjectInput(input) {
+		return CallFailureOutcome(NewCallFailure(KindInvalidInput, "input: Expected an object."))
 	}
 
 	callCtx, cancelCall := context.WithCancel(context.Background())
@@ -447,6 +461,8 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 		if issues := ev.input.Issues(input); issues != "" {
 			return eventSource{}, nil, NewCallFailure(KindInvalidInput, issues)
 		}
+	} else if !isJSONObjectInput(input) {
+		return eventSource{}, nil, NewCallFailure(KindInvalidInput, "input: Expected an object.")
 	}
 
 	subCtx, subCancel := context.WithCancel(context.Background())

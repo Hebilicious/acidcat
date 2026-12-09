@@ -1,0 +1,74 @@
+name: Explore
+
+on:
+  workflow_dispatch:
+    inputs:
+      budget_ms:
+        description: "Time budget per exploration in milliseconds"
+        default: "30000"
+        required: false
+        type: string
+      seed:
+        description: "Optional fixed seed for Ephyra"
+        default: ""
+        required: false
+        type: string
+  schedule:
+    - cron: "0 3 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: explore-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  explore:
+    name: Ephyra explorer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
+        with:
+          auto-install: true
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            packages/catalog/rust
+            packages/core-rust
+            explore
+          cache-workspace-crates: true
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: go-build-explore-${{ runner.os }}-${{ hashFiles('.prototools') }}-${{ hashFiles('packages/catalog/go/**', 'packages/core-go/**', 'explore/helpers/catalog-go/**') }}
+          restore-keys: go-build-explore-${{ runner.os }}-${{ hashFiles('.prototools') }}-
+
+      - name: Run generator, shrinker and broken-fixture gate
+        run: moon run explore:test
+
+      - name: Run Ephyra explorations
+        env:
+          EPHYRA_BUDGET_MS: ${{ inputs.budget_ms || '30000' }}
+          EPHYRA_SEED: ${{ inputs.seed || '' }}
+          EPHYRA_REPORT_JSON: explore/.ephyra/report.jsonl
+        run: |
+          mkdir -p explore/.ephyra
+          if [ -z "$EPHYRA_SEED" ]; then
+            unset EPHYRA_SEED
+          fi
+          moon run explore:run
+
+      - name: Upload Ephyra failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ephyra-artifacts
+          path: explore/.ephyra/
+          if-no-files-found: ignore
