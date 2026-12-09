@@ -14,68 +14,164 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
-    name: moon run verify
+  checks:
+    name: Checks & lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        # Moon compares the pull request with `main`, so it needs the full history.
         with:
           fetch-depth: 0
-
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
+      - uses: ./.github/actions/setup-ci
         with:
-          auto-install: true
+          tools: "pkl rust go"
+          cache-key: pkl-rust-go
+      - run: moon run check lint conflict-markers commit-message npm-packages go-modules typecheck ci-verify
 
-      - run: rustup target add wasm32-unknown-unknown && rustup target add --toolchain "$(proto run rust -- --version | cut -d' ' -f2)" wasm32-unknown-unknown
-
-      - run: pnpm install --frozen-lockfile
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+  npm:
+    name: TS libraries & npm packaging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          workspaces: |
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          cache-key: node
+      - run: moon run "#npm-package:build" npm-bundles npm-install spec-ts:test spec-ts:typecheck shared-ts:test shared-ts:typecheck mcp-handshake:test mcp-handshake:typecheck catalog-typescript:test catalog-typescript:typecheck
+
+  catalog-other:
+    name: Pkl & Python catalogs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          tools: "pkl python uv"
+          cache-key: pkl-python-uv
+      - run: moon run catalog-pkl:test catalog-python:test catalog-python:package
+
+  model:
+    name: Formal models
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          cache-key: node
+      - run: moon run model:check model:lifecycle model:typecheck
+
+  cli-generate:
+    name: CLI & generated-code conformance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          tools: "rust go"
+          cache-key: rust-go
+          rust-workspaces: |
+            packages/core-rust
+            packages/core-suite/test/rust-harness
+          rust-shared-key: cli-generate
+          go-cache: "true"
+      - run: moon run cli:test cli:typecheck core-suite:generate-conform
+
+  core-suite-self:
+    name: Core-suite self-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          cache-key: node
+      - run: moon run core-suite:self-test core-suite:typecheck
+
+  core-ts:
+    name: TypeScript core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          cache-key: node
+          playwright: chromium
+      - run: moon run core-ts:test core-ts:test-webmcp core-ts:typecheck
+
+  core-effect:
+    name: Effect core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          cache-key: node
+          playwright: chromium
+      - run: moon run core-effect:test core-effect:test-webmcp core-effect:typecheck
+
+  core-rust:
+    name: Rust core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          tools: "rust"
+          cache-key: rust
+          rust-workspaces: packages/core-rust
+          rust-shared-key: core-rust-test
+      - run: moon run core-rust:test
+
+  rust-packaging:
+    name: Rust wasm & crates.io packaging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          tools: "rust"
+          cache-key: rust
+          wasm: "true"
+          rust-workspaces: |
             packages/catalog/rust
             packages/core-rust
-            examples/aircon/catalog/rust
-            examples/aircon/core-rust
-          cache-workspace-crates: true
+          rust-shared-key: rust-packaging
+      - run: moon run catalog-rust:test catalog-rust:package core-rust:wasm core-rust:package
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  core-go:
+    name: Go core & min Go version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ hashFiles('.prototools') }}-${{ hashFiles('packages/catalog/go/**', 'packages/core-go/**', 'examples/aircon/catalog/go/**', 'examples/aircon/core-go/**') }}
-          restore-keys: go-build-${{ runner.os }}-${{ hashFiles('.prototools') }}-
-
-      - id: playwright
-        run: echo "version=$(pnpm --dir packages/cli exec playwright --version)" >> "$GITHUB_OUTPUT"
-      - id: browsers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
         with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-firefox-webkit
-      - if: steps.browsers.outputs.cache-hit != 'true'
-        run: pnpm --dir packages/cli exec playwright install chromium firefox webkit
-      # The runner image has the system libraries of Chromium, but not all those of Firefox and WebKit.
-      - run: pnpm --dir packages/cli exec playwright install-deps firefox webkit
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .moon/cache/hashes
-            .moon/cache/outputs
-            .moon/cache/states
-          key: moon-cache-${{ runner.os }}-${{ hashFiles('.prototools', 'pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: |
-            moon-cache-${{ runner.os }}-${{ hashFiles('.prototools', 'pnpm-lock.yaml') }}-
-
-      - run: moon run verify
-
+          tools: "go"
+          cache-key: go
+          go-cache: "true"
+      - run: moon run catalog-go:test core-go:test
       - name: Test Go modules with declared minimum Go version
         env:
           GOTOOLCHAIN: local
         run: |
           min_go="$(awk '$1 == "go" { print $2; exit }' packages/core-go/go.mod)"
-          proto install go "$min_go"
+          proto install --yes --quiet go "$min_go"
           go_dir="$(dirname "$(proto -r text bin go "$min_go")")"
           export PATH="$go_dir:$PATH"
           go version
@@ -83,3 +179,66 @@ jobs:
             go -C "$dir" vet ./...
             go -C "$dir" test ./...
           done
+
+  examples:
+    name: Aircon example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          tools: "pkl python uv rust go"
+          cache-key: pkl-python-uv-rust-go
+          rust-workspaces: |
+            examples/aircon/catalog/rust
+            examples/aircon/core-rust
+          rust-shared-key: examples
+          go-cache: "true"
+          playwright: chromium
+      - run: moon run example-aircon:test example-aircon:test-webmcp example-aircon:check-generated example-aircon:typecheck
+
+  site:
+    name: Site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          cache-key: node
+          playwright: all
+      - run: moon run site:test site:gpu-parity site:typecheck
+
+  verify:
+    name: moon run verify
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - checks
+      - npm
+      - catalog-other
+      - model
+      - cli-generate
+      - core-suite-self
+      - core-ts
+      - core-effect
+      - core-rust
+      - rust-packaging
+      - core-go
+      - examples
+      - site
+    steps:
+      - name: Check that every CI job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          node -e '
+            const results = JSON.parse(process.env.RESULTS);
+            if (!Array.isArray(results) || results.length === 0 || results.some((r) => r !== "success")) {
+              console.error("One or more CI jobs did not succeed:", results);
+              process.exit(1);
+            }
+          '

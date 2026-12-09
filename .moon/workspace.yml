@@ -33,6 +33,8 @@ hasher:
     - "**/node_modules/**"
     - "packages/catalog/rust/target/**"
     - "packages/core-rust/target/**"
+    - "packages/core-suite/test/rust-harness/target/**"
+    - "packages/core-suite/test/rust-harness/src/catalog.rs"
     - "examples/aircon/core-rust/target/**"
     - "explore/target/**"
     - "explore/.ephyra/**"

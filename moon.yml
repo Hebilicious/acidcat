@@ -119,7 +119,13 @@ tasks:
     args: ["-p", "."]
     inputs: ["scripts/**/*.ts", "test-support/**/*.ts", "tsconfig.json", "tsconfig.base.json"]
 
+  ci-verify:
+    description: "Check that the parallel jobs in .github/workflows/ci.yml cover every task of verify and report to the verify aggregator job."
+    command: "node"
+    args: ["scripts/check-ci-verify.ts"]
+    inputs: ["moon.yml", "packages/core-suite/moon.yml", ".github/workflows/ci.yml", "scripts/check-ci-verify.ts"]
+
   verify:
     description: "Every check: the catalogs, the lint, the conflict markers, the toolchain, every catalog library, and every core."
     command: "noop"
-    deps: ["check", "lint", "conflict-markers", "commit-message", "npm-packages", "npm-bundles", "npm-install", "go-modules", "typecheck", "model:check", "model:lifecycle", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-suite:test", "core-suite:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:gpu-parity", "site:typecheck"]
+    deps: ["check", "lint", "conflict-markers", "commit-message", "npm-packages", "npm-bundles", "npm-install", "go-modules", "typecheck", "ci-verify", "model:check", "model:lifecycle", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-suite:test", "core-suite:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:gpu-parity", "site:typecheck"]
