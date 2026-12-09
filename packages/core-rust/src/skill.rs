@@ -27,6 +27,7 @@ static SKILL_NAME: LazyLock<Regex> =
 pub struct Skill {
     pub(crate) name: String,
     files: BTreeMap<String, Vec<u8>>,
+    frontmatter: Option<Map<String, Value>>,
 }
 
 impl Skill {
@@ -34,12 +35,19 @@ impl Skill {
         Skill {
             name: name.into(),
             files: BTreeMap::new(),
+            frontmatter: None,
         }
     }
 
     /// A file of the skill. A second file with the same path replaces the first.
     pub fn file(mut self, path: impl Into<String>, bytes: impl Into<Vec<u8>>) -> Self {
         self.files.insert(path.into(), bytes.into());
+        self
+    }
+
+    /// Pre-parsed frontmatter for `SKILL.md`, skipping YAML parsing at run time.
+    pub fn frontmatter(mut self, frontmatter: Map<String, Value>) -> Self {
+        self.frontmatter = Some(frontmatter);
         self
     }
 
@@ -202,7 +210,10 @@ pub(crate) fn served_skill(name: &str, given: Option<&Skill>) -> Result<ServedSk
     let Some(skill_md) = files.get(MCP_SKILL_FILE) else {
         return Err(skill_messages::NO_SKILL_FILE.into());
     };
-    let frontmatter = frontmatter(std::str::from_utf8(skill_md).ok())?;
+    let frontmatter = match given.and_then(|skill| skill.frontmatter.as_ref()) {
+        Some(given) => validate_frontmatter(given.clone())?,
+        None => frontmatter(std::str::from_utf8(skill_md).ok())?,
+    };
     if frontmatter["name"] != name {
         return Err(filled(
             skill_messages::OTHER_NAME,
@@ -285,6 +296,10 @@ fn frontmatter(text: Option<&str>) -> Result<Map<String, Value>, String> {
     let Some(Value::Object(mapping)) = mapping else {
         return Err(skill_messages::NOT_JSON_MAPPING.into());
     };
+    validate_frontmatter(mapping)
+}
+
+fn validate_frontmatter(mapping: Map<String, Value>) -> Result<Map<String, Value>, String> {
     if !mapping.get("name").is_some_and(Value::is_string)
         || !mapping.get("description").is_some_and(Value::is_string)
     {

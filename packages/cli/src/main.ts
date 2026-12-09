@@ -103,9 +103,13 @@ const generateCommand = Command.make(
     file: Argument.String("catalog"),
     core: Flag.Literals("core", ["effect", "ts", "rust", "go"]),
     out: Flag.String("out"),
+    target: Flag.String("target").pipe(
+      Flag.withDescription("Keep only the capabilities, events, targets and types of these targets"),
+      Flag.atLeast(0),
+    ),
     checkOnly: Flag.Boolean("check").pipe(Flag.withDescription("Check the generated file without writing it"), Flag.withDefault(false)),
   },
-  Effect.fn(function* ({ file, core, out, checkOnly }) {
+  Effect.fn(function* ({ file, core, out, target, checkOnly }) {
     const { document } = yield* readCatalog(file);
     const { errors } = check(document);
     if (errors.length > 0 || !isCatalog(document)) {
@@ -114,7 +118,7 @@ const generateCommand = Command.make(
     }
     let source: string;
     try {
-      source = generate(document, core);
+      source = generate(document, core, target.length === 0 ? undefined : { targets: target });
     } catch (error) {
       if (!(error instanceof GenerateError)) throw error;
       yield* Console.error(`${file}: ${error.message}`);

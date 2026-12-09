@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { checkMcpSkills } from "@acid-cat/cli";
+import { build } from "esbuild";
 import { z } from "zod";
 
-import { catalogOf, defineApp, mcpHandler } from "../src/index.ts";
+import { catalogOf, defineApp, defineSkill, mcpHandler } from "../src/index.ts";
 import type { Skills } from "../src/index.ts";
 import { serve } from "../src/node.ts";
 import { skill } from "../src/skills.ts";
@@ -54,4 +56,55 @@ test("the MCP server of a target with no skill declares no skills, and passes th
   const results = await checkMcpSkills(`${served.url}/mcp`, catalogOf(app), "mcp", { signal: t.signal });
   assert.deepEqual(results.filter((result) => !result.passed), []);
   assert.equal(results.length, 1);
+});
+
+test("defineSkill serves a pre-parsed skill and passes checkMcpSkills without bundling yaml", async (t) => {
+  const preparsed = defineSkill(
+    { "SKILL.md": "# Guide\nPlain markdown with pre-parsed frontmatter.\n", "notes.txt": "Call the tools." },
+    { name: "guide", description: "How to use the tools.", license: "MIT" },
+  );
+  const app = appWith({ guide: preparsed });
+  await using served = await serve({ "/mcp": mcpHandler(app, settings) }, { port: 0 });
+  const results = await checkMcpSkills(`${served.url}/mcp`, catalogOf(app), "mcp", { signal: t.signal });
+  assert.deepEqual(results.filter((result) => !result.passed), []);
+  assert.ok(results.length > 1);
+
+  assert.throws(
+    () => mcpHandler(appWith({ guide: defineSkill({ "notes.txt": "no skill file" }, { name: "guide", description: "Missing." }) }), settings),
+    /SKILL\.md/u,
+  );
+  assert.throws(
+    () => mcpHandler(appWith({ guide: defineSkill({ "SKILL.md": "# Guide\n" }, { name: "other", description: "Wrong name." }) }), settings),
+    /other/u,
+  );
+  assert.throws(
+    () => mcpHandler(appWith({ guide: defineSkill({ "SKILL.md": "# Guide\n" }, { name: "guide", description: "Bad.", extra: Number.NaN }) }), settings),
+    /JSON/u,
+  );
+
+  const packageRoot = fileURLToPath(new URL("../", import.meta.url));
+  const bundled = await build({
+    absWorkingDir: packageRoot,
+    stdin: {
+      contents: `import { defineApp, defineSkill, mcpHandler } from "./src/index.ts";
+export const handler = mcpHandler(
+  defineApp({
+    targets: { mcp: { surfaces: ["mcp"], options: { mcp: { skills: ["guide"] } } } },
+    capabilities: [],
+    skills: { guide: defineSkill({ "SKILL.md": "# Guide\\n" }, { name: "guide", description: "Guide." }) },
+  }),
+  { name: "edge", version: "0.0.0", context: undefined },
+);`,
+      resolveDir: packageRoot,
+      loader: "ts",
+    },
+    bundle: true,
+    platform: "browser",
+    format: "esm",
+    write: false,
+    metafile: true,
+    logLevel: "silent",
+  });
+  const inputs = Object.keys(bundled.metafile.inputs);
+  assert.equal(inputs.some((input) => /(?:^|\/)node_modules\/yaml\//u.test(input)), false, `bundled yaml: ${inputs.join(", ")}`);
 });

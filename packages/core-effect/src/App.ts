@@ -163,6 +163,9 @@ export function forwardRest<R, RProvider>(app: App<R>, declarations: Declaration
 
 const jsonSchemaKey = "acidcat/jsonSchema";
 
+export { skillFromFrontmatter as skill } from "@acid-cat/shared-ts/skills";
+export type { Skill, SkillFiles, SkillFrontmatter, Skills } from "@acid-cat/shared-ts/skills";
+
 /** Whether an item matches each filter of `where` (spec/extensions/filters.md). With no `where`, each item matches. */
 export { whereMatches } from "@acid-cat/spec-ts";
 

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { checkMcpSkills } from "@acid-cat/cli";
 import { Effect, Layer, Schema } from "effect";
+import { build } from "esbuild";
 
 import { App, Mcp, Remote } from "../src/index.ts";
 import * as Skill from "../src/Skill.ts";
@@ -83,4 +85,58 @@ test("the MCP server of a target with no skill declares no skills, and passes th
   );
   assert.deepEqual(results.filter((result) => !result.passed), []);
   assert.equal(results.length, 1);
+});
+
+test("App.skill serves a pre-parsed skill and passes checkMcpSkills without bundling yaml", async (t) => {
+  const app = appWith({
+    guide: App.skill(
+      { "SKILL.md": "# Guide\nPlain markdown with pre-parsed frontmatter.\n", "notes.txt": "Call the tools." },
+      { name: "guide", description: "How to use the tools.", license: "MIT" },
+    ),
+  });
+  const results = await Effect.runPromise(
+    Effect.gen(function* () {
+      const handler = yield* Effect.acquireRelease(
+        Effect.sync(() => Mcp.toWebHandler(app, Layer.empty, options)),
+        (handler) => Effect.promise(handler.dispose),
+      );
+      const { url } = yield* NodeServer.serve({ "/mcp": handler }, { port: 0 });
+      return yield* Effect.promise(() => checkMcpSkills(`${url}/mcp`, App.document(app), "mcp", { signal: t.signal }));
+    }).pipe(Effect.scoped),
+  );
+  assert.deepEqual(results.filter((result) => !result.passed), []);
+  assert.ok(results.length > 1);
+
+  assert.throws(
+    () => Mcp.toWebHandler(appWith({ guide: App.skill({ "SKILL.md": "# Guide\n" }, { name: "other", description: "Wrong name." }) }), Layer.empty, options),
+    /other/u,
+  );
+
+  const packageRoot = fileURLToPath(new URL("../", import.meta.url));
+  const bundled = await build({
+    absWorkingDir: packageRoot,
+    stdin: {
+      contents: `import { App, Mcp } from "./src/index.ts";
+import { Layer } from "effect";
+export const handler = Mcp.toWebHandler(
+  App.make({
+    targets: { mcp: { surfaces: ["mcp"], options: { mcp: { skills: ["guide"] } } } },
+    capabilities: [],
+    skills: { guide: App.skill({ "SKILL.md": "# Guide\\n" }, { name: "guide", description: "Guide." }) },
+  }),
+  Layer.empty,
+  { name: "edge", version: "0.0.0" },
+);`,
+      resolveDir: packageRoot,
+      loader: "ts",
+    },
+    bundle: true,
+    platform: "browser",
+    format: "esm",
+    write: false,
+    metafile: true,
+    logLevel: "silent",
+  });
+  const inputs = Object.keys(bundled.metafile.inputs);
+  assert.equal(inputs.some((input) => /(?:^|\/)node_modules\/yaml\//u.test(input)), false, `bundled yaml: ${inputs.join(", ")}`);
 });

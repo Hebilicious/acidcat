@@ -68,138 +68,154 @@ function failure<T>(check: Check<T>, jsonSchema: JsonObject) {
   return withJsonSchema(schema, jsonSchema);
 }
 
+const $def_Alert = {
+  "enum": [
+    "filter",
+    "frost"
+  ]
+} as const;
+
+const $def_Day = {
+  "enum": [
+    "mon",
+    "tue",
+    "wed",
+    "thu",
+    "fri",
+    "sat",
+    "sun"
+  ]
+} as const;
+
+const $def_FanSpeed = {
+  "enum": [
+    "auto",
+    "low",
+    "medium",
+    "high"
+  ]
+} as const;
+
+const $def_Mode = {
+  "enum": [
+    "cool",
+    "heat",
+    "dry",
+    "fan",
+    "auto"
+  ]
+} as const;
+
+const $def_Offline = {
+  "properties": {
+    "since": {
+      "format": "date-time",
+      "type": "string"
+    }
+  },
+  "type": "object"
+} as const;
+
+const $def_Reading = {
+  "properties": {
+    "alerts": {
+      "items": {
+        "$ref": "#/$defs/Alert"
+      },
+      "type": "array"
+    },
+    "at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "celsius": {
+      "type": "number"
+    },
+    "fan": {
+      "$ref": "#/$defs/FanSpeed"
+    },
+    "mode": {
+      "$ref": "#/$defs/Mode"
+    },
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "at",
+    "celsius",
+    "mode",
+    "fan",
+    "alerts",
+    "note"
+  ],
+  "type": "object"
+} as const;
+
+const $def_Schedule = {
+  "properties": {
+    "days": {
+      "items": {
+        "$ref": "#/$defs/Day"
+      },
+      "type": "array"
+    },
+    "hours": {
+      "items": {
+        "maximum": 23,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "days",
+    "hours"
+  ],
+  "type": "object"
+} as const;
+
+const $def_Status = {
+  "properties": {
+    "fan": {
+      "$ref": "#/$defs/FanSpeed"
+    },
+    "mode": {
+      "$ref": "#/$defs/Mode"
+    },
+    "power": {
+      "type": "boolean"
+    },
+    "roomCelsius": {
+      "type": "number"
+    },
+    "targetCelsius": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "power",
+    "mode",
+    "fan",
+    "targetCelsius",
+    "roomCelsius"
+  ],
+  "type": "object"
+} as const;
+
 export const $defs = {
-  "Alert": {
-    "enum": [
-      "filter",
-      "frost"
-    ]
-  },
-  "Day": {
-    "enum": [
-      "mon",
-      "tue",
-      "wed",
-      "thu",
-      "fri",
-      "sat",
-      "sun"
-    ]
-  },
-  "FanSpeed": {
-    "enum": [
-      "auto",
-      "low",
-      "medium",
-      "high"
-    ]
-  },
-  "Mode": {
-    "enum": [
-      "cool",
-      "heat",
-      "dry",
-      "fan",
-      "auto"
-    ]
-  },
-  "Offline": {
-    "properties": {
-      "since": {
-        "format": "date-time",
-        "type": "string"
-      }
-    },
-    "type": "object"
-  },
-  "Reading": {
-    "properties": {
-      "alerts": {
-        "items": {
-          "$ref": "#/$defs/Alert"
-        },
-        "type": "array"
-      },
-      "at": {
-        "format": "date-time",
-        "type": "string"
-      },
-      "celsius": {
-        "type": "number"
-      },
-      "fan": {
-        "$ref": "#/$defs/FanSpeed"
-      },
-      "mode": {
-        "$ref": "#/$defs/Mode"
-      },
-      "note": {
-        "type": [
-          "string",
-          "null"
-        ]
-      }
-    },
-    "required": [
-      "at",
-      "celsius",
-      "mode",
-      "fan",
-      "alerts",
-      "note"
-    ],
-    "type": "object"
-  },
-  "Schedule": {
-    "properties": {
-      "days": {
-        "items": {
-          "$ref": "#/$defs/Day"
-        },
-        "type": "array"
-      },
-      "hours": {
-        "items": {
-          "maximum": 23,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "type": "array"
-      }
-    },
-    "required": [
-      "days",
-      "hours"
-    ],
-    "type": "object"
-  },
-  "Status": {
-    "properties": {
-      "fan": {
-        "$ref": "#/$defs/FanSpeed"
-      },
-      "mode": {
-        "$ref": "#/$defs/Mode"
-      },
-      "power": {
-        "type": "boolean"
-      },
-      "roomCelsius": {
-        "type": "number"
-      },
-      "targetCelsius": {
-        "type": "number"
-      }
-    },
-    "required": [
-      "power",
-      "mode",
-      "fan",
-      "targetCelsius",
-      "roomCelsius"
-    ],
-    "type": "object"
-  }
+  "Alert": $def_Alert,
+  "Day": $def_Day,
+  "FanSpeed": $def_FanSpeed,
+  "Mode": $def_Mode,
+  "Offline": $def_Offline,
+  "Reading": $def_Reading,
+  "Schedule": $def_Schedule,
+  "Status": $def_Status,
 } as const;
 
 export type Alert = "filter" | "frost";
@@ -208,7 +224,7 @@ function checkAlert(value: unknown, path: Path, issues: Issues): value is Alert 
   if (!equalsOneOf(value, ["filter","frost"])) report(issues, path, "must be one of \"filter\", \"frost\"");
   return issues.length === count;
 }
-export const Alert = standard(checkAlert, { "$ref":"#/$defs/Alert", $defs });
+export const Alert = standard(checkAlert, { "$ref":"#/$defs/Alert", $defs: { "Alert": $def_Alert } });
 
 export type Day = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 function checkDay(value: unknown, path: Path, issues: Issues): value is Day {
@@ -216,7 +232,7 @@ function checkDay(value: unknown, path: Path, issues: Issues): value is Day {
   if (!equalsOneOf(value, ["mon","tue","wed","thu","fri","sat","sun"])) report(issues, path, "must be one of \"mon\", \"tue\", \"wed\", \"thu\", \"fri\", \"sat\", \"sun\"");
   return issues.length === count;
 }
-export const Day = standard(checkDay, { "$ref":"#/$defs/Day", $defs });
+export const Day = standard(checkDay, { "$ref":"#/$defs/Day", $defs: { "Day": $def_Day } });
 
 export type FanSpeed = "auto" | "low" | "medium" | "high";
 function checkFanSpeed(value: unknown, path: Path, issues: Issues): value is FanSpeed {
@@ -224,7 +240,7 @@ function checkFanSpeed(value: unknown, path: Path, issues: Issues): value is Fan
   if (!equalsOneOf(value, ["auto","low","medium","high"])) report(issues, path, "must be one of \"auto\", \"low\", \"medium\", \"high\"");
   return issues.length === count;
 }
-export const FanSpeed = standard(checkFanSpeed, { "$ref":"#/$defs/FanSpeed", $defs });
+export const FanSpeed = standard(checkFanSpeed, { "$ref":"#/$defs/FanSpeed", $defs: { "FanSpeed": $def_FanSpeed } });
 
 export type Mode = "cool" | "heat" | "dry" | "fan" | "auto";
 function checkMode(value: unknown, path: Path, issues: Issues): value is Mode {
@@ -232,7 +248,7 @@ function checkMode(value: unknown, path: Path, issues: Issues): value is Mode {
   if (!equalsOneOf(value, ["cool","heat","dry","fan","auto"])) report(issues, path, "must be one of \"cool\", \"heat\", \"dry\", \"fan\", \"auto\"");
   return issues.length === count;
 }
-export const Mode = standard(checkMode, { "$ref":"#/$defs/Mode", $defs });
+export const Mode = standard(checkMode, { "$ref":"#/$defs/Mode", $defs: { "Mode": $def_Mode } });
 
 export type Offline = { readonly "since"?: string };
 function checkOffline(value: unknown, path: Path, issues: Issues): value is Offline {
@@ -246,7 +262,7 @@ function checkOffline(value: unknown, path: Path, issues: Issues): value is Offl
   }
   return issues.length === count;
 }
-export const Offline = standard(checkOffline, { "$ref":"#/$defs/Offline", $defs });
+export const Offline = standard(checkOffline, { "$ref":"#/$defs/Offline", $defs: { "Offline": $def_Offline } });
 
 export type Reading = { readonly "alerts": ReadonlyArray<Alert>; readonly "at": string; readonly "celsius": number; readonly "fan": FanSpeed; readonly "mode": Mode; readonly "note": string | null };
 function checkReading(value: unknown, path: Path, issues: Issues): value is Reading {
@@ -291,7 +307,7 @@ function checkReading(value: unknown, path: Path, issues: Issues): value is Read
   }
   return issues.length === count;
 }
-export const Reading = standard(checkReading, { "$ref":"#/$defs/Reading", $defs });
+export const Reading = standard(checkReading, { "$ref":"#/$defs/Reading", $defs: { "Alert": $def_Alert, "FanSpeed": $def_FanSpeed, "Mode": $def_Mode, "Reading": $def_Reading } });
 
 export type Schedule = { readonly "days": ReadonlyArray<Day>; readonly "hours": ReadonlyArray<number> };
 function checkSchedule(value: unknown, path: Path, issues: Issues): value is Schedule {
@@ -325,7 +341,7 @@ function checkSchedule(value: unknown, path: Path, issues: Issues): value is Sch
   }
   return issues.length === count;
 }
-export const Schedule = standard(checkSchedule, { "$ref":"#/$defs/Schedule", $defs });
+export const Schedule = standard(checkSchedule, { "$ref":"#/$defs/Schedule", $defs: { "Day": $def_Day, "Schedule": $def_Schedule } });
 
 export type Status = { readonly "fan": FanSpeed; readonly "mode": Mode; readonly "power": boolean; readonly "roomCelsius": number; readonly "targetCelsius": number };
 function checkStatus(value: unknown, path: Path, issues: Issues): value is Status {
@@ -360,7 +376,7 @@ function checkStatus(value: unknown, path: Path, issues: Issues): value is Statu
   }
   return issues.length === count;
 }
-export const Status = standard(checkStatus, { "$ref":"#/$defs/Status", $defs });
+export const Status = standard(checkStatus, { "$ref":"#/$defs/Status", $defs: { "FanSpeed": $def_FanSpeed, "Mode": $def_Mode, "Status": $def_Status } });
 
 export type AirconFanSetInput = { readonly "speed": FanSpeed };
 function checkAirconFanSetInput(value: unknown, path: Path, issues: Issues): value is AirconFanSetInput {
@@ -375,7 +391,7 @@ function checkAirconFanSetInput(value: unknown, path: Path, issues: Issues): val
   }
   return issues.length === count;
 }
-export const AirconFanSetInput = standard(checkAirconFanSetInput, { "properties":{"speed":{"$ref":"#/$defs/FanSpeed"}},"required":["speed"],"type":"object", $defs });
+export const AirconFanSetInput = standard(checkAirconFanSetInput, { "properties":{"speed":{"$ref":"#/$defs/FanSpeed"}},"required":["speed"],"type":"object", $defs: { "FanSpeed": $def_FanSpeed } });
 
 export type FailureOffline = Offline;
 function checkFailureOffline(value: unknown, path: Path, issues: Issues): value is FailureOffline {
@@ -383,7 +399,7 @@ function checkFailureOffline(value: unknown, path: Path, issues: Issues): value 
   checkOffline(value, path, issues);
   return issues.length === count;
 }
-export const FailureOffline = failure(checkFailureOffline, { "$ref":"#/$defs/Offline", $defs });
+export const FailureOffline = failure(checkFailureOffline, { "$ref":"#/$defs/Offline", $defs: { "Offline": $def_Offline } });
 
 export type FailureUpToDate = { readonly "version": string };
 function checkFailureUpToDate(value: unknown, path: Path, issues: Issues): value is FailureUpToDate {
@@ -398,7 +414,7 @@ function checkFailureUpToDate(value: unknown, path: Path, issues: Issues): value
   }
   return issues.length === count;
 }
-export const FailureUpToDate = failure(checkFailureUpToDate, { "properties":{"version":{"type":"string"}},"required":["version"],"type":"object", $defs });
+export const FailureUpToDate = failure(checkFailureUpToDate, {"properties":{"version":{"type":"string"}},"required":["version"],"type":"object"});
 
 export type AirconMcpServeInput = { readonly "textOnly"?: boolean };
 function checkAirconMcpServeInput(value: unknown, path: Path, issues: Issues): value is AirconMcpServeInput {
@@ -412,7 +428,7 @@ function checkAirconMcpServeInput(value: unknown, path: Path, issues: Issues): v
   }
   return issues.length === count;
 }
-export const AirconMcpServeInput = standard(checkAirconMcpServeInput, { "properties":{"textOnly":{"type":"boolean"}},"type":"object", $defs });
+export const AirconMcpServeInput = standard(checkAirconMcpServeInput, {"properties":{"textOnly":{"type":"boolean"}},"type":"object"});
 
 export type AirconModeSetInput = { readonly "mode": Mode };
 function checkAirconModeSetInput(value: unknown, path: Path, issues: Issues): value is AirconModeSetInput {
@@ -427,7 +443,7 @@ function checkAirconModeSetInput(value: unknown, path: Path, issues: Issues): va
   }
   return issues.length === count;
 }
-export const AirconModeSetInput = standard(checkAirconModeSetInput, { "properties":{"mode":{"$ref":"#/$defs/Mode"}},"required":["mode"],"type":"object", $defs });
+export const AirconModeSetInput = standard(checkAirconModeSetInput, { "properties":{"mode":{"$ref":"#/$defs/Mode"}},"required":["mode"],"type":"object", $defs: { "Mode": $def_Mode } });
 
 export type FailurePoweredOff = JsonObject;
 function checkFailurePoweredOff(value: unknown, path: Path, issues: Issues): value is FailurePoweredOff {
@@ -435,7 +451,7 @@ function checkFailurePoweredOff(value: unknown, path: Path, issues: Issues): val
   if (!isJsonObject(value)) report(issues, path, "must be an object");
   return issues.length === count;
 }
-export const FailurePoweredOff = failure(checkFailurePoweredOff, { "description":"The unit must be on before its mode can change.","type":"object", $defs });
+export const FailurePoweredOff = failure(checkFailurePoweredOff, {"description":"The unit must be on before its mode can change.","type":"object"});
 
 export type AirconPowerSetInput = { readonly "on": boolean };
 function checkAirconPowerSetInput(value: unknown, path: Path, issues: Issues): value is AirconPowerSetInput {
@@ -450,7 +466,7 @@ function checkAirconPowerSetInput(value: unknown, path: Path, issues: Issues): v
   }
   return issues.length === count;
 }
-export const AirconPowerSetInput = standard(checkAirconPowerSetInput, { "properties":{"on":{"type":"boolean","x-mcp-header":"On"}},"required":["on"],"type":"object", $defs });
+export const AirconPowerSetInput = standard(checkAirconPowerSetInput, {"properties":{"on":{"type":"boolean","x-mcp-header":"On"}},"required":["on"],"type":"object"});
 
 export type AirconReadingsListInput = { readonly "cursor"?: string; readonly "limit"?: number; readonly "where"?: ReadonlyArray<{ readonly "field": "alerts"; readonly "op": "=" | "!="; readonly "values": ReadonlyArray<Alert> } | { readonly "field": "at"; readonly "op": "=" | "!="; readonly "values": ReadonlyArray<string> } | { readonly "field": "celsius"; readonly "op": "=" | "!="; readonly "values": ReadonlyArray<number> } | { readonly "field": "fan"; readonly "op": "=" | "!="; readonly "values": ReadonlyArray<FanSpeed> } | { readonly "field": "mode"; readonly "op": "=" | "!="; readonly "values": ReadonlyArray<Mode> } | { readonly "field": "note"; readonly "op": "=" | "!="; readonly "values": ReadonlyArray<string | null> }> };
 function checkAirconReadingsListInput(value: unknown, path: Path, issues: Issues): value is AirconReadingsListInput {
@@ -653,7 +669,7 @@ function checkAirconReadingsListInput(value: unknown, path: Path, issues: Issues
   }
   return issues.length === count;
 }
-export const AirconReadingsListInput = standard(checkAirconReadingsListInput, { "properties":{"cursor":{"pattern":"^[0-9]+$","type":"string"},"limit":{"maximum":10,"minimum":1,"type":"integer"},"where":{"description":"Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).","items":{"anyOf":[{"properties":{"field":{"const":"alerts"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/Alert"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"at"},"op":{"enum":["=","!="]},"values":{"items":{"format":"date-time","type":"string"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"celsius"},"op":{"enum":["=","!="]},"values":{"items":{"type":"number"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"fan"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/FanSpeed"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"mode"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/Mode"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"note"},"op":{"enum":["=","!="]},"values":{"items":{"type":["string","null"]},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"}]},"type":"array"}},"type":"object", $defs });
+export const AirconReadingsListInput = standard(checkAirconReadingsListInput, { "properties":{"cursor":{"pattern":"^[0-9]+$","type":"string"},"limit":{"maximum":10,"minimum":1,"type":"integer"},"where":{"description":"Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).","items":{"anyOf":[{"properties":{"field":{"const":"alerts"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/Alert"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"at"},"op":{"enum":["=","!="]},"values":{"items":{"format":"date-time","type":"string"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"celsius"},"op":{"enum":["=","!="]},"values":{"items":{"type":"number"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"fan"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/FanSpeed"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"mode"},"op":{"enum":["=","!="]},"values":{"items":{"$ref":"#/$defs/Mode"},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"},{"properties":{"field":{"const":"note"},"op":{"enum":["=","!="]},"values":{"items":{"type":["string","null"]},"minItems":1,"type":"array"}},"required":["field","op","values"],"type":"object"}]},"type":"array"}},"type":"object", $defs: { "Alert": $def_Alert, "FanSpeed": $def_FanSpeed, "Mode": $def_Mode } });
 
 export type AirconReadingsListOutput = { readonly "items": ReadonlyArray<Reading>; readonly "nextCursor": string | null };
 function checkAirconReadingsListOutput(value: unknown, path: Path, issues: Issues): value is AirconReadingsListOutput {
@@ -679,7 +695,7 @@ function checkAirconReadingsListOutput(value: unknown, path: Path, issues: Issue
   }
   return issues.length === count;
 }
-export const AirconReadingsListOutput = standard(checkAirconReadingsListOutput, { "properties":{"items":{"items":{"$ref":"#/$defs/Reading"},"maxItems":10,"type":"array"},"nextCursor":{"type":["string","null"]}},"required":["items","nextCursor"],"type":"object", $defs });
+export const AirconReadingsListOutput = standard(checkAirconReadingsListOutput, { "properties":{"items":{"items":{"$ref":"#/$defs/Reading"},"maxItems":10,"type":"array"},"nextCursor":{"type":["string","null"]}},"required":["items","nextCursor"],"type":"object", $defs: { "Alert": $def_Alert, "FanSpeed": $def_FanSpeed, "Mode": $def_Mode, "Reading": $def_Reading } });
 
 export type AirconScheduleSetInput = { readonly "days": ReadonlyArray<Day>; readonly "hours"?: ReadonlyArray<number> };
 function checkAirconScheduleSetInput(value: unknown, path: Path, issues: Issues): value is AirconScheduleSetInput {
@@ -712,7 +728,7 @@ function checkAirconScheduleSetInput(value: unknown, path: Path, issues: Issues)
   }
   return issues.length === count;
 }
-export const AirconScheduleSetInput = standard(checkAirconScheduleSetInput, { "properties":{"days":{"items":{"$ref":"#/$defs/Day"},"type":"array"},"hours":{"items":{"maximum":23,"minimum":0,"type":"integer"},"type":"array"}},"required":["days"],"type":"object", $defs });
+export const AirconScheduleSetInput = standard(checkAirconScheduleSetInput, { "properties":{"days":{"items":{"$ref":"#/$defs/Day"},"type":"array"},"hours":{"items":{"maximum":23,"minimum":0,"type":"integer"},"type":"array"}},"required":["days"],"type":"object", $defs: { "Day": $def_Day } });
 
 export type AirconServerRunInput = { readonly "port"?: number };
 function checkAirconServerRunInput(value: unknown, path: Path, issues: Issues): value is AirconServerRunInput {
@@ -730,7 +746,7 @@ function checkAirconServerRunInput(value: unknown, path: Path, issues: Issues): 
   }
   return issues.length === count;
 }
-export const AirconServerRunInput = standard(checkAirconServerRunInput, { "properties":{"port":{"maximum":65535,"minimum":0,"type":"integer"}},"type":"object", $defs });
+export const AirconServerRunInput = standard(checkAirconServerRunInput, {"properties":{"port":{"maximum":65535,"minimum":0,"type":"integer"}},"type":"object"});
 
 export type AirconStatusExportInput = { readonly "path": string };
 function checkAirconStatusExportInput(value: unknown, path: Path, issues: Issues): value is AirconStatusExportInput {
@@ -745,7 +761,7 @@ function checkAirconStatusExportInput(value: unknown, path: Path, issues: Issues
   }
   return issues.length === count;
 }
-export const AirconStatusExportInput = standard(checkAirconStatusExportInput, { "properties":{"path":{"type":"string"}},"required":["path"],"type":"object", $defs });
+export const AirconStatusExportInput = standard(checkAirconStatusExportInput, {"properties":{"path":{"type":"string"}},"required":["path"],"type":"object"});
 
 export type FailureWriteFailed = JsonObject;
 function checkFailureWriteFailed(value: unknown, path: Path, issues: Issues): value is FailureWriteFailed {
@@ -753,7 +769,7 @@ function checkFailureWriteFailed(value: unknown, path: Path, issues: Issues): va
   if (!isJsonObject(value)) report(issues, path, "must be an object");
   return issues.length === count;
 }
-export const FailureWriteFailed = failure(checkFailureWriteFailed, { "type":"object", $defs });
+export const FailureWriteFailed = failure(checkFailureWriteFailed, {"type":"object"});
 
 export type AirconStatusReportOutput = string;
 function checkAirconStatusReportOutput(value: unknown, path: Path, issues: Issues): value is AirconStatusReportOutput {
@@ -761,7 +777,7 @@ function checkAirconStatusReportOutput(value: unknown, path: Path, issues: Issue
   if (!(typeof value === "string")) report(issues, path, "must be a string");
   return issues.length === count;
 }
-export const AirconStatusReportOutput = standard(checkAirconStatusReportOutput, { "contentMediaType":"text/plain","type":"string", $defs });
+export const AirconStatusReportOutput = standard(checkAirconStatusReportOutput, {"contentMediaType":"text/plain","type":"string"});
 
 export type AirconStatusRestoreInput = { readonly "status": Status };
 function checkAirconStatusRestoreInput(value: unknown, path: Path, issues: Issues): value is AirconStatusRestoreInput {
@@ -776,7 +792,7 @@ function checkAirconStatusRestoreInput(value: unknown, path: Path, issues: Issue
   }
   return issues.length === count;
 }
-export const AirconStatusRestoreInput = standard(checkAirconStatusRestoreInput, { "properties":{"status":{"$ref":"#/$defs/Status"}},"required":["status"],"type":"object", $defs });
+export const AirconStatusRestoreInput = standard(checkAirconStatusRestoreInput, { "properties":{"status":{"$ref":"#/$defs/Status"}},"required":["status"],"type":"object", $defs: { "FanSpeed": $def_FanSpeed, "Mode": $def_Mode, "Status": $def_Status } });
 
 export type AirconTemperatureSetInput = { readonly "celsius": number };
 function checkAirconTemperatureSetInput(value: unknown, path: Path, issues: Issues): value is AirconTemperatureSetInput {
@@ -795,7 +811,7 @@ function checkAirconTemperatureSetInput(value: unknown, path: Path, issues: Issu
   }
   return issues.length === count;
 }
-export const AirconTemperatureSetInput = standard(checkAirconTemperatureSetInput, { "properties":{"celsius":{"maximum":31,"minimum":16,"type":"number"}},"required":["celsius"],"type":"object", $defs });
+export const AirconTemperatureSetInput = standard(checkAirconTemperatureSetInput, {"properties":{"celsius":{"maximum":31,"minimum":16,"type":"number"}},"required":["celsius"],"type":"object"});
 
 export type AirconStatusChangedInput = JsonObject;
 function checkAirconStatusChangedInput(value: unknown, path: Path, issues: Issues): value is AirconStatusChangedInput {
@@ -803,7 +819,7 @@ function checkAirconStatusChangedInput(value: unknown, path: Path, issues: Issue
   if (!isJsonObject(value)) report(issues, path, "must be an object");
   return issues.length === count;
 }
-export const AirconStatusChangedInput = standard(checkAirconStatusChangedInput, { "properties":{},"type":"object", $defs });
+export const AirconStatusChangedInput = standard(checkAirconStatusChangedInput, {"properties":{},"type":"object"});
 
 export const airconFanSet = {
   id: "aircon.fan.set",

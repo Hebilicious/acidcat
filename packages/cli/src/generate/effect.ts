@@ -3,8 +3,8 @@ import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 import { Schema, SchemaRepresentation } from "effect";
 
 import { readSchemas } from "../catalog.ts";
-import { declarationsOf } from "./model.ts";
-import type { NamedSchema } from "./model.ts";
+import { declarationsOf, scopeCatalog } from "./model.ts";
+import type { GenerateOptions, NamedSchema } from "./model.ts";
 import {
   applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, declaresTag, definitionNamesOf,
   definitionsBlock, helperCode, ownSchema, placesOf, sourceOf,
@@ -71,8 +71,9 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
   return { document, fallback };
 }
 
-export function generateEffect(catalog: CatalogDocument): string {
-  const model = declarationsOf(catalog, "effect", ["$defs", "application", "declarations", "app", "Schema", ...HELPERS.map(([name]) => name)]);
+export function generateEffect(catalog: CatalogDocument, options?: GenerateOptions): string {
+  const scoped = scopeCatalog(catalog, options);
+  const model = declarationsOf(scoped, "effect", ["$defs", "application", "declarations", "app", "Schema", ...HELPERS.map(([name]) => name)]);
   const { definitions, schemas } = model;
   const { document, fallback } = schemaCode(schemas, definitions);
   const needsCheck = (root: NamedSchema) => fallback.has(root) || checkedByCode(root, definitions);

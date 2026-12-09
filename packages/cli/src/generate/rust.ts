@@ -1,7 +1,8 @@
 import { isJsonObject } from "@acid-cat/spec-ts";
 import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
-import { declarationsOf, GenerateError, uniqueNames, words } from "./model.ts";
+import { declarationsOf, GenerateError, scopeCatalog, uniqueNames, words } from "./model.ts";
+import type { GenerateOptions } from "./model.ts";
 import {
   collectMetadataCalls,
   ESCAPES,
@@ -186,8 +187,9 @@ const metadataCalls = (id: string, metadata: JsonObject): string[] =>
 
 const chain = (head: string, calls: readonly string[]) => [`    ${head}`, ...calls.map((call) => `        ${call}`)].join("\n");
 
-export function generateRust(catalog: CatalogDocument): string {
-  const model = declarationsOf(catalog, "rust", ["Option", "String", "Vec"]);
+export function generateRust(catalog: CatalogDocument, options?: GenerateOptions): string {
+  const scoped = scopeCatalog(catalog, options);
+  const model = declarationsOf(scoped, "rust", ["Option", "String", "Vec"]);
   const { definitions, schemas, declarations, application } = model;
   for (const name of Object.keys(definitions)) {
     if (KEYWORDS.has(name)) throw new GenerateError(`type ${name}: the name is a Rust keyword; give the type another name`);
@@ -245,7 +247,7 @@ export function generateRust(catalog: CatalogDocument): string {
     const input = member("input");
     const fixed = input ?? "acid_cat_core::NoInput";
     if (input !== undefined) calls.push(`.input_schema::<${input}>(${carried("input")})`);
-    if (Object.hasOwn(catalog.capabilities, id)) {
+    if (Object.hasOwn(scoped.capabilities, id)) {
       const output = member("output") ?? "()";
       const failures = nameOf.get(id) ?? "acid_cat_core::NoFailure";
       if (member("output") !== undefined) calls.push(`.output_schema::<${output}>(${carried("output")})`);
@@ -278,7 +280,7 @@ export function generateRust(catalog: CatalogDocument): string {
   const settings: string[] = [];
   if (typeof application.title === "string") settings.push(`.title(${rustString(application.title)})`);
   if (typeof application.description === "string") settings.push(`.description(${rustString(application.description)})`);
-  for (const [target, value] of Object.entries(catalog.targets)) {
+  for (const [target, value] of Object.entries(scoped.targets)) {
     const { surfaces, description, options, ...extra } = value;
     const unknown = Object.keys(extra)[0];
     if (unknown !== undefined) throw new GenerateError(`target ${target}: acid-cat generate --core rust cannot write the member ${unknown}`);

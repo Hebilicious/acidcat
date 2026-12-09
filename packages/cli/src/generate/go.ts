@@ -1,7 +1,8 @@
 import { isJsonObject } from "@acid-cat/spec-ts";
 import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
-import { declarationsOf, GenerateError, uniqueNames, words } from "./model.ts";
+import { declarationsOf, GenerateError, scopeCatalog, uniqueNames, words } from "./model.ts";
+import type { GenerateOptions } from "./model.ts";
 import {
   collectMetadataCalls,
   ESCAPES,
@@ -299,8 +300,9 @@ const metadataCalls = (id: string, metadata: JsonObject): string[] =>
 const chain = (head: string, calls: readonly string[]) =>
   calls.length === 0 ? `\treturn ${head}` : `\treturn ${head}.\n${calls.map((call) => `\t\t${call.slice(1)}`).join(".\n")}`;
 
-export function generateGo(catalog: CatalogDocument): string {
-  const model = declarationsOf(catalog, "go", RESERVED);
+export function generateGo(catalog: CatalogDocument, options?: GenerateOptions): string {
+  const scoped = scopeCatalog(catalog, options);
+  const model = declarationsOf(scoped, "go", RESERVED);
   const { definitions, schemas, declarations, application } = model;
   for (const name of Object.keys(definitions)) {
     if (KEYWORDS.has(name)) throw new GenerateError(`type ${name}: the name is a Go keyword; give the type another name`);
@@ -431,7 +433,7 @@ export function generateGo(catalog: CatalogDocument): string {
     const input = member("input");
     if (input !== undefined) calls.push(`.InputSchema(${carried("input")})`);
 
-    if (Object.hasOwn(catalog.capabilities, id)) {
+    if (Object.hasOwn(scoped.capabilities, id)) {
       const output = member("output") ?? "acidcat.NoOutput";
       const failureType = nameOf.get(id) ?? "acidcat.NoFailure";
       const inType = input ?? "acidcat.NoInput";
@@ -481,7 +483,7 @@ export function generateGo(catalog: CatalogDocument): string {
   const settings: string[] = [];
   if (typeof application.title === "string") settings.push(`.Title(${goString(application.title)})`);
   if (typeof application.description === "string") settings.push(`.Description(${goString(application.description)})`);
-  for (const [target, value] of Object.entries(catalog.targets)) {
+  for (const [target, value] of Object.entries(scoped.targets)) {
     const { surfaces, description, options, ...extra } = value;
     const unknown = Object.keys(extra)[0];
     if (unknown !== undefined) throw new GenerateError(`target ${target}: acid-cat generate --core go cannot write the member ${unknown}`);

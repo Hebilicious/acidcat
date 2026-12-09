@@ -295,13 +295,15 @@ Verifications are kept in memory while the process runs. The server checks the e
 
 A target names its [skills](../../spec/surfaces/mcp.md#skills) in `options.mcp.skills`, and the `skills` member of the application gives each skill, by skill name. `skill(files)` from `@acid-cat/core-ts/skills` makes a skill from its files: each path, relative to the directory of the skill, with its bytes or its text. It reads the YAML frontmatter of the `SKILL.md`. `readSkill(directory)` from `@acid-cat/core-ts/node` reads the skill in a directory. `mcpHandler` and `runMcpStdio` then serve `skills/list`, `skills/get`, `resources/list` and `resources/read` in revision `2026-07-28`. They compute the SHA-256 digest of each file with Web Crypto.
 
-Only `@acid-cat/core-ts/skills` and `@acid-cat/core-ts/node` contain a YAML parser. The main entry, `@acid-cat/core-ts`, has no YAML parser and no Node.js module, and the package sets `"sideEffects": false`, so a bundle holds only the code that the program imports. In a Cloudflare Worker, import the files of the skill as text, and give them to `skill`:
+Only `@acid-cat/core-ts/skills` and `@acid-cat/core-ts/node` contain a YAML parser. The main entry, `@acid-cat/core-ts`, has no YAML parser and no Node.js module, and the package sets `"sideEffects": false`, so a bundle holds only the code that the program imports. In a Cloudflare Worker or other edge runtime, pass pre-parsed frontmatter to `defineSkill(files, frontmatter)` from `@acid-cat/core-ts` to register a skill without bundling `yaml`, or parse YAML at run time with `skill(files)` from `@acid-cat/core-ts/skills`:
 
 ```ts
-import { skill } from "@acid-cat/core-ts/skills";
+import { defineSkill } from "@acid-cat/core-ts";
 import skillMd from "./skills/aircon/SKILL.md";
 
-const skills = { aircon: skill({ "SKILL.md": skillMd }) };
+const skills = {
+  aircon: defineSkill({ "SKILL.md": skillMd }, { name: "aircon", description: "Control the air conditioner." }),
+};
 ```
 
 On Node.js, read the directory:

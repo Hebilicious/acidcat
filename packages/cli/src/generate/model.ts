@@ -1,7 +1,45 @@
+import { eventSchemasOf, schemasOf, typesUsedBy } from "@acid-cat/spec-ts";
 import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
 import { catalogSchemas } from "../catalog.ts";
 import { unknownKeyword } from "./keywords.ts";
+
+export interface GenerateOptions {
+  readonly targets?: readonly string[] | undefined;
+}
+
+export function scopeCatalog(catalog: CatalogDocument, options?: GenerateOptions): CatalogDocument {
+  const requested = options?.targets;
+  if (requested === undefined || requested.length === 0) return catalog;
+  for (const target of requested) {
+    if (!Object.hasOwn(catalog.targets, target)) throw new GenerateError(`there is no target ${target}`);
+  }
+  const selected = new Set(requested);
+  const targets = Object.fromEntries(Object.entries(catalog.targets).filter(([name]) => selected.has(name)));
+  const capabilities = Object.fromEntries(
+    Object.entries(catalog.capabilities)
+      .filter(([, capability]) => (capability.audience ?? []).some((target) => selected.has(target)))
+      .map(([id, capability]) => [id, { ...capability, audience: (capability.audience ?? []).filter((target) => selected.has(target)) }]),
+  );
+  const events = Object.fromEntries(
+    Object.entries(catalog.events ?? {})
+      .filter(([, event]) => (event.audience ?? []).some((target) => selected.has(target)))
+      .map(([id, event]) => [id, { ...event, audience: (event.audience ?? []).filter((target) => selected.has(target)) }]),
+  );
+  const types = catalog.$defs ?? {};
+  const used = new Set<string>();
+  const schemas = [...Object.values(capabilities).flatMap(schemasOf), ...Object.values(events).flatMap(eventSchemasOf)];
+  for (const [, schema] of schemas) for (const name of typesUsedBy(schema, types).keys()) used.add(name);
+  const definitions = Object.fromEntries(Object.entries(types).filter(([name]) => used.has(name)));
+  const { $defs: _, events: __, ...rest } = catalog;
+  return {
+    ...rest,
+    targets,
+    ...(Object.keys(definitions).length > 0 ? { $defs: definitions } : {}),
+    capabilities,
+    ...(Object.keys(events).length > 0 ? { events } : {}),
+  };
+}
 
 export interface NamedSchema {
   readonly name: string;

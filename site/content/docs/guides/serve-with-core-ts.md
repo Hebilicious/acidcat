@@ -151,7 +151,7 @@ const aircon = defineApp({
 });
 ```
 
-`mcpHandler` and `runMcpStdio` throw a `TypeError` when a skill of their target has no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface. In a runtime with no file system, such as a Cloudflare Worker, import the files as text, and give them to `skill(files)` from `@acid-cat/core-ts/skills`: `skills: { aircon: skill({ "SKILL.md": skillMd }) }`. `skill` reads the YAML frontmatter of the `SKILL.md`. Only `@acid-cat/core-ts/skills` and `@acid-cat/core-ts/node` contain a YAML parser, so a bundle of the main entry has none.
+`mcpHandler` and `runMcpStdio` throw a `TypeError` when a skill of their target has no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface. In a runtime with no file system, such as a Cloudflare Worker, pass pre-parsed frontmatter to `defineSkill(files, frontmatter)` from `@acid-cat/core-ts` to avoid bundling a YAML parser (`skills: { aircon: defineSkill({ "SKILL.md": skillMd }, { name: "aircon", description: "Control the air conditioner." }) }`), or parse YAML at run time with `skill(files)` from `@acid-cat/core-ts/skills`. Only `@acid-cat/core-ts/skills` and `@acid-cat/core-ts/node` contain a YAML parser, so a bundle of the main entry has none.
 
 ### Typed calls in code
 

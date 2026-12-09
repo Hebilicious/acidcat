@@ -11,7 +11,7 @@ The `acid-cat` command comes from the npm package `@acid-cat/cli`. It checks cat
 ```sh
 acid-cat check [--strict] [--output json] <catalog.json ...>
 acid-cat format [--write] <catalog.json ...>
-acid-cat generate <catalog.json> --core effect|ts|rust|go --out <file> [--check]
+acid-cat generate <catalog.json> --core effect|ts|rust|go --out <file> [--target <name> ...] [--check]
 acid-cat target <catalog.json> <target>
 acid-cat conform --mcp <url> [--mcp-handshake] --mcp-stdio "<command>" --http <url> --cli "<command>" --webmcp <url> \
   [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json] \
@@ -75,11 +75,12 @@ acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 | `--core rust` | Write the module for `acid-cat-core`. Each schema is a Rust type with `serde`, or `serde_json::Value` when it has no Rust form. The core checks each value against the JSON Schema |
 | `--core go` | Write the package `catalog` for `core-go`. Each schema is a Go type with `encoding/json` tags, or `any` when it has no Go form. The core checks each value against the JSON Schema |
 | `--out <file>` | The file to write |
+| `--target <name>` | Keep only the capabilities, events, targets and transitively referenced `$defs` of these targets. Repeat the flag to include more than one target |
 | `--check` | Write nothing. The exit code is 0 when the file is up to date, and 1 when it is not |
 
-Each schema in the module carries the JSON Schema of the catalog, so the catalog that the program writes equals the catalog file. Commit the module beside the program, and run the command with `--check` in CI. The [README of the command line](https://github.com/Hebilicious/acidcat/blob/main/packages/cli/README.md#generate) lists the keywords that each core checks.
+Each schema in the module carries the JSON Schema of the catalog (with only the `$defs` that it transitively references in TypeScript and Effect), so the catalog that the program writes equals the catalog file. Commit the module beside the program, and run the command with `--check` in CI. The [README of the command line](https://github.com/Hebilicious/acidcat/blob/main/packages/cli/README.md#generate) lists the keywords that each core checks.
 
-In code, `@acid-cat/cli` exports `generate(catalog, core)`, `generateTs(catalog)`, `generateEffect(catalog)`, `generateRust(catalog)`, `generateGo(catalog)`, `GenerateError`, and `GenerateCore` for build plugins and scripts. Each function takes a parsed `Catalog` and returns the generated module source as a string.
+In code, `@acid-cat/cli` exports `generate(catalog, core, options?)`, `generateTs(catalog, options?)`, `generateEffect(catalog, options?)`, `generateRust(catalog, options?)`, `generateGo(catalog, options?)`, `GenerateError`, `GenerateCore`, and `GenerateOptions` for build plugins and scripts. Each function takes a parsed `Catalog` and an optional `{ targets }` filter and returns the generated module source as a string.
 
 ## target
 
