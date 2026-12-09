@@ -43,8 +43,6 @@ When a design decision is made for something that does not exist yet, build it. 
 - TypeScript passes `moon run lint`: no type assertions (only `as const`), no non-null assertions, no `any`, no `@ts-ignore`, and `@ts-expect-error` only for a negative type test. Never turn a check off: do not add `oxlint-disable` comments, and do not change `.oxlintrc.json` or `tsconfig.base.json` to make code pass. Check data that is not trusted at run time, and make the types flow from it. A type guard checks at run time everything that its type claims.
 - Write a comment only for what the code cannot say, such as the behavior of a runtime or a protocol. Before review, run [`no-comments`](.agents/skills/no-comments/SKILL.md) on the change.
 - A capability description says what it does, and an event description says what happens and when, in one sentence. It does not repeat the audience, the schemas or the failures.
-- Test the new behavior once in each core and once in each API of the examples. Do not add a test for a path that an existing test already covers.
-- A test in spec-ts or shared-ts does not repeat what `acid-cat conform` checks against the cores. Test there only what conform cannot reach, such as startup failures and parser rules.
 - Fix the cause of a problem, not its symptom.
 - Never raise a performance or size budget in a test to make a change pass. Fix what caused the growth, or ask the user before changing the budget.
 - Commits have no AI attribution.
@@ -54,11 +52,30 @@ When a design decision is made for something that does not exist yet, build it. 
 - When a change adds or changes a feature that a user of AcidCat sees, update each document that describes that feature, in the same pull request: the root [README.md](README.md) (its overview of the surfaces, the packages and the roadmap), the README of each package that the change touches, the README of each example that uses the feature, the pages of the site that describe the feature (`site/content/docs/` and `site/content/examples/`; find them with `grep -rn` on the names that the change adds or changes), and the skill. A new feature that the root README does not mention is not done. Keep each entry in the root README (`Features` and `Roadmap`) to one short sentence with links to the specification, package README, or example.
 - Release by merging the release pull request of release-please. Do not change a version or a `CHANGELOG.md` by hand. See [Publishing](packages/README.md#publishing).
 
+## Testing
+
+- **One owner per guarantee.** Each guarantee has one check that owns it. Do not add a second test for a path that an existing check already owns.
+- **Write a shared check once.** A shared check runs on every implementation through a boundary that does not depend on the language: a protocol surface (`acid-cat conform`), the catalog JSON, a model in [`model/`](model/README.md), or a shared driver.
+- **Own tests cover only AcidCat code that exists in one implementation.** A package's own tests cover only code that no shared check reaches, such as startup failures, parser rules, or a core's own language bindings. Never test third-party or platform code, and never repeat a behavior that a shared check owns. Each API in `examples/` tests its own mount and use of the application.
+- **A deletion is proven, one assertion at a time.** Every pull request that deletes a test assertion includes a [Deletion record](#deletion-record) in the pull request body.
+- **A bug found has one permanent owner.** Promote each found bug into the shared check that owns its guarantee. Do not keep a second regression copy.
+
+### Deletion record
+
+Put a `## Deletion record` section with a table in the pull request body whenever a pull request deletes a test assertion. Add one row for each deleted assertion, with these four columns:
+
+| Column | Content |
+| --- | --- |
+| **Rule** | The specification rule or guarantee that the deleted assertion checked. |
+| **Entry point** | The boundary or surface through which the check exercises the behavior. |
+| **Staying assertion** | The exact owning check and assertion that remains. |
+| **Fault detected** | One specific fault that the staying assertion catches through the same entry point. |
+
 ## Verification
 
 Verify each change against what it must do. Do not hunt for edge cases until a reviewer finds nothing: a new reviewer always finds a new edge case, and each fix adds code that the next reviewer attacks.
 
-1. **Acceptance checks first.** Before you write code, write down what done means as checks that run: conform checks, tests, or commands with the output that they must give. Each check comes from what the user asked for, or from a rule of the specification. Check each expected output in an acceptance check against the specification before you give it to an implementer or a verifier. Two checks apply to each change: the change adds no duplication, and a change that deletes a test names the check that still covers each removed assertion, and shows that this check fails when that behavior is broken.
+1. **Acceptance checks first.** Before you write code, write down what done means as checks that run: conform checks, tests, or commands with the output that they must give. Each check comes from what the user asked for, or from a rule of the specification. Check each expected output in an acceptance check against the specification before you give it to an implementer or a verifier. Two checks apply to each change: the change adds no duplication, and a change that deletes a test assertion has a complete [Deletion record](#deletion-record) whose staying assertions fail on the named faults.
 2. **Design before code.** For a change that crosses a function boundary or more than one core, sketch at least two designs that differ in their shape, not in details. Choose the design that each core can serve in its own style with the least code. A design that makes a core fight its own library is the wrong design.
 3. **Verify against the checks.** An agent that did not write the code runs the change as a user would, on the parent commit and on the head, and gives `PASS`, `PASS+NOTES` or `FAIL` for each check. Green CI is not a verdict.
 4. **An adversarial pass, only when the change needs it.** This step is optional. Not every change needs this level of review: the verifier of step 3 is enough for most changes. Each loop of review finds less than the loop before it, so do not add review loops on top of review loops. When you run it, give the diff, the specification and what the user asked for to a panel of two or three different models, in parallel and one time. Each reviewer tries to break the change. A finding has the command that it ran, the output, and how that output breaks what the user asked for. Leave out style, and risks that need a future change. When two models find the same failure, it is likely real.
