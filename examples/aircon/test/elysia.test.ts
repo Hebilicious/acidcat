@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { assertMixedVisibilityHttpSurface } from "./server.ts";
 import { once } from "node:events";
 import { createServer } from "node:net";
@@ -81,6 +82,30 @@ test("the HTTP surface is mounted at /api, and a foreign origin is rejected", as
   assert.equal(state.status, 200);
   assert.partialDeepStrictEqual(await state.json(), { power: true });
   assert.equal((await app.handle(request("/status", { origin: "https://example.com" }))).status, 403);
+});
+
+test("diagnostics routes share binary attachments with /api/attachments", async () => {
+  const app = elysiaApi({ unit: new Unit() });
+  const payload = new Uint8Array([0x05, 0x06, 0xfe]);
+  const digest = createHash("sha256").update(payload).digest("hex");
+  const uploaded = await app.handle(
+    new Request("http://localhost/api/attachments", {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream", "X-Attachment-Name": "elysia.bin" },
+      body: payload,
+    }),
+  );
+  assert.equal(uploaded.status, 201);
+  const { handle } = z.object({ handle: z.string() }).parse(await uploaded.json());
+  const attached = await app.handle(request("/diagnostics/attach", { method: "POST", body: { file: handle } }));
+  assert.equal(attached.status, 200);
+  assert.deepEqual(await attached.json(), { name: "elysia.bin", mediaType: "application/octet-stream", size: payload.byteLength, sha256: digest });
+  const captured = await app.handle(request("/diagnostics/capture"));
+  assert.equal(captured.status, 200);
+  const { file } = z.object({ file: z.string() }).parse(await captured.json());
+  const downloaded = await app.handle(new Request(`http://localhost/api/attachments/${encodeURIComponent(file)}`));
+  assert.equal(downloaded.status, 200);
+  assert.match(await downloaded.text(), /^power: off\n/);
 });
 
 

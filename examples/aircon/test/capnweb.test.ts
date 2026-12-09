@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { assertMixedVisibilityHttpSurface } from "./server.ts";
 import { once } from "node:events";
 import { after, before, test } from "node:test";
@@ -62,6 +63,29 @@ test("the HTTP surface is at /api", async () => {
   assert.equal(response.headers.get("X-Request-Id"), "capn-1");
   assert.deepEqual(await response.json(), { ok: true, value: null });
   assert.equal(unit.state.fan, "high");
+});
+
+test("attachDiagnostics and captureDiagnostics share binary attachments with /api/attachments", async () => {
+  const payload = new Uint8Array([0x10, 0x20, 0xf0]);
+  const digest = createHash("sha256").update(payload).digest("hex");
+  const uploaded = await fetch(`${served.url}/api/attachments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream", "X-Attachment-Name": "rpc.bin" },
+    body: payload,
+  });
+  assert.equal(uploaded.status, 201);
+  const meta: unknown = await uploaded.json();
+  assert.ok(typeof meta === "object" && meta !== null && "handle" in meta && typeof meta.handle === "string");
+  assert.deepEqual(await client().attachDiagnostics(meta.handle), {
+    ok: true,
+    value: { name: "rpc.bin", mediaType: "application/octet-stream", size: payload.byteLength, sha256: digest },
+  });
+  const captured = await client().captureDiagnostics();
+  assert.equal(captured.ok, true);
+  if (!captured.ok) assert.fail("expected captured handle");
+  const downloaded = await fetch(`${served.url}/api/attachments/${encodeURIComponent(captured.value.file)}`);
+  assert.equal(downloaded.status, 200);
+  assert.match(await downloaded.text(), /^power: /);
 });
 
 

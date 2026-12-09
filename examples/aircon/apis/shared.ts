@@ -1,5 +1,5 @@
-import { createSession, httpHandler } from "@acid-cat/core-ts";
-import type { Session } from "@acid-cat/core-ts";
+import { createSession, httpHandler, memoryAttachmentStore } from "@acid-cat/core-ts";
+import type { AttachmentStore, Session } from "@acid-cat/core-ts";
 
 import { aircon } from "../core-ts/aircon.ts";
 import type { Context, Unit } from "../core-ts/aircon.ts";
@@ -9,10 +9,29 @@ export interface ApiOptions {
   readonly allowedOrigins?: readonly string[] | undefined;
   readonly adminToken?: string | undefined;
   readonly powerLimit?: number | undefined;
+  readonly attachments?: AttachmentStore | undefined;
+}
+
+const defaultStores = new WeakMap<Unit, AttachmentStore>();
+
+export function attachmentStoreOf(options: ApiOptions): AttachmentStore {
+  if (options.attachments !== undefined) return options.attachments;
+  let store = defaultStores.get(options.unit);
+  if (store === undefined) {
+    store = memoryAttachmentStore();
+    defaultStores.set(options.unit, store);
+  }
+  return store;
 }
 
 export const openSession = (options: ApiOptions): Session<Context> =>
-  createSession(aircon, { target: "api", context: { unit: options.unit } });
+  createSession(aircon, {
+    target: "api",
+    context: { unit: options.unit },
+    attachments: attachmentStoreOf(options),
+    attachmentOwner: "default",
+    releaseAttachmentsOnClose: false,
+  });
 
 export const httpSurface = (options: ApiOptions, base: string) => {
   if (options.adminToken !== undefined) {
@@ -26,6 +45,7 @@ export const httpSurface = (options: ApiOptions, base: string) => {
       return { unit: options.unit, role: auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : undefined };
     },
     base,
+    attachments: { store: attachmentStoreOf(options) },
     onResponse: ({ request, status, headers }) => {
       const requestId = request.headers.get("X-Request-Id");
       if (requestId !== null) headers.set("X-Request-Id", requestId);

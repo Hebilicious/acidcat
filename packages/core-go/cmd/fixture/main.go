@@ -225,6 +225,31 @@ type guardInput struct {
 	RetryAfterSeconds *uint64   `json:"retryAfterSeconds,omitempty"`
 }
 
+type attachmentInspectInput struct {
+	File string `json:"file"`
+	Keep bool   `json:"keep,omitempty"`
+}
+
+type attachmentInspectOutput struct {
+	Name      string `json:"name"`
+	MediaType string `json:"mediaType"`
+	Size      int64  `json:"size"`
+	SHA256    string `json:"sha256"`
+}
+
+type attachmentUnavailableFailure struct{}
+
+func (attachmentUnavailableFailure) FailureTag() string { return acidcat.AttachmentFailureTag }
+
+type attachmentProduceInput struct {
+	Text      string `json:"text"`
+	MediaType string `json:"mediaType,omitempty"`
+}
+
+type attachmentProduceOutput struct {
+	File string `json:"file"`
+}
+
 type textPayload struct {
 	Text string `json:"text"`
 }
@@ -822,6 +847,95 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 					return keysOutput{Keys: call.Context().watchers.watching()}, nil
 				}),
 		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, attachmentInspectInput, attachmentInspectOutput, attachmentUnavailableFailure](
+				"fixture.attachment.inspect", "Read an attachment and return its metadata and SHA-256 digest.",
+			).Audience(everywhere...).ReadOnly().
+				InputSchema(map[string]any{
+					"type":     "object",
+					"required": []any{"file"},
+					"properties": map[string]any{
+						"file": map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "format": "acidcat-attachment"},
+						"keep": map[string]any{"type": "boolean"},
+					},
+				}).
+				OutputSchema(map[string]any{
+					"type":     "object",
+					"required": []any{"name", "mediaType", "size", "sha256"},
+					"properties": map[string]any{
+						"name":      map[string]any{"type": "string"},
+						"mediaType": map[string]any{"type": "string"},
+						"size":      map[string]any{"type": "integer", "minimum": 0},
+						"sha256":    map[string]any{"type": "string"},
+					},
+				}).
+				FailureSchemas(map[string]map[string]any{
+					"AttachmentUnavailable": {
+						"type":       "object",
+						"required":   []any{"_tag"},
+						"properties": map[string]any{"_tag": map[string]any{"type": "string", "const": "AttachmentUnavailable"}},
+					},
+				}).
+				Run(func(ctx context.Context, in attachmentInspectInput, call *acidcat.Call[*Fixture, attachmentUnavailableFailure]) (attachmentInspectOutput, error) {
+					att, err := call.Attachments().Get(ctx, in.File)
+					if err != nil {
+						return attachmentInspectOutput{}, err
+					}
+					if att == nil {
+						return attachmentInspectOutput{}, call.Fail(attachmentUnavailableFailure{})
+					}
+					data, err := att.ReadAll()
+					if err != nil {
+						return attachmentInspectOutput{}, err
+					}
+					if in.Keep {
+						if _, err := call.Attachments().Keep(ctx, in.File); err != nil {
+							return attachmentInspectOutput{}, err
+						}
+					}
+					return attachmentInspectOutput{
+						Name:      att.Name,
+						MediaType: att.MediaType,
+						Size:      int64(len(data)),
+						SHA256:    att.SHA256,
+					}, nil
+				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, attachmentProduceInput, attachmentProduceOutput, acidcat.NoFailure](
+				"fixture.attachment.produce", "Store text as a retained attachment and return its handle.",
+			).Audience(everywhere...).
+				InputSchema(map[string]any{
+					"type":     "object",
+					"required": []any{"text"},
+					"properties": map[string]any{
+						"text":      map[string]any{"type": "string"},
+						"mediaType": map[string]any{"type": "string"},
+					},
+				}).
+				OutputSchema(map[string]any{
+					"type":     "object",
+					"required": []any{"file"},
+					"properties": map[string]any{
+						"file": map[string]any{"type": "string", "minLength": 1, "maxLength": 128, "format": "acidcat-attachment"},
+					},
+				}).
+				Run(func(ctx context.Context, in attachmentProduceInput, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (attachmentProduceOutput, error) {
+					mediaType := in.MediaType
+					if mediaType == "" {
+						mediaType = "text/plain"
+					}
+					meta, err := call.Attachments().Put(ctx, acidcat.AttachmentPutInput{
+						Name:      "output.txt",
+						MediaType: mediaType,
+						Body:      strings.NewReader(in.Text),
+					})
+					if err != nil {
+						return attachmentProduceOutput{}, err
+					}
+					return attachmentProduceOutput{File: meta.Handle}, nil
+				}),
+		)).
 		Event(wrapEvent(provider,
 			acidcat.NewEvent[*Fixture, ticksInput, tickPayload](
 				"fixture.ticks",
@@ -1009,11 +1123,18 @@ func main() {
 		httpOpts := httpapi.DefaultOptions()
 		httpOpts.AllowedOrigins = allowedOrigins
 		httpOpts.Base = "/api"
+		httpOpts.Attachments = &httpapi.AttachmentsOptions{
+			Store:        acidcat.NewMemoryAttachmentStore(),
+			MaximumBytes: 1_048_576,
+		}
 		apiSurf := httpapi.NewSurface(app, appCtx, httpOpts)
 
 		cliOpts := httpapi.DefaultOptions()
 		cliOpts.Target = "cli"
 		cliOpts.Base = "/cli"
+		cliOpts.Attachments = &httpapi.AttachmentsOptions{
+			Store: acidcat.NewMemoryAttachmentStore(),
+		}
 		cliSurf := httpapi.NewSurface(app, appCtx, cliOpts)
 
 		mcpOpts := mcp.NewOptions("fixture", "0.0.0")
@@ -1027,6 +1148,7 @@ func main() {
 			return "", false
 		}
 		mcpOpts.Webhooks = webhooks
+		mcpOpts.Attachments = &mcp.AttachmentsOptions{Store: acidcat.NewMemoryAttachmentStore()}
 		mcpSurf := mcp.NewSurface(app, appCtx, mcpOpts)
 
 		leaseOpts := mcp.NewOptions("fixture", "0.0.0")
@@ -1050,6 +1172,7 @@ func main() {
 	case "mcp-stdio":
 		opts := mcp.NewStdioOptions("fixture", "0.0.0")
 		opts.Poll = pollOptions()
+		opts.Attachments = &mcp.AttachmentsOptions{Store: acidcat.NewMemoryAttachmentStore()}
 		mcp.ServeStdio(app, appCtx, opts)
 
 	case "cli":

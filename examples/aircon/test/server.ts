@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -177,6 +178,45 @@ export async function assertMixedVisibilityAuthAndRateLimit(context: TestContext
       ...(request.method === "POST" ? { body: request.body, duplex: "half" } : {}),
     });
   });
+  assert.equal(await server.interrupt(), 0);
+}
+
+export async function assertAttachments(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
+  const folder = await mkdtemp(join(tmpdir(), "aircon-att-"));
+  context.after(() => rm(folder, { recursive: true, force: true }));
+  const bytes = new Uint8Array([0x00, 0x41, 0x43, 0xff, 0x0a]);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const sample = join(folder, "dump.bin");
+  await writeFile(sample, bytes);
+
+  const local = await runCommand(context, program[0], [...program.slice(1), "aircon", "diagnostics", "attach", "--file", sample], process.env);
+  assert.equal(local.code, 0, local.stderr);
+  assert.deepEqual(JSON.parse(local.stdout), { name: "dump.bin", mediaType: "application/octet-stream", size: bytes.byteLength, sha256: digest });
+
+  const server = await startServer(context, program);
+  const forwarded = await runCommand(
+    context,
+    program[0],
+    [...program.slice(1), "aircon", "diagnostics", "attach", "--file", sample],
+    { ...process.env, AIRCON_URL: server.url },
+  );
+  assert.equal(forwarded.code, 0, forwarded.stderr);
+  assert.deepEqual(JSON.parse(forwarded.stdout), { name: "dump.bin", mediaType: "application/octet-stream", size: bytes.byteLength, sha256: digest });
+
+  const captured = await fetch(`${server.url}/capabilities/aircon.diagnostics.capture`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(captured.status, 200);
+  const outcome: unknown = await captured.json();
+  assert.ok(typeof outcome === "object" && outcome !== null && "ok" in outcome && outcome.ok === true && "value" in outcome);
+  const value = outcome.value;
+  assert.ok(typeof value === "object" && value !== null && "file" in value && typeof value.file === "string");
+  const downloaded = await fetch(`${server.url}/attachments/${encodeURIComponent(value.file)}`);
+  assert.equal(downloaded.status, 200);
+  assert.equal(downloaded.headers.get("Content-Type"), "text/plain");
+  assert.match(await downloaded.text(), /^power: off\n/);
   assert.equal(await server.interrupt(), 0);
 }
 

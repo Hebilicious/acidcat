@@ -222,6 +222,12 @@ const Pages = z.object({
 });
 const Page = z.object({ items: z.array(Numbered).max(10), nextCursor: z.string().nullable() });
 const Note = z.object({ text: z.string(), loud: z.boolean().optional() }).meta({ id: "Note" });
+const AttachmentHandle = z.string().min(1).max(128).meta({ format: "acidcat-attachment" });
+const AttachmentInspectInput = z.object({ file: AttachmentHandle, keep: z.boolean().optional() });
+const AttachmentInspectOutput = z.object({ name: z.string(), mediaType: z.string(), size: z.number().int().min(0), sha256: z.string() });
+const AttachmentUnavailable = z.object({ _tag: z.literal("AttachmentUnavailable") });
+const AttachmentProduceInput = z.object({ text: z.string(), mediaType: z.string().optional() });
+const AttachmentProduceOutput = z.object({ file: AttachmentHandle });
 
 const everywhere = ["app", "mcp", "cli", "api"];
 const capability = capabilitiesFor<Context>();
@@ -444,6 +450,38 @@ export const fixture = defineApp<Context>({
       readOnly: true,
       output: Keys,
       run: (_, { context }) => ok({ keys: context.watchers.watching() }),
+    }),
+    capability({
+      id: "fixture.attachment.inspect",
+      description: "Read an attachment and return its metadata and SHA-256 digest.",
+      audience: everywhere,
+      readOnly: true,
+      input: AttachmentInspectInput,
+      output: AttachmentInspectOutput,
+      failures: { AttachmentUnavailable },
+      run: async ({ file, keep }, { attachments, signal }) => {
+        const attachment = await attachments.get(file, { signal });
+        if (attachment === undefined) return fail({ _tag: "AttachmentUnavailable" });
+        const bytes = new Uint8Array(await new Response(attachment.body).arrayBuffer());
+        if (keep === true) await attachments.keep(file);
+        return ok({ name: attachment.name, mediaType: attachment.mediaType, size: bytes.byteLength, sha256: attachment.sha256 ?? "" });
+      },
+    }),
+    capability({
+      id: "fixture.attachment.produce",
+      description: "Store text as a retained attachment and return its handle.",
+      audience: everywhere,
+      input: AttachmentProduceInput,
+      output: AttachmentProduceOutput,
+      run: async ({ text, mediaType }, { attachments, signal }) => {
+        const meta = await attachments.put({
+          name: "output.txt",
+          mediaType: mediaType ?? "text/plain",
+          body: new TextEncoder().encode(text),
+          signal,
+        });
+        return ok({ file: meta.handle });
+      },
     }),
   ],
   events: [

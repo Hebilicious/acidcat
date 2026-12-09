@@ -42,6 +42,7 @@ for (const outcome of outcomes) {
 | `mcpSkillPathError`, `mcpSkillUri`, `mcpSkillMediaType`, `mcpSkillFrontmatterText` | The rules of the files of a skill: a valid path, the `skill://` URI, the media type, and the YAML text of the frontmatter of a `SKILL.md`. See [Methods](../../spec/surfaces/mcp.md#methods) |
 | `mcpResourceNotFound`, `mcpSkillNotFound`, `McpSkillEntry`, `McpSkillResource` | The messages of the errors of `resources/read` and `skills/get`, and the types of the entry of a skill |
 | `mcpNameParam` | The member of `params` that the `Mcp-Name` header of a method mirrors: `name`, or `uri` for `resources/read` |
+| `isAttachmentSchema`, `isAttachmentArraySchema`, `isAttachmentHandle`, `sanitizeAttachmentName`, `attachmentUri`, `parseAttachmentUri`, `attachmentMediaTypeForPath` | [Attachment](../../spec/extensions/attachments.md) schema detection, handle and name validation, `attachment://` URI helpers, and extension-to-media-type inference |
 
 The remaining exports give each [surface](../../spec/surfaces/README.md)'s names, flags, exit codes and tool shapes.
 

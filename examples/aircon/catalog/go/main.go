@@ -50,6 +50,7 @@ func airconCatalog() *catalog.Catalog {
 	day := c.Type("Day", schema{"enum": []any{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}})
 	alert := c.Type("Alert", schema{"enum": []any{"filter", "frost"}})
 	hour := schema{"type": "integer", "minimum": 0, "maximum": 23}
+	attachmentHandle := schema{"type": "string", "minLength": 1, "maxLength": 128, "format": "acidcat-attachment"}
 	status := c.Type("Status", schema{
 		"type":     "object",
 		"required": []any{"power", "mode", "fan", "targetCelsius", "roomCelsius"},
@@ -191,6 +192,29 @@ func airconCatalog() *catalog.Catalog {
 					"nextCursor": schema{"type": []any{"string", "null"}},
 				},
 			},
+		}).
+		Capability("aircon.diagnostics.attach", catalog.Capability{
+			Description: "Attach a binary diagnostic bundle to the unit and return its metadata.",
+			Audience:    controls,
+			Input:       schema{"type": "object", "required": []any{"file"}, "properties": schema{"file": attachmentHandle}},
+			Output: schema{
+				"type":     "object",
+				"required": []any{"name", "mediaType", "size", "sha256"},
+				"properties": schema{
+					"name":      schema{"type": "string"},
+					"mediaType": schema{"type": "string"},
+					"size":      schema{"type": "integer", "minimum": 0},
+					"sha256":    schema{"type": "string"},
+				},
+			},
+			Failures: map[string]schema{"AttachmentUnavailable": {"type": "object"}, "Offline": offline},
+		}).
+		Capability("aircon.diagnostics.capture", catalog.Capability{
+			Description: "Capture a diagnostic snapshot as a retained attachment and return its handle.",
+			Audience:    controls,
+			ReadOnly:    true,
+			Output:      schema{"type": "object", "required": []any{"file"}, "properties": schema{"file": attachmentHandle}},
+			Failures:    offlineOnly,
 		}).
 		Capability("aircon.server.run", catalog.Capability{
 			Description: "Serve the unit to the command lines of other machines, until the program stops.",

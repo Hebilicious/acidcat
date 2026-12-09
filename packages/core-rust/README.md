@@ -543,6 +543,16 @@ let app = match std::env::var("AIRCON_URL") {
 - `HttpClient::trust_certificate(pem)` trusts a self-signed certificate for an `https` URL.
 - `HttpClient::unix_socket(path)` connects to a server on a Unix socket, with plain HTTP/1.1. The base URL still gives the path and the `Host` header of each request: `HttpClient::new("http://localhost/api")?.unix_socket("/var/lib/aircon/aircon.sock")`. A socket that does not exist gives the call failure `unavailable`, as a server that does not answer. The method exists on each system. On a system that is not Unix, each call gives `unavailable`.
 
+## Attachments
+
+Capabilities exchange large binary data out of band with opaque string handles whose schema has `"format": "acidcat-attachment"` ([spec](../../spec/extensions/attachments.md)).
+
+- **Pluggable store.** Implement the streaming `AttachmentStore` trait (`put`, `get`, `head`, `delete`) over `AttachmentStream` (`Pin<Box<dyn Stream<Item = Result<Bytes, AttachmentError>> + Send>>`) to stream bytes directly to object storage without buffering full binaries in RAM. `MemoryAttachmentStore::new()` provides an in-memory default. Both work on native Tokio and `wasm32-unknown-unknown` (`default-features = false`).
+- **Sessions and handlers.** Open a session with `Session::with_attachments` or `Session::with_attachments_options`. Inside `run`, `call.attachments()` gives `get`, `head`, `put` (retained by default), `keep`, and `release`. Unretained handles are released when the session closes.
+- **HTTP.** Set `HttpOptions::attachments = Some(HttpAttachments::new(store))` (with optional `.maximum_bytes(...)` and `.owner(...)`) to serve `POST {base}/attachments`, `GET`/`HEAD {base}/attachments/{handle}`, and `DELETE {base}/attachments/{handle}`. `HttpClient::attachments()` streams uploads and downloads.
+- **CLI.** Attachment flags display `<file>`, stream a local path or raw binary standard input (`-`) into the session or forwarded HTTP server, and exit with code 3 when a file is unreadable.
+- **MCP.** Set `McpOptions::attachments` or `McpStdioOptions::attachments = Some(McpAttachments::new(store))` to serve `attachment://<handle>` through `resources/read`.
+
 ## Cargo features and WebAssembly
 
 `acid-cat-core` has one Cargo feature, `native`, which is in `default`.

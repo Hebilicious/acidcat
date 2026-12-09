@@ -6,10 +6,10 @@ import { useServer } from "graphql-ws/use/ws";
 import { createYoga } from "graphql-yoga";
 import type { WebSocketServer } from "ws";
 
-import { fanSet, modeSet, powerSet, readingsList, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
+import { diagnosticsAttach, diagnosticsCapture, fanSet, modeSet, powerSet, readingsList, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
 import type { Context as AirconContext } from "../core-ts/aircon.ts";
 import { $defs } from "../core-ts/catalog.generated.ts";
-import type { AirconReadingsListInput, AirconReadingsListOutput, FailureOffline, FailurePoweredOff, Reading, Status } from "../core-ts/catalog.generated.ts";
+import type { AirconDiagnosticsAttachOutput, AirconDiagnosticsCaptureOutput, AirconReadingsListInput, AirconReadingsListOutput, FailureAttachmentUnavailable, FailureOffline, FailurePoweredOff, Reading, Status } from "../core-ts/catalog.generated.ts";
 import { forbidden, foreignOrigin, httpSurface, openSession } from "./shared.ts";
 import type { ApiOptions } from "./shared.ts";
 
@@ -19,6 +19,7 @@ interface Context {
 
 type Offline = FailureOf<{ Offline: FailureOffline }>;
 type PoweredOff = Pick<FailureOf<{ PoweredOff: FailurePoweredOff }>, "_tag">;
+type AttachmentUnavailable = Pick<FailureOf<{ AttachmentUnavailable: FailureAttachmentUnavailable }>, "_tag">;
 
 const builder = new SchemaBuilder<{ Context: Context; DefaultFieldNullability: false }>({ defaultFieldNullability: false });
 
@@ -124,12 +125,47 @@ const PoweredOffType = builder.objectRef<PoweredOff>("PoweredOff").implement({
   fields: (t) => ({ _tag: t.exposeString("_tag") }),
 });
 
+const AttachmentUnavailableType = builder.objectRef<AttachmentUnavailable>("AttachmentUnavailable").implement({
+  description: "The attachment handle is unknown, released, or not owned by the caller.",
+  fields: (t) => ({ _tag: t.exposeString("_tag") }),
+});
+
+const DiagnosticBundleType = builder.objectRef<AirconDiagnosticsAttachOutput>("DiagnosticBundle").implement({
+  description: "Metadata of an attached diagnostic bundle.",
+  fields: (t) => ({
+    name: t.exposeString("name"),
+    mediaType: t.exposeString("mediaType"),
+    size: t.exposeInt("size"),
+    sha256: t.exposeString("sha256"),
+  }),
+});
+
+const CapturedDiagnosticsType = builder.objectRef<AirconDiagnosticsCaptureOutput>("CapturedDiagnostics").implement({
+  description: "Handle of a captured diagnostic snapshot.",
+  fields: (t) => ({ file: t.exposeString("file") }),
+});
+
 const statusOrOffline = (value: Status | Offline) => ("_tag" in value ? OfflineType : StatusType);
 
 const statusOrFailure = (value: Status | Offline | PoweredOff) => {
   if (!("_tag" in value)) return StatusType;
   return value._tag === "Offline" ? OfflineType : PoweredOffType;
 };
+
+const AttachDiagnosticsResult = builder.unionType("AttachDiagnosticsResult", {
+  description: "Metadata of the attached diagnostic bundle, or the failure that stops the call.",
+  types: [DiagnosticBundleType, OfflineType, AttachmentUnavailableType],
+  resolveType: (value) => {
+    if (!("_tag" in value)) return DiagnosticBundleType;
+    return value._tag === "Offline" ? OfflineType : AttachmentUnavailableType;
+  },
+});
+
+const CaptureDiagnosticsResult = builder.unionType("CaptureDiagnosticsResult", {
+  description: "The captured diagnostic handle, or the failure that stops the call.",
+  types: [CapturedDiagnosticsType, OfflineType],
+  resolveType: (value) => ("_tag" in value ? OfflineType : CapturedDiagnosticsType),
+});
 
 const StatusResult = builder.unionType("StatusResult", {
   description: "The status of the unit, or the failure that stops the call.",
@@ -163,11 +199,28 @@ builder.queryType({
         return result.ok ? result.value : result.error;
       },
     }),
+    captureDiagnostics: t.field({
+      type: CaptureDiagnosticsResult,
+      description: diagnosticsCapture.description,
+      resolve: async (_, __, { session }) => {
+        const result = await session.call(diagnosticsCapture, {});
+        return result.ok ? result.value : result.error;
+      },
+    }),
   }),
 });
 
 builder.mutationType({
   fields: (t) => ({
+    attachDiagnostics: t.field({
+      type: AttachDiagnosticsResult,
+      description: diagnosticsAttach.description,
+      args: { file: t.arg.string({ required: true }) },
+      resolve: async (_, { file }, { session }) => {
+        const result = await session.call(diagnosticsAttach, { file });
+        return result.ok ? result.value : result.error;
+      },
+    }),
     setPower: t.field({
       type: StatusResult,
       description: powerSet.description,

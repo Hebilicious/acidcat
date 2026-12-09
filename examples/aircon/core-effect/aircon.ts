@@ -49,6 +49,7 @@ const serverRun = Capability.make({
     Effect.gen(function* () {
       const application = yield* Session.Application;
       const unit = yield* Effect.serviceOption(Unit);
+      const attachments = { store: Session.memoryAttachmentStore() };
       const api =
         adminToken !== undefined && Option.isSome(unit)
           ? Http.toWebHandler(
@@ -61,6 +62,7 @@ const serverRun = Capability.make({
                 target: "api",
                 base: "/api",
                 services: "per-request",
+                attachments,
                 onResponse: ({ request, status, headers }) =>
                   Effect.sync(() => {
                     const requestId = request.headers.get("X-Request-Id");
@@ -72,6 +74,7 @@ const serverRun = Capability.make({
           : Http.toWebHandler(application, {
               target: "api",
               base: "/api",
+              attachments,
               onResponse: ({ request, headers }) =>
                 Effect.sync(() => {
                   const requestId = request.headers.get("X-Request-Id");
@@ -89,7 +92,7 @@ const mcpServe = Capability.make({
   ...catalog.airconMcpServe,
   run: ({ textOnly }) =>
     Effect.flatMap(Session.Application, (application) =>
-      Mcp.serveStdio(application, { name: "aircon", version: "0.1.0", textOnly }).pipe(Effect.provide(NodeStdio.layer), Effect.orDie, Effect.as(null)),
+      Mcp.serveStdio(application, { name: "aircon", version: "0.1.0", textOnly, attachments: { store: Session.memoryAttachmentStore() } }).pipe(Effect.provide(NodeStdio.layer), Effect.orDie, Effect.as(null)),
     ),
 });
 

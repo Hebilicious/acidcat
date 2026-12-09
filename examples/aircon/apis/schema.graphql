@@ -8,6 +8,34 @@ input AlertFilter {
   values: [Alert!]!
 }
 
+"""
+Metadata of the attached diagnostic bundle, or the failure that stops the call.
+"""
+union AttachDiagnosticsResult = AttachmentUnavailable | DiagnosticBundle | Offline
+
+"""
+The attachment handle is unknown, released, or not owned by the caller.
+"""
+type AttachmentUnavailable {
+  _tag: String!
+}
+
+"""The captured diagnostic handle, or the failure that stops the call."""
+union CaptureDiagnosticsResult = CapturedDiagnostics | Offline
+
+"""Handle of a captured diagnostic snapshot."""
+type CapturedDiagnostics {
+  file: String!
+}
+
+"""Metadata of an attached diagnostic bundle."""
+type DiagnosticBundle {
+  mediaType: String!
+  name: String!
+  sha256: String!
+  size: Int!
+}
+
 enum FanSpeed {
   auto
   high
@@ -47,6 +75,9 @@ input ModeFilter {
 }
 
 type Mutation {
+  """Attach a binary diagnostic bundle to the unit and return its metadata."""
+  attachDiagnostics(file: String!): AttachDiagnosticsResult!
+
   """Set the fan speed."""
   setFan(speed: FanSpeed!): StatusResult!
 
@@ -77,6 +108,11 @@ type PoweredOff {
 }
 
 type Query {
+  """
+  Capture a diagnostic snapshot as a retained attachment and return its handle.
+  """
+  captureDiagnostics: CaptureDiagnosticsResult!
+
   """
   List the readings of the unit, one each hour of the last day, the oldest first.
   """

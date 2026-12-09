@@ -32,7 +32,7 @@ for (const core of ["core-ts", "core-effect", "core-rust", "core-go"] as const) 
     const client = await connect(core);
     try {
       const { tools } = await client.listTools();
-      assert.deepEqual(tools.map((tool) => tool.name).sort(), ["aircon.fan.set", "aircon.mode.set", "aircon.power.set", "aircon.readings.list", "aircon.schedule.set", "aircon.status.get", "aircon.temperature.set"]);
+      assert.deepEqual(tools.map((tool) => tool.name).sort(), ["aircon.diagnostics.attach", "aircon.diagnostics.capture", "aircon.fan.set", "aircon.mode.set", "aircon.power.set", "aircon.readings.list", "aircon.schedule.set", "aircon.status.get", "aircon.temperature.set"]);
       const powerSet = tools.find((tool) => tool.name === "aircon.power.set");
       assert.equal(powerSet?.annotations?.destructiveHint, true);
       assert.deepEqual(powerSet?.inputSchema.properties?.["on"], { type: "boolean", "x-mcp-header": "On" });
@@ -42,6 +42,17 @@ for (const core of ["core-ts", "core-effect", "core-rust", "core-go"] as const) 
       await client.callTool({ name: "aircon.power.set", arguments: { on: true } });
       const status = await client.callTool({ name: "aircon.status.get", arguments: {} });
       assert.deepEqual(status.structuredContent, { power: true, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 });
+      const captured = await client.callTool({ name: "aircon.diagnostics.capture", arguments: {} });
+      const capturedContent = captured.structuredContent;
+      const file = typeof capturedContent === "object" && capturedContent !== null && "file" in capturedContent && typeof capturedContent.file === "string" ? capturedContent.file : "";
+      assert.ok(file.length > 0);
+      const resource = await client.readResource({ uri: `attachment://${file}` });
+      const part = resource.contents[0];
+      assert.ok(part !== undefined && "text" in part && part.text.startsWith("power: on\n"));
+      const attached = await client.callTool({ name: "aircon.diagnostics.attach", arguments: { file } });
+      assert.equal(attached.isError ?? false, false);
+      const attachedContent = attached.structuredContent;
+      assert.equal(typeof attachedContent === "object" && attachedContent !== null && "name" in attachedContent ? attachedContent.name : undefined, "diagnostics.txt");
     } finally {
       await client.close();
     }

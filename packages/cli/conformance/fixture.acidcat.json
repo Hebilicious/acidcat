@@ -171,6 +171,108 @@
     }
   },
   "capabilities": {
+    "fixture.attachment.inspect": {
+      "description": "Read an attachment and return its metadata and SHA-256 digest.",
+      "audience": [
+        "app",
+        "mcp",
+        "cli",
+        "api"
+      ],
+      "input": {
+        "properties": {
+          "file": {
+            "format": "acidcat-attachment",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "keep": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "mediaType": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "mediaType",
+          "size",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "failures": {
+        "AttachmentUnavailable": {
+          "properties": {
+            "_tag": {
+              "const": "AttachmentUnavailable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag"
+          ],
+          "type": "object"
+        }
+      },
+      "readOnly": true
+    },
+    "fixture.attachment.produce": {
+      "description": "Store text as a retained attachment and return its handle.",
+      "audience": [
+        "app",
+        "mcp",
+        "cli",
+        "api"
+      ],
+      "input": {
+        "properties": {
+          "mediaType": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "file": {
+            "format": "acidcat-attachment",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
     "fixture.crash": {
       "description": "Always fail with a defect.",
       "audience": [

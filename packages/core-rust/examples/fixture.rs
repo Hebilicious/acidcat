@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use acid_cat_core::{
-    App, Application, Availability, CallFailure, CapabilityDefinition, Defect, Emitted,
-    EventDefinition, FilterOp, Kind, Provider, Skill, Target, fail, fail_call,
+    App, Application, AttachmentPutInput, Availability, CallFailure, CapabilityDefinition, Defect,
+    Emitted, EventDefinition, FilterOp, Kind, MemoryAttachmentStore, Provider, Skill, Target, fail,
+    fail_call,
 };
 
 type Capability = acid_cat_core::Capability<Fixture>;
@@ -232,6 +233,40 @@ impl<F: FnMut()> Drop for Forget<F> {
     fn drop(&mut self) {
         (self.0)();
     }
+}
+
+#[derive(Deserialize)]
+struct AttachmentInspectInput {
+    file: String,
+    #[serde(default)]
+    keep: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachmentInspectOutput {
+    name: String,
+    media_type: String,
+    size: u64,
+    sha256: String,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "_tag")]
+enum AttachmentUnavailableFailure {
+    AttachmentUnavailable {},
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachmentProduceInput {
+    text: String,
+    media_type: Option<String>,
+}
+
+#[derive(Serialize)]
+struct AttachmentProduceOutput {
+    file: String,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -780,6 +815,85 @@ fn fixture_forwarded_to(provider: Option<Arc<dyn Provider>>) -> Arc<Application<
                 .output::<Keys>()
                 .run(|(), call| async move { Ok(Keys { keys: call.context().watchers.watching() }) }),
         )
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new("fixture.attachment.inspect", "Read an attachment and return its metadata and SHA-256 digest.")
+                .audience(EVERYWHERE)
+                .read_only()
+                .input_schema::<AttachmentInspectInput>(json!({
+                    "type": "object",
+                    "required": ["file"],
+                    "properties": {
+                        "file": { "type": "string", "minLength": 1, "maxLength": 128, "format": "acidcat-attachment" },
+                        "keep": { "type": "boolean" }
+                    }
+                }))
+                .output_schema::<AttachmentInspectOutput>(json!({
+                    "type": "object",
+                    "required": ["name", "mediaType", "size", "sha256"],
+                    "properties": {
+                        "name": { "type": "string" },
+                        "mediaType": { "type": "string" },
+                        "size": { "type": "integer", "minimum": 0 },
+                        "sha256": { "type": "string" }
+                    }
+                }))
+                .failure_schemas::<AttachmentUnavailableFailure, _>([(
+                    "AttachmentUnavailable",
+                    json!({
+                        "type": "object",
+                        "required": ["_tag"],
+                        "properties": { "_tag": { "type": "string", "const": "AttachmentUnavailable" } }
+                    }),
+                )])
+                .run(|AttachmentInspectInput { file, keep }, call| async move {
+                    let Some(attachment) = call.attachments().get(&file).await? else {
+                        return fail(AttachmentUnavailableFailure::AttachmentUnavailable {});
+                    };
+                    let meta = attachment.meta.clone();
+                    let bytes = attachment.read_all().await?;
+                    if keep {
+                        call.attachments().keep(&file).await?;
+                    }
+                    Ok(AttachmentInspectOutput {
+                        name: meta.name,
+                        media_type: meta.media_type,
+                        size: bytes.len() as u64,
+                        sha256: meta.sha256.unwrap_or_default(),
+                    })
+                }),
+        )
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new("fixture.attachment.produce", "Store text as a retained attachment and return its handle.")
+                .audience(EVERYWHERE)
+                .input_schema::<AttachmentProduceInput>(json!({
+                    "type": "object",
+                    "required": ["text"],
+                    "properties": {
+                        "text": { "type": "string" },
+                        "mediaType": { "type": "string" }
+                    }
+                }))
+                .output_schema::<AttachmentProduceOutput>(json!({
+                    "type": "object",
+                    "required": ["file"],
+                    "properties": {
+                        "file": { "type": "string", "minLength": 1, "maxLength": 128, "format": "acidcat-attachment" }
+                    }
+                }))
+                .run(|AttachmentProduceInput { text, media_type }, call| async move {
+                    let meta = call
+                        .attachments()
+                        .put(
+                            AttachmentPutInput::from_bytes(text.into_bytes())
+                                .name("output.txt")
+                                .media_type(media_type.unwrap_or_else(|| "text/plain".to_owned())),
+                        )
+                        .await?;
+                    Ok(AttachmentProduceOutput { file: meta.handle })
+                }),
+        )
         .event_forwarded_when_given(
             &provider,
             Event::new(
@@ -940,8 +1054,10 @@ async fn main() {
     match args.first().map(String::as_str) {
         Some("catalog") => print!("{}", app.render_catalog()),
         Some("serve") => {
-            use acid_cat_core::http::{HttpOptions, HttpSurface};
-            use acid_cat_core::mcp::{McpOptions, McpSurface, Principal, WebhookOptions};
+            use acid_cat_core::http::{HttpAttachments, HttpOptions, HttpSurface};
+            use acid_cat_core::mcp::{
+                McpAttachments, McpOptions, McpSurface, Principal, WebhookOptions,
+            };
             let allowed_origins: Vec<String> = args
                 .windows(2)
                 .filter(|pair| pair[0] == "--allowed-origin")
@@ -953,6 +1069,10 @@ async fn main() {
                 HttpOptions {
                     allowed_origins: allowed_origins.clone(),
                     base: "/api".into(),
+                    attachments: Some(
+                        HttpAttachments::new(Arc::new(MemoryAttachmentStore::new()))
+                            .maximum_bytes(1_048_576),
+                    ),
                     ..HttpOptions::default()
                 },
             );
@@ -988,6 +1108,7 @@ async fn main() {
                     poll: poll(),
                     principal: Some(principal),
                     webhooks,
+                    attachments: Some(McpAttachments::new(Arc::new(MemoryAttachmentStore::new()))),
                     ..McpOptions::new("fixture", "0.0.0")
                 },
             );
@@ -1008,6 +1129,7 @@ async fn main() {
                 HttpOptions {
                     target: "cli".into(),
                     base: "/cli".into(),
+                    attachments: Some(HttpAttachments::new(Arc::new(MemoryAttachmentStore::new()))),
                     ..HttpOptions::default()
                 },
             );
@@ -1024,12 +1146,13 @@ async fn main() {
             std::future::pending::<()>().await;
         }
         Some("mcp-stdio") => {
-            use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
+            use acid_cat_core::mcp::{McpAttachments, McpStdioOptions, serve_stdio};
             serve_stdio(
                 app,
                 context,
                 McpStdioOptions {
                     poll: poll(),
+                    attachments: Some(McpAttachments::new(Arc::new(MemoryAttachmentStore::new()))),
                     ..McpStdioOptions::new("fixture", "0.0.0")
                 },
             )

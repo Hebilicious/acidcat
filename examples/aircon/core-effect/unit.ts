@@ -157,6 +157,36 @@ export const firmwareUpdate = Capability.make({
   run: () => Effect.flatMap(Unit, (unit) => Effect.fail(catalog.FailureUpToDate.make({ _tag: "UpToDate", version: unit.firmware }))),
 });
 
+export const diagnosticsAttach = Capability.make({
+  ...catalog.airconDiagnosticsAttach,
+  run: ({ file }) =>
+    Effect.gen(function* () {
+      yield* onlineStatus;
+      const attachments = yield* Session.Attachments;
+      const attachment = yield* Effect.promise(() => attachments.get(file));
+      if (attachment === undefined) return yield* Effect.fail(catalog.FailureAttachmentUnavailable.make({ _tag: "AttachmentUnavailable" }));
+      const bytes = yield* Effect.promise(async () => new Uint8Array(await new Response(attachment.body).arrayBuffer()));
+      return { name: attachment.name, mediaType: attachment.mediaType, size: bytes.byteLength, sha256: attachment.sha256 ?? "" };
+    }),
+});
+
+export const diagnosticsCapture = Capability.make({
+  ...catalog.airconDiagnosticsCapture,
+  run: () =>
+    Effect.gen(function* () {
+      const status = yield* Effect.flatMap(onlineStatus, SubscriptionRef.get);
+      const attachments = yield* Session.Attachments;
+      const meta = yield* Effect.promise(() =>
+        attachments.put({
+          name: "diagnostics.txt",
+          mediaType: "text/plain",
+          body: new TextEncoder().encode(report(status)),
+        }),
+      );
+      return { file: meta.handle };
+    }),
+});
+
 const sameStatus = (a: Status, b: Status) => JSON.stringify(a) === JSON.stringify(b);
 
 export const statusChanged = Event.make({
@@ -179,6 +209,6 @@ export const statusChanged = Event.make({
 
 export const unitApp: App.App<Unit> = App.make({
   ...catalog.application,
-  capabilities: [statusGet, statusReport, statusRestore, readingsList, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  capabilities: [statusGet, statusReport, statusRestore, readingsList, diagnosticsAttach, diagnosticsCapture, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

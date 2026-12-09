@@ -132,6 +132,13 @@ local guard = new Dynamic {
   }
 }
 
+local attachmentHandle = new Dynamic {
+  type = "string"
+  minLength = 1
+  maxLength = 128
+  format = "acidcat-attachment"
+}
+
 capabilities {
   ["fixture.echo"] {
     description = "Return the input text."
@@ -297,6 +304,57 @@ capabilities {
     audience = allTargets
     readOnly = true
     output = keys
+  }
+  ["fixture.attachment.inspect"] {
+    description = "Read an attachment and return its metadata and SHA-256 digest."
+    audience = allTargets
+    readOnly = true
+    input {
+      type = "object"
+      required { "file" }
+      properties {
+        file = attachmentHandle
+        keep { type = "boolean" }
+      }
+    }
+    output {
+      type = "object"
+      required { "name"; "mediaType"; "size"; "sha256" }
+      properties {
+        name { type = "string" }
+        mediaType { type = "string" }
+        size { type = "integer"; minimum = 0 }
+        sha256 { type = "string" }
+      }
+    }
+    failures {
+      ["AttachmentUnavailable"] {
+        type = "object"
+        required { "_tag" }
+        properties {
+          _tag { type = "string"; `const` = "AttachmentUnavailable" }
+        }
+      }
+    }
+  }
+  ["fixture.attachment.produce"] {
+    description = "Store text as a retained attachment and return its handle."
+    audience = allTargets
+    input {
+      type = "object"
+      required { "text" }
+      properties {
+        text { type = "string" }
+        mediaType { type = "string" }
+      }
+    }
+    output {
+      type = "object"
+      required { "file" }
+      properties {
+        file = attachmentHandle
+      }
+    }
   }
 }
 

@@ -176,6 +176,17 @@ AIRCON_SOCKET=aircon-go.sock core-go/.out/aircon serve
 AIRCON_SOCKET=aircon-go.sock AIRCON_URL=http://localhost/api core-go/.out/aircon aircon power set --on
 ```
 
+### Attachments
+
+`aircon.diagnostics.attach` and `aircon.diagnostics.capture` demonstrate [attachments](../../spec/extensions/attachments.md) across every core and every API:
+
+```sh
+node core-ts/cli.ts aircon diagnostics attach --file dump.bin
+AIRCON_URL=http://localhost:8080/api node core-ts/cli.ts aircon diagnostics attach --file dump.bin
+```
+
+`--file` streams a local file (or raw binary standard input with `-`) into the session or to `POST /api/attachments` when forwarding to `aircon serve`. `aircon.diagnostics.capture` stores a retained plain-text diagnostic snapshot and returns its handle, which HTTP clients download from `GET /api/attachments/{handle}` and MCP clients read through `resources/read` with `attachment://<handle>`. GraphQL (`attachDiagnostics`, `captureDiagnostics`), Elysia (`POST /diagnostics/attach`, `GET /diagnostics/capture`), Cap'n Web (`attachDiagnostics`, `captureDiagnostics`), and the MCP API (`attach_diagnostics`, `capture_diagnostics`) expose the same two capabilities on a shared attachment store.
+
 ### Command line only
 
 `aircon.status.export` writes the status to a file. Its audience is only `cli`, because only the command line gives its sessions the file system:
