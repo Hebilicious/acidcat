@@ -92,7 +92,7 @@ release-please reads the commits on `main` (titles of the form `type(scope): sub
 
 ### Rust crates that depend on each other
 
-- Three Rust crates use `acid-cat-catalog` or `acid-cat-core` through a path: `packages/core-rust` and the two crates in `examples/aircon`. Each of these crates' `Cargo.lock` records the version it uses.
+- Five Rust crates use `acid-cat-catalog` or `acid-cat-core` through a path: `packages/core-rust`, the two crates in `examples/aircon`, `packages/core-suite/test/rust-harness`, and `explore`. Each of these crates' `Cargo.lock` records the version it uses.
 - The `extra-files` of the two published crates in `release-please-config.json` list these lock files, so the release pull request changes the version in each one.
 - Each Rust test runs cargo with `--locked`, so a lock file with an old version fails the test.
 - The release pull request also changes the version of `acid-cat-catalog` that `packages/core-rust/Cargo.toml` requires. crates.io does not have that version before the release, so `moon run core-rust:package` builds the core with `acid-cat-catalog` from `packages/catalog/rust`.
