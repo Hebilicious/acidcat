@@ -78,6 +78,7 @@ type Surface[C any] struct {
 	context      remote.Contexts[C]
 	options      Options
 	instructions string
+	skills       []*acidcat.ServedSkill
 	leases       *pollLeases
 	webhooks     *webhooks
 	card         *card
@@ -93,6 +94,10 @@ func WithRequestContext[C any](app *acidcat.Application[C], makeCtx remote.Reque
 
 func newSurfaceWithContexts[C any](app *acidcat.Application[C], contexts remote.Contexts[C], options Options) *Surface[C] {
 	opts := normalizeOptions(options)
+	skills, err := app.ResolveSkills(opts.Target)
+	if err != nil {
+		panic(err.Error())
+	}
 	instructions := opts.Instructions
 	if instructions == "" {
 		instructions = app.Description()
@@ -119,6 +124,7 @@ func newSurfaceWithContexts[C any](app *acidcat.Application[C], contexts remote.
 		context:      contexts,
 		options:      opts,
 		instructions: instructions,
+		skills:       skills,
 		leases:       newPollLeases(opts.Poll),
 		webhooks:     wh,
 		card:         c,
@@ -295,7 +301,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "server/discover":
 		result := map[string]any{
 			"supportedVersions": []string{ProtocolVersion},
-			"capabilities":      serverCapabilities(session, false),
+			"capabilities":      serverCapabilities(session, s.skills, false),
 		}
 		if s.instructions != "" {
 			result["instructions"] = s.instructions
@@ -384,7 +390,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		complete(result, false)
 	default:
-		if result, rpcErr, handled := answerSkill(session, msg.method, msg.params); handled {
+		if result, rpcErr, handled := answerSkill(s.skills, msg.method, msg.params); handled {
 			if rpcErr != nil {
 				writeRPC(w, http.StatusOK, id, nil, rpcErr)
 				return

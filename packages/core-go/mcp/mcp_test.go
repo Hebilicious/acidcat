@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -369,20 +370,22 @@ func TestSkillPreParsedFrontmatter(t *testing.T) {
 	badSkill := acidcat.NewSkill("guide").
 		File("SKILL.md", []byte("# Guide\n")).
 		Frontmatter(map[string]any{"name": "guide"})
-	if _, err := acidcat.NewApp[struct{}]().
+	badApp, err := acidcat.NewApp[struct{}]().
 		TargetWith("mcp", acidcat.Target{
 			Surfaces: []string{"mcp"},
 			Options:  map[string]any{"mcp": map[string]any{"skills": []string{"guide"}}},
 		}).
 		Skill(badSkill).
-		Build(); err == nil {
+		Build()
+	if err != nil {
+		t.Fatalf("build with invalid mcp skill should defer validation to MCP startup: %v", err)
+	}
+	if _, err := badApp.ResolveSkills("mcp"); err == nil {
 		t.Fatalf("expected error for missing description in pre-parsed frontmatter")
 	}
 
-	session := acidcat.OpenSession(app, "mcp", struct{}{})
-	defer session.Close()
 	for _, method := range []string{"skills/get", "resources/read"} {
-		_, rpcErr, handled := answerSkill(session, method, map[string]any{})
+		_, rpcErr, handled := answerSkill(surface.skills, method, map[string]any{})
 		if !handled || rpcErr == nil {
 			t.Fatalf("%s without uri: expected handled error, got handled=%v err=%v", method, handled, rpcErr)
 		}
@@ -390,4 +393,60 @@ func TestSkillPreParsedFrontmatter(t *testing.T) {
 			t.Fatalf("%s without uri: unexpected error %#v", method, rpcErr)
 		}
 	}
+}
+
+func TestSkillsValidatedOnlyForServedMCPTarget(t *testing.T) {
+	app, err := acidcat.NewApp[struct{}]().
+		Target("cli", "cli").
+		Target("mcp-plain", "mcp").
+		TargetWith("mcp", acidcat.Target{
+			Surfaces: []string{"mcp"},
+			Options:  map[string]any{"mcp": map[string]any{"skills": []string{"guide"}}},
+		}).
+		Capability(
+			acidcat.NewCapability[struct{}, acidcat.NoInput, map[string]any, acidcat.NoFailure]("test.ping", "Ping.").
+				Audience("cli", "mcp-plain", "mcp").
+				Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (map[string]any, error) {
+					return map[string]any{"ok": true}, nil
+				}),
+		).
+		Build()
+	if err != nil {
+		t.Fatalf("multi-target app with unserved mcp skills must build: %v", err)
+	}
+
+	session := acidcat.OpenSession(app, "cli", struct{}{})
+	defer session.Close()
+	outcome := session.Invoke(context.Background(), "test.ping", map[string]any{})
+	if outcome.Kind != acidcat.OutcomeValue {
+		t.Fatalf("expected value on cli target, got %+v", outcome)
+	}
+
+	plainOpts := NewOptions("test", "1.0.0")
+	plainOpts.Target = "mcp-plain"
+	plainSurface := NewSurface(app, struct{}{}, plainOpts)
+	plainSurface.Close()
+
+	assertPanicsWith := func(name string, fn func(), want string) {
+		t.Helper()
+		defer func() {
+			r := recover()
+			if r == nil {
+				t.Fatalf("%s: expected panic %q, got none", name, want)
+			}
+			got := fmt.Sprint(r)
+			if got != want {
+				t.Fatalf("%s: expected panic %q, got %q", name, want, got)
+			}
+		}()
+		fn()
+	}
+
+	want := "the skill guide of the target mcp: the application gives no files for it"
+	assertPanicsWith("NewSurface(mcp)", func() {
+		NewSurface(app, struct{}{}, NewOptions("test", "1.0.0"))
+	}, want)
+	assertPanicsWith("RunStdio(mcp)", func() {
+		RunStdio(app, struct{}{}, NewStdioOptions("test", "1.0.0"), strings.NewReader(""), &bytes.Buffer{})
+	}, want)
 }

@@ -59,6 +59,10 @@ func ServeStdio[C any](app *acidcat.Application[C], appCtx C, options StdioOptio
 
 func RunStdio[C any](app *acidcat.Application[C], appCtx C, options StdioOptions, input io.Reader, output io.Writer) {
 	opts := normalizeStdioOptions(options)
+	skills, err := app.ResolveSkills(opts.Target)
+	if err != nil {
+		panic(err.Error())
+	}
 	session := acidcat.OpenSession(app, opts.Target, appCtx, acidcat.WithBufferLimit(opts.BufferLimit))
 	instructions := opts.Instructions
 	if instructions == "" {
@@ -80,6 +84,7 @@ func RunStdio[C any](app *acidcat.Application[C], appCtx C, options StdioOptions
 		app:          app,
 		appCtx:       appCtx,
 		session:      session,
+		skills:       skills,
 		leases:       newPollLeases(opts.Poll),
 		instructions: instructions,
 		options:      opts,
@@ -141,6 +146,7 @@ type stdioServer[C any] struct {
 	app          *acidcat.Application[C]
 	appCtx       C
 	session      *acidcat.Session[C]
+	skills       []*acidcat.ServedSkill
 	leases       *pollLeases
 	instructions string
 	options      StdioOptions
@@ -339,7 +345,7 @@ func (s *stdioServer[C]) handleRequest(ctx context.Context, id any, method strin
 	case "server/discover":
 		res := map[string]any{
 			"supportedVersions": supported,
-			"capabilities":      serverCapabilities(s.session, true),
+			"capabilities":      serverCapabilities(s.session, s.skills, true),
 		}
 		if s.instructions != "" {
 			res["instructions"] = s.instructions
@@ -389,7 +395,7 @@ func (s *stdioServer[C]) handleRequest(ctx context.Context, id any, method strin
 	}
 
 	if modern {
-		if res, rpcErr, handled := answerSkill(s.session, method, params); handled {
+		if res, rpcErr, handled := answerSkill(s.skills, method, params); handled {
 			if rpcErr != nil {
 				s.answer(id, nil, rpcErr)
 			} else {

@@ -298,7 +298,7 @@ func servesEvents[C any](session *acidcat.Session[C]) bool {
 	return len(session.EventIDs()) > 0
 }
 
-func serverCapabilities[C any](session *acidcat.Session[C], listChanged bool) map[string]any {
+func serverCapabilities[C any](session *acidcat.Session[C], skills []*acidcat.ServedSkill, listChanged bool) map[string]any {
 	caps := map[string]any{
 		"tools": map[string]any{"listChanged": listChanged},
 	}
@@ -306,7 +306,7 @@ func serverCapabilities[C any](session *acidcat.Session[C], listChanged bool) ma
 	if servesEvents(session) {
 		extensions[eventsExtension] = map[string]any{}
 	}
-	if servesSkills(session) {
+	if servesSkills(skills) {
 		caps["resources"] = map[string]any{}
 		extensions[facts.MCPSkillsExtension] = map[string]any{}
 	}

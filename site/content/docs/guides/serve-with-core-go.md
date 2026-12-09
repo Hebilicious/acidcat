@@ -136,7 +136,7 @@ When the catalog file has another owner, such as a Pkl module, generate the decl
 
 The field `TextOnly` of `mcp.Options` and of `mcp.StdioOptions` serves the tools as [text only](/spec/surfaces/mcp/#tools): no tool has `outputSchema`, and a tool result gives its value once, as JSON text, with no `structuredContent`. This costs an agent fewer tokens. It is `false` by default.
 
-The MCP server of a target serves the [skills](/spec/surfaces/mcp/#skills) that the target names in `options.mcp.skills`. `AppBuilder.Skill` gives the files of each skill: `acidcat.ReadSkillDir(name, directory)` reads the files of a directory, and `acidcat.NewSkill(name).File(path, bytes)` gives one file. `Build()` returns errors when a skill of a target has no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface.
+The MCP server of a target serves the [skills](/spec/surfaces/mcp/#skills) that the target names in `options.mcp.skills`. `App.Skill` gives the files of each skill: `acidcat.ReadSkillDir(name, directory)` reads the files of a directory, and `acidcat.NewSkill(name).File(path, bytes)` gives one file. `mcp.NewSurface`, `mcp.WithRequestContext`, `mcp.RunStdio`, and `mcp.ServeStdio` validate the served target's skills when the MCP server starts and panic when a skill has no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface. Non-MCP targets on the same application build and run without skill files for unserved MCP targets.
 
 ```go
 skill, err := acidcat.ReadSkillDir("aircon", "skills/aircon")

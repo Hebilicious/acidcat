@@ -294,13 +294,14 @@ pub(crate) fn serves_events<C: Send + Sync + 'static>(session: &Session<C>) -> b
 
 pub(crate) fn capabilities<C: Send + Sync + 'static>(
     session: &Session<C>,
+    skills: &[Arc<crate::skill::ServedSkill>],
     list_changed: bool,
 ) -> Value {
     let mut capabilities = json!({ "tools": { "listChanged": list_changed } });
     if serves_events(session) {
         capabilities["extensions"] = json!({ EVENTS_EXTENSION: {} });
     }
-    if skills::serves_skills(session) {
+    if skills::serves_skills(skills) {
         skills::add_capabilities(&mut capabilities);
     }
     capabilities

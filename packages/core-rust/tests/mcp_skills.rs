@@ -1,11 +1,13 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use acid_cat_core::mcp::{McpOptions, McpSurface, PROTOCOL_VERSION};
+use acid_cat_core::mcp::{McpOptions, McpStdioOptions, McpSurface, PROTOCOL_VERSION, run_stdio};
 use acid_cat_core::remote::{request_body, serve};
-use acid_cat_core::{App, Application, Skill, Target};
+use acid_cat_core::{App, Application, Capability, Outcome, Session, Skill, Target};
+use futures::FutureExt;
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
 const SKILL_MD: &str = "---\nname: guide\ndescription: How to use the tools.\n---\n# Guide\n";
 
@@ -50,13 +52,72 @@ async fn rpc(surface: &McpSurface<()>, method: &str, params: Value) -> Value {
     answer["result"].clone()
 }
 
-#[test]
-fn the_application_does_not_build_when_a_skill_of_a_target_has_no_files() {
-    let problems = app(&["guide"], None).err().unwrap_or_default();
-    assert_eq!(
-        problems,
-        ["the skill guide of the target mcp: the application gives no files for it"]
-    );
+#[tokio::test]
+async fn skills_are_validated_when_serving_an_mcp_target_not_during_app_build() {
+    let app = App::new()
+        .target("cli", ["cli"])
+        .target("mcp-plain", ["mcp"])
+        .target_with(
+            "mcp",
+            Target {
+                surfaces: vec!["mcp".into()],
+                options: Some(json!({ "mcp": { "skills": ["guide"] } })),
+                ..Target::default()
+            },
+        )
+        .capability(
+            Capability::new("test.ping", "Ping.")
+                .audience(["cli", "mcp-plain", "mcp"])
+                .run(|(): (), _| async move { Ok(()) }),
+        )
+        .build()
+        .expect("multi-target app with unserved mcp skills builds");
+
+    let session = Session::open(&app, "cli", Arc::new(()));
+    let outcome = session
+        .invoke("test.ping", json!({}), &CancellationToken::new())
+        .await;
+    assert!(matches!(outcome, Outcome::Value(_)), "{outcome:?}");
+
+    let mut plain_options = McpOptions::new("skills", "0.0.0");
+    plain_options.target = "mcp-plain".into();
+    let plain_surface = McpSurface::new(app.clone(), Arc::new(()), plain_options);
+    plain_surface.close().await;
+
+    let want = "the skill guide of the target mcp: the application gives no files for it";
+    let http_panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        McpSurface::new(
+            app.clone(),
+            Arc::new(()),
+            McpOptions::new("skills", "0.0.0"),
+        )
+    }))
+    .err()
+    .and_then(|payload| {
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+    });
+    assert_eq!(http_panic.as_deref(), Some(want));
+
+    let stdio_panic = std::panic::AssertUnwindSafe(run_stdio(
+        app,
+        Arc::new(()),
+        McpStdioOptions::new("skills", "0.0.0"),
+        tokio::io::empty(),
+        tokio::io::sink(),
+    ))
+    .catch_unwind()
+    .await
+    .err()
+    .and_then(|payload| {
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+    });
+    assert_eq!(stdio_panic.as_deref(), Some(want));
 }
 
 #[tokio::test]
@@ -147,7 +208,13 @@ async fn a_skill_with_pre_parsed_frontmatter_serves_without_yaml_frontmatter_and
     let bad = Skill::new("guide")
         .file("SKILL.md", "# Guide\n")
         .frontmatter(serde_json::Map::new());
-    assert!(app(&["guide"], Some(bad)).is_err());
+    let bad_app = app(&["guide"], Some(bad)).expect("bad skill defers validation to MCP startup");
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            McpSurface::new(bad_app, Arc::new(()), McpOptions::new("skills", "0.0.0"))
+        }))
+        .is_err()
+    );
 }
 
 #[tokio::test]

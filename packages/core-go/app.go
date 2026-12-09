@@ -701,7 +701,8 @@ type Application[C any] struct {
 	targetCatalogs map[string]map[string]any
 	capabilities   []*servedCapability[C]
 	events         []*servedEvent[C]
-	skills         map[string][]*ServedSkill
+	targetSkills   map[string][]string
+	givenSkills    map[string]Skill
 	onDefect       func(id string, defect Defect)
 }
 
@@ -745,8 +746,24 @@ func (a *Application[C]) Description() string {
 	return desc
 }
 
-func (a *Application[C]) Skills(target string) []*ServedSkill {
-	return a.skills[target]
+func (a *Application[C]) ResolveSkills(target string) ([]*ServedSkill, error) {
+	names := a.targetSkills[target]
+	if len(names) == 0 {
+		return nil, nil
+	}
+	list := make([]*ServedSkill, 0, len(names))
+	for _, name := range names {
+		var found *Skill
+		if skill, ok := a.givenSkills[name]; ok {
+			found = &skill
+		}
+		served, problem := buildServedSkill(name, found)
+		if problem != "" {
+			return nil, fmt.Errorf("the skill %s of the target %s: %s", name, target, problem)
+		}
+		list = append(list, served)
+	}
+	return list, nil
 }
 
 func (a *Application[C]) defect(id string, defect Defect) {
@@ -840,7 +857,7 @@ func (a *App[C]) Build() (*Application[C], error) {
 		targets[idx].target.Options = opts
 	}
 
-	skills := buildServedSkills(targets, a.skills, &problems)
+	targetSkillNames, givenSkills := collectTargetSkills(targets, a.skills, &problems)
 
 	doc := catalog.New(a.title, a.description)
 	for _, t := range targets {
@@ -961,48 +978,26 @@ func (a *App[C]) Build() (*Application[C], error) {
 		targetCatalogs: targetCatalogs,
 		capabilities:   servedCaps,
 		events:         servedEvs,
-		skills:         skills,
+		targetSkills:   targetSkillNames,
+		givenSkills:    givenSkills,
 		onDefect:       onDefect,
 	}, nil
 }
 
-func buildServedSkills(targets []namedTarget, given []Skill, problems *[]string) map[string][]*ServedSkill {
-	for i, s := range given {
-		for j := range i {
-			if given[j].Name == s.Name {
-				*problems = append(*problems, fmt.Sprintf("the skill %s is given two times", s.Name))
-				break
-			}
+func collectTargetSkills(targets []namedTarget, given []Skill, problems *[]string) (map[string][]string, map[string]Skill) {
+	givenMap := make(map[string]Skill, len(given))
+	for _, s := range given {
+		if _, exists := givenMap[s.Name]; exists {
+			*problems = append(*problems, fmt.Sprintf("the skill %s is given two times", s.Name))
+			continue
 		}
+		givenMap[s.Name] = s
 	}
-	served := map[string]*ServedSkill{}
-	byTarget := map[string][]*ServedSkill{}
+	byTarget := make(map[string][]string, len(targets))
 	for _, t := range targets {
-		names := targetSkills(t.name, t.target.Surfaces, t.target.Options, problems)
-		var list []*ServedSkill
-		for _, name := range names {
-			if existing, ok := served[name]; ok {
-				list = append(list, existing)
-				continue
-			}
-			var found *Skill
-			for i := range given {
-				if given[i].Name == name {
-					found = &given[i]
-					break
-				}
-			}
-			skill, problem := buildServedSkill(name, found)
-			if problem != "" {
-				*problems = append(*problems, fmt.Sprintf("the skill %s of the target %s: %s", name, t.name, problem))
-				continue
-			}
-			served[name] = skill
-			list = append(list, skill)
-		}
-		byTarget[t.name] = list
+		byTarget[t.name] = targetSkills(t.name, t.target.Surfaces, t.target.Options, problems)
 	}
-	return byTarget
+	return byTarget, givenMap
 }
 
 type derivedSchemaRef struct {

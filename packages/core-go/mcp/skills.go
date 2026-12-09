@@ -7,12 +7,11 @@ import (
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
 )
 
-func servesSkills[C any](session *acidcat.Session[C]) bool {
-	return len(session.Application().Skills(session.Target())) > 0
+func servesSkills(skills []*acidcat.ServedSkill) bool {
+	return len(skills) > 0
 }
 
-func answerSkill[C any](session *acidcat.Session[C], method string, params map[string]any) (map[string]any, *rpcError, bool) {
-	skills := session.Application().Skills(session.Target())
+func answerSkill(skills []*acidcat.ServedSkill, method string, params map[string]any) (map[string]any, *rpcError, bool) {
 	if len(skills) == 0 {
 		return nil, nil, false
 	}
