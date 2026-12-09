@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.39.0...@acid-cat/cli@0.40.0) (2026-12-09)
+
+
+### Features
+
+* **spec:** support per-capability auth and rate-limit call failures ([#401](https://github.com/Hebilicious/acidcat/issues/401)) ([7c115fe](https://github.com/Hebilicious/acidcat/commit/7c115fe26c53e6622fac2b991a9070e62d8e17c1))
+
 ## [0.39.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.38.0...@acid-cat/cli@0.39.0) (2026-12-09)
 
 
