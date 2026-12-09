@@ -94,6 +94,10 @@ function typeWriter(definitionNames: ReadonlyMap<string, string>, needed: Set<st
     const fields = Object.entries(properties).map(([name, property]) => `readonly ${literal(name)}${required.includes(name) ? "" : "?"}: ${typeOf(where, property)}`);
     for (const name of required) if (!Object.hasOwn(properties, name)) fields.push(`readonly ${literal(name)}: unknown`);
     if (fields.length > 0) return `{ ${fields.join("; ")} }`;
+    if (isJsonObject(schema.additionalProperties)) {
+      const value = typeOf(where, schema.additionalProperties);
+      if (value !== "unknown") return `{ readonly [key: string]: ${value} }`;
+    }
     needed.add("JsonObject");
     return "JsonObject";
   }

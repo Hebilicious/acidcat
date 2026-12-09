@@ -172,11 +172,7 @@ fn readings() -> Vec<Reading> {
                 mode: MODES[hour % MODES.len()],
                 fan: FAN_SPEEDS[hour % FAN_SPEEDS.len()],
                 alerts,
-                note: if hour % 8 == 0 {
-                    json!("defrost")
-                } else {
-                    json!(null)
-                },
+                note: (hour % 8 == 0).then(|| "defrost".into()),
             }
         })
         .collect()
@@ -311,11 +307,7 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
                 let next = first.saturating_add(limit);
                 Ok(AirconReadingsListOutput {
                     items: readings.iter().skip(first).take(limit).cloned().collect(),
-                    next_cursor: if next < readings.len() {
-                        json!(next.to_string())
-                    } else {
-                        json!(null)
-                    },
+                    next_cursor: (next < readings.len()).then(|| next.to_string()),
                 })
             },
         ))

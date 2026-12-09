@@ -96,7 +96,7 @@ func isNoFailureType(t reflect.Type) bool {
 func SchemaOf[T any]() (map[string]any, map[string]map[string]any) {
 	t := reflect.TypeFor[T]()
 	defs := map[string]map[string]any{}
-	schema := reflectSchema(t, defs, true)
+	schema := reflectSchema(t, defs, map[reflect.Type]bool{}, true)
 	tidySchema(schema)
 	for _, def := range defs {
 		tidySchema(def)
@@ -106,7 +106,7 @@ func SchemaOf[T any]() (map[string]any, map[string]map[string]any) {
 
 func SchemaOfType(t reflect.Type) (map[string]any, map[string]map[string]any) {
 	defs := map[string]map[string]any{}
-	schema := reflectSchema(t, defs, true)
+	schema := reflectSchema(t, defs, map[reflect.Type]bool{}, true)
 	tidySchema(schema)
 	for _, def := range defs {
 		tidySchema(def)
@@ -114,7 +114,7 @@ func SchemaOfType(t reflect.Type) (map[string]any, map[string]map[string]any) {
 	return schema, defs
 }
 
-func reflectSchema(t reflect.Type, defs map[string]map[string]any, root bool) map[string]any {
+func reflectSchema(t reflect.Type, defs map[string]map[string]any, visiting map[reflect.Type]bool, root bool) map[string]any {
 	if t == nil {
 		return map[string]any{}
 	}
@@ -134,7 +134,7 @@ func reflectSchema(t reflect.Type, defs map[string]map[string]any, root bool) ma
 	}
 	if t.Implements(nullableMarkerType) {
 		marker := reflect.New(t).Elem().Interface().(nullableSchemaMarker)
-		inner := reflectSchema(marker.acidCatNullableElem(), defs, false)
+		inner := reflectSchema(marker.acidCatNullableElem(), defs, visiting, false)
 		if kind, ok := inner["type"].(string); ok {
 			inner["type"] = []any{kind, "null"}
 			return inner
@@ -153,7 +153,7 @@ func reflectSchema(t reflect.Type, defs map[string]map[string]any, root bool) ma
 	case reflect.String:
 		return map[string]any{"type": "string"}
 	case reflect.Slice, reflect.Array:
-		items := reflectSchema(t.Elem(), defs, false)
+		items := reflectSchema(t.Elem(), defs, visiting, false)
 		return map[string]any{"type": "array", "items": items}
 	case reflect.Map:
 		if t.Key().Kind() == reflect.String {
@@ -162,20 +162,32 @@ func reflectSchema(t reflect.Type, defs map[string]map[string]any, root bool) ma
 			}
 			return map[string]any{
 				"type":                 "object",
-				"additionalProperties": reflectSchema(t.Elem(), defs, false),
+				"additionalProperties": reflectSchema(t.Elem(), defs, visiting, false),
 			}
 		}
 		return map[string]any{"type": "object"}
 	case reflect.Interface:
 		return map[string]any{}
 	case reflect.Struct:
-		return reflectStruct(t, defs, root)
+		return reflectStruct(t, defs, visiting, root)
 	default:
 		return map[string]any{}
 	}
 }
 
-func reflectStruct(t reflect.Type, defs map[string]map[string]any, root bool) map[string]any {
+func reflectStruct(t reflect.Type, defs map[string]map[string]any, visiting map[reflect.Type]bool, root bool) map[string]any {
+	named := t.Name() != "" && isTypeName(t.Name())
+	if named && !root {
+		if _, exists := defs[t.Name()]; exists || visiting[t] {
+			return map[string]any{"$ref": "#/$defs/" + t.Name()}
+		}
+	}
+	if visiting[t] {
+		return map[string]any{"type": "object"}
+	}
+	visiting[t] = true
+	defer delete(visiting, t)
+
 	properties := map[string]any{}
 	var required []any
 	hasNoPropsTag := false
@@ -191,7 +203,7 @@ func reflectStruct(t reflect.Type, defs map[string]map[string]any, root bool) ma
 				embedded = embedded.Elem()
 			}
 			if embedded.Kind() == reflect.Struct {
-				sub := reflectStruct(embedded, defs, true)
+				sub := reflectStruct(embedded, defs, visiting, true)
 				if subProps, ok := sub["properties"].(map[string]any); ok {
 					for k, v := range subProps {
 						properties[k] = v
@@ -223,7 +235,7 @@ func reflectStruct(t reflect.Type, defs map[string]map[string]any, root bool) ma
 		}
 
 		isPtr := field.Type.Kind() == reflect.Pointer
-		propSchema := reflectSchema(field.Type, defs, false)
+		propSchema := reflectSchema(field.Type, defs, visiting, false)
 
 		tag := field.Tag.Get("acidcat")
 		forceRequired := false
@@ -246,7 +258,7 @@ func reflectStruct(t reflect.Type, defs map[string]map[string]any, root bool) ma
 	if len(required) > 0 {
 		schema["required"] = required
 	}
-	if t.Name() != "" && isTypeName(t.Name()) {
+	if named {
 		if !root {
 			if _, exists := defs[t.Name()]; !exists {
 				defs[t.Name()] = schema

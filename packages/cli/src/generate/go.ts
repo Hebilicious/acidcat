@@ -7,11 +7,13 @@ import {
   ESCAPES,
   failureSets,
   filterSchemas,
+  isCyclicRef,
   isPlain,
   isStruct,
+  mapValueSchema,
+  nullableInner,
   objectShape,
   referencedName,
-  SHAPE_KEYWORDS,
   TAG,
   typeName,
   variantsOf,
@@ -109,16 +111,6 @@ function goUnexported(text: string): string {
   return name.charAt(0).toLowerCase() + name.slice(1);
 }
 
-function nullableType(schema: JsonObject): string | undefined {
-  if (!isPlain(schema)) return undefined;
-  if (Object.keys(schema).some((keyword) => SHAPE_KEYWORDS.has(keyword) && keyword !== "type")) return undefined;
-  if (Array.isArray(schema.type) && schema.type.length === 2 && schema.type.includes("null")) {
-    const other: unknown = schema.type.find((entry) => entry !== "null");
-    if (typeof other === "string") return PRIMITIVES.get(other);
-  }
-  return undefined;
-}
-
 interface StructField {
   readonly name: string;
   readonly type: string;
@@ -147,6 +139,7 @@ function formatConstBlock(entries: readonly (readonly [name: string, type: strin
 }
 
 function goTypes(
+  definitions: { readonly [name: string]: JsonObject },
   definitionNames: ReadonlySet<string>,
   failureTypes: ReadonlySet<string>,
   unique: (base: string) => string,
@@ -154,15 +147,15 @@ function goTypes(
 ) {
   const blocks: string[] = [];
 
-  function fieldsOf(owner: string, schema: JsonObject, failure = false): readonly StructField[] {
+  function fieldsOf(owner: string, schema: JsonObject, failure = false, rootDefinition?: string): readonly StructField[] {
     const { properties, required } = objectShape(schema) ?? { properties: {}, required: [] };
     const fieldName = uniqueNames([]);
     const listed = Object.entries(properties).filter(([property]) => !(failure && property === TAG));
     return listed.map(([property, child]) => {
       const name = fieldName(goExported(property));
       const optional = !required.includes(property);
-      const baseType = (property === WHERE ? filtersForm(child, owner + words(property)) : undefined) ?? formOf(child, owner + words(property));
-      const needsPointer = optional && !baseType.startsWith("[]") && !baseType.startsWith("map[") && baseType !== "any" && !baseType.startsWith("acidcat.Nullable[");
+      const baseType = (property === WHERE ? filtersForm(child, owner + words(property)) : undefined) ?? formOf(child, owner + words(property), rootDefinition);
+      const needsPointer = optional && !baseType.startsWith("[]") && !baseType.startsWith("map[") && !baseType.startsWith("*") && baseType !== "any" && !baseType.startsWith("acidcat.Nullable[");
       const type = needsPointer ? `*${baseType}` : baseType;
       const jsonTag = optional ? `${property},omitempty` : property;
       return { name, type, tag: `\`json:${goString(jsonTag)}\`` };
@@ -171,27 +164,38 @@ function goTypes(
 
   const referenced = (schema: JsonObject) => referencedName(definitionNames, schema);
 
-  function declare(name: string, schema: unknown): void {
+  function declare(name: string, schema: unknown, rootDefinition = definitionNames.has(name) ? name : undefined): void {
     const slot = blocks.push("") - 1;
     const object = isJsonObject(schema) ? schema : {};
     const variants = variantsOf(object);
     if (isStruct(object) || (failureTypes.has(name) && objectShape(object) !== undefined)) {
-      blocks[slot] = formatStruct(name, fieldsOf(name, object, failureTypes.has(name)));
+      blocks[slot] = formatStruct(name, fieldsOf(name, object, failureTypes.has(name), rootDefinition));
     } else if (variants !== undefined) {
       const constEntries = variants.map(([variant, value]) => [unique(`${name}${variant}`), name, goString(value)] as const);
       blocks[slot] = `type ${name} string\n\n${formatConstBlock(constEntries)}`;
     } else {
-      blocks[slot] = `type ${name} = ${inlineForm(schema, name)}`;
+      blocks[slot] = `type ${name} = ${inlineForm(schema, name, rootDefinition)}`;
     }
   }
 
-  function inlineForm(schema: unknown, hint: string): string {
-    if (!isJsonObject(schema) || !isPlain(schema)) return "any";
+  function inlineForm(schema: unknown, hint: string, rootDefinition?: string): string {
+    if (!isJsonObject(schema)) return "any";
+    const inner = nullableInner(schema);
+    if (inner !== undefined) {
+      const ref = referenced(inner);
+      if (ref !== undefined && rootDefinition !== undefined && isCyclicRef(ref, rootDefinition, definitions, definitionNames)) {
+        return `*${ref}`;
+      }
+      const innerType = formOf(inner, hint, rootDefinition);
+      if (innerType === "any" || innerType.startsWith("acidcat.Nullable[") || innerType.startsWith("*")) return innerType;
+      return `acidcat.Nullable[${innerType}]`;
+    }
+    if (!isPlain(schema)) return "any";
     const name = referenced(schema);
     if (name !== undefined) return name;
     if (schema.$ref !== undefined || schema.enum !== undefined) return "any";
-    const nullable = nullableType(schema);
-    if (nullable !== undefined) return `acidcat.Nullable[${nullable}]`;
+    const mapValue = mapValueSchema(schema);
+    if (mapValue !== undefined) return `map[string]${formOf(mapValue, `${hint}Value`)}`;
     const type = typeName(schema);
     if (type === undefined) return "any";
     const primitive = PRIMITIVES.get(type);
@@ -273,11 +277,11 @@ function goTypes(
     return `[]${itemName}`;
   }
 
-  function formOf(schema: unknown, hint: string): string {
+  function formOf(schema: unknown, hint: string, rootDefinition?: string): string {
     const object = isJsonObject(schema) ? schema : {};
-    if (!isStruct(object) && variantsOf(object) === undefined) return inlineForm(schema, hint);
+    if (!isStruct(object) && variantsOf(object) === undefined) return inlineForm(schema, hint, rootDefinition);
     const name = unique(hint);
-    declare(name, schema);
+    declare(name, schema, rootDefinition);
     return name;
   }
 
@@ -311,7 +315,7 @@ export function generateGo(catalog: CatalogDocument): string {
   })));
 
   const imports = new Set<string>();
-  const types = goTypes(definitionNames, failureTypes, unique, imports);
+  const types = goTypes(definitions, definitionNames, failureTypes, unique, imports);
 
   for (const schema of schemas) {
     if (schema.tag !== undefined) continue;
