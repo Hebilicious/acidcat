@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use crate::attachments::CallAttachments;
 #[cfg(feature = "native")]
 use crate::cli::CliAliases;
 use crate::outcome::{Availability, CallFailure, Defect, Kind, NoFailure, RunError, RunResult};
@@ -31,6 +32,7 @@ pub struct Call<C> {
     target: Arc<str>,
     application: Arc<Application<C>>,
     cancel: CancellationToken,
+    attachments: CallAttachments,
 }
 
 impl<C> Call<C> {
@@ -57,6 +59,10 @@ impl<C> Call<C> {
     /// The token that is cancelled when the call is cancelled. The core also drops the future of a cancelled call.
     pub fn cancel_token(&self) -> &CancellationToken {
         &self.cancel
+    }
+
+    pub fn attachments(&self) -> &CallAttachments {
+        &self.attachments
     }
 }
 
@@ -1354,12 +1360,14 @@ pub(crate) fn call<C>(
     target: Arc<str>,
     application: Arc<Application<C>>,
     cancel: CancellationToken,
+    attachments: CallAttachments,
 ) -> Call<C> {
     Call {
         context,
         target,
         application,
         cancel,
+        attachments,
     }
 }
 

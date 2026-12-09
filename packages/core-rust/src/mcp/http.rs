@@ -16,8 +16,9 @@ use super::poll::{PollLeases, PollOptions};
 use super::skills;
 use super::webhook::{WebhookOptions, Webhooks};
 use super::{
-    EventStream, HANDSHAKE_VERSIONS, OpenSession, PROTOCOL_VERSION, PROTOCOL_VERSION_KEY, RpcError,
-    call_tool, capabilities, codes, input_schema, list_events, list_tools, response, server_info,
+    EventStream, HANDSHAKE_VERSIONS, McpAttachments, OpenSession, PROTOCOL_VERSION,
+    PROTOCOL_VERSION_KEY, RpcError, call_tool, capabilities, codes, input_schema,
+    is_attachment_uri, list_events, list_tools, read_attachment_resource, response, server_info,
     serves_events,
 };
 use crate::app::Application;
@@ -66,6 +67,8 @@ pub struct McpOptions {
     /// card with the default name and description. With `None`, the server serves no card, and a `GET` request to that
     /// URL gets 404.
     pub server_card: Option<ServerCard>,
+    /// Serve attachment handles in tool calls and `attachment://` URIs via `resources/read`.
+    pub attachments: Option<McpAttachments>,
 }
 
 impl McpOptions {
@@ -85,6 +88,7 @@ impl McpOptions {
             principal: None,
             webhooks: None,
             server_card: Some(ServerCard::default()),
+            attachments: None,
         }
     }
 }
@@ -249,16 +253,25 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
         }
     }
 
-    fn open(&self, context: &Arc<C>) -> OpenSession<C> {
+    fn open(&self, context: &Arc<C>, owner: Option<String>) -> OpenSession<C> {
         let inner = self.inner.clone();
         let context = context.clone();
-        Arc::new(move || {
-            Session::with_buffer_limit(
+        Arc::new(move || match &inner.options.attachments {
+            Some(attachments) => Session::open_internal(
                 &inner.app,
                 &inner.options.target,
                 context.clone(),
                 inner.options.buffer_limit,
-            )
+                attachments.store.clone(),
+                Some(owner.clone().unwrap_or_else(|| "default".to_owned())),
+                false,
+            ),
+            None => Session::with_buffer_limit(
+                &inner.app,
+                &inner.options.target,
+                context.clone(),
+                inner.options.buffer_limit,
+            ),
         })
     }
 
@@ -325,8 +338,13 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
             None => message.meta_version.as_ref().and_then(Value::as_str) != Some(PROTOCOL_VERSION),
             Some(version) => HANDSHAKE_VERSIONS.contains(&version),
         };
+        let principal = options
+            .principal
+            .as_ref()
+            .and_then(|principal| principal(&parts.headers));
+        let owner = principal.clone().unwrap_or_else(|| "default".to_owned());
         if options.handshake && handshake {
-            return self.handshake(message, context).await;
+            return self.handshake(message, context, &owner).await;
         }
 
         // Revision 2026-07-28: each request names its revision in a header, and repeats it in `_meta`.
@@ -382,7 +400,8 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
             Some(_) => {}
         }
 
-        let session = (self.open(context))();
+        let open = self.open(context, Some(owner.clone()));
+        let session = open();
         let close = session.clone();
         let guard = OnDrop(move || close.close());
         let method = message.method.as_deref().unwrap_or_default();
@@ -411,7 +430,12 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                 result.insert("supportedVersions".into(), json!([PROTOCOL_VERSION]));
                 result.insert(
                     "capabilities".into(),
-                    capabilities(&session, &self.inner.skills, false),
+                    capabilities(
+                        &session,
+                        &self.inner.skills,
+                        false,
+                        options.attachments.is_some(),
+                    ),
                 );
                 if let Some(instructions) = &self.inner.instructions {
                     result.insert("instructions".into(), json!(instructions));
@@ -478,23 +502,18 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                 }))
             }
             "events/poll" | "events/subscribe" | "events/unsubscribe" if events => {
-                let principal = options
-                    .principal
-                    .as_ref()
-                    .and_then(|principal| principal(&parts.headers));
+                let open = self.open(&context, Some(owner.clone()));
                 let answer = match (method, &self.inner.webhooks, &principal) {
                     ("events/poll", _, _) => {
                         self.inner
                             .leases
-                            .poll(principal.as_deref(), &message.params, &self.open(context))
+                            .poll(principal.as_deref(), &message.params, &open)
                             .await
                     }
                     (_, None, _) => Err(RpcError::unsupported_webhook()),
                     (_, Some(_), None) => Err(RpcError::new(codes::FORBIDDEN, "Forbidden")),
                     ("events/subscribe", Some(webhooks), Some(principal)) => {
-                        webhooks
-                            .subscribe(principal, &message.params, &self.open(context))
-                            .await
+                        webhooks.subscribe(principal, &message.params, &open).await
                     }
                     (_, Some(webhooks), Some(principal)) => {
                         webhooks.unsubscribe(principal, &message.params)
@@ -505,9 +524,38 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                     Err(error) => rpc(200, &id, Err(error)),
                 }
             }
+            "resources/read"
+                if options.attachments.is_some()
+                    && message
+                        .params
+                        .get("uri")
+                        .and_then(Value::as_str)
+                        .is_some_and(is_attachment_uri) =>
+            {
+                let uri = message
+                    .params
+                    .get("uri")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let attachments = options.attachments.as_ref().unwrap();
+                match read_attachment_resource(
+                    uri,
+                    &attachments.store,
+                    &owner,
+                    attachments.maximum_read_bytes,
+                )
+                .await
+                {
+                    Ok(result) => complete(result, false),
+                    Err(error) => rpc(200, &id, Err(error)),
+                }
+            }
             _ => match skills::answer(&self.inner.skills, method, &message.params) {
                 Some(Ok(result)) => complete(result, true),
                 Some(Err(error)) => rpc(200, &id, Err(error)),
+                None if method == "resources/list" && options.attachments.is_some() => {
+                    complete(Map::from_iter([("resources".into(), json!([]))]), true)
+                }
                 None => rpc(
                     404,
                     &id,
@@ -520,11 +568,16 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
         }
     }
 
-    async fn handshake(&self, message: Message, context: &Arc<C>) -> Response<ResponseBody> {
+    async fn handshake(
+        &self,
+        message: Message,
+        context: &Arc<C>,
+        owner: &str,
+    ) -> Response<ResponseBody> {
         let Some(id) = message.id else {
             return empty_response(202);
         };
-        let session = (self.open(context))();
+        let session = (self.open(context, Some(owner.to_owned())))();
         let _guard = OnDrop({
             let session = session.clone();
             move || session.close()
@@ -561,6 +614,32 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                     self.inner.options.text_only,
                 )
                 .await
+            }
+            "resources/list" if self.inner.options.attachments.is_some() => {
+                Ok(json!({ "resources": [] }))
+            }
+            "resources/read"
+                if self.inner.options.attachments.is_some()
+                    && message
+                        .params
+                        .get("uri")
+                        .and_then(Value::as_str)
+                        .is_some_and(is_attachment_uri) =>
+            {
+                let uri = message
+                    .params
+                    .get("uri")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let attachments = self.inner.options.attachments.as_ref().unwrap();
+                read_attachment_resource(
+                    uri,
+                    &attachments.store,
+                    owner,
+                    attachments.maximum_read_bytes,
+                )
+                .await
+                .map(Value::Object)
             }
             method => Err(RpcError::new(
                 codes::METHOD_NOT_FOUND,

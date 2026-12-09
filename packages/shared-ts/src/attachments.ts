@@ -352,6 +352,7 @@ export interface SessionAttachmentRegistry {
   readonly owner: string;
   readonly client: ClientAttachments;
   readonly call: CallAttachments;
+  readonly hasPendingReleases: () => boolean;
   readonly close: () => Promise<void>;
 }
 
@@ -404,6 +405,8 @@ export function createSessionAttachmentRegistry(
     },
   };
 
+  const hasPendingReleases = (): boolean => releaseOnClose && tracked.size > 0;
+
   const close = async (): Promise<void> => {
     if (!releaseOnClose || tracked.size === 0) return;
     const handles = [...tracked];
@@ -411,5 +414,5 @@ export function createSessionAttachmentRegistry(
     await Promise.allSettled(handles.map((handle) => store.delete(handle, owner, { force: false })));
   };
 
-  return { owner, client, call, close };
+  return { owner, client, call, hasPendingReleases, close };
 }

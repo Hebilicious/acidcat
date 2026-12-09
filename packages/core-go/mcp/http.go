@@ -30,6 +30,7 @@ type Options struct {
 	Webhooks       *WebhookOptions
 	ServerCard     *ServerCard
 	DisableCard    bool
+	Attachments    *AttachmentsOptions
 }
 
 func NewOptions(name, version string) Options {
@@ -145,13 +146,29 @@ func (s *Surface[C]) Close() {
 	}
 }
 
-func (s *Surface[C]) openSession(appCtx C) *acidcat.Session[C] {
-	return acidcat.OpenSession(s.app, s.options.Target, appCtx, acidcat.WithBufferLimit(s.options.BufferLimit))
+func (s *Surface[C]) hasAttachments() bool {
+	return s.options.Attachments != nil && s.options.Attachments.Store != nil
 }
 
-func (s *Surface[C]) openPollSession(appCtx C) func() (pollSession, func()) {
+func (s *Surface[C]) openSession(appCtx C, owner string) *acidcat.Session[C] {
+	opts := []acidcat.SessionOption{acidcat.WithBufferLimit(s.options.BufferLimit)}
+	if s.hasAttachments() {
+		if owner == "" {
+			owner = "default"
+		}
+		opts = append(
+			opts,
+			acidcat.WithAttachmentStore(s.options.Attachments.Store),
+			acidcat.WithAttachmentOwner(owner),
+			acidcat.WithReleaseAttachmentsOnClose(false),
+		)
+	}
+	return acidcat.OpenSession(s.app, s.options.Target, appCtx, opts...)
+}
+
+func (s *Surface[C]) openPollSession(appCtx C, owner string) func() (pollSession, func()) {
 	return func() (pollSession, func()) {
-		sess := s.openSession(appCtx)
+		sess := s.openSession(appCtx, owner)
 		return sess, sess.Close
 	}
 }
@@ -238,6 +255,17 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w = remote.WrapResponseWriter(w, r, appCtx, s.onResponse, s.options.AllowedOrigins)
 
+	var principalPtr *string
+	owner := "default"
+	if s.options.Principal != nil {
+		if p, ok := s.options.Principal(r.Header); ok {
+			principalPtr = &p
+			if p != "" {
+				owner = p
+			}
+		}
+	}
+
 	msg := readRPCMessage(body)
 	verHeader := r.Header.Get("MCP-Protocol-Version")
 	isHandshake := false
@@ -248,7 +276,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		isHandshake = slices.Contains(HandshakeVersions, verHeader)
 	}
 	if *s.options.Handshake && isHandshake {
-		s.handleHandshake(w, r, msg, appCtx)
+		s.handleHandshake(w, r, msg, appCtx, owner)
 		return
 	}
 
@@ -280,7 +308,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session := s.openSession(appCtx)
+	session := s.openSession(appCtx, owner)
 	defer session.Close()
 
 	schema := inputSchemaFor(session, msg.method, msg.params)
@@ -309,7 +337,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "server/discover":
 		result := map[string]any{
 			"supportedVersions": []string{ProtocolVersion},
-			"capabilities":      serverCapabilities(session, s.skills, false),
+			"capabilities":      serverCapabilities(session, s.skills, false, s.hasAttachments()),
 		}
 		if s.instructions != "" {
 			result["instructions"] = s.instructions
@@ -370,25 +398,19 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeMethodNotFound(w, id, msg.method)
 			return
 		}
-		var principalPtr *string
-		if s.options.Principal != nil {
-			if p, ok := s.options.Principal(r.Header); ok {
-				principalPtr = &p
-			}
-		}
 		var (
 			result map[string]any
 			rpcErr *rpcError
 		)
 		switch {
 		case msg.method == "events/poll":
-			result, rpcErr = s.leases.poll(r.Context(), principalPtr, msg.params, s.openPollSession(appCtx))
+			result, rpcErr = s.leases.poll(r.Context(), principalPtr, msg.params, s.openPollSession(appCtx, owner))
 		case s.webhooks == nil:
 			rpcErr = unsupportedWebhookError()
 		case principalPtr == nil:
 			rpcErr = newRPCError(codeForbidden, "Forbidden")
 		case msg.method == "events/subscribe":
-			result, rpcErr = s.webhooks.subscribe(r.Context(), *principalPtr, msg.params, s.openPollSession(appCtx))
+			result, rpcErr = s.webhooks.subscribe(r.Context(), *principalPtr, msg.params, s.openPollSession(appCtx, owner))
 		default:
 			result, rpcErr = s.webhooks.unsubscribe(*principalPtr, msg.params)
 		}
@@ -398,6 +420,17 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		complete(result, false)
 	default:
+		if msg.method == "resources/read" && s.hasAttachments() {
+			if uri, ok := msg.params["uri"].(string); ok && isAttachmentURI(uri) {
+				res, rpcErr := readAttachmentResource(r.Context(), uri, s.options.Attachments.Store, owner, s.options.Attachments.maxReadBytes())
+				if rpcErr != nil {
+					writeRPC(w, http.StatusOK, id, nil, rpcErr)
+					return
+				}
+				complete(res, false)
+				return
+			}
+		}
 		if result, rpcErr, handled := answerSkill(s.skills, msg.method, msg.params); handled {
 			if rpcErr != nil {
 				writeRPC(w, http.StatusOK, id, nil, rpcErr)
@@ -406,16 +439,20 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			complete(result, true)
 			return
 		}
+		if msg.method == "resources/list" && s.hasAttachments() {
+			complete(map[string]any{"resources": []any{}}, true)
+			return
+		}
 		writeMethodNotFound(w, id, msg.method)
 	}
 }
 
-func (s *Surface[C]) handleHandshake(w http.ResponseWriter, r *http.Request, msg rpcMessage, appCtx C) {
+func (s *Surface[C]) handleHandshake(w http.ResponseWriter, r *http.Request, msg rpcMessage, appCtx C, owner string) {
 	if !msg.hasID {
 		remote.WriteEmpty(w, http.StatusAccepted)
 		return
 	}
-	session := s.openSession(appCtx)
+	session := s.openSession(appCtx, owner)
 	defer session.Close()
 
 	switch msg.method {
@@ -441,6 +478,21 @@ func (s *Surface[C]) handleHandshake(w http.ResponseWriter, r *http.Request, msg
 	case "tools/call":
 		res, rpcErr := callTool(r.Context(), session, msg.params, s.options.TextOnly)
 		writeRPC(w, http.StatusOK, msg.id, res, rpcErr)
+	case "resources/list":
+		if s.hasAttachments() {
+			writeRPC(w, http.StatusOK, msg.id, map[string]any{"resources": []any{}}, nil)
+			return
+		}
+		writeRPC(w, http.StatusOK, msg.id, nil, newRPCError(codeMethodNotFound, fmt.Sprintf("Method not found: %s", msg.method)))
+	case "resources/read":
+		if s.hasAttachments() {
+			if uri, ok := msg.params["uri"].(string); ok && isAttachmentURI(uri) {
+				res, rpcErr := readAttachmentResource(r.Context(), uri, s.options.Attachments.Store, owner, s.options.Attachments.maxReadBytes())
+				writeRPC(w, http.StatusOK, msg.id, res, rpcErr)
+				return
+			}
+		}
+		writeRPC(w, http.StatusOK, msg.id, nil, newRPCError(codeMethodNotFound, fmt.Sprintf("Method not found: %s", msg.method)))
 	default:
 		writeRPC(w, http.StatusOK, msg.id, nil, newRPCError(codeMethodNotFound, fmt.Sprintf("Method not found: %s", msg.method)))
 	}

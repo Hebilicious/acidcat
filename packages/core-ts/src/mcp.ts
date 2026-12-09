@@ -1,3 +1,6 @@
+import { DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
+import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
+import { readMcpAttachmentResource } from "@acid-cat/shared-ts/mcp-attachments";
 import { admitted, applyResponseHook, corsPreflight, mcpRejection, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import { mcpSkills, mergeMcpCapabilities } from "@acid-cat/shared-ts/skills";
 import type { McpSkills } from "@acid-cat/shared-ts/skills";
@@ -17,6 +20,7 @@ import {
   mcpServerUrlOfCardRequest,
   mcpToolAnnotations,
   mcpToolResult,
+  parseAttachmentUri,
   SSE_MEDIA_TYPE,
   sseMessage,
 } from "@acid-cat/spec-ts";
@@ -41,6 +45,13 @@ export type McpOptions<Context> = Omit<McpSettings, "onResponse"> &
     /** Decorate response headers after execution and before context disposal. */
     readonly onResponse?: ResponseHook<Context> | undefined;
   };
+
+export interface McpAttachmentsOptions {
+  /** Pluggable streaming attachment store. Defaults to an in-memory store scoped to this handler. */
+  readonly store?: AttachmentStore | undefined;
+  /** Maximum bytes allowed for inline `resources/read` of `attachment://<handle>`. Defaults to 16 MiB. */
+  readonly maximumReadBytes?: number | undefined;
+}
 
 export interface McpSettings {
   readonly name: string;
@@ -92,6 +103,8 @@ export interface McpSettings {
   readonly closing?: AbortSignal | undefined;
   /** Decorate response headers after execution and before context disposal. */
   readonly onResponse?: ((response: Omit<ResponseDecoration<never>, "context">) => void | Promise<void>) | undefined;
+  /** Enable MCP attachment handle sharing and `resources/read` for `attachment://<handle>`. */
+  readonly attachments?: McpAttachmentsOptions | undefined;
 }
 
 export function skillsOrThrow(app: App<never>, target: string): McpSkills {
@@ -161,6 +174,7 @@ export function mcpHandler<Context>(
   const [app, options] = args;
   if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
   const skills = skillsOrThrow(app, options.target ?? "mcp");
+  const attachmentStore = options.attachments === undefined ? undefined : (options.attachments.store ?? memoryAttachmentStore());
   const leases = new PollLeases(options.poll, options.clock);
   const closeAll = async () => {
     await Promise.allSettled([leases.close(), options.webhooks?.close()]);
@@ -196,6 +210,8 @@ export function mcpHandler<Context>(
     const id = message.id ?? null;
 
     const context = sharedUntilLastRelease(opened.release);
+    const principal = await options.principal?.(request);
+    const attachmentOwner = principal ?? DEFAULT_ATTACHMENT_OWNER;
     const open: OpenSession = async () => {
       const releaseContext = context.hold();
       const session = createSession(app, {
@@ -203,6 +219,7 @@ export function mcpHandler<Context>(
         context: opened.context,
         toJsonSchema: options.toJsonSchema,
         ...(options.bufferLimit === undefined ? {} : { bufferLimit: options.bufferLimit }),
+        ...(attachmentStore === undefined ? {} : { attachments: attachmentStore, attachmentOwner, releaseAttachmentsOnClose: false }),
       });
       let closing: Promise<void> | undefined;
       const close = () =>
@@ -248,7 +265,14 @@ export function mcpHandler<Context>(
             ? error(200, id, answered.error.code, answered.error.message, answered.error.data)
             : reply(id, { _meta: serverInfoOf(options), resultType: "complete", ...answered.result });
       } else {
-        response = await answer(session, skills, message, { ...options, instructions: options.instructions ?? app.description }, request.signal);
+        response = await answer(
+          session,
+          skills,
+          message,
+          { ...options, instructions: options.instructions ?? app.description },
+          request.signal,
+          attachmentStore === undefined ? undefined : { store: attachmentStore, owner: attachmentOwner, maximumReadBytes: options.attachments?.maximumReadBytes },
+        );
       }
       return await decorate(response);
     } finally {
@@ -322,6 +346,7 @@ async function answer(
   message: JsonRpcRequest,
   options: Pick<McpSettings, "name" | "version" | "instructions" | "textOnly" | "webhooks">,
   signal: AbortSignal,
+  attachments?: { readonly store: AttachmentStore; readonly owner: string; readonly maximumReadBytes?: number | undefined },
 ): Promise<Response> {
   const id = message.id ?? null;
   const complete = (result: object, list = false) =>
@@ -336,7 +361,12 @@ async function answer(
       return complete(
         {
           supportedVersions: [MCP_PROTOCOL_VERSION],
-          capabilities: mergeMcpCapabilities({ tools: { listChanged: false } }, eventCapabilities(session), skills.capabilities),
+          capabilities: mergeMcpCapabilities(
+            { tools: { listChanged: false } },
+            eventCapabilities(session),
+            skills.capabilities,
+            attachments === undefined ? {} : { resources: {} },
+          ),
           ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
         },
         true,
@@ -355,9 +385,23 @@ async function answer(
     case "events/list":
       if (!servesEvents(session)) break;
       return complete({ events: listEvents(session, options.webhooks !== undefined) }, true);
+    case "resources/read": {
+      const uri = typeof message.params["uri"] === "string" ? message.params["uri"] : undefined;
+      if (attachments !== undefined && uri !== undefined && parseAttachmentUri(uri) !== undefined) {
+        const read = await readMcpAttachmentResource(uri, attachments.store, attachments.owner, attachments.maximumReadBytes, signal);
+        return read.ok ? complete({ contents: [read.content] }, true) : error(200, id, read.code, read.message, read.data);
+      }
+      break;
+    }
   }
   const answered = await skills.answer(message.method ?? "", message.params);
   if (answered !== undefined) return "error" in answered ? error(200, id, answered.error.code, answered.error.message) : complete(answered.result, true);
+  if (attachments !== undefined && message.method === "resources/list") return complete({ resources: [] }, true);
+  if (attachments !== undefined && message.method === "resources/read") {
+    const uri = typeof message.params["uri"] === "string" ? message.params["uri"] : "";
+    const read = await readMcpAttachmentResource(uri, attachments.store, attachments.owner, attachments.maximumReadBytes, signal);
+    return read.ok ? complete({ contents: [read.content] }, true) : error(200, id, read.code, read.message, read.data);
+  }
   return error(404, id, -32601, `Method not found: ${message.method}`);
 }
 

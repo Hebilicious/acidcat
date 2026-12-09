@@ -1,3 +1,4 @@
+import type { AttachmentStore, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/shared-ts/handles";
 import { AVAILABLE, CallFailureError, callFailure } from "@acid-cat/spec-ts";
 import type { Availability, Occurrence, Outcome, Result } from "@acid-cat/spec-ts";
@@ -343,6 +344,8 @@ export interface OpenOptions {
   /** The number of occurrences of one subscription that the session keeps for a slow client. See `Session.Options`. */
   readonly eventBuffer?: number | undefined;
   readonly webmcp?: WebMcp.ModelContext | undefined;
+  readonly attachments?: AttachmentStore | undefined;
+  readonly attachmentOwner?: string | undefined;
 }
 
 /**
@@ -397,6 +400,8 @@ export interface PromiseSession<R = never> {
   readonly webmcp: WebMcpRegistration | undefined;
   /** The signal of the session. It aborts when the session closes. */
   readonly signal: AbortSignal;
+  /** Session-scoped attachment operations (spec/extensions/attachments.md). */
+  readonly attachments: ClientAttachments;
   /** Close the session: remove its tools, cancel the calls in progress, and wait for them. */
   readonly dispose: () => Promise<void>;
   readonly [Symbol.asyncDispose]: () => Promise<void>;
@@ -413,7 +418,12 @@ export async function open<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, opti
   const opened = await Effect.runPromiseExit(
     Effect.gen(function* () {
       const services = yield* Layer.buildWithScope(layer, scope);
-      const session = yield* Session.make(app, { target: options.target, eventBuffer: options.eventBuffer }).pipe(Effect.provideContext(services));
+      const session = yield* Session.make(app, {
+        target: options.target,
+        eventBuffer: options.eventBuffer,
+        ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
+        ...(options.attachmentOwner === undefined ? {} : { attachmentOwner: options.attachmentOwner }),
+      }).pipe(Effect.provideContext(services));
       const handles = yield* make(app, session);
       const events = yield* makeEvents(app, session);
       const installation = options.webmcp === undefined ? Option.none<WebMcp.Installation>() : yield* WebMcp.install(session, { host: options.webmcp });
@@ -465,6 +475,7 @@ export async function open<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, opti
     },
     webmcp,
     signal: lifetime.signal,
+    attachments: session.attachments,
     dispose,
     [Symbol.asyncDispose]: dispose,
   };

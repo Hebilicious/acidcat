@@ -7,6 +7,9 @@ use futures::stream::{BoxStream, StreamExt};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use crate::attachments::{
+    Attachment, AttachmentError, AttachmentMeta, AttachmentStore, StorePutInput,
+};
 #[cfg(feature = "native")]
 use crate::http_client::HttpClient;
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
@@ -83,6 +86,10 @@ pub trait Provider: Send + Sync {
 
     fn supports_observe(&self) -> bool {
         false
+    }
+
+    fn attachment_store(&self) -> Option<Arc<dyn AttachmentStore>> {
+        None
     }
 }
 
@@ -193,6 +200,112 @@ impl<E: Send + Sync + 'static> LazyProvider<E> {
     }
 }
 
+struct LazyAttachmentStore<E> {
+    connection: Connection<E>,
+}
+
+impl<E: Send + Sync + 'static> LazyAttachmentStore<E> {
+    async fn resolve(&self) -> Result<Arc<dyn AttachmentStore>, AttachmentError> {
+        let provider =
+            self.connection.clone().await.map_err(|_| {
+                AttachmentError::store_error("The connection to the provider failed.")
+            })?;
+        provider
+            .attachment_store()
+            .ok_or_else(|| AttachmentError::store_error("Provider does not support attachments."))
+    }
+}
+
+impl<E: Send + Sync + 'static> AttachmentStore for LazyAttachmentStore<E> {
+    fn put<'a>(
+        &'a self,
+        input: StorePutInput,
+    ) -> BoxFuture<'a, Result<AttachmentMeta, AttachmentError>> {
+        async move { self.resolve().await?.put(input).await }.boxed()
+    }
+
+    fn get<'a>(
+        &'a self,
+        handle: &'a str,
+        owner: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Attachment>, AttachmentError>> {
+        async move { self.resolve().await?.get(handle, owner).await }.boxed()
+    }
+
+    fn head<'a>(
+        &'a self,
+        handle: &'a str,
+        owner: &'a str,
+    ) -> BoxFuture<'a, Result<Option<AttachmentMeta>, AttachmentError>> {
+        async move { self.resolve().await?.head(handle, owner).await }.boxed()
+    }
+
+    fn keep<'a>(
+        &'a self,
+        handle: &'a str,
+        owner: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AttachmentError>> {
+        async move { self.resolve().await?.keep(handle, owner).await }.boxed()
+    }
+
+    fn delete<'a>(
+        &'a self,
+        handle: &'a str,
+        owner: &'a str,
+        force: bool,
+    ) -> BoxFuture<'a, Result<(), AttachmentError>> {
+        async move { self.resolve().await?.delete(handle, owner, force).await }.boxed()
+    }
+}
+
+struct OwnedAttachmentStore {
+    store: Arc<dyn AttachmentStore>,
+    owner: String,
+}
+
+impl AttachmentStore for OwnedAttachmentStore {
+    fn put<'a>(
+        &'a self,
+        mut input: StorePutInput,
+    ) -> BoxFuture<'a, Result<AttachmentMeta, AttachmentError>> {
+        input.owner = self.owner.clone();
+        self.store.put(input)
+    }
+
+    fn get<'a>(
+        &'a self,
+        handle: &'a str,
+        _owner: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Attachment>, AttachmentError>> {
+        self.store.get(handle, &self.owner)
+    }
+
+    fn head<'a>(
+        &'a self,
+        handle: &'a str,
+        _owner: &'a str,
+    ) -> BoxFuture<'a, Result<Option<AttachmentMeta>, AttachmentError>> {
+        self.store.head(handle, &self.owner)
+    }
+
+    fn keep<'a>(
+        &'a self,
+        handle: &'a str,
+        _owner: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AttachmentError>> {
+        self.store.keep(handle, &self.owner)
+    }
+
+    fn delete<'a>(
+        &'a self,
+        handle: &'a str,
+        _owner: &'a str,
+        force: bool,
+    ) -> BoxFuture<'a, Result<(), AttachmentError>> {
+        self.store.delete(handle, &self.owner, force)
+    }
+}
+
 impl<E: Send + Sync + 'static> Provider for LazyProvider<E> {
     fn capabilities<'a>(
         &'a self,
@@ -273,6 +386,12 @@ impl<E: Send + Sync + 'static> Provider for LazyProvider<E> {
 
     fn supports_observe(&self) -> bool {
         true
+    }
+
+    fn attachment_store(&self) -> Option<Arc<dyn AttachmentStore>> {
+        Some(Arc::new(LazyAttachmentStore {
+            connection: self.connection.clone(),
+        }))
     }
 }
 
@@ -369,6 +488,10 @@ impl Provider for HttpClient {
     fn supports_observe(&self) -> bool {
         true
     }
+
+    fn attachment_store(&self) -> Option<Arc<dyn AttachmentStore>> {
+        Some(HttpClient::attachment_store(self))
+    }
 }
 
 impl<C: Send + Sync + 'static> Provider for Session<C> {
@@ -441,5 +564,12 @@ impl<C: Send + Sync + 'static> Provider for Session<C> {
 
     fn supports_observe(&self) -> bool {
         true
+    }
+
+    fn attachment_store(&self) -> Option<Arc<dyn AttachmentStore>> {
+        Some(Arc::new(OwnedAttachmentStore {
+            store: self.attachment_store(),
+            owner: self.attachment_owner().to_owned(),
+        }))
     }
 }

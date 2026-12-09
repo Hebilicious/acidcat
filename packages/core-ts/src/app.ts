@@ -1,4 +1,5 @@
 import { canonicalText } from "@acid-cat/catalog";
+import type { CallAttachments } from "@acid-cat/shared-ts/attachments";
 import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/shared-ts/catalog";
 import type { Skills } from "@acid-cat/shared-ts/skills";
 import { isJsonObject, objectInput } from "@acid-cat/spec-ts";
@@ -33,6 +34,8 @@ export interface Call<Context> {
   readonly target: string;
   /** The application of the session. */
   readonly application: Application;
+  /** Session-scoped attachment operations for this call (spec/extensions/attachments.md). */
+  readonly attachments: CallAttachments;
 }
 
 /** How `run` ends: a result, or a call failure that reaches the client with its kind and its message unchanged. */

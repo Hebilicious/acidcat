@@ -1,3 +1,6 @@
+import { DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
+import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
+import { handleAttachmentDelete, handleAttachmentRead, handleAttachmentUpload, matchAttachmentRoute, screenAttachmentRequest } from "@acid-cat/shared-ts/http-attachments";
 import { createHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
 import { admitted, applyResponseHook, callFailureResponse, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
@@ -33,6 +36,15 @@ export type HttpOptions<Context> = Omit<HttpSettings, "onResponse"> &
     readonly onResponse?: ResponseHook<Context> | undefined;
   };
 
+export interface HttpAttachmentsOptions {
+  /** Pluggable streaming attachment store. Defaults to an in-memory store scoped to this handler. */
+  readonly store?: AttachmentStore | undefined;
+  /** Maximum upload size in bytes. Defaults to 100 MiB. */
+  readonly maximumBytes?: number | undefined;
+  /** Owner (principal) for attachment isolation. Defaults to a shared anonymous owner. */
+  readonly owner?: ((request: Request) => string | undefined | Promise<string | undefined>) | undefined;
+}
+
 export interface HttpSettings {
   /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
   readonly allowedOrigins?: AllowedOrigins | undefined;
@@ -61,6 +73,8 @@ export interface HttpSettings {
   readonly closing?: AbortSignal | undefined;
   /** Decorate response headers after execution and before context disposal. */
   readonly onResponse?: ((response: Omit<ResponseDecoration<never>, "context">) => void | Promise<void>) | undefined;
+  /** Enable HTTP attachment routes (`/attachments`, `/attachments/{handle}`). */
+  readonly attachments?: HttpAttachmentsOptions | undefined;
 }
 
 export interface HttpHandler {
@@ -93,21 +107,45 @@ export function httpHandler<Context>(
   }
   const [app, resolved] = args;
   if (!("context" in resolved) && !("createContext" in resolved)) throw new TypeError("Give the option context or createContext.");
+  const attachmentStore = resolved.attachments === undefined ? undefined : (resolved.attachments.store ?? memoryAttachmentStore());
   const ws = createHttpWebSocket(wsBackend(app, resolved), resolved);
 
   const handleHttp = async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const path = pathUnder(url.pathname, resolved.base ?? "");
+    const attachmentRoute = attachmentStore === undefined ? undefined : matchAttachmentRoute(path);
+    if (attachmentRoute !== undefined && attachmentStore !== undefined) {
+      const screened = screenAttachmentRequest(request, attachmentRoute, {
+        allowedOrigins: resolved.allowedOrigins,
+        maximumBytes: resolved.attachments?.maximumBytes,
+      });
+      if (screened !== undefined) return screened;
+      const opened = await openContext<Context>(resolved, request);
+      if ("refusal" in opened) return refusalResponse(opened.refusal);
+      try {
+        const owner = (await resolved.attachments?.owner?.(request)) ?? DEFAULT_ATTACHMENT_OWNER;
+        if (attachmentRoute.kind === "upload") {
+          return await handleAttachmentUpload(request, attachmentStore, owner, resolved.attachments?.maximumBytes);
+        }
+        if (request.method === "DELETE") return await handleAttachmentDelete(attachmentRoute.handle, attachmentStore, owner);
+        return await handleAttachmentRead(request.method === "HEAD" ? "HEAD" : "GET", attachmentRoute.handle, attachmentStore, owner, request.signal);
+      } finally {
+        await opened.release();
+      }
+    }
+
     const body = await admitted("http", request, resolved);
     if (body instanceof Response) return body;
 
-    const url = new URL(request.url);
-    const path = pathUnder(url.pathname, resolved.base ?? "");
     const opened = await openContext<Context>(resolved, request);
     if ("refusal" in opened) return refusalResponse(opened.refusal);
+    const attachmentOwner = attachmentStore === undefined ? undefined : ((await resolved.attachments?.owner?.(request)) ?? DEFAULT_ATTACHMENT_OWNER);
     const session = createSession(app, {
       target: resolved.target ?? "api",
       context: opened.context,
       toJsonSchema: resolved.toJsonSchema,
       ...(resolved.bufferLimit === undefined ? {} : { bufferLimit: resolved.bufferLimit }),
+      ...(attachmentStore === undefined ? {} : { attachments: attachmentStore, attachmentOwner, releaseAttachmentsOnClose: false }),
     });
     const close = async () => {
       await session.dispose();
@@ -181,7 +219,7 @@ export function httpHandler<Context>(
 
   const handle = async (request: Request): Promise<Response> => {
     if (isHttpWsUpgrade(request)) return ws.handleUpgrade(request);
-    const preflight = corsPreflight("http", request, resolved.allowedOrigins);
+    const preflight = corsPreflight("http", request, resolved.allowedOrigins, { attachments: attachmentStore !== undefined });
     if (preflight !== undefined) return preflight;
     return withCorsHeaders(request, resolved.allowedOrigins, await handleHttp(request));
   };

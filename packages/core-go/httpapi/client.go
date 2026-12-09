@@ -129,6 +129,147 @@ func (c *Client) Base() string {
 	return c.base
 }
 
+func (c *Client) AttachmentStore() acidcat.AttachmentStore {
+	return &httpClientAttachmentStore{client: c}
+}
+
+func (c *Client) Attachments() *acidcat.SessionAttachments {
+	return acidcat.NewSessionAttachments(c.AttachmentStore(), "default")
+}
+
+type httpClientAttachmentStore struct {
+	client *Client
+}
+
+func (s *httpClientAttachmentStore) Put(ctx context.Context, input acidcat.StorePutInput) (acidcat.AttachmentMeta, error) {
+	body := input.Body
+	if body == nil {
+		body = bytes.NewReader(nil)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.client.base+"/attachments", body)
+	if err != nil {
+		return acidcat.AttachmentMeta{}, acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, err.Error())
+	}
+	req.Header.Set("Content-Type", acidcat.NormalizeAttachmentMediaType(input.MediaType))
+	req.Header.Set(facts.AttachmentNameHeader, acidcat.SanitizeAttachmentName(input.Name))
+	if input.ExpectedSHA256 != "" {
+		req.Header.Set(facts.AttachmentSHA256Header, input.ExpectedSHA256)
+	}
+	if input.Size != nil {
+		req.ContentLength = *input.Size
+	}
+	for _, h := range s.client.headers {
+		req.Header.Add(h.Name, h.Value)
+	}
+	resp, err := s.client.httpClient().Do(req)
+	if err != nil {
+		return acidcat.AttachmentMeta{}, acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, err.Error())
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusRequestEntityTooLarge {
+		return acidcat.AttachmentMeta{}, acidcat.NewAttachmentError(acidcat.AttachmentErrorTooLarge, "Attachment exceeds server size limit.")
+	}
+	if resp.StatusCode == http.StatusBadRequest {
+		return acidcat.AttachmentMeta{}, acidcat.NewAttachmentError(acidcat.AttachmentErrorSHA256Mismatch, "Attachment upload rejected by server.")
+	}
+	if resp.StatusCode != http.StatusCreated {
+		return acidcat.AttachmentMeta{}, acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, fmt.Sprintf("Attachment upload failed with status %d.", resp.StatusCode))
+	}
+	var meta acidcat.AttachmentMeta
+	if err := json.NewDecoder(resp.Body).Decode(&meta); err != nil {
+		return acidcat.AttachmentMeta{}, acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, "Invalid attachment upload response.")
+	}
+	return meta, nil
+}
+
+func (s *httpClientAttachmentStore) Get(ctx context.Context, handle, _ string) (*acidcat.Attachment, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.client.base+"/attachments/"+pathSegment(handle), nil)
+	if err != nil {
+		return nil, acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, err.Error())
+	}
+	for _, h := range s.client.headers {
+		req.Header.Add(h.Name, h.Value)
+	}
+	resp, err := s.client.httpClient().Do(req)
+	if err != nil {
+		return nil, acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, err.Error())
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		_ = resp.Body.Close()
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, fmt.Sprintf("Attachment download failed with status %d.", resp.StatusCode))
+	}
+	return &acidcat.Attachment{
+		AttachmentMeta: metaFromHeaders(handle, resp.Header),
+		Body:           resp.Body,
+	}, nil
+}
+
+func (s *httpClientAttachmentStore) Head(ctx context.Context, handle, _ string) (*acidcat.AttachmentMeta, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, s.client.base+"/attachments/"+pathSegment(handle), nil)
+	if err != nil {
+		return nil, acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, err.Error())
+	}
+	for _, h := range s.client.headers {
+		req.Header.Add(h.Name, h.Value)
+	}
+	resp, err := s.client.httpClient().Do(req)
+	if err != nil {
+		return nil, acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, err.Error())
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, fmt.Sprintf("Attachment head failed with status %d.", resp.StatusCode))
+	}
+	meta := metaFromHeaders(handle, resp.Header)
+	return &meta, nil
+}
+
+func (s *httpClientAttachmentStore) Keep(_ context.Context, _, _ string) (bool, error) {
+	return false, nil
+}
+
+func (s *httpClientAttachmentStore) Delete(ctx context.Context, handle, _ string, _ bool) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, s.client.base+"/attachments/"+pathSegment(handle), nil)
+	if err != nil {
+		return acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, err.Error())
+	}
+	for _, h := range s.client.headers {
+		req.Header.Add(h.Name, h.Value)
+	}
+	resp, err := s.client.httpClient().Do(req)
+	if err != nil {
+		return acidcat.NewAttachmentError(acidcat.AttachmentErrorStore, err.Error())
+	}
+	defer resp.Body.Close()
+	return nil
+}
+
+func metaFromHeaders(handle string, h http.Header) acidcat.AttachmentMeta {
+	name := acidcat.SanitizeAttachmentName(acidcat.ParseContentDispositionFilename(h.Get("Content-Disposition")))
+	mediaType := acidcat.NormalizeAttachmentMediaType(h.Get("Content-Type"))
+	var size int64
+	if cl := strings.TrimSpace(h.Get("Content-Length")); cl != "" {
+		if n, err := strconv.ParseInt(cl, 10, 64); err == nil && n >= 0 {
+			size = n
+		}
+	}
+	return acidcat.AttachmentMeta{
+		Handle:    handle,
+		Name:      name,
+		MediaType: mediaType,
+		Size:      size,
+		ETag:      h.Get("ETag"),
+		SHA256:    h.Get(facts.AttachmentSHA256Header),
+	}
+}
+
 func (c *Client) httpClient() *http.Client {
 	transport := &http.Transport{
 		TLSClientConfig: remote.TLSConfig(c.trustedCertificates),

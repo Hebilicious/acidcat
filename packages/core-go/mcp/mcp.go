@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -9,10 +10,86 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
 )
+
+type AttachmentsOptions struct {
+	Store            acidcat.AttachmentStore
+	MaximumReadBytes int64
+}
+
+func (a *AttachmentsOptions) maxReadBytes() int64 {
+	if a != nil && a.MaximumReadBytes > 0 {
+		return a.MaximumReadBytes
+	}
+	return facts.MCPAttachmentMaxReadBytes
+}
+
+func isAttachmentURI(uri string) bool {
+	return strings.HasPrefix(uri, facts.MCPAttachmentScheme+"://")
+}
+
+func readAttachmentResource(ctx context.Context, uri string, store acidcat.AttachmentStore, owner string, maxReadBytes int64) (map[string]any, *rpcError) {
+	notFound := func() *rpcError {
+		return invalidParamsError(strings.ReplaceAll(facts.MCPResourceNotFound, "{uri}", uri))
+	}
+	handle, ok := acidcat.ParseAttachmentURI(uri)
+	if !ok {
+		return nil, notFound()
+	}
+	meta, err := store.Head(ctx, handle, owner)
+	if err != nil {
+		return nil, newRPCError(codeInternal, err.Error())
+	}
+	if meta == nil {
+		return nil, notFound()
+	}
+	if meta.Size > maxReadBytes {
+		return nil, newRPCError(
+			codeResourceExhausted,
+			fmt.Sprintf("Attachment size %d exceeds MCP inline read limit of %d bytes.", meta.Size, maxReadBytes),
+		).withData(map[string]any{
+			"limit": "attachmentBytes",
+			"max":   maxReadBytes,
+			"size":  meta.Size,
+		})
+	}
+	attachment, err := store.Get(ctx, handle, owner)
+	if err != nil {
+		return nil, newRPCError(codeInternal, err.Error())
+	}
+	if attachment == nil {
+		return nil, notFound()
+	}
+	data, err := attachment.ReadAll()
+	if err != nil {
+		return nil, newRPCError(codeInternal, err.Error())
+	}
+	actualSize := int64(len(data))
+	if actualSize > maxReadBytes {
+		return nil, newRPCError(
+			codeResourceExhausted,
+			fmt.Sprintf("Attachment size %d exceeds MCP inline read limit of %d bytes.", actualSize, maxReadBytes),
+		).withData(map[string]any{
+			"limit": "attachmentBytes",
+			"max":   maxReadBytes,
+			"size":  actualSize,
+		})
+	}
+	content := map[string]any{
+		"uri":      uri,
+		"mimeType": attachment.MediaType,
+	}
+	if acidcat.IsTextAttachmentMediaType(attachment.MediaType) && utf8.Valid(data) {
+		content["text"] = string(data)
+	} else {
+		content["blob"] = base64.StdEncoding.EncodeToString(data)
+	}
+	return map[string]any{"contents": []any{content}}, nil
+}
 
 const (
 	ProtocolVersion = facts.MCPProtocolVersion
@@ -298,7 +375,7 @@ func servesEvents[C any](session *acidcat.Session[C]) bool {
 	return len(session.EventIDs()) > 0
 }
 
-func serverCapabilities[C any](session *acidcat.Session[C], skills []*acidcat.ServedSkill, listChanged bool) map[string]any {
+func serverCapabilities[C any](session *acidcat.Session[C], skills []*acidcat.ServedSkill, listChanged bool, attachments bool) map[string]any {
 	caps := map[string]any{
 		"tools": map[string]any{"listChanged": listChanged},
 	}
@@ -309,6 +386,9 @@ func serverCapabilities[C any](session *acidcat.Session[C], skills []*acidcat.Se
 	if servesSkills(skills) {
 		caps["resources"] = map[string]any{}
 		extensions[facts.MCPSkillsExtension] = map[string]any{}
+	}
+	if attachments {
+		caps["resources"] = map[string]any{}
 	}
 	if len(extensions) > 0 {
 		caps["extensions"] = extensions

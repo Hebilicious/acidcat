@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -98,6 +99,7 @@ type CLIOptions struct {
 	Color          *bool
 	Pretty         *bool
 	InterruptGrace time.Duration
+	Attachments    acidcat.AttachmentStore
 }
 
 func NewCLIOptions(name, version string) CLIOptions {
@@ -187,9 +189,16 @@ func RunCLI[C any](
 	}
 
 	catalog := app.TargetCatalog(target)
-	session := acidcat.OpenSession(app, target, appCtx)
+	var sessionOpts []acidcat.SessionOption
+	if options.Attachments != nil {
+		sessionOpts = append(sessionOpts, acidcat.WithAttachmentStore(options.Attachments))
+	}
+	session := acidcat.OpenSession(app, target, appCtx, sessionOpts...)
 	defer session.Close()
 	var provider acidcat.Provider = session
+	uploadAttachment := func(capabilityID string, spec string) (string, *usageError) {
+		return uploadCLIAttachment(ioCfg, session, capabilityID, spec)
+	}
 
 	capabilities := objectAt(catalog, "capabilities")
 	events := objectAt(catalog, "events")
@@ -470,7 +479,7 @@ func RunCLI[C any](
 		}
 
 		if first == "watch" {
-			return runWatch(provider, p, catalog, types, options.Name, effectiveArgs[1:], ioCfg)
+			return runWatch(provider, p, catalog, types, options.Name, effectiveArgs[1:], ioCfg, uploadAttachment)
 		}
 
 		aliasMatch, aliasWords, unknownCmd := aliasOfArgs(effectiveArgs, aliasRes.aliases, paths)
@@ -478,7 +487,7 @@ func RunCLI[C any](
 			return 0, newUsageError(fmt.Sprintf("There is no command %s.", strings.Join(unknownCmd, " ")), ExitUnknownCapability)
 		}
 		if aliasMatch != nil {
-			return runAlias(provider, p, catalog, aliasMatch, options.Name, effectiveArgs[aliasWords:], ioCfg)
+			return runAlias(provider, p, catalog, aliasMatch, options.Name, effectiveArgs[aliasWords:], ioCfg, uploadAttachment)
 		}
 
 		var matched *commandEntry
@@ -526,7 +535,7 @@ func RunCLI[C any](
 			ioCfg.Stdout(helpText(usageOf(matched.id), descriptionOf(entry), schema))
 			return ExitValue, nil
 		}
-		inputObj, uErr := parseFlags(flags, schema, ioCfg)
+		inputObj, uErr := parseFlags(flags, schema, ioCfg, matched.id, uploadAttachment)
 		if uErr != nil {
 			return 0, uErr
 		}
@@ -621,6 +630,7 @@ func runAlias(
 	program string,
 	args []string,
 	ioCfg *CLIIO,
+	upload attachmentUploader,
 ) (int, *usageError) {
 	entries := objectAt(catalog, alias.kind.catalogMember())
 	entry, _ := entries[alias.id].(map[string]any)
@@ -655,7 +665,11 @@ func runAlias(
 		for k, v := range alias.fixedInput {
 			merged[k] = acidcat.DeepCopy(v)
 		}
-		parsed, pErr := parseFlags(res.flags, schema, ioCfg)
+		capID := ""
+		if !isEvent {
+			capID = alias.id
+		}
+		parsed, pErr := parseFlags(res.flags, schema, ioCfg, capID, upload)
 		if pErr != nil {
 			return 0, pErr
 		}
@@ -704,6 +718,7 @@ func runWatch(
 	program string,
 	args []string,
 	ioCfg *CLIIO,
+	upload attachmentUploader,
 ) (int, *usageError) {
 	if len(args) == 0 {
 		return 0, newUsageError("Give the id of an event.", ExitInvalidInput)
@@ -741,7 +756,7 @@ func runWatch(
 	}
 	var input any
 	if _, hasProps := schema["properties"]; hasProps {
-		parsed, pErr := parseFlags(res.flags, schema, ioCfg)
+		parsed, pErr := parseFlags(res.flags, schema, ioCfg, "", upload)
 		if pErr != nil {
 			return 0, pErr
 		}
@@ -1111,6 +1126,9 @@ func repeatedItemsOf(property map[string]any, defs map[string]map[string]any) (m
 func flagValuePlaceholder(property map[string]any) string {
 	if vals, ok := stringEnumOf(property); ok {
 		return strings.Join(vals, "|")
+	}
+	if acidcat.IsAttachmentSchema(property) {
+		return "file"
 	}
 	kind, _ := property["type"].(string)
 	switch kind {
@@ -1483,7 +1501,83 @@ func flagsAndValues(kind aliasKind, arguments []string, schema map[string]any, a
 	return res.args, nil
 }
 
-func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO) (map[string]any, *usageError) {
+type attachmentUploader func(capabilityID string, spec string) (string, *usageError)
+
+func uploadCLIAttachment[C any](ioCfg *CLIIO, session *acidcat.Session[C], capabilityID string, spec string) (string, *usageError) {
+	var (
+		name      string
+		mediaType string
+		body      io.Reader
+		size      *int64
+		closer    io.Closer
+	)
+	if spec == fromStandardInput {
+		if ioCfg.Stdin == nil {
+			return "", newUsageError("Standard input is unavailable.", ExitInvalidInput)
+		}
+		data, err := ioCfg.Stdin()
+		if err != nil {
+			return "", newUsageError(fmt.Sprintf("Failed to read standard input: %v", err), ExitInvalidInput)
+		}
+		n := int64(len(data))
+		name = "stdin"
+		mediaType = facts.AttachmentDefaultMediaType
+		body = bytes.NewReader(data)
+		size = &n
+	} else {
+		info, err := os.Stat(spec)
+		if err != nil {
+			return "", newUsageError(fmt.Sprintf("Attachment file not found: %s.", spec), ExitInvalidInput)
+		}
+		if !info.Mode().IsRegular() {
+			return "", newUsageError(fmt.Sprintf("Attachment path is not a file: %s.", spec), ExitInvalidInput)
+		}
+		file, err := os.Open(spec)
+		if err != nil {
+			return "", newUsageError(fmt.Sprintf("Attachment file cannot be opened: %s.", spec), ExitInvalidInput)
+		}
+		closer = file
+		n := info.Size()
+		name = acidcat.SanitizeAttachmentName(filepath.Base(spec))
+		mediaType = acidcat.MediaTypeForExtension(name)
+		body = file
+		size = &n
+	}
+	if closer != nil {
+		defer closer.Close()
+	}
+
+	var forwarded acidcat.AttachmentStore
+	if capabilityID != "" {
+		forwarded = session.ForwardedAttachmentStore(capabilityID)
+	}
+	if forwarded != nil {
+		meta, err := forwarded.Put(ioCfg.Ctx, acidcat.StorePutInput{
+			Owner:     session.AttachmentOwner(),
+			Retained:  false,
+			Name:      name,
+			MediaType: mediaType,
+			Body:      body,
+			Size:      size,
+		})
+		if err != nil {
+			return "", newUsageError(err.Error(), ExitInvalidInput)
+		}
+		return meta.Handle, nil
+	}
+	meta, err := session.Attachments().Put(ioCfg.Ctx, acidcat.AttachmentPutInput{
+		Name:      name,
+		MediaType: mediaType,
+		Body:      body,
+		Size:      size,
+	})
+	if err != nil {
+		return "", newUsageError(err.Error(), ExitInvalidInput)
+	}
+	return meta.Handle, nil
+}
+
+func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO, capabilityID string, upload attachmentUploader) (map[string]any, *usageError) {
 	props := objectAt(schema, "properties")
 	defs := defsMap(schema)
 	input := map[string]any{}
@@ -1492,6 +1586,14 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO) (map[string]
 		prop map[string]any
 	}
 	var fromStdin *stdinProp
+	stdinAttachmentUsed := false
+	type pendingAttachment struct {
+		name     string
+		repeated bool
+		spec     string
+		specs    []string
+	}
+	var pendingAttachments []pendingAttachment
 	type repeatedGroup struct {
 		name   string
 		items  map[string]any
@@ -1534,8 +1636,29 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO) (map[string]
 			filterTexts = append(filterTexts, text)
 			continue
 		}
+		if acidcat.IsAttachmentSchema(prop) {
+			if text == fromStandardInput {
+				if fromStdin != nil || stdinAttachmentUsed {
+					return nil, newUsageError(facts.TwoStandardInputsMessage, ExitInvalidInput)
+				}
+				stdinAttachmentUsed = true
+			}
+			updated := false
+			for j := range pendingAttachments {
+				if pendingAttachments[j].name == name && !pendingAttachments[j].repeated {
+					pendingAttachments[j].spec = text
+					updated = true
+					break
+				}
+			}
+			if !updated {
+				pendingAttachments = append(pendingAttachments, pendingAttachment{name: name, spec: text})
+			}
+			delete(input, name)
+			continue
+		}
 		if text == fromStandardInput && StandardInputOf(declared, defs) != StandardInputNone {
-			if fromStdin != nil {
+			if fromStdin != nil || stdinAttachmentUsed {
 				return nil, newUsageError(facts.TwoStandardInputsMessage, ExitInvalidInput)
 			}
 			fromStdin = &stdinProp{name: name, prop: prop}
@@ -1549,6 +1672,28 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO) (map[string]
 				return nil, vErr
 			}
 			input[name] = val
+		} else if acidcat.IsAttachmentSchema(items) {
+			if text == fromStandardInput {
+				if fromStdin != nil || stdinAttachmentUsed {
+					return nil, newUsageError(facts.TwoStandardInputsMessage, ExitInvalidInput)
+				}
+				stdinAttachmentUsed = true
+			}
+			found := false
+			for j := range pendingAttachments {
+				if pendingAttachments[j].name == name && pendingAttachments[j].repeated {
+					pendingAttachments[j].specs = append(pendingAttachments[j].specs, text)
+					found = true
+					break
+				}
+			}
+			if !found {
+				pendingAttachments = append(pendingAttachments, pendingAttachment{
+					name:     name,
+					repeated: true,
+					specs:    []string{text},
+				})
+			}
 		} else {
 			found := false
 			for j := range repeated {
@@ -1608,6 +1753,15 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO) (map[string]
 		}
 	}
 
+	hasPendingAttachment := func(name string) bool {
+		for _, p := range pendingAttachments {
+			if p.name == name {
+				return true
+			}
+		}
+		return false
+	}
+
 	if reqArr, ok := schema["required"].([]any); ok {
 		for _, r := range reqArr {
 			name, ok := r.(string)
@@ -1615,7 +1769,7 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO) (map[string]
 				continue
 			}
 			_, present := input[name]
-			if !present && (fromStdin == nil || fromStdin.name != name) {
+			if !present && (fromStdin == nil || fromStdin.name != name) && !hasPendingAttachment(name) {
 				return nil, newUsageError(fmt.Sprintf("The flag --%s is required.", name), ExitInvalidInput)
 			}
 		}
@@ -1631,6 +1785,26 @@ func parseFlags(args []string, schema map[string]any, ioCfg *CLIIO) (map[string]
 			return nil, vErr
 		}
 		input[fromStdin.name] = val
+	}
+
+	for _, pending := range pendingAttachments {
+		if !pending.repeated {
+			handle, uErr := upload(capabilityID, pending.spec)
+			if uErr != nil {
+				return nil, uErr
+			}
+			input[pending.name] = handle
+		} else {
+			handles := make([]any, len(pending.specs))
+			for i, spec := range pending.specs {
+				handle, uErr := upload(capabilityID, spec)
+				if uErr != nil {
+					return nil, uErr
+				}
+				handles[i] = handle
+			}
+			input[pending.name] = handles
+		}
 	}
 
 	return input, nil

@@ -13,13 +13,117 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::attachments::{
+    AttachmentStore, is_text_attachment_media_type, parse_attachment_uri, read_all_bytes,
+};
+use crate::facts_generated::{
+    MCP_ATTACHMENT_MAX_READ_BYTES, MCP_ATTACHMENT_SCHEME, MCP_RESOURCE_NOT_FOUND,
+};
 use crate::outcome::{CallFailure, Kind, Outcome};
 use crate::schema::bundle;
 use crate::session::{Session, SubscribeOptions, is_max_age_ms};
 use crate::subscription::Occurrences;
+
+/// Settings for MCP attachment support (`spec/surfaces/mcp.md#attachments`).
+#[derive(Clone)]
+pub struct McpAttachments {
+    pub store: Arc<dyn AttachmentStore>,
+    /// Maximum byte size served inline by `resources/read` for `attachment://` URIs. Defaults to 16 MiB.
+    pub maximum_read_bytes: u64,
+}
+
+impl McpAttachments {
+    pub fn new(store: Arc<dyn AttachmentStore>) -> Self {
+        Self {
+            store,
+            maximum_read_bytes: MCP_ATTACHMENT_MAX_READ_BYTES,
+        }
+    }
+
+    pub fn maximum_read_bytes(mut self, maximum_read_bytes: u64) -> Self {
+        self.maximum_read_bytes = maximum_read_bytes;
+        self
+    }
+}
+
+impl std::fmt::Debug for McpAttachments {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("McpAttachments")
+            .field("maximum_read_bytes", &self.maximum_read_bytes)
+            .finish_non_exhaustive()
+    }
+}
+
+pub(crate) fn is_attachment_uri(uri: &str) -> bool {
+    uri.starts_with(&format!("{MCP_ATTACHMENT_SCHEME}://"))
+}
+
+pub(crate) async fn read_attachment_resource(
+    uri: &str,
+    store: &Arc<dyn AttachmentStore>,
+    owner: &str,
+    max_read_bytes: u64,
+) -> RpcAnswer {
+    let not_found = || RpcError::invalid_params(MCP_RESOURCE_NOT_FOUND.replace("{uri}", uri));
+    let Some(handle) = parse_attachment_uri(uri) else {
+        return Err(not_found());
+    };
+    let meta = store
+        .head(handle, owner)
+        .await
+        .map_err(|error| RpcError::new(codes::INTERNAL, error.message))?
+        .ok_or_else(not_found)?;
+    if meta.size > max_read_bytes {
+        return Err(RpcError::new(
+            codes::RESOURCE_EXHAUSTED,
+            format!(
+                "Attachment size {} exceeds MCP inline read limit of {max_read_bytes} bytes.",
+                meta.size
+            ),
+        )
+        .with_data(json!({
+            "limit": "attachmentBytes",
+            "max": max_read_bytes,
+            "size": meta.size,
+        })));
+    }
+    let attachment = store
+        .get(handle, owner)
+        .await
+        .map_err(|error| RpcError::new(codes::INTERNAL, error.message))?
+        .ok_or_else(not_found)?;
+    let bytes = read_all_bytes(attachment.body)
+        .await
+        .map_err(|error| RpcError::new(codes::INTERNAL, error.message))?;
+    let actual_size = bytes.len() as u64;
+    if actual_size > max_read_bytes {
+        return Err(RpcError::new(
+            codes::RESOURCE_EXHAUSTED,
+            format!(
+                "Attachment size {actual_size} exceeds MCP inline read limit of {max_read_bytes} bytes."
+            ),
+        )
+        .with_data(json!({
+            "limit": "attachmentBytes",
+            "max": max_read_bytes,
+            "size": actual_size,
+        })));
+    }
+    let content = if is_text_attachment_media_type(&attachment.meta.media_type)
+        && let Ok(text) = std::str::from_utf8(&bytes)
+    {
+        json!({ "uri": uri, "mimeType": attachment.meta.media_type, "text": text })
+    } else {
+        json!({ "uri": uri, "mimeType": attachment.meta.media_type, "blob": STANDARD.encode(&bytes) })
+    };
+    Ok(Map::from_iter([("contents".to_owned(), json!([content]))]))
+}
 
 pub use card::ServerCard;
 pub use http::{McpOptions, McpSurface, Principal};
@@ -296,6 +400,7 @@ pub(crate) fn capabilities<C: Send + Sync + 'static>(
     session: &Session<C>,
     skills: &[Arc<crate::skill::ServedSkill>],
     list_changed: bool,
+    attachments: bool,
 ) -> Value {
     let mut capabilities = json!({ "tools": { "listChanged": list_changed } });
     if serves_events(session) {
@@ -303,6 +408,9 @@ pub(crate) fn capabilities<C: Send + Sync + 'static>(
     }
     if skills::serves_skills(skills) {
         skills::add_capabilities(&mut capabilities);
+    }
+    if attachments {
+        capabilities["resources"] = json!({});
     }
     capabilities
 }

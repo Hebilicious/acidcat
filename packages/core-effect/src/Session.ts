@@ -1,3 +1,5 @@
+import { createSessionAttachmentRegistry, DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
+import type { AttachmentStore, CallAttachments, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { derivedFrom, isServedFrom } from "@acid-cat/shared-ts/forward";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
 import { AVAILABLE, callFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, occurrenceOf, sameAvailability, targetCatalog, unavailable } from "@acid-cat/spec-ts";
@@ -28,6 +30,22 @@ export const Target: Context.Reference<string> = Context.Reference<string>("@aci
  */
 export const Application: Context.Reference<App.App> = Context.Reference<App.App>("@acid-cat/core-effect/Session/Application", {
   defaultValue: () => ({ targets: {}, capabilities: [] }),
+});
+
+export { AttachmentError, memoryAttachmentStore, streamWithLimits } from "@acid-cat/shared-ts/attachments";
+export type {
+  Attachment,
+  AttachmentErrorCode,
+  AttachmentMeta,
+  AttachmentPutInput,
+  AttachmentStore,
+  CallAttachments,
+  ClientAttachments,
+  StorePutInput,
+} from "@acid-cat/shared-ts/attachments";
+
+export const Attachments: Context.Reference<CallAttachments> = Context.Reference<CallAttachments>("@acid-cat/core-effect/Session/Attachments", {
+  defaultValue: () => createSessionAttachmentRegistry(memoryAttachmentStore(), DEFAULT_ATTACHMENT_OWNER).call,
 });
 
 const Cancellation = Context.Reference<Effect.Effect<void>>("@acid-cat/core-effect/Session/Cancellation", { defaultValue: () => Effect.never });
@@ -78,6 +96,12 @@ export interface Options {
    * that the client reads has `truncated: true` (spec/events.md#slow-clients). The default is 1024.
    */
   readonly eventBuffer?: number | undefined;
+  /** Pluggable streaming attachment store. Defaults to an in-memory store for this session. */
+  readonly attachments?: AttachmentStore | undefined;
+  /** Owner identifier for attachment isolation. Defaults to a fresh unique session id. */
+  readonly attachmentOwner?: string | undefined;
+  /** Release unretained client-registered attachments when this session closes. Defaults to `true`. */
+  readonly releaseAttachmentsOnClose?: boolean | undefined;
 }
 
 export const DEFAULT_EVENT_BUFFER = 1024;
@@ -89,6 +113,8 @@ export interface Session<R = never> extends Shape {
    * session writes it when it is first read.
    */
   readonly catalog: CatalogDocument;
+  /** Session-scoped attachment operations (spec/extensions/attachments.md). */
+  readonly attachments: ClientAttachments;
   readonly availability: (id: string) => Effect.Effect<Availability>;
   /**
    * The availability of each capability of the target. A forwarded capability has the availability that its provider
@@ -288,10 +314,16 @@ const makeForwardedObserver = (
 export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Session<R>, never, R | Scope.Scope> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<R>();
+    const attachmentRegistry = createSessionAttachmentRegistry(
+      options.attachments ?? memoryAttachmentStore(),
+      options.attachmentOwner ?? newEventId(),
+      { releaseOnClose: options.releaseAttachmentsOnClose },
+    );
     let application: App.App | undefined;
     const inSession = <A, E>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(
         Effect.provideService(Target, options.target),
+        Effect.provideService(Attachments, attachmentRegistry.call),
         Effect.provideServiceEffect(
           Application,
           Effect.sync(() => (application ??= withServices(app, context))),
@@ -308,6 +340,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         yield* Ref.set(closed, true);
         for (const cancel of finishing.values()) yield* Deferred.succeed(cancel, undefined);
         yield* Fiber.awaitAll(finishing.keys());
+        if (attachmentRegistry.hasPendingReleases()) yield* Effect.promise(() => attachmentRegistry.close());
       }),
     );
 
@@ -738,6 +771,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       get catalog() {
         return (catalog ??= targetCatalog(App.document(app), options.target));
       },
+      attachments: attachmentRegistry.client,
       availability: availabilityOf,
       capabilities,
       changes,

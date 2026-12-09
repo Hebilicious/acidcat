@@ -1,3 +1,5 @@
+import { createSessionAttachmentRegistry, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
+import type { AttachmentStore, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { isServedFrom } from "@acid-cat/shared-ts/forward";
 import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/shared-ts/handles";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
@@ -177,6 +179,8 @@ export interface Session<Context = unknown> extends Provider {
   readonly onChange: (listener: () => void) => { unsubscribe(): void };
   /** The signal of the session. It aborts when the session closes. */
   readonly signal: AbortSignal;
+  /** Session-scoped attachment operations (spec/extensions/attachments.md). */
+  readonly attachments: ClientAttachments;
   /**
    * Close the session: accept no new calls and subscriptions, cancel the calls in progress, end each subscription as
    * complete, and wait for the calls.
@@ -196,6 +200,12 @@ export interface SessionOptions<Context> {
    * oldest occurrence goes, and the next occurrence that the client reads has `truncated: true`. The default is 256.
    */
   readonly bufferLimit?: number | undefined;
+  /** Pluggable streaming attachment store. Defaults to an in-memory store for this session. */
+  readonly attachments?: AttachmentStore | undefined;
+  /** Owner identifier for attachment isolation. Defaults to a fresh unique session id. */
+  readonly attachmentOwner?: string | undefined;
+  /** Release unretained client-registered attachments when this session closes. Defaults to `true`. */
+  readonly releaseAttachmentsOnClose?: boolean | undefined;
 }
 
 interface Served<Context> {
@@ -417,6 +427,11 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
   const listeners = new Set<() => void>();
   let subscriptions: { unsubscribe(): void }[] = [];
   const onDefect = options.onDefect ?? ((id, cause) => console.error(`A capability or an event failed with a defect: ${id}`, cause));
+  const attachmentRegistry = createSessionAttachmentRegistry(
+    options.attachments ?? memoryAttachmentStore(),
+    options.attachmentOwner ?? crypto.randomUUID(),
+    { releaseOnClose: options.releaseAttachmentsOnClose },
+  );
 
   const observers = new Map<Provider, ForwardedObserver>();
   const observerFor = (provider: Provider): ForwardedObserver | undefined => {
@@ -472,7 +487,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
 
       const { start } = prepared;
       const work = Promise.resolve()
-        .then(() => start({ signal: controller.signal, context: options.context, target: options.target, application }))
+        .then(() => start({ signal: controller.signal, context: options.context, target: options.target, application, attachments: attachmentRegistry.call }))
         .catch((cause: unknown) => {
           onDefect(id, cause);
           return callFailure("internal", "The capability failed.");
@@ -871,6 +886,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     unsubscribeAll();
     observers.forEach((observer) => observer.stop());
     await Promise.allSettled(running);
+    await attachmentRegistry.close();
   }
 
   return {
@@ -888,6 +904,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     observe,
     call: (capability, input, callOptions) => call(capability, input, callOptions?.signal),
     signal: lifetime.signal,
+    attachments: attachmentRegistry.client,
     invoke: (id, input, callOptions) => invoke(id, input, callOptions?.signal),
     onChange,
     dispose,

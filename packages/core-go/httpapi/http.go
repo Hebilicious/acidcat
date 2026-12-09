@@ -3,9 +3,12 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +19,28 @@ import (
 )
 
 const DefaultInitTimeout = time.Duration(facts.HTTPWSInitTimeoutMs) * time.Millisecond
+
+type AttachmentsOptions struct {
+	Store        acidcat.AttachmentStore
+	MaximumBytes int64
+	Owner        func(*http.Request) string
+}
+
+func (a *AttachmentsOptions) maxBytes() int64 {
+	if a != nil && a.MaximumBytes > 0 {
+		return a.MaximumBytes
+	}
+	return facts.AttachmentMaxBytesDefault
+}
+
+func (a *AttachmentsOptions) resolveOwner(r *http.Request) string {
+	if a != nil && a.Owner != nil {
+		if owner := a.Owner(r); owner != "" {
+			return owner
+		}
+	}
+	return "default"
+}
 
 type Options struct {
 	AllowedOrigins        []string
@@ -28,6 +53,7 @@ type Options struct {
 	ConnectionInitTimeout time.Duration
 	DisableInitTimeout    bool
 	BufferLimit           int
+	Attachments           *AttachmentsOptions
 }
 
 func DefaultOptions() Options {
@@ -114,18 +140,31 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if remote.HandleCORSPreflight(w, r, s.options.AllowedOrigins, facts.HTTPCORSAllowMethods, facts.HTTPCORSDefaultAllowHeaders) {
+	allowMethods := facts.HTTPCORSAllowMethods
+	defaultAllowHeaders := facts.HTTPCORSDefaultAllowHeaders
+	if s.options.Attachments != nil && s.options.Attachments.Store != nil {
+		allowMethods = facts.HTTPAttachmentsCORSAllowMethods
+		defaultAllowHeaders = facts.HTTPAttachmentsCORSDefaultAllowHeaders
+	}
+	if remote.HandleCORSPreflight(w, r, s.options.AllowedOrigins, allowMethods, defaultAllowHeaders) {
 		return
 	}
 	remote.ApplyCORSHeaders(w, r, s.options.AllowedOrigins)
+
+	rawPath := r.URL.EscapedPath()
+	path := stripBase(rawPath, s.options.Base)
+	if s.options.Attachments != nil && s.options.Attachments.Store != nil {
+		if route, ok := matchAttachmentRoute(path); ok {
+			s.handleAttachment(w, r, route)
+			return
+		}
+	}
 
 	text, rej := remote.ReadRequest(r, rules)
 	if rej != remote.RejectionNone {
 		writeRejected(w, rej)
 		return
 	}
-	rawPath := r.URL.EscapedPath()
-	path := stripBase(rawPath, s.options.Base)
 
 	appCtx, refusal := s.context.Open(r)
 	if refusal != nil {
@@ -134,7 +173,16 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w = remote.WrapResponseWriter(w, r, appCtx, s.onResponse, s.options.AllowedOrigins)
 
-	session := acidcat.OpenSession(s.app, s.options.Target, appCtx, acidcat.WithBufferLimit(s.options.BufferLimit))
+	sessionOpts := []acidcat.SessionOption{acidcat.WithBufferLimit(s.options.BufferLimit)}
+	if s.options.Attachments != nil && s.options.Attachments.Store != nil {
+		sessionOpts = append(
+			sessionOpts,
+			acidcat.WithAttachmentStore(s.options.Attachments.Store),
+			acidcat.WithAttachmentOwner(s.options.Attachments.resolveOwner(r)),
+			acidcat.WithReleaseAttachmentsOnClose(false),
+		)
+	}
+	session := acidcat.OpenSession(s.app, s.options.Target, appCtx, sessionOpts...)
 	defer session.Close()
 
 	if r.Method == http.MethodGet {
@@ -381,6 +429,196 @@ func writeSSEStream[T any](
 				}
 			}
 		}
+	}
+}
+
+type attachmentRoute struct {
+	isUpload  bool
+	handle    string
+	hasHandle bool
+}
+
+func matchAttachmentRoute(path string) (attachmentRoute, bool) {
+	if path == "/attachments" {
+		return attachmentRoute{isUpload: true}, true
+	}
+	if raw, ok := strings.CutPrefix(path, "/attachments/"); ok {
+		decoded, decOK := percentDecode(raw)
+		if decOK && acidcat.IsAttachmentHandle(decoded) && !strings.Contains(decoded, "/") {
+			return attachmentRoute{handle: decoded, hasHandle: true}, true
+		}
+		return attachmentRoute{}, true
+	}
+	return attachmentRoute{}, false
+}
+
+func (s *Surface[C]) handleAttachment(w http.ResponseWriter, r *http.Request, route attachmentRoute) {
+	att := s.options.Attachments
+	allowedMethods := []string{http.MethodGet, http.MethodHead, http.MethodDelete}
+	allowHeader := "GET, HEAD, DELETE"
+	if route.isUpload {
+		allowedMethods = []string{http.MethodPost}
+		allowHeader = "POST"
+	}
+	if !slices.Contains(allowedMethods, r.Method) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Allow", allowHeader)
+		remote.WriteEmpty(w, http.StatusMethodNotAllowed)
+		return
+	}
+	if origins := r.Header.Values("Origin"); len(origins) > 0 {
+		if len(origins) != 1 || !slices.Contains(s.options.AllowedOrigins, origins[0]) {
+			w.Header().Set("Cache-Control", "no-store")
+			remote.WriteEmpty(w, http.StatusForbidden)
+			return
+		}
+	}
+	maxBytes := att.maxBytes()
+	if route.isUpload {
+		if cl := strings.TrimSpace(r.Header.Get("Content-Length")); cl != "" {
+			if n, err := strconv.ParseInt(cl, 10, 64); err == nil && n > maxBytes {
+				w.Header().Set("Cache-Control", "no-store")
+				remote.WriteEmpty(w, http.StatusRequestEntityTooLarge)
+				return
+			}
+		}
+	}
+	if _, refusal := s.context.Open(r); refusal != nil {
+		refusal.Write(w)
+		return
+	}
+	owner := att.resolveOwner(r)
+
+	if route.isUpload {
+		expectedSHA := strings.TrimSpace(r.Header.Get(facts.AttachmentSHA256Header))
+		if expectedSHA != "" && !acidcat.IsSHA256Hex(expectedSHA) {
+			w.Header().Set("Cache-Control", "no-store")
+			remote.WriteJSON(w, http.StatusBadRequest, acidcat.NewCallFailure(
+				acidcat.KindInvalidInput,
+				fmt.Sprintf("%s must be 64 hexadecimal digits.", facts.AttachmentSHA256Header),
+			).ToJSON())
+			return
+		}
+		rawName := r.Header.Get(facts.AttachmentNameHeader)
+		if rawName == "" {
+			rawName = acidcat.ParseContentDispositionFilename(r.Header.Get("Content-Disposition"))
+		}
+		name := acidcat.SanitizeAttachmentName(rawName)
+		mediaType := acidcat.NormalizeAttachmentMediaType(r.Header.Get("Content-Type"))
+		var sizeHint *int64
+		if cl := strings.TrimSpace(r.Header.Get("Content-Length")); cl != "" {
+			if n, err := strconv.ParseInt(cl, 10, 64); err == nil && n >= 0 {
+				sizeHint = &n
+			}
+		}
+		meta, err := att.Store.Put(r.Context(), acidcat.StorePutInput{
+			Owner:          owner,
+			Retained:       false,
+			Name:           name,
+			MediaType:      mediaType,
+			Body:           r.Body,
+			Size:           sizeHint,
+			MaxBytes:       &maxBytes,
+			ExpectedSHA256: strings.ToLower(expectedSHA),
+		})
+		if err != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			var attErr *acidcat.AttachmentError
+			if errors.As(err, &attErr) {
+				if attErr.Kind == acidcat.AttachmentErrorTooLarge {
+					remote.WriteEmpty(w, http.StatusRequestEntityTooLarge)
+					return
+				}
+				if attErr.Kind == acidcat.AttachmentErrorSHA256Mismatch {
+					remote.WriteJSON(w, http.StatusBadRequest, acidcat.NewCallFailure(
+						acidcat.KindInvalidInput,
+						attErr.Message,
+					).ToJSON())
+					return
+				}
+			}
+			remote.WriteJSON(w, http.StatusInternalServerError, acidcat.NewCallFailure(
+				acidcat.KindInternal,
+				"Failed to store attachment.",
+			).ToJSON())
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		remote.WriteJSON(w, http.StatusCreated, meta)
+		return
+	}
+
+	switch r.Method {
+	case http.MethodDelete:
+		if route.hasHandle {
+			_ = att.Store.Delete(r.Context(), route.handle, owner, false)
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		remote.WriteEmpty(w, http.StatusNoContent)
+	case http.MethodHead:
+		if !route.hasHandle {
+			writeAttachmentNotFound(w, true)
+			return
+		}
+		meta, err := att.Store.Head(r.Context(), route.handle, owner)
+		if err != nil {
+			remote.WriteEmpty(w, http.StatusInternalServerError)
+			return
+		}
+		if meta == nil {
+			writeAttachmentNotFound(w, true)
+			return
+		}
+		writeAttachmentHeaders(w.Header(), *meta)
+		remote.WriteEmpty(w, http.StatusOK)
+	case http.MethodGet:
+		if !route.hasHandle {
+			writeAttachmentNotFound(w, false)
+			return
+		}
+		attachment, err := att.Store.Get(r.Context(), route.handle, owner)
+		if err != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			remote.WriteJSON(w, http.StatusInternalServerError, acidcat.NewCallFailure(
+				acidcat.KindInternal,
+				"Failed to read attachment.",
+			).ToJSON())
+			return
+		}
+		if attachment == nil {
+			writeAttachmentNotFound(w, false)
+			return
+		}
+		defer attachment.Body.Close()
+		writeAttachmentHeaders(w.Header(), attachment.AttachmentMeta)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, attachment.Body)
+	}
+}
+
+func writeAttachmentNotFound(w http.ResponseWriter, head bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	if head {
+		w.Header().Set("Content-Type", "application/json")
+		remote.WriteEmpty(w, http.StatusNotFound)
+		return
+	}
+	remote.WriteJSON(w, http.StatusNotFound, acidcat.NewCallFailure(
+		acidcat.KindUnknownCapability,
+		"Attachment not found.",
+	).ToJSON())
+}
+
+func writeAttachmentHeaders(h http.Header, meta acidcat.AttachmentMeta) {
+	h.Set("Content-Type", meta.MediaType)
+	h.Set("Content-Length", strconv.FormatInt(meta.Size, 10))
+	h.Set("Content-Disposition", acidcat.AttachmentContentDisposition(meta.Name))
+	h.Set("Cache-Control", "no-store")
+	if meta.ETag != "" {
+		h.Set("ETag", meta.ETag)
+	}
+	if meta.SHA256 != "" {
+		h.Set(facts.AttachmentSHA256Header, meta.SHA256)
 	}
 }
 

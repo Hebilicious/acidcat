@@ -2,10 +2,12 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use futures::SinkExt;
+use futures::future::BoxFuture;
 use futures::stream::{BoxStream, StreamExt};
+use futures::{FutureExt, SinkExt};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode, Uri, header};
-use http_body_util::{BodyExt, Full};
+use http_body::Frame;
+use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::body::Incoming;
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -14,9 +16,15 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
+use crate::attachments::{
+    Attachment, AttachmentError, AttachmentMeta, AttachmentRegistry, AttachmentStore,
+    AttachmentStream, SessionAttachments, StorePutInput, normalize_attachment_media_type,
+    parse_content_disposition_filename, sanitize_attachment_name,
+};
 use crate::facts_generated::{
-    HTTP_CAPABILITIES_STREAM_PATH, HTTP_CAPABILITY_STATE_SUFFIX, HTTP_CAPABILITY_UPDATE_TYPES,
-    HTTP_WS_SUBPROTOCOL, SSE_MEDIA_TYPE, http_ws_close_codes,
+    ATTACHMENT_NAME_HEADER, ATTACHMENT_SHA256_HEADER, HTTP_CAPABILITIES_STREAM_PATH,
+    HTTP_CAPABILITY_STATE_SUFFIX, HTTP_CAPABILITY_UPDATE_TYPES, HTTP_WS_SUBPROTOCOL,
+    SSE_MEDIA_TYPE, http_ws_close_codes,
 };
 use crate::http_ws::{self, ServerMessage};
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
@@ -160,6 +168,16 @@ impl HttpClient {
         &self.base
     }
 
+    pub fn attachment_store(&self) -> Arc<dyn AttachmentStore> {
+        Arc::new(HttpClientAttachmentStore {
+            client: self.clone(),
+        })
+    }
+
+    pub fn attachments(&self) -> SessionAttachments {
+        AttachmentRegistry::new(self.attachment_store(), "default".to_owned(), false).session_view()
+    }
+
     /// The capabilities of the target of the server, with their availability: `GET {base}/capabilities`.
     pub async fn capabilities(&self) -> Result<Vec<(String, Availability)>, CallFailure> {
         let answer = self.send(Method::GET, "/capabilities", None, None).await?;
@@ -265,6 +283,21 @@ impl HttpClient {
             return Err(not_an_answer());
         }
         Ok(answer.into_body())
+    }
+
+    async fn connect_streaming<B>(
+        &self,
+        url: &Uri,
+    ) -> Result<hyper::client::conn::http1::SendRequest<B>, &'static str>
+    where
+        B: http_body::Body + Send + 'static,
+        B::Data: Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        if let Some(path) = &self.unix_socket {
+            return crate::client::connect_unix_with_body(path).await;
+        }
+        crate::client::connect_with_body(url, &self.tls, &|_| true).await
     }
 
     async fn connect(
@@ -600,6 +633,231 @@ impl HttpClient {
         });
 
         Ok(conn)
+    }
+}
+
+struct HttpClientAttachmentStore {
+    client: HttpClient,
+}
+
+impl HttpClientAttachmentStore {
+    async fn send_empty(
+        &self,
+        method: Method,
+        path: &str,
+    ) -> Result<http::Response<Incoming>, AttachmentError> {
+        let url: Uri = format!("{}{path}", self.client.base)
+            .parse()
+            .map_err(|_| AttachmentError::store_error(format!("{path} is not a path.")))?;
+        let mut sender = self
+            .client
+            .connect(&url)
+            .await
+            .map_err(|_| AttachmentError::store_error("The server does not answer."))?;
+        let mut request = Request::builder()
+            .method(method)
+            .uri(url.path_and_query().map_or("/", |path| path.as_str()))
+            .header(
+                header::HOST,
+                url.authority().map_or("", |authority| authority.as_str()),
+            );
+        for (name, value) in &self.client.headers {
+            request = request.header(name, value);
+        }
+        let request = request
+            .body(Full::new(Bytes::new()))
+            .map_err(|_| AttachmentError::store_error("The request is not valid."))?;
+        sender
+            .send_request(request)
+            .await
+            .map_err(|_| AttachmentError::store_error("The server does not answer."))
+    }
+}
+
+impl AttachmentStore for HttpClientAttachmentStore {
+    fn put<'a>(
+        &'a self,
+        input: StorePutInput,
+    ) -> BoxFuture<'a, Result<AttachmentMeta, AttachmentError>> {
+        async move {
+            let url: Uri = format!("{}/attachments", self.client.base)
+                .parse()
+                .map_err(|_| AttachmentError::store_error("Invalid attachment URL."))?;
+            let stream = input.body.map(|chunk| {
+                chunk
+                    .map(Frame::data)
+                    .map_err(Into::<crate::remote::BoxError>::into)
+            });
+            let body = StreamBody::new(stream);
+            let mut sender = self
+                .client
+                .connect_streaming(&url)
+                .await
+                .map_err(|_| AttachmentError::store_error("The server does not answer."))?;
+            let mut request = Request::builder()
+                .method(Method::POST)
+                .uri(url.path_and_query().map_or("/", |path| path.as_str()))
+                .header(
+                    header::HOST,
+                    url.authority().map_or("", |authority| authority.as_str()),
+                )
+                .header(header::CONTENT_TYPE, &input.media_type)
+                .header(
+                    ATTACHMENT_NAME_HEADER,
+                    sanitize_attachment_name(Some(&input.name)),
+                );
+            if let Some(sha256) = &input.expected_sha256 {
+                request = request.header(ATTACHMENT_SHA256_HEADER, sha256);
+            }
+            if let Some(size) = input.size {
+                request = request.header(header::CONTENT_LENGTH, size.to_string());
+            }
+            for (name, value) in &self.client.headers {
+                request = request.header(name, value);
+            }
+            let request = request
+                .body(body)
+                .map_err(|_| AttachmentError::store_error("The upload request is not valid."))?;
+            let answer = sender
+                .send_request(request)
+                .await
+                .map_err(|_| AttachmentError::store_error("The server does not answer."))?;
+            let status = answer.status().as_u16();
+            if status == 413 {
+                return Err(AttachmentError::too_large(
+                    "Attachment exceeds server size limit.",
+                ));
+            }
+            if status == 400 {
+                return Err(AttachmentError::sha256_mismatch(
+                    "Attachment upload rejected by server.",
+                ));
+            }
+            let (_, _, body) = read(answer)
+                .await
+                .map_err(|failure| AttachmentError::store_error(failure.message))?;
+            if status != 201 {
+                return Err(AttachmentError::store_error(format!(
+                    "Attachment upload failed with status {status}."
+                )));
+            }
+            serde_json::from_value::<AttachmentMeta>(body)
+                .map_err(|_| AttachmentError::store_error("Invalid attachment upload response."))
+        }
+        .boxed()
+    }
+
+    fn get<'a>(
+        &'a self,
+        handle: &'a str,
+        _owner: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Attachment>, AttachmentError>> {
+        let path = format!("/attachments/{}", path_segment(handle));
+        let handle = handle.to_owned();
+        async move {
+            let answer = self.send_empty(Method::GET, &path).await?;
+            let status = answer.status().as_u16();
+            if status == 404 {
+                return Ok(None);
+            }
+            if status != 200 {
+                return Err(AttachmentError::store_error(format!(
+                    "Attachment download failed with status {status}."
+                )));
+            }
+            let meta = meta_from_headers(&handle, answer.headers());
+            let stream: AttachmentStream =
+                futures::stream::unfold(answer.into_body(), |mut body| async move {
+                    loop {
+                        match body.frame().await {
+                            None => return None,
+                            Some(Ok(frame)) => {
+                                if let Ok(data) = frame.into_data()
+                                    && !data.is_empty()
+                                {
+                                    return Some((Ok(data), body));
+                                }
+                            }
+                            Some(Err(error)) => {
+                                return Some((
+                                    Err(AttachmentError::store_error(error.to_string())),
+                                    body,
+                                ));
+                            }
+                        }
+                    }
+                })
+                .boxed();
+            Ok(Some(Attachment { meta, body: stream }))
+        }
+        .boxed()
+    }
+
+    fn head<'a>(
+        &'a self,
+        handle: &'a str,
+        _owner: &'a str,
+    ) -> BoxFuture<'a, Result<Option<AttachmentMeta>, AttachmentError>> {
+        let path = format!("/attachments/{}", path_segment(handle));
+        let handle = handle.to_owned();
+        async move {
+            let answer = self.send_empty(Method::HEAD, &path).await?;
+            let status = answer.status().as_u16();
+            if status == 404 {
+                return Ok(None);
+            }
+            if status != 200 {
+                return Err(AttachmentError::store_error(format!(
+                    "Attachment head failed with status {status}."
+                )));
+            }
+            Ok(Some(meta_from_headers(&handle, answer.headers())))
+        }
+        .boxed()
+    }
+
+    fn keep<'a>(
+        &'a self,
+        _handle: &'a str,
+        _owner: &'a str,
+    ) -> BoxFuture<'a, Result<bool, AttachmentError>> {
+        async { Ok(false) }.boxed()
+    }
+
+    fn delete<'a>(
+        &'a self,
+        handle: &'a str,
+        _owner: &'a str,
+        _force: bool,
+    ) -> BoxFuture<'a, Result<(), AttachmentError>> {
+        let path = format!("/attachments/{}", path_segment(handle));
+        async move {
+            let _ = self.send_empty(Method::DELETE, &path).await?;
+            Ok(())
+        }
+        .boxed()
+    }
+}
+
+fn meta_from_headers(handle: &str, headers: &HeaderMap) -> AttachmentMeta {
+    let header_str = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    let name = sanitize_attachment_name(
+        parse_content_disposition_filename(header_str(header::CONTENT_DISPOSITION.as_str()))
+            .as_deref(),
+    );
+    let media_type = normalize_attachment_media_type(header_str(header::CONTENT_TYPE.as_str()));
+    let size = header_str(header::CONTENT_LENGTH.as_str())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let etag = header_str(header::ETAG.as_str()).map(str::to_owned);
+    let sha256 = header_str(ATTACHMENT_SHA256_HEADER).map(str::to_owned);
+    AttachmentMeta {
+        handle: handle.to_owned(),
+        name,
+        media_type,
+        size,
+        etag,
+        sha256,
     }
 }
 

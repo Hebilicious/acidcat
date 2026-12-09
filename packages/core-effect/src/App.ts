@@ -182,7 +182,7 @@ export const withJsonSchema: {
 function jsonSchemaWithDefinitions(schema: Schema.Top): JsonObject {
   const carried = Schema.resolveAnnotations(schema)?.[jsonSchemaKey];
   if (isJsonObject(carried)) return carried;
-  const { schema: json, definitions } = Schema.toJsonSchemaDocument(schema, { includeAnnotationKey: isExtensionMember });
+  const { schema: json, definitions } = Schema.toJsonSchemaDocument(schema, { includeAnnotationKey: isJsonSchemaAnnotation });
   return Object.keys(definitions).length === 0 ? json : { ...json, $defs: definitions };
 }
 
@@ -253,7 +253,7 @@ function isObjectSchema(schema: JsonObject, types: { readonly [name: string]: Js
   return resolved?.type === "object";
 }
 
-const isExtensionMember = (key: string): boolean => key.startsWith("x-");
+const isJsonSchemaAnnotation = (key: string): boolean => key.startsWith("x-") || key === "format";
 
 /** The catalog of an application, as text in canonical form. */
 export const render = (app: App<unknown>): string => canonicalText(document(app));

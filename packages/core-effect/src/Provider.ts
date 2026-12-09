@@ -1,3 +1,5 @@
+import { AttachmentError } from "@acid-cat/shared-ts/attachments";
+import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { callFailure } from "@acid-cat/spec-ts";
 import type { Availability, CapabilityUpdate, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Context, Effect, Fiber } from "effect";
@@ -29,6 +31,7 @@ export interface Shape {
    * snapshot, the initial state of each stateful capability, and subsequent updates as they change.
    */
   readonly observe?: Effect.Effect<Stream.Stream<CapabilityUpdate, CallFailed>, CallFailed, Scope.Scope>;
+  readonly attachmentStore?: AttachmentStore | undefined;
 }
 
 /**
@@ -67,7 +70,26 @@ export const lazyWith = <E, R>(connect: Effect.Effect<Shape, E, R>, refuse: (err
         Effect.flatMap(Fiber.join),
         Effect.mapError((error) => refuse(error, call)),
       );
+    const resolveStore = (): Promise<AttachmentStore> =>
+      Effect.runPromise(
+        connected({ operation: "capabilities" }).pipe(
+          Effect.flatMap((provider) =>
+            provider.attachmentStore === undefined
+              ? Effect.fail(new AttachmentError("store-error", "The provider does not support attachments."))
+              : Effect.succeed(provider.attachmentStore),
+          ),
+          Effect.mapError((error) => (error instanceof AttachmentError ? error : new AttachmentError("store-error", error.message))),
+        ),
+      );
+    const attachmentStore: AttachmentStore = {
+      put: async (input) => (await resolveStore()).put(input),
+      get: async (handle, owner, options) => (await resolveStore()).get(handle, owner, options),
+      head: async (handle, owner, options) => (await resolveStore()).head(handle, owner, options),
+      keep: async (handle, owner) => (await resolveStore()).keep(handle, owner),
+      delete: async (handle, owner, options) => (await resolveStore()).delete(handle, owner, options),
+    };
     return {
+      attachmentStore,
       capabilities: Effect.flatMap(connected({ operation: "capabilities" }), (provider) => provider.capabilities),
       invoke: (id, input) =>
         connected({ operation: "invoke", id, input }).pipe(
