@@ -11,8 +11,10 @@ import { defineApp, eventsFor, httpClient, httpHandler, mcpHandler } from "../sr
 import { serve, serveUntilCancelled, unixSocketFetch } from "../src/node.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
 import { checkSubscriptionsWhenTheServerCloses, providerReaches } from "../../../test-support/server-close.ts";
+import { checkTls13AndCustomListener } from "../../../test-support/tls-server.ts";
 import { until } from "../../../test-support/until.ts";
 import { queueOf, sensorOptions, Sensors, sensorsApp } from "./sensors.ts";
+import { testCertificate } from "./webhook-receiver.ts";
 
 test("one handler gets all paths, with the full URL, the method, the headers and the body", async () => {
   await using served = await serve(
@@ -293,4 +295,12 @@ test("a client with unixSocketFetch reaches a server on a Unix socket: capabilit
 
   const missing = httpClient("http://localhost/api", { fetch: unixSocketFetch(join(folder, "missing.sock")) });
   assert.deepEqual(await missing.capabilities(), { kind: "unavailable", message: "The server at http://localhost/api does not answer." });
+});
+
+test("serve supports TLS 1.3 and a custom pre-bound listener", async () => {
+  await checkTls13AndCustomListener(
+    testCertificate(),
+    (handler, tls) => serve(handler, { port: 0, tls }),
+    (handler, listener, tls) => serve(handler, { listener, tls }),
+  );
 });

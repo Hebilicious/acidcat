@@ -127,7 +127,7 @@ Open a session for one target with `session := acidcat.OpenSession(app, "app", c
 
 - `httpapi.NewSurface(app, ctx, options)` serves `/capabilities`, `/capabilities/stream` (live availability and state SSE), `/capabilities/{id}/state`, `/events`, `/catalog`, `POST /capabilities/{id}`, `POST /events/{id}` (server-sent events) and `GET /events` (multiplexed WebSockets with subprotocol `acidcat.events.v1`). When `options.AllowedOrigins` is set, both `httpapi.Surface` and `mcp.Surface` answer `OPTIONS` preflight requests from allowed origins with 204 and `Access-Control-*` / `Vary` headers before authentication, echo `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin` on responses for allowed origins, and reject disallowed origins with 403.
 - `httpapi.NewSurfaceWithContexts(app, contexts, options)` resolves a per-request context from HTTP headers, or refuses with `remote.NewRefusal(status, message)`.
-- Mount surfaces with `remote.Serve(addr, routes)`, `remote.ServeUnix(path, routes)`, or `remote.ServeUntilCancelled(ctx, listen, routes, onListen)`.
+- Mount surfaces with `remote.Serve(addr, routes)`, `remote.ServeTLS(addr, tlsConfig, routes)`, `remote.ServeListener(ln, tlsConfig, routes)`, `remote.ServeUnix(path, routes)`, or `remote.ServeUntilCancelled(ctx, listen, routes, onListen)` (with `remote.Listen{Address, UnixSocket, TLSConfig, Listener}` supporting TLS 1.3 and HTTP/2 directly on the listener).
 - On systems that are not Unix, `remote.ServeUnix` returns an unsupported error and `httpapi.Client.UnixSocket` fails with `unavailable`.
 
 ### MCP (`packages/core-go/mcp`)

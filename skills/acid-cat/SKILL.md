@@ -121,7 +121,7 @@ To run some capabilities and events in this program and the others in another pr
 - A capability for agents with no `failures`: the agent cannot tell "the unit is offline" from a defect.
 - A number schema with no limits for a value that has limits. The agent sends values that the operation cannot use.
 - An input with a user id. Use the session instead.
-- A TLS proxy written in front of the server of a core, or `serve` from `@acid-cat/cli` used to serve an application. End TLS in the platform, and serve with the server of the core.
+- A TLS proxy written in front of the server of a core, or `serve` from `@acid-cat/cli` used to serve an application. End TLS in the platform or pass TLS options directly to the core's native server.
 - A server in a container that listens on `127.0.0.1`. Set `hostname` to `0.0.0.0`.
 - Writing to standard output from a capability that an MCP server through stdio serves. Standard output carries only MCP messages.
 - A long operation with no cancellation. Each core cancels the call when the client goes away. Stop the work when the signal (core-ts), the fiber (core-effect), or `ctx.Done()` (core-go) is cancelled. In core-rust, the core drops the future: release resources in `Drop`. For work that must stop cleanly and give its own outcome, such as a server, declare the capability with `finishAfterCancel` (`finish_after_cancel()` in core-rust, `FinishAfterCancel()` in core-go).

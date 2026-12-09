@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -344,6 +345,8 @@ func CloseWithServer[C any](ctx context.Context, session *acidcat.Session[C]) {
 type Server struct {
 	Addr      string
 	UnixPath  string
+	isTLS     bool
+	isUnix    bool
 	server    *http.Server
 	closing   chan struct{}
 	closeOnce sync.Once
@@ -352,10 +355,14 @@ type Server struct {
 }
 
 func (s *Server) URL() string {
-	if s.UnixPath != "" {
-		return "http://localhost"
+	scheme := "http"
+	if s.isTLS {
+		scheme = "https"
 	}
-	return "http://" + s.Addr
+	if s.isUnix {
+		return scheme + "://localhost"
+	}
+	return scheme + "://" + s.Addr
 }
 
 func (s *Server) Close() {
@@ -370,29 +377,60 @@ func (s *Server) Close() {
 	})
 }
 
-func Serve(address string, routes []Route) (*Server, error) {
+func listenTCP(address string) (net.Listener, error) {
 	network := "tcp"
 	if host, _, err := net.SplitHostPort(address); err == nil {
 		if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
 			network = "tcp4"
 		}
 	}
-	ln, err := net.Listen(network, address)
+	return net.Listen(network, address)
+}
+
+func Serve(address string, routes []Route) (*Server, error) {
+	ln, err := listenTCP(address)
 	if err != nil {
 		return nil, err
 	}
-	return startServer(ln, ln.Addr().String(), "", routes), nil
+	return startServer(ln, ln.Addr().String(), "", false, nil, routes), nil
+}
+
+func ServeTLS(address string, tlsConfig *tls.Config, routes []Route) (*Server, error) {
+	if tlsConfig == nil {
+		return nil, errors.New("ServeTLS requires a non-nil TLSConfig")
+	}
+	ln, err := listenTCP(address)
+	if err != nil {
+		return nil, err
+	}
+	return startServer(ln, ln.Addr().String(), "", false, tlsConfig, routes), nil
 }
 
 func ServeUnix(path string, routes []Route) (*Server, error) {
+	return serveUnixWithTLS(path, nil, routes)
+}
+
+func serveUnixWithTLS(path string, tlsConfig *tls.Config, routes []Route) (*Server, error) {
 	ln, err := listenUnix(path)
 	if err != nil {
 		return nil, err
 	}
-	return startServer(ln, "", path, routes), nil
+	return startServer(ln, "", path, true, tlsConfig, routes), nil
 }
 
-func startServer(ln net.Listener, addr, unixPath string, routes []Route) *Server {
+func ServeListener(ln net.Listener, tlsConfig *tls.Config, routes []Route) (*Server, error) {
+	if ln == nil {
+		return nil, errors.New("ServeListener requires a non-nil listener")
+	}
+	isUnix := ln.Addr().Network() == "unix"
+	addr := ""
+	if !isUnix {
+		addr = ln.Addr().String()
+	}
+	return startServer(ln, addr, "", isUnix, tlsConfig, routes), nil
+}
+
+func startServer(ln net.Listener, addr, unixPath string, isUnix bool, tlsConfig *tls.Config, routes []Route) *Server {
 	sorted := append([]Route{}, routes...)
 	slices.SortFunc(sorted, func(a, b Route) int {
 		return len(b.Prefix) - len(a.Prefix)
@@ -418,15 +456,25 @@ func startServer(ln net.Listener, addr, unixPath string, routes []Route) *Server
 		Handler:     mux,
 		IdleTimeout: 0,
 	}
+	isTLS := tlsConfig != nil
+	if isTLS {
+		srv.TLSConfig = tlsConfig.Clone()
+	}
 	serveDone := make(chan struct{})
 	go func() {
 		defer close(serveDone)
-		_ = srv.Serve(ln)
+		if isTLS {
+			_ = srv.ServeTLS(ln, "", "")
+		} else {
+			_ = srv.Serve(ln)
+		}
 	}()
 
 	return &Server{
 		Addr:      addr,
 		UnixPath:  unixPath,
+		isTLS:     isTLS,
+		isUnix:    isUnix,
 		server:    srv,
 		closing:   closing,
 		tasks:     tasks,
@@ -448,6 +496,8 @@ func matchesPrefix(path, prefix string) bool {
 type Listen struct {
 	Address    string
 	UnixSocket string
+	TLSConfig  *tls.Config
+	Listener   net.Listener
 }
 
 func ServeUntilCancelled(ctx context.Context, listen Listen, routes []Route, listening func(url string)) error {
@@ -455,12 +505,27 @@ func ServeUntilCancelled(ctx context.Context, listen Listen, routes []Route, lis
 		srv *Server
 		err error
 	)
-	if listen.UnixSocket != "" {
-		srv, err = ServeUnix(listen.UnixSocket, routes)
+	switch {
+	case listen.Listener != nil:
+		srv, err = ServeListener(listen.Listener, listen.TLSConfig, routes)
 		if err != nil {
 			return err
 		}
-	} else {
+	case listen.UnixSocket != "":
+		srv, err = serveUnixWithTLS(listen.UnixSocket, listen.TLSConfig, routes)
+		if err != nil {
+			return err
+		}
+	case listen.TLSConfig != nil:
+		srv, err = ServeTLS(listen.Address, listen.TLSConfig, routes)
+		if err != nil {
+			if isAddrInUse(err) {
+				_, portStr, _ := net.SplitHostPort(listen.Address)
+				return acidcat.FailCall(acidcat.KindUnavailable, fmt.Sprintf("The port %s is in use.", portStr))
+			}
+			return err
+		}
+	default:
 		srv, err = Serve(listen.Address, routes)
 		if err != nil {
 			if isAddrInUse(err) {

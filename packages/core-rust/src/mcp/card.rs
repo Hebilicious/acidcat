@@ -229,8 +229,9 @@ impl Card {
             (Some(scheme), Some(authority)) => format!("{scheme}://{authority}/"),
             _ => {
                 let host = request.headers().get(header::HOST)?.as_bytes();
+                let scheme = crate::remote::request_scheme(request);
                 format!(
-                    "http://{}/",
+                    "{scheme}://{}/",
                     host.iter().copied().map(char::from).collect::<String>()
                 )
             }

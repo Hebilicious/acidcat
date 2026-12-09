@@ -1,5 +1,5 @@
 import { STATUS_CODES } from "node:http";
-import type { Server } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { createConnection } from "node:net";
 import type { Duplex } from "node:stream";
 
@@ -8,6 +8,7 @@ import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 import { httpWebSocketOf } from "./http-ws.ts";
 import type { WebSocketFactory } from "./http-ws-client.ts";
 import { requestOf } from "./node-server.ts";
+import type { NodeHttpServer } from "./node-server.ts";
 
 export function unixSocketWebSocket(path: string): WebSocketFactory {
   return (url, protocols) =>
@@ -17,12 +18,12 @@ export function unixSocketWebSocket(path: string): WebSocketFactory {
 }
 
 export function attachNodeWebSockets(
-  server: Server,
+  server: NodeHttpServer,
   route: (path: string) => object | undefined,
   closing: AbortSignal,
 ): { readonly waitForClose: () => Promise<void> } {
   const active = new Set<Promise<void>>();
-  server.on("upgrade", (incoming, socket, head) => {
+  server.on("upgrade", (incoming: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (closing.aborted) {
       writeHttpRejection(socket, new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } }));
       return;

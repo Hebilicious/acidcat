@@ -145,7 +145,7 @@ Layer.launch(NodeServer.layer({ "/mcp": mcp, "/": http }, { port: 3000 })).pipe(
 The options of `Mcp.toWebHandler` include `name`, `version`, `allowedOrigins`, and `closing`. The options of `Http.toWebHandler` include `allowedOrigins` and `closing`. `allowedOrigins` accepts a list of origins or a predicate `(origin, request) => boolean`. When `allowedOrigins` is configured, both handlers answer `OPTIONS` preflight requests from allowed origins with 204 and emit `Access-Control-*` and `Vary: Origin` headers on responses. When `closing` aborts, open SSE, WebSocket, and `events/stream` subscriptions end as complete. `Http.toWebHandler` also exposes `screenWebSocket(request)` and `webSocket(request, socket)` for hosts that manage WebSocket upgrades themselves. `Mcp.toWebHandler` and `Mcp.withEvents` implement `AsyncDisposable`, so `await using` closes them. `hostname` is `127.0.0.1` by default. Use `0.0.0.0` or `::` to accept connections from the network. When the scope closes, the server ends each open subscription as complete, and answers each call in progress before it closes.
 
 ::: caution
-`NodeServer` is plain HTTP/1.1. For network clients, end TLS in front of it, for example in a load balancer or a Kubernetes ingress.
+`NodeServer` serves plain HTTP/1.1 by default, and accepts `tls` (Node.js `https.ServerOptions`, including TLS 1.3 via `minVersion: "TLSv1.3"`) for HTTPS and `listener` for a pre-bound `node:net` server or file descriptor handle. Behind a platform such as a load balancer or a Kubernetes ingress, end TLS on the platform.
 :::
 
 ### MCP through stdio

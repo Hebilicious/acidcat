@@ -2,11 +2,21 @@ package remote_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
@@ -80,4 +90,135 @@ func TestRefusalPanicsOutside400To599(t *testing.T) {
 		}
 	}()
 	remote.NewRefusal(http.StatusOK, "ok")
+}
+
+func selfSignedTLS(t *testing.T) (*tls.Config, string) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "localhost"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		DNSNames:     []string{"localhost"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatalf("create cert: %v", err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatalf("marshal key: %v", err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatalf("key pair: %v", err)
+	}
+	return &tls.Config{
+		Certificates: []tls.Certificate{pair},
+		MinVersion:   tls.VersionTLS13,
+	}, string(certPEM)
+}
+
+func TestServeTLS13AndHTTP2(t *testing.T) {
+	app := testApp(t)
+	surface := httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api", Base: "/api"})
+	tlsCfg, certPEM := selfSignedTLS(t)
+
+	srv, err := remote.ServeTLS("127.0.0.1:0", tlsCfg, []remote.Route{{Prefix: "/api", Handler: surface}})
+	if err != nil {
+		t.Fatalf("ServeTLS: %v", err)
+	}
+	defer srv.Close()
+
+	if !strings.HasPrefix(srv.URL(), "https://") {
+		t.Fatalf("expected https URL, got %q", srv.URL())
+	}
+
+	client, err := httpapi.NewClient(srv.URL() + "/api")
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	client = client.TrustCertificate(certPEM)
+	out := client.Invoke(context.Background(), "test.ping", map[string]any{})
+	if out.Kind != acidcat.OutcomeValue || out.Value.(map[string]any)["pong"] != true {
+		t.Fatalf("expected pong=true over TLS 1.3, got %+v", out)
+	}
+
+	h2Client := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig:   remote.TLSConfig([]string{certPEM}),
+			ForceAttemptHTTP2: true,
+		},
+	}
+	resp, err := h2Client.Get(srv.URL() + "/api/capabilities")
+	if err != nil {
+		t.Fatalf("HTTPS GET: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+	if resp.TLS == nil || resp.TLS.Version != tls.VersionTLS13 {
+		t.Fatalf("expected TLS 1.3, got %+v", resp.TLS)
+	}
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("expected HTTP/2 over TLS 1.3, got %s", resp.Proto)
+	}
+
+	tls12Cfg := remote.TLSConfig([]string{certPEM})
+	tls12Cfg.MaxVersion = tls.VersionTLS12
+	tls12Client := &http.Client{Transport: &http.Transport{TLSClientConfig: tls12Cfg}}
+	if _, err := tls12Client.Get(srv.URL() + "/api/capabilities"); err == nil {
+		t.Fatal("expected TLS 1.2 client to be rejected by TLS 1.3 server")
+	}
+}
+
+func TestServeUntilCancelledCustomListenerWithTLS(t *testing.T) {
+	app := testApp(t)
+	surface := httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api", Base: "/api"})
+	tlsCfg, certPEM := selfSignedTLS(t)
+
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	urlCh := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- remote.ServeUntilCancelled(
+			ctx,
+			remote.Listen{Listener: ln, TLSConfig: tlsCfg},
+			[]remote.Route{{Prefix: "/api", Handler: surface}},
+			func(url string) { urlCh <- url },
+		)
+	}()
+
+	url := <-urlCh
+	if !strings.HasPrefix(url, "https://") {
+		t.Fatalf("expected https URL from custom listener with TLS, got %q", url)
+	}
+	client, err := httpapi.NewClient(url + "/api")
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	client = client.TrustCertificate(certPEM)
+	out := client.Invoke(context.Background(), "test.ping", map[string]any{})
+	if out.Kind != acidcat.OutcomeValue || out.Value.(map[string]any)["pong"] != true {
+		t.Fatalf("expected pong=true, got %+v", out)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("ServeUntilCancelled: %v", err)
+	}
 }
