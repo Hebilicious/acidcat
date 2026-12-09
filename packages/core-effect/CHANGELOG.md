@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.35.0...@acid-cat/core-effect@0.36.0) (2026-12-09)
+
+
+### Features
+
+* **cores:** support typed calls, handles and events on forwarded declarations ([#378](https://github.com/Hebilicious/acidcat/issues/378)) ([d58921f](https://github.com/Hebilicious/acidcat/commit/d58921febbf10315713aef4d42be4db25cbf5cd8))
+
 ## [0.35.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.34.0...@acid-cat/core-effect@0.35.0) (2026-12-08)
 
 
