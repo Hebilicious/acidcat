@@ -278,7 +278,7 @@ type textPayload struct {
 
 type readingPayload struct {
 	Text string         `json:"text" acidcat:"contentMediaType=text/plain"`
-	Data map[string]any `json:"data,omitempty"`
+	Data map[string]any `json:"data,omitzero"`
 }
 
 type keyPayload struct {
@@ -534,9 +534,9 @@ type flagsPayload struct {
 	Ratio   *float64       `json:"ratio,omitempty"`
 	Label   *string        `json:"label,omitempty"`
 	Verbose *bool          `json:"verbose,omitempty"`
-	Extra   map[string]any `json:"extra,omitempty"`
-	Steps   []int64        `json:"steps,omitempty"`
-	Tags    []string       `json:"tags,omitempty"`
+	Extra   map[string]any `json:"extra,omitzero"`
+	Steps   []int64        `json:"steps,omitzero"`
+	Tags    []string       `json:"tags,omitzero"`
 }
 
 type notePayload struct {

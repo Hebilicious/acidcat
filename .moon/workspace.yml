@@ -17,6 +17,7 @@ projects:
   model: "model"
   site: "site"
   benchmarks: "benchmarks"
+  explore: "explore"
 
 defaultProject: "acid-cat"
 telemetry: false
@@ -32,6 +33,8 @@ hasher:
     - "packages/catalog/rust/target/**"
     - "packages/core-rust/target/**"
     - "examples/aircon/core-rust/target/**"
+    - "explore/target/**"
+    - "explore/.ephyra/**"
 
 pipeline:
   installDependencies:

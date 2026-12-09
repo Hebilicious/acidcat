@@ -654,12 +654,15 @@ impl<C: Send + Sync + 'static> Session<C> {
         {
             return Outcome::CallFailure(CallFailure::new(Kind::Unavailable, reason));
         }
-        if let Some(issues) = capability
-            .input
-            .as_ref()
-            .and_then(|validator| validator.issues(&input))
-        {
-            return Outcome::CallFailure(CallFailure::new(Kind::InvalidInput, issues));
+        if let Some(validator) = capability.input.as_ref() {
+            if let Some(issues) = validator.issues(&input) {
+                return Outcome::CallFailure(CallFailure::new(Kind::InvalidInput, issues));
+            }
+        } else if !input.is_object() {
+            return Outcome::CallFailure(CallFailure::new(
+                Kind::InvalidInput,
+                "input: Expected an object.",
+            ));
         }
         let token = inner.closing.child_token();
         let _cancel_on_end = token.clone().drop_guard();
@@ -844,12 +847,15 @@ impl<C: Send + Sync + 'static> Session<C> {
             Some(value) => Some(value as u64),
             None => None,
         };
-        if let Some(issues) = event
-            .input
-            .as_ref()
-            .and_then(|validator| validator.issues(&input))
-        {
-            return Err(CallFailure::new(Kind::InvalidInput, issues));
+        if let Some(validator) = event.input.as_ref() {
+            if let Some(issues) = validator.issues(&input) {
+                return Err(CallFailure::new(Kind::InvalidInput, issues));
+            }
+        } else if !input.is_object() {
+            return Err(CallFailure::new(
+                Kind::InvalidInput,
+                "input: Expected an object.",
+            ));
         }
         let (token, start) = prepare();
         let started = std::panic::catch_unwind(AssertUnwindSafe(|| {

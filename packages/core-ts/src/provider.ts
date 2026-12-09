@@ -1,7 +1,7 @@
 import { AttachmentError } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { derivedFrom, undeclared } from "@acid-cat/shared-ts/forward";
-import { callFailure } from "@acid-cat/spec-ts";
+import { callFailure, isJsonObject } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, Occurrence, Outcome, Result } from "@acid-cat/spec-ts";
 
 import type { AnyCapability, AnyEventDefinition, App, Decode, DecodedEvent } from "./app.ts";
@@ -217,6 +217,6 @@ export function forwardRest<Context>(app: App<Context>, declarations: Declaratio
 }
 
 async function issuesOf(schema: StandardSchemaV1 | undefined, value: unknown): Promise<readonly StandardSchemaV1.Issue[] | undefined> {
-  if (schema === undefined) return undefined;
+  if (schema === undefined) return isJsonObject(value) ? undefined : [{ message: "Expected an object." }];
   return (await schema["~standard"].validate(value)).issues;
 }
