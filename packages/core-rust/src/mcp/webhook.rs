@@ -1131,4 +1131,288 @@ mod tests {
         drop(second);
         assert!(lock(&webhooks.registry).admitted.is_empty());
     }
+
+    #[test]
+    fn default_webhook_options_have_spec_defaults() {
+        let defaults = WebhookOptions::default();
+        assert!(!defaults.allow_private_networks);
+        assert_eq!(defaults.attempts, 5);
+        assert_eq!(defaults.retry_window, Duration::from_secs(900));
+    }
+
+    #[test]
+    fn is_globally_routable_classifies_private_and_public_addresses() {
+        let cases = [
+            ("127.0.0.1", false),
+            ("::1", false),
+            ("10.0.0.1", false),
+            ("172.16.0.1", false),
+            ("192.168.1.1", false),
+            ("169.254.169.254", false),
+            ("fe80::1", false),
+            ("100.64.0.1", false),
+            ("fc00::1", false),
+            ("::ffff:127.0.0.1", false),
+            ("::ffff:10.0.0.1", false),
+            ("93.184.216.34", true),
+            ("2606:2800:220:1:248:1893:25c8:1946", true),
+            ("::ffff:93.184.216.34", true),
+        ];
+        for (address, expected) in cases {
+            let parsed: IpAddr = address.parse().expect("valid IP address");
+            assert_eq!(is_globally_routable(&parsed), expected, "{address}");
+        }
+    }
+
+    async fn spawn_tls_receiver<F>(
+        server_config: Arc<rustls::ServerConfig>,
+        handler: F,
+    ) -> (u16, tokio::task::JoinHandle<()>)
+    where
+        F: Fn(Option<String>, Value) -> (u16, String) + Send + Sync + 'static,
+    {
+        let acceptor = tokio_rustls::TlsAcceptor::from(server_config);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("TLS receiver binds");
+        let port = listener.local_addr().expect("receiver address").port();
+        let handler = Arc::new(handler);
+        let task = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                let handler = handler.clone();
+                tokio::spawn(async move {
+                    let Ok(tls_stream) = acceptor.accept(stream).await else {
+                        return;
+                    };
+                    let service = hyper::service::service_fn(
+                        move |request: http::Request<hyper::body::Incoming>| {
+                            let handler = handler.clone();
+                            async move {
+                                let webhook_id = request
+                                    .headers()
+                                    .get("webhook-id")
+                                    .and_then(|value| value.to_str().ok())
+                                    .map(str::to_owned);
+                                let bytes = request.into_body().collect().await?.to_bytes();
+                                let parsed = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                                let (status, reply) = handler(webhook_id, parsed);
+                                Ok::<_, hyper::Error>(
+                                    http::Response::builder()
+                                        .status(status)
+                                        .header("Content-Type", "application/json")
+                                        .body(Full::new(Bytes::from(reply)))
+                                        .expect("valid HTTP response"),
+                                )
+                            }
+                        },
+                    );
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(hyper_util::rt::TokioIo::new(tls_stream), service)
+                        .await;
+                });
+            }
+        });
+        (port, task)
+    }
+
+    fn request_for_url(name: &str, url: &str) -> Map<String, Value> {
+        let secret = format!("whsec_{}", STANDARD.encode([7u8; 32]));
+        let params = json!({
+            "name": name,
+            "delivery": { "mode": "webhook", "url": url, "secret": secret },
+        });
+        params.as_object().cloned().unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn default_private_network_policy_rejects_loopback_without_contacting_receiver() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let (_, server_config) = crate::client::test_tls_identity();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let recorded = hits.clone();
+        let (port, server) = spawn_tls_receiver(server_config, move |_, _| {
+            recorded.fetch_add(1, Ordering::SeqCst);
+            (200, "{}".to_owned())
+        })
+        .await;
+
+        let webhooks = Webhooks::new(WebhookOptions::default());
+        let open = opener();
+        let url = format!("https://127.0.0.1:{port}/hook");
+        let error = webhooks
+            .subscribe("principal", &request_for_url("test.quiet", &url), &open)
+            .await
+            .expect_err("loopback is rejected by default");
+        assert_eq!(error.code, codes::CALLBACK_ENDPOINT);
+        assert_eq!(error.data, Some(json!({ "reason": "connection_refused" })));
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        webhooks.close().await;
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn webhook_verification_rejects_untrusted_tls_and_accepts_trusted_certificate() {
+        let (cert_pem, server_config) = crate::client::test_tls_identity();
+        let (port, server) = spawn_tls_receiver(server_config, |_, body| {
+            let challenge = body
+                .get("challenge")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            (200, json!({ "challenge": challenge }).to_string())
+        })
+        .await;
+
+        let open = opener();
+        let url = format!("https://127.0.0.1:{port}/hook");
+
+        let untrusted = Webhooks::new(WebhookOptions {
+            allow_private_networks: true,
+            ..WebhookOptions::default()
+        });
+        let error = untrusted
+            .subscribe("principal", &request_for_url("test.quiet", &url), &open)
+            .await
+            .expect_err("self-signed cert without trust fails verification");
+        assert_eq!(error.code, codes::CALLBACK_ENDPOINT);
+        assert_eq!(error.data, Some(json!({ "reason": "tls_error" })));
+        untrusted.close().await;
+
+        let trusted = Webhooks::new(WebhookOptions {
+            allow_private_networks: true,
+            trusted_certificates: vec![cert_pem],
+            ..WebhookOptions::default()
+        });
+        let ok = trusted
+            .subscribe("principal", &request_for_url("test.quiet", &url), &open)
+            .await;
+        assert!(ok.is_ok(), "trusted self-signed cert verifies: {ok:?}");
+        trusted.close().await;
+        server.abort();
+    }
+
+    fn two_occurrence_opener() -> OpenSession<Services> {
+        use crate::app::Emitted;
+
+        #[derive(serde::Serialize, schemars::JsonSchema)]
+        struct Seq {
+            n: i64,
+        }
+
+        let app = App::new()
+            .title("Test")
+            .target("mcp", ["mcp"])
+            .event(
+                Event::new("test.seq", "Give two occurrences.")
+                    .audience(["mcp"])
+                    .payload::<Seq>()
+                    .subscribe(|(), _| {
+                        futures::stream::iter([
+                            Ok(Emitted::new(Seq { n: 1 })),
+                            Ok(Emitted::new(Seq { n: 2 })),
+                        ])
+                    }),
+            )
+            .build()
+            .unwrap_or_else(|problems| panic!("the application does not conform: {problems:?}"));
+        let context = Arc::new(Services);
+        Arc::new(move || Session::open(&app, "mcp", context.clone()))
+    }
+
+    async fn run_retry_scenario(options: WebhookOptions, expected_first_attempts: usize) {
+        let (cert_pem, server_config) = crate::client::test_tls_identity();
+        let deliveries = Arc::new(Mutex::new(Vec::<(i64, String)>::new()));
+        let done = Arc::new(tokio::sync::Notify::new());
+        let recorded = deliveries.clone();
+        let notify = done.clone();
+        let (port, server) = spawn_tls_receiver(server_config, move |webhook_id, body| {
+            if body.get("type").and_then(Value::as_str) == Some("verification") {
+                let challenge = body
+                    .get("challenge")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                return (200, json!({ "challenge": challenge }).to_string());
+            }
+            let n = body
+                .get("data")
+                .and_then(|data| data.get("n"))
+                .and_then(Value::as_i64)
+                .unwrap_or_default();
+            lock(&recorded).push((n, webhook_id.unwrap_or_default()));
+            if n == 1 {
+                (500, String::new())
+            } else {
+                notify.notify_one();
+                (200, String::new())
+            }
+        })
+        .await;
+
+        let webhooks = Webhooks::new(WebhookOptions {
+            allow_private_networks: true,
+            trusted_certificates: vec![cert_pem],
+            ..options
+        });
+        let open = two_occurrence_opener();
+        let url = format!("https://127.0.0.1:{port}/hook");
+        let subscribed = webhooks
+            .subscribe("principal", &request_for_url("test.seq", &url), &open)
+            .await;
+        assert!(subscribed.is_ok(), "subscribe succeeds: {subscribed:?}");
+
+        tokio::time::timeout(Duration::from_secs(5), done.notified())
+            .await
+            .expect("second occurrence is delivered");
+        webhooks.close().await;
+        server.abort();
+
+        let log = lock(&deliveries);
+        let first: Vec<&str> = log
+            .iter()
+            .filter(|(n, _)| *n == 1)
+            .map(|(_, id)| id.as_str())
+            .collect();
+        let second: Vec<&str> = log
+            .iter()
+            .filter(|(n, _)| *n == 2)
+            .map(|(_, id)| id.as_str())
+            .collect();
+        assert_eq!(
+            first.len(),
+            expected_first_attempts,
+            "first attempts: {log:?}"
+        );
+        assert!(first.iter().all(|id| !id.is_empty() && *id == first[0]));
+        assert_eq!(second.len(), 1, "second occurrence delivered once: {log:?}");
+        assert_ne!(second[0], first[0]);
+    }
+
+    #[tokio::test]
+    async fn delivery_abandons_after_attempt_limit_and_delivers_next_occurrence() {
+        run_retry_scenario(
+            WebhookOptions {
+                attempts: 3,
+                retry_delay: Arc::new(|_| Duration::from_millis(5)),
+                ..WebhookOptions::default()
+            },
+            3,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn delivery_abandons_when_next_retry_exceeds_retry_window_and_delivers_next_occurrence() {
+        run_retry_scenario(
+            WebhookOptions {
+                attempts: 5,
+                retry_window: Duration::from_millis(50),
+                retry_delay: Arc::new(|_| Duration::from_millis(200)),
+                ..WebhookOptions::default()
+            },
+            1,
+        )
+        .await;
+    }
 }

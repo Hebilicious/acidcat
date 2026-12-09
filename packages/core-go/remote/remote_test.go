@@ -12,6 +12,8 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -220,5 +222,45 @@ func TestServeUntilCancelledCustomListenerWithTLS(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("ServeUntilCancelled: %v", err)
+	}
+}
+
+func TestTLSConfigMinVersion(t *testing.T) {
+	if cfg := remote.TLSConfig(nil); cfg.MinVersion < tls.VersionTLS12 {
+		t.Fatalf("default TLSConfig MinVersion = %#x, want >= %#x", cfg.MinVersion, tls.VersionTLS12)
+	}
+	srv := httptest.NewTLSServer(http.NewServeMux())
+	defer srv.Close()
+	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	if cfg := remote.TLSConfig([]string{certPEM}); cfg.MinVersion < tls.VersionTLS12 {
+		t.Fatalf("trusted TLSConfig MinVersion = %#x, want >= %#x", cfg.MinVersion, tls.VersionTLS12)
+	}
+}
+
+func TestIsGloballyRoutable(t *testing.T) {
+	cases := []struct {
+		addr string
+		want bool
+	}{
+		{"127.0.0.1", false},
+		{"::1", false},
+		{"10.0.0.1", false},
+		{"172.16.0.1", false},
+		{"192.168.1.1", false},
+		{"169.254.169.254", false},
+		{"fe80::1", false},
+		{"100.64.0.1", false},
+		{"fc00::1", false},
+		{"::ffff:127.0.0.1", false},
+		{"::ffff:10.0.0.1", false},
+		{"93.184.216.34", true},
+		{"2606:2800:220:1:248:1893:25c8:1946", true},
+		{"::ffff:93.184.216.34", true},
+	}
+	for _, tc := range cases {
+		got := remote.IsGloballyRoutable(netip.MustParseAddr(tc.addr))
+		if got != tc.want {
+			t.Errorf("IsGloballyRoutable(%q) = %v, want %v", tc.addr, got, tc.want)
+		}
 	}
 }
