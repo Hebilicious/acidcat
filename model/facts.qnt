@@ -145,6 +145,8 @@ module facts {
 
   pure val MCP_SKILL_NOT_FOUND: str = "No skill is served at {uri}"
 
+  pure val MCP_MISSING_URI: str = "Missing required string parameter uri"
+
   pure val MCP_HEARTBEAT_MIN_MS: int = 1000
 
   pure val MCP_HEARTBEAT_MAX_MS: int = 60000
@@ -296,6 +298,7 @@ module factsData {
     mcpSkillMessages: List[(str, str)],
     mcpResourceNotFound: str,
     mcpSkillNotFound: str,
+    mcpMissingUri: str,
     mcpHeartbeatMinMs: int,
     mcpHeartbeatMaxMs: int,
     mcpServerCardPath: str,
@@ -366,6 +369,7 @@ module factsData {
     mcpSkillMessages: MCP_SKILL_MESSAGES,
     mcpResourceNotFound: MCP_RESOURCE_NOT_FOUND,
     mcpSkillNotFound: MCP_SKILL_NOT_FOUND,
+    mcpMissingUri: MCP_MISSING_URI,
     mcpHeartbeatMinMs: MCP_HEARTBEAT_MIN_MS,
     mcpHeartbeatMaxMs: MCP_HEARTBEAT_MAX_MS,
     mcpServerCardPath: MCP_SERVER_CARD_PATH,

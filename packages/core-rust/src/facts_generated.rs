@@ -114,6 +114,7 @@ pub(crate) const MCP_SKILL_TEXT_MEDIA_TYPE: &str = "text/plain";
 pub(crate) const MCP_SKILL_BINARY_MEDIA_TYPE: &str = "application/octet-stream";
 pub(crate) const MCP_RESOURCE_NOT_FOUND: &str = "Resource not found: {uri}";
 pub(crate) const MCP_SKILL_NOT_FOUND: &str = "No skill is served at {uri}";
+pub(crate) const MCP_MISSING_URI: &str = "Missing required string parameter uri";
 pub(crate) const MCP_HEARTBEAT_MIN_MS: u64 = 1000;
 pub(crate) const MCP_HEARTBEAT_MAX_MS: u64 = 60000;
 pub(crate) const MCP_SERVER_CARD_PATH: &str = "/server-card";

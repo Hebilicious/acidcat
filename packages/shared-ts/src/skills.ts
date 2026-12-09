@@ -1,6 +1,7 @@
 import {
   byCodePoint,
   isJsonObject,
+  MCP_MISSING_URI,
   MCP_SKILL_FILE,
   MCP_SKILL_MAX_BYTES,
   MCP_SKILL_MAX_FILES,
@@ -143,13 +144,15 @@ function servedSkills(skills: readonly ServedSkill[]): McpSkills {
   const answers: { readonly [method: string]: (params: JsonObject) => Promise<McpSkillAnswer> } = {
     "skills/list": async () => ({ result: { skills: await entriesOf() } }),
     "skills/get": async ({ uri }) => {
+      if (typeof uri !== "string") return { error: { code: INVALID_PARAMS, message: MCP_MISSING_URI } };
       const skill = (await entriesOf()).find((entry) => entry.uri === uri);
-      return skill === undefined ? { error: { code: INVALID_PARAMS, message: mcpSkillNotFound(uriText(uri)) } } : { result: { skill } };
+      return skill === undefined ? { error: { code: INVALID_PARAMS, message: mcpSkillNotFound(uri) } } : { result: { skill } };
     },
     "resources/list": async () => ({ result: { resources: skills.flatMap(resourcesOf) } }),
     "resources/read": async ({ uri }) => {
-      const file = typeof uri === "string" ? files.get(uri) : undefined;
-      if (file === undefined) return { error: { code: INVALID_PARAMS, message: mcpResourceNotFound(uriText(uri)) } };
+      if (typeof uri !== "string") return { error: { code: INVALID_PARAMS, message: MCP_MISSING_URI } };
+      const file = files.get(uri);
+      if (file === undefined) return { error: { code: INVALID_PARAMS, message: mcpResourceNotFound(uri) } };
       const content = file.text === undefined ? { blob: base64Of(file.bytes) } : { text: file.text };
       return { result: { contents: [{ uri: file.uri, mimeType: file.mimeType, ...content }] } };
     },
@@ -159,8 +162,6 @@ function servedSkills(skills: readonly ServedSkill[]): McpSkills {
     answer: (method, params) => (METHODS.has(method) ? answers[method]?.(params) : undefined),
   };
 }
-
-const uriText = (uri: unknown): string => (typeof uri === "string" ? uri : String(JSON.stringify(uri)));
 
 async function entryOf(skill: ServedSkill): Promise<McpSkillEntry> {
   const resources = await Promise.all(skill.files.map(async (file): Promise<McpSkillResource> => ({ uri: file.uri, digest: await digestOf(file.bytes), size: file.bytes.byteLength })));

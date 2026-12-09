@@ -364,6 +364,7 @@ const filterHelpHeader = string(field(filterHelp, "header"));
 const filterHelpLine = string(field(filterHelp, "line"));
 const mcpResourceNotFound = string(field(facts, "mcpResourceNotFound"));
 const mcpSkillNotFound = string(field(facts, "mcpSkillNotFound"));
+const mcpMissingUri = string(field(facts, "mcpMissingUri"));
 const mcpHeartbeatMinMs = integer(field(facts, "mcpHeartbeatMinMs"));
 const mcpHeartbeatMaxMs = integer(field(facts, "mcpHeartbeatMaxMs"));
 const mcpServerCardPath = string(field(facts, "mcpServerCardPath"));
@@ -814,6 +815,8 @@ const specFacts = [
   "",
   `export const MCP_SKILL_NOT_FOUND = ${JSON.stringify(mcpSkillNotFound)};`,
   "",
+  `export const MCP_MISSING_URI = ${JSON.stringify(mcpMissingUri)};`,
+  "",
   `export const MCP_HEARTBEAT_MIN_MS = ${mcpHeartbeatMinMs};`,
   "",
   `export const MCP_HEARTBEAT_MAX_MS = ${mcpHeartbeatMaxMs};`,
@@ -993,6 +996,7 @@ const rustFacts = [
   ...mcpSkillMediaTypes.map(([name, mediaType]) => rustConst(name, "&str", rustString(mediaType))),
   rustConst("MCP_RESOURCE_NOT_FOUND", "&str", rustString(mcpResourceNotFound)),
   rustConst("MCP_SKILL_NOT_FOUND", "&str", rustString(mcpSkillNotFound)),
+  rustConst("MCP_MISSING_URI", "&str", rustString(mcpMissingUri)),
   rustConst("MCP_HEARTBEAT_MIN_MS", "u64", String(mcpHeartbeatMinMs)),
   rustConst("MCP_HEARTBEAT_MAX_MS", "u64", String(mcpHeartbeatMaxMs)),
   rustConst("MCP_SERVER_CARD_PATH", "&str", rustString(mcpServerCardPath)),
@@ -1175,6 +1179,7 @@ const goFacts = [
     ...mcpSkillMediaTypes.map(([name, mediaType]) => [goExported(name), goString(mediaType)] as const),
     ["MCPResourceNotFound", goString(mcpResourceNotFound)],
     ["MCPSkillNotFound", goString(mcpSkillNotFound)],
+    ["MCPMissingURI", goString(mcpMissingUri)],
     ["MCPHeartbeatMinMs", String(mcpHeartbeatMinMs)],
     ["MCPHeartbeatMaxMs", String(mcpHeartbeatMaxMs)],
     ["MCPServerCardPath", goString(mcpServerCardPath)],

@@ -129,6 +129,8 @@ export const MCP_RESOURCE_NOT_FOUND = "Resource not found: {uri}";
 
 export const MCP_SKILL_NOT_FOUND = "No skill is served at {uri}";
 
+export const MCP_MISSING_URI = "Missing required string parameter uri";
+
 export const MCP_HEARTBEAT_MIN_MS = 1000;
 
 export const MCP_HEARTBEAT_MAX_MS = 60000;

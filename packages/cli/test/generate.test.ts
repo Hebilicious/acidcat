@@ -1334,3 +1334,32 @@ test("generate --target filters capabilities, events, targets and $defs across a
   const compiler = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)), "-p", folder], { encoding: "utf-8" });
   assert.equal(compiler.status, 0, compiler.stdout + compiler.stderr);
 });
+
+test("generate --out creates missing parent directories and reports write errors without a raw stack trace", (t) => {
+  const { folder, file } = folderOf(t);
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: { app: { surfaces: ["typescript"] } },
+    capabilities: { "demo.ping": { description: "Ping.", audience: ["app"] } },
+  }));
+
+  const missingCheckDir = join(folder, "check-only", "nested");
+  const missingCheckOut = join(missingCheckDir, "catalog.generated.ts");
+  const checked = generate(file, "ts", missingCheckOut, "--check");
+  assert.equal(checked.status, 1);
+  assert.equal(existsSync(missingCheckDir), false);
+  assert.doesNotMatch(checked.stderr, /PlatformError|at file:\/\//u);
+
+  const nestedOut = join(folder, "deep", "nested", "dir", "catalog.generated.ts");
+  const written = generate(file, "ts", nestedOut);
+  assert.equal(written.status, 0, written.stderr);
+  assert.equal(existsSync(nestedOut), true);
+  assert.match(readFileSync(nestedOut, "utf-8"), /export const demoPing\b/u);
+
+  const existingDir = join(folder, "as-dir");
+  mkdirSync(existingDir);
+  const failed = generate(file, "ts", existingDir);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /the file cannot be written/u);
+  assert.doesNotMatch(failed.stderr, /PlatformError|at file:\/\//u);
+});
