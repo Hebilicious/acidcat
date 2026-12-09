@@ -39,6 +39,12 @@ export const INTERRUPT_GRACE_MS = 1000;
 
 export const SSE_MEDIA_TYPE = "text/event-stream";
 
+export const HTTP_CAPABILITIES_STREAM_PATH = "/capabilities/stream";
+
+export const HTTP_CAPABILITY_STATE_SUFFIX = "/state";
+
+export const HTTP_CAPABILITY_UPDATE_TYPES = ["availability", "state"] as const;
+
 export const HTTP_WS_SUBPROTOCOL = "acidcat.events.v1";
 
 export const HTTP_WS_INIT_TIMEOUT_MS = 5000;

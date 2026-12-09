@@ -40,7 +40,7 @@ A provider can **forward** a capability or an event to a second provider, for ex
 - The outcome of the second provider MUST reach the client without change: the value, the failure, or the call failure with its kind and its message.
 - For an event, the second provider gets the input, the cursor and `maxAgeMs`. If the second provider refuses the subscription, the subscription fails with that call failure, with its kind and its message. The client gets the occurrences of the second provider without change, with their cursors. The subscription ends when the subscription of the second provider ends, as [Ending](events.md#ending) tells.
 - When the client cancels the call or the subscription, the first provider cancels the forwarded call or subscription.
-- A surface can show the availability that the second provider gives for a forwarded capability, or show the capability as available. If the second provider refuses a call as `unavailable`, the call fails as `unavailable`.
+- A surface can show the availability that the second provider gives for a forwarded capability, or show the capability as available. If the second provider refuses a call as `unavailable`, the call fails as `unavailable`. When the second provider exposes live availability and state updates, the first provider can forward them to its sessions.
 
 ## Availability
 
@@ -82,7 +82,7 @@ A call ends when its work is complete. There is no polling and no time limit.
 
 ## State
 
-A capability with `state` has a value that a client can read and follow. A discrete thing that happens is an [event](events.md), not state. Examples are the status of a device, or the progress of long work. Each language surface gives state as the [programmatic surface](surfaces/programmatic.md#handles) tells. A protocol surface MAY omit state.
+A capability with `state` has a value that a client can read and follow. A discrete thing that happens is an [event](events.md), not state. Examples are the status of a device, or the progress of long work. Each language surface gives state as the [programmatic surface](surfaces/programmatic.md#handles) tells. The [HTTP surface](surfaces/http.md#availability-and-state) gives state through `GET {base}/capabilities/{id}/state` and `GET {base}/capabilities/stream`. Other protocol surfaces MAY omit state.
 
 ## Design notes
 

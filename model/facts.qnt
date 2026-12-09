@@ -55,6 +55,12 @@ module facts {
 
   pure val MCP_CORS_DEFAULT_ALLOW_HEADERS: str = "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name"
 
+  pure val HTTP_CAPABILITIES_STREAM_PATH: str = "/capabilities/stream"
+
+  pure val HTTP_CAPABILITY_STATE_SUFFIX: str = "/state"
+
+  pure val HTTP_CAPABILITY_UPDATE_TYPES: List[str] = ["availability", "state"]
+
   pure val HTTP_WS_SUBPROTOCOL: str = "acidcat.events.v1"
 
   pure val HTTP_WS_INIT_TIMEOUT_MS: int = 5000
@@ -257,6 +263,9 @@ module factsData {
     httpCorsDefaultAllowHeaders: str,
     mcpCorsAllowMethods: str,
     mcpCorsDefaultAllowHeaders: str,
+    httpCapabilitiesStreamPath: str,
+    httpCapabilityStateSuffix: str,
+    httpCapabilityUpdateTypes: List[str],
     httpWsSubprotocol: str,
     httpWsInitTimeoutMs: int,
     httpWsPing: str,
@@ -324,6 +333,9 @@ module factsData {
     httpCorsDefaultAllowHeaders: HTTP_CORS_DEFAULT_ALLOW_HEADERS,
     mcpCorsAllowMethods: MCP_CORS_ALLOW_METHODS,
     mcpCorsDefaultAllowHeaders: MCP_CORS_DEFAULT_ALLOW_HEADERS,
+    httpCapabilitiesStreamPath: HTTP_CAPABILITIES_STREAM_PATH,
+    httpCapabilityStateSuffix: HTTP_CAPABILITY_STATE_SUFFIX,
+    httpCapabilityUpdateTypes: HTTP_CAPABILITY_UPDATE_TYPES,
     httpWsSubprotocol: HTTP_WS_SUBPROTOCOL,
     httpWsInitTimeoutMs: HTTP_WS_INIT_TIMEOUT_MS,
     httpWsPing: HTTP_WS_PING_TYPE,

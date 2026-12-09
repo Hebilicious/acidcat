@@ -49,6 +49,8 @@ const (
 	MissingCapabilityMessage    = "The server does not serve this capability."
 	InterruptGraceMs            = 1000
 	SSEMediaType                = "text/event-stream"
+	HTTPCapabilitiesStreamPath  = "/capabilities/stream"
+	HTTPCapabilityStateSuffix   = "/state"
 	HTTPWSSubprotocol           = "acidcat.events.v1"
 	HTTPWSInitTimeoutMs         = 5000
 	HTTPWSPing                  = "{\"type\":\"ping\"}"
@@ -59,6 +61,8 @@ const (
 )
 
 var HTTPWSProtectedHeaders = []string{"host", "origin", "cookie", "upgrade", "connection"}
+
+var HTTPCapabilityUpdateTypes = []string{"availability", "state"}
 
 const (
 	HTTPWSCloseNormal                  = 1000

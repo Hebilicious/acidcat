@@ -13,9 +13,14 @@ import {
   typesUsedBy,
   decodePollCursor,
   encodePollCursor,
+  HTTP_CAPABILITIES_STREAM_PATH,
+  HTTP_CAPABILITY_STATE_SUFFIX,
+  HTTP_CAPABILITY_UPDATE_TYPES,
   HTTP_WS_PING,
   HTTP_WS_PONG,
   HTTP_WS_SUBPROTOCOL,
+  httpCapabilityStateId,
+  httpCapabilityStreamMessage,
   httpWsClientMessage,
   httpWsCloseCode,
   httpWsCloseReason,
@@ -26,8 +31,10 @@ import {
   isHttpWsProtectedHeader,
   isVersionRange,
   mergeHttpWsHeaders,
+  parseCapabilityUpdate,
   parseHttpWsClientMessage,
   parseHttpWsServerMessage,
+  parseListedCapability,
   screenRequest,
   mcpServerCard,
   mcpServerCardDescription,
@@ -466,4 +473,38 @@ test("isAllowedOrigin and screenRequest accept an origin predicate", () => {
     "https://app.example@/api/capabilities",
     "https://evil.example@/api/capabilities",
   ]);
+});
+
+test("HTTP capability stream and state helpers parse routes and capability updates", () => {
+  assert.equal(HTTP_CAPABILITIES_STREAM_PATH, "/capabilities/stream");
+  assert.equal(HTTP_CAPABILITY_STATE_SUFFIX, "/state");
+  assert.deepEqual(HTTP_CAPABILITY_UPDATE_TYPES, ["availability", "state"]);
+
+  assert.equal(httpCapabilityStateId("/capabilities/aircon.status.get/state"), "aircon.status.get");
+  assert.equal(httpCapabilityStateId("/capabilities/aircon%2Estatus.get/state"), "aircon.status.get");
+  assert.equal(httpCapabilityStateId("/capabilities//state"), undefined);
+  assert.equal(httpCapabilityStateId("/capabilities/a/b/state"), undefined);
+  assert.equal(httpCapabilityStateId("/capabilities/%ZZ/state"), undefined);
+  assert.equal(httpCapabilityStateId("/capabilities/aircon.status.get"), undefined);
+
+  assert.deepEqual(parseListedCapability({ id: "a.b", available: true }), { id: "a.b", available: true });
+  assert.deepEqual(parseListedCapability({ id: "a.b", available: false, reason: "Off." }), { id: "a.b", available: false, reason: "Off." });
+  assert.equal(parseListedCapability({ id: "a.b", available: false }), undefined);
+  assert.equal(parseListedCapability({ id: 1, available: true }), undefined);
+
+  assert.deepEqual(parseCapabilityUpdate({ type: "availability", capabilities: [{ id: "a.b", available: true }] }), {
+    type: "availability",
+    capabilities: [{ id: "a.b", available: true }],
+  });
+  assert.deepEqual(parseCapabilityUpdate({ type: "state", id: "a.b", value: null }), { type: "state", id: "a.b", value: null });
+  assert.equal(parseCapabilityUpdate({ type: "availability", capabilities: [{ id: "a.b", available: false }] }), undefined);
+  assert.equal(parseCapabilityUpdate({ type: "state", id: "", value: 1 }), undefined);
+  assert.equal(parseCapabilityUpdate({ type: "state", id: "a.b" }), undefined);
+  assert.equal(parseCapabilityUpdate({ type: "other" }), undefined);
+
+  assert.equal(
+    httpCapabilityStreamMessage.availability([{ id: "a.b", available: true }]),
+    'event: next\ndata: {"type":"availability","capabilities":[{"id":"a.b","available":true}]}\n\n',
+  );
+  assert.equal(httpCapabilityStreamMessage.state("a.b", { on: true }), 'event: next\ndata: {"type":"state","id":"a.b","value":{"on":true}}\n\n');
 });
