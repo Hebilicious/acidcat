@@ -238,12 +238,6 @@ test("a defect of the provider, a provider that throws when it starts, or a payl
   }
 });
 
-const eventHandle = (handles: ReadonlyMap<string, Handles.EventHandle>, id: string) => {
-  const handle = handles.get(id);
-  assert.ok(handle, `there is a handle for ${id}`);
-  return handle;
-};
-
 const rejected = (promise: Promise<unknown>) =>
   promise.then(
     () => assert.fail("the promise must reject"),
@@ -253,11 +247,10 @@ const rejected = (promise: Promise<unknown>) =>
     },
   );
 
-test("event handles give occurrences as an async iterable, and reject start failures before the first occurrence", async () => {
+test("session.event gives typed event handles and rejects unserved event objects", async () => {
   const feed = feedForPromises();
   const session = await Handles.open(events, feed.layer, { target: "app" });
   try {
-    assert.deepEqual([...session.events.keys()].sort(), Object.keys(session.catalog.events ?? {}).sort());
     const typed = session.event(ticked);
     const iterable = await typed.subscribe({ room: "a" });
     const iterator = iterable[Symbol.asyncIterator]();
@@ -268,22 +261,9 @@ test("event handles give occurrences as an async iterable, and reject start fail
     assert.equal(value.done, false);
     assert.deepEqual(value.value?.data, { room: "a", count: 1 });
     assert.deepEqual(await iterator.return?.(), { done: true, value: undefined });
-    assert.deepEqual(await iterator.next(), { done: true, value: undefined });
 
-    const unknown = await rejected(eventHandle(session.events, "feed.ticked").subscribeExternal({ room: 1 }));
-    assert.equal(unknown.kind, "invalid-input");
-    assert.equal(unknown.name, "TypeError");
-    const maxAge = await rejected(eventHandle(session.events, "feed.resumed").subscribeExternal({}, { maxAgeMs: -1 }));
-    assert.equal(maxAge.kind, "invalid-input");
     const outside = await rejected(session.event(Event.make({ id: "feed.other", description: "", audience: ["app"], subscribe: () => Stream.never })).subscribe({}));
     assert.equal(outside.kind, "unknown-capability");
-
-    const crashing = await eventHandle(session.events, "feed.crashing").subscribeExternal({});
-    const crashIterator = crashing[Symbol.asyncIterator]();
-    assert.equal((await crashIterator.next()).done, false);
-    const internal = await rejected(crashIterator.next());
-    assert.equal(internal.kind, "internal");
-    assert.deepEqual(await crashIterator.next(), { done: true, value: undefined });
 
     const values: unknown[] = [];
     for await (const occurrence of await session.event(counted).subscribe({ a: 1, b: 2 })) values.push(occurrence.data);
@@ -291,33 +271,6 @@ test("event handles give occurrences as an async iterable, and reject start fail
       { key: "a", value: 1 },
       { key: "b", value: 2 },
     ]);
-  } finally {
-    await session.dispose();
-  }
-});
-
-test("return() cancels a subscription while next() waits, and that next() resolves done", async () => {
-  const feed = feedForPromises();
-  const session = await Handles.open(events, feed.layer, { target: "app" });
-  try {
-    const iterator = (await session.event(ticked).subscribe({}))[Symbol.asyncIterator]();
-    await feed.following(1);
-    const pending = iterator.next();
-    const returned = iterator.return?.();
-    assert.deepEqual(await pending, { done: true, value: undefined });
-    assert.deepEqual(await returned, { done: true, value: undefined });
-    await feed.following(0);
-
-    const controller = new AbortController();
-    const signalled = (await session.event(ticked).subscribe({}, { signal: controller.signal }))[Symbol.asyncIterator]();
-    const waiting = signalled.next();
-    controller.abort();
-    assert.deepEqual(await waiting, { done: true, value: undefined });
-
-    const open = (await session.event(ticked).subscribe({}))[Symbol.asyncIterator]();
-    const left = open.next();
-    await session.dispose();
-    assert.deepEqual(await left, { done: true, value: undefined });
   } finally {
     await session.dispose();
   }

@@ -5,6 +5,7 @@ import { cliMain, httpClient, mcpStdioMain, memoryAttachmentStore, runCli } from
 import { fileMarker } from "../../core-ts/test/file-marker.ts";
 import { forwardedFixture, HoldsThatIgnoreCancellation, options, WatchersThatIgnoreCancellation } from "../../core-ts/test/fixture.ts";
 import { fixture } from "../../core-ts/test/fixture-skills.ts";
+import { runLanguageAdapter } from "../../core-ts/test/language-adapter.ts";
 import { isObject } from "../src/json.ts";
 import { faultOptions, isFault } from "./broken-fixture.ts";
 
@@ -71,6 +72,12 @@ if (mode === "cli") {
   mcpStdioMain(fixture, { name: "fixture", version: "0.0.0", attachments: { store: memoryAttachmentStore() }, ...faultOptions(fault) });
 } else if (mode === "mcp-stdio-text-only") {
   mcpStdioMain(fixture, { name: "fixture", version: "0.0.0", attachments: { store: memoryAttachmentStore() }, ...faultOptions(fault), textOnly: fault !== "text-only-keeps-schema" });
+} else if (mode === "language") {
+  runLanguageAdapter({
+    sessionOptions: faultOptions(fault),
+    ignoreBufferLimit: fault === "language-no-truncation",
+    ...(fault === "language-wrong-error-name" ? { overrideErrorName: "Error" } : {}),
+  });
 } else {
   throw new Error(`Unknown mode: ${mode ?? "(none)"}`);
 }

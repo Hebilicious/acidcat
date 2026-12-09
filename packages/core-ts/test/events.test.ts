@@ -2,32 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { isOccurrence } from "@acid-cat/spec-ts";
-import { z } from "zod";
 
 import { CallFailureError, catalogOf, createSession, defineApp, defineCapability, defineEvent, ok, renderCatalog } from "../src/index.ts";
 import type { Occurrences } from "../src/index.ts";
-import { broken, clock, failing, hidden, read, readingChanged, sensorOptions, Sensors, sensorsApp, ticks, toJsonSchema } from "./sensors.ts";
+import { broken, hidden, readingChanged, sensorOptions, Sensors, sensorsApp, ticks, toJsonSchema } from "./sensors.ts";
 import { until } from "../../../test-support/until.ts";
 
 async function nextOf<Payload>(occurrences: Occurrences<Payload>) {
   const step = await occurrences.next();
   if (step.done === true) throw new Error("The subscription ended.");
   return step.value;
-}
-
-function burst(id: string, items: readonly { readonly data: { readonly n: number }; readonly truncated?: true }[]) {
-  const { promise: allBuffered, resolve } = Promise.withResolvers<void>();
-  const event = defineEvent({
-    id,
-    description: "Give each item at once.",
-    audience: ["app"],
-    payload: z.object({ n: z.number() }),
-    async *subscribe() {
-      yield* items;
-      resolve();
-    },
-  });
-  return { app: defineApp({ targets: { app: { surfaces: ["typescript"] } }, capabilities: [], events: [event] }), allBuffered };
 }
 
 const kindOf = (started: Occurrences<unknown> | { readonly kind: string }) => ("kind" in started ? started.kind : undefined);
@@ -68,16 +52,6 @@ test("an id that is both a capability and an event stops the catalog and the ses
   assert.throws(() => createSession(app, { target: "app", ...sensorOptions() }), /probe\.same/);
 });
 
-test("the catalog of a target has only its events, and the session gives their handles", () => {
-  const session = createSession(sensorsApp, { target: "app", ...sensorOptions() });
-  assert.equal(session.catalog.events?.["sensor.hidden"], undefined);
-  assert.deepEqual(session.catalog.events?.["sensor.ticks"]?.audience, ["app"]);
-  assert.deepEqual([...session.eventHandles.keys()].sort(), ["sensor.broken", "sensor.clock", "sensor.failing", "sensor.reading.changed", "sensor.threshold", "sensor.ticks"]);
-  const other = createSession(sensorsApp, { target: "other", ...sensorOptions() });
-  assert.deepEqual([...other.eventHandles.keys()], ["sensor.hidden"]);
-  assert.equal(other.catalog.events?.["sensor.ticks"], undefined);
-});
-
 test("a subscription gives each occurrence, with the members of the provider or the ones that the surface makes", async (t) => {
   const sensors = new Sensors();
   await using session = createSession(sensorsApp, { target: "app", ...sensorOptions(sensors) });
@@ -99,41 +73,21 @@ test("a subscription gives each occurrence, with the members of the provider or 
   assert.ok(!Number.isNaN(Date.parse(tick.timestamp)));
 });
 
-test("complete: the provider has no more occurrences, so next() resolves with done", async () => {
+test("session.eventHandle only subscribes to the event object that the session serves", async () => {
   await using session = createSession(sensorsApp, { target: "app", ...sensorOptions() });
-  const seen = [];
-  for await (const occurrence of await session.eventHandle(ticks).subscribe({})) seen.push(occurrence);
-  assert.equal(seen.length, 3);
-});
-
-test("start failures reject before the first occurrence: unknown-capability, invalid-input and cancelled", async () => {
-  const session = createSession(sensorsApp, { target: "app", ...sensorOptions() });
-  const handle = session.eventHandles.get("sensor.reading.changed");
-  assert.ok(handle !== undefined);
-  assert.equal(await failureKind(handle.subscribeExternal({ room: 7 })), "invalid-input");
   assert.equal(await failureKind(session.eventHandle(hidden).subscribe({})), "unknown-capability");
   const other = defineEvent({ id: "sensor.ticks", description: "Another object with the same id.", audience: ["app"], async *subscribe() {} });
   assert.equal(await failureKind(session.eventHandle(other).subscribe({})), "unknown-capability");
-  assert.deepEqual(await session.subscribe("sensor.hidden", {}), { kind: "unknown-capability", message: "There is no event sensor.hidden." });
-  assert.equal(await failureKind(handle.subscribeExternal({}, { signal: AbortSignal.abort() })), "cancelled");
-  await session.dispose();
-  assert.equal(await failureKind(handle.subscribeExternal({ room: 7 })), "cancelled");
-  assert.equal(await failureKind(session.eventHandle(ticks).subscribe({})), "cancelled");
 });
 
-test("maxAgeMs that is not an integer of 0 or more fails as invalid-input, after unknown-capability, in each way to subscribe", async () => {
+test("non-finite maxAgeMs values fail as invalid-input in each way to subscribe", async () => {
   const sensors = new Sensors();
   await using session = createSession(sensorsApp, { target: "app", ...sensorOptions(sensors) });
-  for (const maxAgeMs of [-5, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+  for (const maxAgeMs of [Number.NaN, Number.POSITIVE_INFINITY]) {
     assert.equal(kindOf(await session.subscribe("sensor.reading.changed", {}, { maxAgeMs })), "invalid-input", String(maxAgeMs));
-    assert.equal(kindOf(await session.subscribe("sensor.hidden", {}, { maxAgeMs })), "unknown-capability", String(maxAgeMs));
     assert.equal(await failureKind(session.eventHandle(readingChanged).subscribe({}, { maxAgeMs })), "invalid-input", String(maxAgeMs));
   }
-  assert.equal(kindOf(await session.subscribe("sensor.reading.changed", {}, { maxAgeMs: -5, signal: AbortSignal.abort() })), "cancelled");
   assert.equal(sensors.listeners, 0);
-  const started = await session.subscribe("sensor.reading.changed", {}, { maxAgeMs: 0 });
-  assert.ok(!("kind" in started));
-  await started.return();
 });
 
 test("a provider that throws when it starts fails as internal before the first occurrence", async () => {
@@ -158,80 +112,12 @@ test("a provider that throws when it starts fails as internal before the first o
   assert.deepEqual(defects, ["probe.throws"]);
 });
 
-test("an occurrence that the provider marks truncated keeps the mark, also when earlier occurrences wait in the buffer", async () => {
-  const { app, allBuffered } = burst("probe.gap", [{ data: { n: 1 } }, { data: { n: 2 }, truncated: true }, { data: { n: 3 } }]);
-  await using session = createSession(app, { target: "app", ...sensorOptions() });
-  const occurrences = await session.subscribe("probe.gap", {});
-  assert.ok(!("kind" in occurrences));
-  await allBuffered;
-  const read = [await nextOf(occurrences), await nextOf(occurrences), await nextOf(occurrences)];
-  assert.deepEqual(read.map((each) => [each.data, each.truncated]), [[{ n: 1 }, undefined], [{ n: 2 }, true], [{ n: 3 }, undefined]]);
-});
-
-test("a payload that does not agree with its schema, or a provider that throws, ends the iterator with internal, then done", async () => {
+test("a payload that does not agree with its schema ends the iterator with internal, then done", async () => {
   await using session = createSession(sensorsApp, { target: "app", ...sensorOptions() });
-  for (const event of [broken, failing]) {
-    const occurrences = await session.eventHandle(event).subscribe({});
-    assert.deepEqual((await nextOf(occurrences)).data, { room: "hall", celsius: 20 });
-    await assert.rejects(occurrences.next(), (error) => error instanceof CallFailureError && error.kind === "internal" && error.message === "The event failed.");
-    assert.deepEqual(await occurrences.next(), { done: true, value: undefined });
-  }
-});
-
-test("return() cancels while a next() waits: that next() resolves with done, and the provider stops", async (t) => {
-  const sensors = new Sensors();
-  await using session = createSession(sensorsApp, { target: "app", ...sensorOptions(sensors) });
-  const occurrences = await session.eventHandle(readingChanged).subscribe({});
-  await until(t, () => sensors.listeners, (listeners) => listeners === 1);
-  const pending = occurrences.next();
-  const returned = occurrences.return();
-  assert.deepEqual(await pending, { done: true, value: undefined });
-  assert.deepEqual(await returned, { done: true, value: undefined });
+  const occurrences = await session.eventHandle(broken).subscribe({});
+  assert.deepEqual((await nextOf(occurrences)).data, { room: "hall", celsius: 20 });
+  await assert.rejects(occurrences.next(), (error) => error instanceof CallFailureError && error.kind === "internal" && error.message === "The event failed.");
   assert.deepEqual(await occurrences.next(), { done: true, value: undefined });
-  await until(t, () => sensors.listeners, (listeners) => listeners === 0);
-});
-
-test("options.signal cancels one subscription, and the others continue", async (t) => {
-  const sensors = new Sensors();
-  await using session = createSession(sensorsApp, { target: "app", ...sensorOptions(sensors) });
-  const handle = session.eventHandle(readingChanged);
-  const controller = new AbortController();
-  const first = await handle.subscribe({}, { signal: controller.signal });
-  const second = await handle.subscribe({});
-  const third = await handle.subscribe({ room: "kitchen" });
-  await until(t, () => sensors.listeners, (listeners) => listeners === 3);
-  controller.abort();
-  assert.deepEqual(await first.next(), { done: true, value: undefined });
-  await until(t, () => sensors.listeners, (listeners) => listeners === 2);
-  sensors.emit("kitchen", 22);
-  assert.equal((await nextOf(second)).data.celsius, 22);
-  assert.equal((await nextOf(third)).data.celsius, 22);
-  assert.deepEqual(await session.handle(read).invokeExternal({}), { ok: true, value: { room: "kitchen", celsius: 22 } });
-});
-
-test("dispose ends each subscription as complete, and the providers stop", async (t) => {
-  const sensors = new Sensors();
-  const session = createSession(sensorsApp, { target: "app", ...sensorOptions(sensors) });
-  const first = await session.eventHandle(readingChanged).subscribe({});
-  const second = await session.eventHandle(clock).subscribe({});
-  await until(t, () => sensors.listeners, (listeners) => listeners === 1);
-  const pending = first.next();
-  await session.dispose();
-  assert.deepEqual(await pending, { done: true, value: undefined });
-  for (let step = await second.next(); step.done !== true; step = await second.next());
-  assert.equal(sensors.listeners, 0);
-});
-
-test("a slow client loses the oldest occurrences, and the next occurrence that it reads has truncated", async () => {
-  const { app, allBuffered } = burst("probe.burst", [0, 1, 2, 3, 4].map((n) => ({ data: { n } })));
-  await using session = createSession(app, { target: "app", ...sensorOptions(), bufferLimit: 2 });
-  const occurrences = await session.subscribe("probe.burst", {});
-  assert.ok(!("kind" in occurrences));
-  await allBuffered;
-  const third = await nextOf(occurrences);
-  assert.deepEqual([third.data, third.truncated], [{ n: 3 }, true]);
-  const fourth = await nextOf(occurrences);
-  assert.deepEqual([fourth.data, fourth.truncated], [{ n: 4 }, undefined]);
 });
 
 test("the cursor and maxAgeMs reach the provider, and a skipped occurrence gives truncated", async () => {

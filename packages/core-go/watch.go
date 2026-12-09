@@ -90,7 +90,16 @@ func (r *Watcher[T]) Snapshot() T {
 }
 
 func (r *Watcher[T]) Changed(ctx context.Context) bool {
+	return r.changedUntil(ctx, nil)
+}
+
+func (r *Watcher[T]) changedUntil(ctx context.Context, closing <-chan struct{}) bool {
 	for {
+		select {
+		case <-closing:
+			return false
+		default:
+		}
 		r.watch.mu.Lock()
 		r.mu.Lock()
 		if r.watch.version != r.seen {
@@ -111,6 +120,8 @@ func (r *Watcher[T]) Changed(ctx context.Context) bool {
 		select {
 		case <-ctx.Done():
 			return false
+		case <-closing:
+			return false
 		case <-ch:
 		}
 	}
@@ -118,7 +129,7 @@ func (r *Watcher[T]) Changed(ctx context.Context) bool {
 
 type stateSource interface {
 	snapshot() any
-	changed(ctx context.Context) bool
+	changed(ctx context.Context, closing <-chan struct{}) bool
 }
 
 type watchStateSource[T any] struct {
@@ -129,12 +140,13 @@ func (s *watchStateSource[T]) snapshot() any {
 	return mustToJSONValue(s.watcher.Snapshot())
 }
 
-func (s *watchStateSource[T]) changed(ctx context.Context) bool {
-	return s.watcher.Changed(ctx)
+func (s *watchStateSource[T]) changed(ctx context.Context, closing <-chan struct{}) bool {
+	return s.watcher.changedUntil(ctx, closing)
 }
 
 type StateWatch struct {
-	source stateSource
+	source  stateSource
+	closing <-chan struct{}
 }
 
 func (s *StateWatch) Snapshot() any {
@@ -142,5 +154,5 @@ func (s *StateWatch) Snapshot() any {
 }
 
 func (s *StateWatch) Changed(ctx context.Context) bool {
-	return s.source.changed(ctx)
+	return s.source.changed(ctx, s.closing)
 }

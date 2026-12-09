@@ -259,6 +259,11 @@ func TestConformCLIForwarded(t *testing.T) {
 	assertConforms(t, []string{"--cli", command, "--forwarded-cli", forwarded}, 25)
 }
 
+func TestConformLanguage(t *testing.T) {
+	command := fixtureBinaryPath + " language"
+	assertConforms(t, []string{"--language", command}, 9)
+}
+
 func TestConformServerStop(t *testing.T) {
 	command := fixtureBinaryPath + " serve-stop"
 	assertConforms(t, []string{"--stop-server", command}, 3)

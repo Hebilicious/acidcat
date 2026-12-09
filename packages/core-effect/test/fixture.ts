@@ -1,6 +1,6 @@
 import { callFailure, unavailable, AVAILABLE } from "@acid-cat/spec-ts";
 import type { Availability } from "@acid-cat/spec-ts";
-import { Context, Deferred, Effect, Layer, PubSub, Schema, SchemaTransformation, Stream, SubscriptionRef } from "effect";
+import { Context, Deferred, Effect, Layer, PubSub, Schema, Stream, SubscriptionRef } from "effect";
 
 import * as App from "../src/App.ts";
 import * as Capability from "../src/Capability.ts";
@@ -11,24 +11,13 @@ import * as Session from "../src/Session.ts";
 
 export class Switch extends Context.Service<Switch, SubscriptionRef.SubscriptionRef<Availability>>()("fixture/Switch") {}
 
+export class SwitchState extends Context.Service<SwitchState, SubscriptionRef.SubscriptionRef<{ readonly on: boolean }>>()("fixture/SwitchState") {}
+
 export const position = (on: boolean): Availability => (on ? AVAILABLE : unavailable("The switch is off."));
 
-const SwitchAvailability = Schema.Union([
-  Schema.Struct({ available: Schema.Literal(true) }),
-  Schema.Struct({ available: Schema.Literal(false), reason: Schema.String }),
-]);
+export const switchStateLayer = Layer.effect(SwitchState, SubscriptionRef.make<{ readonly on: boolean }>({ on: true }));
 
-const SwitchState = Schema.Struct({ on: Schema.Boolean }).pipe(
-  Schema.decodeTo(
-    SwitchAvailability,
-    SchemaTransformation.transform({
-      decode: ({ on }) => position(on),
-      encode: (availability) => ({ on: availability.available }),
-    }),
-  ),
-);
-
-export const switchLayer = Layer.effect(Switch, SubscriptionRef.make(position(true)));
+export const switchLayer = Layer.merge(Layer.effect(Switch, SubscriptionRef.make(position(true))), switchStateLayer);
 
 export class Holds extends Context.Service<
   Holds,
@@ -198,7 +187,7 @@ export function countedFixtureLayer() {
       () => Effect.sync(() => counts.released++),
     ),
   );
-  return { counts, layer: Layer.mergeAll(counted, holdsLayer(), watchersLayer(), startsLayer) };
+  return { counts, layer: Layer.mergeAll(counted, switchStateLayer, holdsLayer(), watchersLayer(), startsLayer) };
 }
 
 const Text = Schema.Struct({ text: Schema.String });
@@ -406,10 +395,11 @@ export const fixture = App.make({
       destructive: true,
       idempotent: true,
       input: Schema.Struct({ on: Schema.Boolean.annotate({ "x-mcp-header": "On" }) }),
-      state: { schema: SwitchState, value: Switch },
+      state: { schema: Schema.Struct({ on: Schema.Boolean }), value: SwitchState },
       run: ({ on }) =>
         Effect.gen(function* () {
           yield* SubscriptionRef.set(yield* Switch, position(on));
+          yield* SubscriptionRef.set(yield* SwitchState, { on });
           return null;
         }),
     }),

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -1328,6 +1329,9 @@ func main() {
 		}
 		mcp.ServeStdio(app, appCtx, opts)
 
+	case "language":
+		runLanguageAdapter(app, appCtx)
+
 	case "cli":
 		code := cli.RunCLIProcess(app, appCtx, cli.NewCLIOptions("fixture", "0.0.0"), args[1:])
 		os.Exit(code)
@@ -1409,6 +1413,367 @@ func main() {
 }
 
 func usageExit() {
-	fmt.Fprintln(os.Stderr, "Usage: fixture <catalog|serve|mcp-stdio|cli|cli-blocking|cli-finishing|cli-then-host|host-then-cli|cli-then-host-with-no-handler|cli-forwarded> [args]")
+	fmt.Fprintln(os.Stderr, "Usage: fixture <catalog|serve|mcp-stdio|language|cli|cli-blocking|cli-finishing|cli-then-host|host-then-cli|cli-then-host-with-no-handler|cli-forwarded> [args]")
 	os.Exit(2)
+}
+
+type subCmd struct {
+	req    string
+	cancel bool
+}
+
+type nextRes struct {
+	occ acidcat.Occurrence
+	ok  bool
+	err error
+}
+
+func runLanguageAdapter(app *acidcat.Application[*Fixture], appCtx *Fixture) {
+	var writeMu sync.Mutex
+	enc := json.NewEncoder(os.Stdout)
+	write := func(msg map[string]any) {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_ = enc.Encode(msg)
+	}
+
+	sessions := map[string]*acidcat.Session[*Fixture]{}
+	var callsMu sync.Mutex
+	calls := map[string]context.CancelFunc{}
+	subscriptions := map[string]chan subCmd{}
+	watches := map[string]func(){}
+	nextSession := 0
+
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var msg map[string]any
+		if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			continue
+		}
+		idNum, ok := msg["id"].(float64)
+		if !ok {
+			continue
+		}
+		id := int64(idNum)
+		op, _ := msg["op"].(string)
+
+		switch op {
+		case "hello":
+			write(map[string]any{"id": id, "language": "go"})
+
+		case "open":
+			target, _ := msg["target"].(string)
+			var opts []acidcat.SessionOption
+			if bl, ok := msg["bufferLimit"].(float64); ok {
+				opts = append(opts, acidcat.WithBufferLimit(int(bl)))
+			}
+			session := acidcat.OpenSession(app, target, appCtx, opts...)
+			nextSession++
+			sid := fmt.Sprintf("s%d", nextSession)
+			sessions[sid] = session
+			go func(s *acidcat.Session[*Fixture], sessionID string) {
+				<-s.Closing()
+				write(map[string]any{"event": "session_closing", "session": sessionID})
+			}(session, sid)
+			caps := session.CapabilityIDs()
+			if caps == nil {
+				caps = []string{}
+			}
+			evs := session.EventIDs()
+			if evs == nil {
+				evs = []string{}
+			}
+			isClosing := false
+			select {
+			case <-session.Closing():
+				isClosing = true
+			default:
+			}
+			write(map[string]any{
+				"id":           id,
+				"session":      sid,
+				"catalog":      session.Catalog(),
+				"capabilities": caps,
+				"events":       evs,
+				"closing":      isClosing,
+			})
+
+		case "close":
+			sid, _ := msg["session"].(string)
+			session := sessions[sid]
+			if session != nil {
+				session.Close()
+			}
+			isClosing := true
+			if session != nil {
+				select {
+				case <-session.Closing():
+					isClosing = true
+				default:
+					isClosing = false
+				}
+			}
+			write(map[string]any{"id": id, "closing": isClosing})
+
+		case "call":
+			sid, _ := msg["session"].(string)
+			capability, _ := msg["capability"].(string)
+			work, _ := msg["work"].(string)
+			input := msg["input"]
+			preCancelled, _ := msg["preCancelled"].(bool)
+			ctx, cancel := context.WithCancel(context.Background())
+			if preCancelled {
+				cancel()
+			}
+			callsMu.Lock()
+			calls[work] = cancel
+			callsMu.Unlock()
+			session := sessions[sid]
+			write(map[string]any{"id": id, "started": true})
+			go func() {
+				defer func() {
+					cancel()
+					callsMu.Lock()
+					delete(calls, work)
+					callsMu.Unlock()
+				}()
+				var outcome map[string]any
+				if session == nil {
+					outcome = map[string]any{"kind": "cancelled", "message": "Unknown session."}
+				} else {
+					outcome = session.Invoke(ctx, capability, input).ToJSON()
+				}
+				write(map[string]any{"event": "call_end", "work": work, "outcome": outcome})
+			}()
+
+		case "cancel":
+			work, _ := msg["work"].(string)
+			callsMu.Lock()
+			cancelCall := calls[work]
+			callsMu.Unlock()
+			if cancelCall != nil {
+				cancelCall()
+			} else if ch := subscriptions[work]; ch != nil {
+				select {
+				case ch <- subCmd{cancel: true}:
+				default:
+				}
+			}
+			write(map[string]any{"id": id, "ok": true})
+
+		case "availability":
+			sid, _ := msg["session"].(string)
+			capability, _ := msg["capability"].(string)
+			session := sessions[sid]
+			var avail any
+			if session != nil {
+				if a, ok := session.Availability(capability); ok {
+					avail = a.Members()
+				}
+			}
+			write(map[string]any{"id": id, "availability": avail})
+
+		case "watch_availability":
+			sid, _ := msg["session"].(string)
+			watchID, _ := msg["watch"].(string)
+			capability, _ := msg["capability"].(string)
+			session := sessions[sid]
+			stopCh := make(chan struct{})
+			var stopOnce sync.Once
+			watches[watchID] = func() { stopOnce.Do(func() { close(stopCh) }) }
+			write(map[string]any{"id": id, "ok": true})
+			if session != nil {
+				changes := session.AvailabilityChanges()
+				go func() {
+					for {
+						select {
+						case <-stopCh:
+							return
+						case _, ok := <-changes:
+							if !ok {
+								write(map[string]any{"event": "watch_end", "watch": watchID})
+								return
+							}
+							ev := map[string]any{"event": "availability_changed", "watch": watchID}
+							if capability != "" {
+								if a, ok := session.Availability(capability); ok {
+									ev["availability"] = a.Members()
+								}
+							}
+							write(ev)
+						}
+					}
+				}()
+			}
+
+		case "state":
+			sid, _ := msg["session"].(string)
+			capability, _ := msg["capability"].(string)
+			session := sessions[sid]
+			var sw *acidcat.StateWatch
+			if session != nil {
+				sw = session.State(capability)
+			}
+			if sw == nil {
+				write(map[string]any{"id": id, "hasState": false})
+			} else {
+				write(map[string]any{"id": id, "hasState": true, "snapshot": sw.Snapshot()})
+			}
+
+		case "watch_state":
+			sid, _ := msg["session"].(string)
+			capability, _ := msg["capability"].(string)
+			watchID, _ := msg["watch"].(string)
+			session := sessions[sid]
+			var sw *acidcat.StateWatch
+			if session != nil {
+				sw = session.State(capability)
+			}
+			watchCtx, watchCancel := context.WithCancel(context.Background())
+			watches[watchID] = watchCancel
+			write(map[string]any{"id": id, "ok": true})
+			if sw != nil {
+				go func() {
+					for sw.Changed(watchCtx) {
+						write(map[string]any{"event": "state_changed", "watch": watchID, "snapshot": sw.Snapshot()})
+					}
+					if watchCtx.Err() == nil {
+						write(map[string]any{"event": "watch_end", "watch": watchID})
+					}
+				}()
+			}
+
+		case "unwatch":
+			watchID, _ := msg["watch"].(string)
+			if stop, ok := watches[watchID]; ok {
+				stop()
+				delete(watches, watchID)
+			}
+			write(map[string]any{"id": id, "ok": true})
+
+		case "subscribe":
+			sid, _ := msg["session"].(string)
+			event, _ := msg["event"].(string)
+			work, _ := msg["work"].(string)
+			input := msg["input"]
+			cursor, _ := msg["cursor"].(string)
+			preCancelled, _ := msg["preCancelled"].(bool)
+			var subOpts acidcat.SubscribeOptions
+			subOpts.Cursor = cursor
+			if ma, ok := msg["maxAgeMs"].(float64); ok {
+				subOpts.MaxAgeMs = &ma
+			}
+			session := sessions[sid]
+			if session == nil {
+				write(map[string]any{
+					"id":      id,
+					"started": false,
+					"failure": map[string]any{"kind": "cancelled", "message": "Unknown session."},
+				})
+				continue
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			if preCancelled {
+				cancel()
+			}
+			occ, cf := session.Subscribe(ctx, event, input, subOpts)
+			cancel()
+			if cf != nil {
+				write(map[string]any{
+					"id":      id,
+					"started": false,
+					"failure": cf.ToJSON(),
+				})
+				continue
+			}
+			cmdCh := make(chan subCmd, 16)
+			subscriptions[work] = cmdCh
+			write(map[string]any{"id": id, "started": true})
+			go func(occurrences *acidcat.Occurrences, workID string, cmds chan subCmd) {
+				for cmd := range cmds {
+					if cmd.cancel {
+						occurrences.Cancel()
+						return
+					}
+					nextCtx, nextCancel := context.WithCancel(context.Background())
+					resCh := make(chan nextRes, 1)
+					go func() {
+						item, ok, err := occurrences.Next(nextCtx)
+						resCh <- nextRes{occ: item, ok: ok, err: err}
+					}()
+					select {
+					case res := <-resCh:
+						nextCancel()
+						if res.err != nil {
+							var callFail *acidcat.CallFailure
+							var failure map[string]any
+							if errors.As(res.err, &callFail) {
+								failure = callFail.ToJSON()
+							} else {
+								failure = map[string]any{"kind": "internal", "message": res.err.Error()}
+							}
+							write(map[string]any{
+								"event":   "next_result",
+								"work":    workID,
+								"req":     cmd.req,
+								"status":  "error",
+								"failure": failure,
+							})
+						} else if res.ok {
+							write(map[string]any{
+								"event":      "next_result",
+								"work":       workID,
+								"req":        cmd.req,
+								"status":     "value",
+								"occurrence": res.occ.ToJSON(),
+							})
+						} else {
+							write(map[string]any{
+								"event":  "next_result",
+								"work":   workID,
+								"req":    cmd.req,
+								"status": "done",
+							})
+						}
+					case nextCmd, ok := <-cmds:
+						nextCancel()
+						if !ok || nextCmd.cancel {
+							occurrences.Cancel()
+							<-resCh
+							write(map[string]any{
+								"event":  "next_result",
+								"work":   workID,
+								"req":    cmd.req,
+								"status": "abandoned",
+							})
+							return
+						}
+						<-resCh
+					}
+				}
+			}(occ, work, cmdCh)
+
+		case "next":
+			work, _ := msg["work"].(string)
+			req, _ := msg["req"].(string)
+			write(map[string]any{"id": id, "pending": true})
+			if ch := subscriptions[work]; ch != nil {
+				ch <- subCmd{req: req}
+			} else {
+				write(map[string]any{"event": "next_result", "work": work, "req": req, "status": "done"})
+			}
+		}
+	}
+
+	for _, stop := range watches {
+		stop()
+	}
+	for _, session := range sessions {
+		session.Close()
+	}
 }

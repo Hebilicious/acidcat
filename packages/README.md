@@ -37,7 +37,7 @@ When a test of a TypeScript package starts a program as a process, it starts the
 
 ### Two TypeScript cores
 
-Each core is complete in its own style, and neither wraps the other. Both serve the TypeScript surface and the four protocol surfaces (MCP, HTTP, CLI and WebMCP), take the fixed details from `@acid-cat/spec-ts`, write an application's catalog from its code, and pass every check of `acid-cat conform`. The [Rust core](#reference-implementation-in-rust) and the [Go core](#reference-implementation-in-go) have the same features, except WebMCP, which runs in a web page. They serve the [Rust surface](../spec/surfaces/rust.md) and the [Go surface](../spec/surfaces/go.md) in place of the TypeScript surface. All three language surfaces map the [programmatic surface](../spec/surfaces/programmatic.md).
+Each core is complete in its own style, and neither wraps the other. Both serve the TypeScript surface and the four protocol surfaces (MCP, HTTP, CLI and WebMCP), take the fixed details from `@acid-cat/spec-ts`, write an application's catalog from its code, and pass every check of `acid-cat conform`, including `--language`. The [Rust core](#reference-implementation-in-rust) and the [Go core](#reference-implementation-in-go) have the same features, except WebMCP, which runs in a web page. They serve the [Rust surface](../spec/surfaces/rust.md) and the [Go surface](../spec/surfaces/go.md) in place of the TypeScript surface, and pass `acid-cat conform --language` through their fixture adapters. All three language surfaces map the [programmatic surface](../spec/surfaces/programmatic.md).
 
 | | `@acid-cat/core-effect` | `@acid-cat/core-ts` |
 | --- | --- | --- |
