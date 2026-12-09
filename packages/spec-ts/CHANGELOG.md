@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.37.0...@acid-cat/spec-ts@0.38.0) (2026-12-09)
+
+
+### Bug Fixes
+
+* **cli:** auto-create generate output dirs, fix missing MCP uri error and trim deps ([#396](https://github.com/Hebilicious/acidcat/issues/396)) ([64b1e7b](https://github.com/Hebilicious/acidcat/commit/64b1e7b8552c00d6b2cde3fb798ea7a5d2056a57))
+
 ## [0.37.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.36.0...@acid-cat/spec-ts@0.37.0) (2026-12-09)
 
 
