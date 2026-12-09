@@ -6,7 +6,7 @@ sidebar:
   label: Rust core
 ---
 
-`acid-cat-core` is the core for Rust, on [Tokio](https://tokio.rs). It serves capabilities and events through the MCP, HTTP and CLI surfaces, and passes every `acid-cat conform` check for these three surfaces. You declare everything in code, and the core writes the catalog from it.
+`acid-cat-core` is the core for Rust, on [Tokio](https://tokio.rs). It serves capabilities and events through the Rust, MCP, HTTP and CLI surfaces, and passes every `acid-cat conform` check for these surfaces. You declare everything in code, and the core writes the catalog from it.
 
 ```sh
 cargo add acid-cat-core
@@ -14,7 +14,7 @@ cargo add acid-cat-core
 
 Each input, value, failure and payload is a Rust type that derives `serde` and `schemars::JsonSchema`. The core checks each one against the schema of its type.
 
-The Rust core has no WebMCP surface, because WebMCP runs in a web page. It has no language surface either: Rust code in the same process opens a `Session` with `Session::open(&app, target, context)`.
+The Rust core has no WebMCP surface, because WebMCP runs in a web page. Rust code in the same process opens a `Session` with `Session::open(&app, target, context)`, which serves the Rust surface.
 
 ## A complete example
 

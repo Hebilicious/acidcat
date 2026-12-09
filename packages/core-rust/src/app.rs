@@ -187,20 +187,32 @@ impl<T: Serialize + Send + Sync + 'static> StateSource for watch::Receiver<T> {
 pub(crate) type StateFn<C> = Arc<dyn Fn(&C) -> Box<dyn StateSource> + Send + Sync>;
 
 /// The state of a capability that a client observes (spec/invocation.md#state). Each value is a copy in its JSON form.
-pub struct StateWatch(Box<dyn StateSource>);
+pub struct StateWatch {
+    source: Box<dyn StateSource>,
+    closing: CancellationToken,
+}
 
 impl StateWatch {
-    pub(crate) fn new(source: Box<dyn StateSource>) -> Self {
-        StateWatch(source)
+    pub(crate) fn new(source: Box<dyn StateSource>, closing: CancellationToken) -> Self {
+        StateWatch { source, closing }
     }
 
     pub fn snapshot(&self) -> Value {
-        self.0.snapshot()
+        self.source.snapshot()
     }
 
-    /// Wait for the next change. The result is `false` when the source has no more changes.
+    /// Wait for the next change. The result is `false` when the session closes or the source has no more changes.
     pub async fn changed(&mut self) -> bool {
-        self.0.changed().await
+        if self.closing.is_cancelled() {
+            return false;
+        }
+        let cancelled = self.closing.cancelled();
+        let changed = self.source.changed();
+        futures::pin_mut!(cancelled, changed);
+        match futures::future::select(cancelled, changed).await {
+            futures::future::Either::Left(((), _)) => false,
+            futures::future::Either::Right((ok, _)) => ok,
+        }
     }
 }
 

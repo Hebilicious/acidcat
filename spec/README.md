@@ -67,6 +67,7 @@ Every document uses these terms with these meanings.
 | **Handle** | What a language surface gives for one capability. Through it, a client reads the availability and the state of the capability, and calls it. An **event handle** is what a language surface gives for one event. Through it, a client subscribes to the event. See [Programmatic surface](surfaces/programmatic.md) |
 | **Observable value** | A value that changes, in a language surface. A client reads the latest value, the **snapshot**. The surface tells the client after the value changes. The client can miss a value between two reads. State is an observable value, and availability usually is one. See [Programmatic surface](surfaces/programmatic.md#observable-values) |
 | **External call** | A call through a handle with an input that is not trusted. The handle validates the input. A **typed call** takes an input that is already decoded into the types of the language. An **external subscription** and a **typed subscription** are the same for an event handle |
+| **Language-surface adapter** | A process that translates JSON-line commands on standard input to one core's language surface and writes raw JSON-line observations to standard output, so `acid-cat conform` tests the language surface from outside. See [Conformance](conformance.md#language-surfaces) |
 
 ## Conventions
 

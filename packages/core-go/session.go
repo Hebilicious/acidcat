@@ -177,7 +177,7 @@ func (s *Session[C]) State(id string) *StateWatch {
 	if served.capability.definition.stateSource == nil {
 		return nil
 	}
-	return &StateWatch{source: served.capability.definition.stateSource(s.context)}
+	return &StateWatch{source: served.capability.definition.stateSource(s.context), closing: s.closing}
 }
 
 func (s *Session[C]) StateValue(ctx context.Context, id string) (any, *CallFailure) {

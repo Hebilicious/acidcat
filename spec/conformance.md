@@ -2,7 +2,7 @@
 
 Conformance is a test from outside. It uses the catalog and the behavior of each protocol surface. It does not look at the code. Thus an implementation that you write by hand, that you generate, or that uses a library is tested in the same way.
 
-`acid-cat conform` tests protocol surfaces, through the network, a terminal or a web page. A language surface serves code in the same process, so no outside test can reach it. The tests of each core test its language surface against the [programmatic surface](surfaces/programmatic.md).
+`acid-cat conform` tests protocol surfaces through the network, a terminal or a web page, and tests language surfaces through a [language-surface adapter](#language-surfaces) on standard input and standard output. Core tests also cover language-specific details such as static types and in-process copy isolation.
 
 `acid-cat check` tests a catalog. `acid-cat conform` tests a provider and its surfaces. Both come from [`@acid-cat/cli`](../packages/cli/README.md).
 
@@ -39,7 +39,7 @@ A provider and its surfaces conform for a target if, through each surface of the
 - each outcome and each kind of call failure has the form that the surface defines;
 - a remote surface rejects requests as [Remote surfaces](surfaces/README.md#remote-surfaces) tells.
 
-For a language surface, "the form that the surface defines" is the form of its mapping of the [programmatic surface](surfaces/programmatic.md). `acid-cat conform` checks these conditions through each protocol surface. The tests of a core check them through its language surfaces.
+For a language surface, "the form that the surface defines" is the form of its mapping of the [programmatic surface](surfaces/programmatic.md). `acid-cat conform` checks these conditions through each protocol surface and, with `--language`, through a language-surface adapter.
 
 ## The conformance fixture
 
@@ -116,7 +116,7 @@ The `mcp` target names the [skill](surfaces/mcp.md#skills) `fixture-guide`, and 
 ```sh
 acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] \
   --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <base url> --cli "<command>" \
-  [--forwarded-cli "<command>"] [--cli-blocking "<command>"] --webmcp <page url> \
+  [--forwarded-cli "<command>"] [--cli-blocking "<command>"] [--language "<command>"] --webmcp <page url> \
   [--context-http <url>] [--context-mcp <url>] [--context-token <token> --context-caller <name>] \
   [--allowed-origin <origin>] [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] \
   [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>] \
@@ -134,6 +134,8 @@ With `--forwarded-cli "<command>"`, conform starts its own controlled upstream H
 With `--context-http <url>` or `--context-mcp <url>` together with `--context-token <token>` and `--context-caller <name>`, conform tests per-request context on remote surfaces: `fixture.context` and `fixture.context.stream` receive the caller and target for `Authorization: Bearer <token>`, missing credentials get 401 with `WWW-Authenticate: Bearer` and `Content-Type: application/json` (or WebSocket close code 4401) and acquire no context, and each per-request context is released after the call, SSE stream, WebSocket connection or MCP stream ends.
 
 With `--cli-blocking "<command>"`, conform tests the interrupt grace period and the second-interrupt rule on Unix for a call (`fixture hold`) and a subscription (`watch fixture.watch`) that ignore cancellation: one `SIGINT` exits with code 130 after the interrupt grace period, and a second `SIGINT` with `FIXTURE_INTERRUPT_GRACE_MS=30000` exits promptly with code 130 after the blocking fixture writes `<marker>.cancelled`.
+
+With `--language "<command>"`, conform tests a core's language surface through a [language-surface adapter](#language-surfaces). It checks target catalog isolation and listing, call outcomes and call failures, validation and pre-cancellation before running, TypeScript handle error names (`TypeError` and `AbortError`), availability and state snapshots and change notifications, concurrent calls, cancellation, session closing, subscriptions (start failures, `maxAgeMs`, ordering, cursors, gaps, defects, concurrent isolation, cancellation while waiting, session closing and slow-consumer truncation), and property-based concurrency and cancellation isolation.
 
 Through MCP with each transport and through HTTP, it tests that `fixture.pages` with `count` 25 answers one page: the items 1 to 10 and `nextCursor: "10"`, and with the filter `parity = even` the items 2 to 20 and `nextCursor: "20"`. Through HTTP, it also tests `GET /capabilities/{id}/state` (status 200 with `{ "on": true }` and `{ "on": false }` for `fixture.switch.set`, and status 404 with `unknown-capability` for a capability with no state or outside the target) and `GET /capabilities/stream` (initial `availability` and `state` snapshots, live updates when `fixture.switch.set` toggles, and status 403 for a forbidden origin).
 
@@ -172,3 +174,31 @@ The MCP surface sends a heartbeat when the server has sent nothing on the stream
 So, over a connection, conform checks only what a client can see, and never fails a correct server: the heartbeat comes before the deadline of the test, and no sooner than `heartbeatMs` after conform sent the request, less 1 ms for the resolution of timers. The server cannot be silent for longer than the time since the request.
 
 The exact interval, `heartbeatMs` after the last message of the stream, is a property of each core. Each core tests it with a clock that the test controls: no heartbeat 1 ms before `heartbeatMs` of silence, a heartbeat at `heartbeatMs`, and the silence counts from the last message, not from the start of the stream.
+
+## Language surfaces
+
+`acid-cat conform --language "<command>"` starts one **language-surface adapter** process with standard input and standard output pipes. The process hosts one shared conformance fixture instance across every session that it opens. It makes no assertions: it translates each command to the core's language surface and reports raw observations.
+
+Both sides exchange UTF-8 JSON lines (one JSON object terminated by `\n`). Standard output carries protocol lines only, serialized through a single writer. All logs and defect output go to standard error.
+
+Every command from `conform` carries an integer `"id"` and a string `"op"`. Every command receives one matching reply with the same `"id"`. The adapter MUST write the reply for `"id"` before any asynchronous event carrying a `work`, `req` or `watch` id created by that command. The adapter reads standard input concurrently with pending calls and subscriptions. When standard input closes, the adapter closes open sessions and exits cleanly.
+
+1. **Handshake.**
+   - `{"id": 0, "op": "hello"}` replies `{"id": 0, "language": "typescript" | "rust" | "go"}`.
+   - `conform` derives expected language-surface rules from `language`: `"typescript"` has handle objects (`via: "external"`), `iterator.return()` (`how: "return"` resolves a waiting `next` as `"done"`), `TypeError` for `invalid-input` and `AbortError` for `cancelled`, and no `watch_end` on Observable close. `"rust"` and `"go"` use session methods, emit `watch_end` when a session closes, and report `"abandoned"` when `cancel` interrupts a waiting `next`.
+2. **Sessions.**
+   - `{"id": n, "op": "open", "target": "mcp" | "app", "bufferLimit"?: number}` replies `{"id": n, "session": "s1", "catalog": <JSON>, "capabilities": string[], "events": string[], "closing": boolean}`.
+   - When the session starts to close, the adapter emits `{"event": "session_closing", "session": "s1"}`.
+   - `{"id": n, "op": "close", "session": "s1"}` closes the session and replies `{"id": n, "closing": boolean}`.
+3. **Calls.**
+   - `{"id": n, "op": "call", "session": "s1", "capability": "<id>", "input": <JSON>, "work": "w1", "via"?: "session" | "external", "preCancelled"?: boolean}` replies `{"id": n, "started": true}`, then emits `{"event": "call_end", "work": "w1", "outcome": <Outcome JSON>, "errorName"?: string}` when the call settles. A handle-map surface without a handle for an unlisted id MAY report `{"kind": "no-handle"}`.
+   - `{"id": n, "op": "cancel", "work": "w1", "how"?: "cancel" | "return"}` cancels the call or subscription and replies `{"id": n, "ok": true}`.
+4. **Availability and state.**
+   - `{"id": n, "op": "availability", "session": "s1", "capability": "<id>"}` replies `{"id": n, "availability": {"available": true} | {"available": false, "reason": "..."} | null}`.
+   - `{"id": n, "op": "watch_availability", "session": "s1", "watch": "a1", "capability"?: "<id>"}` replies `{"id": n, "ok": true}`, emits `{"event": "availability_changed", "watch": "a1", "availability"?: ...}` on changes, and emits `{"event": "watch_end", "watch": "a1"}` when the stream or channel ends.
+   - `{"id": n, "op": "state", "session": "s1", "capability": "<id>"}` replies `{"id": n, "hasState": boolean, "snapshot"?: <JSON>}`.
+   - `{"id": n, "op": "watch_state", "session": "s1", "capability": "<id>", "watch": "st1"}` replies `{"id": n, "ok": true}`, emits `{"event": "state_changed", "watch": "st1", "snapshot": <JSON>}` on changes, and emits `{"event": "watch_end", "watch": "st1"}` when the watch ends.
+   - `{"id": n, "op": "unwatch", "watch": "<id>"}` stops watching and replies `{"id": n, "ok": true}`.
+5. **Subscriptions (explicit pull).**
+   - `{"id": n, "op": "subscribe", "session": "s1", "event": "<id>", "input": <JSON>, "cursor"?: string, "maxAgeMs"?: number, "work": "sub1", "via"?: "session" | "external", "preCancelled"?: boolean}` replies `{"id": n, "started": true}` or `{"id": n, "started": false, "failure": <CallFailure JSON> | {"kind": "no-handle"}, "errorName"?: string}`.
+   - `{"id": n, "op": "next", "work": "sub1", "req": "n1"}` replies `{"id": n, "pending": true}`, then emits `{"event": "next_result", "work": "sub1", "req": "n1", "status": "value", "occurrence": <JSON>}`, `"status": "done"`, `"status": "abandoned"`, or `"status": "error", "failure": <CallFailure JSON>, "errorName"?: string`.

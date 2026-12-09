@@ -134,6 +134,16 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
     assertConforms(await conform({ signal: t.signal, forwardedCli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts")] }), 5);
   });
 
+  test("through the language surface", { timeout }, async (t) => {
+    assertConforms(
+      await conform({
+        signal: t.signal,
+        language: [process.execPath, bundledProgram("test/fixture-language.ts")],
+      }),
+      10,
+    );
+  });
+
   test("when the server stops, open subscriptions end as complete", { timeout }, async (t) => {
     assertConforms(
       await conform({

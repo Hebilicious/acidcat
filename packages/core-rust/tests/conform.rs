@@ -251,6 +251,12 @@ fn through_the_command_line() {
 }
 
 #[test]
+fn through_the_language_surface() {
+    let command = format!("{} language", fixture().display());
+    assert_conforms(&["--language", &command], 9);
+}
+
+#[test]
 fn server_stop_ends_open_subscriptions_as_complete() {
     let command = format!("{} serve-stop", fixture().display());
     assert_conforms(&["--stop-server", &command], 3);

@@ -2,7 +2,6 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { availableParallelism } from "node:os";
 import { setTimeout as pause } from "node:timers/promises";
-import { isDeepStrictEqual } from "node:util";
 
 import fixtureJson from "../../conformance/fixture.acidcat.json" with { type: "json" };
 import { CALL_FAILURE_KINDS, isOccurrence, targetCatalog } from "@acid-cat/spec-ts";
@@ -269,8 +268,18 @@ export function expectToolHints(
   }
 }
 
+function normalizeJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeJson);
+  if (isObject(value)) {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, normalizeJson(value[key])]));
+  }
+  return value;
+}
+
 export function expectEqual(actual: unknown, expected: unknown, what: string): void {
-  if (!isDeepStrictEqual(actual, expected)) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  const a = JSON.stringify(normalizeJson(actual));
+  const b = JSON.stringify(normalizeJson(expected));
+  if (a !== b) throw new Error(`${what}: expected ${b}, got ${a}`);
 }
 
 export const sorted = (values: Iterable<string>): string[] => [...values].sort();

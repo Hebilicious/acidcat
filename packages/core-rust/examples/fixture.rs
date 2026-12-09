@@ -1333,6 +1333,9 @@ async fn main() {
             )
             .await;
         }
+        Some("language") => {
+            run_language_adapter(app, context).await;
+        }
         Some("cli") => {
             use acid_cat_core::cli::{CliOptions, run_cli_process};
             let code = run_cli_process(
@@ -1423,7 +1426,7 @@ async fn main() {
         }
         _ => {
             eprintln!(
-                "Usage: fixture <catalog|serve|mcp-stdio|cli|cli-blocking|cli-finishing|cli-then-host|cli-forwarded> [args]"
+                "Usage: fixture <catalog|serve|mcp-stdio|language|cli|cli-blocking|cli-finishing|cli-then-host|cli-forwarded> [args]"
             );
             std::process::exit(2);
         }
@@ -1511,4 +1514,402 @@ fn go_on_as_a_host() -> ! {
     let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
     eprintln!("still running");
     std::process::exit(0);
+}
+
+fn availability_json(availability: &Availability) -> Value {
+    match availability {
+        Availability::Available => json!({ "available": true }),
+        Availability::Unavailable { reason } => json!({ "available": false, "reason": reason }),
+    }
+}
+
+enum SubCmd {
+    Next { req: String },
+    Cancel,
+}
+
+async fn run_language_adapter(app: Arc<Application<Fixture>>, context: Arc<Fixture>) {
+    use acid_cat_core::{Session, SubscribeOptions};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
+    let writer = tokio::spawn(async move {
+        let mut stdout = tokio::io::stdout();
+        while let Some(value) = out_rx.recv().await {
+            if let Ok(text) = serde_json::to_string(&value) {
+                if stdout.write_all(text.as_bytes()).await.is_err()
+                    || stdout.write_all(b"\n").await.is_err()
+                    || stdout.flush().await.is_err()
+                {
+                    break;
+                }
+            }
+        }
+    });
+
+    let mut sessions: HashMap<String, Session<Fixture>> = HashMap::new();
+    let calls: Arc<Mutex<HashMap<String, CancellationToken>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let mut subscriptions: HashMap<String, mpsc::UnboundedSender<SubCmd>> = HashMap::new();
+    let mut watches: HashMap<String, CancellationToken> = HashMap::new();
+    let mut next_session: u64 = 0;
+
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let Some(id) = msg.get("id").and_then(Value::as_i64) else {
+            continue;
+        };
+        let Some(op) = msg.get("op").and_then(Value::as_str) else {
+            continue;
+        };
+
+        match op {
+            "hello" => {
+                let _ = out_tx.send(json!({ "id": id, "language": "rust" }));
+            }
+            "open" => {
+                let target = msg.get("target").and_then(Value::as_str).unwrap_or("");
+                let buffer_limit = msg
+                    .get("bufferLimit")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok());
+                let session = match buffer_limit {
+                    Some(limit) => Session::with_buffer_limit(&app, target, context.clone(), limit),
+                    None => Session::open(&app, target, context.clone()),
+                };
+                next_session += 1;
+                let sid = format!("s{next_session}");
+                let closing = session.closing().clone();
+                let closing_out = out_tx.clone();
+                let closing_sid = sid.clone();
+                tokio::spawn(async move {
+                    closing.cancelled().await;
+                    let _ = closing_out
+                        .send(json!({ "event": "session_closing", "session": closing_sid }));
+                });
+                let reply = json!({
+                    "id": id,
+                    "session": sid,
+                    "catalog": session.catalog(),
+                    "capabilities": session.capability_ids(),
+                    "events": session.event_ids(),
+                    "closing": session.closing().is_cancelled(),
+                });
+                sessions.insert(sid, session);
+                let _ = out_tx.send(reply);
+            }
+            "close" => {
+                let sid = msg.get("session").and_then(Value::as_str).unwrap_or("");
+                let closing = if let Some(session) = sessions.get(sid) {
+                    session.close();
+                    session.closing().is_cancelled()
+                } else {
+                    true
+                };
+                let _ = out_tx.send(json!({ "id": id, "closing": closing }));
+            }
+            "call" => {
+                let sid = msg.get("session").and_then(Value::as_str).unwrap_or("");
+                let capability = msg
+                    .get("capability")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let work = msg
+                    .get("work")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let input = msg.get("input").cloned().unwrap_or(Value::Null);
+                let pre_cancelled = msg
+                    .get("preCancelled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let token = CancellationToken::new();
+                if pre_cancelled {
+                    token.cancel();
+                }
+                calls.lock().unwrap().insert(work.clone(), token.clone());
+                let session = sessions.get(sid).cloned();
+                let _ = out_tx.send(json!({ "id": id, "started": true }));
+                let out = out_tx.clone();
+                let calls_ref = calls.clone();
+                tokio::spawn(async move {
+                    let outcome = match session {
+                        Some(session) => session.invoke(&capability, input, &token).await.to_json(),
+                        None => json!({ "kind": "cancelled", "message": "Unknown session." }),
+                    };
+                    calls_ref.lock().unwrap().remove(&work);
+                    let _ =
+                        out.send(json!({ "event": "call_end", "work": work, "outcome": outcome }));
+                });
+            }
+            "cancel" => {
+                let work = msg.get("work").and_then(Value::as_str).unwrap_or("");
+                if let Some(token) = calls.lock().unwrap().get(work).cloned() {
+                    token.cancel();
+                } else if let Some(sub_tx) = subscriptions.get(work) {
+                    let _ = sub_tx.send(SubCmd::Cancel);
+                }
+                let _ = out_tx.send(json!({ "id": id, "ok": true }));
+            }
+            "availability" => {
+                let sid = msg.get("session").and_then(Value::as_str).unwrap_or("");
+                let capability = msg.get("capability").and_then(Value::as_str).unwrap_or("");
+                let avail = sessions
+                    .get(sid)
+                    .and_then(|s| s.availability(capability))
+                    .map(|a| availability_json(&a))
+                    .unwrap_or(Value::Null);
+                let _ = out_tx.send(json!({ "id": id, "availability": avail }));
+            }
+            "watch_availability" => {
+                let sid = msg.get("session").and_then(Value::as_str).unwrap_or("");
+                let watch = msg
+                    .get("watch")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let capability = msg
+                    .get("capability")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let session = sessions.get(sid).cloned();
+                let stop = CancellationToken::new();
+                watches.insert(watch.clone(), stop.clone());
+                let _ = out_tx.send(json!({ "id": id, "ok": true }));
+                if let Some(session) = session {
+                    let mut rx = session.availability_changes();
+                    let out = out_tx.clone();
+                    tokio::spawn(async move {
+                        loop {
+                            tokio::select! {
+                                () = stop.cancelled() => break,
+                                item = rx.recv() => match item {
+                                    Some(()) => {
+                                        let mut event = json!({ "event": "availability_changed", "watch": watch });
+                                        if let Some(cap) = capability.as_deref()
+                                            && let Some(avail) = session.availability(cap)
+                                        {
+                                            event["availability"] = availability_json(&avail);
+                                        }
+                                        let _ = out.send(event);
+                                    }
+                                    None => {
+                                        let _ = out.send(json!({ "event": "watch_end", "watch": watch }));
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+            "state" => {
+                let sid = msg.get("session").and_then(Value::as_str).unwrap_or("");
+                let capability = msg.get("capability").and_then(Value::as_str).unwrap_or("");
+                match sessions.get(sid).and_then(|s| s.state(capability)) {
+                    Some(sw) => {
+                        let _ = out_tx
+                            .send(json!({ "id": id, "hasState": true, "snapshot": sw.snapshot() }));
+                    }
+                    None => {
+                        let _ = out_tx.send(json!({ "id": id, "hasState": false }));
+                    }
+                }
+            }
+            "watch_state" => {
+                let sid = msg.get("session").and_then(Value::as_str).unwrap_or("");
+                let capability = msg.get("capability").and_then(Value::as_str).unwrap_or("");
+                let watch = msg
+                    .get("watch")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let sw = sessions.get(sid).and_then(|s| s.state(capability));
+                let stop = CancellationToken::new();
+                watches.insert(watch.clone(), stop.clone());
+                let _ = out_tx.send(json!({ "id": id, "ok": true }));
+                if let Some(mut sw) = sw {
+                    let out = out_tx.clone();
+                    tokio::spawn(async move {
+                        loop {
+                            tokio::select! {
+                                () = stop.cancelled() => break,
+                                changed = sw.changed() => {
+                                    if changed {
+                                        let _ = out.send(json!({ "event": "state_changed", "watch": watch, "snapshot": sw.snapshot() }));
+                                    } else {
+                                        let _ = out.send(json!({ "event": "watch_end", "watch": watch }));
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+            "unwatch" => {
+                let watch = msg.get("watch").and_then(Value::as_str).unwrap_or("");
+                if let Some(stop) = watches.remove(watch) {
+                    stop.cancel();
+                }
+                let _ = out_tx.send(json!({ "id": id, "ok": true }));
+            }
+            "subscribe" => {
+                let sid = msg.get("session").and_then(Value::as_str).unwrap_or("");
+                let event = msg.get("event").and_then(Value::as_str).unwrap_or("");
+                let work = msg
+                    .get("work")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let input = msg.get("input").cloned().unwrap_or(Value::Null);
+                let cursor = msg.get("cursor").and_then(Value::as_str).map(str::to_owned);
+                let max_age_ms = msg.get("maxAgeMs").and_then(Value::as_f64);
+                let pre_cancelled = msg
+                    .get("preCancelled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let cancel = CancellationToken::new();
+                if pre_cancelled {
+                    cancel.cancel();
+                }
+                let Some(session) = sessions.get(sid) else {
+                    let _ = out_tx.send(json!({
+                        "id": id,
+                        "started": false,
+                        "failure": { "kind": "cancelled", "message": "Unknown session." },
+                    }));
+                    continue;
+                };
+                match session.subscribe(
+                    event,
+                    input,
+                    SubscribeOptions {
+                        cursor,
+                        max_age_ms,
+                        cancel,
+                    },
+                ) {
+                    Ok(mut occ) => {
+                        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<SubCmd>();
+                        subscriptions.insert(work.clone(), cmd_tx);
+                        let _ = out_tx.send(json!({ "id": id, "started": true }));
+                        let out = out_tx.clone();
+                        tokio::spawn(async move {
+                            while let Some(cmd) = cmd_rx.recv().await {
+                                match cmd {
+                                    SubCmd::Cancel => {
+                                        occ.cancel();
+                                        break;
+                                    }
+                                    SubCmd::Next { req } => {
+                                        tokio::select! {
+                                            biased;
+                                            res = occ.next() => {
+                                                match res {
+                                                    Some(Ok(occurrence)) => {
+                                                        let _ = out.send(json!({
+                                                            "event": "next_result",
+                                                            "work": work,
+                                                            "req": req,
+                                                            "status": "value",
+                                                            "occurrence": occurrence.to_json(),
+                                                        }));
+                                                    }
+                                                    Some(Err(failure)) => {
+                                                        let _ = out.send(json!({
+                                                            "event": "next_result",
+                                                            "work": work,
+                                                            "req": req,
+                                                            "status": "error",
+                                                            "failure": failure.to_json(),
+                                                        }));
+                                                    }
+                                                    None => {
+                                                        let _ = out.send(json!({
+                                                            "event": "next_result",
+                                                            "work": work,
+                                                            "req": req,
+                                                            "status": "done",
+                                                        }));
+                                                    }
+                                                }
+                                            }
+                                            next_cmd = cmd_rx.recv() => {
+                                                if matches!(next_cmd, Some(SubCmd::Cancel) | None) {
+                                                    occ.cancel();
+                                                    let _ = out.send(json!({
+                                                        "event": "next_result",
+                                                        "work": work,
+                                                        "req": req,
+                                                        "status": "abandoned",
+                                                    }));
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    Err(failure) => {
+                        let _ = out_tx.send(json!({
+                            "id": id,
+                            "started": false,
+                            "failure": failure.to_json(),
+                        }));
+                    }
+                }
+            }
+            "next" => {
+                let work = msg
+                    .get("work")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let req = msg
+                    .get("req")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let _ = out_tx.send(json!({ "id": id, "pending": true }));
+                if let Some(sub_tx) = subscriptions.get(&work) {
+                    if sub_tx.send(SubCmd::Next { req: req.clone() }).is_err() {
+                        let _ = out_tx.send(json!({
+                            "event": "next_result",
+                            "work": work,
+                            "req": req,
+                            "status": "done",
+                        }));
+                    }
+                } else {
+                    let _ = out_tx.send(json!({
+                        "event": "next_result",
+                        "work": work,
+                        "req": req,
+                        "status": "done",
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for stop in watches.values() {
+        stop.cancel();
+    }
+    for session in sessions.values() {
+        session.close();
+    }
+    drop(out_tx);
+    let _ = writer.await;
 }
