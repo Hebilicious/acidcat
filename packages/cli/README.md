@@ -173,4 +173,4 @@ The command line is an [Effect](https://effect.website) program built on `effect
 | `conformance/` | The conformance fixture, in Pkl and in JSON, and the files of its skills in `skills/` |
 | `test/` | Tests. Run them with `moon run cli:test` |
 | `test/fixtures/` | The test catalog: a bakery, in canonical form, with capabilities and an event |
-| `test/fixtures/rejected/` | Catalogs that `check` must reject, written by hand |
+| `../catalog/testdata/invalid.json` | Invalid catalogs that `check` and the catalog libraries must reject |

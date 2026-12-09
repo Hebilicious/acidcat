@@ -1,0 +1,5 @@
+// pkl eval fails with: Type constraint `isDistinct` violated.
+amends "../Catalog.pkl"
+
+targets { ["cli"] { surfaces { "cli"; "cli" } } }
+capabilities {}

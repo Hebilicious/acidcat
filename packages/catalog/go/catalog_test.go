@@ -2,9 +2,11 @@ package catalog_test
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,45 +52,133 @@ func TestWritesGoIntegersAbove2To53AsFloats(t *testing.T) {
 	}
 }
 
-func TestReportsTheRulesACatalogBreaks(t *testing.T) {
-	c := catalog.New("", "").
-		Target("cli", catalog.Target{Surfaces: []string{"cli"}}).
-		Capability("Bad.Id", catalog.Capability{Description: "x"}).
-		Capability("a.b", catalog.Capability{Description: "y", Audience: []string{"clii"}}).
-		Capability("a.c", catalog.Capability{Description: "z", Input: catalog.Schema{"type": "string"}}).
-		Capability("a.d", catalog.Capability{Description: "w", Output: catalog.Schema{"$ref": "#/$defs/Nope"}})
-	want := []string{
-		"the id Bad.Id is malformed",
-		"a.b names the undeclared target clii",
-		"a.c input does not describe an object",
-		"a.d references #/$defs/Nope, which is not a type",
-	}
-	if got := c.Validate(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-	if _, err := c.Render(); err == nil || !strings.Contains(err.Error(), "does not conform") {
-		t.Fatalf("Render should refuse a catalog that breaks a rule, got %v", err)
-	}
+type invalidCase struct {
+	Name          string           `json:"name"`
+	BooleanSchema bool             `json:"booleanSchema"`
+	Document      *invalidDocument `json:"document"`
+	Ops           []invalidCaseOp  `json:"ops"`
+	LibraryErrors []string         `json:"libraryErrors"`
 }
 
-func TestReportsTheRulesAnEventBreaks(t *testing.T) {
-	c := catalog.New("", "").Target("cli", catalog.Target{Surfaces: []string{"cli"}})
-	name := c.Type("Name", catalog.Schema{"type": "string"})
-	c.
-		Capability("a.b", catalog.Capability{Description: "x"}).
-		Event("a.b", catalog.Event{Description: "y"}).
-		Event("a.c", catalog.Event{Description: "z", Audience: []string{"clii"}, Input: catalog.Schema{"type": "string"}}).
-		Event("a.d", catalog.Event{Description: "w", Payload: name}).
-		Event("a.e", catalog.Event{Description: "v", Payload: catalog.Schema{"type": "object", "$defs": catalog.Schema{}}})
-	want := []string{
-		"a.b is both a capability and an event",
-		"a.c names the undeclared target clii",
-		"a.c input does not describe an object",
-		"a.d payload does not describe an object",
-		"a.e carries its own $defs; declare shared types with Type",
+type invalidDocument struct {
+	Targets      map[string]invalidTarget     `json:"targets"`
+	Defs         map[string]catalog.Schema    `json:"$defs"`
+	Capabilities map[string]invalidCapability `json:"capabilities"`
+	Events       map[string]invalidEvent      `json:"events"`
+}
+
+type invalidTarget struct {
+	Surfaces []string `json:"surfaces"`
+}
+
+type invalidCapability struct {
+	Description string                    `json:"description"`
+	Audience    []string                  `json:"audience"`
+	Input       catalog.Schema            `json:"input"`
+	Output      catalog.Schema            `json:"output"`
+	State       catalog.Schema            `json:"state"`
+	Failures    map[string]catalog.Schema `json:"failures"`
+}
+
+type invalidEvent struct {
+	Description string         `json:"description"`
+	Audience    []string       `json:"audience"`
+	Input       catalog.Schema `json:"input"`
+	Payload     catalog.Schema `json:"payload"`
+}
+
+type invalidCaseOp struct {
+	Kind        string         `json:"kind"`
+	Name        string         `json:"name"`
+	Surfaces    []string       `json:"surfaces"`
+	Schema      catalog.Schema `json:"schema"`
+	Description string         `json:"description"`
+	Audience    []string       `json:"audience"`
+}
+
+func TestReportsTheSharedInvalidCatalogCases(t *testing.T) {
+	raw, err := os.ReadFile("../testdata/invalid.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := c.Validate(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %q, want %q", got, want)
+	var envelope struct {
+		Cases []json.RawMessage `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range envelope.Cases {
+		var meta struct {
+			Name          string   `json:"name"`
+			BooleanSchema bool     `json:"booleanSchema"`
+			LibraryErrors []string `json:"libraryErrors"`
+		}
+		if err := json.Unmarshal(entry, &meta); err != nil {
+			t.Fatal(err)
+		}
+		if len(meta.LibraryErrors) == 0 || meta.BooleanSchema {
+			continue
+		}
+		var tc invalidCase
+		if err := json.Unmarshal(entry, &tc); err != nil {
+			t.Fatalf("%s: %v", meta.Name, err)
+		}
+		t.Run(tc.Name, func(t *testing.T) {
+			c := catalog.New("", "")
+			if len(tc.Ops) > 0 {
+				for _, op := range tc.Ops {
+					switch op.Kind {
+					case "target":
+						c.Target(op.Name, catalog.Target{Surfaces: op.Surfaces})
+					case "type":
+						c.Type(op.Name, op.Schema)
+					case "capability":
+						c.Capability(op.Name, catalog.Capability{Description: op.Description, Audience: op.Audience})
+					case "event":
+						c.Event(op.Name, catalog.Event{Description: op.Description, Audience: op.Audience})
+					default:
+						t.Fatalf("unsupported op kind %q", op.Kind)
+					}
+				}
+			} else if tc.Document != nil {
+				for _, name := range slices.Sorted(maps.Keys(tc.Document.Targets)) {
+					c.Target(name, catalog.Target{Surfaces: tc.Document.Targets[name].Surfaces})
+				}
+				for _, name := range slices.Sorted(maps.Keys(tc.Document.Defs)) {
+					c.Type(name, tc.Document.Defs[name])
+				}
+				for _, id := range slices.Sorted(maps.Keys(tc.Document.Capabilities)) {
+					cap := tc.Document.Capabilities[id]
+					c.Capability(id, catalog.Capability{
+						Description: cap.Description,
+						Audience:    cap.Audience,
+						Input:       cap.Input,
+						Output:      cap.Output,
+						State:       cap.State,
+						Failures:    cap.Failures,
+					})
+				}
+				for _, id := range slices.Sorted(maps.Keys(tc.Document.Events)) {
+					ev := tc.Document.Events[id]
+					c.Event(id, catalog.Event{
+						Description: ev.Description,
+						Audience:    ev.Audience,
+						Input:       ev.Input,
+						Payload:     ev.Payload,
+					})
+				}
+			}
+			want := make([]string, len(tc.LibraryErrors))
+			for i, message := range tc.LibraryErrors {
+				want[i] = strings.ReplaceAll(message, "{typeFn}", "Type")
+			}
+			if got := c.Validate(); !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+			if _, err := c.Render(); err == nil || !strings.Contains(err.Error(), "does not conform") {
+				t.Fatalf("Render should refuse a catalog that breaks a rule, got %v", err)
+			}
+		})
 	}
 }
 

@@ -131,178 +131,171 @@ fn refuses_filters_for_an_item_schema_with_no_filterable_field() {
     );
 }
 
-#[test]
-fn reports_the_rules_a_catalog_breaks() {
+fn string_list(value: Option<&serde_json::Value>) -> Vec<String> {
+    value
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| item.as_str().expect("a string item").to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn build_catalog_from_document(document: &serde_json::Value) -> Catalog {
     let mut catalog = Catalog::new(None, None);
+    if let Some(targets) = document
+        .get("targets")
+        .and_then(serde_json::Value::as_object)
+    {
+        for (name, target) in targets {
+            catalog.target(
+                name,
+                Target {
+                    surfaces: string_list(target.get("surfaces")),
+                    ..Target::default()
+                },
+            );
+        }
+    }
+    if let Some(defs) = document.get("$defs").and_then(serde_json::Value::as_object) {
+        for (name, schema) in defs {
+            catalog.r#type(name, schema.clone());
+        }
+    }
+    if let Some(capabilities) = document
+        .get("capabilities")
+        .and_then(serde_json::Value::as_object)
+    {
+        for (id, entry) in capabilities {
+            let failures = entry
+                .get("failures")
+                .and_then(serde_json::Value::as_object)
+                .map(|map| {
+                    map.iter()
+                        .map(|(tag, schema)| (tag.clone(), schema.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            catalog.capability(
+                id,
+                Capability {
+                    description: entry["description"]
+                        .as_str()
+                        .expect("a capability description")
+                        .to_owned(),
+                    audience: string_list(entry.get("audience")),
+                    input: entry.get("input").cloned(),
+                    output: entry.get("output").cloned(),
+                    state: entry.get("state").cloned(),
+                    failures,
+                    ..Capability::default()
+                },
+            );
+        }
+    }
+    if let Some(events) = document
+        .get("events")
+        .and_then(serde_json::Value::as_object)
+    {
+        for (id, entry) in events {
+            catalog.event(
+                id,
+                Event {
+                    description: entry["description"]
+                        .as_str()
+                        .expect("an event description")
+                        .to_owned(),
+                    audience: string_list(entry.get("audience")),
+                    input: entry.get("input").cloned(),
+                    payload: entry.get("payload").cloned(),
+                },
+            );
+        }
+    }
     catalog
-        .target(
-            "cli",
-            Target {
-                surfaces: vec!["cli".into()],
-                ..Target::default()
-            },
-        )
-        .capability(
-            "Bad.Id",
-            Capability {
-                description: "x".into(),
-                ..Capability::default()
-            },
-        )
-        .capability(
-            "a.b",
-            Capability {
-                description: "y".into(),
-                audience: vec!["clii".into()],
-                ..Capability::default()
-            },
-        )
-        .capability(
-            "a.c",
-            Capability {
-                description: "z".into(),
-                input: Some(json!({ "type": "string" })),
-                ..Capability::default()
-            },
-        )
-        .capability(
-            "a.d",
-            Capability {
-                description: "w".into(),
-                output: Some(json!({ "$ref": "#/$defs/Nope" })),
-                ..Capability::default()
-            },
-        );
-    assert_eq!(
-        catalog.validate(),
-        [
-            "the id Bad.Id is malformed",
-            "a.b names the undeclared target clii",
-            "a.c input does not describe an object",
-            "a.d references #/$defs/Nope, which is not a type",
-        ]
-    );
-    assert!(catalog.render().is_err());
+}
+
+fn build_catalog_from_ops(ops: &[serde_json::Value]) -> Catalog {
+    let mut catalog = Catalog::new(None, None);
+    for op in ops {
+        let name = op["name"].as_str().expect("op name");
+        match op["kind"].as_str().expect("op kind") {
+            "target" => {
+                catalog.target(
+                    name,
+                    Target {
+                        surfaces: string_list(op.get("surfaces")),
+                        ..Target::default()
+                    },
+                );
+            }
+            "type" => {
+                catalog.r#type(name, op["schema"].clone());
+            }
+            "capability" => {
+                catalog.capability(
+                    name,
+                    Capability {
+                        description: op["description"]
+                            .as_str()
+                            .expect("op description")
+                            .to_owned(),
+                        audience: string_list(op.get("audience")),
+                        ..Capability::default()
+                    },
+                );
+            }
+            "event" => {
+                catalog.event(
+                    name,
+                    Event {
+                        description: op["description"]
+                            .as_str()
+                            .expect("op description")
+                            .to_owned(),
+                        audience: string_list(op.get("audience")),
+                        ..Event::default()
+                    },
+                );
+            }
+            kind => panic!("unsupported op kind: {kind}"),
+        }
+    }
+    catalog
 }
 
 #[test]
-fn reports_the_rules_an_event_breaks() {
-    let mut catalog = Catalog::new(None, None);
-    catalog.target(
-        "cli",
-        Target {
-            surfaces: vec!["cli".into()],
-            ..Target::default()
-        },
-    );
-    let name = catalog.r#type("Name", json!({ "type": "string" }));
-    catalog
-        .capability(
-            "a.b",
-            Capability {
-                description: "x".into(),
-                ..Capability::default()
-            },
-        )
-        .event(
-            "a.b",
-            Event {
-                description: "y".into(),
-                ..Event::default()
-            },
-        )
-        .event(
-            "a.c",
-            Event {
-                description: "z".into(),
-                audience: vec!["clii".into()],
-                input: Some(json!({ "type": "string" })),
-                ..Event::default()
-            },
-        )
-        .event(
-            "a.d",
-            Event {
-                description: "w".into(),
-                payload: Some(name),
-                ..Event::default()
-            },
-        )
-        .event(
-            "a.e",
-            Event {
-                description: "v".into(),
-                payload: Some(json!({ "type": "object", "$defs": {} })),
-                ..Event::default()
-            },
-        );
-    assert_eq!(
-        catalog.validate(),
-        [
-            "a.b is both a capability and an event",
-            "a.c names the undeclared target clii",
-            "a.c input does not describe an object",
-            "a.d payload does not describe an object",
-            "a.e carries its own $defs; declare shared types with r#type()",
-        ]
-    );
-}
-
-#[test]
-fn reports_a_boolean_schema() {
-    let mut catalog = Catalog::new(None, None);
-    catalog.target(
-        "cli",
-        Target {
-            surfaces: vec!["cli".into()],
-            ..Target::default()
-        },
-    );
-    catalog.r#type("Anything", json!(true));
-    catalog
-        .capability(
-            "a.b",
-            Capability {
-                description: "x".into(),
-                input: Some(json!(true)),
-                output: Some(json!(true)),
-                failures: vec![("Gone".into(), json!(false))],
-                state: Some(json!(true)),
-                ..Capability::default()
-            },
-        )
-        .event(
-            "a.c",
-            Event {
-                description: "y".into(),
-                input: Some(json!(false)),
-                payload: Some(json!(true)),
-                ..Event::default()
-            },
-        )
-        .capability(
-            "a.d",
-            Capability {
-                description: "z".into(),
-                output: Some(
-                    json!({ "type": "object", "additionalProperties": false, "items": true }),
-                ),
-                ..Capability::default()
-            },
-        );
-    assert_eq!(
-        catalog.validate(),
-        [
-            "the type Anything is not a JSON object",
-            "a.b input is not a JSON object",
-            "a.b output is not a JSON object",
-            "a.b state is not a JSON object",
-            "a.b failure Gone is not a JSON object",
-            "a.c input is not a JSON object",
-            "a.c payload is not a JSON object",
-        ]
-    );
-    assert!(catalog.render().is_err());
+fn reports_the_shared_invalid_catalog_cases() {
+    let file: serde_json::Value =
+        serde_json::from_str(&testdata("invalid.json")).expect("invalid.json is JSON");
+    let cases = file["cases"].as_array().expect("cases is an array");
+    for entry in cases {
+        let Some(errors) = entry
+            .get("libraryErrors")
+            .and_then(serde_json::Value::as_array)
+        else {
+            continue;
+        };
+        let name = entry["name"].as_str().expect("case name");
+        let expected: Vec<String> = errors
+            .iter()
+            .map(|error| {
+                error
+                    .as_str()
+                    .expect("error string")
+                    .replace("{typeFn}", "r#type()")
+            })
+            .collect();
+        let catalog = if let Some(ops) = entry.get("ops").and_then(serde_json::Value::as_array) {
+            build_catalog_from_ops(ops)
+        } else {
+            build_catalog_from_document(&entry["document"])
+        };
+        assert_eq!(catalog.validate(), expected, "{name}");
+        assert!(catalog.render().is_err(), "{name}");
+    }
 }
 
 #[test]

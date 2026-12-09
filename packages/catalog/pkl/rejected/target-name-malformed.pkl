@@ -1,0 +1,5 @@
+// pkl eval fails with: Type constraint `matches(Regex(#"[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)?"#))` violated.
+amends "../Catalog.pkl"
+
+targets { ["BadTarget"] { surfaces { "cli" } } }
+capabilities {}

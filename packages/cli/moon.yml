@@ -25,7 +25,7 @@ tasks:
     description: "Test canonical form, the catalog of a target, bundling, the catalog rules, conform self-tests and the generated declarations. The test of the Rust declarations builds a program with cargo, in the target directory of core-rust."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/**/*.json", "conformance/*.acidcat.json", "conformance/mcp-skills/**/*", "/test-support/**/*.ts", "/schemas/**/*.json", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-ts/test/fixture*.ts", "/packages/core-ts/test/file-marker.ts", "/packages/core-rust/src/**/*.rs", "/packages/core-rust/Cargo.toml", "/packages/core-rust/Cargo.lock"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/**/*.json", "conformance/*.acidcat.json", "conformance/mcp-skills/**/*", "/packages/catalog/testdata/invalid.json", "/test-support/**/*.ts", "/schemas/**/*.json", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-ts/test/fixture*.ts", "/packages/core-ts/test/file-marker.ts", "/packages/core-rust/src/**/*.rs", "/packages/core-rust/Cargo.toml", "/packages/core-rust/Cargo.lock"]
 
   typecheck:
     description: "Type-check the sources, tests and examples."

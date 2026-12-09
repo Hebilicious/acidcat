@@ -1,0 +1,1373 @@
+{
+  "cases": [
+    {
+      "name": "capability-id-malformed",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "Bad.Id": {
+            "description": "x",
+            "audience": []
+          }
+        }
+      },
+      "libraryErrors": [
+        "the id Bad.Id is malformed"
+      ],
+      "checkErrors": [
+        "[\"capabilities\"][\"Bad.Id\"]: Expected a string matching the RegExp ^[a-z][a-z0-9]*(-[a-z0-9]+)*(\\.[a-z][a-z0-9]*(-[a-z0-9]+)*)+$"
+      ]
+    },
+    {
+      "name": "capability-audience-undeclared",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "a.b": {
+            "description": "y",
+            "audience": [
+              "clii"
+            ]
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.b names the undeclared target clii"
+      ],
+      "checkErrors": [
+        "a.b: the audience names clii, which is not a target"
+      ]
+    },
+    {
+      "name": "capability-input-not-object",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "a.c": {
+            "description": "z",
+            "audience": [],
+            "input": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.c input does not describe an object"
+      ],
+      "checkErrors": [
+        "[\"capabilities\"][\"a.c\"][\"input\"][\"$ref\"]: Missing key"
+      ]
+    },
+    {
+      "name": "capability-unknown-ref",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "a.d": {
+            "description": "w",
+            "audience": [],
+            "output": {
+              "$ref": "#/$defs/Nope"
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.d references #/$defs/Nope, which is not a type"
+      ],
+      "checkErrors": [
+        "a.d output references #/$defs/Nope, which is not a type"
+      ]
+    },
+    {
+      "name": "event-id-is-capability",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "a.b": {
+            "description": "x",
+            "audience": [
+              "cli"
+            ]
+          }
+        },
+        "events": {
+          "a.b": {
+            "description": "y",
+            "audience": [
+              "cli"
+            ]
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.b is both a capability and an event"
+      ],
+      "checkErrors": [
+        "a.b: the id is both a capability and an event"
+      ]
+    },
+    {
+      "name": "event-audience-undeclared",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {},
+        "events": {
+          "a.c": {
+            "description": "z",
+            "audience": [
+              "clii"
+            ]
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.c names the undeclared target clii"
+      ],
+      "checkErrors": [
+        "a.c: the audience names clii, which is not a target"
+      ]
+    },
+    {
+      "name": "event-input-not-object",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {},
+        "events": {
+          "a.c": {
+            "description": "z",
+            "audience": [
+              "cli"
+            ],
+            "input": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.c input does not describe an object"
+      ],
+      "checkErrors": [
+        "[\"events\"][\"a.c\"][\"input\"][\"$ref\"]: Missing key"
+      ]
+    },
+    {
+      "name": "event-payload-schema",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {},
+        "events": {
+          "a.c": {
+            "description": "z",
+            "audience": [
+              "cli"
+            ],
+            "payload": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.c payload does not describe an object"
+      ],
+      "checkErrors": [
+        "[\"events\"][\"a.c\"][\"payload\"][\"$ref\"]: Missing key"
+      ]
+    },
+    {
+      "name": "event-not-object-ref",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "$defs": {
+          "Name": {
+            "enum": [
+              "rye",
+              "brioche"
+            ]
+          }
+        },
+        "capabilities": {},
+        "events": {
+          "a.d": {
+            "description": "w",
+            "audience": [
+              "cli"
+            ],
+            "input": {
+              "$ref": "#/$defs/Name"
+            },
+            "payload": {
+              "$ref": "#/$defs/Name"
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.d input does not describe an object",
+        "a.d payload does not describe an object"
+      ],
+      "checkErrors": [
+        "a.d: the input is not an object",
+        "a.d: the payload is not an object"
+      ]
+    },
+    {
+      "name": "event-own-defs",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {},
+        "events": {
+          "a.e": {
+            "description": "v",
+            "audience": [
+              "cli"
+            ],
+            "payload": {
+              "type": "object",
+              "$defs": {
+                "Id": {
+                  "type": "string"
+                }
+              },
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/Id"
+                }
+              }
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.e carries its own $defs; declare shared types with {typeFn}",
+        "a.e references #/$defs/Id, which is not a type"
+      ],
+      "checkErrors": [
+        "a.e payload has its own $defs; put shared types in the catalog's $defs",
+        "a.e payload references #/$defs/Id, which is not a type"
+      ]
+    },
+    {
+      "name": "boolean-schemas",
+      "booleanSchema": true,
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "$defs": {
+          "Anything": true
+        },
+        "capabilities": {
+          "a.b": {
+            "description": "x",
+            "audience": [
+              "cli"
+            ],
+            "input": true,
+            "output": true,
+            "failures": {
+              "Gone": false
+            },
+            "state": true
+          },
+          "a.d": {
+            "description": "z",
+            "audience": [
+              "cli"
+            ],
+            "output": {
+              "type": "object",
+              "additionalProperties": false,
+              "items": true
+            }
+          }
+        },
+        "events": {
+          "a.c": {
+            "description": "y",
+            "audience": [
+              "cli"
+            ],
+            "input": false,
+            "payload": true
+          }
+        }
+      },
+      "libraryErrors": [
+        "the type Anything is not a JSON object",
+        "a.b input is not a JSON object",
+        "a.b output is not a JSON object",
+        "a.b state is not a JSON object",
+        "a.b failure Gone is not a JSON object",
+        "a.c input is not a JSON object",
+        "a.c payload is not a JSON object"
+      ],
+      "checkErrors": [
+        "[\"$defs\"][\"Anything\"]: Expected schema"
+      ]
+    },
+    {
+      "name": "audience-inherited-name",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "typescript"
+            ]
+          }
+        },
+        "capabilities": {
+          "shop.item.get": {
+            "description": "Get an item.",
+            "audience": [
+              "constructor"
+            ]
+          }
+        }
+      },
+      "libraryErrors": [
+        "shop.item.get names the undeclared target constructor"
+      ],
+      "checkErrors": [
+        "shop.item.get: the audience names constructor, which is not a target"
+      ]
+    },
+    {
+      "name": "reference-inherited-name",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "typescript"
+            ]
+          }
+        },
+        "capabilities": {
+          "shop.item.get": {
+            "description": "Get an item.",
+            "audience": [
+              "shop"
+            ],
+            "output": {
+              "$ref": "#/$defs/toString"
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "shop.item.get references #/$defs/toString, which is not a type"
+      ],
+      "checkErrors": [
+        "shop.item.get output references #/$defs/toString, which is not a type"
+      ]
+    },
+    {
+      "name": "target-name-malformed",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "BadTarget": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {}
+      },
+      "libraryErrors": [
+        "the target name BadTarget is malformed"
+      ],
+      "checkErrors": [
+        "[\"targets\"][\"BadTarget\"]: Expected a string matching the RegExp ^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)?$"
+      ]
+    },
+    {
+      "name": "target-no-surfaces",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": []
+          }
+        },
+        "capabilities": {}
+      },
+      "libraryErrors": [
+        "the target cli has no surfaces"
+      ],
+      "checkErrors": [
+        "[\"targets\"][\"cli\"][\"surfaces\"]: Expected a value with a length of at least 1"
+      ]
+    },
+    {
+      "name": "target-repeated-surface",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli",
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {}
+      },
+      "libraryErrors": [
+        "the target cli repeats a surface"
+      ],
+      "checkErrors": [
+        "[\"targets\"][\"cli\"][\"surfaces\"]: Expected an array with unique items"
+      ]
+    },
+    {
+      "name": "target-surface-malformed",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "BadSurface"
+            ]
+          }
+        },
+        "capabilities": {}
+      },
+      "libraryErrors": [
+        "the target cli names the malformed surface BadSurface"
+      ],
+      "checkErrors": [
+        "[\"targets\"][\"cli\"][\"surfaces\"][0]: Expected a string matching the RegExp ^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)?$"
+      ]
+    },
+    {
+      "name": "type-name-malformed",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "$defs": {
+          "123Bad": {
+            "type": "string"
+          }
+        },
+        "capabilities": {}
+      },
+      "libraryErrors": [
+        "the type name 123Bad is malformed"
+      ],
+      "checkErrors": [
+        "[\"$defs\"][\"123Bad\"]: Expected a string matching the RegExp ^[A-Za-z][A-Za-z0-9_]*$"
+      ]
+    },
+    {
+      "name": "capability-description-blank",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "a.b": {
+            "description": "   ",
+            "audience": [
+              "cli"
+            ]
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.b has no description"
+      ],
+      "checkErrors": [
+        "[\"capabilities\"][\"a.b\"][\"description\"]: Expected a string matching the RegExp \\S"
+      ]
+    },
+    {
+      "name": "event-description-blank",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {},
+        "events": {
+          "a.b": {
+            "description": "   ",
+            "audience": [
+              "cli"
+            ]
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.b has no description"
+      ],
+      "checkErrors": [
+        "[\"events\"][\"a.b\"][\"description\"]: Expected a string matching the RegExp \\S"
+      ]
+    },
+    {
+      "name": "capability-audience-repeated",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "a.b": {
+            "description": "x",
+            "audience": [
+              "cli",
+              "cli"
+            ]
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.b repeats a target in its audience"
+      ],
+      "checkErrors": [
+        "[\"capabilities\"][\"a.b\"][\"audience\"]: Expected an array with unique items"
+      ]
+    },
+    {
+      "name": "event-audience-repeated",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {},
+        "events": {
+          "a.b": {
+            "description": "x",
+            "audience": [
+              "cli",
+              "cli"
+            ]
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.b repeats a target in its audience"
+      ],
+      "checkErrors": [
+        "[\"events\"][\"a.b\"][\"audience\"]: Expected an array with unique items"
+      ]
+    },
+    {
+      "name": "duplicate-target",
+      "ops": [
+        {
+          "kind": "target",
+          "name": "cli",
+          "surfaces": [
+            "cli"
+          ]
+        },
+        {
+          "kind": "target",
+          "name": "cli",
+          "surfaces": [
+            "cli"
+          ]
+        }
+      ],
+      "libraryErrors": [
+        "the target cli is declared twice"
+      ]
+    },
+    {
+      "name": "duplicate-type",
+      "ops": [
+        {
+          "kind": "target",
+          "name": "cli",
+          "surfaces": [
+            "cli"
+          ]
+        },
+        {
+          "kind": "type",
+          "name": "Name",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "kind": "type",
+          "name": "Name",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "libraryErrors": [
+        "the type Name is declared twice"
+      ]
+    },
+    {
+      "name": "duplicate-capability",
+      "ops": [
+        {
+          "kind": "target",
+          "name": "cli",
+          "surfaces": [
+            "cli"
+          ]
+        },
+        {
+          "kind": "capability",
+          "name": "a.b",
+          "description": "x",
+          "audience": [
+            "cli"
+          ]
+        },
+        {
+          "kind": "capability",
+          "name": "a.b",
+          "description": "y",
+          "audience": [
+            "cli"
+          ]
+        }
+      ],
+      "libraryErrors": [
+        "the capability a.b is declared twice"
+      ]
+    },
+    {
+      "name": "duplicate-event",
+      "ops": [
+        {
+          "kind": "target",
+          "name": "cli",
+          "surfaces": [
+            "cli"
+          ]
+        },
+        {
+          "kind": "event",
+          "name": "a.b",
+          "description": "x",
+          "audience": [
+            "cli"
+          ]
+        },
+        {
+          "kind": "event",
+          "name": "a.b",
+          "description": "y",
+          "audience": [
+            "cli"
+          ]
+        }
+      ],
+      "libraryErrors": [
+        "the event a.b is declared twice"
+      ]
+    },
+    {
+      "name": "cli-alias",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "cli"
+            ],
+            "options": {
+              "cli": {
+                "aliases": {
+                  "list": {
+                    "capability": "shop.item.get"
+                  },
+                  "--buy": {
+                    "capability": "shop.item.buy",
+                    "input": {
+                      "count": 1
+                    }
+                  },
+                  "gone": {
+                    "capability": "shop.item.gone"
+                  },
+                  "odd": {
+                    "capability": "shop.item.get",
+                    "extra": 1
+                  },
+                  "list x": {
+                    "capability": "shop.item.get"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "shop.item.get": {
+            "description": "Get an item.",
+            "audience": [
+              "shop"
+            ]
+          },
+          "shop.item.buy": {
+            "description": "Buy an item.",
+            "audience": [
+              "shop"
+            ],
+            "input": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "checkErrors": [
+        "target shop: the alias --buy has the fixed input count, which is not a property of the input of shop.item.buy",
+        "target shop: the alias gone refers to shop.item.gone, which is not a capability in the catalog of the target",
+        "target shop: the alias list has the name of a command or a flag of the command line",
+        "target shop: the first word of the alias list x is the name of a command of the command line",
+        "target shop: the alias odd has the unknown member extra"
+      ]
+    },
+    {
+      "name": "cli-alias-arguments",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "cli"
+            ],
+            "options": {
+              "cli": {
+                "aliases": {
+                  "--copy": {
+                    "capability": "shop.item.copy",
+                    "arguments": [
+                      "from"
+                    ]
+                  },
+                  "shop": {
+                    "capability": "shop.item.copy",
+                    "arguments": [
+                      "from"
+                    ]
+                  },
+                  "raw": {
+                    "capability": "shop.item.raw",
+                    "arguments": [
+                      "from"
+                    ]
+                  },
+                  "nope": {
+                    "capability": "shop.item.copy",
+                    "arguments": [
+                      "nope"
+                    ]
+                  },
+                  "fixed": {
+                    "capability": "shop.item.copy",
+                    "arguments": [
+                      "from"
+                    ],
+                    "input": {
+                      "from": "a"
+                    }
+                  },
+                  "twice": {
+                    "capability": "shop.item.copy",
+                    "arguments": [
+                      "from",
+                      "from"
+                    ]
+                  },
+                  "switch": {
+                    "capability": "shop.item.copy",
+                    "arguments": [
+                      "on"
+                    ]
+                  },
+                  "json": {
+                    "capability": "shop.item.copy",
+                    "arguments": [
+                      "data"
+                    ]
+                  },
+                  "tags-first": {
+                    "capability": "shop.item.copy",
+                    "arguments": [
+                      "tags",
+                      "from"
+                    ]
+                  },
+                  "to-first": {
+                    "capability": "shop.item.copy",
+                    "arguments": [
+                      "to",
+                      "from"
+                    ]
+                  },
+                  "copy": {
+                    "capability": "shop.item.copy",
+                    "arguments": [
+                      "from"
+                    ]
+                  },
+                  "copy all": {
+                    "capability": "shop.item.copy"
+                  },
+                  "start": {
+                    "capability": "shop.item.copy",
+                    "arguments": [
+                      "from"
+                    ]
+                  }
+                },
+                "default": "start"
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "shop.item.copy": {
+            "description": "Copy an item.",
+            "audience": [
+              "shop"
+            ],
+            "input": {
+              "type": "object",
+              "required": [
+                "from"
+              ],
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "on": {
+                  "type": "boolean"
+                },
+                "data": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "shop.item.raw": {
+            "description": "Take raw input.",
+            "audience": [
+              "shop"
+            ],
+            "input": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "checkErrors": [
+        "target shop: the alias --copy is a flag alias, so it takes no arguments",
+        "target shop: the alias fixed has the argument from, which is in its fixed input",
+        "target shop: the alias json has the argument data, which must be a string, an integer, a number, an enum of strings, or an array of these",
+        "target shop: the alias nope has the argument nope, which is not a property of the input of shop.item.copy",
+        "target shop: the alias raw has arguments, but the input schema of shop.item.raw has no properties",
+        "target shop: the alias shop is a shared prefix, so it takes no arguments",
+        "target shop: the alias switch has the argument on, which must be a string, an integer, a number, an enum of strings, or an array of these",
+        "target shop: the alias tags-first has the repeated argument tags, which is not the last argument",
+        "target shop: the alias to-first has the optional argument to before a required argument",
+        "target shop: the alias twice has the argument from two times",
+        "target shop: the alias copy has arguments, but its group has two-word aliases",
+        "target shop: the default alias start takes no arguments"
+      ]
+    },
+    {
+      "name": "cli-alias-arguments-not-list",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "cli"
+            ],
+            "options": {
+              "cli": {
+                "aliases": {
+                  "copy": {
+                    "capability": "shop.item.copy",
+                    "arguments": "from"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "shop.item.copy": {
+            "description": "Copy an item.",
+            "audience": [
+              "shop"
+            ],
+            "input": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "checkErrors": [
+        "[\"targets\"][\"shop\"][\"options\"][\"cli\"][\"aliases\"][\"copy\"][\"arguments\"]: Expected array"
+      ]
+    },
+    {
+      "name": "cli-alias-name",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "cli"
+            ],
+            "options": {
+              "cli": {
+                "aliases": {
+                  "Shop": {
+                    "capability": "shop.item.get"
+                  },
+                  "a b c": {
+                    "capability": "shop.item.get"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "shop.item.get": {
+            "description": "Get an item.",
+            "audience": [
+              "shop"
+            ]
+          }
+        }
+      },
+      "checkErrors": [
+        "[\"targets\"][\"shop\"][\"options\"][\"cli\"][\"aliases\"][\"Shop\"]: Expected a string matching the RegExp ^(--[a-z][a-z0-9]*(-[a-z0-9]+)*|[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)?)$",
+        "[\"targets\"][\"shop\"][\"options\"][\"cli\"][\"aliases\"][\"a b c\"]: Expected a string matching the RegExp ^(--[a-z][a-z0-9]*(-[a-z0-9]+)*|[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)?)$"
+      ]
+    },
+    {
+      "name": "capability-hint-not-boolean",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "typescript"
+            ]
+          }
+        },
+        "capabilities": {
+          "shop.item.remove": {
+            "description": "Remove an item.",
+            "audience": [
+              "shop"
+            ],
+            "destructive": "yes"
+          }
+        }
+      },
+      "checkErrors": [
+        "[\"capabilities\"][\"shop.item.remove\"][\"destructive\"]: Expected boolean"
+      ]
+    },
+    {
+      "name": "mcp-header-location",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "mcp"
+            ]
+          }
+        },
+        "$defs": {
+          "Order": {
+            "type": "object",
+            "properties": {
+              "shop": {
+                "type": "string",
+                "x-mcp-header": "Shop"
+              }
+            }
+          },
+          "Till": {
+            "type": "string",
+            "x-mcp-header": "Till"
+          }
+        },
+        "capabilities": {
+          "shop.order.get": {
+            "description": "Get an order.",
+            "audience": [
+              "shop"
+            ],
+            "input": {
+              "$ref": "#/$defs/Order"
+            }
+          },
+          "shop.order.place": {
+            "description": "Place an order.",
+            "audience": [
+              "shop"
+            ],
+            "input": {
+              "type": "object",
+              "x-mcp-header": "Order",
+              "properties": {
+                "item": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "x-mcp-header": "Item"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "count": {
+                  "allOf": [
+                    {
+                      "minimum": 1,
+                      "x-mcp-header": "Count"
+                    }
+                  ],
+                  "type": "integer"
+                },
+                "till": {
+                  "$ref": "#/$defs/Till"
+                },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "sku": {
+                        "type": "string",
+                        "x-mcp-header": "Sku"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "events": {
+          "shop.order.ready": {
+            "description": "An order is ready.",
+            "audience": [
+              "shop"
+            ],
+            "input": {
+              "type": "object",
+              "properties": {
+                "shops": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "x-mcp-header": "Shop"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "checkErrors": [
+        "shop.order.place input: the x-mcp-header at the root is not on a property that a chain of properties members reaches from the root",
+        "shop.order.place input: the x-mcp-header at /properties/item/anyOf/0 is not on a property that a chain of properties members reaches from the root",
+        "shop.order.place input: the x-mcp-header at /properties/count/allOf/0 is not on a property that a chain of properties members reaches from the root",
+        "shop.order.place input: the x-mcp-header at /properties/lines/items/properties/sku is not on a property that a chain of properties members reaches from the root",
+        "shop.order.place input: the x-mcp-header at /$defs/Till is not on a property that a chain of properties members reaches from the root",
+        "shop.order.ready input: the x-mcp-header at /properties/shops/items is not on a property that a chain of properties members reaches from the root"
+      ]
+    },
+    {
+      "name": "mcp-header-value",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "mcp"
+            ]
+          }
+        },
+        "capabilities": {
+          "shop.order.place": {
+            "description": "Place an order.",
+            "audience": [
+              "shop"
+            ],
+            "input": {
+              "type": "object",
+              "properties": {
+                "price": {
+                  "type": "number",
+                  "x-mcp-header": "Price"
+                },
+                "note": {
+                  "type": "string",
+                  "x-mcp-header": ""
+                },
+                "shop": {
+                  "type": "string",
+                  "x-mcp-header": "Shop Name"
+                },
+                "region": {
+                  "type": "string",
+                  "x-mcp-header": "Region"
+                },
+                "address": {
+                  "type": "object",
+                  "properties": {
+                    "region": {
+                      "type": "string",
+                      "x-mcp-header": "region"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "checkErrors": [
+        "shop.order.place input: the x-mcp-header at /properties/price is on a property whose type is not string, integer or boolean",
+        "shop.order.place input: the x-mcp-header at /properties/note is \"\", which is not an HTTP token",
+        "shop.order.place input: the x-mcp-header at /properties/shop is \"Shop Name\", which is not an HTTP token",
+        "shop.order.place input: the x-mcp-header at /properties/address/properties/region is \"region\", which the x-mcp-header at /properties/region already names without regard to case"
+      ]
+    },
+    {
+      "name": "mcp-options-surface",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "cli"
+            ],
+            "options": {
+              "mcp": {
+                "skills": [
+                  "shop-guide"
+                ]
+              }
+            }
+          }
+        },
+        "capabilities": {}
+      },
+      "checkErrors": [
+        "target shop: has options.mcp, but not the surface mcp"
+      ]
+    },
+    {
+      "name": "mcp-skill-name",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "mcp"
+            ],
+            "options": {
+              "mcp": {
+                "skills": [
+                  "shop-guide",
+                  "Shop_Guide"
+                ]
+              }
+            }
+          }
+        },
+        "capabilities": {}
+      },
+      "checkErrors": [
+        "[\"targets\"][\"shop\"][\"options\"][\"mcp\"][\"skills\"][1]: Expected a string matching the RegExp ^[a-z0-9]+(-[a-z0-9]+)*$"
+      ]
+    },
+    {
+      "name": "mcp-skill-twice",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "mcp"
+            ],
+            "options": {
+              "mcp": {
+                "skills": [
+                  "shop-guide",
+                  "shop-guide"
+                ]
+              }
+            }
+          }
+        },
+        "capabilities": {}
+      },
+      "checkErrors": [
+        "[\"targets\"][\"shop\"][\"options\"][\"mcp\"][\"skills\"]: Expected an array with unique items"
+      ]
+    },
+    {
+      "name": "output-boolean",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "shop": {
+            "surfaces": [
+              "typescript"
+            ]
+          }
+        },
+        "capabilities": {
+          "shop.item.get": {
+            "description": "Get an item.",
+            "audience": [
+              "shop"
+            ],
+            "output": true
+          }
+        }
+      },
+      "checkErrors": [
+        "[\"capabilities\"][\"shop.item.get\"][\"output\"]: Expected schema"
+      ]
+    }
+  ]
+}
