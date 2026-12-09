@@ -326,7 +326,7 @@ The skills of the application do not use `McpServer.skill` of `effect/ai`: its s
 
 ### Typed calls
 
-A typed call takes the capability object and has its schemas' types. The session accepts only the exact object it serves; another object with the same id is `unknown-capability`.
+A typed call takes a local capability, a forwarded capability, or the generated declaration that the session forwarded from, and has its schemas' types. The session accepts only an object it serves or the declaration it forwarded from; another object with the same id is `unknown-capability`. `Capability.InputOf`, `Capability.OutputOf`, `Capability.FailureOf`, `Capability.StateOf`, `Event.InputOf`, `Event.PayloadOf`, `Handles.HandleOf` and `Handles.EventHandleOf` default omitted `input` to `{}` and omitted `output` to `null`.
 
 | Effect `Session` | Input | Result |
 | --- | --- | --- |
@@ -347,7 +347,7 @@ const program = Effect.scoped(
 
 ### Handles for code without Effect
 
-`Handles.open` gives a promise-based session with the same method names ([TypeScript surface](../../spec/surfaces/typescript.md#handles)):
+`Handles.open` gives a promise-based session with the same method names ([TypeScript surface](../../spec/surfaces/typescript.md#handles)). Each typed method accepts a local definition, a forwarded definition, or the generated declaration that the session forwarded from:
 
 - `session.call(capability, input)` decodes untrusted input and gives `Promise<Result<Value, Failure>>`. A call failure rejects with a `CallFailureError`.
 - `session.handle(capability)` gives a typed handle. `execute` takes decoded input; `snapshot` gives the state in JSON form.
@@ -697,9 +697,9 @@ A [provider](../../spec/README.md#vocabulary) does the operations of a target. I
 
 To [forward](../../spec/invocation.md#forwarding) a capability or an event is to give its calls or its subscriptions to a provider:
 
-- Input: the session decodes the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
-- Outcome: the outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas.
-- Occurrences: a forwarded event gives the occurrences of the provider, with their cursors, and the session does not check them against the payload schema. The cursor and `maxAgeMs` of the client go to the provider. If the `subscribe` effect of the provider fails, the client gets that call failure with its kind. If its stream fails with a call failure, the client gets `internal` with its message. If the session closes while the provider opens the subscription, the subscription fails as `cancelled`.
+- Input: on external calls and `session.call`, the session validates the input with the input schema and sends the input without change, or `{}` when the declaration has no input schema. On typed calls (`session.execute`, `session.outcome`, `handle.execute`) and typed subscriptions (`session.follow`, `event.subscribe`), the session encodes the decoded input with the input Effect Schema before it sends it to the provider.
+- Outcome: on external calls (`session.invoke` and `invokeExternal`), the outcome of the provider reaches the client without change: the value, the failure, or the call failure with its kind and its message. On typed calls (`session.execute`, `session.call`, `session.outcome`, `Handles.PromiseSession.handle` and `call`), the session decodes the value and failures with the declaration's Effect Schemas (or checks `null` when `output` is omitted); a mismatch fails as `internal`.
+- Occurrences: on external subscriptions (`session.subscribe` and `subscribeExternal`), a forwarded event gives the occurrences of the provider with their cursors without payload checks. On typed subscriptions (`session.follow` and `Handles.PromiseSession.event`), the session decodes each payload with the declaration's Effect Schema (or checks `{}` when `payload` is omitted); a mismatch ends the stream with `internal`. The cursor and `maxAgeMs` of the client go to the provider. If the `subscribe` effect of the provider fails, the client gets that call failure with its kind. If its stream fails with a call failure, the client gets `internal` with its message. If the session closes while the provider opens the subscription, the subscription fails as `cancelled`.
 - Cancellation: an interrupt of the call, or the end of the scope of the subscription, reaches the provider.
 - Availability: `session.capabilities` and `list` of the command line show the availability that the provider gives, and a capability that the provider does not serve is unavailable there. Handles, MCP and HTTP show a forwarded capability as available. If the provider refuses a call as `unavailable`, the call fails as `unavailable`. A forwarded capability has no availability of its own: an `availability` of the declaration is dropped.
 - State: a forwarded capability keeps its state schema in the catalog, and has no state in a session.

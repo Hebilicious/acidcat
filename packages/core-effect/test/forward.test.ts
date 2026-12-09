@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { isJsonObject, unavailable } from "@acid-cat/spec-ts";
+import { CallFailureError, isJsonObject, unavailable } from "@acid-cat/spec-ts";
+import type { Outcome, Result } from "@acid-cat/spec-ts";
 import { Cause, Console, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Sink, Stdio, Stream, SubscriptionRef } from "effect";
 
-import { App, Capability, Cli, Event, Http, Mcp, Provider, Session } from "../src/index.ts";
+import { App, Capability, Cli, Event, Handles, Http, Mcp, Provider, Session } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import { fixture, fixtureLayer } from "./fixture.ts";
 
@@ -340,5 +341,230 @@ describe("Provider.lazy", () => {
       ...['call fixture.echo with {"text":"hi"}', "call fixture.refuse with {}", "list", "watch fixture.ticks"].map((what) => ({ kind: "unavailable", message: `the server does not answer: ${what}` })),
       1,
     ]);
+  });
+});
+
+describe("typed Session and Handles operations on forwarded sessions", () => {
+  const Refused = Schema.TaggedStruct("Refused", { reason: Schema.String });
+  const echoDecl = {
+    id: "fixture.echo",
+    description: "Return the text.",
+    audience: ["cli"],
+    input: Schema.Struct({ text: Schema.String }),
+    output: Schema.Struct({ text: Schema.String }),
+  } as const;
+  const refuseDecl = {
+    id: "fixture.refuse",
+    description: "Return a failure.",
+    audience: ["cli"],
+    failures: [Refused],
+  } as const;
+  const crashDecl = {
+    id: "fixture.crash",
+    description: "Crash.",
+    audience: ["cli"],
+  } as const;
+  const switchSetDecl = {
+    id: "fixture.switch.set",
+    description: "Set the switch.",
+    audience: ["cli"],
+    input: Schema.Struct({ on: Schema.Boolean }),
+  } as const;
+  const toggleDecl = {
+    id: "fixture.toggle",
+    description: "Toggle.",
+    audience: ["cli"],
+  } as const;
+  const hiddenDecl = {
+    id: "fixture.hidden",
+    description: "Hidden.",
+    audience: ["app"],
+  } as const;
+  const ticksDecl = {
+    id: "fixture.ticks",
+    description: "Emit numbered ticks.",
+    audience: ["cli"],
+    input: Schema.Struct({ count: Schema.optionalKey(Schema.Int) }),
+    payload: Schema.Struct({ n: Schema.Number }),
+  } as const;
+
+  const failureKind = (promise: Promise<unknown>) =>
+    promise.then(
+      () => assert.fail("expected CallFailureError"),
+      (error: unknown) => {
+        assert.ok(error instanceof CallFailureError);
+        return error.kind;
+      },
+    );
+
+  test("Session.execute/call/outcome/follow and Handles.handle/call/event accept generated declarations and forwarded definitions over HTTP", async (context) => {
+    const client = Http.client(await server(context));
+    const forwardedEcho = Capability.forward(echoDecl);
+    const forwardedTicks = Event.forward(ticksDecl);
+    const app = App.forwardRest(
+      App.make({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [forwardedEcho], events: [forwardedTicks] }),
+      { capabilities: [echoDecl, refuseDecl, crashDecl, switchSetDecl, toggleDecl, hiddenDecl], events: [ticksDecl] },
+    );
+    const layer = through(client);
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const session = yield* Session.make(app, { target: "cli" });
+          const echoed: { readonly text: string } = yield* session.execute(echoDecl, { text: "hi" });
+          assert.deepEqual(echoed, { text: "hi" });
+          assert.deepEqual(yield* session.execute(forwardedEcho, { text: "again" }), { text: "again" });
+          assert.deepEqual(yield* session.call(echoDecl, { text: "untrusted" }), { text: "untrusted" });
+          const badInput = yield* Effect.flip(session.call(echoDecl, { text: 123 }));
+          assert.equal("kind" in badInput && badInput.kind, "invalid-input");
+
+          const refused = yield* Effect.flip(session.execute(refuseDecl, {}));
+          assert.deepEqual(refused, { _tag: "Refused", reason: "No." });
+          const refusedOutcome: Outcome<null, typeof Refused.Type> = yield* session.outcome(refuseDecl, {});
+          assert.deepEqual(refusedOutcome, { ok: false, error: { _tag: "Refused", reason: "No." } });
+          assert.deepEqual(yield* Effect.flip(session.call(refuseDecl, {})), { _tag: "Refused", reason: "No." });
+
+          const off: null = yield* session.execute(switchSetDecl, { on: false });
+          assert.equal(off, null);
+          const unavail = yield* Effect.flip(session.execute(toggleDecl, {}));
+          assert.equal(unavail.kind, "unavailable");
+          const crashed = yield* Effect.flip(session.execute(crashDecl, {}));
+          assert.equal(crashed.kind, "internal");
+
+          const outside = yield* Effect.flip(session.execute(hiddenDecl, {}));
+          assert.equal(outside.kind, "unknown-capability");
+          const unrelated = { ...echoDecl };
+          const wrong = yield* Effect.flip(session.execute(unrelated, { text: "x" }));
+          assert.equal(wrong.kind, "unknown-capability");
+
+          const stream = yield* session.follow(ticksDecl, { count: 3 });
+          const ticks = yield* Stream.runCollect(stream);
+          assert.deepEqual(ticks.map((item) => item.data.n), [1, 2, 3]);
+
+          const resumed = yield* session.follow(forwardedTicks, { count: 3 }, { cursor: "1" });
+          const resumedItems = yield* Stream.runCollect(resumed);
+          assert.deepEqual(resumedItems.map((item) => item.cursor), ["2", "3"]);
+
+          const wrongEvent = yield* Effect.flip(session.follow({ ...ticksDecl }, { count: 1 }));
+          assert.equal(wrongEvent.kind, "unknown-capability");
+        }),
+      ).pipe(Effect.provide(layer)),
+    );
+
+    await using promiseSession = await Handles.open(app, layer, { target: "cli" });
+    const echoed: Result<{ readonly text: string }, never> = await promiseSession.handle(echoDecl).execute({ text: "promise" });
+    assert.deepEqual(echoed, { ok: true, value: { text: "promise" } });
+    assert.deepEqual(await promiseSession.handle(forwardedEcho).execute({ text: "fwd" }), { ok: true, value: { text: "fwd" } });
+    assert.deepEqual(await promiseSession.call(echoDecl, { text: "called" }), { ok: true, value: { text: "called" } });
+    assert.equal(await failureKind(promiseSession.call(echoDecl, { text: 123 })), "invalid-input");
+    assert.deepEqual(await promiseSession.handle(refuseDecl).execute({}), { ok: false, error: { _tag: "Refused", reason: "No." } });
+    assert.equal(await failureKind(promiseSession.handle(toggleDecl).execute({})), "unavailable");
+    assert.equal(await failureKind(promiseSession.handle(hiddenDecl).execute({})), "unknown-capability");
+    assert.equal(await failureKind(promiseSession.handle({ ...echoDecl }).execute({ text: "x" })), "unknown-capability");
+
+    const seen: number[] = [];
+    for await (const occurrence of await promiseSession.event(ticksDecl).subscribe({ count: 2 })) {
+      seen.push(occurrence.data.n);
+    }
+    assert.deepEqual(seen, [1, 2]);
+    assert.equal(await failureKind(promiseSession.event({ ...ticksDecl }).subscribe({ count: 1 })), "unknown-capability");
+  });
+
+  test("typed forwarded calls encode inputs and decode outputs, failures and event payloads with Effect Schema", async () => {
+    const seenInputs: unknown[] = [];
+    const seenEventInputs: unknown[] = [];
+    const stamp = "2026-01-02T03:04:05.000Z";
+    const provider: Provider.Shape = {
+      capabilities: Effect.succeed([]),
+      invoke: (id, input) => {
+        seenInputs.push([id, input]);
+        if (id === "probe.schedule") return Effect.succeed({ ok: true, value: { scheduledAt: stamp } });
+        if (id === "probe.fail") return Effect.succeed({ ok: false, error: { _tag: "Expired", at: stamp } });
+        if (id === "probe.bad.output") return Effect.succeed({ ok: true, value: { count: "nope" } });
+        if (id === "probe.bad.null") return Effect.succeed({ ok: true, value: { extra: 1 } });
+        if (id === "probe.bad.failure") return Effect.succeed({ ok: false, error: { _tag: "Other" } });
+        return Effect.succeed({ ok: true, value: null });
+      },
+      subscribe: (id, input) => {
+        seenEventInputs.push([id, input]);
+        if (id === "probe.ticks") return Effect.succeed(Stream.make({ eventId: "1", name: id, timestamp: stamp, data: { at: stamp } }));
+        if (id === "probe.bad.event") return Effect.succeed(Stream.make({ eventId: "2", name: id, timestamp: stamp, data: { n: "wrong" } }));
+        return Effect.succeed(Stream.make({ eventId: "3", name: id, timestamp: stamp, data: {} }));
+      },
+    };
+    const Expired = Schema.TaggedStruct("Expired", { at: Schema.DateFromString });
+    const scheduleDecl = {
+      id: "probe.schedule",
+      description: "Schedule work.",
+      audience: ["app"],
+      input: Schema.Struct({ when: Schema.DateFromString }),
+      output: Schema.Struct({ scheduledAt: Schema.DateFromString }),
+    } as const;
+    const failDecl = {
+      id: "probe.fail",
+      description: "Fail with decoded date.",
+      audience: ["app"],
+      failures: [Expired],
+    } as const;
+    const badOutput = { id: "probe.bad.output", description: "Bad output.", audience: ["app"], output: Schema.Struct({ count: Schema.Number }) } as const;
+    const badNull = { id: "probe.bad.null", description: "Omitted output.", audience: ["app"] } as const;
+    const badFailure = { id: "probe.bad.failure", description: "Bad failure.", audience: ["app"], failures: [Expired] } as const;
+    const ticksDecl = {
+      id: "probe.ticks",
+      description: "Emit timestamps.",
+      audience: ["app"],
+      input: Schema.Struct({ since: Schema.DateFromString }),
+      payload: Schema.Struct({ at: Schema.DateFromString }),
+    } as const;
+    const badEvent = { id: "probe.bad.event", description: "Bad payload.", audience: ["app"], payload: Schema.Struct({ n: Schema.Number }) } as const;
+    const emptyEvent = { id: "probe.empty.event", description: "Empty payload.", audience: ["app"] } as const;
+
+    const app = App.forwardRest(
+      App.make({ targets: { app: { surfaces: ["typescript"] } }, capabilities: [] }),
+      { capabilities: [scheduleDecl, failDecl, badOutput, badNull, badFailure], events: [ticksDecl, badEvent, emptyEvent] },
+    );
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const session = yield* Session.make(app, { target: "app" });
+          const when = new Date(stamp);
+          const result = yield* session.execute(scheduleDecl, { when });
+          assert.ok(result.scheduledAt instanceof Date);
+          assert.equal(result.scheduledAt.toISOString(), stamp);
+          assert.deepEqual(seenInputs.at(-1), ["probe.schedule", { when: stamp }]);
+
+          const called = yield* session.call(scheduleDecl, { when: stamp });
+          assert.ok(called.scheduledAt instanceof Date);
+          assert.equal(called.scheduledAt.toISOString(), stamp);
+
+          const failed = yield* Effect.flip(session.execute(failDecl, {}));
+          assert.ok("_tag" in failed && failed._tag === "Expired" && failed.at instanceof Date);
+          assert.equal(failed.at.toISOString(), stamp);
+
+          assert.equal((yield* Effect.flip(session.execute(badOutput, {}))).kind, "internal");
+          assert.equal((yield* Effect.flip(session.call(badOutput, {}))).kind, "internal");
+          assert.equal((yield* Effect.flip(session.execute(badNull, {}))).kind, "internal");
+          const badFail = yield* Effect.flip(session.execute(badFailure, {}));
+          assert.equal("kind" in badFail && badFail.kind, "internal");
+
+          // External invoke passes remote outcomes unchanged per spec/invocation.md#forwarding.
+          assert.deepEqual(yield* session.invoke("probe.bad.output", {}), { ok: true, value: { count: "nope" } });
+
+          const occurrences = yield* Stream.runCollect(yield* session.follow(ticksDecl, { since: when }));
+          assert.equal(occurrences.length, 1);
+          assert.ok(occurrences[0]?.data.at instanceof Date);
+          assert.equal(occurrences[0]?.data.at.toISOString(), stamp);
+          assert.deepEqual(seenEventInputs.at(-1), ["probe.ticks", { since: stamp }]);
+
+          const badStream = yield* session.follow(badEvent, {});
+          const badEnd = yield* Effect.flip(Stream.runCollect(badStream));
+          assert.equal(badEnd.kind, "internal");
+
+          const emptyItems = yield* Stream.runCollect(yield* session.follow(emptyEvent, {}));
+          assert.deepEqual(emptyItems.map((item) => item.data), [{}]);
+        }),
+      ).pipe(Effect.provide(through(provider))),
+    );
   });
 });

@@ -38,11 +38,11 @@ export interface Handle<Input = unknown, Value = unknown, Failure = unknown, Sta
   invokeExternal(input: unknown, options?: CallOptions): Promise<Result<unknown, unknown>>;
 }
 
-export type HandleOf<C extends Capability.Any> = Handle<
-  NonNullable<C["input"]>["Type"],
-  NonNullable<C["output"]>["Type"],
-  NonNullable<C["failures"]>[number]["Type"],
-  NonNullable<C["state"]>["schema"]["Encoded"]
+export type HandleOf<C extends Capability.Forwarded> = Handle<
+  Capability.InputOf<C>,
+  Capability.OutputOf<C>,
+  Capability.FailureOf<C>,
+  Capability.StateOf<C>
 >;
 
 export type { Occurrence } from "@acid-cat/spec-ts";
@@ -73,7 +73,7 @@ export interface EventHandle<Input = unknown, Payload = unknown> {
   subscribeExternal(input: unknown, options?: SubscribeOptions): Promise<AsyncIterable<Occurrence<unknown>>>;
 }
 
-export type EventHandleOf<E extends Event.Any> = EventHandle<NonNullable<E["input"]>["Type"], NonNullable<E["payload"]>["Type"]>;
+export type EventHandleOf<E extends Event.Forwarded> = EventHandle<Event.InputOf<E>, Event.PayloadOf<E>>;
 
 function typedHandle<
   Input extends Capability.AnySchema,
@@ -81,9 +81,8 @@ function typedHandle<
   Failure extends Capability.AnySchema,
   R,
   State extends Capability.AnySchema,
-  Id extends string,
 >(
-  capability: Capability.Capability<Input, Output, Failure, R, State, Id>,
+  capability: Capability.Target<Input, Output, Failure, R, State>,
   handle: Handle,
   execute: (input: Input["Type"], options: CallOptions | undefined) => Promise<Result<Output["Type"], Failure["Type"]>>,
 ): Handle<Input["Type"], Output["Type"], Failure["Type"], State["Encoded"]> {
@@ -304,6 +303,14 @@ async function iterate<P>(
 const resultOf = <Value, Failure>(outcome: Effect.Effect<Outcome<Value, Failure>>): Effect.Effect<Result<Value, Failure>> =>
   Effect.flatMap(outcome, (each) => ("kind" in each ? Effect.die(new CallFailureError(each)) : Effect.succeed(each)));
 
+const callResultOf = <Value, Failure>(effect: Effect.Effect<Value, Failure | Session.CallFailed>): Effect.Effect<Result<Value, Failure>> =>
+  effect.pipe(
+    Effect.map((value): Result<Value, Failure> => ({ ok: true, value })),
+    Effect.catch((error): Effect.Effect<Result<Value, Failure>> =>
+      error instanceof Session.CallFailed ? Effect.die(new CallFailureError(error)) : Effect.succeed({ ok: false, error }),
+    ),
+  );
+
 
 /** The tools of a session on a WebMCP host, while the session is open, or until `remove`. */
 export interface WebMcpRegistration {
@@ -338,37 +345,45 @@ export interface PromiseSession<R = never> {
   readonly catalog: Session.Session["catalog"];
   readonly handles: ReadonlyMap<string, Handle>;
   /**
-   * The handle of a capability, with the types of the capability. Only the capability object that the session serves
-   * gets a handle that calls it. Any other capability, also one with the same id, gets a handle that is always
-   * unavailable, and each call rejects as `unknown-capability`. Each call of `handle` gives a new handle.
+   * The handle of a capability, with the types of the capability. Accepts a local capability, a forwarded capability,
+   * or the declaration that the session forwarded from. Any other capability, also one with the same id, gets a handle
+   * that is always unavailable, and each call rejects as `unknown-capability`. Each call of `handle` gives a new handle.
    */
   readonly handle: <
-    Input extends Capability.AnySchema,
-    Output extends Capability.AnySchema,
-    Failure extends Capability.AnySchema,
-    State extends Capability.AnySchema,
-    Id extends string,
+    Input extends Capability.AnySchema = Schema.Codec<{}, never>,
+    Output extends Capability.AnySchema = typeof Schema.Null,
+    Failure extends Capability.AnySchema = typeof Schema.Never,
+    State extends Capability.AnySchema = typeof Schema.Never,
   >(
-    capability: Capability.Capability<Input, Output, Failure, R, State, Id>,
+    capability: Capability.Target<Input, Output, Failure, R, State>,
   ) => Handle<Input["Type"], Output["Type"], Failure["Type"], State["Encoded"]>;
   /**
    * A call of a capability with an input that is not trusted. The input schema of the capability decodes the input, so
-   * the result has the types of the capability. A call failure rejects with a `CallFailureError`: an input that does
-   * not decode as `invalid-input`, and a capability object that the session does not serve as `unknown-capability`.
+   * the result has the types of the capability. Accepts a local capability, a forwarded capability, or the declaration
+   * that the session forwarded from. A call failure rejects with a `CallFailureError`: an input that does not decode as
+   * `invalid-input`, and a capability object that the session does not serve as `unknown-capability`.
    */
-  readonly call: <Value, Failure>(
-    capability: Session.Preparable<Value, Failure, R>,
+  readonly call: <
+    Input extends Capability.AnySchema = Schema.Codec<{}, never>,
+    Output extends Capability.AnySchema = typeof Schema.Null,
+    Failure extends Capability.AnySchema = typeof Schema.Never,
+    State extends Capability.AnySchema = typeof Schema.Never,
+  >(
+    capability: Capability.Target<Input, Output, Failure, R, State>,
     input: unknown,
     options?: CallOptions,
-  ) => Promise<Result<Value, Failure>>;
+  ) => Promise<Result<Output["Type"], Failure["Type"]>>;
   readonly events: ReadonlyMap<string, EventHandle>;
   /**
-   * The handle of an event, with the types of the event. Only the event object that the session serves gets a handle
-   * that subscribes to it. Any other event, also one with the same id, gets a handle whose subscriptions reject as
-   * `unknown-capability`. Each call of `event` gives a new handle.
+   * The handle of an event, with the types of the event. Accepts a local event, a forwarded event, or the declaration
+   * that the session forwarded from. Any other event, also one with the same id, gets a handle whose subscriptions
+   * reject as `unknown-capability`. Each call of `event` gives a new handle.
    */
-  readonly event: <Input extends Capability.AnySchema, Payload extends Capability.AnySchema, Id extends string>(
-    event: Event.Event<Input, Payload, R, Id>,
+  readonly event: <
+    Input extends Capability.AnySchema = Schema.Codec<{}, never>,
+    Payload extends Capability.AnySchema = typeof Event.EmptyPayload,
+  >(
+    event: Event.Target<Input, Payload, R>,
   ) => EventHandle<Input["Type"], Payload["Type"]>;
   readonly webmcp: WebMcpRegistration | undefined;
   /** The signal of the session. It aborts when the session closes. */
@@ -408,11 +423,9 @@ export async function open<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, opti
     await Effect.runPromise(Scope.close(scope, opened));
     throw Cause.squash(opened.cause);
   }
-  const { services, session, handles, events, webmcp } = opened.value;
+  const { session, handles, events, webmcp } = opened.value;
   const refs = refsOf(session);
   const run = runner(lifetime.signal, Context.empty());
-  const withServices = <A, Err>(program: Effect.Effect<A, Err, R>): Effect.Effect<A, Err> =>
-    Effect.updateContext(program, (current: Context.Context<never>) => Context.merge(current, services));
   const dispose = async () => {
     lifetime.abort();
     await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -428,8 +441,7 @@ export async function open<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, opti
       if (handle === undefined || !refs.serves(capability)) return capabilityOutsideTarget(capability);
       return typedHandle(capability, handle, (input, callOptions) => run(resultOf(session.outcome(capability, input)), callOptions));
     },
-    call: (capability, input, callOptions) =>
-      run(resultOf(refs.perform(capability, Effect.map(capability.prepare(input), withServices))), callOptions),
+    call: (capability, input, callOptions) => run(callResultOf(session.call(capability, input)), callOptions),
     events,
     event: (event) => {
       const handle = events.get(event.id);

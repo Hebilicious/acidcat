@@ -110,7 +110,7 @@ acid-cat conform --mcp http://127.0.0.1:3000/mcp --http http://127.0.0.1:3000/ap
 
 ## Forward to another program
 
-To run some capabilities and events in this program and the others in another program, such as a server, forward their declarations to a provider: the HTTP client of the core, or a provider that wraps it. A generated declaration works with no handler. Give a handler only to what the program runs itself, and forward the rest of the generated `declarations` with one call: `forwardRest` (core-ts), `App.forwardRest` (core-effect), `App::forward_rest` (core-rust), `app.ForwardRest` (core-go). Do not keep a command outside the catalog for this. See "Forward to a provider" in [references/cores.md](references/cores.md).
+To run some capabilities and events in this program and the others in another program, such as a server, forward their declarations to a provider: the HTTP client of the core, or a provider that wraps it. A generated declaration works with no handler. Give a handler only to what the program runs itself, and forward the rest of the generated `declarations` with one call: `forwardRest` (core-ts), `App.forwardRest` (core-effect), `App::forward_rest` (core-rust), `app.ForwardRest` (core-go). In core-ts and core-effect, a forwarded session also accepts the forwarded or generated declarations directly in its typed calls, handles and event subscriptions (`session.handle`, `session.call`, `session.eventHandle`, `Session.execute`/`call`/`outcome`/`follow`, and `Handles.open`). Do not keep a command outside the catalog for this. See "Forward to a provider" in [references/cores.md](references/cores.md).
 
 ## Common mistakes
 

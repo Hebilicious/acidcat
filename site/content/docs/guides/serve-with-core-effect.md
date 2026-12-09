@@ -205,7 +205,7 @@ const power = session.handle(powerSet);
 await power.execute({ on: true });
 ```
 
-With the `webmcp` option, the session registers its tools on that host until it closes.
+`session.call`, `session.execute`, `session.outcome`, `session.follow`, and the typed methods of `Handles.open` accept a local definition, a forwarded definition, or the generated declaration that the session forwarded from. With the `webmcp` option, the session registers its tools on that host until it closes.
 
 ### Services for each request
 
@@ -273,7 +273,7 @@ export function forwardedTo(provider: Provider.Shape): App.App<never> {
 }
 ```
 
-The client gets the outcome of the server without change: the value, the failure, or the call failure with its kind and its message. A forwarded event gives the occurrences of the server, with their cursors. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
+On external calls and subscriptions, the client gets the outcome and occurrences of the server without change: the value, the failure, or the call failure with its kind and its message. On typed calls (`session.execute`, `session.call`, `session.outcome`, `Handles.open`) and typed subscriptions (`session.follow`, `session.event`), the session accepts the generated declarations that were forwarded, encodes decoded inputs, and decodes remote values, failures and payloads with their Effect Schemas. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
 
 ## Read more
 

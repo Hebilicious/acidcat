@@ -17,3 +17,19 @@ export function undeclared<Capability extends Declared, Event extends Declared>(
     events: (declarations.events ?? []).filter(({ id }) => !ids.has(id)),
   };
 }
+
+const origins = new WeakMap<object, object>();
+
+export function derivedFrom<T extends object>(source: object, derived: T): T {
+  origins.set(derived, source);
+  return derived;
+}
+
+export function isServedFrom(served: object | undefined, declaration: object): boolean {
+  let current = served;
+  while (current !== undefined) {
+    if (current === declaration) return true;
+    current = origins.get(current);
+  }
+  return false;
+}

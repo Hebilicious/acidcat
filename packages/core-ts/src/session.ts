@@ -1,3 +1,4 @@
+import { isServedFrom } from "@acid-cat/shared-ts/forward";
 import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/shared-ts/handles";
 import { AVAILABLE, CallFailureError, callFailure, isCallFailure, targetCatalog, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogDocument, Emitted, Outcome, Result } from "@acid-cat/spec-ts";
@@ -9,18 +10,17 @@ import type {
   App,
   Application,
   Call,
-  Capability,
-  CapabilityParts,
-  EventDefinition,
-  EventParts,
+  EmptyInput,
+  EventSource,
   FailureOf,
   FailureSchemas,
   Observable,
-  EventSource,
+  Run,
+  Subscribe,
   Subscription,
   ToJsonSchema,
 } from "./app.ts";
-import type { Provider, SubscribeOptions } from "./provider.ts";
+import type { ForwardedCapability, ForwardedEvent, Provider, SubscribeOptions } from "./provider.ts";
 import type { StandardSchemaV1 } from "./standard-schema.ts";
 import { DEFAULT_BUFFER_LIMIT, runSubscription } from "./subscription.ts";
 import type { Occurrences } from "./subscription.ts";
@@ -44,9 +44,59 @@ export interface EventHandle<Input = never, Payload = unknown> {
   subscribeExternal(input: unknown, options?: SubscribeOptions): Promise<Occurrences<unknown>>;
 }
 
-type InputOf<D extends { readonly input?: StandardSchemaV1 | undefined }> = StandardSchemaV1.InferOutput<NonNullable<D["input"]>>;
+type SchemaOutput<S, Fallback> = [S] extends [never] ? Fallback : [S] extends [StandardSchemaV1] ? StandardSchemaV1.InferOutput<S> : Fallback;
 
-export type EventHandleOf<E extends AnyEventDefinition> = [E] extends [EventParts<infer Payload, string>] ? EventHandle<InputOf<E>, Payload> : never;
+export type InputOf<D> = [D] extends [{ readonly input?: infer S }] ? SchemaOutput<NonNullable<S>, EmptyInput> : EmptyInput;
+
+export type OutputOf<D> = [D] extends [{ readonly output?: infer S }] ? SchemaOutput<NonNullable<S>, null> : null;
+
+export type PayloadOf<D> = [D] extends [{ readonly payload?: infer S }] ? SchemaOutput<NonNullable<S>, EmptyInput> : EmptyInput;
+
+export type FailuresOf<D> = [D] extends [{ readonly failures?: infer F }]
+  ? [NonNullable<F>] extends [never]
+    ? never
+    : [NonNullable<F>] extends [{ readonly [tag: string]: StandardSchemaV1 }]
+      ? { [Tag in keyof NonNullable<F>]: { readonly _tag: Tag } & StandardSchemaV1.InferOutput<NonNullable<F>[Tag]> }[keyof NonNullable<F>]
+      : never
+  : never;
+
+export type StateOf<D> = [D] extends [{ readonly state?: infer St }]
+  ? [NonNullable<St>] extends [{ readonly schema: infer S }]
+    ? SchemaOutput<S, never>
+    : never
+  : never;
+
+type CapabilitySource<Context, Input, Value, Failures> =
+  | { readonly input: StandardSchemaV1<unknown, Input>; readonly run: Run<Context, Input, Value, Failures> }
+  | { readonly input?: undefined; readonly run: Run<Context, EmptyInput, Value, Failures> }
+  | { readonly input: StandardSchemaV1<unknown, Input>; readonly run?: undefined }
+  | { readonly input?: undefined; readonly run?: undefined };
+
+export type SessionCapability<Context = unknown, Input = EmptyInput, Value = null, Failures = {}, State = never> = {
+  readonly id: string;
+  readonly description: string;
+  readonly audience: readonly string[];
+  readonly output?: StandardSchemaV1<unknown, Value> | undefined;
+  readonly failures?: FailureSchemas<Failures> | undefined;
+  readonly state?: { readonly schema: StandardSchemaV1<unknown, State>; readonly source?: ((context: Context) => Observable<State>) | undefined } | undefined;
+  readonly forwardedTo?: ((context: Context) => Provider) | undefined;
+} & CapabilitySource<Context, Input, Value, Failures>;
+
+type EventSourceTarget<Context, Input, Payload> =
+  | { readonly input: StandardSchemaV1<unknown, Input>; readonly subscribe: Subscribe<Context, Input, Payload> }
+  | { readonly input?: undefined; readonly subscribe: Subscribe<Context, EmptyInput, Payload> }
+  | { readonly input: StandardSchemaV1<unknown, Input>; readonly subscribe?: undefined }
+  | { readonly input?: undefined; readonly subscribe?: undefined };
+
+export type SessionEvent<Context = unknown, Input = EmptyInput, Payload = EmptyInput> = {
+  readonly id: string;
+  readonly description: string;
+  readonly audience: readonly string[];
+  readonly payload?: StandardSchemaV1<unknown, Payload> | undefined;
+  readonly forwardedTo?: ((context: Context) => Provider) | undefined;
+} & EventSourceTarget<Context, Input, Payload>;
+
+export type EventHandleOf<E extends ForwardedEvent> = EventHandle<InputOf<E>, PayloadOf<E>>;
 
 /**
  * The handle of a capability (spec/surfaces/typescript.md#handles). `Input`, `Value`, `Failure` and `State` are the
@@ -66,8 +116,7 @@ export interface Handle<Input = never, Value = unknown, Failure = unknown, State
   invokeExternal(input: unknown, options?: { readonly signal?: AbortSignal | undefined }): Promise<Result<unknown, unknown>>;
 }
 
-export type HandleOf<C extends AnyCapability> =
-  [C] extends [CapabilityParts<never, infer Value, infer Failures, infer State, string>] ? Handle<InputOf<C>, Value, FailureOf<Failures>, State> : never;
+export type HandleOf<C extends ForwardedCapability> = Handle<InputOf<C>, OutputOf<C>, FailuresOf<C>, StateOf<C>>;
 
 /** A session. Its functions do not use `this`, so code can pass them on alone, for example `onClose(session.dispose)`. */
 export interface Session<Context = unknown> extends Provider {
@@ -79,30 +128,31 @@ export interface Session<Context = unknown> extends Provider {
   readonly catalog: CatalogDocument;
   readonly handles: ReadonlyMap<string, Handle>;
   /**
-   * The handle of a capability, with the types of the capability. Only the capability object that the session serves
-   * gets a handle that calls it. Any other capability, also one with the same id, gets a handle that is always
-   * unavailable, and each call rejects as `unknown-capability`. Each call of `handle` gives a new handle.
+   * The handle of a capability, with the types of the capability. Accepts a local capability, a forwarded capability,
+   * or the declaration that the session forwarded from. Any other capability, also one with the same id, gets a handle
+   * that is always unavailable, and each call rejects as `unknown-capability`. Each call of `handle` gives a new handle.
    */
-  readonly handle: <Input, Value, Failures, State, Id extends string>(
-    capability: Capability<Context, Input, Value, Failures, State, Id>,
+  readonly handle: <Input = EmptyInput, Value = null, Failures = {}, State = never>(
+    capability: SessionCapability<Context, Input, Value, Failures, State>,
   ) => Handle<Input, Value, FailureOf<Failures>, State>;
   /**
    * A call of a capability with an input that is not trusted. The input schema of the capability checks the input, so
-   * the result has the types of the capability. A call failure rejects with a `CallFailureError`. An input that does not
-   * agree with the schema rejects as `invalid-input`.
+   * the result has the types of the capability. Accepts a local capability, a forwarded capability, or the declaration
+   * that the session forwarded from. A call failure rejects with a `CallFailureError`. An input that does not agree
+   * with the schema rejects as `invalid-input`.
    */
-  readonly call: <Input, Value, Failures, State, Id extends string>(
-    capability: Capability<Context, Input, Value, Failures, State, Id>,
+  readonly call: <Input = EmptyInput, Value = null, Failures = {}, State = never>(
+    capability: SessionCapability<Context, Input, Value, Failures, State>,
     input: unknown,
     options?: { readonly signal?: AbortSignal | undefined },
   ) => Promise<Result<Value, FailureOf<Failures>>>;
   readonly eventHandles: ReadonlyMap<string, EventHandle>;
   /**
-   * The handle of an event, with the types of the event. Only the event object that the session serves gets a handle
-   * that subscribes to it. Any other event, also one with the same id, gets a handle whose subscriptions reject as
-   * `unknown-capability`.
+   * The handle of an event, with the types of the event. Accepts a local event, a forwarded event, or the declaration
+   * that the session forwarded from. Any other event, also one with the same id, gets a handle whose subscriptions
+   * reject as `unknown-capability`.
    */
-  readonly eventHandle: <Input, Payload, Id extends string>(event: EventDefinition<Context, Input, Payload, Id>) => EventHandle<Input, Payload>;
+  readonly eventHandle: <Input = EmptyInput, Payload = EmptyInput>(event: SessionEvent<Context, Input, Payload>) => EventHandle<Input, Payload>;
   /**
    * A subscription with an input that is not trusted. The promise never rejects: it gives the occurrences, or the call
    * failure before the first occurrence.
@@ -289,15 +339,30 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     return settled;
   };
 
-  function handle<Input, Value, Failures, State, Id extends string>(
-    capability: Capability<Context, Input, Value, Failures, State, Id>,
-  ): Handle<Input, Value, FailureOf<Failures>, State> {
+  function handle<Input = EmptyInput, Value = null, Failures = {}, State = never>(
+    capability: SessionCapability<Context, Input, Value, Failures, State>,
+  ): Handle<Input, Value, FailureOf<Failures>, State>;
+  function handle(
+    capability: ForwardedCapability<Context> & {
+      readonly state?: { readonly schema: StandardSchemaV1; readonly source?: ((context: Context) => Observable<unknown>) | undefined } | undefined;
+    } & (
+        | { readonly input: StandardSchemaV1; readonly run: (input: never, call: Call<Context>) => Promise<Result<unknown, unknown> | CallFailure> | Result<unknown, unknown> | CallFailure }
+        | { readonly input?: undefined; readonly run: (input: EmptyInput, call: Call<Context>) => Promise<Result<unknown, unknown> | CallFailure> | Result<unknown, unknown> | CallFailure }
+        | { readonly run?: undefined }
+      ),
+  ): Handle<never, unknown, unknown, unknown> {
     const entry = served.get(capability.id);
-    if (entry === undefined || entry.capability !== capability) return capabilityOutsideTarget(capability);
-    const state = capability.state?.source(options.context);
-    const run = async (input: Input, call: Call<Context>) => {
-      const ran = await (capability.input === undefined ? capability.run({}, call) : capability.run(input, call));
-      return isCallFailure(ran) ? ran : checkTyped(capability, ran);
+    if (entry === undefined || !isServedFrom(entry.capability, capability)) return capabilityOutsideTarget(capability);
+    const forwardedTo = entry.capability.forwardedTo;
+    const state = forwardedTo === undefined ? capability.state?.source?.(options.context) : undefined;
+    const run = async (input: never, callContext: Call<Context>): Promise<Result<unknown, unknown> | CallFailure> => {
+      if (forwardedTo !== undefined) {
+        const ran = await forwardedTo(callContext.context).invoke(capability.id, capability.input === undefined ? {} : input, { signal: callContext.signal });
+        return isCallFailure(ran) ? ran : checkResult(capability, ran);
+      }
+      if (capability.run === undefined) return callFailure("internal", "The capability has no provider.");
+      const ran = await (capability.input === undefined ? capability.run({}, callContext) : capability.run(input, callContext));
+      return isCallFailure(ran) ? ran : checkResult(capability, ran);
     };
     return {
       id: capability.id,
@@ -306,7 +371,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
       availability: entry.availability,
       ...(state === undefined ? {} : { snapshot: detached(state) }),
       execute: async (input, callOptions) => {
-        const outcome = await perform(capability.id, entry, () => Promise.resolve({ start: (call: Call<Context>) => run(input, call) }), callOptions?.signal);
+        const outcome = await perform(capability.id, entry, () => Promise.resolve({ start: (callContext: Call<Context>) => run(input, callContext) }), callOptions?.signal);
         if (isCallFailure(outcome)) throw new CallFailureError(outcome);
         return outcome;
       },
@@ -314,25 +379,29 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     };
   }
 
-  async function call<Input, Value, Failures, State, Id extends string>(
-    capability: Capability<Context, Input, Value, Failures, State, Id>,
+  function call<Input = EmptyInput, Value = null, Failures = {}, State = never>(
+    capability: SessionCapability<Context, Input, Value, Failures, State>,
     input: unknown,
     signal?: AbortSignal,
-  ): Promise<Result<Value, FailureOf<Failures>>> {
+  ): Promise<Result<Value, FailureOf<Failures>>>;
+  async function call(
+    capability: ForwardedCapability<Context>,
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<Result<unknown, unknown>> {
     const entry = served.get(capability.id);
-    if (entry === undefined || entry.capability !== capability) {
+    if (entry === undefined || !isServedFrom(entry.capability, capability)) {
       throw new CallFailureError(callFailure("unknown-capability", `There is no capability ${capability.id}.`));
     }
-    const checked = async (ran: Promise<Result<Value, FailureOf<Failures>> | CallFailure> | Result<Value, FailureOf<Failures>> | CallFailure) => {
-      const settled = await ran;
-      return isCallFailure(settled) ? settled : checkTyped(capability, settled);
-    };
-    const prepare = async (): Promise<Prepared<Context, Result<Value, FailureOf<Failures>> | CallFailure>> => {
-      if (capability.input === undefined) return { start: (each) => checked(capability.run({}, each)) };
-      const validated = await capability.input["~standard"].validate(input);
-      if (validated.issues !== undefined) return { issues: validated.issues };
-      const { value } = validated;
-      return { start: (each) => checked(capability.run(value, each)) };
+    const prepare = async (): Promise<Prepared<Context, Result<unknown, unknown> | CallFailure>> => {
+      const decoded = await entry.capability.decode(input);
+      if ("issues" in decoded) return decoded;
+      return {
+        start: async (each) => {
+          const ran = await decoded.start(each);
+          return isCallFailure(ran) ? ran : checkResult(capability, ran);
+        },
+      };
     };
     const outcome = await perform(capability.id, entry, prepare, signal);
     if (isCallFailure(outcome)) throw new CallFailureError(outcome);
@@ -437,10 +506,26 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     return settled;
   };
 
-  function eventHandle<Input, Payload, Id extends string>(event: EventDefinition<Context, Input, Payload, Id>): EventHandle<Input, Payload> {
-    if (servedEvents.get(event.id) !== event) return eventOutsideTarget(event);
-    const source = (input: Input, subscription: Subscription<Context>) => (event.input === undefined ? event.subscribe({}, subscription) : event.subscribe(input, subscription));
-    const check = (data: Payload): Promise<Payload> => checkPayload(event.payload, data, () => data);
+  function eventHandle<Input = EmptyInput, Payload = EmptyInput>(event: SessionEvent<Context, Input, Payload>): EventHandle<Input, Payload>;
+  function eventHandle(
+    event: ForwardedEvent &
+      (
+        | { readonly input: StandardSchemaV1; readonly subscribe: (input: never, subscription: Subscription<Context>) => EventSource<unknown> | Promise<EventSource<unknown>> }
+        | { readonly input?: undefined; readonly subscribe: (input: EmptyInput, subscription: Subscription<Context>) => EventSource<unknown> | Promise<EventSource<unknown>> }
+        | { readonly subscribe?: undefined }
+      ),
+  ): EventHandle<never, unknown> {
+    const servedEvent = servedEvents.get(event.id);
+    if (servedEvent === undefined || !isServedFrom(servedEvent, event)) return eventOutsideTarget(event);
+    const forwardedTo = servedEvent.forwardedTo;
+    const source = (input: never, subscription: Subscription<Context>): EventSource<unknown> | Promise<EventSource<unknown>> => {
+      if (forwardedTo !== undefined) {
+        return forwardedTo(subscription.context).subscribe(event.id, event.input === undefined ? {} : input, subscription);
+      }
+      if (event.subscribe === undefined) return callFailure("internal", "The event has no provider.");
+      return event.input === undefined ? event.subscribe({}, subscription) : event.subscribe(input, subscription);
+    };
+    const check = (data: unknown): Promise<unknown> => checkPayload(event.payload, data, (value) => value);
     return {
       id: event.id,
       description: event.description,
@@ -547,45 +632,27 @@ async function checkPayload<Payload>(schema: StandardSchemaV1<unknown, Payload> 
   return structuredClone(checked.value);
 }
 
-async function checkResult(capability: AnyCapability<never>, result: Result<unknown, unknown>): Promise<Outcome<unknown, unknown>> {
+async function checkResult(
+  capability: { readonly output?: StandardSchemaV1 | undefined; readonly failures?: { readonly [tag: string]: StandardSchemaV1 } | undefined },
+  result: Result<unknown, unknown>,
+): Promise<Result<unknown, unknown>> {
   if (result.ok) {
-    if (capability.output === undefined) return { ok: true, value: result.value ?? null };
+    if (capability.output === undefined) {
+      if (result.value !== null && result.value !== undefined) {
+        throw new Error("The output does not agree with its schema: expected null.");
+      }
+      return { ok: true, value: null };
+    }
     const checked = await capability.output["~standard"].validate(result.value);
     if (checked.issues !== undefined) throw new Error(`The output does not agree with its schema: ${checked.issues[0]?.message}`);
     return { ok: true, value: checked.value };
   }
   const { error } = result;
   const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : undefined;
-  const schema = typeof tag === "string" ? capability.failures?.[tag] : undefined;
+  const schema = typeof tag === "string" && capability.failures !== undefined && Object.hasOwn(capability.failures, tag) ? capability.failures[tag] : undefined;
   if (typeof tag !== "string" || schema === undefined) throw new Error(`The failure ${String(tag)} is not in failures.`);
   const checked = await schema["~standard"].validate(error);
   if (checked.issues !== undefined) throw new Error(`The failure ${tag} does not agree with its schema: ${checked.issues[0]?.message}`);
   const data = typeof checked.value === "object" && checked.value !== null ? checked.value : {};
   return { ok: false, error: { _tag: tag, ...data } };
-}
-
-async function checkTyped<Context, Input, Value, Failures, State, Id extends string>(
-  capability: Capability<Context, Input, Value, Failures, State, Id>,
-  result: Result<Value, FailureOf<Failures>>,
-): Promise<Result<Value, FailureOf<Failures>>> {
-  if (result.ok) {
-    if (capability.output === undefined) return result;
-    const checked = await capability.output["~standard"].validate(result.value);
-    if (checked.issues !== undefined) throw new Error(`The output does not agree with its schema: ${checked.issues[0]?.message}`);
-    return { ok: true, value: checked.value };
-  }
-  if (capability.failures === undefined) throw new Error(`The failure ${String(result.error._tag)} is not in failures.`);
-  return { ok: false, error: await checkFailure(result.error, result.error._tag, capability.failures) };
-}
-
-async function checkFailure<Failures, Tag extends keyof Failures>(
-  failure: unknown,
-  tag: Tag,
-  schemas: FailureSchemas<Failures>,
-): Promise<{ [Each in keyof Failures]: { readonly _tag: Each } & Failures[Each] }[Tag]> {
-  const schema: StandardSchemaV1<unknown, Failures[Tag]> | undefined = schemas[tag];
-  if (schema === undefined) throw new Error(`The failure ${String(tag)} is not in failures.`);
-  const checked = await schema["~standard"].validate(failure);
-  if (checked.issues !== undefined) throw new Error(`The failure ${String(tag)} does not agree with its schema: ${checked.issues[0]?.message}`);
-  return { _tag: tag, ...checked.value };
 }

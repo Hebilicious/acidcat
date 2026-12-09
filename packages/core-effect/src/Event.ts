@@ -1,9 +1,11 @@
+import { derivedFrom } from "@acid-cat/shared-ts/forward";
 import type { Emitted, Resume } from "@acid-cat/spec-ts";
 import type { Scope } from "effect";
 import { Data, Effect, Schema, Stream } from "effect";
 
 import type { AnySchema, NoInput } from "./Capability.ts";
 import { describe } from "./internal/issues.ts";
+import { AnyObject, NoMembers } from "./internal/schemas.ts";
 import { Provider } from "./Provider.ts";
 import type { Shape } from "./Provider.ts";
 import { CallFailed } from "./Session.ts";
@@ -75,10 +77,27 @@ export interface Any<R = unknown> {
   readonly audience: readonly string[];
   readonly input?: AnySchema | undefined;
   readonly payload?: AnySchema | undefined;
+  readonly forwardedTo?: Effect.Effect<Shape, never, R> | undefined;
   readonly pipeline: Pipeline<R>;
 }
 
 export type Services<E> = E extends Any<infer R> ? R : never;
+
+type SchemaType<S, Fallback> = [S] extends [never] ? Fallback : [S] extends [AnySchema] ? S["Type"] : Fallback;
+
+export type InputOf<E> = [E] extends [{ readonly input?: infer S }] ? SchemaType<NonNullable<S>, {}> : {};
+
+export type PayloadOf<E> = [E] extends [{ readonly payload?: infer S }] ? SchemaType<NonNullable<S>, {}> : {};
+
+export interface Target<Input extends AnySchema = Schema.Codec<{}, never>, Payload extends AnySchema = typeof EmptyPayload, R = never> {
+  readonly id: string;
+  readonly description: string;
+  readonly audience: readonly string[];
+  readonly input?: Input | undefined;
+  readonly payload?: Payload | undefined;
+  readonly forwardedTo?: Effect.Effect<Shape, never, R> | undefined;
+  readonly open?: ((input: Input["Type"]) => Effect.Effect<Opener<Payload["Type"], R>, string>) | undefined;
+}
 
 export interface Declaration<Payload extends AnySchema, Id extends string> {
   readonly id: Id;
@@ -97,12 +116,7 @@ export interface WithoutInput<Payload extends AnySchema, R, Id extends string> e
   readonly subscribe: (input: NoInput, resume: Resume) => Start<Payload["Type"], CallFailed, R>;
 }
 
-const AnyObject = Schema.Record(Schema.String, Schema.Unknown);
-
-const EmptyPayload = Schema.Struct({});
-
-// Schema.Struct({}) accepts an object with any members, so the data of an event with no payload schema is encoded with this.
-const NoMembers = Schema.Record(Schema.String, Schema.Never);
+export const EmptyPayload = Schema.Struct({});
 
 function hasInput<With extends { readonly input: object }, Without extends { readonly input?: undefined }>(
   definition: With | Without,
@@ -194,23 +208,37 @@ function typedCopy<Payload extends AnySchema>(
   return (data) => Effect.flatMap(encoded(data), (json) => Effect.mapError(decode(json), disagrees));
 }
 
-export type Forwarded = Omit<Any, "pipeline">;
+export function decodePayload(schema: AnySchema | undefined, data: unknown): Effect.Effect<unknown, PayloadDisagrees> {
+  const disagrees = () => new PayloadDisagrees();
+  return Effect.try({ try: () => structuredClone(data), catch: disagrees }).pipe(
+    Effect.flatMap((copy) => Effect.mapError(Schema.decodeUnknownEffect(schema ?? NoMembers)(copy), disagrees)),
+  );
+}
+
+export type Forwarded = Omit<Any, "pipeline" | "forwardedTo">;
+
+export type ForwardedEvent<D extends Forwarded, R = Provider> = D & {
+  readonly forwardedTo: Effect.Effect<Shape, never, R>;
+  readonly pipeline: Pipeline<R>;
+};
 
 /**
  * An event whose subscriptions go to a provider: the service `Provider.Provider`, or the provider that `provider`
  * gives. The input schema checks the input, and the provider gets the input unchanged, or `{}` when there is no input
- * schema, with the cursor and `maxAgeMs`. Each occurrence of the provider is an occurrence of the event, with its
- * cursor, and the payload schema does not check it. A refusal of the provider refuses the subscription with its kind,
- * and a call failure of its stream ends the subscription with `internal`.
+ * schema, with the cursor and `maxAgeMs`. On external subscriptions, the payload schema does not check occurrences;
+ * typed subscriptions through `Session.follow` or `Handles` encode decoded input and decode each payload with the
+ * declaration's Effect Schema. A refusal of the provider refuses the subscription with its kind, and a call failure
+ * of its stream ends the subscription with `internal`.
  */
-export function forward<const D extends Forwarded>(declaration: D): D & Any<Provider>;
-export function forward<const D extends Forwarded, R>(declaration: D, provider: Effect.Effect<Shape, never, R>): D & Any<R>;
-export function forward<const D extends Forwarded, R>(declaration: D, provider?: Effect.Effect<Shape, never, R>): D & Any<R | Provider> {
+export function forward<const D extends Forwarded>(declaration: D): ForwardedEvent<D, Provider>;
+export function forward<const D extends Forwarded, R>(declaration: D, provider: Effect.Effect<Shape, never, R>): ForwardedEvent<D, R>;
+export function forward<const D extends Forwarded, R>(declaration: D, provider?: Effect.Effect<Shape, never, R>): ForwardedEvent<D, R | Provider> {
   const source: Effect.Effect<Shape, never, R | Provider> = provider ?? Provider.useSync((given) => given);
   const input = declaration.input ?? AnyObject;
   const decodeInput = Schema.decodeUnknownEffect(input);
-  return {
+  return derivedFrom(declaration, {
     ...declaration,
+    forwardedTo: source,
     pipeline: {
       prepare: (untrusted) => decodeInput(untrusted).pipe(
         Effect.mapError((error) => describe(error.issue)),
@@ -218,5 +246,5 @@ export function forward<const D extends Forwarded, R>(declaration: D, provider?:
           Effect.flatMap(source, (provider) => provider.subscribe(declaration.id, declaration.input === undefined ? {} : untrusted, resume))),
       ),
     },
-  };
+  });
 }
