@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.5.0...packages/core-go/v0.6.0) (2026-12-09)
+
+
+### Features
+
+* **cli:** add target-scoped generate, trimmed $defs and zero-YAML skills ([#394](https://github.com/Hebilicious/acidcat/issues/394)) ([434ad5b](https://github.com/Hebilicious/acidcat/commit/434ad5b5f5b9a27f7e5a627b2c4500bbe01d7834))
+* **cli:** emit typed nullable refs, maps and stable schema names ([#391](https://github.com/Hebilicious/acidcat/issues/391)) ([224cca4](https://github.com/Hebilicious/acidcat/commit/224cca4a5daa3f62cd24c2ec4359eb11ce165f55))
+
+
+### Bug Fixes
+
+* **cli:** auto-create generate output dirs, fix missing MCP uri error and trim deps ([#396](https://github.com/Hebilicious/acidcat/issues/396)) ([64b1e7b](https://github.com/Hebilicious/acidcat/commit/64b1e7b8552c00d6b2cde3fb798ea7a5d2056a57))
+
 ## [0.5.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.4.0...packages/core-go/v0.5.0) (2026-12-09)
 
 
