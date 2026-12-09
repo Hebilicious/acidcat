@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"encoding/json"
 	"strings"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
@@ -17,7 +16,7 @@ func answerSkill[C any](session *acidcat.Session[C], method string, params map[s
 	if len(skills) == 0 {
 		return nil, nil, false
 	}
-	rawURI, hasURI := params["uri"]
+	rawURI := params["uri"]
 	uriStr, isStrURI := rawURI.(string)
 
 	switch method {
@@ -28,14 +27,15 @@ func answerSkill[C any](session *acidcat.Session[C], method string, params map[s
 		}
 		return map[string]any{"skills": list}, nil, true
 	case "skills/get":
-		if isStrURI {
-			for _, s := range skills {
-				if s.URI == uriStr {
-					return map[string]any{"skill": skillEntry(s)}, nil, true
-				}
+		if !isStrURI {
+			return nil, invalidParamsError(facts.MCPMissingURI), true
+		}
+		for _, s := range skills {
+			if s.URI == uriStr {
+				return map[string]any{"skill": skillEntry(s)}, nil, true
 			}
 		}
-		return nil, skillNotFound(facts.MCPSkillNotFound, rawURI, hasURI), true
+		return nil, invalidParamsError(strings.ReplaceAll(facts.MCPSkillNotFound, "{uri}", uriStr)), true
 	case "resources/list":
 		resources := make([]any, 0)
 		for _, s := range skills {
@@ -43,38 +43,26 @@ func answerSkill[C any](session *acidcat.Session[C], method string, params map[s
 		}
 		return map[string]any{"resources": resources}, nil, true
 	case "resources/read":
-		if isStrURI {
-			for _, s := range skills {
-				for _, f := range s.Files {
-					if f.URI == uriStr {
-						member, content := f.ContentMember()
-						item := map[string]any{
-							"uri":      f.URI,
-							"mimeType": f.MIMEType,
-							member:     content,
-						}
-						return map[string]any{"contents": []any{item}}, nil, true
+		if !isStrURI {
+			return nil, invalidParamsError(facts.MCPMissingURI), true
+		}
+		for _, s := range skills {
+			for _, f := range s.Files {
+				if f.URI == uriStr {
+					member, content := f.ContentMember()
+					item := map[string]any{
+						"uri":      f.URI,
+						"mimeType": f.MIMEType,
+						member:     content,
 					}
+					return map[string]any{"contents": []any{item}}, nil, true
 				}
 			}
 		}
-		return nil, skillNotFound(facts.MCPResourceNotFound, rawURI, hasURI), true
+		return nil, invalidParamsError(strings.ReplaceAll(facts.MCPResourceNotFound, "{uri}", uriStr)), true
 	default:
 		return nil, nil, false
 	}
-}
-
-func skillNotFound(tmpl string, rawURI any, hasURI bool) *rpcError {
-	var text string
-	if s, ok := rawURI.(string); ok {
-		text = s
-	} else if !hasURI || rawURI == nil {
-		text = "null"
-	} else {
-		raw, _ := json.Marshal(rawURI)
-		text = string(raw)
-	}
-	return invalidParamsError(strings.ReplaceAll(tmpl, "{uri}", text))
 }
 
 func skillEntry(s *acidcat.ServedSkill) map[string]any {

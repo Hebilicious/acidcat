@@ -126,6 +126,7 @@ A message template has a named placeholder for each part, such as `The option {n
 | `MCP_SKILL_MESSAGES` | Messages for `options.mcp` of a target, and for the files of a skill | same, filled by `mcpOptionsErrors`, `mcpSkillPathError` and the skills of `@acid-cat/shared-ts` | `skill_messages` |
 | `MCP_RESOURCE_NOT_FOUND` | Message of the error of `resources/read` for a resource that the server does not serve | same | same |
 | `MCP_SKILL_NOT_FOUND` | Message of the error of `skills/get` for a URI that is not the URI of a skill that the server serves | same | same |
+| `MCP_MISSING_URI` | Message of the error of `skills/get` or `resources/read` when `params.uri` is missing or not a string | same | same |
 | `MCP_HEARTBEAT_MIN_MS`, `MCP_HEARTBEAT_MAX_MS` | Bounds of the heartbeat interval that a server grants for a suggestion | same | same |
 | `MCP_SERVER_CARD_PATH`, `MCP_SERVER_CARD_MEDIA_TYPE`, `MCP_SERVER_CARD_SCHEMA`, `MCP_SERVER_CARD_CACHE_CONTROL` | Path suffix, media type, `$schema` and `Cache-Control` of the MCP Server Card | same | same |
 | `MCP_SERVER_CARD_CORS_HEADERS` | CORS headers of the MCP Server Card | same | same |

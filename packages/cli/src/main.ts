@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { dirname } from "node:path";
+
+import { NodeChildProcessSpawner, NodeFileSystem, NodePath, NodeRuntime, NodeStdio, NodeTerminal } from "@effect/platform-node-shared";
 import { canonicalText } from "@acid-cat/catalog";
-import { Console, Data, Effect, FileSystem, Option } from "effect";
+import { Console, Data, Effect, FileSystem, Layer, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
 import packageJson from "../package.json" with { type: "json" };
 import { check, isCatalog, targetCatalog } from "./catalog.ts";
-import { conform, DEADLINE } from "./conform/index.ts";
+import { DEADLINE } from "./conform/check.ts";
 import { generate, GenerateError } from "./generate/index.ts";
 import { parseJson } from "./json.ts";
 
@@ -19,6 +21,16 @@ const readText = Effect.fn("readText")(function* (file: string) {
   return yield* fs
     .readFileString(file)
     .pipe(Effect.mapError((error) => new UnreadableFile({ file, reason: `the file cannot be read: ${error.message}` })));
+});
+
+const writeText = Effect.fn("writeText")(function* (file: string, content: string, createParent = false) {
+  const fs = yield* FileSystem.FileSystem;
+  const mapWriteError = Effect.mapError((error: { readonly message: string }) => new UnreadableFile({ file, reason: `the file cannot be written: ${error.message}` }));
+  if (createParent) {
+    const parent = dirname(file);
+    if (parent !== "" && parent !== ".") yield* fs.makeDirectory(parent, { recursive: true }).pipe(mapWriteError);
+  }
+  yield* fs.writeFileString(file, content).pipe(mapWriteError);
 });
 
 const readCatalog = Effect.fn("readCatalog")(function* (file: string) {
@@ -87,11 +99,10 @@ const formatCommand = Command.make(
     write: Flag.Boolean("write").pipe(Flag.withDescription("Rewrite each file instead of printing it"), Flag.withDefault(false)),
   },
   Effect.fn(function* ({ files, write }) {
-    const fs = yield* FileSystem.FileSystem;
     for (const file of files) {
       const { document } = yield* readCatalog(file);
       const text = canonicalText(document);
-      if (write) yield* fs.writeFileString(file, text);
+      if (write) yield* writeText(file, text);
       else yield* Effect.sync(() => process.stdout.write(text));
     }
   }, Effect.catchTag("UnreadableFile", reportUnreadable)),
@@ -129,8 +140,7 @@ const generateCommand = Command.make(
       yield* Console.error(`${out}: stale; run acid-cat generate without --check`);
       return yield* fail;
     }
-    const fs = yield* FileSystem.FileSystem;
-    yield* fs.writeFileString(out, source);
+    yield* writeText(out, source, true);
   }, Effect.catchTag("UnreadableFile", reportUnreadable)),
 ).pipe(Command.withDescription("Write the declarations and types of a catalog for a core."));
 
@@ -230,8 +240,9 @@ const conformCommand = Command.make(
             maxSubscriptions: optionalInt(options.webhookMaxSubscriptions),
           }
         : undefined;
-    const results = yield* Effect.promise(() =>
-      conform({
+    const results = yield* Effect.promise(async () => {
+      const { conform } = await import("./conform/index.ts");
+      return conform({
         mcp: value(options.mcp),
         mcpHandshake: options.mcpHandshake,
         mcpStdio: words(options.mcpStdio),
@@ -244,8 +255,8 @@ const conformCommand = Command.make(
         maximumBytes: options.maximumBytes,
         allowedOrigin: value(options.allowedOrigin),
         deadline: options.deadline,
-      }),
-    );
+      });
+    });
     if (results.length === 0) {
       yield* Console.error("Give at least one surface: --mcp, --mcp-stdio, --http, --cli or --webmcp.");
       return yield* fail;
@@ -274,4 +285,9 @@ const acidCat = Command.make("acid-cat").pipe(
 const args = process.argv.slice(2);
 const programArguments = args[0] === "--" ? args.slice(1) : args;
 
-Command.runWith(acidCat, { version: packageJson.version })(programArguments).pipe(Effect.provide(NodeServices.layer), NodeRuntime.runMain);
+const cliLayer = Layer.provideMerge(
+  NodeChildProcessSpawner.layer,
+  Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, NodeStdio.layer, NodeTerminal.layer),
+);
+
+Command.runWith(acidCat, { version: packageJson.version })(programArguments).pipe(Effect.provide(cliLayer), NodeRuntime.runMain);

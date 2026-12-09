@@ -93,6 +93,7 @@ const (
 	MCPSkillBinaryMediaType           = "application/octet-stream"
 	MCPResourceNotFound               = "Resource not found: {uri}"
 	MCPSkillNotFound                  = "No skill is served at {uri}"
+	MCPMissingURI                     = "Missing required string parameter uri"
 	MCPHeartbeatMinMs                 = 1000
 	MCPHeartbeatMaxMs                 = 60000
 	MCPServerCardPath                 = "/server-card"

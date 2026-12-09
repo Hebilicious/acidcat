@@ -140,3 +140,17 @@ export const handler = Mcp.toWebHandler(
   const inputs = Object.keys(bundled.metafile.inputs);
   assert.equal(inputs.some((input) => /(?:^|\/)node_modules\/yaml\//u.test(input)), false, `bundled yaml: ${inputs.join(", ")}`);
 });
+
+test("skills/get without params.uri returns -32602 without interpolating undefined", async () => {
+  const app = appWith({ guide: App.skill({ "SKILL.md": SKILL_MD }, { name: "guide", description: "How to use the tools." }) });
+  const handler = Mcp.toWebHandler(app, Layer.empty, options);
+  try {
+    const response = await handler(mcpRequest("skills/get", {}));
+    const parsed = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.Struct({ code: Schema.Number, message: Schema.String }) }))(await response.json());
+    assert.equal(parsed.error.code, -32602);
+    assert.doesNotMatch(parsed.error.message, /\bundefined\b/u);
+    assert.match(parsed.error.message, /uri/u);
+  } finally {
+    await handler.dispose();
+  }
+});
