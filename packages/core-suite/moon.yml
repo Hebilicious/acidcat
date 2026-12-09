@@ -66,6 +66,9 @@ tasks:
     args: ["--test", "test/generate-conform.test.ts"]
     inputs:
       - "test/generate-conform.test.ts"
+      - "test/rust-harness/Cargo.toml"
+      - "test/rust-harness/Cargo.lock"
+      - "test/rust-harness/src/main.rs"
       - "/model/lifecycle/*.tla"
       - "/packages/cli/src/**/*.ts"
       - "/packages/cli/conformance/*.acidcat.json"

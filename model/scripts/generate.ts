@@ -1,8 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { promisify } from "node:util";
 import { isRecord } from "./record.ts";
+
+const execFileAsync = promisify(execFile);
 
 const MODEL = join(import.meta.dirname, "..");
 const ROOT = join(MODEL, "..");
@@ -269,14 +272,14 @@ function pageStepCase(each: unknown) {
 
 const fallback = (value: unknown): "auto" | "json" => (variant(value, ["AutoDefault", "JsonDefault"]).tag === "AutoDefault" ? "auto" : "json");
 
-function modelState(file: string, main: string): unknown {
+async function modelState(file: string, main: string): Promise<unknown> {
   const directory = mkdtempSync(join(tmpdir(), "acid-cat-model-"));
   try {
     const itf = join(directory, "cases.itf.json");
-    execFileSync(
+    await execFileAsync(
       join(MODEL, "node_modules", ".bin", "quint"),
       ["run", file, `--main=${main}`, "--backend=typescript", "--max-steps=0", "--max-samples=1", `--out-itf=${itf}`, "--verbosity=0"],
-      { cwd: MODEL, stdio: ["ignore", "ignore", "inherit"] },
+      { cwd: MODEL },
     );
     const parsed: unknown = JSON.parse(readFileSync(itf, "utf8"));
     const [state] = list(field(parsed, "states"));
@@ -285,6 +288,13 @@ function modelState(file: string, main: string): unknown {
     rmSync(directory, { recursive: true, force: true });
   }
 }
+
+const [state, factsState, aliasState, filterState] = await Promise.all([
+  modelState("cli-output-cases.qnt", "cliOutputCases"),
+  modelState("facts.qnt", "factsData"),
+  modelState("cli-alias-cases.qnt", "cliAliasCases"),
+  modelState("cli-filter-cases.qnt", "cliFilterCases"),
+]);
 
 const MESSAGE_KEYS = [
   "noName",
@@ -300,7 +310,6 @@ const MESSAGE_KEYS = [
   "standardInputNotText",
 ] as const;
 
-const state = modelState("cli-output-cases.qnt", "cliOutputCases");
 const data = field(state, "data");
 const ciVariable = string(field(data, "ciVariable"));
 const agentVariables = list(field(data, "agentVariables")).map(string);
@@ -312,7 +321,7 @@ const reservedFlags = list(field(data, "reservedFlags")).map(named);
 const exitCode = integer(field(data, "invalidInputExitCode"));
 const START_MESSAGE_KEYS = ["genericCommand", "sharedPrefix", "resumeProperty"] as const;
 
-const facts = field(modelState("facts.qnt", "factsData"), "facts");
+const facts = field(factsState, "facts");
 const numbered = (value: unknown): readonly (readonly [string, number])[] =>
   list(value).map(pair).map(([name, number]) => [string(name), integer(number)] as const);
 const callFailureKinds = list(field(facts, "callFailureKinds")).map(string);
@@ -445,7 +454,6 @@ const cases = {
   pageSteps: list(field(state, "pageStepCases")).map(pageStepCase),
 };
 
-const aliasState = modelState("cli-alias-cases.qnt", "cliAliasCases");
 const aliasTemplates = new Map(aliasMessages);
 const ALIAS_TARGET = "cli";
 
@@ -599,7 +607,6 @@ const aliasCases = {
   },
 };
 
-const filterState = modelState("cli-filter-cases.qnt", "cliFilterCases");
 const filterTemplates = new Map(filterMessages);
 
 const FILTER_FIELD_SCHEMAS: { readonly [name: string]: { readonly [keyword: string]: unknown } } = {
