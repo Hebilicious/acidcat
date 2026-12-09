@@ -16,22 +16,22 @@ tasks:
   test-programs:
     description: "Bundle each TypeScript program that the tests start as a process into .out/programs/. A bundle starts in less time than its source modules."
     command: "node"
-    args: ["../../scripts/bundle-programs.ts", "src/main.ts"]
-    inputs: ["src/**/*.ts", "conformance/*.acidcat.json", "package.json", "/scripts/bundle-programs.ts", "/schemas/**/*.json", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts"]
+    args: ["../../scripts/bundle-programs.ts", "src/main.ts", "test/broken-fixture-program.ts"]
+    inputs: ["src/**/*.ts", "test/broken-fixture*.ts", "conformance/*.acidcat.json", "package.json", "/scripts/bundle-programs.ts", "/schemas/**/*.json", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-ts/test/fixture*.ts", "/packages/core-ts/test/file-marker.ts"]
     outputs: [".out/programs/**/*"]
 
   test:
     deps: ["test-programs"]
-    description: "Test canonical form, the catalog of a target, bundling, the catalog rules and the generated declarations. The test of the Rust declarations builds a program with cargo, in the target directory of core-rust."
+    description: "Test canonical form, the catalog of a target, bundling, the catalog rules, conform self-tests and the generated declarations. The test of the Rust declarations builds a program with cargo, in the target directory of core-rust."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/**/*.json", "/test-support/**/*.ts", "/schemas/**/*.json", "/packages/catalog/typescript/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/core-rust/src/**/*.rs", "/packages/core-rust/Cargo.toml", "/packages/core-rust/Cargo.lock"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/**/*.json", "conformance/*.acidcat.json", "conformance/mcp-skills/**/*", "/test-support/**/*.ts", "/schemas/**/*.json", "/packages/spec-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-ts/test/fixture*.ts", "/packages/core-ts/test/file-marker.ts", "/packages/core-rust/src/**/*.rs", "/packages/core-rust/Cargo.toml", "/packages/core-rust/Cargo.lock"]
 
   typecheck:
     description: "Type-check the sources, tests and examples."
     command: "tsc"
     args: ["-p", "."]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "examples/**/*.ts", "/test-support/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "examples/**/*.ts", "/test-support/**/*.ts", "/packages/core-ts/src/**/*.ts", "/packages/core-ts/test/fixture*.ts", "/packages/core-ts/test/file-marker.ts", "tsconfig.json", "/tsconfig.base.json"]
 
   browser:
     description: "Install Chromium for `acid-cat conform --webmcp`. Skipped in CI where Playwright installs and caches browsers before running Moon."
