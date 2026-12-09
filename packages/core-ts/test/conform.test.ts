@@ -3,13 +3,14 @@ import { after, before, describe, test } from "node:test";
 
 import { conform } from "@acid-cat/cli";
 import type { Check } from "@acid-cat/cli";
+import { coreSuite } from "@acid-cat/core-suite";
 
 import { httpHandler, mcpHandler, mcpHandshake, memoryAttachmentStore } from "../src/index.ts";
 import type { McpHandler } from "../src/index.ts";
 import { serve, webhookDelivery } from "../src/node.ts";
 import type { Served } from "../src/node.ts";
 import { fileMarker } from "./file-marker.ts";
-import { CONTEXT_CALLER, CONTEXT_TOKEN, Holds, options, POLL, POLL_LEASE_MS, principalOf, requestContextOptions, Watchers, WEBHOOK_LIMITS } from "./fixture.ts";
+import { CONTEXT_CALLER, CONTEXT_TOKEN, contextFixture, Holds, options, POLL, POLL_LEASE_MS, principalOf, requestContextOptions, Watchers, WEBHOOK_LIMITS } from "./fixture.ts";
 import { fixture } from "./fixture-skills.ts";
 import { testCertificate, testSigningKey } from "./webhook-receiver.ts";
 import { bundledProgram } from "./bundled-program.ts";
@@ -51,8 +52,8 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
     mcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [ALLOWED_ORIGIN], ...options(), poll: POLL, principal: principalOf, webhooks, attachments: { store: memoryAttachmentStore() } });
     mcpLease = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [ALLOWED_ORIGIN], ...options(), poll: { leaseMs: POLL_LEASE_MS } });
     mcpTextOnly = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...options(), textOnly: true });
-    contextMcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...requestContextOptions() });
-    const contextApi = httpHandler(fixture, { allowedOrigins: [], base: "/context-api", ...requestContextOptions() });
+    contextMcp = mcpHandler(contextFixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...requestContextOptions() });
+    const contextApi = httpHandler(contextFixture, { allowedOrigins: [], base: "/context-api", ...requestContextOptions() });
     const cli = httpHandler(fixture, { allowedOrigins: [], target: "cli", base: "/cli", ...options(new Holds(fileMarker), new Watchers(fileMarker, { keepAlive: false })), attachments: { store: memoryAttachmentStore() } });
     served = await serve(
       {
@@ -110,7 +111,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
 
   test("with per-request contexts through HTTP and MCP", { timeout }, async (t) => {
     assertConforms(
-      await conform({
+      await coreSuite({
         signal: t.signal,
         requestContext: { http: `${url}/context-api`, mcp: `${url}/context-mcp`, token: CONTEXT_TOKEN, caller: CONTEXT_CALLER },
       }),
@@ -123,7 +124,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
   });
 
   test("on repeated interrupts through the command line", { timeout }, async (t) => {
-    assertConforms(await conform({ signal: t.signal, cliBlocking: [process.execPath, bundledProgram("test/fixture-cli-blocking.ts")] }), 2);
+    assertConforms(await coreSuite({ signal: t.signal, cliBlocking: [process.execPath, bundledProgram("test/fixture-cli-blocking.ts")] }), 2);
   });
 
   test("through the command line that forwards each capability and event to a server", { timeout }, async (t) => {
@@ -131,12 +132,12 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
   });
 
   test("when forwarding through the command line to a controlled upstream", { timeout }, async (t) => {
-    assertConforms(await conform({ signal: t.signal, forwardedCli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts")] }), 5);
+    assertConforms(await coreSuite({ signal: t.signal, forwardedCli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts")] }), 5);
   });
 
   test("through the language surface", { timeout }, async (t) => {
     assertConforms(
-      await conform({
+      await coreSuite({
         signal: t.signal,
         language: [process.execPath, bundledProgram("test/fixture-language.ts")],
       }),

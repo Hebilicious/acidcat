@@ -6,7 +6,7 @@ import type { CapabilityOptions, EventOptions, Schema, TargetOptions } from "../
 import { check as checkCatalog } from "../../packages/cli/src/catalog.ts";
 import { Checks } from "../../packages/cli/src/conform/check.ts";
 import { Sessions } from "../../packages/cli/src/conform/lifecycle.ts";
-import { faultOptions, isFault, startBrokenFixture } from "../../packages/cli/test/broken-fixture.ts";
+import { faultOptions, isFault, startBrokenFixture } from "../../packages/core-suite/test/broken-fixture.ts";
 import { httpHandler, mcpHandler, runCli } from "../../packages/core-ts/src/index.ts";
 import { serve } from "../../packages/core-ts/src/node.ts";
 import { fileMarker } from "../../packages/core-ts/test/file-marker.ts";

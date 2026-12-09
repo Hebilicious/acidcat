@@ -12,7 +12,7 @@ Coverage-guided property-based explorer built with [ephyra](https://crates.io/cr
 
 ## Commands
 
-Run the fast gate (generator, shrinker, and mutator verification via `ephyra::check_generator`, `check_shrinker`, and `check_mutator`, plus broken-fixture fault-detection checks against `packages/cli/test/broken-fixture.ts`):
+Run the fast gate (generator, shrinker, and mutator verification via `ephyra::check_generator`, `check_shrinker`, and `check_mutator`, plus broken-fixture fault-detection checks against `packages/core-suite/test/broken-fixture.ts`):
 
 ```sh
 moon run explore:test
@@ -50,4 +50,4 @@ When an exploration finds a real bug:
 1. Replay the minimal counterexample with `EPHYRA_REPLAY=<seed>:<iteration>`.
 2. Confirm the rule in `spec/` that the behavior breaks.
 3. Fix the root cause across every affected core or catalog library.
-4. Add a permanent regression test to the owning shared suite (`packages/cli/src/conform/`, `model/`, or `packages/catalog/testdata/`) and verify that the test fails without the fix and passes with it.
+4. Add a permanent regression test to the owning shared suite (`packages/cli/src/conform/`, `packages/core-suite/src/`, `model/`, or `packages/catalog/testdata/`) and verify that the test fails without the fix and passes with it.

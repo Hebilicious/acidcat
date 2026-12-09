@@ -2,7 +2,7 @@
 
 Conformance is a test from outside. It uses the catalog and the behavior of each protocol surface. It does not look at the code. Thus an implementation that you write by hand, that you generate, or that uses a library is tested in the same way.
 
-`acid-cat conform` tests protocol surfaces through the network, a terminal or a web page, and tests language surfaces through a [language-surface adapter](#language-surfaces) on standard input and standard output. Core tests also cover language-specific details such as static types and in-process copy isolation.
+`acid-cat conform` tests protocol surfaces through the network, a terminal or a web page. Language surfaces can be tested through a [language-surface adapter](#language-surfaces) on standard input and standard output (run in this repository by [`@acid-cat/core-suite`](../packages/core-suite/README.md)). Core tests also cover language-specific details such as static types and in-process copy isolation.
 
 `acid-cat check` tests a catalog. `acid-cat conform` tests a provider and its surfaces. Both come from [`@acid-cat/cli`](../packages/cli/README.md).
 
@@ -39,7 +39,7 @@ A provider and its surfaces conform for a target if, through each surface of the
 - each outcome and each kind of call failure has the form that the surface defines;
 - a remote surface rejects requests as [Remote surfaces](surfaces/README.md#remote-surfaces) tells.
 
-For a language surface, "the form that the surface defines" is the form of its mapping of the [programmatic surface](surfaces/programmatic.md). `acid-cat conform` checks these conditions through each protocol surface and, with `--language`, through a language-surface adapter.
+For a language surface, "the form that the surface defines" is the form of its mapping of the [programmatic surface](surfaces/programmatic.md). `acid-cat conform` checks these conditions through each protocol surface; a [language-surface adapter](#language-surfaces) checks them through a language surface.
 
 ## The conformance fixture
 
@@ -63,7 +63,6 @@ For a language surface, "the form that the surface defines" is the form of its m
 | `fixture.read` | Returns its input. Its `text` is a [document input](surfaces/cli.md#standard-input) with the media type `text/plain`, and its `data` is an object. It is read-only. Only the `cli` target can use it |
 | `fixture.pages` | Returns the page of the items `{ "n": 1, "note": null, "parity": "odd", "tags": [] }` to `{ "n": <count>, "note": ..., "parity": ..., "tags": [...] }` that match the [filters](extensions/filters.md) of `where`, after the cursor: with a cursor `c`, the page starts after `n = c`. `note` is `"four"` when `n` is a multiple of 4 and `null` otherwise. `parity` is `"even"` or `"odd"`. `tags` holds `"three"` when `n` is a multiple of 3 and `"five"` when `n` is a multiple of 5, in that order. A page has `limit` items, from 1 to 10, and 10 when the input has no `limit`. Its `nextCursor` is `String(n)` of its last item, or `null` on the last page. `where` has the schema that the catalog libraries write for the item schema. `count` is an integer from 0 to 100 with `x-mcp-header` `"Count"`. It is a [page output](surfaces/cli.md#pages). It is read-only. The `app` target cannot use it |
 | `fixture.repeat` | Returns its input. Its required `items` property is an array of strings. Only the `cli` target can use it |
-| `fixture.context` | Returns `{ "caller", "target", "acquired", "released" }`: the caller of the per-request context, the target of the session, and the acquired and released counts of the per-request context factory. It is read-only |
 | `fixture.signal` | Gives an occurrence of `fixture.watch` with `{ "key", "value" }` to each subscription that watches its `key`. Returns `{ "delivered": <number> }`: the number of these subscriptions |
 | `fixture.starts` | Returns `{ "echo": <number>, "ticks": <number> }`: how many times `fixture.echo` and `fixture.ticks` started. It is read-only |
 | `fixture.watching` | Returns `{ "keys": [...] }`: the keys of the subscriptions to `fixture.watch` that are active now, one entry for each subscription. It is read-only |
@@ -77,7 +76,6 @@ For a language surface, "the form that the surface defines" is the form of its m
 | `fixture.broken` | Gives the occurrence `{ "n": 1 }`, then fails with a defect |
 | `fixture.echoes` | Gives one occurrence whose data is its input, then is complete. The input schema has no top-level `properties` member. Only the `cli` target can use it |
 | `fixture.secret` | Only the `app` target can use it. It never gives an occurrence |
-| `fixture.context.stream` | Gives one occurrence with `{ "caller", "target" }`: the caller of the per-request context and the target of the subscription, then ends |
 
 The `cli` target has twenty-one [aliases](surfaces/cli.md#aliases). Its default alias is `quick`. The group `notes` has a one-word alias and two two-word aliases. The group `shout` has only a two-word alias. The alias `fixture` is the prefix default of the shared prefix `fixture`. The aliases `pick`, `steps`, `ticks-to`, `page` and `read` take [positional arguments](surfaces/cli.md#positional-arguments):
 
@@ -115,9 +113,7 @@ The `mcp` target names the [skill](surfaces/mcp.md#skills) `fixture-guide`, and 
 
 ```sh
 acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] \
-  --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <base url> --cli "<command>" \
-  [--forwarded-cli "<command>"] [--cli-blocking "<command>"] [--language "<command>"] --webmcp <page url> \
-  [--context-http <url>] [--context-mcp <url>] [--context-token <token> --context-caller <name>] \
+  --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <base url> --cli "<command>" --webmcp <page url> \
   [--allowed-origin <origin>] [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] \
   [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>] \
   [--webhook-other-principal <name>] [--webhook-min-ttl-ms <ms>] [--webhook-max-ttl-ms <ms>] [--webhook-max-subscriptions <n>]
@@ -128,14 +124,6 @@ Give one or more surfaces. `--mcp` tests the MCP surface through HTTP, and `--mc
 With `--stop-server "<command>"`, conform tests that stopping a remote server ends each open subscription as complete ([Remote surfaces](surfaces/README.md#remote-surfaces)). The command starts a fresh server, writes one JSON line `{ "http": "...", "mcp": "..." }` to standard output with the surfaces that it serves, and stops cleanly on `SIGTERM` or `SIGINT`. For each served surface (HTTP server-sent events, HTTP WebSockets and MCP over HTTP `events/stream`), conform opens a subscription to `fixture.watch`, waits until `fixture.watching` gives its key, stops the server, and checks that the subscription ends as complete.
 
 With `--mcp-text-only <url>` and `--mcp-stdio-text-only "<command>"`, conform tests MCP servers with text-only output: `tools/list` gives no `outputSchema`, and `tools/call` on `fixture.echo` gives no `structuredContent` and returns the value only as JSON text.
-
-With `--forwarded-cli "<command>"`, conform starts its own controlled upstream HTTP server and invokes `<command> <upstream-url> <args...>` with `FIXTURE_AUTHORIZATION` set when testing header forwarding. It tests a closed upstream (exit code 4, `unavailable`, secret header never written), broken HTTP and SSE upstream answers (exit code 5, `internal`, secret header never written), a recording healthy upstream (header sent on every request, unlisted capabilities marked unavailable in `list`, `watch` ending with `error`, secret header never written), interrupt cancellation passed to a hanging upstream (exit code 130, upstream request aborted), and a cursor that cannot be an HTTP header value (exit code 3, `invalid-input`, zero upstream requests).
-
-With `--context-http <url>` or `--context-mcp <url>` together with `--context-token <token>` and `--context-caller <name>`, conform tests per-request context on remote surfaces: `fixture.context` and `fixture.context.stream` receive the caller and target for `Authorization: Bearer <token>`, missing credentials get 401 with `WWW-Authenticate: Bearer` and `Content-Type: application/json` (or WebSocket close code 4401) and acquire no context, and each per-request context is released after the call, SSE stream, WebSocket connection or MCP stream ends.
-
-With `--cli-blocking "<command>"`, conform tests the interrupt grace period and the second-interrupt rule on Unix for a call (`fixture hold`) and a subscription (`watch fixture.watch`) that ignore cancellation: one `SIGINT` exits with code 130 after the interrupt grace period, and a second `SIGINT` with `FIXTURE_INTERRUPT_GRACE_MS=30000` exits promptly with code 130 after the blocking fixture writes `<marker>.cancelled`.
-
-With `--language "<command>"`, conform tests a core's language surface through a [language-surface adapter](#language-surfaces). It checks target catalog isolation and listing, call outcomes and call failures, validation and pre-cancellation before running, TypeScript handle error names (`TypeError` and `AbortError`), availability and state snapshots and change notifications, concurrent calls, cancellation, session closing, subscriptions (start failures, `maxAgeMs`, ordering, cursors, gaps, defects, concurrent isolation, cancellation while waiting, session closing and slow-consumer truncation), and property-based concurrency and cancellation isolation.
 
 Through MCP with each transport and through HTTP, it tests that `fixture.pages` with `count` 25 answers one page: the items 1 to 10 and `nextCursor: "10"`, and with the filter `parity = even` the items 2 to 20 and `nextCursor: "20"`. Through HTTP, it also tests `GET /capabilities/{id}/state` (status 200 with `{ "on": true }` and `{ "on": false }` for `fixture.switch.set`, and status 404 with `unknown-capability` for a capability with no state or outside the target) and `GET /capabilities/stream` (initial `availability` and `state` snapshots, live updates when `fixture.switch.set` toggles, and status 403 for a forbidden origin).
 
@@ -211,15 +199,15 @@ The exact interval, `heartbeatMs` after the last message of the stream, is a pro
 
 ## Language surfaces
 
-`acid-cat conform --language "<command>"` starts one **language-surface adapter** process with standard input and standard output pipes. The process hosts one shared conformance fixture instance across every session that it opens. It makes no assertions: it translates each command to the core's language surface and reports raw observations.
+A **language-surface adapter** tests a core's language surface through a single process with standard input and standard output pipes. In this repository, [`@acid-cat/core-suite`](../packages/core-suite/README.md) runs it with `core-suite --language "<command>"`. The process hosts one shared conformance fixture instance across every session that it opens. It makes no assertions: it translates each command to the core's language surface and reports raw observations.
 
 Both sides exchange UTF-8 JSON lines (one JSON object terminated by `\n`). Standard output carries protocol lines only, serialized through a single writer. All logs and defect output go to standard error.
 
-Every command from `conform` carries an integer `"id"` and a string `"op"`. Every command receives one matching reply with the same `"id"`. The adapter MUST write the reply for `"id"` before any asynchronous event carrying a `work`, `req` or `watch` id created by that command. The adapter reads standard input concurrently with pending calls and subscriptions. When standard input closes, the adapter closes open sessions and exits cleanly.
+Every command from the runner carries an integer `"id"` and a string `"op"`. Every command receives one matching reply with the same `"id"`. The adapter MUST write the reply for `"id"` before any asynchronous event carrying a `work`, `req` or `watch` id created by that command. The adapter reads standard input concurrently with pending calls and subscriptions. When standard input closes, the adapter closes open sessions and exits cleanly.
 
 1. **Handshake.**
    - `{"id": 0, "op": "hello"}` replies `{"id": 0, "language": "typescript" | "rust" | "go"}`.
-   - `conform` derives expected language-surface rules from `language`: `"typescript"` has handle objects (`via: "external"`), `iterator.return()` (`how: "return"` resolves a waiting `next` as `"done"`), `TypeError` for `invalid-input` and `AbortError` for `cancelled`, and no `watch_end` on Observable close. `"rust"` and `"go"` use session methods, emit `watch_end` when a session closes, and report `"abandoned"` when `cancel` interrupts a waiting `next`.
+   - The runner derives expected language-surface rules from `language`: `"typescript"` has handle objects (`via: "external"`), `iterator.return()` (`how: "return"` resolves a waiting `next` as `"done"`), `TypeError` for `invalid-input` and `AbortError` for `cancelled`, and no `watch_end` on Observable close. `"rust"` and `"go"` use session methods, emit `watch_end` when a session closes, and report `"abandoned"` when `cancel` interrupts a waiting `next`.
 2. **Sessions.**
    - `{"id": n, "op": "open", "target": "mcp" | "app", "bufferLimit"?: number}` replies `{"id": n, "session": "s1", "catalog": <JSON>, "capabilities": string[], "events": string[], "closing": boolean}`.
    - When the session starts to close, the adapter emits `{"event": "session_closing", "session": "s1"}`.

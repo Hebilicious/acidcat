@@ -47,12 +47,11 @@ sidebar:
    ```sh
    acid-cat conform --mcp http://127.0.0.1:3000/mcp --http http://127.0.0.1:3000/api \
      --cli "node cli.ts" --mcp-stdio "node mcp.ts" \
-     --language "node language.ts" \
      --webmcp http://127.0.0.1:3000/page
    ```
 
    - `--mcp` and `--http` take the URL of a running server. For HTTP, give the base URL, before `/capabilities`.
-   - `--cli`, `--mcp-stdio` and `--language` take a command. `conform` starts the program as a process. `--language` runs a JSON-lines language-surface adapter on standard input and standard output.
+   - `--cli` and `--mcp-stdio` take a command. `conform` starts the program as a process.
    - `--webmcp` takes a page that serves the `app` target. `conform` opens it in Chromium with WebMCP enabled (`--enable-features=WebMCP`) and drives native `document.modelContext`.
 
 4. **Read the result.**
@@ -69,8 +68,8 @@ sidebar:
 - **Cancellation.** A cancelled call ends with the cancellation of its surface, and its work stops. Through the CLI, the process exits with the code 130.
 - **Events.** The list of events, the form and the order of occurrences, the cursor, each end of a subscription, and cancellation.
 - **Rejections.** Remote surfaces reject the requests that the specification lists.
-- **Properties.** Through MCP, HTTP and `--language`, concurrent calls each get their own outcome, and the cancellation of one call does not change other calls.
-- **Lifecycle traces.** Across every surface (MCP over HTTP and stdio, HTTP SSE and WebSockets, CLI, WebMCP, `--language`, MCP poll leases and MCP webhooks), `conform` records joint traces and checks them against the TLA+ lifecycle models (`Session.tla`, `FixtureSession.tla`, `PollLease.tla` and `Webhook.tla`) with everystate.
+- **Properties.** Through MCP and HTTP, concurrent calls each get their own outcome, and the cancellation of one call does not change other calls.
+- **Lifecycle traces.** Across every protocol surface (MCP over HTTP and stdio, HTTP SSE and WebSockets, CLI, WebMCP, MCP poll leases and MCP webhooks), `conform` records joint traces and checks them against the TLA+ lifecycle models (`Session.tla`, `FixtureSession.tla`, `PollLease.tla` and `Webhook.tla`) with everystate.
 - **Skills.** Through MCP, `server/discover` declares the skills extension only for a target with a skill. `skills/list`, `skills/get`, `resources/list` and `resources/read` give the skills of the target, and the size and the digest of each file agree with its bytes. A skill of another target gets the same error as a skill that does not exist.
 
 The checks wait for states that they can observe, never for a fixed time. Each check has one deadline, 30 seconds by default (`--deadline`). A check that does not settle in time fails with "did not settle". The deadline never makes a check pass.
@@ -86,10 +85,6 @@ Through MCP, `conform` also tests poll delivery, and webhook delivery when you g
 | `--stop-server "<command>"` | Start a fresh server that writes `{ "http": "...", "mcp": "..." }` to standard output and stops cleanly on `SIGTERM` or `SIGINT`, to test that server stop ends open subscriptions as complete |
 | `--mcp-text-only <url>`, `--mcp-stdio-text-only "<command>"` | Test MCP servers mounted with `textOnly` enabled (no `outputSchema` or `structuredContent`) |
 | `--mcp-heartbeat-ms <ms>` | The default heartbeat interval of the MCP server, in milliseconds (15 000 by default) |
-| `--forwarded-cli "<command>"` | Test a forwarded CLI against a controlled upstream server (closed/broken upstream, header secrecy, interrupt propagation, bad cursor) |
-| `--cli-blocking "<command>"` | Test the interrupt grace period and second-interrupt rule with a blocking CLI fixture |
-| `--language "<command>"` | Test a language surface (`typescript`, `rust`, or `go`) through a JSON-lines adapter on standard input and standard output |
-| `--context-http <url>`, `--context-mcp <url>`, `--context-token <token>`, `--context-caller <name>` | Test per-request context caller, target, 401/4401 refusal and release through HTTP and MCP |
 | `--webhook-principal <name>`, `--webhook-cert <file>`, `--webhook-key <file>` | Turn on the webhook checks. Give all three together |
 | `--webhook-min-ttl-ms <ms>`, `--webhook-max-ttl-ms <ms>` | The webhook lifetimes of the deployment |
 | `--webhook-max-subscriptions <n>` | The limit of webhook subscriptions for one principal |

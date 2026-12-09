@@ -14,9 +14,7 @@ acid-cat format [--write] <catalog.json ...>
 acid-cat generate <catalog.json> --core effect|ts|rust|go --out <file> [--target <name> ...] [--check]
 acid-cat target <catalog.json> <target>
 acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] \
-  --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> --cli "<command>" \
-  [--forwarded-cli "<command>"] [--cli-blocking "<command>"] [--language "<command>"] --webmcp <url> \
-  [--context-http <url>] [--context-mcp <url>] [--context-token <token> --context-caller <name>] \
+  --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> --cli "<command>" --webmcp <url> \
   [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json] \
   [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] \
   [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>] \
@@ -107,11 +105,6 @@ Tests a running implementation of the [conformance fixture](/spec/conformance/#t
 | `--mcp-stdio-text-only "<command>"` | `mcpStdioTextOnly` | Test an MCP stdio server started with `textOnly` enabled |
 | `--http <url>` | `http` | Test the HTTP surface. The URL is the base URL, before `/capabilities` |
 | `--cli "<command>"` | `cli` | Test the CLI surface |
-| `--forwarded-cli "<command>"` | `forwardedCli` | Test a forwarded CLI against a controlled upstream HTTP server |
-| `--cli-blocking "<command>"` | `cliBlocking` | Test the interrupt grace period and second-interrupt rule on Unix with a blocking CLI fixture |
-| `--language "<command>"` | `language` | Test a language surface (`typescript`, `rust`, or `go`) through a JSON-lines adapter on standard input and standard output |
-| `--context-http <url>`, `--context-mcp <url>` | `requestContext: { http, mcp, token, caller }` | Test per-request context caller, target, 401/4401 refusal and release through HTTP and MCP |
-| `--context-token <token>`, `--context-caller <name>` | `requestContext.token`, `requestContext.caller` | Bearer token and expected caller name for `--context-http` and `--context-mcp` |
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |
 | `--max-bytes <n>` | `maximumBytes` | The body limit of the remote surfaces, in bytes. The default is 1 048 576 |

@@ -3,6 +3,7 @@ packages:
   - "packages/shared-ts"
   - "packages/mcp-handshake"
   - "packages/cli"
+  - "packages/core-suite"
   - "packages/core-effect"
   - "packages/core-ts"
   - "packages/catalog/typescript"

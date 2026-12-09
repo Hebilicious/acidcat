@@ -155,7 +155,7 @@ See [`acid-cat generate`](packages/cli/README.md#generate) for the generated out
 | Target | A group of clients (such as `cli` or `mcp`), its surfaces, and the subset of the catalog it can use |
 | Surface | One way for clients to reach a target: CLI, MCP, WebMCP, HTTP, or a [programmatic surface](spec/surfaces/programmatic.md) in TypeScript, Rust or Go ([spec](spec/surfaces/README.md)) |
 | Core | A library that runs capabilities and serves each target's surfaces |
-| `acid-cat conform` | Conformance runner that tests a live program through each protocol surface and each language surface, and checks joint session traces against the TLA+ lifecycle models |
+| `acid-cat conform` | Conformance runner that tests a live program through each protocol surface and checks joint session traces against the TLA+ lifecycle models |
 
 ## 🧳 Features
 
@@ -215,7 +215,7 @@ The MCP server of the site, `https://acidcat.hebilicious.workers.dev/mcp`, also 
 
 ## 🗺️ Roadmap
 
-- [x] `acid-cat conform`: test a running implementation through each protocol surface and each language surface
+- [x] `acid-cat conform`: test a running implementation through each protocol surface (plus the private [`@acid-cat/core-suite`](packages/core-suite/README.md) multi-core harness for language surfaces, forwarding, blocking CLI interrupts and per-request context)
 - [x] TLA+ [lifecycle models](model/README.md#lifecycle-models) (`Session.tla`, `FixtureSession.tla`, `Forwarding.tla`, `PollLease.tla`, `Webhook.tla`), with `acid-cat conform` checking joint traces against them across every surface ([conformance](spec/conformance.md#the-lifecycle-of-sessions))
 - [x] Cores in TypeScript: `@acid-cat/core-ts` and `@acid-cat/core-effect`
 - [x] A core in Rust: `acid-cat-core`

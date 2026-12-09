@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcessByStdio } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
@@ -9,12 +9,12 @@ import { describe, test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { conform } from "../src/conform/index.ts";
-import type { Check } from "../src/conform/index.ts";
-import { bundledProgram } from "./bundled-program.ts";
+import { conform } from "@acid-cat/cli";
+import type { Check } from "@acid-cat/cli";
 
-const FIXTURE_CATALOG = fileURLToPath(new URL("../conformance/fixture.acidcat.json", import.meta.url));
-const MCP_SKILLS_DIR = fileURLToPath(new URL("../conformance/mcp-skills", import.meta.url));
+const CLI_MAIN = fileURLToPath(new URL("../../cli/.out/programs/src/main.mjs", import.meta.url));
+const FIXTURE_CATALOG = fileURLToPath(new URL("../../cli/conformance/fixture.acidcat.json", import.meta.url));
+const MCP_SKILLS_DIR = fileURLToPath(new URL("../../cli/conformance/mcp-skills", import.meta.url));
 const AIRCON_NODE_MODULES = fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url));
 const CORE_RUST = fileURLToPath(new URL("../../core-rust/", import.meta.url));
 const CORE_GO = fileURLToPath(new URL("../../core-go/", import.meta.url));
@@ -29,9 +29,10 @@ function tempFolder(t: TestContext, prefix: string): string {
 }
 
 function generateFixture(core: "ts" | "effect" | "rust" | "go", out: string): void {
+  if (!existsSync(CLI_MAIN)) throw new Error(`${CLI_MAIN} does not exist. Run moon run cli:test-programs.`);
   const result = spawnSync(
     process.execPath,
-    [bundledProgram("src/main.ts"), "generate", FIXTURE_CATALOG, "--core", core, "--out", out],
+    [CLI_MAIN, "generate", FIXTURE_CATALOG, "--core", core, "--out", out],
     { encoding: "utf-8" },
   );
   assert.equal(result.status, 0, `acid-cat generate --core ${core} failed:\n${result.stderr}`);
@@ -311,10 +312,6 @@ const app = defineApp<Context>({
         return ok({ file: meta.handle });
       },
     }),
-    capability({
-      ...catalog.fixtureContext,
-      run: (_, { target }) => ok({ caller: "", target, acquired: 0, released: 0 }),
-    }),
     defineCapability({
       ...catalog.fixtureCrash,
       run: () => {
@@ -389,12 +386,6 @@ const app = defineApp<Context>({
       subscribe: async function* () {
         yield { data: { n: 1 } };
         throw new Error("secret internal detail");
-      },
-    }),
-    defineEvent({
-      ...catalog.fixtureContextStream,
-      subscribe: async function* (_, { target }) {
-        yield { data: { caller: "", target } };
       },
     }),
     defineEvent({
@@ -528,10 +519,6 @@ const served = await Effect.runPromise(
             }),
         }),
         Capability.make({
-          ...catalog.fixtureContext,
-          run: () => Effect.map(Session.Target, (target) => ({ caller: "", target, acquired: 0, released: 0 })),
-        }),
-        Capability.make({
           ...catalog.fixtureCrash,
           run: () => Effect.die(new Error("secret internal detail")),
         }),
@@ -623,10 +610,6 @@ const served = await Effect.runPromise(
           subscribe: () => Stream.concat(Stream.make({ data: { n: 1 } }), Stream.die(new Error("secret internal detail"))),
         }),
         Event.make({
-          ...catalog.fixtureContextStream,
-          subscribe: () => Stream.fromEffect(Effect.map(Session.Target, (target) => ({ data: { caller: "", target } }))),
-        }),
-        Event.make({
           ...catalog.fixtureEchoes,
           subscribe: (input) => Stream.make({ data: input }),
         }),
@@ -707,15 +690,15 @@ use acid_cat_core::{
 use catalog::{
     FailureAttachmentUnavailable, FailureRefused, FixtureAttachmentInspectInput,
     FixtureAttachmentInspectOutput, FixtureAttachmentProduceInput, FixtureAttachmentProduceOutput,
-    FixtureBrokenPayload, FixtureContextOutput, FixtureContextStreamPayload, FixtureEchoOutput,
-    FixtureFlagsOutput, FixtureGuardInput, FixtureGuardInputKind, FixtureGuardedInput,
-    FixtureGuardedInputKind, FixtureHeldOutput, FixtureHoldInput, FixtureHoldOutput,
-    FixturePagesInput, FixturePagesInputWhereItem, FixturePagesInputWhereItemParity,
-    FixturePagesInputWhereItemTags, FixturePagesOutput, FixturePagesOutputItemsItem,
-    FixturePagesOutputItemsItemParity, FixturePagesOutputItemsItemTagsItem, FixtureReadOutput,
-    FixtureReleaseInput, FixtureRepeatOutput, FixtureSignalInput, FixtureSignalOutput,
-    FixtureStartsOutput, FixtureSwitchSetInput, FixtureSwitchSetState, FixtureTicksInput,
-    FixtureTicksPayload, FixtureWatchInput, FixtureWatchPayload, FixtureWatchingOutput,
+    FixtureBrokenPayload, FixtureEchoOutput, FixtureFlagsOutput, FixtureGuardInput,
+    FixtureGuardInputKind, FixtureGuardedInput, FixtureGuardedInputKind, FixtureHeldOutput,
+    FixtureHoldInput, FixtureHoldOutput, FixturePagesInput, FixturePagesInputWhereItem,
+    FixturePagesInputWhereItemParity, FixturePagesInputWhereItemTags, FixturePagesOutput,
+    FixturePagesOutputItemsItem, FixturePagesOutputItemsItemParity,
+    FixturePagesOutputItemsItemTagsItem, FixtureReadOutput, FixtureReleaseInput,
+    FixtureRepeatOutput, FixtureSignalInput, FixtureSignalOutput, FixtureStartsOutput,
+    FixtureSwitchSetInput, FixtureSwitchSetState, FixtureTicksInput, FixtureTicksPayload,
+    FixtureWatchInput, FixtureWatchPayload, FixtureWatchingOutput,
 };
 use futures::stream;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -862,14 +845,6 @@ async fn main() {
                 Ok(FixtureAttachmentProduceOutput { file: meta.handle })
             },
         ))
-        .capability(catalog::fixture_context::<State>().run(|(), call| async move {
-            Ok(FixtureContextOutput {
-                caller: String::new(),
-                target: call.target().to_owned(),
-                acquired: 0,
-                released: 0,
-            })
-        }))
         .capability(catalog::fixture_crash::<State>().run(|(), _| async move {
             Err(Defect::new("secret internal detail").into())
         }))
@@ -983,10 +958,6 @@ async fn main() {
                 Ok(Emitted::new(FixtureBrokenPayload { n: 1 })),
                 Err(Defect::new("secret internal detail")),
             ])
-        }))
-        .event(catalog::fixture_context_stream::<State>().subscribe(|(), sub| {
-            let target = sub.target().to_owned();
-            stream::iter([Ok(Emitted::new(FixtureContextStreamPayload { caller: String::new(), target }))])
         }))
         .event(catalog::fixture_echoes::<State>().subscribe(|input, _| stream::iter([Ok(Emitted::new(input))])))
         .event(catalog::fixture_guarded::<State>().try_subscribe(
@@ -1246,9 +1217,6 @@ func main() {
 			}
 			return catalog.FixtureAttachmentProduceOutput{File: meta.Handle}, nil
 		})).
-		Capability(catalog.FixtureContext[*state]().Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*state, acidcat.NoFailure]) (catalog.FixtureContextOutput, error) {
-			return catalog.FixtureContextOutput{Caller: "", Target: call.Target(), Acquired: 0, Released: 0}, nil
-		})).
 		Capability(catalog.FixtureCrash[*state]().Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[*state, acidcat.NoFailure]) (acidcat.NoOutput, error) {
 			return acidcat.NoOutput{}, acidcat.NewDefect("secret internal detail")
 		})).
@@ -1394,9 +1362,6 @@ func main() {
 				return err
 			}
 			return acidcat.NewDefect("secret internal detail")
-		})).
-		Event(catalog.FixtureContextStream[*state]().Subscribe(func(_ context.Context, _ acidcat.NoInput, sub *acidcat.Subscription[*state], emit func(acidcat.Emitted[catalog.FixtureContextStreamPayload]) error) error {
-			return emit(acidcat.Emit(catalog.FixtureContextStreamPayload{Caller: "", Target: sub.Target()}))
 		})).
 		Event(catalog.FixtureEchoes[*state]().Subscribe(func(_ context.Context, in catalog.FixtureRawInput, _ *acidcat.Subscription[*state], emit func(acidcat.Emitted[catalog.FixtureRawInput]) error) error {
 			return emit(acidcat.Emit(in))

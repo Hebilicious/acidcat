@@ -54,6 +54,7 @@
   },
   "devDependencies": {
     "@acid-cat/cli": "workspace:*",
+    "@acid-cat/core-suite": "workspace:*",
     "@acid-cat/shared-ts": "workspace:*",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",

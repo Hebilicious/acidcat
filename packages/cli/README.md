@@ -7,8 +7,7 @@ acid-cat check [--strict] [--output json] <catalog.json ...>  # check catalogs
 acid-cat format [--write] <catalog.json ...>  # write catalogs in canonical form
 acid-cat generate <catalog.json> --core effect|ts|rust|go --out <file> [--target <name> ...] [--check]  # write the declarations of a catalog
 acid-cat target <catalog.json> <target>       # write the catalog of one target
-acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> --cli "<command>" [--forwarded-cli "<command>"] [--cli-blocking "<command>"] [--language "<command>"] --webmcp <url> [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json]  # test an implementation
-  [--context-http <url>] [--context-mcp <url>] [--context-token <token> --context-caller <name>]
+acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> --cli "<command>" --webmcp <url> [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json]  # test an implementation
   [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>]
   [--webhook-other-principal <name>] [--webhook-min-ttl-ms <ms>] [--webhook-max-ttl-ms <ms>] [--webhook-max-subscriptions <n>]
 ```
@@ -95,7 +94,7 @@ Commit the generated file beside the program (`--out` creates missing parent dir
 
 ## conform
 
-`conform` tests a running implementation of the [conformance fixture](conformance/fixture.pkl) through its surfaces. Each AcidCat core runs it in its tests.
+`conform` tests a running implementation of the [conformance fixture](conformance/fixture.pkl) through its protocol surfaces. Each AcidCat core runs it in its tests (alongside the private contributor harness [`@acid-cat/core-suite`](../core-suite/README.md) for language surfaces, forwarding, blocking CLI interrupts, and per-request context).
 
 ### Options
 
@@ -111,11 +110,6 @@ Each flag has an equivalent option for `conform()` in code. Give one or more sur
 | `--mcp-stdio-text-only "<command>"` | `mcpStdioTextOnly` | Test an MCP stdio server started with `textOnly` enabled |
 | `--http <url>` | `http` | Test the HTTP surface. The URL is the base URL, before `/capabilities` |
 | `--cli "<command>"` | `cli` | Test the CLI surface |
-| `--forwarded-cli "<command>"` | `forwardedCli` | Test a forwarded CLI against a controlled upstream HTTP server (`<command> <upstream-url> <args...>`, reading `FIXTURE_AUTHORIZATION`) |
-| `--cli-blocking "<command>"` | `cliBlocking` | Test the interrupt grace period and the second-interrupt rule on Unix with a blocking CLI fixture (honoring `FIXTURE_INTERRUPT_GRACE_MS` and writing `<marker>.cancelled`) |
-| `--language "<command>"` | `language` | Test a language surface (`typescript`, `rust`, or `go`) through a JSON-lines adapter on standard input and standard output |
-| `--context-http <url>`, `--context-mcp <url>` | `requestContext: { http, mcp, token, caller }` | Test per-request context caller, target, 401/4401 refusal and release through HTTP (JSON, SSE, WebSockets) and MCP (`tools/call`, `events/stream`) |
-| `--context-token <token>`, `--context-caller <name>` | `requestContext.token`, `requestContext.caller` | Bearer token and expected caller name for `--context-http` and `--context-mcp`. Give both together whenever either context surface is given |
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |
 | `--max-bytes <n>` | `maximumBytes` | The body limit of the remote surfaces, in bytes. The default is 1 048 576 |
@@ -146,13 +140,9 @@ Each flag has an equivalent option for `conform()` in code. Give one or more sur
 - [Hints](../../spec/surfaces/mcp.md#tools): Each MCP tool's annotations match its capability's hints.
 - [Heartbeat](../../spec/surfaces/mcp.md#push): Through MCP with each transport, each `notifications/events/active` grants a `heartbeatMs`. Absent and `null` suggestions grant the deployment default (`--mcp-heartbeat-ms`, 15 000 by default), suggestions are clamped between 1000 and 60 000, a heartbeat comes no sooner than the grant after the request and before the deadline ([why](../../spec/conformance.md#the-silence-before-a-heartbeat)), and invalid suggestions (`0`, `-1`, `1.5`, `"x"`) get `-32602` without opening a stream.
 - Text-only MCP: With `--mcp-text-only` and `--mcp-stdio-text-only`, `tools/list` gives no `outputSchema`, and `tools/call` gives no `structuredContent` and returns the value only as JSON text.
-- Forwarded CLI: With `--forwarded-cli`, conform runs a controlled upstream server to test closed upstream (`unavailable`, exit 4), broken HTTP/SSE answers (`internal`, exit 5), header forwarding and secrecy (`FIXTURE_AUTHORIZATION`), unlisted capabilities marked unavailable, interrupt propagation to a hanging upstream (exit 130), and invalid cursor rejection (`invalid-input`, exit 3, zero requests).
-- Per-request context: With `--context-http` and `--context-mcp` (`--context-token`, `--context-caller`), conform tests `fixture.context` and `fixture.context.stream` for caller/target propagation, 401/4401 refusals without acquiring context, and context release after calls, SSE streams, WebSocket connections and MCP streams end.
-- Blocking CLI interrupts: With `--cli-blocking`, conform tests that a call or watch that ignores cancellation exits with code 130 after the interrupt grace period on one `SIGINT`, and exits promptly with code 130 on a second `SIGINT`.
-- [Language surfaces](../../spec/conformance.md#language-surfaces): With `--language`, conform drives a JSON-lines adapter over standard input and standard output to test target catalogs and listing, call outcomes and call failures, validation and pre-cancellation before running, TypeScript handle error names (`TypeError` and `AbortError`), availability and state snapshots and change notifications, concurrent calls, cancellation, session closing, and subscriptions (start failures, `maxAgeMs`, order, cursors, gaps, defects, concurrent isolation, cancellation while waiting, session closing and slow-consumer truncation).
 - [Headers](../../spec/surfaces/mcp.md#headers): Through MCP over HTTP, a missing or wrong `Mcp-Method`, `Mcp-Name` or `Mcp-Param-*` header on `tools/call`, `events/stream`, `events/poll`, `events/subscribe` and `events/unsubscribe` (including integer `Mcp-Param-Count` on `fixture.pages`) gets 400 and `-32020`, and a value in the base64 form is decoded, with a leading U+FEFF kept. Every request of conform mirrors the annotated arguments of the fixture (`fixture.switch.set`, `fixture.pages` and `fixture.ticks`) into their headers, and the `params.uri` of `resources/read` into `Mcp-Name`.
-- Properties: With fast-check, through MCP, HTTP and `--language`: concurrent calls each get their own outcome, and a cancellation changes only its own call. Each run of a property has the deadline.
-- [Lifecycle traces](../../spec/conformance.md#the-lifecycle-of-sessions): Across every protocol surface (MCP over HTTP and stdio, HTTP SSE and WebSockets, CLI, WebMCP) and `--language`, conform records joint traces and checks them with everystate against `Session.tla`, `FixtureSession.tla`, `PollLease.tla` and `Webhook.tla` (bundled in `dist/lifecycle/`).
+- Properties: With fast-check, through MCP and HTTP: concurrent calls each get their own outcome, and a cancellation changes only its own call. Each run of a property has the deadline.
+- [Lifecycle traces](../../spec/conformance.md#the-lifecycle-of-sessions): Across every protocol surface (MCP over HTTP and stdio, HTTP SSE and WebSockets, CLI, WebMCP), conform records joint traces and checks them with everystate against `Session.tla`, `FixtureSession.tla`, `PollLease.tla` and `Webhook.tla` (bundled in `dist/lifecycle/`).
 
 Each poll check uses a new key, so leases from an earlier run do not change the result.
 

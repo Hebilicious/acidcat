@@ -227,7 +227,6 @@ test("conform flag validation rejects invalid flag combinations and unknown flag
     [["--webhook-principal", "a"], /--webhook-principal, --webhook-cert and --webhook-key/],
     [["--webhook-max-ttl-ms", "5000"], /--webhook-\* options need --webhook-principal, --webhook-cert and --webhook-key/],
     [["--poll-lease-mcp", "http://127.0.0.1:1/mcp"], /--poll-lease-mcp and --poll-lease-ms together/],
-    [["--context-http", "http://127.0.0.1:1/api"], /--context-token and --context-caller whenever --context-http or --context-mcp/],
     [["--no-such-flag"], /--no-such-flag|Unrecognized|unknown/i],
   ];
   for (const [args, pattern] of cases) {

@@ -28,6 +28,7 @@ The cores in this repository also take the rules they share from the formal mode
 | Core for TypeScript | [`core-ts/`](core-ts) | npm `@acid-cat/core-ts` | Serve capabilities in plain TypeScript, with no Effect dependency: capabilities return promises, inputs use Standard Schema |
 | MCP handshake | [`mcp-handshake/`](mcp-handshake) | npm `@acid-cat/mcp-handshake` | Serve MCP clients of earlier revisions, which open the session with `initialize`, from an MCP server through HTTP. Both TypeScript cores re-export it. The Rust and Go cores serve the handshake themselves |
 | Shared TypeScript code | [`shared-ts/`](shared-ts) | None: private | The run-time code that the TypeScript packages share, in plain TypeScript: both cores, and the reader of request bodies of `@acid-cat/mcp-handshake`. The build of each of these packages bundles it, so it is not published |
+| Contributor multi-core harness | [`core-suite/`](core-suite) | None: private | Internal contributor test harness for language surfaces (`--language`), forwarded CLI, blocking CLI interrupts, per-request context, broken-fixture self-tests, and four-core generated-code conformance |
 
 `@acid-cat/spec-ts` holds only data and pure functions. Runtime code, such as servers and I/O, goes in the cores and in `@acid-cat/mcp-handshake`, which works in front of either core.
 
@@ -37,7 +38,7 @@ When a test of a TypeScript package starts a program as a process, it starts the
 
 ### Two TypeScript cores
 
-Each core is complete in its own style, and neither wraps the other. Both serve the TypeScript surface and the four protocol surfaces (MCP, HTTP, CLI and WebMCP), take the fixed details from `@acid-cat/spec-ts`, write an application's catalog from its code, and pass every check of `acid-cat conform`, including `--language`. The [Rust core](#reference-implementation-in-rust) and the [Go core](#reference-implementation-in-go) have the same features, except WebMCP, which runs in a web page. They serve the [Rust surface](../spec/surfaces/rust.md) and the [Go surface](../spec/surfaces/go.md) in place of the TypeScript surface, and pass `acid-cat conform --language` through their fixture adapters. All three language surfaces map the [programmatic surface](../spec/surfaces/programmatic.md).
+Each core is complete in its own style, and neither wraps the other. Both serve the TypeScript surface and the four protocol surfaces (MCP, HTTP, CLI and WebMCP), take the fixed details from `@acid-cat/spec-ts`, write an application's catalog from its code, pass every check of `acid-cat conform`, and pass the internal contributor harness [`@acid-cat/core-suite`](core-suite/README.md) (including `--language`). The [Rust core](#reference-implementation-in-rust) and the [Go core](#reference-implementation-in-go) have the same features, except WebMCP, which runs in a web page. They serve the [Rust surface](../spec/surfaces/rust.md) and the [Go surface](../spec/surfaces/go.md) in place of the TypeScript surface, and pass `core-suite --language` through their fixture adapters. All three language surfaces map the [programmatic surface](../spec/surfaces/programmatic.md).
 
 | | `@acid-cat/core-effect` | `@acid-cat/core-ts` |
 | --- | --- | --- |
@@ -86,7 +87,7 @@ release-please reads the commits on `main` (titles of the form `type(scope): sub
 - Before 1.0, `feat` and a breaking change (`!`) increase the minor version. The other types increase the patch version.
 - The pull request changes the versions in the package files and each package's `CHANGELOG.md`, which release-please writes.
 - The six npm packages are linked: they always have the same version and are released together.
-- The private package `@acid-cat/shared-ts` is in the same group, because the build of each TypeScript package that uses it bundles it. A change to it alone then releases the npm packages. release-please gives it a version, a tag and a GitHub release, but no workflow publishes it. `moon run npm-packages` fails when an npm package lists a private package in `devDependencies` that the group does not list.
+- The private package `@acid-cat/shared-ts` is in the same group, because the build of each TypeScript package that uses it bundles it. A change to it alone then releases the npm packages. release-please gives it a version, a tag and a GitHub release, but no workflow publishes it. `moon run npm-packages` checks that `@acid-cat/shared-ts` stays in that group. Test-only private workspace packages such as `@acid-cat/core-suite` are never bundled and are not in the release group.
 - On each push to `main`, release-please writes the pull request again on top of `main` (`always-update` in `release-please-config.json`). After each run it is up to date with `main`, which the rules of `main` require before a merge. It holds one commit, so it passes the `semantic` check. Do not update its branch by hand.
 
 ### Rust crates that depend on each other

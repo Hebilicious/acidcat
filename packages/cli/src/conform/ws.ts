@@ -20,7 +20,7 @@ import type { Session, Sessions, WatchTrace } from "./lifecycle.ts";
 
 const WS_RULE = "spec/surfaces/http.md#websocket-events";
 
-interface WsClient {
+export interface WsClient {
   readonly protocol: string;
   send(data: string | Uint8Array): void;
   next(signal: AbortSignal): Promise<HttpWsServerMessage>;

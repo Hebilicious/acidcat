@@ -31,6 +31,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./conform-primitives": "./src/conform-primitives.ts",
     "./conformance/fixture.acidcat.json": "./conformance/fixture.acidcat.json"
   },
   "publishConfig": {
@@ -39,6 +40,10 @@
       ".": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
+      },
+      "./conform-primitives": {
+        "types": "./dist/conform-primitives.d.ts",
+        "default": "./dist/conform-primitives.js"
       },
       "./conformance/fixture.acidcat.json": "./conformance/fixture.acidcat.json"
     },

@@ -196,8 +196,11 @@ export interface Context {
   readonly holds: Holds;
   readonly watchers: Watchers;
   readonly starts: Starts;
-  readonly caller?: string | undefined;
-  readonly contextCounts?: ContextCounts | undefined;
+}
+
+export interface RequestContext {
+  readonly caller: string;
+  readonly contextCounts: ContextCounts;
 }
 
 export const toJsonSchema = (schema: unknown) => {
@@ -519,20 +522,6 @@ export const fixture = defineApp<Context>({
       output: Repeat,
       run: (input) => ok(input),
     }),
-    capability({
-      id: "fixture.context",
-      description: "Return the caller, target, and per-request context counts.",
-      audience: everywhere,
-      readOnly: true,
-      output: ContextOutput,
-      run: (_input, { context, target }) =>
-        ok({
-          caller: context.caller ?? "",
-          target,
-          acquired: context.contextCounts?.acquired ?? 0,
-          released: context.contextCounts?.released ?? 0,
-        }),
-    }),
   ],
   events: [
     event({
@@ -613,13 +602,42 @@ export const fixture = defineApp<Context>({
         }),
       }),
     }),
-    event({
+  ],
+});
+
+const contextCapability = capabilitiesFor<RequestContext>();
+const contextEvent = eventsFor<RequestContext>();
+
+export const contextFixture: App<RequestContext> = defineApp<RequestContext>({
+  title: "AcidCat per-request context fixture",
+  targets: {
+    mcp: { surfaces: ["mcp"] },
+    api: { surfaces: ["http"] },
+  },
+  capabilities: [
+    contextCapability({
+      id: "fixture.context",
+      description: "Return the caller, target, and per-request context counts.",
+      audience: ["mcp", "api"],
+      readOnly: true,
+      output: ContextOutput,
+      run: (_input, { context, target }) =>
+        ok({
+          caller: context.caller,
+          target,
+          acquired: context.contextCounts.acquired,
+          released: context.contextCounts.released,
+        }),
+    }),
+  ],
+  events: [
+    contextEvent({
       id: "fixture.context.stream",
       description: "Give one occurrence with the caller and the target of the subscription, then end.",
-      audience: everywhere,
+      audience: ["mcp", "api"],
       payload: ContextPayload,
       async *subscribe(_input, { context, target }) {
-        yield { data: { caller: context.caller ?? "", target } };
+        yield { data: { caller: context.caller, target } };
       },
     }),
   ],
@@ -634,7 +652,7 @@ export const WEBHOOK_LIMITS = { minTtlMs: 1000, maxSubscriptions: 3 } as const;
 export const principalOf = (request: Request): string | undefined => /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
 
 export const options = (holds = new Holds(), watchers = new Watchers(), starts = new Starts()) => ({
-  context: { switch: new Switch(), holds, watchers, starts, caller: "", contextCounts: { acquired: 0, released: 0 } },
+  context: { switch: new Switch(), holds, watchers, starts },
   toJsonSchema,
   onDefect: () => undefined,
 });
@@ -643,14 +661,12 @@ export const CONTEXT_TOKEN = "conform-token";
 export const CONTEXT_CALLER = "conform-caller";
 
 export function requestContextOptions(counts: ContextCounts = { acquired: 0, released: 0 }) {
-  const shared = { switch: new Switch(), holds: new Holds(), watchers: new Watchers(), starts: new Starts() };
-  const createContext = (request: Request): (Context & AsyncDisposable) | Refusal => {
+  const createContext = (request: Request): (RequestContext & AsyncDisposable) | Refusal => {
     if (request.headers.get("Authorization") !== `Bearer ${CONTEXT_TOKEN}`) {
       return refuse(401, "Give a valid token.", { "WWW-Authenticate": "Bearer" });
     }
     counts.acquired += 1;
     return {
-      ...shared,
       caller: CONTEXT_CALLER,
       contextCounts: counts,
       [Symbol.asyncDispose]: async () => {
