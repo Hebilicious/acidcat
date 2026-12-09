@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.22.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.21.0...crates-core/v0.22.0) (2026-12-09)
+
+
+### Features
+
+* **conform:** test HTTP availability, state stream, and forwarded WebMCP ([#384](https://github.com/Hebilicious/acidcat/issues/384)) ([c18412b](https://github.com/Hebilicious/acidcat/commit/c18412bd072e149b9b2d31b25fe0978f90c32574))
+* **cores:** stream HTTP availability and capability state ([#383](https://github.com/Hebilicious/acidcat/issues/383)) ([5e61371](https://github.com/Hebilicious/acidcat/commit/5e61371f7836dcfb0d17af3f9288988a316c18ba))
+* **http:** specify capability availability and state stream with model facts ([#382](https://github.com/Hebilicious/acidcat/issues/382)) ([95110d3](https://github.com/Hebilicious/acidcat/commit/95110d3405d5d2f7f9f92e78872b8e2c8e752765))
+
 ## [0.21.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.20.0...crates-core/v0.21.0) (2026-12-08)
 
 

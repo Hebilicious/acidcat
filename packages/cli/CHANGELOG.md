@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.36.0...@acid-cat/cli@0.37.0) (2026-12-09)
+
+
+### Features
+
+* **conform:** test HTTP availability, state stream, and forwarded WebMCP ([#384](https://github.com/Hebilicious/acidcat/issues/384)) ([c18412b](https://github.com/Hebilicious/acidcat/commit/c18412bd072e149b9b2d31b25fe0978f90c32574))
+
 ## [0.36.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.35.0...@acid-cat/cli@0.36.0) (2026-12-09)
 
 
