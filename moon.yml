@@ -100,6 +100,19 @@ tasks:
       - "packages/{spec-ts,mcp-handshake,cli,core-effect,core-ts,catalog/typescript}/dist/**/*"
       - "packages/cli/conformance/*"
 
+  go-modules:
+    description: "Check that each published Go module requires no module version (including locally replaced modules) whose declared Go version exceeds its own."
+    script: "node --test scripts/go-modules.test.ts && node scripts/check-go-modules.ts"
+    toolchains: ["system"]
+    inputs:
+      - "scripts/go-modules.ts"
+      - "scripts/check-go-modules.ts"
+      - "scripts/go-modules.test.ts"
+      - "scripts/npm-packages.ts"
+      - "packages/catalog/go/go.mod"
+      - "packages/core-go/go.mod"
+      - "packages/core-go/go.sum"
+
   typecheck:
     description: "Type-check the scripts and the shared test support."
     command: "tsc"
@@ -109,4 +122,4 @@ tasks:
   verify:
     description: "Every check: the catalogs, the lint, the conflict markers, the toolchain, every catalog library, and every core."
     command: "noop"
-    deps: ["check", "lint", "conflict-markers", "commit-message", "npm-packages", "npm-bundles", "npm-install", "typecheck", "model:check", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:gpu-parity", "site:typecheck"]
+    deps: ["check", "lint", "conflict-markers", "commit-message", "npm-packages", "npm-bundles", "npm-install", "go-modules", "typecheck", "model:check", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:gpu-parity", "site:typecheck"]

@@ -5,7 +5,7 @@ go 1.26.0
 require github.com/Hebilicious/acidcat/packages/core-go v0.0.0
 
 require (
-	github.com/Hebilicious/acidcat/packages/catalog/go v0.6.0 // indirect
+	github.com/Hebilicious/acidcat/packages/catalog/go v0.7.0 // indirect
 	github.com/coder/websocket v1.8.16 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	go.yaml.in/yaml/v4 v4.0.0 // indirect
