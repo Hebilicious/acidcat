@@ -8,7 +8,7 @@ import { z } from "zod";
 
 import { AVAILABLE, CallFailureError, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, fail, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli, runMcpStdio } from "../src/index.ts";
 import type { App, CliAlias, CliOptions, ModelContextTool, Outcome } from "../src/index.ts";
-import { Holds, options, readJson, Switch, toJsonSchema, Watchers } from "./fixture.ts";
+import { Holds, options, readJson, Starts, Switch, toJsonSchema, Watchers } from "./fixture.ts";
 import { fixture } from "./fixture-skills.ts";
 import type { Context } from "./fixture.ts";
 import { until } from "../../../test-support/until.ts";
@@ -298,7 +298,7 @@ function countedContexts() {
   const counts = { created: 0, released: 0 };
   const createContext = (): Context & AsyncDisposable => {
     counts.created += 1;
-    return { switch: new Switch(), holds: new Holds(), watchers: new Watchers(), [Symbol.asyncDispose]: async () => void (counts.released += 1) };
+    return { switch: new Switch(), holds: new Holds(), watchers: new Watchers(), starts: new Starts(), [Symbol.asyncDispose]: async () => void (counts.released += 1) };
   };
   return { counts, createContext };
 }

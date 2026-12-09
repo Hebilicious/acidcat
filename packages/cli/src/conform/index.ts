@@ -10,6 +10,8 @@ import { browserDriver, checkWebMcp, processDriver } from "./webmcp.ts";
 import type { WebMcpInstall } from "./webmcp.ts";
 import { checkPollLease } from "./poll.ts";
 import type { PollSettings } from "./poll.ts";
+import { checkServerStop } from "./server-stop.ts";
+import type { ServerStop } from "./server-stop.ts";
 import type { WebhookSettings } from "./webhook.ts";
 
 export type { Check } from "./check.ts";
@@ -22,6 +24,7 @@ export { createNativeWebMcpClient } from "./webmcp-native-client.ts";
 export { createTestHost } from "./webmcp.ts";
 export type { TestHost, WebMcpInstall } from "./webmcp.ts";
 export type { PollSettings } from "./poll.ts";
+export type { ServerStop, StoppableServer } from "./server-stop.ts";
 export type { WebhookSettings } from "./webhook.ts";
 
 export interface ConformOptions {
@@ -62,6 +65,12 @@ export interface ConformOptions {
    * header `Authorization: Bearer <principal>`.
    */
   readonly webhook?: WebhookSettings | undefined;
+  /**
+   * Test that stopping a server ends open subscriptions as complete before closing connections
+   * (spec/surfaces/README.md#remote-surfaces). Give a function that starts a fresh server per check, or a command
+   * that prints one JSON line `{"http":"...","mcp":"..."}` and stops gracefully on `SIGTERM` or `SIGINT`.
+   */
+  readonly serverStop?: ServerStop | undefined;
   /** The body limit of the remote surfaces, in bytes. The default is 1 MiB. */
   readonly maximumBytes?: number | undefined;
   /** An origin that the remote surfaces allow. When set, conform checks CORS preflight and response headers for it. */
@@ -125,6 +134,10 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
     } finally {
       await driver.close();
     }
+    signal?.throwIfAborted();
+  }
+  if (options.serverStop !== undefined) {
+    results.push(...(await checkServerStop(options.serverStop, { deadline, signal })));
     signal?.throwIfAborted();
   }
   return results;

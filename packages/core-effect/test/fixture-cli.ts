@@ -3,6 +3,6 @@ import { Layer } from "effect";
 
 import * as NodeCli from "../src/NodeCli.ts";
 import { fileMarker } from "./file-marker.ts";
-import { fixture, holdsLayer, switchLayer, watchersLayer } from "./fixture.ts";
+import { fixture, holdsLayer, startsLayer, switchLayer, watchersLayer } from "./fixture.ts";
 
-NodeCli.main(fixture, Layer.mergeAll(switchLayer, holdsLayer(fileMarker), watchersLayer(fileMarker)), { name: "fixture", version: "0.0.0" });
+NodeCli.main(fixture, Layer.mergeAll(switchLayer, holdsLayer(fileMarker), watchersLayer(fileMarker), startsLayer), { name: "fixture", version: "0.0.0" });

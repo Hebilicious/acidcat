@@ -10,7 +10,7 @@ import { Http, Mcp, Session } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import * as NodeWebhook from "../src/NodeWebhook.ts";
 import { fileMarker } from "./file-marker.ts";
-import { fixtureLayer, holdsLayer, POLL, POLL_LEASE_MS, switchLayer, watchersLayer, WEBHOOK_LIMITS } from "./fixture.ts";
+import { fixtureLayer, holdsLayer, POLL, POLL_LEASE_MS, startsLayer, switchLayer, watchersLayer, WEBHOOK_LIMITS } from "./fixture.ts";
 import { fixture } from "./fixture-skills.ts";
 import { testCertificate, testSigningKey } from "./webhook-receiver.ts";
 import { bundledProgram } from "./bundled-program.ts";
@@ -59,7 +59,7 @@ before(async () => {
           base: "/api",
           attachments: { store: Session.memoryAttachmentStore(), maximumBytes: 1_048_576 },
         }),
-        "/cli": Http.toWebHandler(fixture, Layer.fresh(Layer.mergeAll(switchLayer, holdsLayer(fileMarker), watchersLayer(fileMarker))), {
+        "/cli": Http.toWebHandler(fixture, Layer.fresh(Layer.mergeAll(switchLayer, holdsLayer(fileMarker), watchersLayer(fileMarker), startsLayer)), {
           allowedOrigins: [],
           base: "/cli",
           target: "cli",
@@ -99,5 +99,29 @@ describe("the Effect core passes acid-cat conform", { concurrency: true }, () =>
 
   test("through the command line that forwards each capability and event to a server", { timeout: CONFORM_TIMEOUT }, async (t) => {
     assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts"), `${url}/cli`] }), 20);
+  });
+
+  test("when the server stops, open subscriptions end as complete", { timeout: CONFORM_TIMEOUT }, async (t) => {
+    assertConforms(
+      await conform({
+        signal: t.signal,
+        serverStop: async () => {
+          const scope = Effect.runSync(Scope.make());
+          const shared = Layer.fresh(fixtureLayer);
+          const stopMcp = Mcp.toWebHandler(fixture, shared, { name: "fixture", version: "0.0.0", allowedOrigins: [], poll: POLL });
+          const stopHttp = Http.toWebHandler(fixture, shared, { allowedOrigins: [], base: "/api" });
+          const stopServed = await Effect.runPromise(NodeServer.serve({ "/mcp": stopMcp, "/api": stopHttp }, { port: 0 }).pipe(Scope.provide(scope)));
+          return {
+            http: `${stopServed.url}/api`,
+            mcp: `${stopServed.url}/mcp`,
+            stop: async () => {
+              await Effect.runPromise(Scope.close(scope, Exit.void));
+              await stopMcp.dispose();
+            },
+          };
+        },
+      }),
+      3,
+    );
   });
 });

@@ -29,9 +29,11 @@ const USAGES: { readonly [id: string]: string } = {
   "fixture.read": "fixture read --text <document> [--data <json>]",
   "fixture.refuse": "fixture refuse",
   "fixture.release": "fixture release --key <string>",
+  "fixture.repeat": "fixture repeat --items <string>...",
+  "fixture.signal": "fixture signal --key <string> --value <string>",
+  "fixture.starts": "fixture starts",
   "fixture.switch.set": "fixture switch set --on",
   "fixture.toggle": "fixture toggle",
-  "fixture.signal": "fixture signal --key <string> --value <string>",
   "fixture.watching": "fixture watching",
 };
 
@@ -341,6 +343,25 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const expected = { mode: "fast", verbose: true, steps: [2, 1], tags: ["a", "b"] };
       const output = parseJson(result.stdout);
       expect(isDeepStrictEqual(output, expected), `standard output: expected ${JSON.stringify(expected)}, got ${JSON.stringify(output)}`);
+    });
+    check("a required repeated flag must occur at least once, and gives its items", `${RULE}#commands`, async (signal) => {
+      await expectUsageError(run(signal, "fixture", "repeat"), 3);
+      const result = await run(signal, "fixture", "repeat", "--items", "a", "--items", "b");
+      expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
+      expectEqual(parseJson(result.stdout), { items: ["a", "b"] }, "standard output");
+    });
+    check("input is validated before a capability or a subscription starts", "spec/invocation.md#call-failures", async (signal) => {
+      const directory = await mkdtemp(join(tmpdir(), "acid-cat-conform-"));
+      const callMarker = join(directory, "call");
+      const watchMarker = join(directory, "watch");
+      try {
+        await expectUsageError(run(signal, "call", "fixture.hold", JSON.stringify({ key: 123, marker: callMarker })), 3);
+        expect(!existsSync(callMarker), "fixture.hold must not write its marker file when input is invalid");
+        await expectUsageError(run(signal, "watch", "fixture.watch", JSON.stringify({ key: 123, marker: watchMarker })), 3);
+        expect(!existsSync(watchMarker), "fixture.watch must not write its marker file when input is invalid");
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
     });
     check("a flag takes the next argument as its value, also when it starts with -", `${RULE}#commands`, async (signal) => {
       const result = await run(signal, "fixture", "echo", "--text", "-x");

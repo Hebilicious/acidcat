@@ -12,7 +12,8 @@ import {
 } from "@acid-cat/spec-ts";
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, sorted, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import type { StartsCounts } from "./check.ts";
 import { checkCors } from "./cors.ts";
 import { sseReader } from "./sse.ts";
 import { checkWebSocketEvents } from "./ws.ts";
@@ -42,6 +43,11 @@ export async function checkHttp(
       signal,
     });
   const kindOf = async (response: Response) => memberOf(await readJson(response), "kind");
+  const starts = async (signal: AbortSignal): Promise<StartsCounts> => {
+    const response = await post(signal, "fixture.starts", {});
+    expectEqual(response.status, 200, "status of fixture.starts");
+    return startsOf(memberOf(await readJson(response), "value"));
+  };
 
   await checks.run("GET /capabilities lists the capabilities of the target with their availability", `${RULE}#requests`, async (signal) => {
     const list = await entriesOf(await fetch(`${base}/capabilities`, { signal }));
@@ -132,8 +138,19 @@ export async function checkHttp(
   await checks.run("a body over the limit is rejected with 413", `${RULE}#requests`, async (signal) => {
     await status(await post(signal, "fixture.echo", " ".repeat(options.maximumBytes + 1)), 413);
   });
+  await checks.run("a streamed body with no Content-Length over the limit is rejected with 413", "spec/surfaces/README.md#remote-surfaces", async (signal) => {
+    const response = await postChunked(`${base}/capabilities/fixture.echo`, options.maximumBytes + 1, {}, signal);
+    expectEqual(response.status, 413, "status");
+  });
   await checks.run("a body that is not UTF-8 is rejected with 400", `${RULE}#requests`, async (signal) => {
     await status(await post(signal, "fixture.echo", new Uint8Array([0x7b, 0xff, 0x7d])), 400);
+  });
+  await checks.run("input is validated before a capability starts", "spec/invocation.md#call-failures", async (signal) => {
+    const before = await starts(signal);
+    const response = await post(signal, "fixture.echo", { text: 0 });
+    expectEqual(response.status, 422, "status");
+    expectEqual(await kindOf(response), "invalid-input", "kind");
+    expectEqual((await starts(signal)).echo, before.echo, "fixture.echo start count after invalid input");
   });
 
   await checkCors(checks, {
@@ -165,7 +182,7 @@ export async function checkHttp(
 
   await checkAvailabilityAndState(checks, base, options.deadline, post, kindOf);
   await checkAttachments(checks, base, options.maximumBytes, post);
-  await checkEvents(checks, base);
+  await checkEvents(checks, base, starts, options.maximumBytes);
   return checks;
 }
 
@@ -354,7 +371,7 @@ interface Stream {
   close(): void;
 }
 
-async function checkEvents(checks: Checks, base: string): Promise<void> {
+async function checkEvents(checks: Checks, base: string, starts: (signal: AbortSignal) => Promise<StartsCounts>, maximumBytes: number): Promise<void> {
   const subscribe = (signal: AbortSignal, id: string, input: unknown, headers: Record<string, string> = {}) =>
     fetch(`${base}/events/${id}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(input), signal });
   const open = async (signal: AbortSignal, id: string, input: unknown, headers: Record<string, string> = {}): Promise<Stream> => {
@@ -493,5 +510,12 @@ async function checkEvents(checks: Checks, base: string): Promise<void> {
     }
   });
 
-  await checkWebSocketEvents(checks, base, watching, signalKey);
+  await checks.run("input is validated before a subscription starts", "spec/events.md#subscribing", async (signal) => {
+    const before = await starts(signal);
+    const response = await subscribe(signal, "fixture.ticks", { count: 101 });
+    expectEqual(response.status, 422, "status");
+    expectEqual(memberOf(await readJson(response), "kind"), "invalid-input", "kind");
+    expectEqual((await starts(signal)).ticks, before.ticks, "fixture.ticks start count after invalid input");
+  });
+  await checkWebSocketEvents(checks, base, watching, signalKey, starts, maximumBytes);
 }
