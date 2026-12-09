@@ -11,16 +11,17 @@ import { WebSocket } from "ws";
 import { z } from "zod";
 
 import { Unit } from "../core-ts/aircon.ts";
+import { assertApiMountAndOrigin, FOREIGN_ORIGIN } from "./origin.ts";
 import { READINGS } from "./server.ts";
 import { elysiaApi } from "../apis/elysia.ts";
 import { until } from "../../../test-support/until.ts";
 
 const StatusData = z.looseObject({ power: z.boolean(), fan: z.string() });
 
-const request = (path: string, init: { method?: string; body?: unknown; origin?: string } = {}) =>
+const request = (path: string, init: { method?: string; body?: unknown } = {}) =>
   new Request(`http://localhost${path}`, {
     method: init.method ?? "GET",
-    headers: { "Content-Type": "application/json", ...(init.origin === undefined ? {} : { Origin: init.origin }) },
+    headers: { "Content-Type": "application/json" },
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
   });
 
@@ -68,20 +69,10 @@ test("a failure gives 409, a call failure its status, and a bad body 422", async
 test("the HTTP surface is mounted at /api, and a foreign origin is rejected", async () => {
   const unit = new Unit();
   const app = elysiaApi({ unit });
-  const response = await app.handle(
-    new Request("http://localhost/api/capabilities/aircon.power.set", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Request-Id": "elysia-1" },
-      body: JSON.stringify({ on: true }),
-    }),
-  );
-  assert.equal(response.headers.get("X-Request-Id"), "elysia-1");
-  assert.deepEqual(await response.json(), { ok: true, value: null });
-  assert.equal(unit.state.power, true);
+  await assertApiMountAndOrigin((incoming) => app.handle(incoming), unit, request("/status"));
   const state = await app.handle(request("/api/capabilities/aircon.status.get/state"));
   assert.equal(state.status, 200);
-  assert.partialDeepStrictEqual(await state.json(), { power: true });
-  assert.equal((await app.handle(request("/status", { origin: "https://example.com" }))).status, 403);
+  assert.partialDeepStrictEqual(await state.json(), { fan: "high" });
 });
 
 test("diagnostics routes share binary attachments with /api/attachments", async () => {
@@ -230,7 +221,7 @@ test("the WebSocket /status/follow refuses the upgrade of a foreign origin with 
   const unit = new Unit();
   const { port, stop } = await listenOnNode(elysiaApi({ unit, allowedOrigins: [] }, node()));
   try {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/status/follow`, { origin: "https://example.com" });
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/status/follow`, { origin: FOREIGN_ORIGIN });
     const status = await new Promise<number | undefined>((resolve) => {
       socket.on("unexpected-response", (upgrade, response) => {
         // With a listener of "unexpected-response", the client ends the request itself.
