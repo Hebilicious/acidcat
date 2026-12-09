@@ -5,13 +5,15 @@ import type { Socket } from "node:net";
 import { httpWebSocketOf } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketHandler } from "@acid-cat/shared-ts/http-ws";
 import { attachNodeWebSockets } from "@acid-cat/shared-ts/node-ws";
-import { encodeMcpHeaderValue, KEEPALIVE_MS } from "@acid-cat/spec-ts";
+import { canonicalJson, encodeMcpHeaderValue, KEEPALIVE_MS } from "@acid-cat/spec-ts";
 
 import { createSession, httpHandler, installWebMcp, mcpHandler, memoryAttachmentStore, refuse } from "../../core-ts/src/index.ts";
 import type { HttpHandler, McpHandler, Refusal } from "../../core-ts/src/index.ts";
-import { CONTEXT_CALLER, CONTEXT_TOKEN, Holds, HoldsThatIgnoreCancellation, options, Starts, Switch, toJsonSchema, Watchers, WatchersThatIgnoreCancellation } from "../../core-ts/test/fixture.ts";
+import { webhookDelivery } from "../../core-ts/src/node.ts";
+import { CONTEXT_CALLER, CONTEXT_TOKEN, Holds, HoldsThatIgnoreCancellation, options, principalOf, Starts, Switch, toJsonSchema, Watchers, WatchersThatIgnoreCancellation, WEBHOOK_LIMITS } from "../../core-ts/test/fixture.ts";
 import type { Context, Marker } from "../../core-ts/test/fixture.ts";
 import { fixture } from "../../core-ts/test/fixture-skills.ts";
+import { testCertificate } from "../../core-ts/test/webhook-receiver.ts";
 import { serve } from "../src/conform/serve.ts";
 import type { WebHandler } from "../src/conform/serve.ts";
 import type { StoppableServer } from "../src/conform/server-stop.ts";
@@ -40,7 +42,11 @@ export const FAULTS = [
   "blocking-ignores-second-interrupt",
   "language-wrong-error-name",
   "language-no-truncation",
+  "lease-expires-without-cancelling",
+  "webhook-refuses-renewal-at-limit",
 ] as const;
+
+const LEASE_FAULT_MS = 500;
 
 export type Fault = (typeof FAULTS)[number];
 
@@ -82,6 +88,8 @@ export function faultOptions(fault: Fault, { marker, starts = new Starts() }: { 
     case "blocking-ignores-second-interrupt":
     case "language-wrong-error-name":
     case "language-no-truncation":
+    case "lease-expires-without-cancelling":
+    case "webhook-refuses-renewal-at-limit":
       return options(new Holds(marker), new Watchers(marker), starts);
   }
 }
@@ -522,9 +530,78 @@ function leakingRequestContextOptions() {
   return { createContext, toJsonSchema, onDefect: () => undefined };
 }
 
+function wrapRefuseWebhookRenewalAtLimit(inner: WebHandler, maxSubscriptions: number): WebHandler {
+  const activeByPrincipal = new Map<string, Map<string, number>>();
+  const activeOf = (principal: string): Map<string, number> => {
+    let entries = activeByPrincipal.get(principal);
+    if (entries === undefined) {
+      entries = new Map<string, number>();
+      activeByPrincipal.set(principal, entries);
+    }
+    const now = Date.now();
+    for (const [key, expiresAt] of entries) {
+      if (now >= expiresAt) entries.delete(key);
+    }
+    return entries;
+  };
+  return async (request) => {
+    if (request.method !== "POST" || request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json") !== true) {
+      return inner(request);
+    }
+    const principal = principalOf(request);
+    if (principal === undefined) return inner(request);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const parsed = parseJsonBody(new TextDecoder().decode(bytes));
+    if (!isObject(parsed) || !isObject(parsed.params)) return forwardWithBody(inner, request, bytes);
+    const method = parsed.method;
+    const name = parsed.params.name;
+    const delivery = parsed.params.delivery;
+    const hookUrl = isObject(delivery) && typeof delivery.url === "string" ? delivery.url : undefined;
+    if ((method !== "events/subscribe" && method !== "events/unsubscribe") || typeof name !== "string" || hookUrl === undefined) {
+      return forwardWithBody(inner, request, bytes);
+    }
+    const subKey = canonicalJson([principal, hookUrl, name, parsed.params.arguments ?? {}]);
+    const active = activeOf(principal);
+    if (method === "events/subscribe" && active.has(subKey) && active.size >= maxSubscriptions) {
+      return Response.json(
+        {
+          jsonrpc: "2.0",
+          id: parsed.id ?? null,
+          error: {
+            code: -32025,
+            message: "Too many webhook subscriptions.",
+            data: { limit: "subscriptions", max: maxSubscriptions },
+          },
+        },
+        { status: 200 },
+      );
+    }
+    const response = await forwardWithBody(inner, request, bytes);
+    if (method === "events/unsubscribe") {
+      active.delete(subKey);
+      return response;
+    }
+    if (response.status === 200 && response.headers.get("Content-Type")?.toLowerCase().startsWith("application/json") === true) {
+      const responseText = await response.text();
+      const body = parseJsonBody(responseText);
+      const refreshBefore = memberOf(memberOf(body, "result"), "refreshBefore");
+      if (typeof refreshBefore === "string") {
+        const parsedTime = Date.parse(refreshBefore);
+        if (!Number.isNaN(parsedTime)) active.set(subKey, parsedTime);
+      }
+      return new Response(responseText, { status: response.status, headers: response.headers });
+    }
+    return response;
+  };
+}
+
 export interface BrokenFixture {
   mcpUrl(fault: Fault): string;
   mcpTextOnlyUrl(fault: Fault): string;
+  pollLeaseUrl(fault: Fault): string;
+  readonly pollLeaseMs: number;
+  webhookUrl(fault: Fault): string;
+  readonly webhookCertificate: { readonly cert: string; readonly key: string };
   httpUrl(fault: Fault): string;
   contextHttpUrl(fault: Fault): string;
   contextMcpUrl(fault: Fault): string;
@@ -561,11 +638,43 @@ export async function startBrokenFixture(): Promise<BrokenFixture> {
   routes["/f/context-no-release/context-mcp"] = contextMcpBroken;
   closers.push(() => contextMcpBroken.close());
 
+  const pollLeaseBroken = mcpHandler(fixture, {
+    name: "fixture",
+    version: "0.0.0",
+    allowedOrigins: [],
+    ...options(new Holds(), new WatchersThatIgnoreCancellation()),
+    poll: { leaseMs: LEASE_FAULT_MS },
+  });
+  routes["/f/lease-expires-without-cancelling/mcp-lease"] = pollLeaseBroken;
+  closers.push(() => pollLeaseBroken.close());
+
+  const webhookCertificate = testCertificate();
+  const webhookInner = mcpHandler(fixture, {
+    name: "fixture",
+    version: "0.0.0",
+    allowedOrigins: [],
+    attachments: { store: memoryAttachmentStore() },
+    ...options(),
+    principal: principalOf,
+    webhooks: webhookDelivery({
+      allowPrivateNetworks: true,
+      ca: webhookCertificate.cert,
+      retryDelayMs: () => 50,
+      ...WEBHOOK_LIMITS,
+    }),
+  });
+  routes["/f/webhook-refuses-renewal-at-limit/mcp-webhook"] = wrapRefuseWebhookRenewalAtLimit(webhookInner, WEBHOOK_LIMITS.maxSubscriptions);
+  closers.push(() => webhookInner.close());
+
   const served = await serve(routes);
 
   return {
     mcpUrl: (fault) => `${served.url}/f/${fault}/mcp`,
     mcpTextOnlyUrl: (fault) => `${served.url}/f/${fault}/mcp-text-only`,
+    pollLeaseUrl: (fault) => `${served.url}/f/${fault}/mcp-lease`,
+    pollLeaseMs: LEASE_FAULT_MS,
+    webhookUrl: (fault) => `${served.url}/f/${fault}/mcp-webhook`,
+    webhookCertificate,
     httpUrl: (fault) => `${served.url}/f/${fault}/api`,
     contextHttpUrl: (fault) => `${served.url}/f/${fault}/context-api`,
     contextMcpUrl: (fault) => `${served.url}/f/${fault}/context-mcp`,

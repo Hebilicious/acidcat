@@ -14,6 +14,14 @@ const NAME = "each session gives the steps of its calls and subscriptions in an 
 
 const RULE = "spec/invocation.md#sessions";
 
+const POLL_NAME = "poll leases follow the poll lifecycle model";
+
+const POLL_RULE = "spec/surfaces/mcp.md#poll";
+
+const WEBHOOK_NAME = "webhook subscriptions follow the webhook lifecycle model";
+
+const WEBHOOK_RULE = "spec/surfaces/mcp.md#webhook";
+
 export type SessionMode = "session" | "fixture";
 
 export interface SessionOptions {
@@ -227,11 +235,7 @@ export class Sessions {
     if (this.#sessions.every((session) => session.items.size === 0)) return;
     await checks.run(NAME, RULE, async (signal) => {
       await abortable(Promise.allSettled(this.#pending), signal);
-      const failures = this.#sessions.flatMap(failuresOf);
-      if (failures.length === 0) return;
-      const shown = failures.slice(0, 3);
-      const more = failures.length > shown.length ? `\n\n${failures.length - shown.length} more traces do not conform.` : "";
-      throw new Error(`${shown.join("\n\n")}${more}`);
+      throwFailures(this.#sessions.flatMap(failuresOf));
     });
   }
 }
@@ -267,7 +271,7 @@ export async function recordCall<T>(
   }
 }
 
-const MODEL_FILES = ["Session", "FixtureSession", "Facts"] as const;
+const MODEL_FILES = ["Session", "FixtureSession", "PollLease", "Webhook", "Facts"] as const;
 
 const PUBLISHED_MODEL = "lifecycle/";
 
@@ -347,6 +351,21 @@ function observationsOf(session: Session): {
 
 const verdicts = new Map<string, ConformResult>();
 
+function runConformTrace(
+  root: string,
+  config: string,
+  cacheKey: string,
+  observations: readonly Observation[],
+  hidden = 0,
+): ConformResult {
+  let verdict = verdicts.get(cacheKey);
+  if (verdict === undefined) {
+    verdict = conformTrace({ root, modules: { ...lifecycleModel() }, config, trace: [...observations], hidden });
+    verdicts.set(cacheKey, verdict);
+  }
+  return verdict;
+}
+
 function checkTrace(
   mode: SessionMode,
   calls: readonly string[],
@@ -357,12 +376,35 @@ function checkTrace(
   const root = mode === "fixture" ? "FixtureSession" : "Session";
   const config = `CONSTANTS\n  Calls = {${calls.join(", ")}}\n  Subscriptions = {${subscriptions.join(", ")}}\nSPECIFICATION Spec\nCHECK_DEADLOCK FALSE\n`;
   const key = JSON.stringify([root, calls.length, subscriptions.length, hidden, observations]);
-  let verdict = verdicts.get(key);
-  if (verdict === undefined) {
-    verdict = conformTrace({ root, modules: { ...lifecycleModel() }, config, trace: [...observations], hidden });
-    verdicts.set(key, verdict);
-  }
-  return verdict;
+  return runConformTrace(root, config, key, observations, hidden);
+}
+
+function formatFailure(
+  title: string,
+  legend: string,
+  observations: readonly Observation[],
+  verdict: ConformResult,
+  describeObservation: (observation: Observation) => string,
+  hidden = 0,
+): string {
+  const failedIndex = verdict.failed?.index;
+  const steps = observations.map((observation, index) => `${index + 1 === failedIndex ? ">" : " "} ${index + 1}. ${describeObservation(observation)}`);
+  const enabled = (verdict.enabled ?? []).map((step) => step.action);
+  const more = (verdict.enabledMore ?? 0) > 0 ? `, and ${verdict.enabledMore} more` : "";
+  const allowed = failedIndex === undefined ? [] : [`Steps that the model allows there: ${enabled.join(", ") || "none"}${more}.`];
+  const hiddenLine = hidden > 0 ? [`Up to ${hidden} steps that the surface does not show can come before each step.`] : [];
+  return [`${title} (${legend}):`, ...steps, `everystate: ${verdict.status}: ${verdict.message ?? "no message"}`, ...allowed, ...hiddenLine].join("\n");
+}
+
+function throwFailures(failures: readonly string[]): void {
+  if (failures.length === 0) return;
+  const shown = failures.slice(0, 3);
+  const more = failures.length > shown.length ? `\n\n${failures.length - shown.length} more traces do not conform.` : "";
+  throw new Error(`${shown.join("\n\n")}${more}`);
+}
+
+async function reportFailures(checks: Checks, name: string, rule: string, failures: readonly string[]): Promise<void> {
+  await checks.run(name, rule, () => throwFailures(failures));
 }
 
 function describe(observation: Observation): string {
@@ -382,11 +424,365 @@ function failuresOf(session: Session): string[] {
   const verdict = checkTrace(session.mode, calls, subscriptions, observations, session.hidden);
   if (verdict.status === "conforms") return [];
   const legend = [...session.items.values()].map((item) => `${item.id} = ${item.label}`).join(", ");
-  const failedIndex = verdict.failed?.index;
-  const steps = observations.map((observation, index) => `${index + 1 === failedIndex ? ">" : " "} ${index + 1}. ${describe(observation)}`);
-  const enabled = (verdict.enabled ?? []).map((step) => step.action);
-  const more = (verdict.enabledMore ?? 0) > 0 ? `, and ${verdict.enabledMore} more` : "";
-  const allowed = failedIndex === undefined ? [] : [`Steps that the model allows there: ${enabled.join(", ") || "none"}${more}.`];
-  const hidden = session.hidden > 0 ? [`Up to ${session.hidden} steps that the surface does not show can come before each step.`] : [];
-  return [[`${session.name} (${legend}):`, ...steps, `everystate: ${verdict.status}: ${verdict.message ?? "no message"}`, ...allowed, ...hidden].join("\n")];
+  return [formatFailure(session.name, legend, observations, verdict, describe, session.hidden)];
+}
+
+type PollStep =
+  | { readonly action: "PollOpen" | "PollFailStart" | "PollRenew" | "SubCompletes" | "SubFailsInternal" | "PollReportsInternal"; readonly key: string }
+  | { readonly action: "LeaseExpires"; readonly key: string; readonly cancelled: boolean };
+
+export class PollLeaseTrace {
+  readonly name: string;
+  readonly #keys = new Map<string, string>();
+  readonly #labels = new Map<string, string>();
+  readonly #steps: PollStep[] = [];
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  get steps(): readonly PollStep[] {
+    return this.#steps;
+  }
+
+  get labels(): ReadonlyMap<string, string> {
+    return this.#labels;
+  }
+
+  #keyOf(label: string): string {
+    let id = this.#keys.get(label);
+    if (id === undefined) {
+      id = `k${this.#keys.size + 1}`;
+      this.#keys.set(label, id);
+      this.#labels.set(id, label);
+    }
+    return id;
+  }
+
+  open(label: string): void {
+    this.#steps.push({ action: "PollOpen", key: this.#keyOf(label) });
+  }
+
+  failStart(label: string): void {
+    this.#steps.push({ action: "PollFailStart", key: this.#keyOf(label) });
+  }
+
+  renew(label: string): void {
+    this.#steps.push({ action: "PollRenew", key: this.#keyOf(label) });
+  }
+
+  subCompletes(label: string): void {
+    this.#steps.push({ action: "SubCompletes", key: this.#keyOf(label) });
+  }
+
+  subFailsInternal(label: string): void {
+    this.#steps.push({ action: "SubFailsInternal", key: this.#keyOf(label) });
+  }
+
+  reportsInternal(label: string): void {
+    this.#steps.push({ action: "PollReportsInternal", key: this.#keyOf(label) });
+  }
+
+  expires(label: string, cancelled: boolean): void {
+    this.#steps.push({ action: "LeaseExpires", key: this.#keyOf(label), cancelled });
+  }
+}
+
+export class PollLeaseTraces {
+  readonly #traces: PollLeaseTrace[] = [];
+
+  open(name: string): PollLeaseTrace {
+    const trace = new PollLeaseTrace(name);
+    this.#traces.push(trace);
+    return trace;
+  }
+
+  async check(checks: Checks): Promise<void> {
+    if (this.#traces.every((trace) => trace.steps.length === 0)) return;
+    await reportFailures(checks, POLL_NAME, POLL_RULE, this.#traces.flatMap(pollFailuresOf));
+  }
+}
+
+function describePollObservation(observation: Observation): string {
+  const { action, params, state } = observation;
+  if (typeof action !== "string") {
+    return isObject(state) ? `state(lease=${JSON.stringify(state.lease)}, sub=${JSON.stringify(state.sub)})` : "state";
+  }
+  const values = isObject(params) ? Object.values(params).map(String) : [];
+  return values.length === 0 ? action : `${action}(${values.join(", ")})`;
+}
+
+function pollFailuresOf(trace: PollLeaseTrace): string[] {
+  if (trace.steps.length === 0) return [];
+  const keys = [...trace.labels.keys()];
+  const lease: Record<string, string> = {};
+  const sub: Record<string, string> = {};
+  for (const key of keys) {
+    lease[key] = "none";
+    sub[key] = "none";
+  }
+  const observations: Observation[] = [];
+  for (const step of trace.steps) {
+    if (step.action === "PollOpen") {
+      lease[step.key] = "active";
+      sub[step.key] = "running";
+      observations.push({ action: step.action, params: { k: step.key } });
+    } else if (step.action === "PollFailStart") {
+      lease[step.key] = "none";
+      sub[step.key] = "failed";
+      observations.push({ action: step.action, params: { k: step.key } });
+    } else if (step.action === "PollRenew") {
+      observations.push({ action: step.action, params: { k: step.key } });
+    } else if (step.action === "SubCompletes") {
+      sub[step.key] = "complete";
+      observations.push({ action: step.action, params: { k: step.key } });
+    } else if (step.action === "SubFailsInternal") {
+      sub[step.key] = "failed";
+      observations.push({ action: step.action, params: { k: step.key } });
+    } else if (step.action === "PollReportsInternal") {
+      lease[step.key] = "none";
+      observations.push({ action: step.action, params: { k: step.key } });
+    } else if (step.action === "LeaseExpires") {
+      if (step.cancelled) {
+        lease[step.key] = "expired";
+        sub[step.key] = sub[step.key] === "running" ? "cancelled" : (sub[step.key] ?? "none");
+        observations.push({ action: "LeaseExpires", params: { k: step.key }, state: { lease: { ...lease }, sub: { ...sub } } });
+      } else {
+        lease[step.key] = "expired";
+        sub[step.key] = "running";
+        observations.push({ state: { lease: { ...lease }, sub: { ...sub } } });
+      }
+    }
+  }
+  const config = `CONSTANTS\n  Keys = {${keys.join(", ")}}\nSPECIFICATION Spec\nCHECK_DEADLOCK FALSE\n`;
+  const verdict = runConformTrace("PollLease", config, JSON.stringify(["PollLease", keys.length, observations]), observations);
+  if (verdict.status === "conforms") return [];
+  const legend = [...trace.labels.entries()].map(([id, label]) => `${id} = ${label}`).join(", ");
+  return [formatFailure(trace.name, legend, observations, verdict, describePollObservation)];
+}
+
+type WebhookStep =
+  | {
+      readonly action:
+        | "SubscribeStart"
+        | "SubscribeRejectLimit"
+        | "VerifySucceeds"
+        | "VerifyFails"
+        | "Deliver"
+        | "Complete"
+        | "UnsubscribeNotFound"
+        | "TerminateInternal";
+      readonly principal: string;
+      readonly key: string;
+    }
+  | { readonly action: "Renew"; readonly principal: string; readonly key: string; readonly refused: boolean }
+  | { readonly action: "Unsubscribe"; readonly principal: string; readonly key: string; readonly cancelled?: boolean | undefined }
+  | { readonly action: "Expire"; readonly principal: string; readonly key: string; readonly cancelled: boolean };
+
+export class WebhookTrace {
+  readonly name: string;
+  maxPerPrincipal: number;
+  readonly #principals = new Map<string, string>();
+  readonly #principalLabels = new Map<string, string>();
+  readonly #keys = new Map<string, string>();
+  readonly #keyLabels = new Map<string, string>();
+  readonly #steps: WebhookStep[] = [];
+
+  constructor(name: string, maxPerPrincipal: number) {
+    this.name = name;
+    this.maxPerPrincipal = maxPerPrincipal;
+  }
+
+  get steps(): readonly WebhookStep[] {
+    return this.#steps;
+  }
+
+  get principalLabels(): ReadonlyMap<string, string> {
+    return this.#principalLabels;
+  }
+
+  get keyLabels(): ReadonlyMap<string, string> {
+    return this.#keyLabels;
+  }
+
+  #principalOf(label: string): string {
+    let id = this.#principals.get(label);
+    if (id === undefined) {
+      id = `p${this.#principals.size + 1}`;
+      this.#principals.set(label, id);
+      this.#principalLabels.set(id, label);
+    }
+    return id;
+  }
+
+  #keyOf(label: string): string {
+    let id = this.#keys.get(label);
+    if (id === undefined) {
+      id = `k${this.#keys.size + 1}`;
+      this.#keys.set(label, id);
+      this.#keyLabels.set(id, label);
+    }
+    return id;
+  }
+
+  subscribeStart(principal: string, label: string): void {
+    this.#steps.push({ action: "SubscribeStart", principal: this.#principalOf(principal), key: this.#keyOf(label) });
+  }
+
+  subscribeRejectLimit(principal: string, label: string): void {
+    this.#steps.push({ action: "SubscribeRejectLimit", principal: this.#principalOf(principal), key: this.#keyOf(label) });
+  }
+
+  verifySucceeds(principal: string, label: string): void {
+    this.#steps.push({ action: "VerifySucceeds", principal: this.#principalOf(principal), key: this.#keyOf(label) });
+  }
+
+  verifyFails(principal: string, label: string): void {
+    this.#steps.push({ action: "VerifyFails", principal: this.#principalOf(principal), key: this.#keyOf(label) });
+  }
+
+  renew(principal: string, label: string): void {
+    this.#steps.push({ action: "Renew", principal: this.#principalOf(principal), key: this.#keyOf(label), refused: false });
+  }
+
+  renewRefused(principal: string, label: string): void {
+    this.#steps.push({ action: "Renew", principal: this.#principalOf(principal), key: this.#keyOf(label), refused: true });
+  }
+
+  deliver(principal: string, label: string): void {
+    this.#steps.push({ action: "Deliver", principal: this.#principalOf(principal), key: this.#keyOf(label) });
+  }
+
+  complete(principal: string, label: string): void {
+    this.#steps.push({ action: "Complete", principal: this.#principalOf(principal), key: this.#keyOf(label) });
+  }
+
+  unsubscribe(principal: string, label: string, cancelled?: boolean): void {
+    this.#steps.push({ action: "Unsubscribe", principal: this.#principalOf(principal), key: this.#keyOf(label), cancelled });
+  }
+
+  unsubscribeNotFound(principal: string, label: string): void {
+    this.#steps.push({ action: "UnsubscribeNotFound", principal: this.#principalOf(principal), key: this.#keyOf(label) });
+  }
+
+  expire(principal: string, label: string, cancelled: boolean): void {
+    this.#steps.push({ action: "Expire", principal: this.#principalOf(principal), key: this.#keyOf(label), cancelled });
+  }
+
+  terminateInternal(principal: string, label: string): void {
+    this.#steps.push({ action: "TerminateInternal", principal: this.#principalOf(principal), key: this.#keyOf(label) });
+  }
+}
+
+export class WebhookTraces {
+  readonly #traces: WebhookTrace[] = [];
+
+  open(name: string, maxPerPrincipal: number): WebhookTrace {
+    const trace = new WebhookTrace(name, maxPerPrincipal);
+    this.#traces.push(trace);
+    return trace;
+  }
+
+  async check(checks: Checks): Promise<void> {
+    if (this.#traces.every((trace) => trace.steps.length === 0)) return;
+    await reportFailures(checks, WEBHOOK_NAME, WEBHOOK_RULE, this.#traces.flatMap(webhookFailuresOf));
+  }
+}
+
+function snapshotNested(map: Record<string, Record<string, string>>): Record<string, Record<string, string>> {
+  return Object.fromEntries(Object.entries(map).map(([principal, entries]) => [principal, { ...entries }]));
+}
+
+function describeWebhookObservation(observation: Observation): string {
+  const { action, params, state } = observation;
+  if (typeof action !== "string") {
+    return isObject(state) ? `state(status=${JSON.stringify(state.status)}, sub=${JSON.stringify(state.sub)})` : "state";
+  }
+  const values = isObject(params) ? Object.values(params).map(String) : [];
+  const suffix = isObject(state) && state.renewalRefused === true ? " [renewalRefused=true]" : "";
+  return `${action}(${values.join(", ")})${suffix}`;
+}
+
+function webhookFailuresOf(trace: WebhookTrace): string[] {
+  if (trace.steps.length === 0) return [];
+  const principals = [...trace.principalLabels.keys()];
+  const keys = [...trace.keyLabels.keys()];
+  const status: Record<string, Record<string, string>> = {};
+  const sub: Record<string, Record<string, string>> = {};
+  for (const principal of principals) {
+    status[principal] = {};
+    sub[principal] = {};
+    for (const key of keys) {
+      status[principal][key] = "none";
+      sub[principal][key] = "none";
+    }
+  }
+  const setEntry = (map: Record<string, Record<string, string>>, principal: string, key: string, value: string) => {
+    const row = map[principal];
+    if (row !== undefined) row[key] = value;
+  };
+  const getEntry = (map: Record<string, Record<string, string>>, principal: string, key: string): string => map[principal]?.[key] ?? "none";
+
+  const observations: Observation[] = [];
+  for (const step of trace.steps) {
+    const params = { p: step.principal, k: step.key };
+    if (step.action === "SubscribeStart") {
+      setEntry(status, step.principal, step.key, "verifying");
+      setEntry(sub, step.principal, step.key, "none");
+      observations.push({ action: step.action, params });
+    } else if (step.action === "SubscribeRejectLimit" || step.action === "Deliver" || step.action === "UnsubscribeNotFound") {
+      observations.push({ action: step.action, params });
+    } else if (step.action === "VerifySucceeds") {
+      setEntry(status, step.principal, step.key, "active");
+      setEntry(sub, step.principal, step.key, "running");
+      observations.push({ action: step.action, params });
+    } else if (step.action === "VerifyFails") {
+      setEntry(status, step.principal, step.key, "none");
+      observations.push({ action: step.action, params });
+    } else if (step.action === "Renew") {
+      observations.push(step.refused ? { action: "Renew", params, state: { renewalRefused: true } } : { action: "Renew", params });
+    } else if (step.action === "Complete") {
+      setEntry(status, step.principal, step.key, "none");
+      setEntry(sub, step.principal, step.key, "complete");
+      observations.push({ action: step.action, params });
+    } else if (step.action === "TerminateInternal") {
+      setEntry(status, step.principal, step.key, "terminated");
+      setEntry(sub, step.principal, step.key, "failed");
+      observations.push({ action: step.action, params });
+    } else if (step.action === "Unsubscribe") {
+      if (step.cancelled === false) {
+        setEntry(status, step.principal, step.key, "unsubscribed");
+        setEntry(sub, step.principal, step.key, "running");
+        observations.push({ state: { status: snapshotNested(status), sub: snapshotNested(sub) } });
+      } else {
+        setEntry(status, step.principal, step.key, "unsubscribed");
+        const nextSub = getEntry(sub, step.principal, step.key) === "running" ? "cancelled" : getEntry(sub, step.principal, step.key);
+        setEntry(sub, step.principal, step.key, nextSub);
+        observations.push(
+          step.cancelled === true
+            ? { action: "Unsubscribe", params, state: { status: snapshotNested(status), sub: snapshotNested(sub) } }
+            : { action: "Unsubscribe", params },
+        );
+      }
+    } else if (step.action === "Expire") {
+      if (step.cancelled) {
+        setEntry(status, step.principal, step.key, "expired");
+        const nextSub = getEntry(sub, step.principal, step.key) === "running" ? "cancelled" : getEntry(sub, step.principal, step.key);
+        setEntry(sub, step.principal, step.key, nextSub);
+        observations.push({ action: "Expire", params, state: { status: snapshotNested(status), sub: snapshotNested(sub) } });
+      } else {
+        setEntry(status, step.principal, step.key, "expired");
+        setEntry(sub, step.principal, step.key, "running");
+        observations.push({ state: { status: snapshotNested(status), sub: snapshotNested(sub) } });
+      }
+    }
+  }
+  const config = `CONSTANTS\n  Principals = {${principals.join(", ")}}\n  Keys = {${keys.join(", ")}}\n  MaxPerPrincipal = ${trace.maxPerPrincipal}\nSPECIFICATION Spec\nCHECK_DEADLOCK FALSE\n`;
+  const verdict = runConformTrace("Webhook", config, JSON.stringify(["Webhook", principals.length, keys.length, trace.maxPerPrincipal, observations]), observations);
+  if (verdict.status === "conforms") return [];
+  const legend = [
+    ...[...trace.principalLabels.entries()].map(([id, label]) => `${id} = ${label}`),
+    ...[...trace.keyLabels.entries()].map(([id, label]) => `${id} = ${label}`),
+  ].join(", ");
+  return [formatFailure(trace.name, legend, observations, verdict, describeWebhookObservation)];
 }

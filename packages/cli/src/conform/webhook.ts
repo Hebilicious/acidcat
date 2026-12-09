@@ -7,6 +7,8 @@ import { isOccurrence, MCP_HEADER_MISMATCH, MCP_WEBHOOK_DEFAULTS, webhookSignatu
 import { isObject, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { Checks, expect, expectEqual, expectOccurrence, until } from "./check.ts";
+import { WebhookTraces } from "./lifecycle.ts";
+import type { WebhookTrace } from "./lifecycle.ts";
 import { count, eventRequests, EVENTS_REVISION, httpChannel, META } from "./mcp.ts";
 import type { Channel, Message } from "./mcp.ts";
 
@@ -177,10 +179,38 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
     readonly channel: Channel;
     readonly principal: string;
   }
+  interface TraceOption {
+    readonly trace: WebhookTrace;
+    readonly renew?: boolean | undefined;
+  }
   const main: Client = { channel, principal };
-  const subscribe = async (name: string, input: JsonObject, hook: string, secret: string, signal: AbortSignal, extra: JsonObject = {}, client: Client = main) => {
+  const traces = new WebhookTraces();
+  const maxPerPrincipal = settings.maxSubscriptions ?? MCP_WEBHOOK_DEFAULTS.maxSubscriptions;
+  const webhookKey = (name: string, input: JsonObject, hookUrl: string) => `${name} ${JSON.stringify(input)} ${hookUrl}`;
+  const subscribe = async (
+    name: string,
+    input: JsonObject,
+    hook: string,
+    secret: string,
+    signal: AbortSignal,
+    extra: JsonObject = {},
+    client: Client = main,
+    recording?: TraceOption,
+  ) => {
     const sent = Date.now();
-    const result = resultOf(await client.channel.request("events/subscribe", subscribeParams(name, input, hook, secret, extra), signal), "events/subscribe");
+    const message = await client.channel.request("events/subscribe", subscribeParams(name, input, hook, secret, extra), signal);
+    if (recording !== undefined) {
+      const key = webhookKey(name, input, hook);
+      const error = memberOf(message, "error");
+      if (recording.renew === true) {
+        if (isObject(error) && error.code === -32025) recording.trace.renewRefused(client.principal, key);
+        else if (error === undefined) recording.trace.renew(client.principal, key);
+      } else if (error === undefined) {
+        recording.trace.subscribeStart(client.principal, key);
+        recording.trace.verifySucceeds(client.principal, key);
+      }
+    }
+    const result = resultOf(message, "events/subscribe");
     expectEqual(result.resultType, "complete", "resultType");
     expectEqual(result.id, await webhookSubscriptionId(client.principal, hook, name, input), "the subscription id");
     const refreshBefore = result.refreshBefore;
@@ -199,6 +229,25 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
     client.channel.request("events/unsubscribe", unsubscribeParams(name, input, hook), signal);
   const cleanup = (name: string, input: JsonObject, hook: string, client: Client = main) =>
     unsubscribe(name, input, hook, AbortSignal.timeout(checks.deadline), client).catch(() => undefined);
+  const cleanupTrace = async (
+    trace: WebhookTrace,
+    name: string,
+    input: JsonObject,
+    hook: string,
+    client: Client = main,
+    options: { readonly mayComplete?: boolean | undefined } = {},
+  ) => {
+    const message = await cleanup(name, input, hook, client);
+    if (message === undefined) return;
+    const key = webhookKey(name, input, hook);
+    const error = memberOf(message, "error");
+    if (error === undefined) {
+      trace.unsubscribe(client.principal, key);
+    } else if (options.mayComplete === true && memberOf(error, "code") === -32023) {
+      trace.complete(client.principal, key);
+      trace.unsubscribeNotFound(client.principal, key);
+    }
+  };
   const deliveries = (hook: { readonly received: () => readonly Received[] }) => hook.received().filter((each) => !isVerification(each));
   const atLeast = (hook: { readonly received: () => readonly Received[] }, number: number, signal: AbortSignal) =>
     until(`the receiver gets ${number} deliveries`, async () => deliveries(hook), (list) => list.length >= number, signal);
@@ -269,24 +318,32 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
   });
 
   await checks.run("the server verifies a new URL with a challenge, then answers with the subscription", RULE, async (signal) => {
+    const trace = traces.open("webhook verification succeeds", maxPerPrincipal);
     const hook = receiver.url();
     const input = { count: 0, key: randomUUID() };
     const secret = newSecret();
+    let subscribed = false;
     try {
-      const { id } = await subscribe("fixture.ticks", input, hook.url, secret, signal);
+      const { id } = await subscribe("fixture.ticks", input, hook.url, secret, signal, {}, main, { trace });
+      subscribed = true;
       const [verification] = hook.received();
       expect(verification !== undefined && isVerification(verification), `the first request must be the verification, got ${JSON.stringify(verification?.body)}`);
       expect(typeof memberOf(verification.body, "challenge") === "string", `the verification must have a challenge, got ${verification.text}`);
       await expectSigned(verification, id, [secret], "verification");
     } finally {
-      await cleanup("fixture.ticks", input, hook.url);
+      if (subscribed) await cleanupTrace(trace, "fixture.ticks", input, hook.url, main, { mayComplete: true });
+      else await cleanup("fixture.ticks", input, hook.url);
     }
   });
 
   await checks.run("an endpoint that does not answer the challenge is CallbackEndpointError, and the subscription does not start", RULE, async (signal) => {
+    const trace = traces.open("webhook verification failure", maxPerPrincipal);
     const hook = receiver.url((request) => (isVerification(request) ? { status: 200, body: JSON.stringify({ challenge: "wrong" }) } : undefined));
     const input = { key: randomUUID() };
+    const key = webhookKey("fixture.watch", input, hook.url);
+    trace.subscribeStart(principal, key);
     const error = errorOf(await channel.request("events/subscribe", subscribeParams("fixture.watch", input, hook.url, newSecret()), signal));
+    trace.verifyFails(principal, key);
     expectEqual(error.code, -32027, "the JSON-RPC error code");
     expectEqual(memberOf(error.data, "reason"), "challenge_failed", "data.reason");
     await until("the key is not in fixture.watching", () => watching(signal), (keys) => !keys.includes(input.key), signal);
@@ -294,11 +351,15 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
   });
 
   await checks.run("each occurrence is one signed POST, in order, whose cursor is the watermark", RULE, async (signal) => {
+    const trace = traces.open("webhook ordered deliveries", maxPerPrincipal);
     const hook = receiver.url();
     const input = { count: 3, key: randomUUID() };
+    const key = webhookKey("fixture.ticks", input, hook.url);
     const secret = newSecret();
+    let subscribed = false;
     try {
-      const { id } = await subscribe("fixture.ticks", input, hook.url, secret, signal);
+      const { id } = await subscribe("fixture.ticks", input, hook.url, secret, signal, {}, main, { trace });
+      subscribed = true;
       const list = await atLeast(hook, 3, signal);
       const ids = new Set<string>();
       for (const [index, request] of list.entries()) {
@@ -306,19 +367,25 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
         ids.add(await expectSigned(request, id, [secret]));
         const occurrence = expectDelivered(request, "fixture.ticks");
         expectEqual([occurrence.data, occurrence.eventId, occurrence.cursor], [{ n }, String(n), String(n)], "the data, the eventId and the cursor");
+        trace.deliver(principal, key);
       }
       expectEqual(ids.size, 3, "the number of different webhook-id headers");
     } finally {
-      await cleanup("fixture.ticks", input, hook.url);
+      if (subscribed) await cleanupTrace(trace, "fixture.ticks", input, hook.url, main, { mayComplete: true });
+      else await cleanup("fixture.ticks", input, hook.url);
     }
   });
 
   await checks.run("a subscription gets the things that happen; a renewal grants a new lifetime and signs with both secrets; events/unsubscribe ends it", RULE, async (signal) => {
+    const trace = traces.open("webhook subscribe, deliver, renew, unsubscribe", maxPerPrincipal);
     const hook = receiver.url();
     const input = { key: randomUUID() };
+    const key = webhookKey("fixture.watch", input, hook.url);
     const [first, second] = [newSecret(), newSecret()];
+    let active = false;
     try {
-      const started = await subscribe("fixture.watch", input, hook.url, first, signal, { ttlMs: checks.deadline });
+      const started = await subscribe("fixture.watch", input, hook.url, first, signal, { ttlMs: checks.deadline }, main, { trace });
+      active = true;
       await until("fixture.watching gives the key", () => watching(signal), watchedKey(input.key), signal);
       expectEqual(await signalKey(input.key, "a", signal), 1, "the subscriptions that fixture.signal reached");
       const [a] = await atLeast(hook, 1, signal);
@@ -327,8 +394,9 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
       const occurrence = expectDelivered(a, "fixture.watch");
       expectEqual(occurrence.data, { ...input, value: "a" }, "the data");
       expect(!("cursor" in occurrence), `with no cursor of the provider, the delivery has no cursor, got ${a.text}`);
+      trace.deliver(principal, key);
 
-      const renewed = await subscribe("fixture.watch", input, hook.url, second, signal);
+      const renewed = await subscribe("fixture.watch", input, hook.url, second, signal, {}, main, { trace, renew: true });
       expectEqual(renewed.id, started.id, "the subscription id of the renewal");
       expect(renewed.refreshBefore > started.refreshBefore, "a renewal with no ttlMs, which grants the maximum lifetime, must end after the first grant of a lifetime of the deadline");
       expectEqual(count(await watching(signal), input.key), 1, "the subscriptions of the key after the renewal");
@@ -336,23 +404,49 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
       const [, b] = await atLeast(hook, 2, signal);
       if (b === undefined) throw new Error("the receiver got no second delivery");
       await expectSigned(b, started.id, [second, first]);
+      trace.deliver(principal, key);
 
       expectEqual(memberOf(resultOf(await unsubscribe("fixture.watch", input, hook.url, signal), "events/unsubscribe"), "resultType"), "complete", "the resultType of events/unsubscribe");
-      await until("the key leaves fixture.watching", () => watching(signal), (keys) => !keys.includes(input.key), signal);
+      let lastWatched: readonly string[] = [input.key];
+      try {
+        await until(
+          "the key leaves fixture.watching",
+          async () => {
+            lastWatched = await watching(signal);
+            return lastWatched;
+          },
+          (keys) => !keys.includes(input.key),
+          signal,
+        );
+      } catch (error) {
+        if (lastWatched.includes(input.key)) {
+          trace.unsubscribe(principal, key, false);
+          active = false;
+        }
+        throw error;
+      }
+      trace.unsubscribe(principal, key, true);
+      active = false;
       const again = errorOf(await unsubscribe("fixture.watch", input, hook.url, signal));
+      trace.unsubscribeNotFound(principal, key);
       expectEqual(again.code, -32023, "the JSON-RPC error code of a second events/unsubscribe");
       expectEqual(memberOf(again.data, "kind"), "subscription", "data.kind");
     } finally {
-      await cleanup("fixture.watch", input, hook.url);
+      if (active) await cleanupTrace(trace, "fixture.watch", input, hook.url);
+      else await cleanup("fixture.watch", input, hook.url);
     }
   });
 
   await checks.run("a delivery that gets a status that is not 2xx is sent again, with the same webhook-id", RULE, async (signal) => {
+    const trace = traces.open("webhook delivery retry", maxPerPrincipal);
     const hook = receiver.url((request, index) => (!isVerification(request) && index === 0 ? { status: 500 } : undefined));
     const input = { key: randomUUID() };
+    const key = webhookKey("fixture.watch", input, hook.url);
     const secret = newSecret();
+    let active = false;
     try {
-      const { id } = await subscribe("fixture.watch", input, hook.url, secret, signal);
+      const { id } = await subscribe("fixture.watch", input, hook.url, secret, signal, {}, main, { trace });
+      active = true;
       await until("fixture.watching gives the key", () => watching(signal), watchedKey(input.key), signal);
       await signalKey(input.key, "again", signal);
       const [failed, retried] = await atLeast(hook, 2, signal);
@@ -360,16 +454,22 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
       const firstId = await expectSigned(failed, id, [secret]);
       expectEqual(await expectSigned(retried, id, [secret]), firstId, "the webhook-id of the second attempt");
       expectEqual(retried.text, failed.text, "the body of the second attempt");
+      trace.deliver(principal, key);
     } finally {
-      await cleanup("fixture.watch", input, hook.url);
+      if (active) await cleanupTrace(trace, "fixture.watch", input, hook.url);
+      else await cleanup("fixture.watch", input, hook.url);
     }
   });
 
   await checks.run("a 410 abandons the delivery at once, and the next occurrence follows", RULE, async (signal) => {
+    const trace = traces.open("webhook delivery 410 abandon", maxPerPrincipal);
     const hook = receiver.url((request, index) => (!isVerification(request) && index === 0 ? { status: 410 } : undefined));
     const input = { key: randomUUID() };
+    const key = webhookKey("fixture.watch", input, hook.url);
+    let active = false;
     try {
-      await subscribe("fixture.watch", input, hook.url, newSecret(), signal);
+      await subscribe("fixture.watch", input, hook.url, newSecret(), signal, {}, main, { trace });
+      active = true;
       await until("fixture.watching gives the key", () => watching(signal), watchedKey(input.key), signal);
       await signalKey(input.key, "gone", signal);
       await atLeast(hook, 1, signal);
@@ -378,36 +478,51 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
       if (gone === undefined || next === undefined) throw new Error("the receiver got no second delivery");
       expectEqual(expectDelivered(gone, "fixture.watch").data, { ...input, value: "gone" }, "the data of the first delivery");
       expectEqual(expectDelivered(next, "fixture.watch").data, { ...input, value: "next" }, "the data of the second delivery");
+      trace.deliver(principal, key);
+      trace.deliver(principal, key);
     } finally {
-      await cleanup("fixture.watch", input, hook.url);
+      if (active) await cleanupTrace(trace, "fixture.watch", input, hook.url);
+      else await cleanup("fixture.watch", input, hook.url);
     }
   });
 
   await checks.run("a defect after an occurrence sends the control message terminated", RULE, async (signal) => {
+    const trace = traces.open("webhook internal termination", maxPerPrincipal);
     const hook = receiver.url();
+    const key = webhookKey("fixture.broken", {}, hook.url);
     const secret = newSecret();
+    let active = false;
     try {
-      const { id } = await subscribe("fixture.broken", {}, hook.url, secret, signal);
+      const { id } = await subscribe("fixture.broken", {}, hook.url, secret, signal, {}, main, { trace });
+      active = true;
       const [occurrence, terminated] = await atLeast(hook, 2, signal);
       if (occurrence === undefined || terminated === undefined) throw new Error("the receiver got no control message");
       expectEqual(expectDelivered(occurrence, "fixture.broken").data, { n: 1 }, "the data of the occurrence");
+      trace.deliver(principal, key);
       expect(!isOccurrence(terminated.body), `the second request must be a control message, got ${terminated.text}`);
       expectEqual(memberOf(terminated.body, "type"), "terminated", "the type of the control message");
       const error = memberOf(terminated.body, "error");
       expectEqual(memberOf(error, "code"), -32603, "the error code of the control message");
       expect(typeof memberOf(error, "message") === "string" && !/\n\s+at /.test(String(memberOf(error, "message"))), "the message must be text with no stack trace");
       await expectSigned(terminated, id, [secret], "terminated");
+      trace.terminateInternal(principal, key);
+      active = false;
     } finally {
-      await cleanup("fixture.broken", {}, hook.url);
+      if (active) await cleanupTrace(trace, "fixture.broken", {}, hook.url);
+      else await cleanup("fixture.broken", {}, hook.url);
     }
   });
 
   await checks.run("before an occurrence after a gap, the server sends the control message gap with the watermark", RULE, async (signal) => {
+    const trace = traces.open("webhook gap and deliveries", maxPerPrincipal);
     const hook = receiver.url();
     const input = { count: 3, gap: 2, key: randomUUID() };
+    const key = webhookKey("fixture.ticks", input, hook.url);
     const secret = newSecret();
+    let subscribed = false;
     try {
-      const { id } = await subscribe("fixture.ticks", input, hook.url, secret, signal);
+      const { id } = await subscribe("fixture.ticks", input, hook.url, secret, signal, {}, main, { trace });
+      subscribed = true;
       const [first, gap, second, third] = await atLeast(hook, 4, signal);
       if (first === undefined || gap === undefined || second === undefined || third === undefined) throw new Error("the receiver got less than four requests");
       expectEqual(expectDelivered(first, "fixture.ticks").data, { n: 1 }, "the data of the first delivery");
@@ -416,12 +531,17 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
       const after = expectDelivered(second, "fixture.ticks");
       expectEqual([after.data, after.cursor], [{ n: 2 }, "2"], "the data and the cursor of the delivery after the gap");
       expectEqual(expectDelivered(third, "fixture.ticks").data, { n: 3 }, "the data of the last delivery");
+      trace.deliver(principal, key);
+      trace.deliver(principal, key);
+      trace.deliver(principal, key);
     } finally {
-      await cleanup("fixture.ticks", input, hook.url);
+      if (subscribed) await cleanupTrace(trace, "fixture.ticks", input, hook.url, main, { mayComplete: true });
+      else await cleanup("fixture.ticks", input, hook.url);
     }
   });
 
   await checks.run("the server grants ttlMs between the minimum and the maximum lifetime, and the maximum with no ttlMs", RULE, async (signal) => {
+    const trace = traces.open("webhook ttl grants", maxPerPrincipal);
     const hook = receiver.url();
     const cases = [
       ["a ttlMs below the minimum", { ttlMs: Math.floor(minTtlMs / 2) }, minTtlMs],
@@ -431,24 +551,31 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
     ] as const;
     for (const [what, extra, granted] of cases) {
       const input = { key: randomUUID() };
+      let active = false;
       try {
         const before = Date.now();
-        const { refreshBefore } = await subscribe("fixture.watch", input, hook.url, newSecret(), signal, extra);
+        const { refreshBefore } = await subscribe("fixture.watch", input, hook.url, newSecret(), signal, extra, main, { trace });
+        active = true;
         const after = Date.now();
         expect(
           refreshBefore >= before + granted - REFRESH_BEFORE_PRECISION_MS && refreshBefore <= after + granted + REFRESH_BEFORE_PRECISION_MS,
           `for ${what}, refreshBefore must be ${granted} ms after the request, got ${refreshBefore - before} ms after its start`,
         );
       } finally {
-        await cleanup("fixture.watch", input, hook.url);
+        if (active) await cleanupTrace(trace, "fixture.watch", input, hook.url);
+        else await cleanup("fixture.watch", input, hook.url);
       }
     }
   });
 
   if (settings.minTtlMs !== undefined) {
     await checks.run("a subscription with no renewal ends at the end of its lifetime, and gets no more deliveries", RULE, async (signal) => {
+      const trace = traces.open("webhook lifetime expiry", maxPerPrincipal);
       const hook = receiver.url();
       const input = { key: randomUUID() };
+      const key = webhookKey("fixture.watch", input, hook.url);
+      let opened = false;
+      let active = false;
       try {
         expect(minTtlMs < checks.deadline, `conform tests the end of a lifetime only when the minimum lifetime is shorter than the deadline of ${checks.deadline} ms, got ${minTtlMs}`);
         const secret = newSecret();
@@ -457,21 +584,44 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
           "fixture.watching gives the key, while each events/subscribe renews the subscription",
           async () => {
             renewedAt = Date.now();
-            await subscribe("fixture.watch", input, hook.url, secret, signal, { ttlMs: minTtlMs });
+            await subscribe("fixture.watch", input, hook.url, secret, signal, { ttlMs: minTtlMs }, main, { trace, renew: opened });
+            opened = true;
+            active = true;
             return watching(signal);
           },
           watchedKey(input.key),
           signal,
         );
-        await until("the lifetime ends, and the key leaves fixture.watching", () => watching(signal), (keys) => !keys.includes(input.key), signal);
+        let lastWatched: readonly string[] = [input.key];
+        try {
+          await until(
+            "the lifetime ends, and the key leaves fixture.watching",
+            async () => {
+              lastWatched = await watching(signal);
+              return lastWatched;
+            },
+            (keys) => !keys.includes(input.key),
+            signal,
+          );
+        } catch (error) {
+          if (Date.now() - renewedAt >= minTtlMs && lastWatched.includes(input.key)) {
+            trace.expire(principal, key, false);
+            active = false;
+          }
+          throw error;
+        }
+        trace.expire(principal, key, true);
+        active = false;
         const elapsed = Date.now() - renewedAt;
         expect(elapsed >= minTtlMs, `the subscription ended ${elapsed} ms after the last events/subscribe, before its lifetime of ${minTtlMs} ms`);
         expectEqual(await signalKey(input.key, "late", signal), 0, "the subscriptions that fixture.signal reached after the end");
         expectEqual(deliveries(hook).length, 0, "the deliveries that the receiver got");
         const ended = errorOf(await unsubscribe("fixture.watch", input, hook.url, signal));
+        trace.unsubscribeNotFound(principal, key);
         expectEqual([ended.code, memberOf(ended.data, "kind")], [-32023, "subscription"], "the error of events/unsubscribe after the end");
       } finally {
-        await cleanup("fixture.watch", input, hook.url);
+        if (active) await cleanupTrace(trace, "fixture.watch", input, hook.url);
+        else await cleanup("fixture.watch", input, hook.url);
       }
     });
   }
@@ -481,20 +631,27 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
     const other = settings.otherPrincipal;
     const name = `a new subscription over the limit of a principal is ResourceExhausted, and a renewal still works${other === undefined ? "" : ", and another principal can still subscribe"}`;
     await checks.run(name, RULE, async (signal) => {
+      const trace = traces.open("webhook subscription limit and renewal", max);
       const client: Client = other === undefined ? main : { channel: httpChannel(url, { Authorization: `Bearer ${other}` }), principal: other };
       const hook = receiver.url();
       const created: JsonObject[] = [];
       const extra = { key: randomUUID() };
+      let extraSubscribed = false;
       try {
         let refused: JsonObject | undefined;
         while (refused === undefined && created.length <= max) {
           const input = { key: randomUUID() };
+          const key = webhookKey("fixture.watch", input, hook.url);
           const message = await client.channel.request("events/subscribe", subscribeParams("fixture.watch", input, hook.url, newSecret()), signal);
           if (memberOf(message, "error") === undefined) {
             resultOf(message, "events/subscribe");
+            trace.subscribeStart(client.principal, key);
+            trace.verifySucceeds(client.principal, key);
             created.push(input);
           } else {
             refused = errorOf(message);
+            if (other === undefined && created.length < max) trace.maxPerPrincipal = created.length;
+            if (refused.code === -32025) trace.subscribeRejectLimit(client.principal, key);
           }
         }
         if (refused === undefined) throw new Error(`the server granted ${created.length} subscriptions to one principal, over the limit of ${max}`);
@@ -503,14 +660,18 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
         if (other !== undefined) expectEqual(created.length, max, "the subscriptions that the server granted before the limit");
         const [first] = created;
         if (first === undefined) throw new Error("the principal had no free subscription, so the check cannot renew one");
-        await subscribe("fixture.watch", first, hook.url, newSecret(), signal, {}, client);
+        await subscribe("fixture.watch", first, hook.url, newSecret(), signal, {}, client, { trace, renew: true });
         if (other !== undefined) {
-          await subscribe("fixture.watch", extra, hook.url, newSecret(), signal);
+          await subscribe("fixture.watch", extra, hook.url, newSecret(), signal, {}, main, { trace });
+          extraSubscribed = true;
         }
       } finally {
-        for (const input of created) await cleanup("fixture.watch", input, hook.url, client);
-        await cleanup("fixture.watch", extra, hook.url);
+        for (const input of created) await cleanupTrace(trace, "fixture.watch", input, hook.url, client);
+        if (extraSubscribed) await cleanupTrace(trace, "fixture.watch", extra, hook.url);
+        else await cleanup("fixture.watch", extra, hook.url);
       }
     });
   }
+
+  await traces.check(checks);
 }
