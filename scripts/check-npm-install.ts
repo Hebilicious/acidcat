@@ -32,7 +32,19 @@ const lockedVersions = Object.fromEntries(
   ),
 );
 
-const specifiers = packages.flatMap(({ name, file, manifest }) => Object.keys(manifestPaths(manifest, "exports", file)).map((subpath) => name + subpath.slice(1)));
+const coreSpecifiers = packages.flatMap(({ name, file, manifest, nuxtModule }) =>
+  nuxtModule
+    ? []
+    : Object.keys(manifestPaths(manifest, "exports", file)).map((subpath) => name + subpath.slice(1)),
+);
+
+const nuxtSpecifiers = packages.flatMap(({ name, file, manifest, nuxtModule }) =>
+  nuxtModule
+    ? Object.keys(manifestPaths(manifest, "exports", file))
+        .filter((subpath) => subpath === "." || subpath === "./server")
+        .map((subpath) => name + subpath.slice(1))
+    : [],
+);
 
 const program = `import { defineApp, defineCapability, httpHandler, ok } from "@acid-cat/core-ts";
 import { serve } from "@acid-cat/core-ts/node";
@@ -60,23 +72,45 @@ for (const id of ["plain.ping", "effect.ping"]) {
 }
 `;
 
+const workspaceYaml = [
+  "overrides:",
+  ...Object.entries({ ...tarballs, ...lockedVersions }).map(([key, value]) => `  ${JSON.stringify(key)}: ${JSON.stringify(value)}`),
+  "peerDependencyRules:",
+  "  allowedVersions:",
+  '    "vite-plugin-vue-devtools>@vitejs/devtools": "0.8"',
+  "",
+].join("\n");
+
 const files = {
   "package.json": {
     type: "module",
     private: true,
-    dependencies: { ...tarballs, "@types/node": installedVersion(".", "@types/node"), effect: lockedVersions.effect, "@effect/platform-node": lockedVersions["@effect/platform-node"] },
+    dependencies: {
+      ...tarballs,
+      "@types/node": installedVersion(".", "@types/node"),
+      effect: lockedVersions.effect,
+      "@effect/platform-node": lockedVersions["@effect/platform-node"],
+      nuxt: lockedVersions.nuxt,
+    },
   },
-  "pnpm-workspace.yaml": { overrides: { ...tarballs, ...lockedVersions } },
+  "pnpm-workspace.yaml": workspaceYaml,
   "tsconfig.json": {
     compilerOptions: { target: "esnext", module: "nodenext", strict: true, skipLibCheck: false, noEmit: true, resolveJsonModule: true, types: ["node"] },
+    include: ["main.ts", "exports.ts"],
+  },
+  "tsconfig.nuxt.json": {
+    compilerOptions: { target: "esnext", module: "nodenext", strict: true, skipLibCheck: true, noEmit: true, resolveJsonModule: true, types: ["node"] },
+    include: ["nuxt-exports.ts"],
   },
 };
-for (const [name, content] of Object.entries(files)) writeFileSync(path.join(project, name), JSON.stringify(content, null, 2));
+for (const [name, content] of Object.entries(files)) {
+  writeFileSync(path.join(project, name), typeof content === "string" ? content : JSON.stringify(content, null, 2));
+}
 writeFileSync(path.join(project, "main.ts"), program);
 
 const run = (command: string, args: readonly string[]) => execFileSync(command, args, { cwd: project, stdio: "inherit" });
 
-run("pnpm", ["install", "--prefer-offline"]);
+run("pnpm", ["install", "--prefer-offline", "--ignore-scripts"]);
 
 const mentions = packages.flatMap(({ name }) =>
   readdirSync(path.join(project, "node_modules", name), { recursive: true, withFileTypes: true })
@@ -93,21 +127,26 @@ if (mentions.length > 0) throw new Error(`These installed files name ${sharedPac
 const listNames = `const names = {};
 for (const specifier of JSON.parse(process.argv[1])) names[specifier] = Object.keys(await import(specifier));
 console.log(JSON.stringify(names));`;
-const modules = specifiers.filter((specifier) => !specifier.endsWith(".json"));
+const allSpecifiers = [...coreSpecifiers, ...nuxtSpecifiers];
+const modules = allSpecifiers.filter((specifier) => !specifier.endsWith(".json"));
 const runtimeNames = stringArrayRecord(
   execFileSync("node", ["--input-type=module", "--eval", listNames, JSON.stringify(modules)], { cwd: project, encoding: "utf8" }),
   "The names that each module exports at run time",
 );
 
-const exportsFile = specifiers
-  .map((specifier, index) => {
-    if (specifier.endsWith(".json")) return `import json${index} from "${specifier}" with { type: "json" };`;
-    const names = (runtimeNames[specifier] ?? []).map((name) => `${JSON.stringify(name)}: true`).join(", ");
-    return `import * as module${index} from "${specifier}";\nexport const names${index} = { ${names} } satisfies Record<keyof typeof module${index}, true>;`;
-  })
-  .join("\n");
-writeFileSync(path.join(project, "exports.ts"), exportsFile);
+const renderExports = (entries: readonly string[]) =>
+  entries
+    .map((specifier, index) => {
+      if (specifier.endsWith(".json")) return `import json${index} from "${specifier}" with { type: "json" };`;
+      const names = (runtimeNames[specifier] ?? []).map((name) => `${JSON.stringify(name)}: true`).join(", ");
+      return `import * as module${index} from "${specifier}";\nexport const names${index} = { ${names} } satisfies Record<keyof typeof module${index}, true>;`;
+    })
+    .join("\n");
 
-run(path.join(root, "node_modules", ".bin", "tsc"), ["-p", "."]);
+writeFileSync(path.join(project, "exports.ts"), renderExports(coreSpecifiers));
+writeFileSync(path.join(project, "nuxt-exports.ts"), renderExports(nuxtSpecifiers));
+
+run(path.join(root, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.json"]);
+run(path.join(root, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.nuxt.json"]);
 run("node", ["main.ts"]);
 run(path.join(project, "node_modules", ".bin", "acid-cat"), ["--version"]);

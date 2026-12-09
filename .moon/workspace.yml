@@ -1,3 +1,7 @@
+generator:
+  templates:
+    - "git://github.com/Hebilicious/nuxt-module-template#4bcf9d5"
+
 projects:
   acid-cat: "."
   spec-ts: "packages/spec-ts"
@@ -6,6 +10,7 @@ projects:
   cli: "packages/cli"
   core-effect: "packages/core-effect"
   core-ts: "packages/core-ts"
+  nuxt: "packages/nuxt"
   catalog-typescript: "packages/catalog/typescript"
   example-aircon: "examples/aircon"
   catalog-python: "packages/catalog/python"
@@ -29,6 +34,8 @@ hasher:
   walkStrategy: "glob"
   ignorePatterns:
     - "**/node_modules/**"
+    - "**/.nuxt/**"
+    - "**/.output/**"
     - "packages/catalog/rust/target/**"
     - "packages/core-rust/target/**"
     - "examples/aircon/core-rust/target/**"

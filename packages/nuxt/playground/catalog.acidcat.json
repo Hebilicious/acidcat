@@ -1,0 +1,138 @@
+{
+  "acidcat": "0.1",
+  "title": "Nuxt playground",
+  "description": "A small counter application served through @acid-cat/nuxt.",
+  "targets": {
+    "api": {
+      "surfaces": [
+        "http"
+      ]
+    },
+    "app": {
+      "surfaces": [
+        "typescript",
+        "webmcp"
+      ]
+    },
+    "mcp": {
+      "surfaces": [
+        "mcp"
+      ]
+    }
+  },
+  "capabilities": {
+    "counter.increment": {
+      "description": "Add one to the counter.",
+      "audience": [
+        "api",
+        "app",
+        "mcp"
+      ],
+      "input": {
+        "properties": {
+          "by": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
+      "failures": {
+        "LimitReached": {
+          "properties": {
+            "max": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "max"
+          ],
+          "type": "object"
+        }
+      }
+    },
+    "counter.mcp-only": {
+      "description": "Perform an administrative action exposed only to MCP clients.",
+      "audience": [
+        "mcp"
+      ],
+      "output": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      }
+    },
+    "counter.read": {
+      "description": "Read the current counter value.",
+      "audience": [
+        "api",
+        "app",
+        "mcp"
+      ],
+      "output": {
+        "properties": {
+          "cookie": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cookie",
+          "count"
+        ],
+        "type": "object"
+      },
+      "readOnly": true,
+      "state": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "events": {
+    "counter.changed": {
+      "description": "Emitted when the counter changes.",
+      "audience": [
+        "api",
+        "app"
+      ],
+      "payload": {
+        "properties": {
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      }
+    }
+  }
+}

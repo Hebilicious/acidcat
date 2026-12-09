@@ -5,6 +5,7 @@
   "packages/cli": "0.41.0",
   "packages/core-effect": "0.41.0",
   "packages/core-ts": "0.41.0",
+  "packages/nuxt": "0.41.0",
   "packages/shared-ts": "0.41.0",
   "packages/catalog/python": "0.8.0",
   "packages/catalog/rust": "0.7.0",

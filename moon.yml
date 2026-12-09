@@ -48,6 +48,7 @@ tasks:
       && cargo fmt --check --manifest-path examples/aircon/catalog/rust/Cargo.toml
       && cargo fmt --check --manifest-path examples/aircon/core-rust/Cargo.toml
       && test -z "$(gofmt -l packages/catalog/go packages/core-go examples/aircon/catalog/go examples/aircon/core-go)"
+    deps: ["nuxt:prepare"]
     inputs:
       - "**/*.ts"
       - "**/tsconfig*.json"
@@ -81,23 +82,23 @@ tasks:
     description: "Bundle each entry of the npm libraries for the browser with esbuild, from its build. It fails when an entry that is not a Node.js entry (`./node`, `./Node…`) does not bundle, bundles a package that runs only in Node.js, or bundles the YAML parser outside the skill entries."
     command: "node"
     args: ["scripts/check-npm-bundles.ts"]
-    deps: ["#npm-package:build"]
+    deps: ["#npm-package:build", "nuxt:build"]
     inputs:
       - "scripts/npm-packages.ts"
       - "scripts/check-npm-bundles.ts"
-      - "packages/{spec-ts,mcp-handshake,cli,core-effect,core-ts,catalog/typescript}/package.json"
-      - "packages/{spec-ts,mcp-handshake,cli,core-effect,core-ts,catalog/typescript}/dist/**/*"
+      - "packages/{spec-ts,mcp-handshake,cli,core-effect,core-ts,nuxt,catalog/typescript}/package.json"
+      - "packages/{spec-ts,mcp-handshake,cli,core-effect,core-ts,nuxt,catalog/typescript}/dist/**/*"
 
   npm-install:
     description: "Pack the npm packages, install the tarballs into a new project, type-check a file that imports each export with the declarations of every package, check that the declarations of each export give as values the names that its module has at run time, run a program that calls an application of each core, and run `acid-cat --version`. It fails when an installed file names the package that the builds bundle."
     command: "node"
     args: ["scripts/check-npm-install.ts"]
-    deps: ["#npm-package:build"]
+    deps: ["#npm-package:build", "nuxt:build"]
     inputs:
       - "scripts/npm-packages.ts"
       - "scripts/check-npm-install.ts"
-      - "packages/{spec-ts,mcp-handshake,cli,core-effect,core-ts,catalog/typescript}/{package.json,README.md,LICENSE}"
-      - "packages/{spec-ts,mcp-handshake,cli,core-effect,core-ts,catalog/typescript}/dist/**/*"
+      - "packages/{spec-ts,mcp-handshake,cli,core-effect,core-ts,nuxt,catalog/typescript}/{package.json,README.md,LICENSE}"
+      - "packages/{spec-ts,mcp-handshake,cli,core-effect,core-ts,nuxt,catalog/typescript}/dist/**/*"
       - "packages/cli/conformance/*"
 
   go-modules:
@@ -122,4 +123,4 @@ tasks:
   verify:
     description: "Every check: the catalogs, the lint, the conflict markers, the toolchain, every catalog library, and every core."
     command: "noop"
-    deps: ["check", "lint", "conflict-markers", "commit-message", "npm-packages", "npm-bundles", "npm-install", "go-modules", "typecheck", "model:check", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:gpu-parity", "site:typecheck"]
+    deps: ["check", "lint", "conflict-markers", "commit-message", "npm-packages", "npm-bundles", "npm-install", "go-modules", "typecheck", "model:check", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "nuxt:build", "nuxt:typecheck", "nuxt:lint", "nuxt:format-check", "nuxt:test", "nuxt:test-webmcp", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:gpu-parity", "site:typecheck"]

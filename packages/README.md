@@ -26,6 +26,7 @@ The cores in this repository also take the rules they share from the formal mode
 | Specification data | [`spec-ts/`](spec-ts) | npm `@acid-cat/spec-ts` | The fixed details of the specification as TypeScript data and pure functions, with no dependencies. Its shared constants are generated from [`model/`](../model/README.md) |
 | Core for Effect | [`core-effect/`](core-effect) | npm `@acid-cat/core-effect` | Serve capabilities, written fully in Effect: capabilities are Effect programs, sessions are scopes, services are layers |
 | Core for TypeScript | [`core-ts/`](core-ts) | npm `@acid-cat/core-ts` | Serve capabilities in plain TypeScript, with no Effect dependency: capabilities return promises, inputs use Standard Schema |
+| Nuxt module | [`nuxt/`](nuxt) | npm `@acid-cat/nuxt` | Serve AcidCat catalogs in Nuxt 4.7 and Nuxt 5 apps with `@acid-cat/core-ts` or `@acid-cat/core-effect`, target-scoped `#acid-cat` declarations, SSR forwarding, Vue composables, and WebMCP |
 | MCP handshake | [`mcp-handshake/`](mcp-handshake) | npm `@acid-cat/mcp-handshake` | Serve MCP clients of earlier revisions, which open the session with `initialize`, from an MCP server through HTTP. Both TypeScript cores re-export it. The Rust and Go cores serve the handshake themselves |
 | Shared TypeScript code | [`shared-ts/`](shared-ts) | None: private | The run-time code that the TypeScript packages share, in plain TypeScript: both cores, and the reader of request bodies of `@acid-cat/mcp-handshake`. The build of each of these packages bundles it, so it is not published |
 

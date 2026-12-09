@@ -16,6 +16,8 @@ for (const file of sources) {
 
 interface TsConfig {
   readonly extends?: unknown;
+  readonly files?: unknown;
+  readonly references?: unknown;
   readonly compilerOptions?: Readonly<Record<string, unknown>>;
 }
 
@@ -26,8 +28,24 @@ function readConfig(file: string): TsConfig {
   const parsed: unknown = JSON.parse(readFileSync(file, "utf-8"));
   if (!isRecord(parsed)) throw new Error(`${file} is not a JSON object`);
   const compilerOptions = parsed["compilerOptions"];
-  return { extends: parsed["extends"], compilerOptions: isRecord(compilerOptions) ? compilerOptions : {} };
+  return {
+    extends: parsed["extends"],
+    files: parsed["files"],
+    references: parsed["references"],
+    compilerOptions: isRecord(compilerOptions) ? compilerOptions : {},
+  };
 }
+
+const isNuxtGeneratedRef = (target: unknown): boolean =>
+  typeof target === "string" && /(^|\/)\.nuxt\/tsconfig(\.[^/]+)?\.json$/.test(target);
+
+const isNuxtManagedConfig = (config: TsConfig): boolean =>
+  isNuxtGeneratedRef(config.extends) ||
+  (Array.isArray(config.files) &&
+    config.files.length === 0 &&
+    Array.isArray(config.references) &&
+    config.references.length > 0 &&
+    config.references.some((ref) => isRecord(ref) && isNuxtGeneratedRef(ref["path"])));
 
 const base = path.join(root, "tsconfig.base.json");
 const baseOptions = readConfig(base).compilerOptions ?? {};
@@ -37,16 +55,19 @@ for (const file of globSync("**/tsconfig*.json", { cwd: root, exclude: ignored }
   const absolute = path.join(root, file);
   if (absolute === base) continue;
 
-  const chain = [absolute];
-  for (let current = readConfig(absolute); typeof current.extends === "string"; ) {
-    const next = path.resolve(path.dirname(chain.at(-1) ?? absolute), current.extends);
-    if (chain.includes(next)) break;
-    chain.push(next);
-    current = readConfig(next);
+  const config = readConfig(absolute);
+  if (!isNuxtManagedConfig(config)) {
+    const chain = [absolute];
+    for (let current = config; typeof current.extends === "string"; ) {
+      const next = path.resolve(path.dirname(chain.at(-1) ?? absolute), current.extends);
+      if (chain.includes(next)) break;
+      chain.push(next);
+      current = readConfig(next);
+    }
+    if (!chain.includes(base)) problems.push(`${file}: does not extend tsconfig.base.json`);
   }
-  if (!chain.includes(base)) problems.push(`${file}: does not extend tsconfig.base.json`);
 
-  for (const [option, value] of Object.entries(readConfig(absolute).compilerOptions ?? {})) {
+  for (const [option, value] of Object.entries(config.compilerOptions ?? {})) {
     if (option in baseOptions && !changeable.has(option) && JSON.stringify(value) !== JSON.stringify(baseOptions[option])) {
       problems.push(`${file}: changes the option ${option} of tsconfig.base.json`);
     }

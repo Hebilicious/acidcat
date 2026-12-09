@@ -13,6 +13,7 @@
 /docs/guides/serve-with-core-go/
 /docs/guides/serve-with-core-rust/
 /docs/guides/serve-with-core-ts/
+/docs/guides/serve-with-nuxt/
 /docs/guides/test-with-conform/
 /docs/guides/write-a-catalog/
 /docs/quick-start/

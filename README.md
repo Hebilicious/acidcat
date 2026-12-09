@@ -172,6 +172,7 @@ See [`acid-cat generate`](packages/cli/README.md#generate) for the generated out
 - A program can run some capabilities locally and [forward](spec/invocation.md#forwarding) the rest to another provider, such as an HTTP client, a session, or a lazy provider, including typed calls, handles and event subscriptions on generated declarations in TypeScript and Effect.
 - Servers are CLI capabilities themselves (such as `aircon serve` and `aircon mcp` in the [example](examples/aircon/README.md#serve-the-unit)). They listen on a TCP port (plain HTTP or HTTPS with TLS 1.3), a Unix socket, or a custom listener, finish accepted calls on shutdown, and end open subscriptions as complete.
 - TypeScript web handlers embed in frameworks and edge runtimes with public WebSocket upgrade screening (`screenWebSocket`), `closing` shutdown signals, origin predicates, and `await using` disposal ([core-ts](packages/core-ts/README.md#serve-on-nodejs), [core-effect](packages/core-effect/README.md#serve-on-nodejs)).
+- [`@acid-cat/nuxt`](packages/nuxt/README.md) wires build-time catalog checks, `#acid-cat` codegen, HTTP/MCP server routes, SSR in-process forwarding, Vue composables, and WebMCP activity tracking for Nuxt 4.7 and Nuxt 5 apps with either TypeScript core.
 - Sessions give capability and event handles through the [programmatic surface](spec/surfaces/programmatic.md) ([TypeScript](spec/surfaces/typescript.md), [Rust](spec/surfaces/rust.md), [Go](spec/surfaces/go.md)).
 - [Attachments](spec/extensions/attachments.md) pass binary data out of band through a streaming `AttachmentStore` across HTTP (`/attachments`), CLI file and stdin flags, MCP `attachment://` resources, and language sessions ([example](examples/aircon/README.md#attachments), [core-ts](packages/core-ts/README.md#attachments), [core-effect](packages/core-effect/README.md#attachments), [core-rust](packages/core-rust/README.md#attachments), [core-go](packages/core-go/README.md#attachments)).
 - Custom APIs, such as GraphQL, call the same capabilities through a session ([examples](examples/aircon/README.md#apis)).
@@ -197,6 +198,7 @@ AcidCat is a specification first. The packages here are one implementation of it
 | [`@acid-cat/cli`](packages/cli) | 🛠️ `acid-cat check`, `format`, `generate`, `target` and `conform` |
 | [`@acid-cat/core-ts`](packages/core-ts) | 🟦 Core in plain TypeScript, with any Standard Schema library |
 | [`@acid-cat/core-effect`](packages/core-effect) | ⚡ Core in Effect, with Effect Schema |
+| [`@acid-cat/nuxt`](packages/nuxt) | 💚 Nuxt 4.7 and Nuxt 5 module for `@acid-cat/core-ts` and `@acid-cat/core-effect` |
 | [`acid-cat-core`](packages/core-rust) | 🦀 Core in Rust, on Tokio or `wasm32-unknown-unknown` (`default-features = false`). No WebMCP |
 | [`core-go`](packages/core-go) | 🐹 Core in Go. No WebMCP |
 | [Catalog libraries](packages/catalog) | ✍️ Write a catalog in TypeScript, Python, Go, Rust or Pkl |

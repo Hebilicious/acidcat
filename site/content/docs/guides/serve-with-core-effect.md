@@ -278,4 +278,5 @@ On external calls and subscriptions, the client gets the outcome and occurrences
 ## Read more
 
 - The full [`@acid-cat/core-effect` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md): availability and state, poll and webhook delivery, events beside your own MCP server, output for a person, and application flags.
+- [Serve with Nuxt](/docs/guides/serve-with-nuxt/): wire `@acid-cat/core-effect` into a Nuxt 4.7 or Nuxt 5 app with `@acid-cat/nuxt`.
 - [The air conditioner on the Effect core](/examples/core-effect/), in a code explorer.

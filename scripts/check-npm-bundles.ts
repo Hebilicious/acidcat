@@ -8,7 +8,8 @@ const NODE_ONLY_PACKAGES: ReadonlySet<string> = new Set(["ws"]);
 const SKILL_PACKAGES: ReadonlySet<string> = new Set(["yaml"]);
 const SKILL_ENTRIES: ReadonlySet<string> = new Set(["./skills", "./Skill"]);
 
-const isNodeEntry = (entry: string) => entry === "./node" || /^\.\/Node[A-Z]/.test(entry);
+const isNodeEntry = (entry: string, nuxtModule: boolean) =>
+  entry === "./node" || /^\.\/Node[A-Z]/.test(entry) || (nuxtModule && (entry === "." || entry === "./server"));
 
 const packageOf = (input: string): string | undefined => input.match(/node_modules\/((?:@[^/]+\/)?[^/]+)\/(?!.*node_modules\/)/)?.[1];
 
@@ -17,9 +18,19 @@ const errorsOf = (error: unknown): readonly string[] => {
   return error.errors.map((each: unknown) => (isJsonObject(each) && typeof each.text === "string" ? each.text : String(each)));
 };
 
-async function problemsOf(directory: string, entry: string, file: string): Promise<readonly string[]> {
+async function problemsOf(directory: string, entry: string, file: string, nuxtModule: boolean): Promise<readonly string[]> {
   try {
-    const result = await build({ absWorkingDir: directory, entryPoints: [file], bundle: true, platform: "browser", format: "esm", write: false, metafile: true, logLevel: "silent" });
+    const result = await build({
+      absWorkingDir: directory,
+      entryPoints: [file],
+      bundle: true,
+      platform: "browser",
+      format: "esm",
+      write: false,
+      metafile: true,
+      logLevel: "silent",
+      ...(nuxtModule ? { external: ["#app", "#acid-cat", "#acid-cat/*", "nuxt/app", "nuxt/server", "vue"] } : {}),
+    });
     const packages = new Set(Object.keys(result.metafile.inputs).flatMap((input) => packageOf(input) ?? []));
     return [...packages].flatMap((name) => {
       if (NODE_ONLY_PACKAGES.has(name)) return [`bundles ${name}, which runs only in Node.js`];
@@ -38,11 +49,15 @@ for (const npmPackage of npmPackages) {
   if (manifest.bin !== undefined) continue;
   const exports = objectMember(objectMember(manifest, "publishConfig", file), "exports", file);
   for (const [entry, target] of Object.entries(exports)) {
-    if (isNodeEntry(entry) || !isJsonObject(target)) continue;
-    const built = stringMember(target, "default", `${file}: publishConfig.exports["${entry}"]`);
-    if (!built.endsWith(".js")) continue;
+    const isNuxt = npmPackage.nuxtModule === true;
+    if (isNodeEntry(entry, isNuxt) || !isJsonObject(target)) continue;
+    const built =
+      typeof target.default === "string"
+        ? target.default
+        : stringMember(target, "import", `${file}: publishConfig.exports["${entry}"]`);
+    if (!built.endsWith(".js") && !built.endsWith(".mjs")) continue;
     const directory = path.join(root, npmPackage.directory);
-    for (const problem of await problemsOf(directory, entry, path.join(directory, built))) problems.push(`${npmPackage.name} ${entry}: ${problem}`);
+    for (const problem of await problemsOf(directory, entry, path.join(directory, built), isNuxt)) problems.push(`${npmPackage.name} ${entry}: ${problem}`);
   }
 }
 

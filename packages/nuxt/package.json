@@ -1,0 +1,103 @@
+{
+  "name": "@acid-cat/nuxt",
+  "version": "0.41.0",
+  "description": "Serve AcidCat catalogs in Nuxt 4.7 and Nuxt 5 apps.",
+  "keywords": [
+    "acidcat",
+    "nuxt",
+    "mcp",
+    "webmcp"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hebilicious/acidcat.git",
+    "directory": "packages/nuxt"
+  },
+  "homepage": "https://github.com/Hebilicious/acidcat/tree/main/packages/nuxt#readme",
+  "bugs": "https://github.com/Hebilicious/acidcat/issues",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "dist"
+  ],
+  "main": "./src/module.ts",
+  "exports": {
+    ".": {
+      "types": "./.nuxt/module-builder/types.d.mts",
+      "import": "./src/module.ts"
+    },
+    "./server": "./src/runtime/server/define.ts",
+    "./core-ts": "./src/runtime/core-ts/index.ts",
+    "./effect": "./src/runtime/core-effect/index.ts"
+  },
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/module.mjs",
+    "exports": {
+      ".": {
+        "types": "./dist/types.d.mts",
+        "import": "./dist/module.mjs"
+      },
+      "./server": {
+        "types": "./dist/runtime/server/define.d.ts",
+        "import": "./dist/runtime/server/define.js"
+      },
+      "./core-ts": {
+        "types": "./dist/runtime/core-ts/index.d.ts",
+        "import": "./dist/runtime/core-ts/index.js"
+      },
+      "./effect": {
+        "types": "./dist/runtime/core-effect/index.d.ts",
+        "import": "./dist/runtime/core-effect/index.js"
+      }
+    }
+  },
+  "dependencies": {
+    "@acid-cat/cli": "workspace:*",
+    "@acid-cat/spec-ts": "workspace:*",
+    "@nuxt/kit": "catalog:nuxt-module"
+  },
+  "peerDependencies": {
+    "@acid-cat/core-effect": "workspace:*",
+    "@acid-cat/core-ts": "workspace:*",
+    "effect": "catalog:peers",
+    "nuxt": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@acid-cat/core-effect": {
+      "optional": true
+    },
+    "@acid-cat/core-ts": {
+      "optional": true
+    },
+    "effect": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@acid-cat/core-effect": "workspace:*",
+    "@acid-cat/core-ts": "workspace:*",
+    "@nuxt/devtools": "catalog:nuxt-module",
+    "@nuxt/module-builder": "catalog:nuxt-module",
+    "@nuxt/schema": "catalog:nuxt-module",
+    "@nuxt/test-utils": "catalog:nuxt-module",
+    "@vue/test-utils": "catalog:nuxt-module",
+    "effect": "catalog:",
+    "happy-dom": "catalog:nuxt-module",
+    "nuxt": "catalog:nuxt-module",
+    "playwright": "catalog:",
+    "tsdown": "catalog:nuxt-module",
+    "typescript": "catalog:nuxt-module",
+    "vite": "catalog:nuxt-module",
+    "vite-plus": "catalog:nuxt-module",
+    "vitest": "catalog:nuxt-module",
+    "vize": "catalog:nuxt-module",
+    "vue": "catalog:nuxt-module",
+    "vue-tsc": "catalog:nuxt-module",
+    "zod": "catalog:"
+  }
+}

@@ -1,0 +1,100 @@
+language: "typescript"
+layer: "library"
+tags: ["nuxt-module"]
+
+project:
+  title: "@acid-cat/nuxt"
+  description: "@acid-cat/nuxt: Serve AcidCat catalogs in Nuxt 4.7 and Nuxt 5 apps."
+
+toolchains:
+  default: ["javascript", "node", "pnpm"]
+
+fileGroups:
+  sources:
+    - "src/**/*"
+    - "package.json"
+    - "tsconfig.json"
+    - "tsconfig.test.json"
+  evidence:
+    - "test/**/*"
+    - "vitest.config.ts"
+  playground:
+    - "playground/**/*"
+  acidcat:
+    - "/packages/spec-ts/src/**/*.ts"
+    - "/packages/shared-ts/src/**/*.ts"
+    - "/packages/catalog/typescript/src/**/*.ts"
+    - "/packages/cli/src/**/*.ts"
+    - "/packages/core-ts/src/**/*.ts"
+    - "/packages/core-effect/src/**/*.ts"
+
+tasks:
+  prepare:
+    description: "Generate the Nuxt types the module, its server runtime and the playground type-check and lint against (.nuxt)."
+    script: "nuxt-module-build prepare && nuxi prepare playground"
+    inputs: ["@group(sources)", "@group(acidcat)", "playground/**/*"]
+    outputs: [".nuxt/**/*", "playground/.nuxt/**/*"]
+
+  dev:
+    description: "Serve the playground with the module loaded from source, on the first free port from 3000."
+    command: "nuxi"
+    args: ["dev", "playground"]
+    deps: ["prepare"]
+    preset: "server"
+
+  build:
+    description: "Build the publishable module into dist with tsdown and @nuxt/module-builder."
+    command: "tsdown"
+    deps: ["prepare"]
+    inputs: ["@group(sources)", "@group(acidcat)", "tsdown.config.ts"]
+    outputs: ["dist/**/*"]
+
+  typecheck:
+    description: "Type-check the module, its app/server runtimes, tests, and playground with vue-tsc."
+    script: "vue-tsc -b --noEmit && vue-tsc --noEmit -p playground/tsconfig.json"
+    deps: ["prepare"]
+    inputs: ["@group(sources)", "@group(evidence)", "@group(playground)", "@group(acidcat)"]
+
+  lint:
+    description: "Lint the TypeScript with the repository's oxlint rules (type-aware, warnings denied) and the Vue components with vize."
+    script: "oxlint --type-aware --deny-warnings . && vize lint --max-warnings 0 src playground test"
+    deps: ["prepare"]
+    inputs: ["@group(sources)", "@group(evidence)", "@group(playground)", "/.oxlintrc.json"]
+
+  format:
+    description: "Format the Vue components with vize."
+    command: "vize"
+    args: ["fmt", "--write", "src/**/*.vue", "playground/**/*.vue", "test/**/*.vue"]
+    options:
+      cache: false
+
+  format-check:
+    description: "Check the Vue components' formatting with vize."
+    command: "vize"
+    args: ["fmt", "--check", "src/**/*.vue", "playground/**/*.vue", "test/**/*.vue"]
+    inputs: ["**/*.vue"]
+
+  test:
+    description: "Boot Nuxt 4.7 and Nuxt 5 fixtures and prove HTTP SSE, MCP, SSR in-process fetch, Vue and Effect composables, and build-time catalog checks."
+    command: "vp"
+    args:
+      - "test"
+      - "run"
+      - "test/catalog-config.test.ts"
+      - "test/e2e.test.ts"
+      - "test/effect.test.ts"
+    deps: ["prepare"]
+    inputs: ["@group(sources)", "@group(evidence)", "!test/conform-*.test.ts", "@group(acidcat)"]
+
+  test-webmcp:
+    description: "Run acid-cat conform (--http, --mcp, --webmcp) against real Nuxt fixture apps for both core-ts and core-effect in Chromium."
+    command: "vp"
+    args:
+      - "test"
+      - "run"
+      - "test/conform-ts.test.ts"
+      - "test/conform-effect.test.ts"
+      - "test/conform-webmcp-ts.test.ts"
+      - "test/conform-webmcp-effect.test.ts"
+    deps: ["prepare", "cli:browser"]
+    inputs: ["@group(sources)", "@group(evidence)", "@group(acidcat)", "/packages/cli/conformance/**/*", "/pnpm-lock.yaml"]
