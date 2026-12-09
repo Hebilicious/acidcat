@@ -3,7 +3,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { canonicalText } from "@acid-cat/catalog";
 
 import { check, targetCatalog, type Catalog } from "../src/catalog.ts";
 import { isObject, isStringArray } from "../src/json.ts";
@@ -118,4 +121,118 @@ test("check with --output json writes the report of each catalog, also one that 
       { file: missing, errors: [`the file cannot be read: NotFound: FileSystem.readFile (${missing})`], warnings: [] },
     ],
   });
+});
+
+function tempDir(t: TestContext, prefix: string): string {
+  const temporary = fileURLToPath(new URL("../../../.tmp/", import.meta.url));
+  mkdirSync(temporary, { recursive: true });
+  const folder = mkdtempSync(join(temporary, prefix));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  return folder;
+}
+
+const runCli = (...args: string[]) =>
+  spawnSync(process.execPath, [bundledProgram("src/main.ts"), ...args], { encoding: "utf-8" });
+
+test("format prints canonical form on stdout without modifying the file, and rejects unreadable or non-JSON files", (t) => {
+  const folder = tempDir(t, "cli-format-");
+  const unformatted = `${JSON.stringify({ capabilities: bakery.capabilities, targets: bakery.targets, title: bakery.title, description: bakery.description, $defs: bakery.$defs, events: bakery.events, acidcat: bakery.acidcat })}\n`;
+  const file = join(folder, "unformatted.acidcat.json");
+  writeFileSync(file, unformatted, "utf-8");
+
+  const formatted = runCli("format", file);
+  assert.equal(formatted.status, 0, formatted.stderr);
+  assert.equal(formatted.stderr, "");
+  assert.equal(formatted.stdout, canonicalText(bakery));
+  assert.equal(readFileSync(file, "utf-8"), unformatted);
+
+  const missing = join(folder, "missing.acidcat.json");
+  const unreadable = runCli("format", missing);
+  assert.equal(unreadable.status, 1);
+  assert.equal(unreadable.stdout, "");
+  assert.match(unreadable.stderr, /the file cannot be read/);
+
+  const badJson = join(folder, "broken.acidcat.json");
+  writeFileSync(badJson, "{ not json", "utf-8");
+  const invalid = runCli("format", badJson);
+  assert.equal(invalid.status, 1);
+  assert.equal(invalid.stdout, "");
+  assert.match(invalid.stderr, /the file is not JSON/);
+});
+
+test("format --write rewrites the file in place to canonical form and prints nothing", (t) => {
+  const folder = tempDir(t, "cli-format-write-");
+  const file = join(folder, "compact.acidcat.json");
+  writeFileSync(file, JSON.stringify(bakery), "utf-8");
+
+  const written = runCli("format", "--write", file);
+  assert.equal(written.status, 0, written.stderr);
+  assert.equal(written.stdout, "");
+  assert.equal(written.stderr, "");
+  assert.equal(readFileSync(file, "utf-8"), canonicalText(bakery));
+});
+
+test("target prints the canonical target catalog with only that target's capabilities and events, and rejects unknown targets", () => {
+  const fixture = fileURLToPath(new URL("./fixtures/bakery.acidcat.json", import.meta.url));
+  const shop = runCli("target", fixture, "shop");
+  assert.equal(shop.status, 0, shop.stderr);
+  assert.equal(shop.stderr, "");
+  assert.equal(shop.stdout, canonicalText(targetCatalog(bakery, "shop")));
+  const parsed: unknown = JSON.parse(shop.stdout);
+  assert.ok(isObject(parsed) && isObject(parsed.targets) && isObject(parsed.capabilities) && isObject(parsed.events));
+  assert.deepEqual(Object.keys(parsed.targets), ["shop"]);
+  assert.deepEqual(Object.keys(parsed.capabilities), ["bakery.menu.list", "bakery.order.get", "bakery.order.place"]);
+  assert.deepEqual(Object.keys(parsed.events), ["bakery.order.ready"]);
+
+  const unknown = runCli("target", fixture, "nonexistent");
+  assert.equal(unknown.status, 1);
+  assert.equal(unknown.stdout, "");
+  assert.match(unknown.stderr, /there is no target nonexistent/);
+});
+
+test("check --strict fails on warnings in both human and JSON output while plain check succeeds", (t) => {
+  const folder = tempDir(t, "cli-check-strict-");
+  const warned = join(folder, "warned.acidcat.json");
+  writeFileSync(warned, JSON.stringify(bakery), "utf-8");
+
+  const humanLoose = runCli("check", warned);
+  assert.equal(humanLoose.status, 0, humanLoose.stderr);
+  assert.equal(humanLoose.stdout, "The catalog conforms.\n");
+  assert.match(humanLoose.stderr, /warning: the file is not in canonical form/);
+
+  const humanStrict = runCli("check", "--strict", warned);
+  assert.equal(humanStrict.status, 1);
+  assert.equal(humanStrict.stdout, "");
+  assert.match(humanStrict.stderr, /warning: the file is not in canonical form/);
+
+  const jsonLoose = runCli("check", "--output", "json", warned);
+  assert.equal(jsonLoose.status, 0, jsonLoose.stderr);
+  assert.equal(jsonLoose.stderr, "");
+  const looseReport: unknown = JSON.parse(jsonLoose.stdout);
+  assert.ok(isObject(looseReport) && Array.isArray(looseReport.catalogs));
+  assert.equal(looseReport.conforms, true);
+  assert.equal(looseReport.catalogs.length, 1);
+
+  const jsonStrict = runCli("check", "--strict", "--output", "json", warned);
+  assert.equal(jsonStrict.status, 1);
+  assert.equal(jsonStrict.stderr, "");
+  const strictReport: unknown = JSON.parse(jsonStrict.stdout);
+  assert.ok(isObject(strictReport) && Array.isArray(strictReport.catalogs));
+  assert.equal(strictReport.conforms, false);
+  assert.deepEqual(strictReport.catalogs, looseReport.catalogs);
+});
+
+test("conform flag validation rejects invalid flag combinations and unknown flags", () => {
+  const cases: readonly (readonly [args: readonly string[], pattern: RegExp])[] = [
+    [["--webhook-principal", "a"], /--webhook-principal, --webhook-cert and --webhook-key/],
+    [["--webhook-max-ttl-ms", "5000"], /--webhook-\* options need --webhook-principal, --webhook-cert and --webhook-key/],
+    [["--poll-lease-mcp", "http://127.0.0.1:1/mcp"], /--poll-lease-mcp and --poll-lease-ms together/],
+    [["--context-http", "http://127.0.0.1:1/api"], /--context-token and --context-caller whenever --context-http or --context-mcp/],
+    [["--no-such-flag"], /--no-such-flag|Unrecognized|unknown/i],
+  ];
+  for (const [args, pattern] of cases) {
+    const result = runCli("conform", ...args);
+    assert.equal(result.status, 1, `expected exit 1 for ${args.join(" ")}, got ${result.status}`);
+    assert.match(result.stderr, pattern, `unexpected stderr for ${args.join(" ")}: ${result.stderr}`);
+  }
 });
