@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.42.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.41.0...@acid-cat/core-ts@0.42.0) (2026-12-09)
+
+
+### Features
+
+* **conform:** check joint session traces against the lifecycle model ([#398](https://github.com/Hebilicious/acidcat/issues/398)) ([e6c9bd9](https://github.com/Hebilicious/acidcat/commit/e6c9bd99b3c47dc69da2d041ab4810bc8e8c2f36))
+* **conform:** check language surfaces through a JSON-lines adapter ([#387](https://github.com/Hebilicious/acidcat/issues/387)) ([21a841e](https://github.com/Hebilicious/acidcat/commit/21a841ed5ca8900b7880ca3aa75959291bf8f38d))
+* **conform:** check missing spec MUSTs across all surfaces and cores ([#373](https://github.com/Hebilicious/acidcat/issues/373)) ([b9e6d2e](https://github.com/Hebilicious/acidcat/commit/b9e6d2efc2e34788107b52f441e744bf073930a3))
+
+
+### Code Refactoring
+
+* **conform:** split contributor multi-core harness into private core-suite ([#411](https://github.com/Hebilicious/acidcat/issues/411)) ([a9ec7ed](https://github.com/Hebilicious/acidcat/commit/a9ec7edd716983f168d5edae788aa05ed184d037))
+
 ## [0.41.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.40.0...@acid-cat/core-ts@0.41.0) (2026-12-09)
 
 
