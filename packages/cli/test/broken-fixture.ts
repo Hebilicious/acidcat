@@ -335,6 +335,29 @@ function wrapRewriteMcpHeaders(
   };
 }
 
+function wrapCancelOtherHold(inner: WebHandler, isHoldRequest: (request: Request, parsed: unknown) => boolean): WebHandler {
+  const active = new Set<AbortController>();
+  return async (request) => {
+    if (request.method !== "POST") return inner(request);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const parsed = parseJsonBody(new TextDecoder().decode(bytes));
+    if (!isHoldRequest(request, parsed)) return forwardWithBody(inner, request, bytes);
+    const controller = new AbortController();
+    active.add(controller);
+    const onAbort = () => {
+      for (const each of active) each.abort(request.signal.reason);
+    };
+    if (request.signal.aborted) onAbort();
+    else request.signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      return await inner(new Request(request.url, { method: request.method, headers: new Headers(request.headers), body: bytes, signal: controller.signal }));
+    } finally {
+      active.delete(controller);
+      request.signal.removeEventListener("abort", onAbort);
+    }
+  };
+}
+
 function httpForFault(fault: Fault, base: string): WebHandler {
   const attachments = { store: memoryAttachmentStore(), maximumBytes: 1_048_576 };
   if (fault === "trust-content-length") {
@@ -344,7 +367,14 @@ function httpForFault(fault: Fault, base: string): WebHandler {
     return wrapHttp(strict, (request, next) => (request.headers.has("content-length") ? next(request) : permissive(request)));
   }
   const starts = new Starts();
-  const inner = httpHandler(fixture, { allowedOrigins: [], base, attachments, ...faultOptions(fault, { starts }) });
+  const shared = fault === "cancel-other-call" ? options(new Holds(), new Watchers(), starts) : faultOptions(fault, { starts });
+  const inner = httpHandler(fixture, { allowedOrigins: [], base, attachments, ...shared });
+  if (fault === "cancel-other-call") {
+    const wrapped = wrapCancelOtherHold(inner, (request) => new URL(request.url).pathname === `${base}/capabilities/fixture.hold`);
+    const ws = httpWebSocketOf(inner);
+    if (ws !== undefined) attachHttpWebSocket(wrapped, ws);
+    return wrapped;
+  }
   if (fault === "end-call-twice") return wrapEndCallTwice(inner, base);
   if (fault === "occurrence-after-end") return wrapOccurrenceAfterEnd(inner, base);
   if (fault === "run-before-validate") return wrapRunBeforeValidateHttp(inner, base, starts);
@@ -361,16 +391,22 @@ function mcpForFault(fault: Fault): { readonly handler: WebHandler; readonly clo
     return { handler, close: async () => void (await Promise.all([strict.close(), permissive.close()])) };
   }
   const starts = new Starts();
+  const shared = fault === "cancel-other-call" ? options(new Holds(), new Watchers(), starts) : faultOptions(fault, { starts });
   const inner: McpHandler = mcpHandler(fixture, {
     name: "fixture",
     version: "0.0.0",
     allowedOrigins: [],
     attachments,
     ...(fault === "wrong-default-heartbeat" ? { heartbeatMs: KEEPALIVE_MS + 1000 } : {}),
-    ...faultOptions(fault, { starts }),
+    ...shared,
   });
   let handler: WebHandler = inner;
-  if (fault === "wrong-heartbeat-grant") {
+  if (fault === "cancel-other-call") {
+    handler = wrapCancelOtherHold(
+      inner,
+      (_request, parsed) => isObject(parsed) && parsed.method === "tools/call" && isObject(parsed.params) && parsed.params.name === "fixture.hold",
+    );
+  } else if (fault === "wrong-heartbeat-grant") {
     handler = wrapWrongHeartbeatGrant(inner);
   } else if (fault === "run-before-validate") {
     handler = wrapRunBeforeValidateMcp(inner, starts);

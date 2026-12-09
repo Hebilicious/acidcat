@@ -89,14 +89,19 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
     assert.ok(afterInterrupt.length > 0, "the checks after the interrupt check run");
   });
 
-  test("cancel-other-call fails only the call isolation property checks on HTTP and MCP", { timeout: TIMEOUT }, async (t) => {
+  test("cancel-other-call fails the call isolation property checks and lifecycle trace checks on HTTP and MCP", { timeout: TIMEOUT }, async (t) => {
     const server = fixture();
     const http = await conform({ signal: t.signal, http: server.httpUrl("cancel-other-call") });
     const mcp = await conform({ signal: t.signal, mcp: server.mcpUrl("cancel-other-call") });
-    assertFailedChecks([...http, ...mcp], [
+    const failed = assertFailedChecks([...http, ...mcp], [
       "http properties: cancelling a call affects only that call",
+      "http properties: each session gives the steps of its calls and subscriptions in an order that the lifecycle model allows",
       "mcp properties: cancelling a call affects only that call",
+      "mcp properties: each session gives the steps of its calls and subscriptions in an order that the lifecycle model allows",
     ]);
+    const lifecycleFailures = failed.filter((result) => result.name.includes("lifecycle model"));
+    assert.equal(lifecycleFailures.length, 2);
+    for (const result of lifecycleFailures) assert.match(result.detail ?? "", /everystate:/);
   });
 
   test("end-call-twice fails only the HTTP checks that invoke fixture.refuse", { timeout: TIMEOUT }, async (t) => {
@@ -108,14 +113,17 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
     ]);
   });
 
-  test("occurrence-after-end fails only the HTTP SSE checks that stream fixture.ticks", { timeout: TIMEOUT }, async (t) => {
+  test("occurrence-after-end fails the HTTP SSE checks that stream fixture.ticks and the lifecycle trace check", { timeout: TIMEOUT }, async (t) => {
     const server = fixture();
     const results = await conform({ signal: t.signal, http: server.httpUrl("occurrence-after-end") });
-    assertFailedChecks(results, [
+    const failed = assertFailedChecks(results, [
       "http: Last-Event-ID gives the cursor, and the subscription starts after it",
       "http: a subscription gives each occurrence as event: next, in order, then event: complete",
       "http: an occurrence after a gap has truncated: true, and the other occurrences have no truncated",
+      "http: each session gives the steps of its calls and subscriptions in an order that the lifecycle model allows",
     ]);
+    const lifecycle = failed.find((result) => result.name.includes("lifecycle model"));
+    assert.match(lifecycle?.detail ?? "", /everystate:/);
   });
 
   test("wrong-heartbeat-grant fails only the MCP heartbeat grant checks", { timeout: TIMEOUT }, async (t) => {

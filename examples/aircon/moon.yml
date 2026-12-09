@@ -27,6 +27,7 @@ tasks:
       - "core-rust/src/catalog.generated.rs"
       - "core-go/catalog/catalog_generated.go"
       - "/packages/cli/src/**/*.ts"
+      - "/model/lifecycle/*.tla"
       - "/packages/spec-ts/src/**/*.ts"
       - "/pnpm-lock.yaml"
 
@@ -54,6 +55,7 @@ tasks:
       - "mcp-skills/**/*"
       - "/test-support/check-mcp-skills.ts"
       - "/packages/cli/src/**/*.ts"
+      - "/model/lifecycle/*.tla"
     outputs:
       - "core-rust/target/debug/aircon"
     toolchains: ["system"]
@@ -74,6 +76,7 @@ tasks:
       - "mcp-skills/**/*"
       - "/test-support/check-mcp-skills.ts"
       - "/packages/cli/src/**/*.ts"
+      - "/model/lifecycle/*.tla"
     outputs:
       - "core-go/.out/aircon"
     toolchains: ["system"]
@@ -120,6 +123,7 @@ tasks:
       - "/packages/shared-ts/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/cli/src/**/*.ts"
+      - "/model/lifecycle/*.tla"
 
   test-webmcp:
     deps: ["cli:browser"]

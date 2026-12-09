@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 
-import { bundle, encodeMcpHeaderValue, KEEPALIVE_MS, MCP_CORS_ALLOW_METHODS, MCP_CORS_DEFAULT_ALLOW_HEADERS, MCP_EVENTS_EXTENSION, MCP_HEADER_MISMATCH, MCP_HEARTBEAT_MAX_MS, MCP_HEARTBEAT_MIN_MS, MCP_PROTOCOL_VERSION_KEY, MCP_SKILLS_EXTENSION, MCP_SUBSCRIPTION_ID, mcpNameParam, mcpParamHeaders, targetCatalog } from "@acid-cat/spec-ts";
+import { bundle, encodeMcpHeaderValue, KEEPALIVE_MS, MCP_CORS_ALLOW_METHODS, MCP_CORS_DEFAULT_ALLOW_HEADERS, MCP_EVENT_ERRORS, MCP_EVENTS_EXTENSION, MCP_HEADER_MISMATCH, MCP_HEARTBEAT_MAX_MS, MCP_HEARTBEAT_MIN_MS, MCP_PROTOCOL_VERSION_KEY, MCP_SKILLS_EXTENSION, MCP_SUBSCRIPTION_ID, mcpNameParam, mcpParamHeaders, targetCatalog } from "@acid-cat/spec-ts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type { Transport } from "@modelcontextprotocol/client";
 
-import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
+import { isArrayOf, isObject, isStringArray, memberOf, parseJson, parseJsonOrUndefined, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, expectToolHints, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
 import { checkCors } from "./cors.ts";
+import { callFailureKind, Sessions } from "./lifecycle.ts";
+import type { CallTrace, Session, WatchTrace } from "./lifecycle.ts";
 import { checkPoll } from "./poll.ts";
 import type { PollSettings } from "./poll.ts";
 import { sseReader } from "./sse.ts";
@@ -21,9 +24,13 @@ const TIMER_RESOLUTION_MS = 1;
 
 type ToolResult = Awaited<ReturnType<Client["callTool"]>>;
 
-export async function mcpClient(url: string, signal?: AbortSignal, handshake = false): Promise<Client> {
+export const requestTrace = (sessions: Sessions) => new McpTrace(() => sessions.open("a request"));
+
+export async function mcpClient(url: string, signal?: AbortSignal, handshake = false, sessions?: Sessions): Promise<Client> {
   const client = new Client({ name: "acid-cat-conform", version: "0.1.0" }, handshake ? { versionNegotiation: { mode: "legacy" } } : { versionNegotiation: { mode: { pin: "2026-07-28" } } });
-  await client.connect(new StreamableHTTPClientTransport(new URL(url)), signal ? { signal } : undefined);
+  const transport = new StreamableHTTPClientTransport(new URL(url));
+  await client.connect(transport, signal ? { signal } : undefined);
+  if (sessions !== undefined) recordTransport(transport, requestTrace(sessions));
   return client;
 }
 
@@ -45,10 +52,11 @@ export interface McpCheckOptions {
 
 export async function checkMcp(url: string, options: McpCheckOptions): Promise<Checks> {
   const checks = new Checks("mcp", options.deadline, options.signal);
+  const sessions = new Sessions();
   let client: Client | undefined;
 
   await checks.run("an MCP client connects with revision 2026-07-28", `${RULE}#http`, async (signal) => {
-    client = await mcpClient(url, signal);
+    client = await mcpClient(url, signal, false, sessions);
   });
   if (client === undefined) return checks;
   const mcp = client;
@@ -178,9 +186,10 @@ export async function checkMcp(url: string, options: McpCheckOptions): Promise<C
   await checkHeaders(checks, url);
   const card = await checkServerCard(checks, url, httpChannel(url));
   await checkMcpAttachments(checks, httpChannel(url));
-  await checkEvents(checks, httpChannel(url), { transport: "http", poll: options.poll, webhook: options.webhook !== undefined, heartbeatMs: options.heartbeatMs });
+  await checkEvents(checks, httpChannel(url, {}, requestTrace(sessions)), { transport: "http", poll: options.poll, webhook: options.webhook !== undefined, heartbeatMs: options.heartbeatMs, sessions });
   if (options.webhook !== undefined) await checkWebhook(checks, url, options.webhook, card === undefined ? [] : signingKeysOf(card));
-  if (options.handshake) await checkHandshake(checks, url, options.deadline);
+  if (options.handshake) await checkHandshake(checks, url, options.deadline, sessions);
+  await sessions.check(checks);
   return checks;
 }
 
@@ -286,11 +295,11 @@ async function checkHeaders(checks: Checks, url: string): Promise<void> {
 
 const ANCHOR = `${RULE}#earlier-revisions-through-http`;
 
-async function checkHandshake(checks: Checks, url: string, deadline: number): Promise<void> {
+async function checkHandshake(checks: Checks, url: string, deadline: number, sessions: Sessions): Promise<void> {
   const handshakeChecks = new Checks("mcp 2025-11-25", deadline, checks.signal);
   let client: Client | undefined;
   await handshakeChecks.run("an MCP client connects with the initialize handshake of revision 2025-11-25", ANCHOR, async (signal) => {
-    client = await mcpClient(url, signal, true);
+    client = await mcpClient(url, signal, true, sessions);
     expectEqual(client.getNegotiatedProtocolVersion(), "2025-11-25", "the revision of the session");
   });
   if (client !== undefined) {
@@ -481,10 +490,14 @@ export interface EventStream {
 
 export interface Channel {
   request(method: string, params: JsonObject, signal: AbortSignal): Promise<Message>;
-  stream(id: string, params: JsonObject, signal: AbortSignal): Promise<EventStream>;
+  stream(id: string, params: JsonObject, signal: AbortSignal, session?: Session): Promise<EventStream>;
 }
 
-function messagesOf(response: Response, close: () => void): EventStream {
+function messagesOf(response: Response, close: () => void, onMessage?: (message: Message) => void): EventStream {
+  const receive = (message: Message): Message => {
+    onMessage?.(message);
+    return message;
+  };
   if (response.headers.get("Content-Type")?.startsWith("text/event-stream") !== true) {
     let read = false;
     return {
@@ -493,7 +506,7 @@ function messagesOf(response: Response, close: () => void): EventStream {
         read = true;
         const message = await readJson(response);
         expect(isObject(message), `expected a JSON-RPC message, got ${JSON.stringify(message)}`);
-        return message;
+        return receive(message);
       },
       cancel: async () => close(),
     };
@@ -505,7 +518,7 @@ function messagesOf(response: Response, close: () => void): EventStream {
       if (event === undefined) return undefined;
       const message = parseJson(event.data);
       expect(isObject(message), `each server-sent event must hold one JSON-RPC message, got ${JSON.stringify(event.data)}`);
-      return message;
+      return receive(message);
     },
     cancel: async () => close(),
   };
@@ -516,10 +529,12 @@ export interface HttpChannel extends Channel {
   callTool(name: string, argumentsJson: string, signal: AbortSignal): Promise<Message>;
 }
 
-export function httpChannel(url: string, headers: Readonly<Record<string, string>> = {}): HttpChannel {
-  const post = (id: string, method: string, params: JsonObject, signal: AbortSignal, argumentsJson?: string) => {
+export function httpChannel(url: string, headers: Readonly<Record<string, string>> = {}, trace?: McpTrace): HttpChannel {
+  const post = (id: string, method: string, params: JsonObject, signal: AbortSignal, argumentsJson?: string, session?: Session) => {
     const headerParams = argumentsJson === undefined ? params : { ...params, arguments: parseJson(argumentsJson) };
-    const envelope = JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta: META } });
+    const message = { jsonrpc: "2.0", id, method, params: { ...params, _meta: META } };
+    trace?.sent(message, session);
+    const envelope = JSON.stringify(message);
     return fetch(url, {
       method: "POST",
       headers: {
@@ -534,20 +549,123 @@ export function httpChannel(url: string, headers: Readonly<Record<string, string
     });
   };
   let next = 0;
+  const onMessage = trace === undefined ? undefined : (message: Message) => trace.received(message);
   const request = async (method: string, params: JsonObject, signal: AbortSignal, argumentsJson?: string) => {
     const response = await post(`conform-${(next += 1)}`, method, params, signal, argumentsJson);
-    const message = await messagesOf(response, () => undefined).next();
+    const message = await messagesOf(response, () => undefined, onMessage).next();
     if (message === undefined) throw new Error(`the response to ${method} has no message`);
     return message;
   };
   return {
     request: (method, params, signal) => request(method, params, signal),
     callTool: (name, argumentsJson, signal) => request("tools/call", { name }, signal, argumentsJson),
-    async stream(id, params, signal) {
+    async stream(id, params, signal, session) {
       const controller = new AbortController();
-      const response = await post(id, "events/stream", params, AbortSignal.any([signal, controller.signal]));
-      return messagesOf(response, () => controller.abort());
+      const response = await post(id, "events/stream", params, AbortSignal.any([signal, controller.signal]), undefined, session);
+      return messagesOf(
+        response,
+        () => {
+          trace?.cancel(id);
+          controller.abort();
+        },
+        onMessage,
+      );
     },
+  };
+}
+
+const SUBSCRIPTION_FAILURES: { readonly [code: number]: string } = {
+  [MCP_EVENT_ERRORS.notFound]: "unknown-capability",
+  [MCP_EVENT_ERRORS.invalidParams]: "invalid-input",
+  [MCP_EVENT_ERRORS.internal]: "internal",
+};
+
+function toolOutcome(message: Message): string | undefined {
+  const error = memberOf(message, "error");
+  if (error !== undefined) return memberOf(error, "code") === -32602 ? "unknown-capability" : undefined;
+  const result = memberOf(message, "result");
+  if (memberOf(result, "isError") !== true) return "value";
+  const content = memberOf(result, "content");
+  const first = Array.isArray(content) ? memberOf(content[0], "text") : undefined;
+  const body = typeof first === "string" ? parseJsonOrUndefined(first) : undefined;
+  if (memberOf(body, "ok") === false) return "failure";
+  return callFailureKind(memberOf(body, "kind"));
+}
+
+const keyOf = (id: unknown): string | undefined => (typeof id === "string" || typeof id === "number" ? String(id) : undefined);
+
+type TrackedMcpWork =
+  | { readonly kind: "call"; readonly call: CallTrace }
+  | { readonly kind: "watch"; readonly watch: WatchTrace; terminated: boolean };
+
+export class McpTrace {
+  readonly #sessionOf: () => Session | undefined;
+  readonly #work = new Map<string, TrackedMcpWork>();
+
+  constructor(sessionOf: () => Session | undefined) {
+    this.#sessionOf = sessionOf;
+  }
+
+  sent(message: unknown, sessionOverride?: Session): void {
+    const params = memberOf(message, "params");
+    const method = memberOf(message, "method");
+    if (method === "notifications/cancelled") {
+      this.cancel(memberOf(params, "requestId"));
+      return;
+    }
+    const key = keyOf(memberOf(message, "id"));
+    if (key === undefined || (method !== "tools/call" && method !== "events/stream")) return;
+    const session = sessionOverride ?? this.#sessionOf();
+    if (session === undefined) return;
+    const label = `${method} ${String(memberOf(params, "name"))} with the id ${key}`;
+    if (method === "tools/call") this.#work.set(key, { kind: "call", call: session.startCall(label) });
+    else this.#work.set(key, { kind: "watch", watch: session.watch(label), terminated: false });
+  }
+
+  received(message: unknown): void {
+    if (!isObject(message)) return;
+    const response = "id" in message && message.id !== null;
+    const key = keyOf(response ? message.id : subscriptionOf(message));
+    const work = key === undefined ? undefined : this.#work.get(key);
+    if (key === undefined || work === undefined) return;
+    if (work.kind === "call") {
+      if (response) work.call.ended(toolOutcome(message));
+      return;
+    }
+    if (message.method === "notifications/events/active") {
+      if (work.watch.isEnded || !work.watch.hasStarted) work.watch.started();
+    } else if (message.method === "notifications/events/event") {
+      work.watch.occurrence();
+    } else if (message.method === "notifications/events/terminated") {
+      work.terminated = true;
+    } else if (response) {
+      const error = memberOf(message, "error");
+      if (error === undefined) work.watch.ended(work.terminated ? "internal" : "complete");
+      else work.watch.failed(SUBSCRIPTION_FAILURES[Number(memberOf(error, "code"))]);
+    }
+  }
+
+  cancel(id: unknown): void {
+    const key = keyOf(id);
+    const work = key === undefined ? undefined : this.#work.get(key);
+    if (work === undefined) return;
+    if (work.kind === "call") work.call.cancel();
+    else work.watch.cancel();
+  }
+}
+
+export function recordTransport(transport: Transport, trace: McpTrace): void {
+  const { onmessage } = transport;
+  const send = transport.send.bind(transport);
+  transport.onmessage = (message, extra) => {
+    trace.received(message);
+    onmessage?.(message, extra);
+  };
+  transport.send = async (message, options) => {
+    trace.sent(message);
+    const id = memberOf(message, "id");
+    options?.requestSignal?.addEventListener("abort", () => trace.cancel(id), { once: true });
+    await send(message, options);
   };
 }
 
@@ -570,6 +688,7 @@ export interface EventsOptions {
   readonly poll: PollSettings;
   readonly webhook: boolean;
   readonly heartbeatMs?: number | undefined;
+  readonly sessions?: Sessions | undefined;
 }
 
 const DELIVERY_ORDER = ["push", "poll", "webhook"];
@@ -801,10 +920,11 @@ export async function checkEvents(checks: Checks, channel: Channel, options: Eve
     }
   });
   await checks.run("two subscriptions at the same time each get their own messages, and cancelling one leaves the other", RULE_EVENTS, async (signal) => {
+    const session = options.sessions?.open("two concurrent MCP subscriptions");
     const key = randomUUID();
     const [firstId, secondId] = [streamId(), streamId()];
-    const first = await channel.stream(firstId, { name: "fixture.watch", arguments: { key } }, signal);
-    const second = await channel.stream(secondId, { name: "fixture.watch", arguments: { key } }, signal);
+    const first = await channel.stream(firstId, { name: "fixture.watch", arguments: { key } }, signal, session);
+    const second = await channel.stream(secondId, { name: "fixture.watch", arguments: { key } }, signal, session);
     try {
       await active(first, firstId);
       await active(second, secondId);

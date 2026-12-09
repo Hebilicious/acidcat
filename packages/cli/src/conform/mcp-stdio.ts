@@ -5,13 +5,15 @@ import { Client } from "@modelcontextprotocol/client";
 import type { ClientOptions } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
-import { isObject, memberOf } from "../json.ts";
+import { isObject, memberOf, parseJsonOrUndefined } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { MCP_SKILLS_EXTENSION } from "@acid-cat/spec-ts";
 
 import { abortable, Checks, expect, expectEqual, fixture, orStop, until } from "./check.ts";
+import { Sessions } from "./lifecycle.ts";
+import type { Session } from "./lifecycle.ts";
 import { checkSkills } from "./mcp-skills.ts";
-import { checkEvents, checkMcpAttachments, checkTools, META, subscriptionOf } from "./mcp.ts";
+import { checkEvents, checkMcpAttachments, checkTools, McpTrace, META, recordTransport, subscriptionOf } from "./mcp.ts";
 import type { Channel, EventStream, Message } from "./mcp.ts";
 import type { PollSettings } from "./poll.ts";
 import { checkProperties, clientInvoke } from "./properties.ts";
@@ -27,7 +29,7 @@ function environment(): Record<string, string> {
   return Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])));
 }
 
-async function connect(command: readonly string[], options: ClientOptions, changes: { count: number }, signal: AbortSignal): Promise<Client> {
+async function connect(command: readonly string[], options: ClientOptions, changes: { count: number }, trace: McpTrace, signal: AbortSignal): Promise<Client> {
   const [program, ...args] = command;
   if (program === undefined) throw new Error("the command that starts the MCP server is empty");
   const client = new Client(
@@ -36,6 +38,7 @@ async function connect(command: readonly string[], options: ClientOptions, chang
   );
   const transport = new StdioClientTransport({ command: program, args, env: environment(), stderr: "ignore" });
   await client.connect(transport, { signal });
+  recordTransport(transport, trace);
   return client;
 }
 
@@ -45,9 +48,13 @@ export async function checkMcpStdio(command: readonly string[], options: { reado
     const checks = new Checks(`mcp-stdio ${era.revision}`, options.deadline, options.signal);
     all.push(checks);
     const changes = { count: 0 };
+    const sessions = new Sessions();
+    const session = sessions.open(`the process of the MCP server with revision ${era.revision}`);
+    let activeSession: Session | undefined = session;
+    const trace = new McpTrace(() => activeSession);
     let client: Client | undefined;
     await checks.run(era.connects, RULE, async (signal) => {
-      client = await connect(command, era.options, changes, signal);
+      client = await connect(command, era.options, changes, trace, signal);
       expectEqual(client.getNegotiatedProtocolVersion(), era.revision, "the revision of the session");
     });
     if (client === undefined) continue;
@@ -55,10 +62,13 @@ export async function checkMcpStdio(command: readonly string[], options: { reado
     try {
       await checkChanges(checks, mcp, changes);
       await checkTools(checks, mcp);
+      activeSession = undefined;
       all.push(await checkProperties(`mcp-stdio ${era.revision} properties`, clientInvoke(mcp), options.deadline, options.signal));
     } finally {
       await mcp.close();
+      session.closes();
     }
+    await sessions.check(checks);
   }
   all.push(await checkLines(command, options));
   all.push(await checkStdioSkills(command, options));
@@ -68,15 +78,20 @@ export async function checkMcpStdio(command: readonly string[], options: { reado
 
 async function checkStdioEvents(command: readonly string[], options: { readonly deadline: number; readonly signal?: AbortSignal | undefined; readonly poll: PollSettings; readonly heartbeatMs?: number | undefined }): Promise<Checks> {
   const checks = new Checks("mcp-stdio events", options.deadline, options.signal);
+  const sessions = new Sessions();
   const controller = new AbortController();
-  const server = startRaw(command, orStop(controller.signal, options.signal));
+  const server = startRaw(command, orStop(controller.signal, options.signal), {
+    sessionOf: () => sessions.open("a stdio MCP request"),
+    sessions,
+  });
   try {
     const channel = stdioChannel(server);
     await checkMcpAttachments(checks, channel);
-    await checkEvents(checks, channel, { transport: "stdio", poll: options.poll, webhook: false, heartbeatMs: options.heartbeatMs });
+    await checkEvents(checks, channel, { transport: "stdio", poll: options.poll, webhook: false, heartbeatMs: options.heartbeatMs, sessions });
   } finally {
     controller.abort();
   }
+  await sessions.check(checks);
   return checks;
 }
 
@@ -99,16 +114,16 @@ async function checkStdioSkills(command: readonly string[], options: { readonly 
 
 export function stdioChannel(server: ReturnType<typeof startRaw>): Channel {
   let next = 0;
-  const send = (id: string, method: string, params: JsonObject) =>
-    server.write(JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta: META } }));
+  const send = (id: string, method: string, params: JsonObject, session?: Session) =>
+    server.write(JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta: META } }), session);
   return {
     async request(method, params, signal) {
       const id = `conform-request-${(next += 1)}`;
       send(id, method, params);
       return until(`the response to ${method}`, async () => server.messages.find((message) => memberOf(message, "id") === id), isObject, signal);
     },
-    async stream(id, params, signal): Promise<EventStream> {
-      send(id, "events/stream", params);
+    async stream(id, params, signal, session): Promise<EventStream> {
+      send(id, "events/stream", params, session);
       const belongs = (message: unknown): message is Message => isObject(message) && (message.id === id || subscriptionOf(message) === id);
       let position = 0;
       let ended = false;
@@ -156,9 +171,16 @@ async function checkChanges(checks: Checks, mcp: Client, changes: { readonly cou
   });
 }
 
-export function startRaw(command: readonly string[], signal: AbortSignal) {
+interface RawTraceOptions {
+  readonly sessionOf: () => Session;
+  readonly sessions: Sessions;
+  readonly closeOnExit?: Session | undefined;
+}
+
+export function startRaw(command: readonly string[], signal: AbortSignal, traceOptions?: RawTraceOptions) {
   const [program, ...args] = command;
   if (program === undefined) throw new Error("the command that starts the MCP server is empty");
+  const trace = traceOptions === undefined ? undefined : new McpTrace(traceOptions.sessionOf);
   const child = spawn(program, args, { stdio: ["pipe", "pipe", "ignore"], signal, killSignal: "SIGKILL" });
   const lines: string[] = [];
   const messages: unknown[] = [];
@@ -167,22 +189,27 @@ export function startRaw(command: readonly string[], signal: AbortSignal) {
     const parts = (rest + chunk.toString()).split("\n");
     rest = parts.pop() ?? "";
     for (const line of parts) {
+      const message = parseJsonOrUndefined(line);
       lines.push(line);
-      try {
-        messages.push(JSON.parse(line));
-      } catch {
-        messages.push(undefined);
-      }
+      messages.push(message);
+      trace?.received(message);
     }
   });
   child.stdin.on("error", () => undefined);
   const exited = new Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>((resolve, reject) => {
     child.on("error", (error) => reject(signal.aborted ? new Error("waiting until the MCP server exits") : error));
-    child.on("close", (code, exitSignal) => resolve({ code, signal: exitSignal }));
+    child.on("close", (code, exitSignal) => {
+      traceOptions?.closeOnExit?.close();
+      resolve({ code, signal: exitSignal });
+    });
   });
   exited.catch(() => undefined);
+  traceOptions?.sessions.wait(exited);
   let next = 0;
-  const write = (line: string) => child.stdin.write(`${line}\n`);
+  const write = (line: string, session?: Session) => {
+    trace?.sent(parseJsonOrUndefined(line), session);
+    return child.stdin.write(`${line}\n`);
+  };
   const request = async (method: string, params: JsonObject = {}): Promise<JsonObject> => {
     const id = `conform-${(next += 1)}`;
     write(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
@@ -199,11 +226,13 @@ async function handshake(server: ReturnType<typeof startRaw>, revision = "2025-1
 
 async function checkLines(command: readonly string[], options: { readonly deadline: number; readonly signal?: AbortSignal | undefined }): Promise<Checks> {
   const checks = new Checks("mcp-stdio", options.deadline, options.signal);
-  const withServer = (body: (server: ReturnType<typeof startRaw>, signal: AbortSignal) => Promise<void>) => async (signal: AbortSignal) => {
+  const sessions = new Sessions();
+  const withServer = (body: (server: ReturnType<typeof startRaw>, signal: AbortSignal, session: Session) => Promise<void>) => async (signal: AbortSignal) => {
+    const session = sessions.open("a process of the MCP server");
     const controller = new AbortController();
-    const server = startRaw(command, AbortSignal.any([controller.signal, signal]));
+    const server = startRaw(command, AbortSignal.any([controller.signal, signal]), { sessionOf: () => session, sessions, closeOnExit: session });
     try {
-      await body(server, signal);
+      await body(server, signal, session);
     } finally {
       controller.abort();
     }
@@ -253,7 +282,7 @@ async function checkLines(command: readonly string[], options: { readonly deadli
   await checks.run(
     "the server exits when standard input ends, also during a call",
     RULE,
-    withServer(async (server, signal) => {
+    withServer(async (server, signal, session) => {
       await handshake(server);
       const key = randomUUID();
       server.write(JSON.stringify({ jsonrpc: "2.0", id: "conform-hold", method: "tools/call", params: { name: "fixture.hold", arguments: { key } } }));
@@ -262,11 +291,13 @@ async function checkLines(command: readonly string[], options: { readonly deadli
         return memberOf(memberOf(memberOf(response, "result"), "structuredContent"), "keys");
       };
       await until("fixture.held gives the key of the call", held, (keys) => Array.isArray(keys) && keys.includes(key), signal);
+      session.startClosing();
       server.child.stdin.end();
       const exit = await abortable(server.exited, signal);
       expect(exit.signal === null, `the process must exit, not end by the signal ${exit.signal}`);
     }),
   );
 
+  await sessions.check(checks);
   return checks;
 }

@@ -23,6 +23,7 @@ tasks:
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/cli/conformance/*.acidcat.json"
       - "/packages/cli/conformance/mcp-skills/**/*"
+      - "/model/lifecycle/*.tla"
       - "/test-support/*.acidcat.json"
       - "/test-support/check-mcp-skills.ts"
       - "/test-support/server-card-names.json"

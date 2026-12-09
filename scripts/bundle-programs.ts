@@ -18,8 +18,8 @@ await build({
   platform: "node",
   format: "esm",
   target: "node24",
-  // Playwright reads its own files at run time, from its directory in node_modules.
-  external: ["playwright"],
+  // Playwright and everystate read their own files at run time, from their directories in node_modules.
+  external: ["playwright", "everystate"],
   // The CommonJS modules of the bundle call `require`, which an ES module does not have.
   banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
   logLevel: "warning",

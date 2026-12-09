@@ -27,7 +27,7 @@ tasks:
     env:
       TEST_TIMEOUT_MS: "60000"
       NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
-    inputs: ["src/**/*.ts", "test/**/*.ts", "!test/webmcp-browser.test.ts", "!test/fixture-page.ts", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json", "/packages/cli/conformance/mcp-skills/**/*"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "!test/webmcp-browser.test.ts", "!test/fixture-page.ts", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/model/lifecycle/*.tla", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json", "/packages/cli/conformance/mcp-skills/**/*"]
 
   test-webmcp:
     deps: ["cli:browser"]
@@ -54,6 +54,7 @@ tasks:
       - "test/fixture.ts"
       - "test/fixture-page.ts"
       - "test/webmcp-browser.test.ts"
+      - "/model/lifecycle/*.tla"
       - "/packages/catalog/typescript/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/shared-ts/src/catalog.ts"
@@ -64,6 +65,7 @@ tasks:
       - "/packages/cli/src/json.ts"
       - "/packages/cli/src/conform/index.ts"
       - "/packages/cli/src/conform/check.ts"
+      - "/packages/cli/src/conform/lifecycle.ts"
       - "/packages/cli/src/conform/serve.ts"
       - "/packages/cli/src/conform/webmcp*.ts"
       - "/packages/cli/conformance/fixture.acidcat.json"

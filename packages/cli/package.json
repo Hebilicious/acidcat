@@ -52,6 +52,7 @@
     "@effect/platform-node-shared": "catalog:",
     "@modelcontextprotocol/client": "catalog:",
     "effect": "catalog:",
+    "everystate": "catalog:",
     "fast-check": "catalog:",
     "ws": "catalog:"
   },
