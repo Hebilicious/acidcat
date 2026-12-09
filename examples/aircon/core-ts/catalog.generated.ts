@@ -378,6 +378,93 @@ function checkStatus(value: unknown, path: Path, issues: Issues): value is Statu
 }
 export const Status = standard(checkStatus, { "$ref":"#/$defs/Status", $defs: { "FanSpeed": $def_FanSpeed, "Mode": $def_Mode, "Status": $def_Status } });
 
+export type AirconDiagnosticsAttachInput = { readonly "file": string };
+function checkAirconDiagnosticsAttachInput(value: unknown, path: Path, issues: Issues): value is AirconDiagnosticsAttachInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "file")) report(issues, path, "must have the property \"file\"");
+    if (Object.hasOwn(value, "file")) {
+      const value1 = value["file"];
+      if (!(typeof value1 === "string")) report(issues, [...path, "file"], "must be a string");
+      if (typeof value1 === "string") {
+        if (Array.from(value1).length < 1) report(issues, [...path, "file"], "must have at least 1 characters");
+        if (Array.from(value1).length > 128) report(issues, [...path, "file"], "must have at most 128 characters");
+      }
+    }
+  }
+  return issues.length === count;
+}
+export const AirconDiagnosticsAttachInput = standard(checkAirconDiagnosticsAttachInput, {"properties":{"file":{"format":"acidcat-attachment","maxLength":128,"minLength":1,"type":"string"}},"required":["file"],"type":"object"});
+
+export type AirconDiagnosticsAttachOutput = { readonly "mediaType": string; readonly "name": string; readonly "sha256": string; readonly "size": number };
+function checkAirconDiagnosticsAttachOutput(value: unknown, path: Path, issues: Issues): value is AirconDiagnosticsAttachOutput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "name")) report(issues, path, "must have the property \"name\"");
+    if (!Object.hasOwn(value, "mediaType")) report(issues, path, "must have the property \"mediaType\"");
+    if (!Object.hasOwn(value, "size")) report(issues, path, "must have the property \"size\"");
+    if (!Object.hasOwn(value, "sha256")) report(issues, path, "must have the property \"sha256\"");
+    if (Object.hasOwn(value, "mediaType")) {
+      const value1 = value["mediaType"];
+      if (!(typeof value1 === "string")) report(issues, [...path, "mediaType"], "must be a string");
+    }
+    if (Object.hasOwn(value, "name")) {
+      const value2 = value["name"];
+      if (!(typeof value2 === "string")) report(issues, [...path, "name"], "must be a string");
+    }
+    if (Object.hasOwn(value, "sha256")) {
+      const value3 = value["sha256"];
+      if (!(typeof value3 === "string")) report(issues, [...path, "sha256"], "must be a string");
+    }
+    if (Object.hasOwn(value, "size")) {
+      const value4 = value["size"];
+      if (!Number.isInteger(value4)) report(issues, [...path, "size"], "must be an integer");
+      if (typeof value4 === "number") {
+        if (value4 < 0) report(issues, [...path, "size"], "must be at least 0");
+      }
+    }
+  }
+  return issues.length === count;
+}
+export const AirconDiagnosticsAttachOutput = standard(checkAirconDiagnosticsAttachOutput, {"properties":{"mediaType":{"type":"string"},"name":{"type":"string"},"sha256":{"type":"string"},"size":{"minimum":0,"type":"integer"}},"required":["name","mediaType","size","sha256"],"type":"object"});
+
+export type FailureAttachmentUnavailable = JsonObject;
+function checkFailureAttachmentUnavailable(value: unknown, path: Path, issues: Issues): value is FailureAttachmentUnavailable {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  return issues.length === count;
+}
+export const FailureAttachmentUnavailable = failure(checkFailureAttachmentUnavailable, {"type":"object"});
+
+export type FailureOffline = Offline;
+function checkFailureOffline(value: unknown, path: Path, issues: Issues): value is FailureOffline {
+  const count = issues.length;
+  checkOffline(value, path, issues);
+  return issues.length === count;
+}
+export const FailureOffline = failure(checkFailureOffline, { "$ref":"#/$defs/Offline", $defs: { "Offline": $def_Offline } });
+
+export type AirconDiagnosticsCaptureOutput = { readonly "file": string };
+function checkAirconDiagnosticsCaptureOutput(value: unknown, path: Path, issues: Issues): value is AirconDiagnosticsCaptureOutput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "file")) report(issues, path, "must have the property \"file\"");
+    if (Object.hasOwn(value, "file")) {
+      const value1 = value["file"];
+      if (!(typeof value1 === "string")) report(issues, [...path, "file"], "must be a string");
+      if (typeof value1 === "string") {
+        if (Array.from(value1).length < 1) report(issues, [...path, "file"], "must have at least 1 characters");
+        if (Array.from(value1).length > 128) report(issues, [...path, "file"], "must have at most 128 characters");
+      }
+    }
+  }
+  return issues.length === count;
+}
+export const AirconDiagnosticsCaptureOutput = standard(checkAirconDiagnosticsCaptureOutput, {"properties":{"file":{"format":"acidcat-attachment","maxLength":128,"minLength":1,"type":"string"}},"required":["file"],"type":"object"});
+
 export type AirconFanSetInput = { readonly "speed": FanSpeed };
 function checkAirconFanSetInput(value: unknown, path: Path, issues: Issues): value is AirconFanSetInput {
   const count = issues.length;
@@ -392,14 +479,6 @@ function checkAirconFanSetInput(value: unknown, path: Path, issues: Issues): val
   return issues.length === count;
 }
 export const AirconFanSetInput = standard(checkAirconFanSetInput, { "properties":{"speed":{"$ref":"#/$defs/FanSpeed"}},"required":["speed"],"type":"object", $defs: { "FanSpeed": $def_FanSpeed } });
-
-export type FailureOffline = Offline;
-function checkFailureOffline(value: unknown, path: Path, issues: Issues): value is FailureOffline {
-  const count = issues.length;
-  checkOffline(value, path, issues);
-  return issues.length === count;
-}
-export const FailureOffline = failure(checkFailureOffline, { "$ref":"#/$defs/Offline", $defs: { "Offline": $def_Offline } });
 
 export type FailureUpToDate = { readonly "version": string };
 function checkFailureUpToDate(value: unknown, path: Path, issues: Issues): value is FailureUpToDate {
@@ -821,6 +900,24 @@ function checkAirconStatusChangedInput(value: unknown, path: Path, issues: Issue
 }
 export const AirconStatusChangedInput = standard(checkAirconStatusChangedInput, {"properties":{},"type":"object"});
 
+export const airconDiagnosticsAttach = {
+  id: "aircon.diagnostics.attach",
+  "description": "Attach a binary diagnostic bundle to the unit and return its metadata.",
+  "audience": ["app","cli","mcp","api"],
+  input: AirconDiagnosticsAttachInput,
+  output: AirconDiagnosticsAttachOutput,
+  failures: { "AttachmentUnavailable": FailureAttachmentUnavailable, "Offline": FailureOffline },
+} as const;
+
+export const airconDiagnosticsCapture = {
+  id: "aircon.diagnostics.capture",
+  "description": "Capture a diagnostic snapshot as a retained attachment and return its handle.",
+  "readOnly": true,
+  "audience": ["app","cli","mcp","api"],
+  output: AirconDiagnosticsCaptureOutput,
+  failures: { "Offline": FailureOffline },
+} as const;
+
 export const airconFanSet = {
   id: "aircon.fan.set",
   "description": "Set the fan speed.",
@@ -948,7 +1045,7 @@ export const airconStatusChanged = {
 } as const;
 
 export const declarations = {
-  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconReadingsList, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
+  capabilities: [airconDiagnosticsAttach, airconDiagnosticsCapture, airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconReadingsList, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
   events: [airconStatusChanged],
 } as const;
 

@@ -5,6 +5,8 @@ import { HttpRouter } from "effect/http";
 
 import {
   aircon,
+  diagnosticsAttach,
+  diagnosticsCapture,
   fanSet,
   makeUnitLayer,
   modeSet,
@@ -16,7 +18,20 @@ import {
   Unit,
 } from "../core-effect/aircon.ts";
 
-import { AirconReadingsListOutput, airconReadingsList, airconTemperatureSet, FailureOffline, FailurePoweredOff, FanSpeed, Mode, Status } from "../core-effect/catalog.generated.ts";
+import {
+  AirconDiagnosticsAttachInput,
+  AirconDiagnosticsAttachOutput,
+  AirconDiagnosticsCaptureOutput,
+  AirconReadingsListOutput,
+  airconReadingsList,
+  airconTemperatureSet,
+  FailureAttachmentUnavailable,
+  FailureOffline,
+  FailurePoweredOff,
+  FanSpeed,
+  Mode,
+  Status,
+} from "../core-effect/catalog.generated.ts";
 
 const GetStatus = Tool.make("get_status", {
   description: "Read the power, mode, fan speed, target temperature and room temperature of the air conditioner.",
@@ -50,36 +65,52 @@ const ListReadings = Tool.make("list_readings", {
   success: AirconReadingsListOutput,
 }).annotate(Tool.Readonly, true);
 
-export const AirconTools = Toolkit.make(GetStatus, SetControls, ListReadings);
+const AttachDiagnostics = Tool.make("attach_diagnostics", {
+  description: "Attach a binary diagnostic bundle to the unit and return its metadata.",
+  parameters: AirconDiagnosticsAttachInput,
+  success: AirconDiagnosticsAttachOutput,
+  failure: Schema.Union([FailureAttachmentUnavailable, FailureOffline]),
+});
 
-const handlers = AirconTools.toLayer(
-  Effect.gen(function* () {
-    const services = yield* Effect.context<Unit>();
-    const withSession = <A, E>(use: (session: Session.Session<Unit>) => Effect.Effect<A, E | Session.CallFailed>) =>
-      Session.make(aircon, { target: "mcp" }).pipe(
-        Effect.flatMap(use),
-        // A call failure is not a failure of the tool. The server reports it as an internal error.
-        Effect.catchTag("CallFailed", Effect.die),
-        Effect.scoped,
-        Effect.provideContext(services),
-      );
-    const status = (session: Session.Session<Unit>) => session.execute(statusGet, {});
-    return {
-      get_status: () => withSession(status),
-      list_readings: (page) => withSession((session) => session.execute(readingsList, page)),
-      set_controls: (controls) =>
-        withSession((session) =>
-          Effect.gen(function* () {
-            if (controls.power !== undefined) yield* session.execute(powerSet, { on: controls.power });
-            if (controls.mode !== undefined) yield* session.execute(modeSet, { mode: controls.mode });
-            if (controls.fan !== undefined) yield* session.execute(fanSet, { speed: controls.fan });
-            if (controls.targetCelsius !== undefined) yield* session.execute(temperatureSet, { celsius: controls.targetCelsius });
-            return yield* status(session);
-          }),
-        ),
-    };
-  }),
-);
+const CaptureDiagnostics = Tool.make("capture_diagnostics", {
+  description: "Capture a diagnostic snapshot as a retained attachment and return its handle.",
+  success: AirconDiagnosticsCaptureOutput,
+  failure: FailureOffline,
+}).annotate(Tool.Readonly, true);
+
+export const AirconTools = Toolkit.make(GetStatus, SetControls, ListReadings, AttachDiagnostics, CaptureDiagnostics);
+
+const makeHandlers = (store: Session.AttachmentStore) =>
+  AirconTools.toLayer(
+    Effect.gen(function* () {
+      const services = yield* Effect.context<Unit>();
+      const withSession = <A, E>(use: (session: Session.Session<Unit>) => Effect.Effect<A, E | Session.CallFailed>) =>
+        Session.make(aircon, { target: "mcp", attachments: store, attachmentOwner: "default", releaseAttachmentsOnClose: false }).pipe(
+          Effect.flatMap(use),
+          // A call failure is not a failure of the tool. The server reports it as an internal error.
+          Effect.catchTag("CallFailed", Effect.die),
+          Effect.scoped,
+          Effect.provideContext(services),
+        );
+      const status = (session: Session.Session<Unit>) => session.execute(statusGet, {});
+      return {
+        get_status: () => withSession(status),
+        list_readings: (page) => withSession((session) => session.execute(readingsList, page)),
+        attach_diagnostics: (input) => withSession((session) => session.execute(diagnosticsAttach, input)),
+        capture_diagnostics: () => withSession((session) => session.execute(diagnosticsCapture, {})),
+        set_controls: (controls) =>
+          withSession((session) =>
+            Effect.gen(function* () {
+              if (controls.power !== undefined) yield* session.execute(powerSet, { on: controls.power });
+              if (controls.mode !== undefined) yield* session.execute(modeSet, { mode: controls.mode });
+              if (controls.fan !== undefined) yield* session.execute(fanSet, { speed: controls.fan });
+              if (controls.targetCelsius !== undefined) yield* session.execute(temperatureSet, { celsius: controls.targetCelsius });
+              return yield* status(session);
+            }),
+          ),
+      };
+    }),
+  );
 
 export interface McpApiOptions {
   readonly allowedOrigins?: readonly string[] | undefined;
@@ -101,9 +132,10 @@ export function mcpApi(options: McpApiOptions = {}) {
     ),
   );
   const perRequestLayer = Layer.merge(unit, requestAuth);
+  const store = Session.memoryAttachmentStore();
 
   const server = McpServer.toolkit(AirconTools).pipe(
-    Layer.provide(handlers),
+    Layer.provide(makeHandlers(store)),
     Layer.provideMerge(
       McpServer.layerHttp({
         name: "aircon",
@@ -124,10 +156,10 @@ export function mcpApi(options: McpApiOptions = {}) {
       if (requestId !== null) headers.set("X-Request-Id", requestId);
     });
   const withEvents = Mcp.withEvents(aircon, unit, application.handler, { allowedOrigins, serverCard, onResponse: decorate });
-  const surface = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp", serverCard, services: "per-request", onResponse: decorate });
-  const textOnly = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-text", serverCard, textOnly: true, services: "per-request", onResponse: decorate });
+  const surface = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp", serverCard, services: "per-request", onResponse: decorate, attachments: { store } });
+  const textOnly = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-text", serverCard, textOnly: true, services: "per-request", onResponse: decorate, attachments: { store } });
   // For clients that still open the session with the `initialize` handshake of revision 2025-11-25 or 2025-06-18.
-  const beforeHandshake = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard, services: "per-request", onResponse: decorate });
+  const beforeHandshake = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard, services: "per-request", onResponse: decorate, attachments: { store } });
   const legacy = Mcp.withHandshake(beforeHandshake);
 
   return {

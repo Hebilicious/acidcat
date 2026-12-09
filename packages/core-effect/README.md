@@ -822,6 +822,16 @@ NodeCli.runCommand(command, { version: "0.1.0" });
 
 Each command of the command line is the command of a capability, an alias, `watch` of an event, or `call` and `list`. A program needs no other command: a server or an MCP server through stdio is a capability of the target `cli`, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows. The `description` option sets the top of the help; it defaults to the application's description, then its title, then the program name.
 
+## Attachments
+
+Capabilities exchange large binary data out of band with opaque string handles whose schema has `"format": "acidcat-attachment"` ([spec](../../spec/extensions/attachments.md)). When declaring an attachment schema directly in Effect Schema, annotate `format` before `.check(...)`: `Schema.String.annotate({ format: "acidcat-attachment" }).check(Schema.isMinLength(1), Schema.isMaxLength(128))`.
+
+- **Pluggable store.** Implement `Session.AttachmentStore` (`put`, `get`, `head`, `delete`) with Web `ReadableStream<Uint8Array>` bodies to stream directly to object storage such as Cloudflare R2 without buffering full binaries in RAM. Use `Session.memoryAttachmentStore()` for simple apps and tests.
+- **Sessions and handlers.** Pass `{ attachments, attachmentOwner, releaseAttachmentsOnClose }` to `Session.make`. Inside a capability, `const attachments = yield* Session.Attachments` gives `get`, `head`, `put` (retained by default), `keep`, and `release`. Unretained handles are released when the session's scope closes.
+- **HTTP.** Pass `attachments: { store, maximumBytes, owner }` to `Http.toWebHandler` to enable `POST {base}/attachments`, `GET`/`HEAD {base}/attachments/{handle}`, and `DELETE {base}/attachments/{handle}`. `Http.client` exposes `client.attachments`.
+- **CLI.** Attachment input flags display `<file>`, stream a local path or raw binary standard input (`-`) into the session or forwarded HTTP server, and exit with code 3 when a file is unreadable.
+- **MCP.** Pass `attachments: { store, owner, maximumReadBytes }` to `Mcp.toWebHandler` or `Mcp.serveStdio` to serve `attachment://<handle>` through `resources/read`.
+
 ## Runtimes and bundles
 
 The package runs everywhere, browsers included; only `/node`, `/NodeServer` and `/NodeWebhook` need Node.js. Each module also has its own entry point (`@acid-cat/core-effect/Session`). The package has no side effects, so a page that imports `Session`, `Handles` and `WebMcp` bundles no `Cli`, `Mcp`, `effect/cli` or `effect/ai`. Only `/Skill` and the Node.js entries bundle the YAML parser. `moon run npm-bundles` bundles each other entry for the browser, and fails when one of them holds a Node.js module or the YAML parser.

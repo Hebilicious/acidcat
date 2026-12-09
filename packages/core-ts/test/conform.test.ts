@@ -4,7 +4,7 @@ import { after, before, describe, test } from "node:test";
 import { conform } from "@acid-cat/cli";
 import type { Check } from "@acid-cat/cli";
 
-import { createSession, httpHandler, installWebMcp, mcpHandler, mcpHandshake } from "../src/index.ts";
+import { createSession, httpHandler, installWebMcp, mcpHandler, mcpHandshake, memoryAttachmentStore } from "../src/index.ts";
 import type { McpHandler } from "../src/index.ts";
 import { serve, webhookDelivery } from "../src/node.ts";
 import type { Served } from "../src/node.ts";
@@ -40,10 +40,11 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: true }, (
       signingKeys: [testSigningKey("fixture-1"), testSigningKey("fixture-2")],
       egressIpRanges: ["203.0.113.0/24", "2001:db8::/32"],
     });
-    mcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [ALLOWED_ORIGIN], ...options(), poll: POLL, principal: principalOf, webhooks });
+    const attachments = { store: memoryAttachmentStore(), maximumBytes: 1_048_576 };
+    mcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [ALLOWED_ORIGIN], ...options(), poll: POLL, principal: principalOf, webhooks, attachments: { store: memoryAttachmentStore() } });
     mcpLease = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [ALLOWED_ORIGIN], ...options(), poll: { leaseMs: POLL_LEASE_MS } });
-    const cli = httpHandler(fixture, { allowedOrigins: [], target: "cli", base: "/cli", ...options(new Holds(fileMarker), new Watchers(fileMarker, { keepAlive: false })) });
-    served = await serve({ "/mcp": mcpHandshake(mcp), "/mcp-lease": mcpLease, "/api": httpHandler(fixture, { allowedOrigins: [ALLOWED_ORIGIN], base: "/api", ...options() }), "/cli": cli }, { port: 0 });
+    const cli = httpHandler(fixture, { allowedOrigins: [], target: "cli", base: "/cli", ...options(new Holds(fileMarker), new Watchers(fileMarker, { keepAlive: false })), attachments: { store: memoryAttachmentStore() } });
+    served = await serve({ "/mcp": mcpHandshake(mcp), "/mcp-lease": mcpLease, "/api": httpHandler(fixture, { allowedOrigins: [ALLOWED_ORIGIN], base: "/api", ...options(), attachments }), "/cli": cli }, { port: 0 });
     url = served.url;
   });
 

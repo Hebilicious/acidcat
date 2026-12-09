@@ -47,6 +47,7 @@ export function airconCatalog(): Catalog {
   const day = catalog.type("Day", { enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] });
   const alert = catalog.type("Alert", { enum: ["filter", "frost"] });
   const hour = { type: "integer", minimum: 0, maximum: 23 };
+  const attachmentHandle = { type: "string", minLength: 1, maxLength: 128, format: "acidcat-attachment" };
   const status = catalog.type("Status", {
     type: "object",
     required: ["power", "mode", "fan", "targetCelsius", "roomCelsius"],
@@ -170,6 +171,29 @@ export function airconCatalog(): Catalog {
         required: ["items", "nextCursor"],
         properties: { items: { type: "array", maxItems: 10, items: reading }, nextCursor: { type: ["string", "null"] } },
       },
+    })
+    .capability("aircon.diagnostics.attach", {
+      description: "Attach a binary diagnostic bundle to the unit and return its metadata.",
+      audience: controls,
+      input: { type: "object", required: ["file"], properties: { file: attachmentHandle } },
+      output: {
+        type: "object",
+        required: ["name", "mediaType", "size", "sha256"],
+        properties: {
+          name: { type: "string" },
+          mediaType: { type: "string" },
+          size: { type: "integer", minimum: 0 },
+          sha256: { type: "string" },
+        },
+      },
+      failures: { AttachmentUnavailable: { type: "object" }, Offline: offline },
+    })
+    .capability("aircon.diagnostics.capture", {
+      description: "Capture a diagnostic snapshot as a retained attachment and return its handle.",
+      audience: controls,
+      readOnly: true,
+      output: { type: "object", required: ["file"], properties: { file: attachmentHandle } },
+      failures: { Offline: offline },
     })
     .capability("aircon.server.run", {
       description: "Serve the unit to the command lines of other machines, until the program stops.",

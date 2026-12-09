@@ -170,6 +170,7 @@ export async function checkMcp(url: string, options: McpCheckOptions): Promise<C
 
   await checkHeaders(checks, url);
   const card = await checkServerCard(checks, url, httpChannel(url));
+  await checkMcpAttachments(checks, httpChannel(url));
   await checkEvents(checks, httpChannel(url), { transport: "http", poll: options.poll, webhook: options.webhook !== undefined });
   if (options.webhook !== undefined) await checkWebhook(checks, url, options.webhook, card === undefined ? [] : signingKeysOf(card));
   if (options.handshake) await checkHandshake(checks, url, options.deadline);
@@ -315,9 +316,11 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
     expectToolHints(tools, "mcp");
     const echo = tools.find((tool) => tool.name === "fixture.echo");
     const refuse = tools.find((tool) => tool.name === "fixture.refuse");
+    const inspect = tools.find((tool) => tool.name === "fixture.attachment.inspect");
     expect(echo?.outputSchema?.type === "object", "fixture.echo must have an object outputSchema");
     expect(refuse?.outputSchema === undefined, "fixture.refuse has no object output, so it must have no outputSchema");
     expect(echo?.inputSchema.type === "object", "an inputSchema must be an object");
+    expectEqual(memberOf(memberOf(memberOf(inspect?.inputSchema, "properties"), "file"), "format"), "acidcat-attachment", "attachment format in tools/list");
   });
 
   await checks.run("a value is a tool result with structured content", `${RULE}#tools`, async (signal) => {
@@ -396,6 +399,37 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
     } finally {
       await call(AbortSignal.timeout(checks.deadline), "fixture.switch.set", { on: true });
     }
+  });
+}
+
+export async function checkMcpAttachments(checks: Checks, channel: Channel): Promise<void> {
+  await checks.run("tools/call passes attachment handles and resources/read serves attachment:// URIs", `${RULE}#attachments`, async (signal) => {
+    const produced = await channel.request("tools/call", { name: "fixture.attachment.produce", arguments: { text: "mcp-attachment-data", mediaType: "text/plain" } }, signal);
+    const handle = memberOf(memberOf(memberOf(produced, "result"), "structuredContent"), "file");
+    expect(typeof handle === "string" && handle.length >= 1, `expected attachment handle, got ${JSON.stringify(produced)}`);
+
+    const inspected = await channel.request("tools/call", { name: "fixture.attachment.inspect", arguments: { file: handle } }, signal);
+    expectEqual(memberOf(memberOf(memberOf(inspected, "result"), "structuredContent"), "size"), 19, "inspected attachment size");
+
+    const readText = await channel.request("resources/read", { uri: `attachment://${handle}` }, signal);
+    const contents = memberOf(memberOf(readText, "result"), "contents");
+    expect(Array.isArray(contents) && contents.length === 1, `expected 1 content item, got ${JSON.stringify(readText)}`);
+    expectEqual(memberOf(contents[0], "text"), "mcp-attachment-data", "attachment:// text content");
+    expectEqual(memberOf(contents[0], "mimeType"), "text/plain", "attachment:// mimeType");
+
+    const producedBin = await channel.request("tools/call", { name: "fixture.attachment.produce", arguments: { text: "bin!", mediaType: "application/octet-stream" } }, signal);
+    const binHandle = memberOf(memberOf(memberOf(producedBin, "result"), "structuredContent"), "file");
+    expect(typeof binHandle === "string", `expected binary attachment handle, got ${JSON.stringify(producedBin)}`);
+    const readBlob = await channel.request("resources/read", { uri: `attachment://${binHandle}` }, signal);
+    const binContents = memberOf(memberOf(readBlob, "result"), "contents");
+    expect(Array.isArray(binContents) && binContents.length === 1, `expected 1 blob content item, got ${JSON.stringify(readBlob)}`);
+    expectEqual(memberOf(binContents[0], "blob"), Buffer.from("bin!").toString("base64"), "attachment:// blob content");
+
+    const missingRes = await channel.request("resources/read", { uri: "attachment://missing-handle" }, signal);
+    expectEqual(memberOf(memberOf(missingRes, "error"), "code"), -32602, "missing attachment:// error code");
+
+    const missingTool = await channel.request("tools/call", { name: "fixture.attachment.inspect", arguments: { file: "missing-handle" } }, signal);
+    expectEqual(memberOf(memberOf(missingTool, "result"), "isError"), true, "unknown handle isError");
   });
 }
 

@@ -32,7 +32,7 @@ async function connect(path: string): Promise<Client> {
 test("the server of the application has its own tools", async () => {
   const client = await connect("/mcp");
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["get_status", "list_readings", "set_controls"]);
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["attach_diagnostics", "capture_diagnostics", "get_status", "list_readings", "set_controls"]);
   assert.equal(tools.find((tool) => tool.name === "get_status")?.annotations?.readOnlyHint, true);
   const setControls = tools.find((tool) => tool.name === "set_controls");
   assert.equal(setControls?.annotations?.destructiveHint, true);
@@ -79,6 +79,8 @@ test("the MCP surface serves one tool for each capability, on the same unit", as
   const surface = await connect("/capabilities/mcp");
   const { tools } = await surface.listTools();
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+    "aircon.diagnostics.attach",
+    "aircon.diagnostics.capture",
     "aircon.fan.set",
     "aircon.mode.set",
     "aircon.power.set",
@@ -89,6 +91,14 @@ test("the MCP surface serves one tool for each capability, on the same unit", as
   ]);
   const status = await surface.callTool({ name: "aircon.status.get", arguments: {} });
   assert.deepEqual(status.structuredContent, { power: true, mode: "heat", fan: "high", targetCelsius: 24, roomCelsius: 25 });
+  const captured = await surface.callTool({ name: "aircon.diagnostics.capture", arguments: {} });
+  const file = z.object({ file: z.string() }).parse(captured.structuredContent).file;
+  const resource = await surface.readResource({ uri: `attachment://${file}` });
+  const content = resource.contents[0];
+  assert.ok(content !== undefined && "text" in content && content.text.startsWith("power: on\n"));
+  const attached = await application.callTool({ name: "attach_diagnostics", arguments: { file } });
+  assert.equal(attached.isError ?? false, false);
+  assert.equal(z.object({ name: z.string() }).parse(attached.structuredContent).name, "diagnostics.txt");
 });
 
 test("the MCP surface gives the x-mcp-header annotation of aircon.power.set, and rejects a call whose Mcp-Param-On header does not agree with on", async () => {

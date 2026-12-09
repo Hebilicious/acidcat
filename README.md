@@ -173,6 +173,7 @@ See [`acid-cat generate`](packages/cli/README.md#generate) for the generated out
 - Servers are CLI capabilities themselves (such as `aircon serve` and `aircon mcp` in the [example](examples/aircon/README.md#serve-the-unit)). They listen on a TCP port (plain HTTP or HTTPS with TLS 1.3), a Unix socket, or a custom listener, finish accepted calls on shutdown, and end open subscriptions as complete.
 - TypeScript web handlers embed in frameworks and edge runtimes with public WebSocket upgrade screening (`screenWebSocket`), `closing` shutdown signals, origin predicates, and `await using` disposal ([core-ts](packages/core-ts/README.md#serve-on-nodejs), [core-effect](packages/core-effect/README.md#serve-on-nodejs)).
 - Sessions give capability and event handles through the [programmatic surface](spec/surfaces/programmatic.md) ([TypeScript](spec/surfaces/typescript.md), [Rust](spec/surfaces/rust.md), [Go](spec/surfaces/go.md)).
+- [Attachments](spec/extensions/attachments.md) pass binary data out of band through a streaming `AttachmentStore` across HTTP (`/attachments`), CLI file and stdin flags, MCP `attachment://` resources, and language sessions ([example](examples/aircon/README.md#attachments), [core-ts](packages/core-ts/README.md#attachments), [core-effect](packages/core-effect/README.md#attachments), [core-rust](packages/core-rust/README.md#attachments), [core-go](packages/core-go/README.md#attachments)).
 - Custom APIs, such as GraphQL, call the same capabilities through a session ([examples](examples/aircon/README.md#apis)).
 
 ## 📚 Specification

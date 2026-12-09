@@ -73,6 +73,21 @@ type Status struct {
 	TargetCelsius float64  `json:"targetCelsius"`
 }
 
+type AirconDiagnosticsAttachInput struct {
+	File string `json:"file"`
+}
+
+type AirconDiagnosticsAttachOutput struct {
+	MediaType string `json:"mediaType"`
+	Name      string `json:"name"`
+	Sha256    string `json:"sha256"`
+	Size      int64  `json:"size"`
+}
+
+type AirconDiagnosticsCaptureOutput struct {
+	File string `json:"file"`
+}
+
 type AirconFanSetInput struct {
 	Speed FanSpeed `json:"speed"`
 }
@@ -268,12 +283,54 @@ type AirconTemperatureSetInput struct {
 
 type AirconStatusChangedInput struct{}
 
+type FailureAttachmentUnavailableOrOffline interface {
+	acidcat.Failure
+	isFailureAttachmentUnavailableOrOffline()
+}
+
+type AttachmentUnavailable struct{}
+
+func (AttachmentUnavailable) FailureTag() string { return "AttachmentUnavailable" }
+
+func (AttachmentUnavailable) isFailureAttachmentUnavailableOrOffline() {}
+
+func (Offline) FailureTag() string { return "Offline" }
+
+func (Offline) isFailureAttachmentUnavailableOrOffline() {}
+
+func DecodeFailureAttachmentUnavailableOrOffline(raw any) (FailureAttachmentUnavailableOrOffline, error) {
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	var head struct {
+		Tag string `json:"_tag"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return nil, err
+	}
+	switch head.Tag {
+	case "AttachmentUnavailable":
+		var v AttachmentUnavailable
+		if err := json.Unmarshal(data, &v); err != nil {
+			return nil, err
+		}
+		return v, nil
+	case "Offline":
+		var v Offline
+		if err := json.Unmarshal(data, &v); err != nil {
+			return nil, err
+		}
+		return v, nil
+	default:
+		return nil, fmt.Errorf("unknown failure tag %q", head.Tag)
+	}
+}
+
 type FailureOffline interface {
 	acidcat.Failure
 	isFailureOffline()
 }
-
-func (Offline) FailureTag() string { return "Offline" }
 
 func (Offline) isFailureOffline() {}
 
@@ -426,6 +483,82 @@ func DecodeFailureOfflineOrWriteFailed(raw any) (FailureOfflineOrWriteFailed, er
 	default:
 		return nil, fmt.Errorf("unknown failure tag %q", head.Tag)
 	}
+}
+
+func AirconDiagnosticsAttach[C any]() *acidcat.Capability[C, AirconDiagnosticsAttachInput, AirconDiagnosticsAttachOutput, FailureAttachmentUnavailableOrOffline] {
+	return acidcat.NewCapability[C, AirconDiagnosticsAttachInput, AirconDiagnosticsAttachOutput, FailureAttachmentUnavailableOrOffline]("aircon.diagnostics.attach", "Attach a binary diagnostic bundle to the unit and return its metadata.").
+		Audience("app", "cli", "mcp", "api").
+		InputSchema(map[string]any{
+			"properties": map[string]any{
+				"file": map[string]any{
+					"format":    "acidcat-attachment",
+					"maxLength": float64(128),
+					"minLength": float64(1),
+					"type":      "string",
+				},
+			},
+			"required": []any{
+				"file",
+			},
+			"type": "object",
+		}).
+		OutputSchema(map[string]any{
+			"properties": map[string]any{
+				"mediaType": map[string]any{
+					"type": "string",
+				},
+				"name": map[string]any{
+					"type": "string",
+				},
+				"sha256": map[string]any{
+					"type": "string",
+				},
+				"size": map[string]any{
+					"minimum": float64(0),
+					"type":    "integer",
+				},
+			},
+			"required": []any{
+				"name",
+				"mediaType",
+				"size",
+				"sha256",
+			},
+			"type": "object",
+		}).
+		FailureSchemas(map[string]map[string]any{
+			"AttachmentUnavailable": map[string]any{
+				"type": "object",
+			},
+			"Offline": map[string]any{
+				"$ref": "#/$defs/Offline",
+			},
+		})
+}
+
+func AirconDiagnosticsCapture[C any]() *acidcat.Capability[C, acidcat.NoInput, AirconDiagnosticsCaptureOutput, FailureOffline] {
+	return acidcat.NewCapability[C, acidcat.NoInput, AirconDiagnosticsCaptureOutput, FailureOffline]("aircon.diagnostics.capture", "Capture a diagnostic snapshot as a retained attachment and return its handle.").
+		ReadOnly().
+		Audience("app", "cli", "mcp", "api").
+		OutputSchema(map[string]any{
+			"properties": map[string]any{
+				"file": map[string]any{
+					"format":    "acidcat-attachment",
+					"maxLength": float64(128),
+					"minLength": float64(1),
+					"type":      "string",
+				},
+			},
+			"required": []any{
+				"file",
+			},
+			"type": "object",
+		}).
+		FailureSchemas(map[string]map[string]any{
+			"Offline": map[string]any{
+				"$ref": "#/$defs/Offline",
+			},
+		})
 }
 
 func AirconFanSet[C any]() *acidcat.Capability[C, AirconFanSetInput, acidcat.NoOutput, FailureOffline] {
@@ -920,6 +1053,8 @@ func AirconStatusChanged[C any]() *acidcat.Event[C, AirconStatusChangedInput, St
 
 func Declarations[C any]() *acidcat.Declarations[C] {
 	d := acidcat.NewDeclarations[C]()
+	acidcat.AddCapabilityDeclaration(d, AirconDiagnosticsAttach[C]())
+	acidcat.AddCapabilityDeclaration(d, AirconDiagnosticsCapture[C]())
 	acidcat.AddCapabilityDeclaration(d, AirconFanSet[C]())
 	acidcat.AddCapabilityDeclaration(d, AirconFirmwareUpdate[C]())
 	acidcat.AddCapabilityDeclaration(d, AirconMcpServe[C]())

@@ -145,6 +145,16 @@ Both `*acidcat.Session[C]` and `*httpapi.Client` implement `acidcat.Provider` an
 - Forward all remaining generated declarations with `app.ForwardRest(catalog.Declarations[C](), func(C) acidcat.Provider)`.
 - Delay connection until the first call with `acidcat.LazyProvider(connect)` or `acidcat.LazyProviderWith(connect, refuse)`.
 
+## Attachments
+
+Capabilities exchange large binary data out of band with opaque string handles whose schema has `"format": "acidcat-attachment"` ([spec](../../spec/extensions/attachments.md)).
+
+- **Pluggable store.** Implement `acidcat.AttachmentStore` (`Put`, `Get`, `Head`, `Delete`) over `io.Reader` / `io.ReadCloser` to stream bytes directly to object storage without buffering full binaries in memory. `acidcat.NewMemoryAttachmentStore()` provides an in-memory default.
+- **Sessions and handlers.** Open a session with `acidcat.OpenSessionWithAttachments(app, target, ctx, opts)`. Inside `Run`, `call.Attachments()` gives `Get`, `Head`, `Put` (retained by default), `Keep`, and `Release`. Unretained handles are released when `session.Close()` runs.
+- **HTTP.** Set `httpapi.Options.Attachments = &httpapi.AttachmentsOptions{Store: store, MaximumBytes: ..., Owner: ...}` to serve `POST {base}/attachments`, `GET`/`HEAD {base}/attachments/{handle}`, and `DELETE {base}/attachments/{handle}`. `httpapi.Client.Attachments()` streams uploads and downloads.
+- **CLI.** Attachment flags display `<file>`, stream a local path or raw binary standard input (`-`) into the session or forwarded HTTP server, and exit with code 3 when a file is unreadable.
+- **MCP.** Set `mcp.Options.Attachments` or `mcp.StdioOptions.Attachments = &mcp.AttachmentsOptions{Store: store}` to serve `attachment://<handle>` through `resources/read`.
+
 ## Testing
 
 ```sh

@@ -13,6 +13,7 @@ export interface CorsCheckOptions {
   readonly rule: string;
   readonly preflightUrl: string;
   readonly allowMethods: string;
+  readonly allowOnNoOrigin?: string | undefined;
   readonly defaultAllowHeaders: string;
   readonly requestedHeaders: string;
   readonly allowedOrigin: string | undefined;
@@ -56,7 +57,7 @@ export async function checkCors(checks: Checks, options: CorsCheckOptions): Prom
     const response = await fetch(options.preflightUrl, { method: "OPTIONS", signal });
     try {
       expectEqual(response.status, 405, "status");
-      expectEqual(response.headers.get("Allow"), options.allowMethods, "Allow");
+      expectEqual(response.headers.get("Allow"), options.allowOnNoOrigin ?? options.allowMethods, "Allow");
       expectEqual(response.headers.get("Cache-Control"), "no-store", "Cache-Control");
       expectEqual(response.headers.get("Access-Control-Allow-Origin"), null, "Access-Control-Allow-Origin");
     } finally {

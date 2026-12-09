@@ -1,10 +1,13 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import {
+  ATTACHMENT_NAME_HEADER,
+  ATTACHMENT_SHA256_HEADER,
+  HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
+  HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS,
   HTTP_CAPABILITIES_STREAM_PATH,
   HTTP_CAPABILITY_STATE_SUFFIX,
   HTTP_CORS_ALLOW_METHODS,
-  HTTP_CORS_DEFAULT_ALLOW_HEADERS,
   parseCapabilityUpdate,
 } from "@acid-cat/spec-ts";
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
@@ -136,8 +139,9 @@ export async function checkHttp(
   await checkCors(checks, {
     rule: `${RULE}#requests`,
     preflightUrl: `${base}/capabilities/fixture.echo`,
-    allowMethods: HTTP_CORS_ALLOW_METHODS,
-    defaultAllowHeaders: HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+    allowMethods: HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
+    allowOnNoOrigin: HTTP_CORS_ALLOW_METHODS,
+    defaultAllowHeaders: HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS,
     requestedHeaders: "Authorization, X-API-Key, x-d1-bookmark, Content-Type",
     allowedOrigin: options.allowedOrigin,
     normalWithoutOrigin: (signal) => fetch(`${base}/capabilities`, { signal }),
@@ -160,6 +164,7 @@ export async function checkHttp(
   });
 
   await checkAvailabilityAndState(checks, base, options.deadline, post, kindOf);
+  await checkAttachments(checks, base, options.maximumBytes, post);
   await checkEvents(checks, base);
   return checks;
 }
@@ -245,6 +250,99 @@ async function checkAvailabilityAndState(
       controller.abort();
       await post(AbortSignal.timeout(deadline), "fixture.switch.set", { on: true });
     }
+  });
+}
+
+const ATTACHMENTS = `${RULE}#attachments`;
+
+async function checkAttachments(
+  checks: Checks,
+  base: string,
+  maximumBytes: number,
+  post: (signal: AbortSignal, id: string, body: unknown, headers?: Record<string, string>) => Promise<Response>,
+): Promise<void> {
+  await checks.run("POST /attachments uploads binary bytes, HEAD and GET serve them, capabilities read them, and DELETE is idempotent", ATTACHMENTS, async (signal) => {
+    const payload = new Uint8Array([0x00, 0x41, 0x43, 0x49, 0x44, 0xff, 0x0a]);
+    const digest = createHash("sha256").update(payload).digest("hex");
+    const upload = await fetch(`${base}/attachments`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        [ATTACHMENT_NAME_HEADER]: "frame.fits",
+        [ATTACHMENT_SHA256_HEADER]: digest,
+      },
+      body: new Blob([payload]),
+      signal,
+    });
+    expectEqual(upload.status, 201, "upload status");
+    expectEqual(upload.headers.get("Cache-Control"), "no-store", "upload Cache-Control");
+    const meta = await readJson(upload);
+    const handle = memberOf(meta, "handle");
+    expect(typeof handle === "string" && handle.length >= 1 && handle.length <= 128, `handle must be 1..128 chars, got ${JSON.stringify(meta)}`);
+    expectEqual(memberOf(meta, "name"), "frame.fits", "name");
+    expectEqual(memberOf(meta, "mediaType"), "application/octet-stream", "mediaType");
+    expectEqual(memberOf(meta, "size"), payload.byteLength, "size");
+    expectEqual(memberOf(meta, "sha256"), digest, "sha256");
+
+    const head = await fetch(`${base}/attachments/${encodeURIComponent(handle)}`, { method: "HEAD", signal });
+    expectEqual(head.status, 200, "HEAD status");
+    expectEqual(head.headers.get("Content-Type"), "application/octet-stream", "HEAD Content-Type");
+    expectEqual(head.headers.get("Content-Length"), String(payload.byteLength), "HEAD Content-Length");
+    expectEqual(head.headers.get("Cache-Control"), "no-store", "HEAD Cache-Control");
+
+    const get = await fetch(`${base}/attachments/${encodeURIComponent(handle)}`, { signal });
+    expectEqual(get.status, 200, "GET status");
+    const bytes = new Uint8Array(await get.arrayBuffer());
+    expectEqual([...bytes], [...payload], "downloaded bytes");
+
+    const inspected = await post(signal, "fixture.attachment.inspect", { file: handle });
+    expectEqual(inspected.status, 200, "inspect status");
+    expectEqual(await readJson(inspected), {
+      ok: true,
+      value: { name: "frame.fits", mediaType: "application/octet-stream", size: payload.byteLength, sha256: digest },
+    }, "inspect body");
+
+    const del1 = await fetch(`${base}/attachments/${encodeURIComponent(handle)}`, { method: "DELETE", signal });
+    expectEqual(del1.status, 204, "first DELETE status");
+    const del2 = await fetch(`${base}/attachments/${encodeURIComponent(handle)}`, { method: "DELETE", signal });
+    expectEqual(del2.status, 204, "second DELETE status");
+    const missing = await fetch(`${base}/attachments/${encodeURIComponent(handle)}`, { signal });
+    expectEqual(missing.status, 404, "GET after DELETE status");
+
+    const unavailable = await post(signal, "fixture.attachment.inspect", { file: handle });
+    expectEqual(unavailable.status, 200, "inspect after DELETE status");
+    expectEqual(await readJson(unavailable), { ok: false, error: { _tag: "AttachmentUnavailable" } }, "AttachmentUnavailable after DELETE");
+  });
+
+  await checks.run("a provider-owned attachment handle from a capability output can be downloaded and survives client DELETE", ATTACHMENTS, async (signal) => {
+    const produced = await post(signal, "fixture.attachment.produce", { text: "diagnostic-output", mediaType: "text/plain" });
+    expectEqual(produced.status, 200, "produce status");
+    const body = await readJson(produced);
+    const handle = memberOf(memberOf(body, "value"), "file");
+    expect(typeof handle === "string" && handle.length >= 1, `expected output handle, got ${JSON.stringify(body)}`);
+
+    const del = await fetch(`${base}/attachments/${encodeURIComponent(handle)}`, { method: "DELETE", signal });
+    expectEqual(del.status, 204, "client DELETE status");
+    const get = await fetch(`${base}/attachments/${encodeURIComponent(handle)}`, { signal });
+    expectEqual(get.status, 200, "GET after client DELETE must still succeed");
+    expectEqual(await get.text(), "diagnostic-output", "output attachment text");
+  });
+
+  await checks.run("POST /attachments rejects a SHA-256 mismatch with 400 and an oversized upload with 413", ATTACHMENTS, async (signal) => {
+    const mismatch = await fetch(`${base}/attachments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream", [ATTACHMENT_SHA256_HEADER]: "0".repeat(64) },
+      body: "abc",
+      signal,
+    });
+    expectEqual(mismatch.status, 400, "SHA-256 mismatch status");
+    const tooLarge = await fetch(`${base}/attachments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: new Blob([new Uint8Array(maximumBytes + 1)]),
+      signal,
+    });
+    expectEqual(tooLarge.status, 413, "oversized upload status");
   });
 }
 

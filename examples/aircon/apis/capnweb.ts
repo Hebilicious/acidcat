@@ -3,7 +3,7 @@ import type { RpcStub, RpcTransport } from "capnweb";
 import type { Session } from "@acid-cat/core-ts";
 import type { WebSocket, WebSocketServer } from "ws";
 
-import { fanSet, modeSet, powerSet, readingsList, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
+import { diagnosticsAttach, diagnosticsCapture, fanSet, modeSet, powerSet, readingsList, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
 import type { Context } from "../core-ts/aircon.ts";
 import type { AirconReadingsListInput, FanSpeed, Mode, Status } from "../core-ts/catalog.generated.ts";
 import { forbidden, foreignOrigin, httpSurface, openSession } from "./shared.ts";
@@ -54,6 +54,14 @@ export class AirconApi extends RpcTarget {
 
   setTemperature(celsius: number) {
     return this.#session.call(temperatureSet, { celsius });
+  }
+
+  attachDiagnostics(file: string) {
+    return this.#session.call(diagnosticsAttach, { file });
+  }
+
+  captureDiagnostics() {
+    return this.#session.call(diagnosticsCapture, {});
   }
 
   /**

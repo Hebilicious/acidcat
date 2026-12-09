@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -13,6 +14,8 @@ import type { Define } from "./check.ts";
 const RULE = "spec/surfaces/cli.md";
 
 const USAGES: { readonly [id: string]: string } = {
+  "fixture.attachment.inspect": "fixture attachment inspect --file <file> [--keep]",
+  "fixture.attachment.produce": "fixture attachment produce --text <string> [--mediaType <string>]",
   "fixture.crash": "fixture crash",
   "fixture.document": "fixture document --text <string>",
   "fixture.echo": "fixture echo --text <string>",
@@ -226,6 +229,29 @@ export async function checkCli(command: readonly string[], options: { readonly d
           for (const each of named) expect(result.stderr.includes(each), `standard error of --where ${value} must name ${each}, got ${JSON.stringify(result.stderr)}`);
         }),
       );
+    });
+    check("attachment flags upload a local file, read raw binary stdin with -, and exit with code 3 for a missing file", `${RULE}#attachments`, async (signal) => {
+      const directory = await mkdtemp(join(tmpdir(), "acid-cat-conform-att-"));
+      try {
+        const bytes = new Uint8Array([0x00, 0xfe, 0xff, 0x42, 0x0a]);
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        const filePath = join(directory, "sample.bin");
+        await writeFile(filePath, bytes);
+
+        const fromFile = await run(signal, "fixture", "attachment", "inspect", "--file", filePath);
+        expectEqual(fromFile.code, 0, `file exit code, stderr ${JSON.stringify(fromFile.stderr)}`);
+        expectEqual(parseJson(fromFile.stdout), { name: "sample.bin", mediaType: "application/octet-stream", size: bytes.byteLength, sha256: digest }, "from file");
+
+        const fromStdin = await start(command, ["fixture", "attachment", "inspect", "--file", "-"], signal, bytes).run;
+        expectEqual(fromStdin.code, 0, `stdin exit code, stderr ${JSON.stringify(fromStdin.stderr)}`);
+        expectEqual(parseJson(fromStdin.stdout), { name: "stdin", mediaType: "application/octet-stream", size: bytes.byteLength, sha256: digest }, "from binary stdin");
+
+        const missing = await run(signal, "fixture", "attachment", "inspect", "--file", join(directory, "missing.bin"));
+        expectEqual(missing.code, 3, "missing file exit code");
+        expectEqual(missing.stdout, "", "missing file stdout");
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
     });
     check("a failure goes to standard output with exit code 1", `${RULE}#outcomes`, async (signal) => {
       const result = await run(signal, "fixture", "refuse");

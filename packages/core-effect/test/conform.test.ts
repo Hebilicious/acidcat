@@ -35,6 +35,7 @@ const mcp = Mcp.toWebHandler(fixture, Layer.fresh(fixtureLayer), {
   allowedOrigins: [ALLOWED_ORIGIN],
   poll: POLL,
   principal: principalOf,
+  attachments: { store: Session.memoryAttachmentStore() },
   webhooks: {
     sender: NodeWebhook.sender({ allowPrivateNetworks: true, ca: certificate.cert }),
     retryDelays: Schedule.spaced("50 millis"),
@@ -53,11 +54,16 @@ before(async () => {
       {
         "/mcp": Mcp.withHandshake(mcp),
         "/mcp-lease": mcpLease,
-        "/api": Http.toWebHandler(fixture, Layer.fresh(fixtureLayer), { allowedOrigins: [ALLOWED_ORIGIN], base: "/api" }),
+        "/api": Http.toWebHandler(fixture, Layer.fresh(fixtureLayer), {
+          allowedOrigins: [ALLOWED_ORIGIN],
+          base: "/api",
+          attachments: { store: Session.memoryAttachmentStore(), maximumBytes: 1_048_576 },
+        }),
         "/cli": Http.toWebHandler(fixture, Layer.fresh(Layer.mergeAll(switchLayer, holdsLayer(fileMarker), watchersLayer(fileMarker))), {
           allowedOrigins: [],
           base: "/cli",
           target: "cli",
+          attachments: { store: Session.memoryAttachmentStore() },
         }),
       },
       { port: 0 },

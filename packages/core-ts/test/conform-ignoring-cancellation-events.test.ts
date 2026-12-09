@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { conform, serve } from "@acid-cat/cli";
 
-import { httpHandler, mcpHandler } from "../src/index.ts";
+import { httpHandler, mcpHandler, memoryAttachmentStore } from "../src/index.ts";
 import { deadline, didNotSettle, failures, timeout } from "./deadline.ts";
 import { Holds, options, WatchersThatIgnoreCancellation } from "./fixture.ts";
 import { fixture } from "./fixture-skills.ts";
@@ -11,10 +11,10 @@ import { bundledProgram } from "./bundled-program.ts";
 
 test("acid-cat conform fails only the cancellation checks of events of an implementation whose subscriptions ignore cancellation", { timeout }, async (t) => {
   const watchersIgnoring = () => options(new Holds(), new WatchersThatIgnoreCancellation());
-  const mcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...watchersIgnoring() });
+  const mcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], attachments: { store: memoryAttachmentStore() }, ...watchersIgnoring() });
   const served = await serve({
     "/mcp": mcp,
-    "/api": httpHandler(fixture, { allowedOrigins: [], base: "/api", ...watchersIgnoring() }),
+    "/api": httpHandler(fixture, { allowedOrigins: [], base: "/api", attachments: { store: memoryAttachmentStore(), maximumBytes: 1_048_576 }, ...watchersIgnoring() }),
   });
   try {
     const runs = await Promise.all([

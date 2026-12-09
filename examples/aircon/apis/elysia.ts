@@ -5,7 +5,7 @@ import { Elysia, sse } from "elysia";
 import type { ElysiaConfig } from "elysia";
 import { z } from "zod";
 
-import { fanSet, modeSet, powerSet, readingsList, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
+import { diagnosticsAttach, diagnosticsCapture, fanSet, modeSet, powerSet, readingsList, statusChanged, statusGet, temperatureSet } from "../core-ts/aircon.ts";
 import type { Context } from "../core-ts/aircon.ts";
 import { $defs } from "../core-ts/catalog.generated.ts";
 import type { FailureOffline, FailurePoweredOff } from "../core-ts/catalog.generated.ts";
@@ -13,6 +13,8 @@ import { forbidden, foreignOrigin, httpSurface, openSession } from "./shared.ts"
 import type { ApiOptions } from "./shared.ts";
 
 const Page = z.object({ limit: z.coerce.number().int().optional(), cursor: z.string().optional(), where: z.array(z.unknown()).optional() });
+
+const AttachBody = z.object({ file: z.string() });
 
 const Settings = z.object({
   power: z.boolean().optional(),
@@ -77,6 +79,20 @@ export function elysiaApi(options: ApiOptions, adapter?: ElysiaConfig<"">["adapt
       },
       { query: Page },
     )
+    .post(
+      "/diagnostics/attach",
+      async ({ body, status }) => {
+        await using session = openSession(options);
+        const result = await session.call(diagnosticsAttach, body);
+        return result.ok ? result.value : status(409, result.error);
+      },
+      { body: AttachBody },
+    )
+    .get("/diagnostics/capture", async ({ status }) => {
+      await using session = openSession(options);
+      const result = await session.call(diagnosticsCapture, {});
+      return result.ok ? result.value : status(409, result.error);
+    })
     .get("/status/changes", async function* ({ request }) {
       await using session = openSession(options);
       // When the client goes away, the signal of the request aborts and cancels the subscription. Elysia also calls

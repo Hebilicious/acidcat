@@ -19,7 +19,7 @@ import { serve } from "@acid-cat/core-ts/node";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
-import { assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertAttachments, assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -252,6 +252,10 @@ test("the command line of a server restores the status that it reads from standa
 
 test("aircon serve streams aircon.status.changed over HTTP WebSockets", async (context) => {
   await assertWebSocketEvents(context, [process.execPath, program]);
+});
+
+test("aircon.diagnostics.attach and aircon.diagnostics.capture handle binary attachments locally and over HTTP", async (context) => {
+  await assertAttachments(context, [process.execPath, program]);
 });
 
 test("forwarded core-ts session runs typed calls, omitted input/output declarations, failures and events over HTTP", async () => {

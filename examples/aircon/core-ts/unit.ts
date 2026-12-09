@@ -192,6 +192,32 @@ export const firmwareUpdate = capability({
   run: (_, { context }) => fail({ _tag: "UpToDate", version: context.unit.state.firmware }),
 });
 
+export const diagnosticsAttach = capability({
+  ...catalog.airconDiagnosticsAttach,
+  run: async ({ file }, { context, attachments, signal }) => {
+    if (!context.unit.state.online) return fail({ _tag: "Offline" });
+    const attachment = await attachments.get(file, { signal });
+    if (attachment === undefined) return fail({ _tag: "AttachmentUnavailable" });
+    const bytes = new Uint8Array(await new Response(attachment.body).arrayBuffer());
+    return ok({ name: attachment.name, mediaType: attachment.mediaType, size: bytes.byteLength, sha256: attachment.sha256 ?? "" });
+  },
+});
+
+export const diagnosticsCapture = capability({
+  ...catalog.airconDiagnosticsCapture,
+  run: async (_, { context, attachments, signal }) => {
+    const { online, firmware: _firmware, ...status } = context.unit.state;
+    if (!online) return fail({ _tag: "Offline" });
+    const meta = await attachments.put({
+      name: "diagnostics.txt",
+      mediaType: "text/plain",
+      body: new TextEncoder().encode(report(status)),
+      signal,
+    });
+    return ok({ file: meta.handle });
+  },
+});
+
 export const statusChanged = event({
   ...catalog.airconStatusChanged,
   async *subscribe(_, { context, signal }) {
@@ -201,6 +227,6 @@ export const statusChanged = event({
 
 export const unitApp: App<Context> = defineApp<Context>({
   ...catalog.application,
-  capabilities: [statusGet, statusReport, statusRestore, readingsList, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  capabilities: [statusGet, statusReport, statusRestore, readingsList, diagnosticsAttach, diagnosticsCapture, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

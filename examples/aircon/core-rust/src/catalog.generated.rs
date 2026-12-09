@@ -84,6 +84,25 @@ pub struct Status {
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconDiagnosticsAttachInput {
+    pub file: String,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconDiagnosticsAttachOutput {
+    #[serde(rename = "mediaType")]
+    pub media_type: String,
+    pub name: String,
+    pub sha256: String,
+    pub size: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconDiagnosticsCaptureOutput {
+    pub file: String,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AirconFanSetInput {
     pub speed: FanSpeed,
 }
@@ -192,6 +211,19 @@ pub struct AirconStatusChangedInput {}
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "_tag")]
+pub enum FailureAttachmentUnavailableOrOffline {
+    AttachmentUnavailable {},
+    Offline(Offline),
+}
+
+impl From<Offline> for FailureAttachmentUnavailableOrOffline {
+    fn from(failure: Offline) -> Self {
+        FailureAttachmentUnavailableOrOffline::Offline(failure)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "_tag")]
 pub enum FailureOffline {
     Offline(Offline),
 }
@@ -241,6 +273,82 @@ impl From<Offline> for FailureOfflineOrWriteFailed {
     fn from(failure: Offline) -> Self {
         FailureOfflineOrWriteFailed::Offline(failure)
     }
+}
+
+pub fn aircon_diagnostics_attach<C>() -> acid_cat_core::Capability<C, AirconDiagnosticsAttachInput, AirconDiagnosticsAttachOutput, FailureAttachmentUnavailableOrOffline, AirconDiagnosticsAttachInput> {
+    acid_cat_core::Capability::new("aircon.diagnostics.attach", "Attach a binary diagnostic bundle to the unit and return its metadata.")
+        .audience(["app", "cli", "mcp", "api"])
+        .input_schema::<AirconDiagnosticsAttachInput>(serde_json::json!({
+            "properties": {
+                "file": {
+                    "format": "acidcat-attachment",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                }
+            },
+            "required": [
+                "file"
+            ],
+            "type": "object"
+        }))
+        .output_schema::<AirconDiagnosticsAttachOutput>(serde_json::json!({
+            "properties": {
+                "mediaType": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "size": {
+                    "minimum": 0,
+                    "type": "integer"
+                }
+            },
+            "required": [
+                "name",
+                "mediaType",
+                "size",
+                "sha256"
+            ],
+            "type": "object"
+        }))
+        .failure_schemas::<FailureAttachmentUnavailableOrOffline, &str>([
+            ("AttachmentUnavailable", serde_json::json!({
+                "type": "object"
+            })),
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+        ])
+}
+
+pub fn aircon_diagnostics_capture<C>() -> acid_cat_core::Capability<C, (), AirconDiagnosticsCaptureOutput, FailureOffline, acid_cat_core::NoInput> {
+    acid_cat_core::Capability::new("aircon.diagnostics.capture", "Capture a diagnostic snapshot as a retained attachment and return its handle.")
+        .read_only()
+        .audience(["app", "cli", "mcp", "api"])
+        .output_schema::<AirconDiagnosticsCaptureOutput>(serde_json::json!({
+            "properties": {
+                "file": {
+                    "format": "acidcat-attachment",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                }
+            },
+            "required": [
+                "file"
+            ],
+            "type": "object"
+        }))
+        .failure_schemas::<FailureOffline, &str>([
+            ("Offline", serde_json::json!({
+                "$ref": "#/$defs/Offline"
+            })),
+        ])
 }
 
 pub fn aircon_fan_set<C>() -> acid_cat_core::Capability<C, AirconFanSetInput, (), FailureOffline, AirconFanSetInput> {
@@ -737,6 +845,8 @@ pub fn aircon_status_changed<C>() -> acid_cat_core::Event<C, AirconStatusChanged
 
 pub fn declarations<C>() -> acid_cat_core::Declarations<C> {
     acid_cat_core::Declarations::new()
+        .capability(aircon_diagnostics_attach())
+        .capability(aircon_diagnostics_capture())
         .capability(aircon_fan_set())
         .capability(aircon_firmware_update())
         .capability(aircon_mcp_serve())

@@ -11,7 +11,7 @@ import { MCP_SKILLS_EXTENSION } from "@acid-cat/spec-ts";
 
 import { abortable, Checks, expect, expectEqual, fixture, orStop, until } from "./check.ts";
 import { checkSkills } from "./mcp-skills.ts";
-import { checkEvents, checkTools, META, subscriptionOf } from "./mcp.ts";
+import { checkEvents, checkMcpAttachments, checkTools, META, subscriptionOf } from "./mcp.ts";
 import type { Channel, EventStream, Message } from "./mcp.ts";
 import type { PollSettings } from "./poll.ts";
 import { checkProperties, clientInvoke } from "./properties.ts";
@@ -71,7 +71,9 @@ async function checkStdioEvents(command: readonly string[], options: { readonly 
   const controller = new AbortController();
   const server = startRaw(command, orStop(controller.signal, options.signal));
   try {
-    await checkEvents(checks, stdioChannel(server), { transport: "stdio", poll: options.poll, webhook: false });
+    const channel = stdioChannel(server);
+    await checkMcpAttachments(checks, channel);
+    await checkEvents(checks, channel, { transport: "stdio", poll: options.poll, webhook: false });
   } finally {
     controller.abort();
   }

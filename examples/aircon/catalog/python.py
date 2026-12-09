@@ -57,6 +57,7 @@ def aircon_catalog() -> Catalog:
     day = catalog.type("Day", {"enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]})
     alert = catalog.type("Alert", {"enum": ["filter", "frost"]})
     hour = {"type": "integer", "minimum": 0, "maximum": 23}
+    attachment_handle = {"type": "string", "minLength": 1, "maxLength": 128, "format": "acidcat-attachment"}
     status = catalog.type(
         "Status",
         {
@@ -209,6 +210,31 @@ def aircon_catalog() -> Catalog:
             "required": ["items", "nextCursor"],
             "properties": {"items": {"type": "array", "maxItems": 10, "items": reading}, "nextCursor": {"type": ["string", "null"]}},
         },
+    )
+    catalog.capability(
+        "aircon.diagnostics.attach",
+        description="Attach a binary diagnostic bundle to the unit and return its metadata.",
+        audience=controls,
+        input={"type": "object", "required": ["file"], "properties": {"file": attachment_handle}},
+        output={
+            "type": "object",
+            "required": ["name", "mediaType", "size", "sha256"],
+            "properties": {
+                "name": {"type": "string"},
+                "mediaType": {"type": "string"},
+                "size": {"type": "integer", "minimum": 0},
+                "sha256": {"type": "string"},
+            },
+        },
+        failures={"AttachmentUnavailable": {"type": "object"}, "Offline": offline},
+    )
+    catalog.capability(
+        "aircon.diagnostics.capture",
+        description="Capture a diagnostic snapshot as a retained attachment and return its handle.",
+        audience=controls,
+        read_only=True,
+        output={"type": "object", "required": ["file"], "properties": {"file": attachment_handle}},
+        failures={"Offline": offline},
     )
     catalog.capability(
         "aircon.server.run",

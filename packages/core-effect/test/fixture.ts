@@ -216,6 +216,12 @@ const Flags = Schema.Struct({
 });
 
 const Note = Schema.Struct({ text: Schema.String, loud: Schema.optionalKey(Schema.Boolean) }).annotate({ identifier: "Note" });
+const AttachmentHandle = Schema.String.annotate({ format: "acidcat-attachment" }).check(Schema.isMinLength(1), Schema.isMaxLength(128));
+const AttachmentInspectInput = Schema.Struct({ file: AttachmentHandle, keep: Schema.optionalKey(Schema.Boolean) });
+const AttachmentInspectOutput = Schema.Struct({ name: Schema.String, mediaType: Schema.String, size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), sha256: Schema.String });
+const AttachmentUnavailable = Schema.TaggedStruct("AttachmentUnavailable", {});
+const AttachmentProduceInput = Schema.Struct({ text: Schema.String, mediaType: Schema.optionalKey(Schema.String) });
+const AttachmentProduceOutput = Schema.Struct({ file: AttachmentHandle });
 
 const everywhere = ["app", "mcp", "cli", "api"];
 
@@ -421,6 +427,44 @@ export const fixture = App.make({
       readOnly: true,
       output: Keys,
       run: () => Watchers.use((watchers) => Effect.map(watchers.watching, (keys) => ({ keys }))),
+    }),
+    Capability.make({
+      id: "fixture.attachment.inspect",
+      description: "Read an attachment and return its metadata and SHA-256 digest.",
+      audience: everywhere,
+      readOnly: true,
+      input: AttachmentInspectInput,
+      output: AttachmentInspectOutput,
+      failures: [AttachmentUnavailable],
+      run: ({ file, keep }) =>
+        Effect.gen(function* () {
+          const attachments = yield* Session.Attachments;
+          const attachment = yield* Effect.promise((signal) => attachments.get(file, { signal }));
+          if (attachment === undefined) return yield* Effect.fail(AttachmentUnavailable.make({}));
+          const bytes = yield* Effect.promise(async () => new Uint8Array(await new Response(attachment.body).arrayBuffer()));
+          if (keep === true) yield* Effect.promise(() => attachments.keep(file));
+          return { name: attachment.name, mediaType: attachment.mediaType, size: bytes.byteLength, sha256: attachment.sha256 ?? "" };
+        }),
+    }),
+    Capability.make({
+      id: "fixture.attachment.produce",
+      description: "Store text as a retained attachment and return its handle.",
+      audience: everywhere,
+      input: AttachmentProduceInput,
+      output: AttachmentProduceOutput,
+      run: ({ text, mediaType }) =>
+        Effect.gen(function* () {
+          const attachments = yield* Session.Attachments;
+          const meta = yield* Effect.promise((signal) =>
+            attachments.put({
+              name: "output.txt",
+              mediaType: mediaType ?? "text/plain",
+              body: new TextEncoder().encode(text),
+              signal,
+            }),
+          );
+          return { file: meta.handle };
+        }),
     }),
   ],
   events: [

@@ -243,6 +243,90 @@
     }
   },
   "capabilities": {
+    "aircon.diagnostics.attach": {
+      "description": "Attach a binary diagnostic bundle to the unit and return its metadata.",
+      "audience": [
+        "app",
+        "cli",
+        "mcp",
+        "api"
+      ],
+      "input": {
+        "properties": {
+          "file": {
+            "format": "acidcat-attachment",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "mediaType": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "mediaType",
+          "size",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "failures": {
+        "AttachmentUnavailable": {
+          "type": "object"
+        },
+        "Offline": {
+          "$ref": "#/$defs/Offline"
+        }
+      }
+    },
+    "aircon.diagnostics.capture": {
+      "description": "Capture a diagnostic snapshot as a retained attachment and return its handle.",
+      "audience": [
+        "app",
+        "cli",
+        "mcp",
+        "api"
+      ],
+      "output": {
+        "properties": {
+          "file": {
+            "format": "acidcat-attachment",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "failures": {
+        "Offline": {
+          "$ref": "#/$defs/Offline"
+        }
+      },
+      "readOnly": true
+    },
     "aircon.fan.set": {
       "description": "Set the fan speed.",
       "audience": [

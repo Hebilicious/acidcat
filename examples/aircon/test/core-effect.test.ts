@@ -21,7 +21,7 @@ import { bundledProgram } from "./bundled-program.ts";
 import { assertHelp } from "./help.ts";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { endsWith, run } from "./run.ts";
-import { assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertAttachments, assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import type { Run } from "./run.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -257,6 +257,10 @@ test("aircon serve and aircon mcp are capabilities of the Effect command line, a
 
 test("the command line of a server restores the status that it reads from standard input", async (context) => {
   await assertStatusRestoredFromStandardInput(context, [process.execPath, cliPath]);
+});
+
+test("aircon.diagnostics.attach and aircon.diagnostics.capture handle binary attachments locally and over HTTP on Effect", async (context) => {
+  await assertAttachments(context, [process.execPath, cliPath]);
 });
 
 test("aircon serve streams aircon.status.changed over HTTP WebSockets", async (context) => {

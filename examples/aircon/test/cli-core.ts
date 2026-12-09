@@ -12,6 +12,7 @@ import type { Run } from "./run.ts";
 import { endsWith } from "./run.ts";
 import type { Stoppable } from "./run.ts";
 import {
+  assertAttachments,
   assertReadingsFilters,
   assertReadingsPages,
   assertServeAndMcpAreCapabilitiesThatRunInTheProgram,
@@ -146,5 +147,9 @@ export function testCompiledCliCore(name: string, aircon: string): void {
 
   test(`aircon serve enforces per-capability auth (401/403) and rate-limit (429) without blocking public endpoints on ${name}`, async (context) => {
     await assertMixedVisibilityAuthAndRateLimit(context, [aircon]);
+  });
+
+  test(`aircon.diagnostics.attach and aircon.diagnostics.capture handle binary attachments locally and over HTTP on ${name}`, async (context) => {
+    await assertAttachments(context, [aircon]);
   });
 }

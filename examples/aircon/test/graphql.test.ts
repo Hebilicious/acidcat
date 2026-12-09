@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { assertMixedVisibilityHttpSurface } from "./server.ts";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
@@ -82,7 +83,7 @@ test("the HTTP surface is at /api, and a foreign origin is rejected", async () =
   const response = await api(new Request("http://localhost/api/capabilities", { headers: { "X-Request-Id": "gql-1" } }));
   assert.equal(response.headers.get("X-Request-Id"), "gql-1");
   const listed = CapabilityList.parse(await response.json());
-  assert.deepEqual(listed.map((entry) => entry.id), ["aircon.status.get", "aircon.status.report", "aircon.status.restore", "aircon.readings.list", "aircon.power.set", "aircon.mode.set", "aircon.temperature.set", "aircon.fan.set", "aircon.schedule.set"]);
+  assert.deepEqual(listed.map((entry) => entry.id), ["aircon.status.get", "aircon.status.report", "aircon.status.restore", "aircon.readings.list", "aircon.diagnostics.attach", "aircon.diagnostics.capture", "aircon.power.set", "aircon.mode.set", "aircon.temperature.set", "aircon.fan.set", "aircon.schedule.set"]);
   assert.equal((await post(api, "{ status { power } }", { Origin: "https://example.com" })).status, 403);
 });
 
@@ -213,4 +214,28 @@ test("the HTTP surface under /api answers CORS preflight and echoes Access-Contr
 test("the HTTP surface under /api supports mixed-visibility per-capability auth and rate-limiting", async () => {
   const api = graphqlApi({ unit: new Unit(), adminToken: "admin-secret", powerLimit: 1 });
   await assertMixedVisibilityHttpSurface(api);
+});
+
+test("attachDiagnostics and captureDiagnostics share attachments with /api/attachments", async () => {
+  const api = graphqlApi({ unit: new Unit() });
+  const payload = new Uint8Array([0x01, 0x02, 0xff, 0x10]);
+  const digest = createHash("sha256").update(payload).digest("hex");
+  const uploaded = await api(
+    new Request("http://localhost/api/attachments", {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream", "X-Attachment-Name": "diag.bin" },
+      body: payload,
+    }),
+  );
+  assert.equal(uploaded.status, 201);
+  const { handle } = z.object({ handle: z.string() }).parse(await uploaded.json());
+  const attached = await post(api, `mutation { attachDiagnostics(file: ${JSON.stringify(handle)}) { ... on DiagnosticBundle { name mediaType size sha256 } } }`);
+  assert.deepEqual(attached.body, {
+    data: { attachDiagnostics: { name: "diag.bin", mediaType: "application/octet-stream", size: payload.byteLength, sha256: digest } },
+  });
+  const captured = await post(api, "{ captureDiagnostics { ... on CapturedDiagnostics { file } } }");
+  const capturedHandle = z.object({ data: z.object({ captureDiagnostics: z.object({ file: z.string() }) }) }).parse(captured.body).data.captureDiagnostics.file;
+  const downloaded = await api(new Request(`http://localhost/api/attachments/${encodeURIComponent(capturedHandle)}`));
+  assert.equal(downloaded.status, 200);
+  assert.match(await downloaded.text(), /^power: off\n/);
 });

@@ -674,6 +674,16 @@ serveUntilCancelled({ "/api": api }, { path: "/var/lib/aircon/aircon.sock", sign
 const server = httpClient("http://localhost/api", { fetch: unixSocketFetch("/var/lib/aircon/aircon.sock") });
 ```
 
+## Attachments
+
+Capabilities exchange large binary data out of band with opaque string handles whose schema has `"format": "acidcat-attachment"` ([spec](../../spec/extensions/attachments.md)).
+
+- **Pluggable store.** Implement `AttachmentStore` (`put`, `get`, `head`, `delete`) using Web `ReadableStream<Uint8Array>` bodies to stream bytes directly to object storage such as Cloudflare R2 without buffering full binaries in memory. Use `memoryAttachmentStore()` for simple apps and tests.
+- **Sessions and handlers.** Pass `{ attachments, attachmentOwner, releaseAttachmentsOnClose }` to `createSession`. Inside a capability's `run(input, { attachments })`, call `attachments.get(handle)`, `attachments.head(handle)`, `attachments.put(...)` (retained by default), `attachments.keep(handle)` (marks a client-registered handle as retained), and `attachments.release(handle)`. Unretained handles are released automatically when the session closes.
+- **HTTP.** Pass `attachments: { store, maximumBytes, owner }` to `httpHandler` to serve `POST {base}/attachments` (raw binary upload with `X-Attachment-Name` and optional `X-Attachment-SHA256`), `GET`/`HEAD {base}/attachments/{handle}`, and idempotent `DELETE {base}/attachments/{handle}`. `httpClient` exposes `client.attachments` (`put`, `get`, `head`, `delete`).
+- **CLI.** Attachment input flags display `<file>`, stream a local path or raw binary standard input (`-`) into the session or forwarded HTTP server, and exit with code 3 when a file is unreadable.
+- **MCP.** Pass `attachments: { store, owner, maximumReadBytes }` to `mcpHandler` or `runMcpStdio` to serve `attachment://<handle>` through `resources/read`.
+
 ## Examples and tests
 
 - [`examples/aircon/core-ts`](../../examples/aircon/README.md) is an air conditioner built with this package. [`examples/aircon/apis`](../../examples/aircon/README.md#apis) builds GraphQL, Cap'n Web and Elysia APIs on it.

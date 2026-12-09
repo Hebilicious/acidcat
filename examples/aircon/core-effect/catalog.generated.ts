@@ -199,17 +199,41 @@ export const Status = app.withJsonSchema(
   { "$ref":"#/$defs/Status", $defs: { "FanSpeed": $def_FanSpeed, "Mode": $def_Mode, "Status": $def_Status } },
 );
 
-export const AirconFanSetInput = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "speed": FanSpeed }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
-  { "properties":{"speed":{"$ref":"#/$defs/FanSpeed"}},"required":["speed"],"type":"object", $defs: { "FanSpeed": $def_FanSpeed } },
+export const AirconDiagnosticsAttachInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "file": Schema.String.annotate({ "format": "acidcat-attachment" }).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })).check(Schema.isMaxCodePoints(128).annotate({ "expected": "a string with at most 128 code points" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  {"properties":{"file":{"format":"acidcat-attachment","maxLength":128,"minLength":1,"type":"string"}},"required":["file"],"type":"object"},
 );
-export type AirconFanSetInput = typeof AirconFanSetInput.Type;
+export type AirconDiagnosticsAttachInput = typeof AirconDiagnosticsAttachInput.Type;
+
+export const AirconDiagnosticsAttachOutput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "mediaType": Schema.String, "name": Schema.String, "sha256": Schema.String, "size": Schema.Int.check(Schema.isGreaterThanOrEqualTo(0).annotate({ "expected": "a value greater than or equal to 0" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  {"properties":{"mediaType":{"type":"string"},"name":{"type":"string"},"sha256":{"type":"string"},"size":{"minimum":0,"type":"integer"}},"required":["name","mediaType","size","sha256"],"type":"object"},
+);
+export type AirconDiagnosticsAttachOutput = typeof AirconDiagnosticsAttachOutput.Type;
+
+export const FailureAttachmentUnavailable = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "_tag": Schema.Literal("AttachmentUnavailable") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  {"type":"object"},
+);
+export type FailureAttachmentUnavailable = typeof FailureAttachmentUnavailable.Type;
 
 export const FailureOffline = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "since": Schema.optionalKey(Schema.String.annotate({ "format": "date-time" })), "_tag": Schema.Literal("Offline") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
   { "$ref":"#/$defs/Offline", $defs: { "Offline": $def_Offline } },
 );
 export type FailureOffline = typeof FailureOffline.Type;
+
+export const AirconDiagnosticsCaptureOutput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "file": Schema.String.annotate({ "format": "acidcat-attachment" }).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })).check(Schema.isMaxCodePoints(128).annotate({ "expected": "a string with at most 128 code points" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  {"properties":{"file":{"format":"acidcat-attachment","maxLength":128,"minLength":1,"type":"string"}},"required":["file"],"type":"object"},
+);
+export type AirconDiagnosticsCaptureOutput = typeof AirconDiagnosticsCaptureOutput.Type;
+
+export const AirconFanSetInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "speed": FanSpeed }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  { "properties":{"speed":{"$ref":"#/$defs/FanSpeed"}},"required":["speed"],"type":"object", $defs: { "FanSpeed": $def_FanSpeed } },
+);
+export type AirconFanSetInput = typeof AirconFanSetInput.Type;
 
 export const FailureUpToDate = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "version": Schema.String, "_tag": Schema.Literal("UpToDate") }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
@@ -300,6 +324,24 @@ export const AirconStatusChangedInput = app.withJsonSchema(
   {"properties":{},"type":"object"},
 );
 export type AirconStatusChangedInput = typeof AirconStatusChangedInput.Type;
+
+export const airconDiagnosticsAttach = {
+  id: "aircon.diagnostics.attach",
+  "description": "Attach a binary diagnostic bundle to the unit and return its metadata.",
+  "audience": ["app","cli","mcp","api"],
+  input: AirconDiagnosticsAttachInput,
+  output: AirconDiagnosticsAttachOutput,
+  failures: [FailureAttachmentUnavailable, FailureOffline],
+} as const;
+
+export const airconDiagnosticsCapture = {
+  id: "aircon.diagnostics.capture",
+  "description": "Capture a diagnostic snapshot as a retained attachment and return its handle.",
+  "readOnly": true,
+  "audience": ["app","cli","mcp","api"],
+  output: AirconDiagnosticsCaptureOutput,
+  failures: [FailureOffline],
+} as const;
 
 export const airconFanSet = {
   id: "aircon.fan.set",
@@ -428,7 +470,7 @@ export const airconStatusChanged = {
 } as const;
 
 export const declarations = {
-  capabilities: [airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconReadingsList, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
+  capabilities: [airconDiagnosticsAttach, airconDiagnosticsCapture, airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconReadingsList, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
   events: [airconStatusChanged],
 } as const;
 

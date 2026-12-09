@@ -3,8 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use acid_cat_core::cli::{CliFormats, CliOutput, CliUi, OutputDefault, OutputForm};
 use acid_cat_core::{
-    App, Application, Availability, CallFailure, Emitted, Kind, Outcome, Provider, RunResult,
-    Skill, fail, fail_call, lazy_provider,
+    App, Application, AttachmentPutInput, Availability, CallFailure, Emitted, Kind,
+    MemoryAttachmentStore, Outcome, Provider, RunResult, Skill, bytes_stream, fail, fail_call,
+    lazy_provider,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -15,12 +16,14 @@ use tokio::sync::{broadcast, watch};
 mod catalog;
 
 use catalog::{
+    AirconDiagnosticsAttachInput, AirconDiagnosticsAttachOutput, AirconDiagnosticsCaptureOutput,
     AirconFanSetInput, AirconMcpServeInput, AirconModeSetInput, AirconPowerSetInput,
     AirconReadingsListInput, AirconReadingsListInputWhereItem, AirconReadingsListOutput,
     AirconScheduleSetInput, AirconServerRunInput, AirconStatusExportInput,
-    AirconStatusRestoreInput, AirconTemperatureSetInput, Alert, FailureOffline,
-    FailureOfflineOrPoweredOff, FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed,
-    Mode, Offline, Reading, Schedule, Status,
+    AirconStatusRestoreInput, AirconTemperatureSetInput, Alert,
+    FailureAttachmentUnavailableOrOffline, FailureOffline, FailureOfflineOrPoweredOff,
+    FailureOfflineOrUpToDate, FailureOfflineOrWriteFailed, FanSpeed, Mode, Offline, Reading,
+    Schedule, Status,
 };
 
 pub struct Unit {
@@ -131,8 +134,8 @@ fn written(
 }
 
 fn serving(app: App<Unit>) -> App<Unit> {
-    use acid_cat_core::http::{HttpOptions, HttpSurface};
-    use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
+    use acid_cat_core::http::{HttpAttachments, HttpOptions, HttpSurface};
+    use acid_cat_core::mcp::{McpAttachments, McpStdioOptions, serve_stdio};
     use acid_cat_core::remote::{HeaderName, Listen, serve_until_cancelled};
     let skill = concat!(env!("CARGO_MANIFEST_DIR"), "/../mcp-skills/aircon");
     let skill = Skill::read_dir("aircon", skill)
@@ -145,6 +148,9 @@ fn serving(app: App<Unit>) -> App<Unit> {
                     let options = HttpOptions {
                         target: "api".into(),
                         base: "/api".into(),
+                        attachments: Some(HttpAttachments::new(Arc::new(
+                            MemoryAttachmentStore::new(),
+                        ))),
                         ..HttpOptions::default()
                     };
                     let api = if let Ok(admin_token) = std::env::var("AIRCON_ADMIN_TOKEN") {
@@ -202,6 +208,7 @@ fn serving(app: App<Unit>) -> App<Unit> {
             |AirconMcpServeInput { text_only }, call| async move {
                 let options = McpStdioOptions {
                     text_only: text_only.unwrap_or(false),
+                    attachments: Some(McpAttachments::new(Arc::new(MemoryAttachmentStore::new()))),
                     ..McpStdioOptions::new("aircon", "0.1.0")
                 };
                 serve_stdio(call.application(), call.context_arc(), options).await;
@@ -379,6 +386,46 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
                 })
             },
         ))
+        .capability(catalog::aircon_diagnostics_attach::<Unit>().run(
+            |AirconDiagnosticsAttachInput { file }, call| async move {
+                if !call.context().is_online() {
+                    return fail(OFFLINE.into());
+                }
+                let Some(attachment) = call.attachments().get(&file).await? else {
+                    return fail(FailureAttachmentUnavailableOrOffline::AttachmentUnavailable {});
+                };
+                let meta = attachment.meta.clone();
+                let bytes = attachment.read_all().await?;
+                Ok(AirconDiagnosticsAttachOutput {
+                    name: meta.name,
+                    media_type: meta.media_type,
+                    size: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+                    sha256: meta.sha256.unwrap_or_default(),
+                })
+            },
+        ))
+        .capability(
+            catalog::aircon_diagnostics_capture::<Unit>().run(|(), call| async move {
+                let unit = call.context();
+                if !unit.is_online() {
+                    return fail(OFFLINE.into());
+                }
+                let bytes = report(&unit.status.borrow()).into_bytes();
+                let size = bytes.len() as u64;
+                let meta = call
+                    .attachments()
+                    .put(AttachmentPutInput {
+                        name: Some("diagnostics.txt".into()),
+                        media_type: Some("text/plain".into()),
+                        body: bytes_stream(bytes),
+                        size: Some(size),
+                        max_bytes: None,
+                        expected_sha256: None,
+                    })
+                    .await?;
+                Ok(AirconDiagnosticsCaptureOutput { file: meta.handle })
+            }),
+        )
         .capability(catalog::aircon_power_set::<Unit>().run(
             |AirconPowerSetInput { on }, call| async move {
                 let unit = call.context();

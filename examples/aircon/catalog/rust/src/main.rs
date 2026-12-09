@@ -83,6 +83,7 @@ fn aircon_catalog() -> Catalog {
     );
     let alert = catalog.r#type("Alert", json!({ "enum": ["filter", "frost"] }));
     let hour = json!({ "type": "integer", "minimum": 0, "maximum": 23 });
+    let attachment_handle = json!({ "type": "string", "minLength": 1, "maxLength": 128, "format": "acidcat-attachment" });
     let schedule = catalog.r#type(
         "Schedule",
         json!({
@@ -234,7 +235,7 @@ fn aircon_catalog() -> Catalog {
         })
         .capability("aircon.readings.list", Capability {
             description: "List the readings of the unit, one each hour of the last day, the oldest first.".into(),
-            audience: controls,
+            audience: controls.clone(),
             read_only: true,
             input: Some(json!({
                 "type": "object",
@@ -252,6 +253,31 @@ fn aircon_catalog() -> Catalog {
                     "nextCursor": { "type": ["string", "null"] }
                 }
             })),
+            ..Capability::default()
+        })
+        .capability("aircon.diagnostics.attach", Capability {
+            description: "Attach a binary diagnostic bundle to the unit and return its metadata.".into(),
+            audience: controls.clone(),
+            input: Some(json!({ "type": "object", "required": ["file"], "properties": { "file": attachment_handle } })),
+            output: Some(json!({
+                "type": "object",
+                "required": ["name", "mediaType", "size", "sha256"],
+                "properties": {
+                    "name": { "type": "string" },
+                    "mediaType": { "type": "string" },
+                    "size": { "type": "integer", "minimum": 0 },
+                    "sha256": { "type": "string" }
+                }
+            })),
+            failures: vec![("AttachmentUnavailable".into(), json!({ "type": "object" })), ("Offline".into(), offline.clone())],
+            ..Capability::default()
+        })
+        .capability("aircon.diagnostics.capture", Capability {
+            description: "Capture a diagnostic snapshot as a retained attachment and return its handle.".into(),
+            audience: controls,
+            read_only: true,
+            output: Some(json!({ "type": "object", "required": ["file"], "properties": { "file": attachment_handle } })),
+            failures: offline_only(),
             ..Capability::default()
         })
         .capability("aircon.server.run", Capability {

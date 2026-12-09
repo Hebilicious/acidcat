@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -160,6 +162,7 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 					opts := httpapi.DefaultOptions()
 					opts.Target = "api"
 					opts.Base = "/api"
+					opts.Attachments = &httpapi.AttachmentsOptions{Store: acidcat.NewMemoryAttachmentStore()}
 					var apiSurf *httpapi.Surface[*Unit]
 					if adminToken := os.Getenv("AIRCON_ADMIN_TOKEN"); adminToken != "" {
 						powerLimit, _ := strconv.Atoi(os.Getenv("AIRCON_POWER_LIMIT"))
@@ -206,6 +209,7 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 					if in.TextOnly != nil {
 						opts.TextOnly = *in.TextOnly
 					}
+					opts.Attachments = &mcp.AttachmentsOptions{Store: acidcat.NewMemoryAttachmentStore()}
 					mcp.ServeStdio(call.Application(), call.Context(), opts)
 					return acidcat.NoOutput{}, nil
 				}),
@@ -398,6 +402,50 @@ func buildAircon() (*acidcat.Application[*Unit], *cli.CLIOutput) {
 					next = acidcat.Some(strconv.Itoa(first + limit))
 				}
 				return catalog.AirconReadingsListOutput{Items: items, NextCursor: next}, nil
+			}),
+		).
+		Capability(
+			catalog.AirconDiagnosticsAttach[*Unit]().Run(func(ctx context.Context, in catalog.AirconDiagnosticsAttachInput, call *acidcat.Call[*Unit, catalog.FailureAttachmentUnavailableOrOffline]) (catalog.AirconDiagnosticsAttachOutput, error) {
+				if !call.Context().isOnline() {
+					return catalog.AirconDiagnosticsAttachOutput{}, call.Fail(catalog.Offline{})
+				}
+				att, err := call.Attachments().Get(ctx, in.File)
+				if err != nil {
+					return catalog.AirconDiagnosticsAttachOutput{}, err
+				}
+				if att == nil {
+					return catalog.AirconDiagnosticsAttachOutput{}, call.Fail(catalog.AttachmentUnavailable{})
+				}
+				defer att.Body.Close()
+				raw, err := io.ReadAll(att.Body)
+				if err != nil {
+					return catalog.AirconDiagnosticsAttachOutput{}, err
+				}
+				return catalog.AirconDiagnosticsAttachOutput{
+					Name:      att.Name,
+					MediaType: att.MediaType,
+					Size:      int64(len(raw)),
+					Sha256:    att.SHA256,
+				}, nil
+			}),
+		).
+		Capability(
+			catalog.AirconDiagnosticsCapture[*Unit]().Run(func(ctx context.Context, _ acidcat.NoInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (catalog.AirconDiagnosticsCaptureOutput, error) {
+				if !call.Context().isOnline() {
+					return catalog.AirconDiagnosticsCaptureOutput{}, call.Fail(catalog.Offline{})
+				}
+				raw := []byte(reportText(call.Context().status.Get()))
+				n := int64(len(raw))
+				meta, err := call.Attachments().Put(ctx, acidcat.AttachmentPutInput{
+					Name:      "diagnostics.txt",
+					MediaType: "text/plain",
+					Body:      bytes.NewReader(raw),
+					Size:      &n,
+				})
+				if err != nil {
+					return catalog.AirconDiagnosticsCaptureOutput{}, err
+				}
+				return catalog.AirconDiagnosticsCaptureOutput{File: meta.Handle}, nil
 			}),
 		).
 		Capability(
