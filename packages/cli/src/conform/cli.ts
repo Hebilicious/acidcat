@@ -17,6 +17,7 @@ const USAGES: { readonly [id: string]: string } = {
   "fixture.document": "fixture document --text <string>",
   "fixture.echo": "fixture echo --text <string>",
   "fixture.flags": "fixture flags --mode <fast|slow> [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
+  "fixture.guard": "fixture guard --kind <unauthenticated|forbidden|rate-limited> [--retryAfterSeconds <integer>]",
   "fixture.held": "fixture held",
   "fixture.hold": "fixture hold --key <string> [--marker <string>]",
   "fixture.note": "fixture note --text <string> [--loud]",
@@ -34,6 +35,7 @@ const USAGES: { readonly [id: string]: string } = {
 const EVENT_USAGES: { readonly [id: string]: string } = {
   "fixture.broken": "watch fixture.broken [--cursor <string>] [--max-age-ms <integer>]",
   "fixture.echoes": "watch fixture.echoes '<json>' [--cursor <string>] [--max-age-ms <integer>]",
+  "fixture.guarded": "watch fixture.guarded --kind <unauthenticated|forbidden|rate-limited> [--retryAfterSeconds <integer>] [--cursor <string>] [--max-age-ms <integer>]",
   "fixture.ticks": "watch fixture.ticks --count <integer> [--gap <integer>] [--key <string>] [--cursor <string>] [--max-age-ms <integer>]",
   "fixture.watch": "watch fixture.watch --key <string> [--marker <string>] [--cursor <string>] [--max-age-ms <integer>]",
 };
@@ -234,6 +236,26 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const result = await run(signal, "fixture", "crash");
       expectEqual(result.code, 5, "exit code");
       expect(/"kind":"internal"/.test(result.stderr), "standard error must contain the call failure");
+    });
+    for (const [kind, code] of [
+      ["unauthenticated", 6],
+      ["forbidden", 7],
+      ["rate-limited", 8],
+    ] as const) {
+      check(`a ${kind} capability call goes to standard error with exit code ${code}`, `${RULE}#outcomes`, async (signal) => {
+        const result = await run(signal, "fixture", "guard", "--kind", kind);
+        expectEqual(result.code, code, "exit code");
+        expectEqual(result.stdout, "", "standard output");
+        expectEqual(memberOf(parseJson(result.stderr), "kind"), kind, "kind on standard error");
+      });
+    }
+    check("a rate-limited capability call with retryAfterSeconds writes retryAfterSeconds on standard error with exit code 8", `${RULE}#outcomes`, async (signal) => {
+      const result = await run(signal, "fixture", "guard", "--kind", "rate-limited", "--retryAfterSeconds", "60");
+      expectEqual(result.code, 8, "exit code");
+      expectEqual(result.stdout, "", "standard output");
+      const parsed = parseJson(result.stderr);
+      expectEqual(memberOf(parsed, "kind"), "rate-limited", "kind on standard error");
+      expectEqual(memberOf(parsed, "retryAfterSeconds"), 60, "retryAfterSeconds on standard error");
     });
     for (const [name, args, code] of [
       ["an unknown command has exit code 2", ["nothing"], 2],
@@ -708,6 +730,26 @@ function checkWatch(check: Define, command: readonly string[]): void {
     expectEqual(result.code, 5, "exit code");
     expectEqual(occurrencesIn(result.stdout, "fixture.broken").map((occurrence) => occurrence.data), [{ n: 1 }], "the data of the occurrences");
     expect(/"kind":"internal"/.test(result.stderr), `standard error must contain the call failure internal, got ${JSON.stringify(result.stderr)}`);
+  });
+  for (const [kind, code] of [
+    ["unauthenticated", 6],
+    ["forbidden", 7],
+    ["rate-limited", 8],
+  ] as const) {
+    check(`watch failing before start with ${kind} writes ${kind} to standard error with exit code ${code}`, EVENTS, async (signal) => {
+      const result = await run(signal, "watch", "fixture.guarded", "--kind", kind);
+      expectEqual(result.code, code, "exit code");
+      expectEqual(result.stdout, "", "standard output");
+      expectEqual(memberOf(parseJson(result.stderr), "kind"), kind, "kind on standard error");
+    });
+  }
+  check("watch failing before start with rate-limited and retryAfterSeconds writes retryAfterSeconds on standard error with exit code 8", EVENTS, async (signal) => {
+    const result = await run(signal, "watch", "fixture.guarded", "--kind", "rate-limited", "--retryAfterSeconds", "60");
+    expectEqual(result.code, 8, "exit code");
+    expectEqual(result.stdout, "", "standard output");
+    const parsed = parseJson(result.stderr);
+    expectEqual(memberOf(parsed, "kind"), "rate-limited", "kind on standard error");
+    expectEqual(memberOf(parsed, "retryAfterSeconds"), 60, "retryAfterSeconds on standard error");
   });
   check("watch of an event outside the target fails as unknown-capability with exit code 2, also with --help", EVENTS, async (signal) => {
     for (const args of [["watch", "fixture.secret"], ["watch", "fixture.secret", "--help"]]) {

@@ -7,21 +7,32 @@ import type { Context, Unit } from "../core-ts/aircon.ts";
 export interface ApiOptions {
   readonly unit: Unit;
   readonly allowedOrigins?: readonly string[] | undefined;
+  readonly adminToken?: string | undefined;
+  readonly powerLimit?: number | undefined;
 }
 
 export const openSession = (options: ApiOptions): Session<Context> =>
   createSession(aircon, { target: "api", context: { unit: options.unit } });
 
-export const httpSurface = (options: ApiOptions, base: string) =>
-  httpHandler(aircon, {
+export const httpSurface = (options: ApiOptions, base: string) => {
+  if (options.adminToken !== undefined) {
+    options.unit.adminToken = options.adminToken;
+    options.unit.powerLimit = options.powerLimit;
+  }
+  return httpHandler(aircon, {
     allowedOrigins: options.allowedOrigins ?? [],
-    context: { unit: options.unit },
+    createContext: (request): Context => {
+      const auth = request.headers.get("Authorization") ?? "";
+      return { unit: options.unit, role: auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : undefined };
+    },
     base,
-    onResponse: ({ request, headers }) => {
+    onResponse: ({ request, status, headers }) => {
       const requestId = request.headers.get("X-Request-Id");
       if (requestId !== null) headers.set("X-Request-Id", requestId);
+      if (status === 401) headers.set("WWW-Authenticate", 'Bearer realm="aircon"');
     },
   });
+};
 
 /** True if the request comes from an origin that the API does not allow (spec/surfaces/README.md#remote-surfaces). */
 export function foreignOrigin(request: Request, options: ApiOptions): boolean {

@@ -787,3 +787,271 @@ async fn http_and_mcp_on_response_and_dynamic_client_headers_propagate_bookmarks
 
     served.close().await;
 }
+
+#[tokio::test]
+async fn mixed_visibility_target_returns_401_403_429_per_capability_without_blocking_public_or_tools_list()
+ {
+    use std::sync::Mutex;
+
+    use acid_cat_core::http::HttpClient;
+    use acid_cat_core::remote::{HeaderValue, serve};
+
+    struct RequestAuth {
+        role: Option<String>,
+    }
+
+    #[derive(serde::Serialize, schemars::JsonSchema)]
+    struct Pong {
+        ok: bool,
+    }
+
+    let mixed_app = App::new()
+        .description("Mixed visibility target.")
+        .target("api", ["http"])
+        .target("mcp", ["mcp"])
+        .capability(
+            acid_cat_core::Capability::<RequestAuth>::new("mixed.public", "Public capability.")
+                .audience(["api", "mcp"])
+                .read_only()
+                .output::<Pong>()
+                .run(|(), _| async move { Ok(Pong { ok: true }) }),
+        )
+        .capability(
+            acid_cat_core::Capability::<RequestAuth>::new("mixed.me", "Authenticated capability.")
+                .audience(["api", "mcp"])
+                .output::<Pong>()
+                .run(|(), call| async move {
+                    if call.context().role.is_none() {
+                        return acid_cat_core::fail_call(acid_cat_core::CallFailure::new(
+                            acid_cat_core::Kind::Unauthenticated,
+                            "Authentication required.",
+                        ));
+                    }
+                    Ok(Pong { ok: true })
+                }),
+        )
+        .capability(
+            acid_cat_core::Capability::<RequestAuth>::new("mixed.admin", "Admin-only capability.")
+                .audience(["api", "mcp"])
+                .output::<Pong>()
+                .run(|(), call| async move {
+                    match call.context().role.as_deref() {
+                        None => acid_cat_core::fail_call(acid_cat_core::CallFailure::new(
+                            acid_cat_core::Kind::Unauthenticated,
+                            "Authentication required.",
+                        )),
+                        Some("admin") => Ok(Pong { ok: true }),
+                        Some(_) => acid_cat_core::fail_call(acid_cat_core::CallFailure::new(
+                            acid_cat_core::Kind::Forbidden,
+                            "Admin role required.",
+                        )),
+                    }
+                }),
+        )
+        .capability(
+            acid_cat_core::Capability::<RequestAuth>::new(
+                "mixed.limited",
+                "Rate-limited capability.",
+            )
+            .audience(["api", "mcp"])
+            .output::<Pong>()
+            .run(|(), _| async move {
+                acid_cat_core::fail_call(
+                    acid_cat_core::CallFailure::new(
+                        acid_cat_core::Kind::RateLimited,
+                        "Too many requests.",
+                    )
+                    .with_retry_after_seconds(30),
+                )
+            }),
+        )
+        .build()
+        .expect("mixed app conforms");
+
+    let make_context = |parts: &http::request::Parts| {
+        let role = parts
+            .headers
+            .get(http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .map(str::to_owned);
+        std::future::ready(Ok::<_, Refusal>(RequestAuth { role }))
+    };
+
+    let hook = |_parts: &http::request::Parts,
+                status: http::StatusCode,
+                _ctx: &RequestAuth,
+                headers: &mut http::HeaderMap| {
+        if status == http::StatusCode::UNAUTHORIZED {
+            headers.insert(
+                http::header::WWW_AUTHENTICATE,
+                HeaderValue::from_static("Bearer realm=\"api\""),
+            );
+        }
+    };
+
+    let http = HttpSurface::with_request_context(
+        mixed_app.clone(),
+        make_context,
+        HttpOptions {
+            base: "/api".into(),
+            ..HttpOptions::default()
+        },
+    )
+    .on_response(hook);
+    let mcp = McpSurface::with_request_context(
+        mixed_app,
+        make_context,
+        McpOptions::new("mixed", "0.0.0"),
+    )
+    .on_response(hook);
+
+    let served = serve(
+        "127.0.0.1:0".parse().unwrap(),
+        vec![
+            ("/api".into(), Arc::new(http)),
+            ("/mcp".into(), Arc::new(mcp.clone())),
+        ],
+    )
+    .await
+    .unwrap();
+
+    let last_headers = Arc::new(Mutex::new((http::StatusCode::OK, http::HeaderMap::new())));
+    let captured = last_headers.clone();
+    let token = Arc::new(Mutex::new(Option::<String>::None));
+    let token_read = token.clone();
+    let client = HttpClient::new(&format!("{}/api", served.url()))
+        .unwrap()
+        .dynamic_headers(move || {
+            token_read
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|t| vec![("Authorization".into(), format!("Bearer {t}"))])
+                .unwrap_or_default()
+        })
+        .on_response(move |status, headers| {
+            *captured.lock().unwrap() = (status, headers.clone());
+        });
+
+    assert_eq!(client.capabilities().await.unwrap().len(), 4);
+    assert_eq!(
+        client.invoke("mixed.public", &json!({})).await,
+        acid_cat_core::Outcome::Value(json!({ "ok": true }))
+    );
+
+    match client.invoke("mixed.me", &json!({})).await {
+        acid_cat_core::Outcome::CallFailure(cf) => {
+            assert_eq!(cf.kind, acid_cat_core::Kind::Unauthenticated)
+        }
+        other => panic!("expected unauthenticated, got {other:?}"),
+    }
+    assert_eq!(
+        last_headers.lock().unwrap().0,
+        http::StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        last_headers.lock().unwrap().1[http::header::WWW_AUTHENTICATE],
+        "Bearer realm=\"api\""
+    );
+
+    *token.lock().unwrap() = Some("user".into());
+    assert_eq!(
+        client.invoke("mixed.me", &json!({})).await,
+        acid_cat_core::Outcome::Value(json!({ "ok": true }))
+    );
+    match client.invoke("mixed.admin", &json!({})).await {
+        acid_cat_core::Outcome::CallFailure(cf) => {
+            assert_eq!(cf.kind, acid_cat_core::Kind::Forbidden)
+        }
+        other => panic!("expected forbidden, got {other:?}"),
+    }
+    assert_eq!(last_headers.lock().unwrap().0, http::StatusCode::FORBIDDEN);
+
+    *token.lock().unwrap() = Some("admin".into());
+    assert_eq!(
+        client.invoke("mixed.admin", &json!({})).await,
+        acid_cat_core::Outcome::Value(json!({ "ok": true }))
+    );
+
+    match client.invoke("mixed.limited", &json!({})).await {
+        acid_cat_core::Outcome::CallFailure(cf) => {
+            assert_eq!(cf.kind, acid_cat_core::Kind::RateLimited);
+            assert_eq!(cf.retry_after_seconds, Some(30));
+        }
+        other => panic!("expected rate-limited, got {other:?}"),
+    }
+    assert_eq!(
+        last_headers.lock().unwrap().0,
+        http::StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        last_headers.lock().unwrap().1[http::header::RETRY_AFTER],
+        "30"
+    );
+
+    let list_response = mcp
+        .handle(request_body(
+            Request::post("/mcp")
+                .header("content-type", "application/json")
+                .header("mcp-protocol-version", "2026-07-28")
+                .header("mcp-method", "tools/list")
+                .body(Full::new(bytes::Bytes::from(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/list",
+                        "params": { "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } }
+                    })
+                    .to_string(),
+                )))
+                .unwrap(),
+        ))
+        .await;
+    assert_eq!(list_response.status(), 200);
+    let listed: Value = serde_json::from_slice(
+        &list_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 4);
+
+    let limited_mcp = mcp
+        .handle(request_body(
+            Request::post("/mcp")
+                .header("content-type", "application/json")
+                .header("mcp-protocol-version", "2026-07-28")
+                .header("mcp-method", "tools/call")
+                .header("mcp-name", "mixed.limited")
+                .body(Full::new(bytes::Bytes::from(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "mixed.limited",
+                            "arguments": {},
+                            "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
+                        }
+                    })
+                    .to_string(),
+                )))
+                .unwrap(),
+        ))
+        .await;
+    assert_eq!(limited_mcp.status(), 200);
+    let mcp_body: Value =
+        serde_json::from_slice(&limited_mcp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(mcp_body["result"]["isError"], true);
+    let tool_err: Value =
+        serde_json::from_str(mcp_body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(tool_err["kind"], "rate-limited");
+    assert_eq!(tool_err["retryAfterSeconds"], 30);
+
+    served.close().await;
+}

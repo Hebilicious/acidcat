@@ -163,9 +163,9 @@ impl HttpClient {
     /// The capabilities of the target of the server, with their availability: `GET {base}/capabilities`.
     pub async fn capabilities(&self) -> Result<Vec<(String, Availability)>, CallFailure> {
         let answer = self.send(Method::GET, "/capabilities", None, None).await?;
-        let (status, body) = read(answer).await?;
+        let (status, retry_after, body) = read(answer).await?;
         if status != 200 {
-            return Err(call_failure(&body));
+            return Err(call_failure(&body, retry_after.as_deref()));
         }
         parse_capability_list(&body)
     }
@@ -177,9 +177,9 @@ impl HttpClient {
             path_segment(id)
         );
         let answer = self.send(Method::GET, &path, None, None).await?;
-        let (status, body) = read(answer).await?;
+        let (status, retry_after, body) = read(answer).await?;
         if status != 200 {
-            return Err(call_failure(&body));
+            return Err(call_failure(&body, retry_after.as_deref()));
         }
         Ok(body)
     }
@@ -207,12 +207,12 @@ impl HttpClient {
             Ok(answer) => answer,
             Err(failure) => return Outcome::CallFailure(failure),
         };
-        let (status, body) = match read(answer).await {
+        let (status, retry_after, body) = match read(answer).await {
             Ok(read) => read,
             Err(failure) => return Outcome::CallFailure(failure),
         };
         if status != 200 {
-            return Outcome::CallFailure(call_failure(&body));
+            return Outcome::CallFailure(call_failure(&body, retry_after.as_deref()));
         }
         match (body.get("ok"), body.get("value"), body.get("error")) {
             (Some(Value::Bool(true)), Some(value), _) => Outcome::Value(value.clone()),
@@ -253,8 +253,8 @@ impl HttpClient {
     ) -> Result<Incoming, CallFailure> {
         let answer = self.send(method, path, body, last_event_id).await?;
         if answer.status() != 200 {
-            let (_, body) = read(answer).await?;
-            return Err(call_failure(&body));
+            let (_, retry_after, body) = read(answer).await?;
+            return Err(call_failure(&body, retry_after.as_deref()));
         }
         let media_type = answer
             .headers()
@@ -711,8 +711,15 @@ fn path_segment(id: &str) -> String {
         .collect()
 }
 
-async fn read(answer: http::Response<Incoming>) -> Result<(u16, Value), CallFailure> {
+async fn read(
+    answer: http::Response<Incoming>,
+) -> Result<(u16, Option<String>, Value), CallFailure> {
     let status = answer.status().as_u16();
+    let retry_after = answer
+        .headers()
+        .get(header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     let mut body = answer.into_body();
     let mut bytes = Vec::new();
     while let Some(frame) = body.frame().await {
@@ -725,11 +732,29 @@ async fn read(answer: http::Response<Incoming>) -> Result<(u16, Value), CallFail
         }
     }
     let json = serde_json::from_slice(&bytes).map_err(|_| not_an_answer())?;
-    Ok((status, json))
+    Ok((status, retry_after, json))
 }
 
-fn call_failure(body: &Value) -> CallFailure {
-    serde_json::from_value(body.clone()).unwrap_or_else(|_| not_an_answer())
+fn parse_retry_after_header(value: Option<&str>) -> Option<u64> {
+    let trimmed = value?.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    trimmed.parse::<u64>().ok()
+}
+
+fn call_failure(body: &Value, retry_after_header: Option<&str>) -> CallFailure {
+    let Ok(mut failure) = serde_json::from_value::<CallFailure>(body.clone()) else {
+        return not_an_answer();
+    };
+    failure.retry_after_seconds = failure.effective_retry_after_seconds().or_else(|| {
+        failure
+            .kind
+            .supports_retry_after()
+            .then(|| parse_retry_after_header(retry_after_header))
+            .flatten()
+    });
+    failure
 }
 
 fn not_an_answer() -> CallFailure {
@@ -843,7 +868,7 @@ impl<T, F: Fn(&str) -> Result<T, CallFailure>> Reader<T, F> {
             "complete" => self.ended = true,
             "error" => {
                 let failure = serde_json::from_str::<Value>(&data)
-                    .map(|body| call_failure(&body))
+                    .map(|body| call_failure(&body, None))
                     .unwrap_or_else(|_| not_an_answer());
                 self.ready.push_back(Err(failure));
                 self.ended = true;

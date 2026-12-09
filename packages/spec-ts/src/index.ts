@@ -105,6 +105,24 @@ export type CallFailureKind = (typeof CALL_FAILURE_KINDS)[number];
 export interface CallFailure {
   readonly kind: CallFailureKind;
   readonly message: string;
+  readonly retryAfterSeconds?: number | undefined;
+}
+
+export interface CallFailureOptions {
+  readonly retryAfterSeconds?: number | undefined;
+}
+
+export const supportsRetryAfter = (kind: CallFailureKind): boolean => kind === "rate-limited" || kind === "unavailable";
+
+export const normalizeRetryAfterSeconds = (kind: CallFailureKind, seconds: unknown): number | undefined =>
+  supportsRetryAfter(kind) && typeof seconds === "number" && Number.isSafeInteger(seconds) && seconds >= 0 ? seconds : undefined;
+
+export function parseRetryAfterHeader(value: string | null | undefined): number | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
 export type Result<Value, Failure> =
@@ -117,23 +135,59 @@ export const ok = <Value>(value: Value): Result<Value, never> => ({ ok: true, va
 
 export const fail = <const Failure extends { readonly _tag: string }>(failure: Failure): Result<never, Failure> => ({ ok: false, error: failure });
 
-export const callFailure = (kind: CallFailureKind, message: string): CallFailure => ({ kind, message });
+export function callFailure(kind: CallFailureKind, message: string, options?: CallFailureOptions): CallFailure {
+  const retryAfter = options?.retryAfterSeconds;
+  if (retryAfter !== undefined) {
+    if (typeof retryAfter !== "number" || !Number.isSafeInteger(retryAfter) || retryAfter < 0) {
+      throw new RangeError("retryAfterSeconds must be a non-negative integer.");
+    }
+    if (supportsRetryAfter(kind)) return { kind, message, retryAfterSeconds: retryAfter };
+  }
+  return { kind, message };
+}
+
+export function normalizeCallFailure(failure: CallFailure): CallFailure {
+  const retryAfter = normalizeRetryAfterSeconds(failure.kind, failure.retryAfterSeconds);
+  return retryAfter === undefined ? { kind: failure.kind, message: failure.message } : { kind: failure.kind, message: failure.message, retryAfterSeconds: retryAfter };
+}
+
+export function callFailureJson(failure: CallFailure): JsonObject {
+  const retryAfter = normalizeRetryAfterSeconds(failure.kind, failure.retryAfterSeconds);
+  return retryAfter === undefined ? { kind: failure.kind, message: failure.message } : { kind: failure.kind, message: failure.message, retryAfterSeconds: retryAfter };
+}
+
+export function parseCallFailure(value: unknown, retryAfterHeader?: string | null): CallFailure | undefined {
+  if (!isJsonObject(value) || !isCallFailureKindValue(value["kind"]) || typeof value["message"] !== "string") return undefined;
+  const kind = value["kind"];
+  const rawRetry = value["retryAfterSeconds"];
+  let retryAfter: number | undefined;
+  if (rawRetry !== undefined) {
+    if (typeof rawRetry !== "number" || !Number.isSafeInteger(rawRetry) || rawRetry < 0) return undefined;
+    retryAfter = supportsRetryAfter(kind) ? rawRetry : undefined;
+  } else if (supportsRetryAfter(kind)) {
+    retryAfter = parseRetryAfterHeader(retryAfterHeader);
+  }
+  return retryAfter === undefined ? { kind, message: value["message"] } : { kind, message: value["message"], retryAfterSeconds: retryAfter };
+}
 
 export const isCallFailure = (outcome: Outcome<unknown, unknown>): outcome is CallFailure => !("ok" in outcome);
 
 /** The JavaScript error for a call failure (spec/surfaces/typescript.md#handles). */
 export class CallFailureError extends Error {
   readonly kind: CallFailureKind;
+  readonly retryAfterSeconds?: number | undefined;
 
   constructor(failure: CallFailure) {
     super(failure.message);
     this.kind = failure.kind;
+    const retryAfter = normalizeRetryAfterSeconds(failure.kind, failure.retryAfterSeconds);
+    if (retryAfter !== undefined) this.retryAfterSeconds = retryAfter;
     this.name = failure.kind === "cancelled" ? "AbortError" : failure.kind === "invalid-input" ? "TypeError" : "Error";
   }
 }
 
 /** The kinds of call failure that a subscription can fail with before its first occurrence, in order of precedence. */
-export const SUBSCRIBE_FAILURE_KINDS = ["cancelled", "unknown-capability", "invalid-input", "internal"] as const;
+export const SUBSCRIBE_FAILURE_KINDS = CALL_FAILURE_KINDS;
 
 export interface Occurrence<Payload = unknown> {
   readonly eventId: string;
@@ -955,7 +1009,7 @@ export function sseMessage(fields: { readonly event?: string | undefined; readon
 export const httpEventMessage = {
   next: (occurrence: Occurrence): string => sseMessage({ event: "next", id: occurrence.cursor, data: JSON.stringify(occurrence) }),
   complete: (): string => sseMessage({ event: "complete", data: "" }),
-  error: (failure: CallFailure): string => sseMessage({ event: "error", data: JSON.stringify({ kind: failure.kind, message: failure.message }) }),
+  error: (failure: CallFailure): string => sseMessage({ event: "error", data: JSON.stringify(callFailureJson(failure)) }),
   keepalive: (): string => ":\n\n",
 } as const;
 
@@ -1154,9 +1208,8 @@ export function parseHttpWsServerMessage(text: string): HttpWsServerMessage | un
     return isOccurrence(payload) ? { type: "next", id, payload } : undefined;
   }
   if (type === "error") {
-    const payload = parsed["payload"];
-    if (!isJsonObject(payload) || !isCallFailureKindValue(payload["kind"]) || typeof payload["message"] !== "string") return undefined;
-    return { type: "error", id, payload: callFailure(payload["kind"], payload["message"]) };
+    const failure = parseCallFailure(parsed["payload"]);
+    return failure === undefined ? undefined : { type: "error", id, payload: failure };
   }
   return undefined;
 }
@@ -1169,7 +1222,7 @@ export const httpWsServerMessage = {
   subscribed: (id: string): string => JSON.stringify({ type: "subscribed", id }),
   next: (id: string, occurrence: Occurrence): string => JSON.stringify({ type: "next", id, payload: occurrence }),
   complete: (id: string): string => JSON.stringify({ type: "complete", id }),
-  error: (id: string, failure: CallFailure): string => JSON.stringify({ type: "error", id, payload: { kind: failure.kind, message: failure.message } }),
+  error: (id: string, failure: CallFailure): string => JSON.stringify({ type: "error", id, payload: callFailureJson(failure) }),
 } as const;
 
 /** Format client messages of the HTTP WebSocket events protocol (spec/surfaces/http.md#websocket-events). */
@@ -1249,8 +1302,12 @@ export function mergeVaryHeader(existing: string | null, additions: readonly str
 }
 
 export function mcpSubscribeError(failure: CallFailure): { readonly code: number; readonly message: string; readonly data?: JsonObject } {
+  const retryAfter = normalizeRetryAfterSeconds(failure.kind, failure.retryAfterSeconds);
+  const retryData = retryAfter === undefined ? {} : { retryAfterSeconds: retryAfter };
   if (failure.kind === "unknown-capability") return { code: MCP_EVENT_ERRORS.notFound, message: failure.message, data: { kind: "event" } };
-  if (failure.kind === "unavailable") return { code: MCP_EVENT_ERRORS.internal, message: failure.message, data: { kind: "unavailable" } };
+  if (failure.kind === "unauthenticated" || failure.kind === "forbidden") return { code: MCP_EVENT_ERRORS.forbidden, message: failure.message, data: { kind: failure.kind } };
+  if (failure.kind === "rate-limited") return { code: MCP_EVENT_ERRORS.resourceExhausted, message: failure.message, data: { kind: "rate-limited", ...retryData } };
+  if (failure.kind === "unavailable") return { code: MCP_EVENT_ERRORS.internal, message: failure.message, data: { kind: "unavailable", ...retryData } };
   if (failure.kind === "invalid-input") return { code: MCP_EVENT_ERRORS.invalidParams, message: failure.message };
   return { code: MCP_EVENT_ERRORS.internal, message: failure.message };
 }
@@ -2020,7 +2077,7 @@ export interface McpToolResult {
 /** The MCP tool result for an outcome that is not `unknown-capability`. */
 export function mcpToolResult(outcome: Outcome<unknown, unknown>, hasOutputSchema: boolean): McpToolResult {
   const text = (value: unknown) => [{ type: "text", text: JSON.stringify(value) }] as const;
-  if (isCallFailure(outcome)) return { content: text({ kind: outcome.kind, message: outcome.message }), isError: true };
+  if (isCallFailure(outcome)) return { content: text(callFailureJson(outcome)), isError: true };
   if (!outcome.ok) return { content: text({ ok: false, error: outcome.error }), isError: true };
   return hasOutputSchema
     ? { content: text(outcome.value), structuredContent: outcome.value }
@@ -2181,6 +2238,7 @@ const CALL_FAILURE_SCHEMA: JsonObject = {
   properties: {
     kind: { enum: [...CALL_FAILURE_KINDS] },
     message: { type: "string" },
+    retryAfterSeconds: { type: "integer", minimum: 0 },
   },
   additionalProperties: false,
 };

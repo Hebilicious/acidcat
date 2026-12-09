@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { z } from "zod";
 
-import { capabilitiesFor, createSession, defineApp, eventsFor, httpClient, httpHandler, isRefusal, mcpHandler, mcpHandshake, ok, refuse } from "../src/index.ts";
+import { callFailure, capabilitiesFor, createSession, defineApp, eventsFor, httpClient, httpHandler, isRefusal, mcpHandler, mcpHandshake, ok, refuse } from "../src/index.ts";
 import type { Application, Refusal } from "../src/index.ts";
 import { serve, webhookDelivery } from "../src/node.ts";
 import { readJson, toJsonSchema } from "./fixture.ts";
@@ -505,4 +505,129 @@ test("HTTP and MCP onResponse decorates headers after execution and before conte
   const badOutcome = await badHeaderClient.invoke("bookmark.advance", {});
   assert.equal("kind" in badOutcome && badOutcome.kind, "invalid-input");
   assert.ok("message" in badOutcome && !badOutcome.message.includes("secret"));
+});
+
+test("mixed-visibility target returns 401/403/429 per capability without blocking public capabilities or tools/list", async (t) => {
+  interface RequestAuth {
+    readonly role: string | undefined;
+  }
+  const cap = capabilitiesFor<RequestAuth>();
+  const Ok = z.object({ ok: z.boolean() });
+  const mixedApp = defineApp({
+    description: "Mixed visibility target.",
+    targets: { api: { surfaces: ["http"] }, mcp: { surfaces: ["mcp"] } },
+    capabilities: [
+      cap({
+        id: "mixed.public",
+        description: "Public capability.",
+        audience: ["api", "mcp"],
+        readOnly: true,
+        output: Ok,
+        run: () => ok({ ok: true }),
+      }),
+      cap({
+        id: "mixed.me",
+        description: "Authenticated capability.",
+        audience: ["api", "mcp"],
+        output: Ok,
+        run: (_input, { context }) => (context.role === undefined ? callFailure("unauthenticated", "Authentication required.") : ok({ ok: true })),
+      }),
+      cap({
+        id: "mixed.admin",
+        description: "Admin-only capability.",
+        audience: ["api", "mcp"],
+        output: Ok,
+        run: (_input, { context }) => {
+          if (context.role === undefined) return callFailure("unauthenticated", "Authentication required.");
+          if (context.role !== "admin") return callFailure("forbidden", "Admin role required.");
+          return ok({ ok: true });
+        },
+      }),
+      cap({
+        id: "mixed.limited",
+        description: "Rate-limited capability.",
+        audience: ["api", "mcp"],
+        output: Ok,
+        run: () => callFailure("rate-limited", "Too many requests.", { retryAfterSeconds: 30 }),
+      }),
+    ],
+  });
+
+  const createContext = (request: Request): RequestAuth => {
+    const auth = request.headers.get("Authorization") ?? "";
+    return { role: auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : undefined };
+  };
+  const onResponse = ({ status, headers }: { readonly status: number; readonly headers: Headers }) => {
+    if (status === 401) headers.set("WWW-Authenticate", 'Bearer realm="api"');
+  };
+
+  const http = httpHandler(mixedApp, { base: "/api", toJsonSchema, createContext, onResponse });
+  await using mcp = mcpHandler(mixedApp, { name: "mixed", version: "0.0.0", toJsonSchema, createContext, onResponse });
+  const server = await serve({ "/api": http, "/mcp": mcp }, { port: 0 });
+  t.after(() => server.close());
+
+  let token: string | undefined;
+  let lastStatus = 0;
+  let lastHeaders = new Headers();
+  const client = httpClient(`${server.url}/api`, {
+    headers: () => (token === undefined ? {} : { Authorization: `Bearer ${token}` }),
+    onResponse: ({ status, headers }) => {
+      lastStatus = status;
+      lastHeaders = headers;
+    },
+  });
+
+  const listed = await client.capabilities();
+  assert.ok(listed instanceof Map && listed.size === 4);
+  assert.deepEqual(await client.invoke("mixed.public", {}), { ok: true, value: { ok: true } });
+
+  const unauth = await client.invoke("mixed.me", {});
+  assert.equal("kind" in unauth && unauth.kind, "unauthenticated");
+  assert.equal(lastStatus, 401);
+  assert.equal(lastHeaders.get("WWW-Authenticate"), 'Bearer realm="api"');
+
+  token = "user";
+  assert.deepEqual(await client.invoke("mixed.me", {}), { ok: true, value: { ok: true } });
+  const forb = await client.invoke("mixed.admin", {});
+  assert.equal("kind" in forb && forb.kind, "forbidden");
+  assert.equal(lastStatus, 403);
+
+  token = "admin";
+  assert.deepEqual(await client.invoke("mixed.admin", {}), { ok: true, value: { ok: true } });
+
+  const limited = await client.invoke("mixed.limited", {});
+  assert.equal("kind" in limited && limited.kind, "rate-limited");
+  assert.equal("kind" in limited && limited.retryAfterSeconds, 30);
+  assert.equal(lastStatus, 429);
+  assert.equal(lastHeaders.get("Retry-After"), "30");
+
+  const mcpList = await mcp(
+    new Request("https://mixed.example/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28", ...mcpHeaders("tools/list", {}) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }),
+    }),
+  );
+  assert.equal(mcpList.status, 200);
+  const listedTools = await readJson(mcpList, z.object({ result: z.object({ tools: z.array(z.unknown()) }) }));
+  assert.equal(listedTools.result.tools.length, 4);
+
+  const mcpLimited = await mcp(
+    new Request("https://mixed.example/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28", ...mcpHeaders("tools/call", { name: "mixed.limited" }) },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "mixed.limited", arguments: {}, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
+      }),
+    }),
+  );
+  assert.equal(mcpLimited.status, 200);
+  const mcpBody = await readJson(mcpLimited, z.object({ result: z.object({ isError: z.literal(true), content: z.array(z.object({ text: z.string() })) }) }));
+  assert.deepEqual(
+    z.object({ kind: z.string(), retryAfterSeconds: z.number() }).parse(JSON.parse(mcpBody.result.content[0]?.text ?? "{}")),
+    { kind: "rate-limited", retryAfterSeconds: 30 },
+  );
 });

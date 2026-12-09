@@ -1,4 +1,4 @@
-import { unavailable, AVAILABLE } from "@acid-cat/spec-ts";
+import { callFailure, unavailable, AVAILABLE } from "@acid-cat/spec-ts";
 import type { Availability } from "@acid-cat/spec-ts";
 import { Context, Deferred, Effect, Layer, PubSub, Schema, SchemaTransformation, Stream, SubscriptionRef } from "effect";
 
@@ -6,6 +6,7 @@ import * as App from "../src/App.ts";
 import * as Capability from "../src/Capability.ts";
 import * as Event from "../src/Event.ts";
 import type * as Provider from "../src/Provider.ts";
+import * as Session from "../src/Session.ts";
 
 export class Switch extends Context.Service<Switch, SubscriptionRef.SubscriptionRef<Availability>>()("fixture/Switch") {}
 
@@ -293,6 +294,17 @@ export const fixture = App.make({
       run: () => Effect.die(new Error("secret internal detail")),
     }),
     Capability.make({
+      id: "fixture.guard",
+      description: "End with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+      audience: everywhere,
+      input: Schema.Struct({
+        kind: Schema.Literals(["unauthenticated", "forbidden", "rate-limited"]),
+        retryAfterSeconds: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+      }),
+      run: ({ kind, retryAfterSeconds }) =>
+        Effect.fail(new Session.CallFailed(callFailure(kind, `Guard rejected with ${kind}.`, retryAfterSeconds === undefined ? undefined : { retryAfterSeconds }))),
+    }),
+    Capability.make({
       id: "fixture.hold",
       description:
         "Hold until fixture.release releases the key, then return the key. While the call holds, fixture.held gives the key. With a marker, the call writes a file at that path when it starts to hold, and deletes the file when it ends.",
@@ -445,6 +457,17 @@ export const fixture = App.make({
       audience: everywhere,
       payload: Tick,
       subscribe: () => Stream.concat(Stream.make({ data: { n: 1 } }), Stream.die(new Error("secret internal detail"))),
+    }),
+    Event.make({
+      id: "fixture.guarded",
+      description: "Refuse to start with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+      audience: everywhere,
+      input: Schema.Struct({
+        kind: Schema.Literals(["unauthenticated", "forbidden", "rate-limited"]),
+        retryAfterSeconds: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+      }),
+      subscribe: ({ kind, retryAfterSeconds }) =>
+        Effect.fail(new Session.CallFailed(callFailure(kind, `Guard rejected event with ${kind}.`, retryAfterSeconds === undefined ? undefined : { retryAfterSeconds }))),
     }),
     Event.make({
       id: "fixture.echoes",

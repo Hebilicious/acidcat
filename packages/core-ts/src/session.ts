@@ -1,7 +1,7 @@
 import { isServedFrom } from "@acid-cat/shared-ts/forward";
 import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/shared-ts/handles";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
-import { AVAILABLE, CallFailureError, callFailure, isCallFailure, MISSING_CAPABILITY_MESSAGE, sameAvailability, targetCatalog, unavailable } from "@acid-cat/spec-ts";
+import { AVAILABLE, CallFailureError, callFailure, isCallFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, sameAvailability, targetCatalog, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, ListedCapability, Outcome, Result } from "@acid-cat/spec-ts";
 
 import { catalogOf } from "./app.ts";
@@ -626,7 +626,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     try {
       prepared = await prepare();
     } catch (cause) {
-      if (cause instanceof CallFailureError) return callFailure(cause.kind, cause.message);
+      if (cause instanceof CallFailureError) return normalizeCallFailure(cause);
       onDefect(id, cause);
       return callFailure("internal", "The event failed.");
     }
@@ -649,7 +649,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
       source = started;
       if (!isAsyncIterable(source)) throw new TypeError("subscribe did not give an async iterable.");
     } catch (cause) {
-      if (cause instanceof CallFailureError) return callFailure(cause.kind, cause.message);
+      if (cause instanceof CallFailureError) return normalizeCallFailure(cause);
       onDefect(id, cause);
       return callFailure("internal", "The event failed.");
     }

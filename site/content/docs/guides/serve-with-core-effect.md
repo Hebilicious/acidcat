@@ -209,7 +209,7 @@ await power.execute({ on: true });
 
 ### Services for each request
 
-By default, a web handler builds `layer` one time, and all requests share it. With `services: "per-request"`, it builds the layer for each request, and releases it after the response. Pass `onResponse: ({ request, status, headers }) => Effect` to stamp response headers from per-request services after execution and before the scope closes; `Http.client(url, { headers, onResponse })` accepts a dynamic `headers` Effect function and an `onResponse` Effect hook. Use `services: "per-request"` when requests must not share objects, as on Cloudflare Workers:
+By default, a web handler builds `layer` one time, and all requests share it. With `services: "per-request"`, it builds the layer for each request, and releases it after the response. For mixed-visibility targets, resolve optional caller identity in the per-request layer and fail protected capabilities with `Session.CallFailed` (`unauthenticated` 401, `forbidden` 403, `rate-limited` 429 with optional `retryAfterSeconds` emitted automatically as `Retry-After`) without blocking public capabilities or `tools/list`. Pass `onResponse: ({ request, status, headers }) => Effect` to stamp response headers (such as `x-d1-bookmark` or `WWW-Authenticate` on 401) from per-request services after execution and before the scope closes; `Http.client(url, { headers, onResponse })` accepts a dynamic `headers` Effect function and an `onResponse` Effect hook. Use `services: "per-request"` when requests must not share objects, as on Cloudflare Workers:
 
 ```ts
 const handler = Mcp.toWebHandler(app, makeLayer(env), { ...options, services: "per-request" });

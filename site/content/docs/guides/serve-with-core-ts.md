@@ -183,7 +183,7 @@ Use a session whose target has the `webmcp` surface. With no WebMCP host in the 
 
 ### A context for each request
 
-`mcpHandler` and `httpHandler` take `context`, which all requests share, or `createContext(request)`, which makes one for each request. `createContext` can return `refuse(status, message, headers?)` to reject a request before any session opens. Pass `onResponse({ request, status, headers, context })` to stamp response headers (such as `x-d1-bookmark` or `X-Request-Id`) after execution and before context disposal; `httpClient(url, { headers, onResponse })` accepts a dynamic header function and a response header hook. Use `createContext` to authenticate:
+`mcpHandler` and `httpHandler` take `context`, which all requests share, or `createContext(request)`, which makes one for each request. `createContext` can return `refuse(status, message, headers?)` to reject a request before any session opens, or resolve optional caller identity for mixed-visibility targets where protected capabilities return `callFailure("unauthenticated" | "forbidden" | "rate-limited", message, { retryAfterSeconds })` (HTTP 401/403/429, with `Retry-After` set automatically from `retryAfterSeconds`) without blocking public capabilities or `tools/list`. Pass `onResponse({ request, status, headers, context })` to stamp response headers (such as `x-d1-bookmark`, `X-Request-Id`, or `WWW-Authenticate` on 401) after execution and before context disposal; `httpClient(url, { headers, onResponse })` accepts a dynamic header function and a response header hook. Use `createContext` to authenticate:
 
 ```ts
 import { httpHandler, refuse } from "@acid-cat/core-ts";

@@ -493,7 +493,13 @@ fn not_json<C: Send + Sync + 'static>(session: &Session<C>, route: Route, id: &s
 }
 
 fn failure_response(failure: &CallFailure) -> Response<ResponseBody> {
-    json_response(failure.kind.http_status(), &failure.to_json())
+    let mut response = json_response(failure.kind.http_status(), &failure.to_json());
+    if let Some(seconds) = failure.effective_retry_after_seconds()
+        && let Ok(value) = HeaderValue::from_str(&seconds.to_string())
+    {
+        response.headers_mut().insert(header::RETRY_AFTER, value);
+    }
+    response
 }
 
 fn no_route() -> Response<ResponseBody> {

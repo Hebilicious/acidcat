@@ -29,23 +29,48 @@ const statusExport = capability({
   },
 });
 
+const bearerToken = (request: Request): string | undefined => {
+  const auth = request.headers.get("Authorization") ?? "";
+  return auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : undefined;
+};
+
+const adminToken = process.env.AIRCON_ADMIN_TOKEN;
+const powerLimitRaw = process.env.AIRCON_POWER_LIMIT;
+const powerLimit = powerLimitRaw !== undefined && /^\d+$/.test(powerLimitRaw) ? Number(powerLimitRaw) : undefined;
+
 const serverRun = capability({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
-  run: ({ port }, { signal, application }) =>
-    serveUntilCancelled(
-      {
-        "/api": httpHandler(application, {
-          target: "api",
-          base: "/api",
-          onResponse: ({ request, headers }) => {
-            const requestId = request.headers.get("X-Request-Id");
-            if (requestId !== null) headers.set("X-Request-Id", requestId);
-          },
-        }),
-      },
+  run: ({ port }, { signal, application, context }) => {
+    const api =
+      adminToken !== undefined
+        ? (() => {
+            context.unit.adminToken = adminToken;
+            context.unit.powerLimit = powerLimit;
+            return httpHandler(aircon, {
+              target: "api",
+              base: "/api",
+              createContext: (request): Context => ({ unit: context.unit, role: bearerToken(request) }),
+              onResponse: ({ request, status, headers }) => {
+                const requestId = request.headers.get("X-Request-Id");
+                if (requestId !== null) headers.set("X-Request-Id", requestId);
+                if (status === 401) headers.set("WWW-Authenticate", 'Bearer realm="aircon"');
+              },
+            });
+          })()
+        : httpHandler(application, {
+            target: "api",
+            base: "/api",
+            onResponse: ({ request, headers }) => {
+              const requestId = request.headers.get("X-Request-Id");
+              if (requestId !== null) headers.set("X-Request-Id", requestId);
+            },
+          });
+    return serveUntilCancelled(
+      { "/api": api },
       { ...(socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }), signal, listening: ({ url }) => console.error(`${url}/api`) },
-    ),
+    );
+  },
 });
 
 const mcpServe = capability({

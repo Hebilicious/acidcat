@@ -324,6 +324,35 @@
         "type": "object"
       }
     },
+    "fixture.guard": {
+      "description": "End with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+      "audience": [
+        "app",
+        "mcp",
+        "cli",
+        "api"
+      ],
+      "input": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "unauthenticated",
+              "forbidden",
+              "rate-limited"
+            ],
+            "type": "string"
+          },
+          "retryAfterSeconds": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      }
+    },
     "fixture.held": {
       "description": "Return the keys of the calls to fixture.hold that hold now.",
       "audience": [
@@ -849,6 +878,35 @@
         "type": "object"
       },
       "payload": {
+        "type": "object"
+      }
+    },
+    "fixture.guarded": {
+      "description": "Refuse to start with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+      "audience": [
+        "app",
+        "mcp",
+        "cli",
+        "api"
+      ],
+      "input": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "unauthenticated",
+              "forbidden",
+              "rate-limited"
+            ],
+            "type": "string"
+          },
+          "retryAfterSeconds": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind"
+        ],
         "type": "object"
       }
     },

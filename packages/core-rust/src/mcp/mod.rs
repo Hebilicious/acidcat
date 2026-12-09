@@ -421,11 +421,21 @@ pub(crate) fn heartbeat_grant(
 }
 
 pub(crate) fn subscribe_error(failure: &CallFailure) -> RpcError {
+    let retry_data = |kind: &str| match failure.effective_retry_after_seconds() {
+        Some(seconds) => json!({ "kind": kind, "retryAfterSeconds": seconds }),
+        None => json!({ "kind": kind }),
+    };
     match failure.kind {
         Kind::UnknownCapability => RpcError::new(codes::NOT_FOUND, failure.message.clone())
             .with_data(json!({ "kind": "event" })),
+        Kind::Unauthenticated => RpcError::new(codes::FORBIDDEN, failure.message.clone())
+            .with_data(json!({ "kind": "unauthenticated" })),
+        Kind::Forbidden => RpcError::new(codes::FORBIDDEN, failure.message.clone())
+            .with_data(json!({ "kind": "forbidden" })),
+        Kind::RateLimited => RpcError::new(codes::RESOURCE_EXHAUSTED, failure.message.clone())
+            .with_data(retry_data("rate-limited")),
         Kind::Unavailable => RpcError::new(codes::INTERNAL, failure.message.clone())
-            .with_data(json!({ "kind": "unavailable" })),
+            .with_data(retry_data("unavailable")),
         Kind::InvalidInput => RpcError::invalid_params(failure.message.clone()),
         _ => RpcError::new(codes::INTERNAL, failure.message.clone()),
     }

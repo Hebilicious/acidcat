@@ -284,7 +284,7 @@ export const makeWebhooks = (options: WebhookOptions): Effect.Effect<Webhooks, n
         const started = yield* Effect.result(session.subscribe(params.name, input, resumeOf(params.cursor, maxAge)).pipe(Scope.provide(scope)));
         if (started._tag === "Failure") {
           yield* Scope.close(scope, Exit.void);
-          return { error: mcpSubscribeError({ kind: started.failure.kind, message: started.failure.message }) };
+          return { error: mcpSubscribeError(started.failure) };
         }
         const pair = canonicalJson([principal, params.delivery.url]);
         if (!verified.has(pair) && options.allow?.(url) !== true) {

@@ -22,6 +22,9 @@ A surface MAY show outcomes in its own form, for example as exit codes, HTTP sta
 | `unknown-capability` | The id is not in the catalog of the target |
 | `unavailable` | The capability is in the target, but it cannot run now. The message gives the reason |
 | `invalid-input` | The input does not agree with the input schema |
+| `unauthenticated` | The caller is not authenticated for this capability |
+| `forbidden` | The caller is not allowed to call this capability |
+| `rate-limited` | The caller made too many requests |
 | `internal` | All other problems, for example a defect in the provider |
 
 If more than one kind applies, use the first kind in the table.
@@ -30,15 +33,17 @@ If more than one kind applies, use the first kind in the table.
 - An `unknown-capability` failure MUST NOT show if the id exists for a different target.
 - The message of an `internal` failure MUST NOT show internal data. The provider SHOULD record the full cause for operators.
 - Messages are for people. Clients identify call failures by `kind`.
-- A provider can end a call with a call failure, for example `unavailable` when the operation cannot run now. The surface MUST give the client that call failure with its kind and its message.
+- A provider can end a call with a call failure, for example `unavailable` when the operation cannot run now, `unauthenticated` when the caller must authenticate, `forbidden` when the caller lacks permission, or `rate-limited` when the caller exceeds a rate limit. The surface MUST give the client that call failure with its kind, its message, and its `retryAfterSeconds` if present.
+- A `rate-limited` or `unavailable` call failure MAY carry `retryAfterSeconds`, a non-negative integer giving the number of seconds the client can wait before retrying. Other kinds MUST omit `retryAfterSeconds`.
+- On a target that serves both public and protected capabilities, the session resolves the identity of the caller without refusing anonymous requests at the target boundary, and each protected or rate-limited capability ends calls with `unauthenticated`, `forbidden` or `rate-limited`. Public capabilities and capability listing stay accessible.
 
 ## Forwarding
 
 A provider can **forward** a capability or an event to a second provider, for example to the HTTP surface of the application on a server.
 
 - The first provider validates the input, as for each call. The second provider gets the input without change, and validates it again. If there is no input schema, the second provider gets an empty object.
-- The outcome of the second provider MUST reach the client without change: the value, the failure, or the call failure with its kind and its message.
-- For an event, the second provider gets the input, the cursor and `maxAgeMs`. If the second provider refuses the subscription, the subscription fails with that call failure, with its kind and its message. The client gets the occurrences of the second provider without change, with their cursors. The subscription ends when the subscription of the second provider ends, as [Ending](events.md#ending) tells.
+- The outcome of the second provider MUST reach the client without change: the value, the failure, or the call failure with its kind, its message, and its `retryAfterSeconds` if present.
+- For an event, the second provider gets the input, the cursor and `maxAgeMs`. If the second provider refuses the subscription, the subscription fails with that call failure, with its kind, its message, and its `retryAfterSeconds` if present. The client gets the occurrences of the second provider without change, with their cursors. The subscription ends when the subscription of the second provider ends, as [Ending](events.md#ending) tells.
 - When the client cancels the call or the subscription, the first provider cancels the forwarded call or subscription.
 - A surface can show the availability that the second provider gives for a forwarded capability, or show the capability as available. If the second provider refuses a call as `unavailable`, the call fails as `unavailable`. When the second provider exposes live availability and state updates, the first provider can forward them to its sessions.
 

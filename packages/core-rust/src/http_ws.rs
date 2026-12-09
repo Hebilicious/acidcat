@@ -206,18 +206,22 @@ pub enum ServerMessage {
 }
 
 pub fn parse_server_message(text: &str) -> Option<ServerMessage> {
-    let message: ServerMessage = serde_json::from_str(text).ok()?;
-    match &message {
+    let mut message: ServerMessage = serde_json::from_str(text).ok()?;
+    match &mut message {
         ServerMessage::Subscribed { id }
         | ServerMessage::Next { id, .. }
         | ServerMessage::Complete { id }
         | ServerMessage::Error { id, .. }
             if id.is_empty() =>
         {
-            None
+            return None;
         }
-        _ => Some(message),
+        ServerMessage::Error { payload, .. } => {
+            payload.retry_after_seconds = payload.effective_retry_after_seconds();
+        }
+        _ => {}
     }
+    Some(message)
 }
 
 pub fn subscribed_frame(id: &str) -> String {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertMixedVisibilityHttpSurface } from "./server.ts";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { test } from "node:test";
@@ -235,4 +236,9 @@ test("the HTTP surface mounted at /api answers CORS preflight and echoes Access-
   assert.equal(listed.status, 200);
   assert.equal(listed.headers.get("Access-Control-Allow-Origin"), origin);
   assert.equal(listed.headers.get("Vary"), "Origin");
+});
+
+test("the HTTP surface mounted at /api supports mixed-visibility per-capability auth and rate-limiting", async () => {
+  const api = elysiaApi({ unit: new Unit(), adminToken: "admin-secret", powerLimit: 1 });
+  await assertMixedVisibilityHttpSurface((request) => api.handle(request));
 });

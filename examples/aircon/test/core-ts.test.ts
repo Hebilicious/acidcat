@@ -19,7 +19,7 @@ import { serve } from "@acid-cat/core-ts/node";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
-import { assertCapabilityStream, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -282,4 +282,8 @@ test("forwarded core-ts session runs typed calls, omitted input/output declarati
 
 test("aircon serve streams capability availability and state over HTTP", async (context) => {
   await assertCapabilityStream(context, [process.execPath, program]);
+});
+
+test("aircon serve enforces per-capability auth (401/403) and rate-limit (429) without blocking public endpoints", async (context) => {
+  await assertMixedVisibilityAuthAndRateLimit(context, [process.execPath, program]);
 });

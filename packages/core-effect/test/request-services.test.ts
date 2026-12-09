@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { callFailure } from "@acid-cat/spec-ts";
 import { Context, Effect, Exit, Layer, Ref, Schema, Scope, Stream } from "effect";
 
 import { App, Capability, Event, Http, Mcp, Remote, Session } from "../src/index.ts";
@@ -417,4 +418,125 @@ test("HTTP and MCP onResponse decorates headers from per-request services before
   assert.equal(handshakeAnswer.headers.get("x-d1-bookmark"), "h1-next");
   assert.equal(handshakeAnswer.headers.get("X-Request-Id"), "r-hs");
   assert.equal(handshakeAnswer.headers.get("Mcp-Session-Id"), null);
+});
+
+test("mixed-visibility target returns 401/403/429 per capability without blocking public capabilities or tools/list", async (t) => {
+  class RequestAuth extends Context.Service<RequestAuth, { readonly role: string | undefined }>()("request-services/MixedAuth") {}
+
+  const Ok = Schema.Struct({ ok: Schema.Boolean });
+  const mixedApp = App.make({
+    description: "Mixed visibility target.",
+    targets: { api: { surfaces: ["http"] }, mcp: { surfaces: ["mcp"] } },
+    capabilities: [
+      Capability.make({
+        id: "mixed.public",
+        description: "Public capability.",
+        audience: ["api", "mcp"],
+        readOnly: true,
+        output: Ok,
+        run: () => Effect.succeed({ ok: true }),
+      }),
+      Capability.make({
+        id: "mixed.me",
+        description: "Authenticated capability.",
+        audience: ["api", "mcp"],
+        output: Ok,
+        run: () =>
+          RequestAuth.use((auth) =>
+            auth.role === undefined ? Effect.fail(new Session.CallFailed(callFailure("unauthenticated", "Authentication required."))) : Effect.succeed({ ok: true }),
+          ),
+      }),
+      Capability.make({
+        id: "mixed.admin",
+        description: "Admin-only capability.",
+        audience: ["api", "mcp"],
+        output: Ok,
+        run: () =>
+          RequestAuth.use((auth) => {
+            if (auth.role === undefined) return Effect.fail(new Session.CallFailed(callFailure("unauthenticated", "Authentication required.")));
+            if (auth.role !== "admin") return Effect.fail(new Session.CallFailed(callFailure("forbidden", "Admin role required.")));
+            return Effect.succeed({ ok: true });
+          }),
+      }),
+      Capability.make({
+        id: "mixed.limited",
+        description: "Rate-limited capability.",
+        audience: ["api", "mcp"],
+        output: Ok,
+        run: () => Effect.fail(new Session.CallFailed(callFailure("rate-limited", "Too many requests.", { retryAfterSeconds: 30 }))),
+      }),
+    ],
+  });
+
+  const layer = Layer.effect(
+    RequestAuth,
+    Remote.IncomingRequest.use((request) =>
+      Effect.sync(() => {
+        const auth = request.headers.get("Authorization") ?? "";
+        return { role: auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : undefined };
+      }),
+    ),
+  );
+
+  const onResponse = ({ status, headers }: Remote.ResponseDecoration) =>
+    Effect.sync(() => {
+      if (status === 401) headers.set("WWW-Authenticate", 'Bearer realm="api"');
+    });
+
+  const http = Http.toWebHandler(mixedApp, layer, { base: "/api", services: "per-request", onResponse });
+  const mcp = Mcp.toWebHandler(mixedApp, layer, { name: "mixed", version: "0.0.0", services: "per-request", onResponse });
+  t.after(() => mcp.dispose());
+
+  const serverScope = Effect.runSync(Scope.make());
+  const served = await Effect.runPromise(NodeServer.serve({ "/api": http, "/mcp": mcp }, { port: 0 }).pipe(Scope.provide(serverScope)));
+  t.after(() => Effect.runPromise(Scope.close(serverScope, Exit.void)));
+
+  let token: string | undefined;
+  let lastStatus = 0;
+  let lastHeaders = new Headers();
+  const client = Http.client(`${served.url}/api`, {
+    headers: () => Effect.sync(() => (token === undefined ? {} : { Authorization: `Bearer ${token}` })),
+    onResponse: ({ status, headers }) =>
+      Effect.sync(() => {
+        lastStatus = status;
+        lastHeaders = headers;
+      }),
+  });
+
+  assert.equal((await Effect.runPromise(client.capabilities)).length, 4);
+  assert.deepEqual(await Effect.runPromise(client.invoke("mixed.public", {})), { ok: true, value: { ok: true } });
+
+  const unauth = await Effect.runPromise(client.invoke("mixed.me", {}));
+  assert.equal("kind" in unauth && unauth.kind, "unauthenticated");
+  assert.equal(lastStatus, 401);
+  assert.equal(lastHeaders.get("WWW-Authenticate"), 'Bearer realm="api"');
+
+  token = "user";
+  assert.deepEqual(await Effect.runPromise(client.invoke("mixed.me", {})), { ok: true, value: { ok: true } });
+  const forb = await Effect.runPromise(client.invoke("mixed.admin", {}));
+  assert.equal("kind" in forb && forb.kind, "forbidden");
+  assert.equal(lastStatus, 403);
+
+  token = "admin";
+  assert.deepEqual(await Effect.runPromise(client.invoke("mixed.admin", {})), { ok: true, value: { ok: true } });
+
+  const limited = await Effect.runPromise(client.invoke("mixed.limited", {}));
+  assert.equal("kind" in limited && limited.kind, "rate-limited");
+  assert.equal("kind" in limited && limited.retryAfterSeconds, 30);
+  assert.equal(lastStatus, 429);
+  assert.equal(lastHeaders.get("Retry-After"), "30");
+
+  const mcpList = await mcp(mcpRequest("tools/list", {}));
+  assert.equal(mcpList.status, 200);
+  const mcpLimited = await mcp(mcpRequest("tools/call", { name: "mixed.limited", arguments: {} }));
+  assert.equal(mcpLimited.status, 200);
+  const mcpBody = await json(mcpLimited);
+  const ToolError = Schema.Struct({
+    result: Schema.Struct({
+      isError: Schema.Literal(true),
+      content: Schema.Array(Schema.Struct({ text: Schema.String })),
+    }),
+  });
+  const parsedMcp = Schema.decodeUnknownSync(ToolError)(mcpBody);
+  assert.partialDeepStrictEqual(JSON.parse(parsedMcp.result.content[0]?.text ?? "{}"), { kind: "rate-limited", retryAfterSeconds: 30 });
 });

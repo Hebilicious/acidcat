@@ -19,6 +19,7 @@ import {
   assertTheFirstForwardedCallChecksTheServer,
   assertUnixSocketCli,
   assertCapabilityStream,
+  assertMixedVisibilityAuthAndRateLimit,
   assertWebSocketEvents,
   firstLine,
   startServer,
@@ -141,5 +142,9 @@ export function testCompiledCliCore(name: string, aircon: string): void {
 
   test(`aircon serve streams capability availability and state over HTTP on ${name}`, async (context) => {
     await assertCapabilityStream(context, [aircon]);
+  });
+
+  test(`aircon serve enforces per-capability auth (401/403) and rate-limit (429) without blocking public endpoints on ${name}`, async (context) => {
+    await assertMixedVisibilityAuthAndRateLimit(context, [aircon]);
   });
 }

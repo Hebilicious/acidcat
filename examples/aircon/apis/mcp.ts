@@ -1,4 +1,4 @@
-import { Mcp, Session } from "@acid-cat/core-effect";
+import { Mcp, Remote, Session } from "@acid-cat/core-effect";
 import { Context, Effect, Layer, Schema, SubscriptionRef } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpRouter } from "effect/http";
@@ -6,13 +6,14 @@ import { HttpRouter } from "effect/http";
 import {
   aircon,
   fanSet,
+  makeUnitLayer,
   modeSet,
   powerSet,
   readingsList,
+  RequestAuth,
   statusGet,
   temperatureSet,
   Unit,
-  unitLayer,
 } from "../core-effect/aircon.ts";
 
 import { AirconReadingsListOutput, airconReadingsList, airconTemperatureSet, FailureOffline, FailurePoweredOff, FanSpeed, Mode, Status } from "../core-effect/catalog.generated.ts";
@@ -82,12 +83,24 @@ const handlers = AirconTools.toLayer(
 
 export interface McpApiOptions {
   readonly allowedOrigins?: readonly string[] | undefined;
+  readonly adminToken?: string | undefined;
+  readonly powerLimit?: number | undefined;
 }
 
 export function mcpApi(options: McpApiOptions = {}) {
   const allowedOrigins = [...(options.allowedOrigins ?? [])];
-  const built = Effect.runSync(Effect.scoped(Layer.build(unitLayer)));
+  const built = Effect.runSync(Effect.scoped(Layer.build(makeUnitLayer({ adminToken: options.adminToken, powerLimit: options.powerLimit }))));
   const unit = Layer.succeedContext(built);
+  const requestAuth = Layer.effect(
+    RequestAuth,
+    Remote.IncomingRequest.use((request) =>
+      Effect.sync(() => {
+        const auth = request.headers.get("Authorization") ?? "";
+        return { role: auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : undefined };
+      }),
+    ),
+  );
+  const perRequestLayer = Layer.merge(unit, requestAuth);
 
   const server = McpServer.toolkit(AirconTools).pipe(
     Layer.provide(handlers),
@@ -105,16 +118,16 @@ export function mcpApi(options: McpApiOptions = {}) {
   );
   const application = HttpRouter.toWebHandler(server, { disableLogger: true });
   const serverCard = { name: "dev.acid-cat/aircon" };
-  const echoRequestId = ({ request, headers }: { readonly request: Request; readonly headers: Headers }) =>
+  const decorate = ({ request, headers }: Remote.ResponseDecoration) =>
     Effect.sync(() => {
       const requestId = request.headers.get("X-Request-Id");
       if (requestId !== null) headers.set("X-Request-Id", requestId);
     });
-  const withEvents = Mcp.withEvents(aircon, unit, application.handler, { allowedOrigins, serverCard, onResponse: echoRequestId });
-  const surface = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp", serverCard, onResponse: echoRequestId });
-  const textOnly = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-text", serverCard, textOnly: true, onResponse: echoRequestId });
+  const withEvents = Mcp.withEvents(aircon, unit, application.handler, { allowedOrigins, serverCard, onResponse: decorate });
+  const surface = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp", serverCard, services: "per-request", onResponse: decorate });
+  const textOnly = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-text", serverCard, textOnly: true, services: "per-request", onResponse: decorate });
   // For clients that still open the session with the `initialize` handshake of revision 2025-11-25 or 2025-06-18.
-  const beforeHandshake = Mcp.toWebHandler(aircon, unit, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard, onResponse: echoRequestId });
+  const beforeHandshake = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard, services: "per-request", onResponse: decorate });
   const legacy = Mcp.withHandshake(beforeHandshake);
 
   return {

@@ -364,6 +364,22 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
     expectEqual(memberOf(textOf(result), "kind"), "invalid-input", "kind");
   });
 
+  for (const kind of ["unauthenticated", "forbidden", "rate-limited"] as const) {
+    await checks.run(`a ${kind} capability call is an error tool result with kind ${kind}`, `${RULE}#tools`, async (signal) => {
+      const result = await call(signal, "fixture.guard", { kind });
+      const body = textOf(result);
+      expect(isObject(body), `expected an object, got ${JSON.stringify(body)}`);
+      expect(result.isError === true && body.kind === kind && !("ok" in body) && typeof body.message === "string", `expected { kind: "${kind}", message }, got ${JSON.stringify(body)}`);
+    });
+  }
+
+  await checks.run("a rate-limited capability call with retryAfterSeconds includes retryAfterSeconds in the tool result", `${RULE}#tools`, async (signal) => {
+    const result = await call(signal, "fixture.guard", { kind: "rate-limited", retryAfterSeconds: 60 });
+    const body = textOf(result);
+    expect(isObject(body), `expected an object, got ${JSON.stringify(body)}`);
+    expect(result.isError === true && body.kind === "rate-limited" && body.retryAfterSeconds === 60, `expected retryAfterSeconds: 60, got ${JSON.stringify(body)}`);
+  });
+
   await checks.run("a capability outside the target is an unknown tool", `${RULE}#tools`, async (signal) => {
     const error = await call(signal, "fixture.hidden", {}).then(
       () => undefined,
@@ -570,6 +586,9 @@ export async function checkEvents(checks: Checks, channel: Channel, options: Eve
     ["events/stream with invalid input is the error -32602", { name: "fixture.ticks", arguments: { count: 101 } }, -32602, undefined],
     ["events/stream with a maxAgeMs that is not valid is the error -32602", { name: "fixture.ticks", arguments: { count: 1 }, maxAgeMs: -1 }, -32602, undefined],
     ["events/stream with a heartbeatMs that is not a positive integer is the error -32602", { name: "fixture.ticks", arguments: { count: 1 }, heartbeatMs: 0 }, -32602, undefined],
+    ["events/stream failing with unauthenticated is Forbidden (-32024) with kind unauthenticated", { name: "fixture.guarded", arguments: { kind: "unauthenticated" } }, -32024, "unauthenticated"],
+    ["events/stream failing with forbidden is Forbidden (-32024) with kind forbidden", { name: "fixture.guarded", arguments: { kind: "forbidden" } }, -32024, "forbidden"],
+    ["events/stream failing with rate-limited is ResourceExhausted (-32025) with kind rate-limited", { name: "fixture.guarded", arguments: { kind: "rate-limited" } }, -32025, "rate-limited"],
   ] as const) {
     await checks.run(name, RULE_EVENTS, async (signal) => {
       const stream = await channel.stream(streamId(), params, signal);
@@ -582,6 +601,17 @@ export async function checkEvents(checks: Checks, channel: Channel, options: Eve
       }
     });
   }
+  await checks.run("events/stream failing with rate-limited and retryAfterSeconds includes retryAfterSeconds in error.data", RULE_EVENTS, async (signal) => {
+    const stream = await channel.stream(streamId(), { name: "fixture.guarded", arguments: { kind: "rate-limited", retryAfterSeconds: 60 } }, signal);
+    try {
+      const error = errorOf(await stream.next());
+      expectEqual(error.code, -32025, "the JSON-RPC error code");
+      expectEqual(memberOf(error.data, "kind"), "rate-limited", "data.kind");
+      expectEqual(memberOf(error.data, "retryAfterSeconds"), 60, "data.retryAfterSeconds");
+    } finally {
+      await stream.cancel();
+    }
+  });
   await checks.run("events/stream gives active, each occurrence in order, then the result", RULE_EVENTS, async (signal) => {
     const id = streamId();
     const stream = await channel.stream(id, { name: "fixture.ticks", arguments: { count: 3 } }, signal);

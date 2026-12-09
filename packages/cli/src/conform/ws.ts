@@ -204,6 +204,9 @@ export async function checkWebSocketEvents(
         ["r6", JSON.stringify({ type: "subscribe", id: "r6", event: "fixture.ticks", input: { count: 1 }, maxAgeMs: "soon" }), "invalid-input"],
         ["r7", JSON.stringify({ type: "subscribe", id: "r7", event: "fixture.ticks", input: { count: 1 }, maxAgeMs: null }), "invalid-input"],
         ["r8", JSON.stringify({ type: "subscribe", id: "r8", event: "fixture.ticks", input: { count: 1 }, cursor: 123 }), "invalid-input"],
+        ["r9", httpWsClientMessage.subscribe("r9", "fixture.guarded", { kind: "unauthenticated" }), "unauthenticated"],
+        ["r10", httpWsClientMessage.subscribe("r10", "fixture.guarded", { kind: "forbidden" }), "forbidden"],
+        ["r11", httpWsClientMessage.subscribe("r11", "fixture.guarded", { kind: "rate-limited" }), "rate-limited"],
       ] as const;
       for (const [id, raw, kind] of cases) {
         ws.send(raw);
@@ -212,6 +215,10 @@ export async function checkWebSocketEvents(
         expectEqual([answer.id, answer.payload.kind], [id, kind], `refusal for ${id}`);
         expect(typeof answer.payload.message === "string" && answer.payload.message.length > 0, "failure message must be non-empty");
       }
+      ws.send(httpWsClientMessage.subscribe("r12", "fixture.guarded", { kind: "rate-limited", retryAfterSeconds: 60 }));
+      const retryAnswer = await ws.next(signal);
+      expect(retryAnswer.type === "error", `expected error for r12, got ${JSON.stringify(retryAnswer)}`);
+      expectEqual([retryAnswer.id, retryAnswer.payload.kind, retryAnswer.payload.retryAfterSeconds], ["r12", "rate-limited", 60], "rate-limited refusal with retryAfterSeconds");
       ws.send(httpWsClientMessage.subscribe("ok", "fixture.ticks", { count: 1 }));
       expectEqual(await ws.next(signal), { type: "subscribed", id: "ok" }, "connection must stay open after refusals");
       await expectNext(ws, signal, "ok", "fixture.ticks");

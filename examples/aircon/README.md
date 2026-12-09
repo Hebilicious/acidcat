@@ -258,7 +258,7 @@ Each MCP URL serves an MCP [Server Card](../../spec/surfaces/mcp.md#server-card)
 
 The input property `on` of `aircon.power.set` has `"x-mcp-header": "On"` in the catalog, and each catalog source and core writes it. Through HTTP, a call of `aircon.power.set` must send the header `Mcp-Param-On: true` or `Mcp-Param-On: false`, with the same value as `on`, or it gets 400 and `-32020` ([Headers](../../spec/surfaces/mcp.md#headers)). The official MCP client, and `Mcp.withHandshake` for a client of an earlier revision, send it. Through stdio, the tool gives the annotation, and no header exists.
 
-Every API rejects origins it does not allow. When `allowedOrigins` is configured, the HTTP and MCP surfaces answer `OPTIONS` preflight requests with 204 and emit `Access-Control-*` and `Vary: Origin` headers for allowed origins. Each core server and API also wires `onResponse` (`.on_response` / `.OnResponse`) to echo `X-Request-Id` on responses.
+Every API rejects origins it does not allow. When `allowedOrigins` is configured, the HTTP and MCP surfaces answer `OPTIONS` preflight requests with 204 and emit `Access-Control-*` and `Vary: Origin` headers for allowed origins. Each core server and API also wires `onResponse` (`.on_response` / `.OnResponse`) to echo `X-Request-Id` on responses and stamp `WWW-Authenticate` on 401, and enforces per-capability authorization (`unauthenticated` 401, `forbidden` 403) and rate-limiting (`rate-limited` 429 with `retryAfterSeconds: 60`, which the HTTP surface also emits as `Retry-After: 60`) on `aircon.power.set` when `AIRCON_ADMIN_TOKEN` / `adminToken` is configured while keeping `GET /capabilities`, `aircon.status.get` and `tools/list` public.
 
 ### How the APIs use sessions
 

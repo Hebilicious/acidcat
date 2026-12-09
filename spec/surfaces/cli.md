@@ -224,6 +224,9 @@ When a capability with no output schema in the catalog of the program ends with 
 | `invalid-input`, or a flag that is not valid | Nothing | 3 |
 | `unavailable` | Nothing | 4 |
 | `internal` | Nothing | 5 |
+| `unauthenticated` | Nothing | 6 |
+| `forbidden` | Nothing | 7 |
+| `rate-limited` | Nothing | 8 |
 | `cancelled` | Nothing | 130 |
 
 ### Documents

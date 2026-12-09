@@ -17,15 +17,20 @@ The deployment chooses a base URL. All paths are relative to it.
 | `POST {base}/events/{id}` with the input as the body | A stream of [server-sent events](#events) |
 
 - **Names.** The id is in the path without change.
-- **Outcomes.** A result has the status 200. Its `ok` member tells if it is a value or a failure. A call failure has the body `{ "kind", "message" }` and one of these statuses:
+- **Outcomes.** A result has the status 200. Its `ok` member tells if it is a value or a failure. A call failure has the body `{ "kind", "message" }` (plus `"retryAfterSeconds"` if present on `rate-limited` or `unavailable`) and one of these statuses:
 
   | Kind | Status |
   | --- | --- |
   | `unknown-capability` | 404 |
   | `invalid-input` | 422 |
+  | `unauthenticated` | 401 |
+  | `forbidden` | 403 |
+  | `rate-limited` | 429 |
   | `unavailable` | 503 |
   | `cancelled` | 409, if the client still waits |
   | `internal` | 500 |
+
+  When a `rate-limited` or `unavailable` call failure carries `retryAfterSeconds`, the surface MUST include `retryAfterSeconds` in the JSON body and MUST set the `Retry-After` response header to that decimal integer before any response decoration hook runs. When an HTTP client reads a `rate-limited` or `unavailable` response whose body omits `retryAfterSeconds`, it SHOULD parse a non-negative decimal integer `Retry-After` header into `retryAfterSeconds`. On a `401` (`unauthenticated`) response, a deployment SHOULD send a `WWW-Authenticate` header. On a target with both public and protected capabilities, each capability or event returns `unauthenticated`, `forbidden` or `rate-limited` for callers that do not pass its checks, while `GET {base}/capabilities`, `GET {base}/events` and public capabilities stay accessible.
 
 - **Cancellation.** When the client closes the request, the call is cancelled.
 - **Rejected requests.** The surface uses 405, 403, 415, 413 and 400 for the problems in [Remote surfaces](README.md#remote-surfaces), in that order. The media type is `application/json`. The surface accepts requests that have no `Origin` header.
@@ -113,7 +118,7 @@ The deployment chooses a base URL. All paths are relative to it.
   | Started | `{ "type": "subscribed", "id": "<id>" }` |
   | An occurrence | `{ "type": "next", "id": "<id>", "payload": <occurrence> }` |
   | Complete | `{ "type": "complete", "id": "<id>" }` |
-  | Call failure | `{ "type": "error", "id": "<id>", "payload": { "kind", "message" } }` |
+  | Call failure | `{ "type": "error", "id": "<id>", "payload": { "kind", "message", "retryAfterSeconds"? } }` |
 
   When a subscription starts, the surface MUST send `subscribed` for its `id` before any `next`, `complete` or `error` for that `id`. If the subscription fails before it starts, the surface sends `error` with no `subscribed`. After the surface sends `complete` or `error` for an `id`, that subscription has ended and the surface sends no more messages for that `id`.
 

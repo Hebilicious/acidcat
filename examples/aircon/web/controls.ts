@@ -43,7 +43,19 @@ function find<T extends HTMLElement>(id: string, kind: { new (): T; prototype: T
 export function callFailureOf(error: unknown): CallFailure {
   const kind = typeof error === "object" && error !== null && "kind" in error ? error.kind : undefined;
   const message = error instanceof Error ? error.message : String(error);
-  return { kind: kind === "cancelled" || kind === "unknown-capability" || kind === "unavailable" || kind === "invalid-input" ? kind : "internal", message };
+  return {
+    kind:
+      kind === "cancelled" ||
+      kind === "unknown-capability" ||
+      kind === "unavailable" ||
+      kind === "invalid-input" ||
+      kind === "unauthenticated" ||
+      kind === "forbidden" ||
+      kind === "rate-limited"
+        ? kind
+        : "internal",
+    message,
+  };
 }
 
 function describe(outcome: Outcome<unknown, unknown>): string {

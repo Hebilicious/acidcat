@@ -1,11 +1,18 @@
-import { AVAILABLE } from "@acid-cat/spec-ts";
+import { AVAILABLE, callFailure } from "@acid-cat/spec-ts";
 import type { Availability } from "@acid-cat/spec-ts";
-import { Context, Effect, Layer, Ref, Stream, SubscriptionRef } from "effect";
+import { Context, Effect, Layer, Option, Ref, Stream, SubscriptionRef } from "effect";
 
-import { App, Capability, Event } from "@acid-cat/core-effect";
+import { App, Capability, Event, Session } from "@acid-cat/core-effect";
 
 import * as catalog from "./catalog.generated.ts";
 import type { FanSpeed, Mode, Reading, Schedule, Status } from "./catalog.generated.ts";
+
+export class RequestAuth extends Context.Service<RequestAuth, { readonly role: string | undefined }>()("aircon/RequestAuth") {}
+
+export interface UnitConfig {
+  readonly adminToken?: string | undefined;
+  readonly powerLimit?: number | undefined;
+}
 
 export class Unit extends Context.Service<
   Unit,
@@ -15,21 +22,30 @@ export class Unit extends Context.Service<
     readonly firmware: string;
     readonly schedule: Ref.Ref<Schedule>;
     readonly statusListeners: SubscriptionRef.SubscriptionRef<number>;
+    readonly adminToken?: string | undefined;
+    readonly powerLimit?: number | undefined;
+    readonly powerChanges: Ref.Ref<number>;
   }
 >()("aircon/Unit") {}
 
-export const unitLayer = Layer.effect(
-  Unit,
-  Effect.gen(function* () {
-    return {
-      status: yield* SubscriptionRef.make<Status>({ power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 }),
-      connection: yield* SubscriptionRef.make<Availability>(AVAILABLE),
-      firmware: "1.0.0",
-      schedule: yield* Ref.make<Schedule>({ days: [], hours: [] }),
-      statusListeners: yield* SubscriptionRef.make(0),
-    };
-  }),
-);
+export const makeUnitLayer = (config: UnitConfig = {}) =>
+  Layer.effect(
+    Unit,
+    Effect.gen(function* () {
+      return {
+        status: yield* SubscriptionRef.make<Status>({ power: false, mode: "cool", fan: "auto", targetCelsius: 22, roomCelsius: 25 }),
+        connection: yield* SubscriptionRef.make<Availability>(AVAILABLE),
+        firmware: "1.0.0",
+        schedule: yield* Ref.make<Schedule>({ days: [], hours: [] }),
+        statusListeners: yield* SubscriptionRef.make(0),
+        adminToken: config.adminToken,
+        powerLimit: config.powerLimit,
+        powerChanges: yield* Ref.make(0),
+      };
+    }),
+  );
+
+export const unitLayer = makeUnitLayer();
 
 export const onlineStatus = Effect.gen(function* () {
   const unit = yield* Unit;
@@ -85,7 +101,24 @@ export const statusRestore = Capability.make({
 
 export const powerSet = Capability.make({
   ...catalog.airconPowerSet,
-  run: ({ on }) => change((state) => ({ ...state, power: on })),
+  run: ({ on }) =>
+    Effect.gen(function* () {
+      const unit = yield* Unit;
+      if (unit.adminToken !== undefined) {
+        const auth = yield* Effect.serviceOption(RequestAuth);
+        const role = Option.isSome(auth) ? auth.value.role : undefined;
+        if (role === undefined) return yield* new Session.CallFailed(callFailure("unauthenticated", "Authentication required to change power."));
+        if (role !== unit.adminToken) return yield* new Session.CallFailed(callFailure("forbidden", "Admin token required to change power."));
+        if (unit.powerLimit !== undefined) {
+          const used = yield* Ref.get(unit.powerChanges);
+          if (used >= unit.powerLimit) {
+            return yield* new Session.CallFailed(callFailure("rate-limited", "Power change rate limit exceeded.", { retryAfterSeconds: 60 }));
+          }
+          yield* Ref.update(unit.powerChanges, (count) => count + 1);
+        }
+      }
+      return yield* change((state) => ({ ...state, power: on }));
+    }),
 });
 
 export const modeSet = Capability.make({

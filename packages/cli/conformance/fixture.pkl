@@ -117,6 +117,21 @@ local reading = new Dynamic {
   }
 }
 
+local guard = new Dynamic {
+  type = "object"
+  required { "kind" }
+  properties {
+    kind {
+      type = "string"
+      `enum` { "unauthenticated"; "forbidden"; "rate-limited" }
+    }
+    retryAfterSeconds {
+      type = "integer"
+      minimum = 0
+    }
+  }
+}
+
 capabilities {
   ["fixture.echo"] {
     description = "Return the input text."
@@ -142,6 +157,11 @@ capabilities {
   ["fixture.crash"] {
     description = "Always fail with a defect."
     audience = allTargets
+  }
+  ["fixture.guard"] {
+    description = "End with the requested call failure kind: unauthenticated, forbidden or rate-limited."
+    audience = allTargets
+    input = guard
   }
   ["fixture.hold"] {
     description = "Hold until fixture.release releases the key, then return the key. While the call holds, fixture.held gives the key. With a marker, the call writes a file at that path when it starts to hold, and deletes the file when it ends."
@@ -319,6 +339,11 @@ events {
     description = "Give the occurrence n = 1, then fail with a defect."
     audience = allTargets
     payload = tick
+  }
+  ["fixture.guarded"] {
+    description = "Refuse to start with the requested call failure kind: unauthenticated, forbidden or rate-limited."
+    audience = allTargets
+    input = guard
   }
   ["fixture.echoes"] {
     description = "Give one occurrence whose data is the input, then end."

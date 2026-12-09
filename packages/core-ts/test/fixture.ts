@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { AVAILABLE, capabilitiesFor, defineApp, defineCapability, eventsFor, fail, forwardCapability, forwardEvent, ok, unavailable, whereMatches } from "../src/index.ts";
+import { AVAILABLE, callFailure, capabilitiesFor, defineApp, defineCapability, eventsFor, fail, forwardCapability, forwardEvent, ok, unavailable, whereMatches } from "../src/index.ts";
 import type { App, Availability, Observable, Provider } from "../src/index.ts";
 
 export class Switch implements Observable<Availability> {
@@ -312,6 +312,13 @@ export const fixture = defineApp<Context>({
         throw new Error("secret internal detail");
       },
     }),
+    defineCapability({
+      id: "fixture.guard",
+      description: "End with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+      audience: everywhere,
+      input: z.object({ kind: z.enum(["unauthenticated", "forbidden", "rate-limited"]), retryAfterSeconds: z.number().int().min(0).optional() }),
+      run: ({ kind, retryAfterSeconds }) => callFailure(kind, `Guard rejected with ${kind}.`, retryAfterSeconds === undefined ? undefined : { retryAfterSeconds }),
+    }),
     capability({
       id: "fixture.hold",
       description:
@@ -482,6 +489,13 @@ export const fixture = defineApp<Context>({
         yield { data: { n: 1 } };
         throw new Error("secret internal detail");
       },
+    }),
+    event({
+      id: "fixture.guarded",
+      description: "Refuse to start with the requested call failure kind: unauthenticated, forbidden or rate-limited.",
+      audience: everywhere,
+      input: z.object({ kind: z.enum(["unauthenticated", "forbidden", "rate-limited"]), retryAfterSeconds: z.number().int().min(0).optional() }),
+      subscribe: ({ kind, retryAfterSeconds }) => callFailure(kind, `Guard rejected event with ${kind}.`, retryAfterSeconds === undefined ? undefined : { retryAfterSeconds }),
     }),
     event({
       id: "fixture.echoes",

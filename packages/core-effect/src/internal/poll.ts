@@ -107,7 +107,7 @@ export const makePolls = (options: PollOptions = {}): Effect.Effect<Polls, never
         const started = yield* Effect.result(session.subscribe(params.name, params.input, resume).pipe(Scope.provide(scope)));
         if (started._tag === "Failure") {
           yield* Scope.close(scope, Exit.void);
-          return { error: mcpSubscribeError({ kind: started.failure.kind, message: started.failure.message }) };
+          return { error: mcpSubscribeError(started.failure) };
         }
         const lease: Lease = {
           id: globalThis.crypto.randomUUID(),

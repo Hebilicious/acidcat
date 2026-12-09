@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   bundle,
   byCodePoint,
+  callFailure,
   canonicalJson,
   cliFlags,
   corsAllowHeaders,
@@ -31,6 +32,7 @@ import {
   isHttpWsProtectedHeader,
   isVersionRange,
   mergeHttpWsHeaders,
+  parseCallFailure,
   parseCapabilityUpdate,
   parseHttpWsClientMessage,
   parseHttpWsServerMessage,
@@ -149,7 +151,11 @@ test("webMcpOutputSchema builds the bundled outcome envelope with value, optiona
   const callFailureBranch = {
     type: "object",
     required: ["kind", "message"],
-    properties: { kind: { enum: ["cancelled", "unknown-capability", "unavailable", "invalid-input", "internal"] }, message: { type: "string" } },
+    properties: {
+      kind: { enum: ["cancelled", "unknown-capability", "unavailable", "invalid-input", "unauthenticated", "forbidden", "rate-limited", "internal"] },
+      message: { type: "string" },
+      retryAfterSeconds: { type: "integer", minimum: 0 },
+    },
     additionalProperties: false,
   };
   const poweredOff = { type: "object", required: ["_tag"], properties: { _tag: { const: "PoweredOff" } } };
@@ -507,4 +513,33 @@ test("HTTP capability stream and state helpers parse routes and capability updat
     'event: next\ndata: {"type":"availability","capabilities":[{"id":"a.b","available":true}]}\n\n',
   );
   assert.equal(httpCapabilityStreamMessage.state("a.b", { on: true }), 'event: next\ndata: {"type":"state","id":"a.b","value":{"on":true}}\n\n');
+});
+
+test("callFailure and parseCallFailure validate retryAfterSeconds and fall back to Retry-After headers", () => {
+  assert.deepEqual(callFailure("rate-limited", "Slow down.", { retryAfterSeconds: 60 }), {
+    kind: "rate-limited",
+    message: "Slow down.",
+    retryAfterSeconds: 60,
+  });
+  assert.deepEqual(callFailure("unavailable", "Starting.", { retryAfterSeconds: 0 }), {
+    kind: "unavailable",
+    message: "Starting.",
+    retryAfterSeconds: 0,
+  });
+  assert.deepEqual(callFailure("forbidden", "No.", { retryAfterSeconds: 30 }), { kind: "forbidden", message: "No." });
+  assert.throws(() => callFailure("rate-limited", "Bad.", { retryAfterSeconds: -1 }), RangeError);
+  assert.throws(() => callFailure("rate-limited", "Bad.", { retryAfterSeconds: 1.5 }), RangeError);
+
+  assert.deepEqual(parseCallFailure({ kind: "rate-limited", message: "Slow down." }, " 45 "), {
+    kind: "rate-limited",
+    message: "Slow down.",
+    retryAfterSeconds: 45,
+  });
+  assert.deepEqual(parseCallFailure({ kind: "rate-limited", message: "Slow down." }, "Wed, 21 Oct 2015 07:28:00 GMT"), {
+    kind: "rate-limited",
+    message: "Slow down.",
+  });
+  assert.deepEqual(parseCallFailure({ kind: "forbidden", message: "No." }, "45"), { kind: "forbidden", message: "No." });
+  assert.equal(parseCallFailure({ kind: "rate-limited", message: "Bad.", retryAfterSeconds: -1 }), undefined);
+  assert.equal(parseCallFailure({ kind: "rate-limited", message: "Bad.", retryAfterSeconds: "60" }), undefined);
 });

@@ -413,6 +413,9 @@ func notJSONFailure[C any](session *acidcat.Session[C], isEvent bool, id string)
 }
 
 func writeFailure(w http.ResponseWriter, failure *acidcat.CallFailure) {
+	if seconds, ok := failure.EffectiveRetryAfterSeconds(); ok {
+		w.Header().Set("Retry-After", strconv.FormatUint(seconds, 10))
+	}
 	remote.WriteJSON(w, failure.Kind.HTTPStatus(), failure.ToJSON())
 }
 
