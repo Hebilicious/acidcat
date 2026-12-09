@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.24.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.23.0...crates-core/v0.24.0) (2026-12-09)
+
+
+### Features
+
+* **cores:** support TLS 1.3 and custom listeners on native remote servers ([#399](https://github.com/Hebilicious/acidcat/issues/399)) ([3af90af](https://github.com/Hebilicious/acidcat/commit/3af90af622f3ab55545b9b6f80b90167ce4e3eb0))
+
+
+### Bug Fixes
+
+* **cores:** validate MCP skill files per served target instead of App.Build ([#392](https://github.com/Hebilicious/acidcat/issues/392)) ([f2c588e](https://github.com/Hebilicious/acidcat/commit/f2c588ef057faa0ee3534a447aef83a84bb149ee))
+
 ## [0.23.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.22.0...crates-core/v0.23.0) (2026-12-09)
 
 
