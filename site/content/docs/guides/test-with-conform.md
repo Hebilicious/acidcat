@@ -70,7 +70,7 @@ sidebar:
 - **Events.** The list of events, the form and the order of occurrences, the cursor, each end of a subscription, and cancellation.
 - **Rejections.** Remote surfaces reject the requests that the specification lists.
 - **Properties.** Through MCP, HTTP and `--language`, concurrent calls each get their own outcome, and the cancellation of one call does not change other calls.
-- **Lifecycle traces.** Across every surface (MCP over HTTP and stdio, HTTP SSE and WebSockets, CLI, WebMCP and `--language`), `conform` records joint session traces and checks them against the TLA+ lifecycle models (`Session.tla` and `FixtureSession.tla`) with everystate.
+- **Lifecycle traces.** Across every surface (MCP over HTTP and stdio, HTTP SSE and WebSockets, CLI, WebMCP, `--language`, MCP poll leases and MCP webhooks), `conform` records joint traces and checks them against the TLA+ lifecycle models (`Session.tla`, `FixtureSession.tla`, `PollLease.tla` and `Webhook.tla`) with everystate.
 - **Skills.** Through MCP, `server/discover` declares the skills extension only for a target with a skill. `skills/list`, `skills/get`, `resources/list` and `resources/read` give the skills of the target, and the size and the digest of each file agree with its bytes. A skill of another target gets the same error as a skill that does not exist.
 
 The checks wait for states that they can observe, never for a fixed time. Each check has one deadline, 30 seconds by default (`--deadline`). A check that does not settle in time fails with "did not settle". The deadline never makes a check pass.

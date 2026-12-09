@@ -1,6 +1,6 @@
 # Models
 
-Formal models, written in [Quint](https://quint-lang.org), of the rules that every core must follow the same way, and the facts the cores share: names, numbers and message templates. [Lifecycle models](#lifecycle-models) in TLA+ give the steps of a session, fixture held calls and forwarding. This README is for maintainers of the cores.
+Formal models, written in [Quint](https://quint-lang.org), of the rules that every core must follow the same way, and the facts the cores share: names, numbers and message templates. [Lifecycle models](#lifecycle-models) in TLA+ give the steps of a session, fixture held calls, forwarding, poll leases and webhook subscriptions. This README is for maintainers of the cores.
 
 ## Why the models exist
 
@@ -180,7 +180,7 @@ The data holds the variables, false values and trim characters of the automatic 
 
 ## Lifecycle models
 
-`model/lifecycle/` holds three TLA+ models that [everystate](https://github.com/mattzcarey/everystate) checks. Its version comes from the `catalog:` in [`pnpm-workspace.yaml`](../pnpm-workspace.yaml). All three modules extend [`lifecycle/Facts.tla`](lifecycle/Facts.tla), which `moon run model:generate` writes from [`facts.qnt`](facts.qnt).
+`model/lifecycle/` holds five TLA+ models that [everystate](https://github.com/mattzcarey/everystate) checks. Its version comes from the `catalog:` in [`pnpm-workspace.yaml`](../pnpm-workspace.yaml). All five modules extend [`lifecycle/Facts.tla`](lifecycle/Facts.tla), which `moon run model:generate` writes from [`facts.qnt`](facts.qnt).
 
 The Quint models give the data and the cases of pure functions. The lifecycle models give the order of the steps of concurrent work, which a case cannot show.
 
@@ -189,6 +189,8 @@ The Quint models give the data and the cases of pure functions. The lifecycle mo
 | [`lifecycle/Session.tla`](lifecycle/Session.tla) | One session, its calls and its subscriptions: phases, outcomes, cancellations, late work after closing, and liveness. | [Sessions](../spec/invocation.md#sessions), [Cancellation and concurrency](../spec/invocation.md#cancellation-and-concurrency), [Events](../spec/events.md) |
 | [`lifecycle/FixtureSession.tla`](lifecycle/FixtureSession.tla) | Refinement of `Session.tla` for the conformance fixture's held calls (`fixture.hold` and `fixture.release`). A held call ends with `"value"` only after `Release(c)`, and ends as `"cancelled"` only after its own `Cancel(c)` or session close. | [Conformance](../spec/conformance.md), [Cancellation and concurrency](../spec/invocation.md#cancellation-and-concurrency) |
 | [`lifecycle/Forwarding.tla`](lifecycle/Forwarding.tla) | A client calling and subscribing through a first provider (proxy) that validates inputs and forwards to a second provider (upstream). | [Forwarding](../spec/invocation.md#forwarding) |
+| [`lifecycle/PollLease.tla`](lifecycle/PollLease.tla) | MCP poll leases per key: opening, start failures, renewal, completion, internal error reporting and lease expiry cancelling its subscription. | [Poll](../spec/surfaces/mcp.md#poll) |
+| [`lifecycle/Webhook.tla`](lifecycle/Webhook.tla) | MCP webhook subscriptions per principal and key: verification, per-principal subscription limits, renewal at the limit, deliveries, completion, unsubscribe, expiry and internal termination. | [Webhook](../spec/surfaces/mcp.md#webhook) |
 
 ### Session
 
@@ -245,20 +247,42 @@ The actions are `Call`, `CallEnds`, `Subscribe`, `SubscriptionStarts`, `Subscrip
 | `ForwardCancelPropagates` | Liveness | Cancelling a forwarded call or subscription eventually cancels the upstream work or ends it. |
 | `InvalidInputNotForwarded` | Safety | An input rejected locally as `invalid-input` is never forwarded to upstream. |
 
+### PollLease
+
+`PollLease.tla` models MCP poll leases per key (`lease[k]`, `sub[k]`, `faultPending[k]`) with actions `PollOpen`, `PollFailStart`, `PollRenew`, `SubCompletes`, `SubFailsInternal`, `PollReportsInternal` and `LeaseExpires`.
+
+| Property (`PollLease.cfg`) | Kind | Guarantee |
+| --- | --- | --- |
+| `ExpiredLeaseCancelsSubscription` | Safety | An expired lease never leaves its underlying subscription running. |
+| `StartFailureLeavesNoLease` | Safety | A poll that fails before the subscription starts leaves no active lease. |
+| `InternalErrorEndsLease` | Safety | Reporting a pending internal subscription failure ends the lease. |
+| `EveryActiveLeaseEventuallyEnds` | Liveness | Each active lease eventually leaves `"active"`. |
+
+### Webhook
+
+`Webhook.tla` models MCP webhook subscriptions per `(p, k)` (`status[p][k]`, `sub[p][k]`, `renewalRefused`) with `Counted(p)` counting both `"verifying"` and `"active"` subscriptions, and actions `SubscribeStart`, `SubscribeRejectLimit`, `VerifySucceeds`, `VerifyFails`, `Renew`, `Deliver`, `Complete`, `Unsubscribe`, `UnsubscribeNotFound`, `Expire` and `TerminateInternal`.
+
+| Property (`Webhook.cfg`) | Kind | Guarantee |
+| --- | --- | --- |
+| `LimitRespectedPerPrincipal` | Safety | Each principal's verifying and active subscriptions never exceed `MaxPerPrincipal`. |
+| `EndedWebhookCancelsSubscription` | Safety | Unsubscribing, expiring or terminating a webhook subscription never leaves its underlying subscription running. |
+| `RenewalAllowedAtLimit` | Safety | Renewing an active subscription is never refused at `MaxPerPrincipal`. |
+| `EveryActiveWebhookEventuallyEnds` | Liveness | Each verifying or active webhook subscription eventually leaves `"verifying"` and `"active"`. |
+
 ### Broken variants
 
-A check that never fails proves nothing. Each model has a companion `<Model>Broken.tla` (`SessionBroken.tla`, `FixtureSessionBroken.tla`, `ForwardingBroken.tla`) with one broken specification `Broken<property>` for each `INVARIANT` and `PROPERTY` of `<Model>.cfg`.
+A check that never fails proves nothing. Each model has a companion `<Model>Broken.tla` (`SessionBroken.tla`, `FixtureSessionBroken.tla`, `ForwardingBroken.tla`, `PollLeaseBroken.tla`, `WebhookBroken.tla`) with one broken specification `Broken<property>` for each `INVARIANT` and `PROPERTY` of `<Model>.cfg`.
 
 `moon run model:lifecycle` runs [`scripts/lifecycle.ts`](scripts/lifecycle.ts):
 
-1. Checks `Session.tla`, `FixtureSession.tla` and `Forwarding.tla` against their `.cfg` files and fails on any violation, printing the counterexample trace.
+1. Checks `Session.tla`, `FixtureSession.tla`, `Forwarding.tla`, `PollLease.tla` and `Webhook.tla` against their `.cfg` files and fails on any violation, printing the counterexample trace.
 2. Checks that every `INVARIANT` and `PROPERTY` in each `.cfg` has a matching `Broken<property>` in `<Model>Broken.tla`, and that every `Broken<property>` matches a property in `<Model>.cfg`.
 3. Checks each `Broken<property>` with only its property and fails unless everystate rejects it naming `<property>`.
-4. Runs `everystate conform` against `FixtureSession.tla` to confirm that the two-step trace `[Call(c1), Call(c2), Cancel(c1), CallEnds(c2, "cancelled")]` is rejected at line 4, and that a valid cancel-and-release trace conforms.
+4. Runs `everystate conform` trace checks against `FixtureSession.tla`, `PollLease.tla` and `Webhook.tla` to confirm that disallowed traces (cancelling another held call, expiring a poll lease while its subscription stays running, refusing a webhook renewal at the limit) are rejected and valid traces conform.
 
 ### Traces of conform
 
-`acid-cat conform` records joint traces per session across every protocol surface (MCP over HTTP and stdio, HTTP SSE and WebSockets, CLI, WebMCP) and language surfaces (`--language`), and checks each joint trace with everystate against `Session.tla` and `FixtureSession.tla` ([The lifecycle of sessions](../spec/conformance.md#the-lifecycle-of-sessions)). Concurrent held-call cancellation checks use `FixtureSession.tla` so ending an uncancelled held call fails with an `everystate:` mismatch report. `@acid-cat/cli` reads `Session.tla`, `FixtureSession.tla` and `Facts.tla` from the nearest `lifecycle/` or `model/lifecycle/` directory above its module: `model/lifecycle/` in the repository, and the copy in `dist/lifecycle/` in the published package.
+`acid-cat conform` records joint traces per session across every protocol surface (MCP over HTTP and stdio, HTTP SSE and WebSockets, CLI, WebMCP) and language surfaces (`--language`), and checks each joint trace with everystate against `Session.tla` and `FixtureSession.tla`, and checks MCP poll lease and webhook subscription traces against `PollLease.tla` and `Webhook.tla` ([The lifecycle of sessions](../spec/conformance.md#the-lifecycle-of-sessions)). Concurrent held-call cancellation checks use `FixtureSession.tla`, poll checks use `PollLease.tla`, and webhook checks use `Webhook.tla` so a violation fails with an `everystate:` mismatch report. `@acid-cat/cli` reads `Session.tla`, `FixtureSession.tla`, `PollLease.tla`, `Webhook.tla` and `Facts.tla` from the nearest `lifecycle/` or `model/lifecycle/` directory above its module: `model/lifecycle/` in the repository, and the copy in `dist/lifecycle/` in the published package.
 
 ### Change a lifecycle rule
 

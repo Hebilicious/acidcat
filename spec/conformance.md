@@ -161,10 +161,12 @@ A test that a SHOULD rule fails gives a warning, not an error. Tests that need a
 
 ### The lifecycle of sessions
 
-While `acid-cat conform` tests a surface, it records a joint trace for each session: the calls, subscriptions, cancellations, releases of held calls (`fixture.hold` + `fixture.release`) and session closes that it observes, in order. At the end of each surface's checks (and after each property suite), it checks each joint trace against the TLA+ lifecycle models [`model/lifecycle/Session.tla`](../model/lifecycle/Session.tla) and [`model/lifecycle/FixtureSession.tla`](../model/lifecycle/FixtureSession.tla) with the trace conformance of everystate.
+While `acid-cat conform` tests a surface, it records a joint trace for each session: the calls, subscriptions, cancellations, releases of held calls (`fixture.hold` + `fixture.release`) and session closes that it observes, in order. At the end of each surface's checks (and after each property suite), it checks each joint trace against the TLA+ lifecycle models [`model/lifecycle/Session.tla`](../model/lifecycle/Session.tla) and [`model/lifecycle/FixtureSession.tla`](../model/lifecycle/FixtureSession.tla) with the trace conformance of everystate. For MCP poll delivery and webhook delivery, it also records joint traces and checks them against [`model/lifecycle/PollLease.tla`](../model/lifecycle/PollLease.tla) and [`model/lifecycle/Webhook.tla`](../model/lifecycle/Webhook.tla).
 
 - **General sessions (`Session.tla`).** Checks single and concurrent calls, single and multiplexed subscriptions, cancellations, defects, session close, and late work sent after closing.
 - **Held-call sessions (`FixtureSession.tla`).** Checks concurrent `fixture.hold` calls where conform cancels some calls and releases the rest with `fixture.release`. A held call may end with `value` only after its own `Release(c)`, and may end as `cancelled` only after its own `Cancel(c)` or session close.
+- **Poll leases (`PollLease.tla`).** Checks `events/poll` lease opening, start failures, renewals, subscription completion, internal error reporting and lease expiry (including verifying through `fixture.watching` that an expired lease cancelled its subscription). Emits the check `"poll leases follow the poll lifecycle model"`.
+- **Webhook subscriptions (`Webhook.tla`).** Checks `events/subscribe` verification, per-principal subscription limits, renewal of an active subscription at the limit, deliveries, completion, `events/unsubscribe`, lifetime expiry (verifying through `fixture.watching` that ended subscriptions cancelled their underlying subscription), and `terminated` control messages. Emits the check `"webhook subscriptions follow the webhook lifecycle model"`.
 
 | Surface | Session | Recorded steps |
 | --- | --- | --- |
@@ -178,7 +180,7 @@ While `acid-cat conform` tests a surface, it records a joint trace for each sess
 - **Outcomes.** `CallEnds` records `value`, `failure`, or the kind of the call failure. `SubscriptionFails` records the kind of the call failure. When the client cannot tell the outcome (for example from a transport-level rejection with no outcome body), the step leaves the outcome unconstrained.
 - **Steps that a client cannot see.** The CLI does not signal when `watch` becomes active before its first occurrence, so its trace allows one unseen step before each step. An exit with code 130 or with code 5 before the first occurrence records only the final phase and outcome.
 - **Cancellation and release.** A second cancellation or a cancellation after an end is not a step. A client may read occurrences sent before cancellation reached the provider until the subscription ends ([Ending](events.md#ending)).
-- **Not in a trace.** Requests that test HTTP rejections and MCP headers, CLI usage errors, `--help` and `list`, WebSocket protocol-error closes before `connection_ack`, poll leases, and webhook subscriptions.
+- **Not in a trace.** Requests that test HTTP rejections and MCP headers, CLI usage errors, `--help` and `list`, and WebSocket protocol-error closes before `connection_ack`.
 
 At the end of each surface and property suite, conform adds the check `"each session gives the steps of its calls and subscriptions in an order that the lifecycle model allows"`. When a joint trace does not conform, its detail prints the items of the session, each numbered step with `>` on the first disallowed step, the message of everystate, and the steps that the model allows there.
 
