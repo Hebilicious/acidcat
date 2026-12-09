@@ -39,7 +39,7 @@ async function connect(command: readonly string[], options: ClientOptions, chang
   return client;
 }
 
-export async function checkMcpStdio(command: readonly string[], options: { readonly deadline: number; readonly signal?: AbortSignal | undefined; readonly poll: PollSettings }): Promise<readonly Checks[]> {
+export async function checkMcpStdio(command: readonly string[], options: { readonly deadline: number; readonly signal?: AbortSignal | undefined; readonly poll: PollSettings; readonly heartbeatMs?: number | undefined }): Promise<readonly Checks[]> {
   const all: Checks[] = [];
   for (const era of ERAS) {
     const checks = new Checks(`mcp-stdio ${era.revision}`, options.deadline, options.signal);
@@ -66,14 +66,14 @@ export async function checkMcpStdio(command: readonly string[], options: { reado
   return all;
 }
 
-async function checkStdioEvents(command: readonly string[], options: { readonly deadline: number; readonly signal?: AbortSignal | undefined; readonly poll: PollSettings }): Promise<Checks> {
+async function checkStdioEvents(command: readonly string[], options: { readonly deadline: number; readonly signal?: AbortSignal | undefined; readonly poll: PollSettings; readonly heartbeatMs?: number | undefined }): Promise<Checks> {
   const checks = new Checks("mcp-stdio events", options.deadline, options.signal);
   const controller = new AbortController();
   const server = startRaw(command, orStop(controller.signal, options.signal));
   try {
     const channel = stdioChannel(server);
     await checkMcpAttachments(checks, channel);
-    await checkEvents(checks, channel, { transport: "stdio", poll: options.poll, webhook: false });
+    await checkEvents(checks, channel, { transport: "stdio", poll: options.poll, webhook: false, heartbeatMs: options.heartbeatMs });
   } finally {
     controller.abort();
   }
@@ -97,7 +97,7 @@ async function checkStdioSkills(command: readonly string[], options: { readonly 
   return checks;
 }
 
-function stdioChannel(server: ReturnType<typeof startRaw>): Channel {
+export function stdioChannel(server: ReturnType<typeof startRaw>): Channel {
   let next = 0;
   const send = (id: string, method: string, params: JsonObject) =>
     server.write(JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta: META } }));
@@ -156,7 +156,7 @@ async function checkChanges(checks: Checks, mcp: Client, changes: { readonly cou
   });
 }
 
-function startRaw(command: readonly string[], signal: AbortSignal) {
+export function startRaw(command: readonly string[], signal: AbortSignal) {
   const [program, ...args] = command;
   if (program === undefined) throw new Error("the command that starts the MCP server is empty");
   const child = spawn(program, args, { stdio: ["pipe", "pipe", "ignore"], signal, killSignal: "SIGKILL" });

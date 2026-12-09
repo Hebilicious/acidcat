@@ -361,11 +361,23 @@ func PerRequestContext[C any](fn RequestContextFunc[C]) Contexts[C] {
 	return Contexts[C]{perRequest: fn}
 }
 
-func (c Contexts[C]) Open(r *http.Request) (C, *Refusal) {
+func (c Contexts[C]) Open(r *http.Request) (C, func(), *Refusal) {
 	if c.perRequest != nil {
-		return c.perRequest(r)
+		ctx, refusal := c.perRequest(r)
+		if refusal != nil {
+			return ctx, nil, refusal
+		}
+		var once sync.Once
+		release := func() {
+			once.Do(func() {
+				if closer, ok := any(ctx).(io.Closer); ok {
+					_ = closer.Close()
+				}
+			})
+		}
+		return ctx, release, nil
 	}
-	return c.shared, nil
+	return c.shared, func() {}, nil
 }
 
 type closingKey struct{}

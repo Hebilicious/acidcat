@@ -166,10 +166,14 @@ func (s *Surface[C]) openSession(appCtx C, owner string) *acidcat.Session[C] {
 	return acidcat.OpenSession(s.app, s.options.Target, appCtx, opts...)
 }
 
-func (s *Surface[C]) openPollSession(appCtx C, owner string) func() (pollSession, func()) {
+func (s *Surface[C]) openPollSession(appCtx C, owner string, transferred *bool, release func()) func() (pollSession, func()) {
 	return func() (pollSession, func()) {
+		*transferred = true
 		sess := s.openSession(appCtx, owner)
-		return sess, sess.Close
+		return sess, func() {
+			sess.Close()
+			release()
+		}
 	}
 }
 
@@ -248,11 +252,17 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeMCPRejected(w, remote.RejectionNotUTF8)
 		return
 	}
-	appCtx, refusal := s.context.Open(r)
+	appCtx, release, refusal := s.context.Open(r)
 	if refusal != nil {
 		refusal.Write(w)
 		return
 	}
+	transferred := false
+	defer func() {
+		if !transferred {
+			release()
+		}
+	}()
 	w = remote.WrapResponseWriter(w, r, appCtx, s.onResponse, s.options.AllowedOrigins)
 
 	var principalPtr *string
@@ -404,13 +414,13 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		)
 		switch {
 		case msg.method == "events/poll":
-			result, rpcErr = s.leases.poll(r.Context(), principalPtr, msg.params, s.openPollSession(appCtx, owner))
+			result, rpcErr = s.leases.poll(r.Context(), principalPtr, msg.params, s.openPollSession(appCtx, owner, &transferred, release))
 		case s.webhooks == nil:
 			rpcErr = unsupportedWebhookError()
 		case principalPtr == nil:
 			rpcErr = newRPCError(codeForbidden, "Forbidden")
 		case msg.method == "events/subscribe":
-			result, rpcErr = s.webhooks.subscribe(r.Context(), *principalPtr, msg.params, s.openPollSession(appCtx, owner))
+			result, rpcErr = s.webhooks.subscribe(r.Context(), *principalPtr, msg.params, s.openPollSession(appCtx, owner, &transferred, release))
 		default:
 			result, rpcErr = s.webhooks.unsubscribe(*principalPtr, msg.params)
 		}

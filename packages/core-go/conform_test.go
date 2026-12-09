@@ -199,6 +199,7 @@ func TestConformMCPOverHTTPWithHandshakePollAndWebhooks(t *testing.T) {
 		"--mcp", server.url + "/mcp",
 		"--mcp-handshake",
 		"--allowed-origin", conformAllowedOrigin,
+		"--mcp-text-only", server.url + "/mcp-text-only",
 		"--poll-buffer", conformPollBuffer,
 		"--poll-lease-mcp", server.url + "/mcp-lease",
 		"--poll-lease-ms", conformPollLeaseMs,
@@ -225,26 +226,37 @@ func TestConformMCPOverHTTPWithHandshakePollAndWebhooks(t *testing.T) {
 
 func TestConformMCPOverStdio(t *testing.T) {
 	command := fixtureBinaryPath + " mcp-stdio"
+	textOnly := fixtureBinaryPath + " mcp-stdio --text-only"
 	assertConforms(t, []string{
 		"--mcp-stdio", command,
+		"--mcp-stdio-text-only", textOnly,
 		"--poll-buffer", conformPollBuffer,
 	}, 50)
 }
 
 func TestConformHTTP(t *testing.T) {
 	server := startFixtureServer(t, "--allowed-origin", conformAllowedOrigin)
-	assertConforms(t, []string{"--http", server.url + "/api", "--allowed-origin", conformAllowedOrigin}, 20)
+	assertConforms(t, []string{
+		"--http", server.url + "/api",
+		"--allowed-origin", conformAllowedOrigin,
+		"--context-http", server.url + "/context-api",
+		"--context-mcp", server.url + "/context-mcp",
+		"--context-token", "conform-token",
+		"--context-caller", "conform-caller",
+	}, 25)
 }
 
 func TestConformCLI(t *testing.T) {
 	command := fixtureBinaryPath + " cli"
-	assertConforms(t, []string{"--cli", command}, 20)
+	blocking := fixtureBinaryPath + " cli-blocking"
+	assertConforms(t, []string{"--cli", command, "--cli-blocking", blocking}, 20)
 }
 
 func TestConformCLIForwarded(t *testing.T) {
 	server := startFixtureServer(t)
 	command := fmt.Sprintf("%s cli-forwarded %s/cli", fixtureBinaryPath, server.url)
-	assertConforms(t, []string{"--cli", command}, 20)
+	forwarded := fixtureBinaryPath + " cli-forwarded"
+	assertConforms(t, []string{"--cli", command, "--forwarded-cli", forwarded}, 25)
 }
 
 func TestConformServerStop(t *testing.T) {
@@ -370,55 +382,6 @@ func TestCLIFinishAfterCancel(t *testing.T) {
 			t.Fatalf("exited %v after interrupt, before grace %v", exited.afterInterrupt, grace)
 		}
 	})
-}
-
-func TestCLIBlockingInterrupts(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("SIGINT tests require Unix")
-	}
-	cases := []struct {
-		name string
-		args []string
-	}{
-		{"call", []string{"fixture", "hold", "--key", "k"}},
-		{"subscription", []string{"watch", "fixture.watch", "--key", "k"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir1 := t.TempDir()
-			marker1 := filepath.Join(dir1, "held")
-			cmd1 := exec.Command(fixtureBinaryPath, append([]string{"cli-blocking"}, append(tc.args, "--marker", marker1)...)...)
-			once := runInterruptedAfterMarker(t, cmd1, marker1, func(c *exec.Cmd) time.Time {
-				now := time.Now()
-				_ = c.Process.Signal(syscall.SIGINT)
-				return now
-			})
-			if !once.hasCode || once.code != cli.ExitCancelled || once.stderr != "" {
-				t.Fatalf("single interrupt: got code=(%v,%d) stderr=%q", once.hasCode, once.code, once.stderr)
-			}
-			if once.afterInterrupt < cli.InterruptGrace {
-				t.Fatalf("single interrupt exited in %v, before grace %v", once.afterInterrupt, cli.InterruptGrace)
-			}
-
-			dir2 := t.TempDir()
-			marker2 := filepath.Join(dir2, "held")
-			cmd2 := exec.Command(fixtureBinaryPath, append([]string{"cli-blocking"}, append(tc.args, "--marker", marker2)...)...)
-			cmd2.Env = append(os.Environ(), "FIXTURE_INTERRUPT_GRACE_MS=30000")
-			twice := runInterruptedAfterMarker(t, cmd2, marker2, func(c *exec.Cmd) time.Time {
-				_ = c.Process.Signal(syscall.SIGINT)
-				waitForFile(t, marker2+".cancelled", "blocking fixture did not observe cancellation")
-				now := time.Now()
-				_ = c.Process.Signal(syscall.SIGINT)
-				return now
-			})
-			if !twice.hasCode || twice.code != cli.ExitCancelled || twice.stderr != "" {
-				t.Fatalf("second interrupt: got code=(%v,%d) stderr=%q", twice.hasCode, twice.code, twice.stderr)
-			}
-			if twice.afterInterrupt >= 5*time.Second {
-				t.Fatalf("second interrupt took %v, expected immediate exit", twice.afterInterrupt)
-			}
-		})
-	}
 }
 
 func TestCLIHostSignalRestoration(t *testing.T) {

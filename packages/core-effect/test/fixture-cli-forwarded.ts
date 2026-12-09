@@ -11,7 +11,7 @@ if (url === undefined) {
   process.exit(2);
 }
 
-const authorization = process.env.FIXTURE_AUTHORIZATION;
-const headers = authorization === undefined ? {} : { Authorization: authorization };
+const authorization = process.env["FIXTURE_AUTHORIZATION"];
+const headers = authorization !== undefined && authorization !== "" ? { Authorization: authorization } : {};
 
 NodeCli.main(forwardedFixture(Http.client(url, { headers })), Layer.empty, { name: "fixture", version: "0.0.0" }, args);

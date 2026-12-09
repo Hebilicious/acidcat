@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 mod fixture_program;
 mod fixture_settings;
 
-use acid_cat_core::cli::{INTERRUPT_GRACE, exit};
+use acid_cat_core::cli::exit;
 use serde_json::{Map, Value, json};
 
 use fixture_program::fixture;
@@ -173,6 +173,7 @@ fn through_mcp_over_http_with_the_handshake_poll_and_webhook_delivery() {
     let server = Server::start(&["--webhook-ca", &cert, "--allowed-origin", ALLOWED_ORIGIN]);
     let mcp = format!("{}/mcp", server.url);
     let mcp_lease = format!("{}/mcp-lease", server.url);
+    let mcp_text_only = format!("{}/mcp-text-only", server.url);
     let lease_ms = POLL_LEASE_MS.to_string();
     let (poll, webhook_limits) = (poll_flags(), webhook_limit_flags());
     let mut args = vec![
@@ -181,6 +182,8 @@ fn through_mcp_over_http_with_the_handshake_poll_and_webhook_delivery() {
         "--mcp-handshake",
         "--allowed-origin",
         ALLOWED_ORIGIN,
+        "--mcp-text-only",
+        &mcp_text_only,
     ];
     args.extend(poll.iter().map(String::as_str));
     args.extend(["--poll-lease-mcp", &mcp_lease, "--poll-lease-ms", &lease_ms]);
@@ -208,8 +211,9 @@ fn through_mcp_over_http_with_the_handshake_poll_and_webhook_delivery() {
 #[test]
 fn through_mcp_over_stdio() {
     let command = format!("{} mcp-stdio", fixture().display());
+    let text_only = format!("{} mcp-stdio --text-only", fixture().display());
     let poll = poll_flags();
-    let mut args = vec!["--mcp-stdio", &command];
+    let mut args = vec!["--mcp-stdio", &command, "--mcp-stdio-text-only", &text_only];
     args.extend(poll.iter().map(String::as_str));
     assert_conforms(&args, 50);
 }
@@ -217,35 +221,39 @@ fn through_mcp_over_stdio() {
 #[test]
 fn through_http() {
     let server = Server::start(&["--allowed-origin", ALLOWED_ORIGIN]);
+    let api = format!("{}/api", server.url);
+    let context_http = format!("{}/context-api", server.url);
+    let context_mcp = format!("{}/context-mcp", server.url);
     assert_conforms(
         &[
             "--http",
-            &format!("{}/api", server.url),
+            &api,
             "--allowed-origin",
             ALLOWED_ORIGIN,
+            "--context-http",
+            &context_http,
+            "--context-mcp",
+            &context_mcp,
+            "--context-token",
+            "conform-token",
+            "--context-caller",
+            "conform-caller",
         ],
-        20,
+        25,
     );
 }
 
 #[test]
 fn through_the_command_line() {
     let command = format!("{} cli", fixture().display());
-    assert_conforms(&["--cli", &command], 20);
+    let blocking = format!("{} cli-blocking", fixture().display());
+    assert_conforms(&["--cli", &command, "--cli-blocking", &blocking], 20);
 }
 
 #[test]
 fn server_stop_ends_open_subscriptions_as_complete() {
     let command = format!("{} serve-stop", fixture().display());
     assert_conforms(&["--stop-server", &command], 3);
-}
-
-#[cfg(unix)]
-struct Interrupted {
-    code: Option<i32>,
-    stderr: String,
-    after_interrupt: Duration,
-    exited_on: String,
 }
 
 #[cfg(unix)]
@@ -318,42 +326,6 @@ fn interrupted_after_marker(
 }
 
 #[cfg(unix)]
-fn interrupted_blocking(args: &[&str], interrupts: usize) -> Interrupted {
-    let directory = Scratch::new(&format!("interrupt-{}-{interrupts}", args[0]));
-    let marker = directory.join("held");
-    let record = directory.join("exit");
-    let mut fixture = Command::new(fixture());
-    fixture
-        .arg("cli-blocking")
-        .args(args)
-        .arg("--marker")
-        .arg(&marker)
-        .env("FIXTURE_EXIT_RECORD", &record);
-    if interrupts == 2 {
-        fixture.env("FIXTURE_HOLD_FIRST_INTERRUPT_UNTIL_SECOND", "1");
-    }
-    let exited = interrupted_after_marker(&mut fixture, &marker, |child| {
-        let first = start_the_clock_and_interrupt(child);
-        if interrupts == 1 {
-            return first;
-        }
-        // The fixture holds the cancellation of the first interrupt until the second interrupt reaches the process, so
-        // the grace period cannot start before the second interrupt, however slow the computer.
-        wait_for(
-            &directory.join("held.cancelled"),
-            "did not write its marker file when it was cancelled",
-        );
-        start_the_clock_and_interrupt(child)
-    });
-    Interrupted {
-        code: exited.code,
-        stderr: exited.stderr,
-        after_interrupt: exited.after_interrupt,
-        exited_on: std::fs::read_to_string(&record).unwrap_or_default(),
-    }
-}
-
-#[cfg(unix)]
 #[derive(Debug, PartialEq)]
 struct Served {
     code: Option<i32>,
@@ -418,49 +390,6 @@ fn a_capability_that_never_finishes_after_a_cancellation_exits_with_130_at_the_e
         elapsed >= grace,
         "exited {elapsed:?} after the interrupt, before the grace period"
     );
-}
-
-#[cfg(unix)]
-fn assert_exits_after_the_grace_period_or_at_once_after_a_second_interrupt(args: &[&str]) {
-    let once = interrupted_blocking(args, 1);
-    assert_eq!(
-        (once.code, once.stderr.as_str(), once.exited_on.is_empty()),
-        (Some(exit::CANCELLED), "", false)
-    );
-    assert!(
-        once.after_interrupt >= INTERRUPT_GRACE,
-        "exited {:?} after the interrupt, before the grace period",
-        once.after_interrupt
-    );
-    let twice = interrupted_blocking(args, 2);
-    assert_eq!(
-        (twice.code, twice.stderr.as_str()),
-        (Some(exit::CANCELLED), "")
-    );
-    assert_ne!(
-        twice.exited_on, once.exited_on,
-        "the process exited on the thread of the grace period, not at the second interrupt"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn a_call_that_blocks_exits_with_130_after_the_grace_period_or_at_once_after_a_second_interrupt() {
-    assert_exits_after_the_grace_period_or_at_once_after_a_second_interrupt(&[
-        "fixture", "hold", "--key", "k",
-    ]);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_subscription_that_blocks_exits_with_130_after_the_grace_period_or_at_once_after_a_second_interrupt()
- {
-    assert_exits_after_the_grace_period_or_at_once_after_a_second_interrupt(&[
-        "watch",
-        "fixture.watch",
-        "--key",
-        "k",
-    ]);
 }
 
 #[cfg(unix)]
@@ -581,7 +510,8 @@ fn after_run_cli_process_returns_an_interrupt_ends_a_host_with_no_handler() {
 fn through_the_command_line_that_forwards_each_capability_and_event_to_a_server() {
     let server = Server::start(&[]);
     let command = format!("{} cli-forwarded {}/cli", fixture().display(), server.url);
-    assert_conforms(&["--cli", &command], 20);
+    let forwarded = format!("{} cli-forwarded", fixture().display());
+    assert_conforms(&["--cli", &command, "--forwarded-cli", &forwarded], 25);
 }
 
 fn shape(catalog: &Value) -> Value {

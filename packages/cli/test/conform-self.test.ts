@@ -3,6 +3,7 @@ import { after, before, describe, test } from "node:test";
 
 import { conform } from "../src/index.ts";
 import type { Check } from "../src/index.ts";
+import { CONTEXT_CALLER, CONTEXT_TOKEN } from "../../core-ts/test/fixture.ts";
 import { startBrokenFixture } from "./broken-fixture.ts";
 import type { BrokenFixture } from "./broken-fixture.ts";
 
@@ -121,9 +122,18 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
     const server = fixture();
     const results = await conform({ signal: t.signal, mcp: server.mcpUrl("wrong-heartbeat-grant") });
     assertFailedChecks(results, [
+      "mcp: events/stream with absent or null heartbeatMs grants the default heartbeatMs of the deployment",
       "mcp: events/stream with heartbeatMs: 2500 grants heartbeatMs: 2500 on notifications/events/active",
       "mcp: events/stream with heartbeatMs: 5 grants heartbeatMs: 1000 on notifications/events/active, then sends heartbeats at that interval",
       "mcp: events/stream with heartbeatMs: 999999 grants heartbeatMs: 60000 on notifications/events/active",
+    ]);
+  });
+
+  test("wrong-default-heartbeat fails only the default heartbeatMs grant check", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({ signal: t.signal, mcp: server.mcpUrl("wrong-default-heartbeat") });
+    assertFailedChecks(results, [
+      "mcp: events/stream with absent or null heartbeatMs grants the default heartbeatMs of the deployment",
     ]);
   });
 
@@ -185,6 +195,66 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
     const results = await conform({ signal: t.signal, cli: server.cliArgs("optional-required-repeated-flag") });
     assertFailedChecks(results, [
       "cli: a required repeated flag must occur at least once, and gives its items",
+    ]);
+  });
+
+  test("text-only-keeps-schema fails only the MCP textOnly checks over HTTP and stdio", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({
+      signal: t.signal,
+      mcpTextOnly: server.mcpTextOnlyUrl("text-only-keeps-schema"),
+      mcpStdioTextOnly: server.mcpStdioTextOnlyArgs("text-only-keeps-schema"),
+    });
+    assertFailedChecks(results, [
+      "mcp text-only: with textOnly, tools/call gives no structuredContent and returns JSON text",
+      "mcp text-only: with textOnly, tools/list gives no outputSchema",
+      "mcp-stdio text-only: with textOnly, tools/call gives no structuredContent and returns JSON text",
+      "mcp-stdio text-only: with textOnly, tools/list gives no outputSchema",
+    ]);
+  });
+
+  test("forwarded-bad-cursor-sends-request fails only the forwarded bad-cursor check", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({
+      signal: t.signal,
+      forwardedCli: server.forwardedCliArgs("forwarded-bad-cursor-sends-request"),
+    });
+    assertFailedChecks(results, [
+      "cli forwarded: a cursor that cannot be a header value is invalid-input, with exit code 3, and sends no request",
+    ]);
+  });
+
+  test("context-no-release fails all request-context release checks on HTTP and MCP", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({
+      signal: t.signal,
+      requestContext: {
+        http: server.contextHttpUrl("context-no-release"),
+        mcp: server.contextMcpUrl("context-no-release"),
+        token: CONTEXT_TOKEN,
+        caller: CONTEXT_CALLER,
+      },
+      deadline: 1_500,
+    });
+    assertFailedChecks(results, [
+      "http request-context: a WebSocket connection reads the per-request caller and target, refuses missing credentials with 4401, and releases its context when closed",
+      "http request-context: a capability reads the per-request caller and target, refuses missing credentials, and releases its context",
+      "http request-context: an SSE subscription reads the per-request caller and target, refuses missing credentials, and releases its context when it ends",
+      "mcp request-context: a tool reads the per-request caller and target, refuses missing credentials, and releases its context",
+      "mcp request-context: events/stream reads the per-request caller and target, refuses missing credentials, and releases its context when it ends",
+    ]);
+  });
+
+  test("blocking-ignores-second-interrupt fails only the second-interrupt checks", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({
+      signal: t.signal,
+      cliBlocking: server.cliBlockingArgs("blocking-ignores-second-interrupt"),
+      deadline: DEADLINE,
+    });
+    assertFailedChecks(results, [
+      "cli blocking: a blocking call exits immediately with 130 on a second interrupt",
+      "cli blocking: a blocking watch exits immediately with 130 on a second interrupt",
     ]);
   });
 });

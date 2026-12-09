@@ -406,24 +406,37 @@ gotInit:
 
 	type openResult struct {
 		ctx     C
+		release func()
 		refusal *remote.Refusal
 	}
-	openCh := make(chan openResult, 1)
+	openCh := make(chan openResult)
+	abandoned := make(chan struct{})
 	go func() {
-		appCtx, refusal := s.context.Open(upgradeReq)
-		openCh <- openResult{ctx: appCtx, refusal: refusal}
+		appCtx, release, refusal := s.context.Open(upgradeReq)
+		select {
+		case openCh <- openResult{ctx: appCtx, release: release, refusal: refusal}:
+		case <-abandoned:
+			if release != nil {
+				release()
+			}
+		}
 	}()
 
-	var appCtx C
+	var (
+		appCtx     C
+		releaseCtx func()
+	)
 	for {
 		select {
 		case <-serverClosing:
+			close(abandoned)
 			return facts.HTTPWSCloseNormal, "", true
 		case opened := <-openCh:
 			if opened.refusal != nil {
 				return facts.HTTPWSRefusalCodeOffset + opened.refusal.Status, opened.refusal.Message, true
 			}
 			appCtx = opened.ctx
+			releaseCtx = opened.release
 			goto gotCtx
 		case res := <-readCh:
 			incoming := decodeWSIncoming(res, s.options.MaximumBytes, sendText)
@@ -431,17 +444,21 @@ gotInit:
 				continue
 			}
 			if incoming.msg == nil {
+				close(abandoned)
 				return incoming.closeCode, incoming.closeMsg, incoming.shouldSend
 			}
 			msg := incoming.msg
 			if msg.Type == "connection_init" {
+				close(abandoned)
 				return facts.HTTPWSCloseTooManyInits, "Too many initialisation requests.", true
 			}
+			close(abandoned)
 			return facts.HTTPWSCloseUnauthorized, "Unauthorized.", true
 		}
 	}
 
 gotCtx:
+	defer releaseCtx()
 	session := acidcat.OpenSession(s.app, s.options.Target, appCtx, acidcat.WithBufferLimit(s.options.BufferLimit))
 	if isClosed(serverClosing) {
 		session.Close()

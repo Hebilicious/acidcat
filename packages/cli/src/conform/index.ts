@@ -1,11 +1,16 @@
 import { Checks, DEADLINE, fixture, orStop } from "./check.ts";
 import type { Check } from "./check.ts";
 import { checkCli } from "./cli.ts";
+import { checkCliBlocking } from "./cli-blocking.ts";
+import { checkForwarding } from "./forwarding.ts";
 import { checkHttp } from "./http.ts";
 import { checkMcp, httpChannel } from "./mcp.ts";
 import { checkMcpStdio } from "./mcp-stdio.ts";
 import { checkMcpSkills } from "./mcp-skills.ts";
+import { checkMcpStdioTextOnly, checkMcpTextOnly } from "./mcp-text-only.ts";
 import { checkProperties, httpInvoke, mcpInvoke } from "./properties.ts";
+import { checkRequestContext } from "./request-context.ts";
+import type { RequestContextOptions } from "./request-context.ts";
 import { browserDriver, checkWebMcp, processDriver } from "./webmcp.ts";
 import type { WebMcpInstall } from "./webmcp.ts";
 import { checkPollLease } from "./poll.ts";
@@ -18,6 +23,7 @@ export type { Check } from "./check.ts";
 export { DEADLINE, fixture } from "./check.ts";
 export { checkMcpSkills } from "./mcp-skills.ts";
 export type { McpSkillsOptions } from "./mcp-skills.ts";
+export type { RequestContextOptions } from "./request-context.ts";
 export { serve } from "./serve.ts";
 export type { Routes, Served, WebHandler } from "./serve.ts";
 export { createNativeWebMcpClient } from "./webmcp-native-client.ts";
@@ -40,10 +46,22 @@ export interface ConformOptions {
    * `["node", "fixture-mcp-stdio.ts"]`. Each check starts its own process.
    */
   readonly mcpStdio?: readonly string[] | undefined;
+  /** The URL of an MCP server mounted with `textOnly: true`. */
+  readonly mcpTextOnly?: string | undefined;
+  /** The command that starts the MCP server over stdio with `textOnly: true`. */
+  readonly mcpStdioTextOnly?: readonly string[] | undefined;
+  /** The default heartbeat interval of the MCP server, in milliseconds. Defaults to 15000. */
+  readonly mcpHeartbeatMs?: number | undefined;
   /** The base URL of the HTTP API, before `/capabilities`. */
   readonly http?: string | undefined;
   /** The command that starts the command line, for example `["node", "fixture-cli.ts"]`. */
   readonly cli?: readonly string[] | undefined;
+  /** The command that starts the forwarded command line, invoked as `[...forwardedCli, upstreamUrl, ...args]`. */
+  readonly forwardedCli?: readonly string[] | undefined;
+  /** The command that starts the blocking CLI fixture for interrupt grace and second-interrupt checks. */
+  readonly cliBlocking?: readonly string[] | undefined;
+  /** Per-request context surfaces to test with a bearer token and expected caller name. */
+  readonly requestContext?: RequestContextOptions | undefined;
   /**
    * The WebMCP surface: the URL of a page that serves the `app` target, or a function that installs the implementation
    * on a host in the same process. A page runs in Chromium, through Playwright.
@@ -97,7 +115,18 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
   const results: Check[] = [];
   signal?.throwIfAborted();
   if (options.mcp !== undefined) {
-    results.push(...(await checkMcp(options.mcp, { maximumBytes, deadline, signal, allowedOrigin: options.allowedOrigin, handshake: options.mcpHandshake === true, poll, webhook: options.webhook })).results);
+    results.push(
+      ...(await checkMcp(options.mcp, {
+        maximumBytes,
+        deadline,
+        signal,
+        allowedOrigin: options.allowedOrigin,
+        handshake: options.mcpHandshake === true,
+        poll,
+        webhook: options.webhook,
+        heartbeatMs: options.mcpHeartbeatMs,
+      })).results,
+    );
     signal?.throwIfAborted();
     results.push(...(await checkMcpSkills(options.mcp, fixture, "mcp", { deadline, signal })));
     signal?.throwIfAborted();
@@ -108,6 +137,10 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
     }
     signal?.throwIfAborted();
   }
+  if (options.mcpTextOnly !== undefined) {
+    results.push(...(await checkMcpTextOnly(options.mcpTextOnly, { deadline, signal })).results);
+    signal?.throwIfAborted();
+  }
   if (options.pollLease !== undefined) {
     const checks = new Checks("mcp", deadline, signal);
     await checkPollLease(checks, httpChannel(options.pollLease.mcp), options.pollLease.leaseMs);
@@ -115,7 +148,11 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
     signal?.throwIfAborted();
   }
   if (options.mcpStdio !== undefined) {
-    for (const checks of await checkMcpStdio(options.mcpStdio, { deadline, signal, poll })) results.push(...checks.results);
+    for (const checks of await checkMcpStdio(options.mcpStdio, { deadline, signal, poll, heartbeatMs: options.mcpHeartbeatMs })) results.push(...checks.results);
+    signal?.throwIfAborted();
+  }
+  if (options.mcpStdioTextOnly !== undefined) {
+    results.push(...(await checkMcpStdioTextOnly(options.mcpStdioTextOnly, { deadline, signal })).results);
     signal?.throwIfAborted();
   }
   if (options.http !== undefined) {
@@ -125,6 +162,18 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
   }
   if (options.cli !== undefined) {
     results.push(...(await checkCli(options.cli, { deadline, signal })).results);
+    signal?.throwIfAborted();
+  }
+  if (options.forwardedCli !== undefined) {
+    results.push(...(await checkForwarding(options.forwardedCli, { deadline, signal })).results);
+    signal?.throwIfAborted();
+  }
+  if (options.cliBlocking !== undefined) {
+    results.push(...(await checkCliBlocking(options.cliBlocking, { deadline, signal })).results);
+    signal?.throwIfAborted();
+  }
+  if (options.requestContext !== undefined) {
+    for (const checks of await checkRequestContext(options.requestContext, { deadline, signal })) results.push(...checks.results);
     signal?.throwIfAborted();
   }
   if (options.webmcp !== undefined) {

@@ -8,7 +8,6 @@ import type { Application, Refusal } from "../src/index.ts";
 import { serve, webhookDelivery } from "../src/node.ts";
 import { readJson, toJsonSchema } from "./fixture.ts";
 import { ManualClock } from "./manual-clock.ts";
-import { sseReader } from "../../../test-support/sse.ts";
 import { startReceiver, testCertificate } from "./webhook-receiver.ts";
 import { until } from "../../../test-support/until.ts";
 import { mcpHeaders } from "./mcp-headers.ts";
@@ -75,82 +74,10 @@ function bearerContexts() {
   return { counts, createContext };
 }
 
-const Message = z.object({ message: z.string() }).strict();
-
-test("through HTTP, a capability reads the caller from the context of the request and the target from the call", async () => {
-  const { counts, createContext } = bearerContexts();
-  const handler = httpHandler(app, { allowedOrigins: [], toJsonSchema, createContext });
-  const call = (headers: Record<string, string>) => askCaller(handler, headers);
-
-  const answer = await call({ Authorization: "Bearer ada" });
-  assert.equal(answer.status, 200);
-  assert.deepEqual(await readJson(answer, z.object({ ok: z.literal(true), value: Who })), { ok: true, value: { caller: "ada", target: "api" } });
-  assert.deepEqual(counts, { created: 1, released: 1 });
-
-  const refused = await call({});
-  assert.equal(refused.status, 401);
-  assert.equal(refused.headers.get("WWW-Authenticate"), "Bearer");
-  assert.equal(refused.headers.get("Content-Type"), "application/json");
-  assert.deepEqual(await readJson(refused, Message), { message: "Give a valid token." });
-  assert.deepEqual(counts, { created: 1, released: 1 });
-
+test("an app with a non-function use property is still served as an App with its given context", async () => {
   const appWithUse = { ...app, use: null };
   const served = await askCaller(httpHandler(appWithUse, { toJsonSchema, context: { caller: "use" } }));
   assert.deepEqual(await readJson(served, z.object({ ok: z.literal(true), value: Who })), { ok: true, value: { caller: "use", target: "api" } });
-});
-
-test("through HTTP, the provider of an event reads the caller and the target, and the stream releases the context when it ends", async (t) => {
-  const { counts, createContext } = bearerContexts();
-  const handler = httpHandler(app, { allowedOrigins: [], toJsonSchema, createContext });
-  const subscribe = (headers: Record<string, string>) =>
-    handler(new Request("https://who.example/events/caller.greeted", { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: "{}" }));
-
-  const stream = await subscribe({ Authorization: "Bearer grace" });
-  assert.equal(stream.status, 200);
-  const reader = sseReader(stream);
-  const first = await reader.next();
-  assert.equal(first?.event, "next");
-  assert.deepEqual(z.object({ data: Who }).parse(JSON.parse(first?.data ?? "")).data, { caller: "grace", target: "api" });
-  assert.equal((await reader.next())?.event, "complete");
-  assert.equal(await reader.next(), undefined);
-  await until(t, () => counts.released, (released) => released === 1);
-  assert.deepEqual(counts, { created: 1, released: 1 });
-
-  const refused = await subscribe({});
-  assert.equal(refused.status, 401);
-  assert.deepEqual(await readJson(refused, Message), { message: "Give a valid token." });
-  assert.deepEqual(counts, { created: 1, released: 1 });
-});
-
-test("through MCP, a tool reads the caller from the context of the request and the target from the call", async () => {
-  const { counts, createContext } = bearerContexts();
-  const handler = mcpHandler(app, { name: "who", version: "0.0.0", allowedOrigins: [], toJsonSchema, createContext });
-  const call = (headers: Record<string, string>) =>
-    handler(
-      new Request("https://who.example/mcp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "mcp-method": "tools/call", "mcp-name": "caller.get", "mcp-protocol-version": "2026-07-28", ...headers },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: "caller.get", arguments: {}, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
-        }),
-      }),
-    );
-
-  const answer = await call({ Authorization: "Bearer ada" });
-  assert.equal(answer.status, 200);
-  const { result } = await readJson(answer, z.object({ result: z.object({ structuredContent: Who }) }));
-  assert.deepEqual(result.structuredContent, { caller: "ada", target: "mcp" });
-  assert.deepEqual(counts, { created: 1, released: 1 });
-
-  const refused = await call({});
-  assert.equal(refused.status, 401);
-  assert.equal(refused.headers.get("WWW-Authenticate"), "Bearer");
-  assert.equal(refused.headers.get("Content-Type"), "application/json");
-  assert.deepEqual(await readJson(refused, Message), { message: "Give a valid token." });
-  assert.deepEqual(counts, { created: 1, released: 1 });
 });
 
 test("the provider of an event receives the target of the session", async () => {

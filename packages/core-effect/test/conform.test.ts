@@ -10,7 +10,7 @@ import { Http, Mcp, Session } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import * as NodeWebhook from "../src/NodeWebhook.ts";
 import { fileMarker } from "./file-marker.ts";
-import { fixtureLayer, holdsLayer, POLL, POLL_LEASE_MS, startsLayer, switchLayer, watchersLayer, WEBHOOK_LIMITS } from "./fixture.ts";
+import { CONTEXT_CALLER, CONTEXT_TOKEN, fixtureLayer, holdsLayer, POLL, POLL_LEASE_MS, requestContextFixtureLayer, startsLayer, switchLayer, watchersLayer, WEBHOOK_LIMITS } from "./fixture.ts";
 import { fixture } from "./fixture-skills.ts";
 import { testCertificate, testSigningKey } from "./webhook-receiver.ts";
 import { bundledProgram } from "./bundled-program.ts";
@@ -45,6 +45,8 @@ const mcp = Mcp.toWebHandler(fixture, Layer.fresh(fixtureLayer), {
   },
 });
 const mcpLease = Mcp.toWebHandler(fixture, Layer.fresh(fixtureLayer), { name: "fixture", version: "0.0.0", path: "/mcp-lease", allowedOrigins: [], poll: { leaseMs: POLL_LEASE_MS } });
+const mcpTextOnly = Mcp.toWebHandler(fixture, Layer.fresh(fixtureLayer), { name: "fixture", version: "0.0.0", path: "/mcp-text-only", allowedOrigins: [], textOnly: true });
+const contextMcp = Mcp.toWebHandler(fixture, requestContextFixtureLayer(), { name: "fixture", version: "0.0.0", path: "/context-mcp", allowedOrigins: [], services: "per-request" });
 const server = Effect.runSync(Scope.make());
 let url = "";
 
@@ -54,6 +56,9 @@ before(async () => {
       {
         "/mcp": Mcp.withHandshake(mcp),
         "/mcp-lease": mcpLease,
+        "/mcp-text-only": mcpTextOnly,
+        "/context-mcp": contextMcp,
+        "/context-api": Http.toWebHandler(fixture, requestContextFixtureLayer(), { allowedOrigins: [], base: "/context-api", services: "per-request" }),
         "/api": Http.toWebHandler(fixture, Layer.fresh(fixtureLayer), {
           allowedOrigins: [ALLOWED_ORIGIN],
           base: "/api",
@@ -76,29 +81,66 @@ after(async () => {
   await Effect.runPromise(Scope.close(server, Exit.void));
   await mcp.dispose();
   await mcpLease.dispose();
+  await mcpTextOnly.dispose();
+  await contextMcp.dispose();
 });
 
-describe("the Effect core passes acid-cat conform", { concurrency: true }, () => {
+describe("the Effect core passes acid-cat conform", { concurrency: 3 }, () => {
   test("through MCP over HTTP, with the handshake, poll and webhook delivery", { timeout: CONFORM_TIMEOUT }, async (t) => {
-    const results = await conform({ signal: t.signal, mcp: `${url}/mcp`, mcpHandshake: true, allowedOrigin: ALLOWED_ORIGIN, poll: POLL, pollLease: { mcp: `${url}/mcp-lease`, leaseMs: POLL_LEASE_MS }, webhook: { principal: "conform", otherPrincipal: "conform-other", ...certificate, ...WEBHOOK_LIMITS } });
+    const results = await conform({
+      signal: t.signal,
+      mcp: `${url}/mcp`,
+      mcpHandshake: true,
+      mcpTextOnly: `${url}/mcp-text-only`,
+      allowedOrigin: ALLOWED_ORIGIN,
+      poll: POLL,
+      pollLease: { mcp: `${url}/mcp-lease`, leaseMs: POLL_LEASE_MS },
+      webhook: { principal: "conform", otherPrincipal: "conform-other", ...certificate, ...WEBHOOK_LIMITS },
+    });
     assertConforms(results, 60);
     assert.ok(results.some((result) => result.rule === "spec/surfaces/mcp.md#server-card"), "the default Server Card is checked");
   });
 
   test("through MCP over stdio", { timeout: CONFORM_TIMEOUT }, async (t) => {
-    assertConforms(await conform({ signal: t.signal, mcpStdio: [process.execPath, bundledProgram("test/fixture-mcp-stdio.ts")], poll: POLL }), 50);
+    assertConforms(
+      await conform({
+        signal: t.signal,
+        mcpStdio: [process.execPath, bundledProgram("test/fixture-mcp-stdio.ts")],
+        mcpStdioTextOnly: [process.execPath, bundledProgram("test/fixture-mcp-stdio.ts"), "--text-only"],
+        poll: POLL,
+      }),
+      50,
+    );
   });
 
   test("through HTTP", { timeout: CONFORM_TIMEOUT }, async (t) => {
     assertConforms(await conform({ signal: t.signal, http: `${url}/api`, allowedOrigin: ALLOWED_ORIGIN }), 20);
   });
 
+  test("with per-request services through HTTP and MCP", { timeout: CONFORM_TIMEOUT }, async (t) => {
+    assertConforms(
+      await conform({
+        signal: t.signal,
+        requestContext: { http: `${url}/context-api`, mcp: `${url}/context-mcp`, token: CONTEXT_TOKEN, caller: CONTEXT_CALLER },
+      }),
+      5,
+    );
+  });
+
   test("through the command line", { timeout: CONFORM_TIMEOUT }, async (t) => {
     assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli.ts")] }), 20);
   });
 
+  test("on repeated interrupts through the command line", { timeout: CONFORM_TIMEOUT }, async (t) => {
+    assertConforms(await conform({ signal: t.signal, cliBlocking: [process.execPath, bundledProgram("test/fixture-cli-ignoring-interruption.ts")] }), 2);
+  });
+
   test("through the command line that forwards each capability and event to a server", { timeout: CONFORM_TIMEOUT }, async (t) => {
     assertConforms(await conform({ signal: t.signal, cli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts"), `${url}/cli`] }), 20);
+  });
+
+  test("when forwarding through the command line to a controlled upstream", { timeout: CONFORM_TIMEOUT }, async (t) => {
+    assertConforms(await conform({ signal: t.signal, forwardedCli: [process.execPath, bundledProgram("test/fixture-cli-forwarded.ts")] }), 5);
   });
 
   test("when the server stops, open subscriptions end as complete", { timeout: CONFORM_TIMEOUT }, async (t) => {
