@@ -22,20 +22,20 @@ export function answerWith<R, E>(layer: Layer.Layer<R, E, IncomingRequest>, serv
     if (Exit.isFailure(built)) {
       await Effect.runPromise(Scope.close(servicesScope, built));
       const failure = Cause.findErrorOption(built.cause);
-      if (failure._tag === "Some" && failure.value instanceof Refusal) return { refusal: failure.value } as const;
-      return { cause: built.cause } as const;
+      if (failure._tag === "Some" && failure.value instanceof Refusal) return { _tag: "refusal", refusal: failure.value } as const;
+      return { _tag: "cause", cause: built.cause } as const;
     }
-    return { servicesScope, context: built.value } as const;
+    return { _tag: "ok", servicesScope, context: built.value } as const;
   };
   const answer = async <AE>(request: Request, answer: (scope: Scope.Closeable, keep: Keep) => Effect.Effect<Response, AE, R>): Promise<Response> => {
     const scope = Effect.runSync(Scope.make());
     if (runtime !== undefined) return runtime.runPromise(answer(scope, keepNothing));
     const opened = await buildPerRequest(request);
-    if ("refusal" in opened) {
+    if (opened._tag === "refusal") {
       await Effect.runPromise(Scope.close(scope, Exit.void));
       return refusalResponse(opened.refusal);
     }
-    if ("cause" in opened) {
+    if (opened._tag === "cause") {
       await Effect.runPromise(Scope.close(scope, Exit.failCause(opened.cause)));
       return Effect.runPromise(Effect.failCause(opened.cause));
     }
@@ -62,8 +62,8 @@ export function answerWith<R, E>(layer: Layer.Layer<R, E, IncomingRequest>, serv
       };
     }
     const opened = await buildPerRequest(request);
-    if ("refusal" in opened) return { refusal: opened.refusal };
-    if ("cause" in opened) return Effect.runPromise(Effect.failCause(opened.cause));
+    if (opened._tag === "refusal") return { refusal: opened.refusal };
+    if (opened._tag === "cause") return Effect.runPromise(Effect.failCause(opened.cause));
     return {
       run: (effect) => Effect.runPromise(Effect.provideContext(effect, opened.context)),
       release: () => Effect.runPromise(Scope.close(opened.servicesScope, Exit.void)),
