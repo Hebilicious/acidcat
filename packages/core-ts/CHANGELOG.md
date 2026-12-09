@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.37.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.36.0...@acid-cat/core-ts@0.37.0) (2026-12-09)
+
+
+### Features
+
+* **conform:** test HTTP availability, state stream, and forwarded WebMCP ([#384](https://github.com/Hebilicious/acidcat/issues/384)) ([c18412b](https://github.com/Hebilicious/acidcat/commit/c18412bd072e149b9b2d31b25fe0978f90c32574))
+* **cores:** stream HTTP availability and capability state ([#383](https://github.com/Hebilicious/acidcat/issues/383)) ([5e61371](https://github.com/Hebilicious/acidcat/commit/5e61371f7836dcfb0d17af3f9288988a316c18ba))
+
 ## [0.36.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.35.0...@acid-cat/core-ts@0.36.0) (2026-12-09)
 
 

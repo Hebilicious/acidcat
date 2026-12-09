@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.36.0...@acid-cat/spec-ts@0.37.0) (2026-12-09)
+
+
+### Features
+
+* **http:** specify capability availability and state stream with model facts ([#382](https://github.com/Hebilicious/acidcat/issues/382)) ([95110d3](https://github.com/Hebilicious/acidcat/commit/95110d3405d5d2f7f9f92e78872b8e2c8e752765))
+
 ## [0.36.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.35.0...@acid-cat/spec-ts@0.36.0) (2026-12-09)
 
 

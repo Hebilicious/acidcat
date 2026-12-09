@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/mcp-handshake@0.36.0...@acid-cat/mcp-handshake@0.37.0) (2026-12-09)
+
+
+### Miscellaneous Chores
+
+* **@acid-cat/mcp-handshake:** Synchronize npm versions
+
 ## [0.36.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/mcp-handshake@0.35.0...@acid-cat/mcp-handshake@0.36.0) (2026-12-09)
 
 
