@@ -1,6 +1,6 @@
 # Models
 
-Formal models, written in [Quint](https://quint-lang.org), of the rules that every core must follow the same way, and the facts the cores share: names, numbers and message templates. This README is for maintainers of the cores.
+Formal models, written in [Quint](https://quint-lang.org), of the rules that every core must follow the same way, and the facts the cores share: names, numbers and message templates. [Lifecycle models](#lifecycle-models) in TLA+ give the steps of a session, fixture held calls and forwarding. This README is for maintainers of the cores.
 
 ## Why the models exist
 
@@ -44,6 +44,7 @@ The case tests:
 | `moon run model:prove` | Prove each property with `quint verify`. `moon run model:prove -- lastOutputFlagWins` proves only the named properties. |
 | `moon run model:generate` | Write the facts, the data and the cases into spec-ts and each core. |
 | `moon run model:check` | Run `test`, then fail if a generated file is not the model's output. `moon run verify` runs it. |
+| `moon run model:lifecycle` | Check the [lifecycle models](#lifecycle-models) with everystate. `moon run verify` runs it. |
 
 `moon run verify` does not run `model:prove`. The workflow `prove.yml` proves each property in its own job when a pull request changes `model/`, `.prototools` or `pnpm-lock.yaml`. The proofs read only the model, so a core's code cannot change their result; the case tests check the code.
 
@@ -90,7 +91,7 @@ A message template has a named placeholder for each part, such as `The option {n
 
 ## Shared facts
 
-[`facts.qnt`](facts.qnt) holds facts that most rules do not read, so they need no proofs. `cli-output.qnt` imports it for the program flags, the flags of `watch` and the exit codes. The generator writes the facts into `packages/spec-ts/src/facts.generated.ts`, which both TypeScript cores import, and into `packages/core-rust/src/facts_generated.rs`.
+[`facts.qnt`](facts.qnt) holds facts that most rules do not read, so they need no proofs. `cli-output.qnt` imports it for the program flags, the flags of `watch` and the exit codes. The generator writes the facts into `packages/spec-ts/src/facts.generated.ts`, which both TypeScript cores import, into `packages/core-rust/src/facts_generated.rs`, and into `packages/core-go/internal/facts/facts_generated.go`. It writes the call failure kinds into `lifecycle/Facts.tla`, which the TLA+ lifecycle models extend.
 
 | Quint name | Fact | spec-ts | acid-cat-core |
 | --- | --- | --- | --- |
@@ -167,6 +168,7 @@ The bounds are `MOST_SEGMENTS`, `MOST_AFTER` and `MOST_NAMES` in each module, wi
 | `@acid-cat/core-ts` and `@acid-cat/core-effect`, through `@acid-cat/shared-ts` | `packages/shared-ts/src/cli-output.generated.ts` | `packages/shared-ts/test/fixtures/cli-output-cases.json` |
 | `acid-cat-core` | `packages/core-rust/src/facts_generated.rs`, `packages/core-rust/src/cli/output_generated.rs` | `packages/core-rust/tests/fixtures/cli_output_cases.json`, `packages/core-rust/tests/fixtures/cli_alias_cases.json`, `packages/core-rust/tests/fixtures/cli_filter_cases.json` |
 | `github.com/Hebilicious/acidcat/packages/core-go` | `packages/core-go/internal/facts/facts_generated.go`, `packages/core-go/internal/facts/cli_output_generated.go` | `packages/core-go/testdata/cli_output_cases.json`, `packages/core-go/testdata/cli_alias_cases.json`, `packages/core-go/testdata/cli_filter_cases.json` |
+| [Lifecycle models](#lifecycle-models) | `model/lifecycle/Facts.tla` | |
 
 The data holds the variables, false values and trim characters of the automatic form, the program, `watch` and reserved flags, the bad-value exit code, every message and help template, the messages of standard input, the form names, and the list words. The generator fails on a model value it does not know, such as a new variant.
 
@@ -175,3 +177,88 @@ The data holds the variables, false values and trim characters of the automatic 
 1. Add an emitter to [`scripts/generate.ts`](scripts/generate.ts). It writes the data and, unless the core imports them from a package, the shared facts, in the language's style. Each file's first line says it is generated, and by which command. Add the data and cases paths to the outputs and to the inputs of the `check` task, and the cases path to the inputs of the core's `test` task.
 2. Use the generated facts and data instead of the core's own constants. Fill the templates, trim only `TRIM_CHARACTERS`, fold only ASCII case, and sort values by code point.
 3. Add one test that runs each case against the core's pure functions (automatic form, output flag check, reading, form choice, help, output kind, what is written, what the value `-` reads, the page output, and the input of each call of its pages) and compares each result exactly, messages and exit codes included. Put it where the package does not need the cases file, such as a Rust crate's integration tests.
+
+## Lifecycle models
+
+`model/lifecycle/` holds three TLA+ models that [everystate](https://github.com/mattzcarey/everystate) checks. Its version comes from the `catalog:` in [`pnpm-workspace.yaml`](../pnpm-workspace.yaml). All three modules extend [`lifecycle/Facts.tla`](lifecycle/Facts.tla), which `moon run model:generate` writes from [`facts.qnt`](facts.qnt).
+
+The Quint models give the data and the cases of pure functions. The lifecycle models give the order of the steps of concurrent work, which a case cannot show.
+
+| Model | Covers | Spec |
+| --- | --- | --- |
+| [`lifecycle/Session.tla`](lifecycle/Session.tla) | One session, its calls and its subscriptions: phases, outcomes, cancellations, late work after closing, and liveness. | [Sessions](../spec/invocation.md#sessions), [Cancellation and concurrency](../spec/invocation.md#cancellation-and-concurrency), [Events](../spec/events.md) |
+| [`lifecycle/FixtureSession.tla`](lifecycle/FixtureSession.tla) | Refinement of `Session.tla` for the conformance fixture's held calls (`fixture.hold` and `fixture.release`). A held call ends with `"value"` only after `Release(c)`, and ends as `"cancelled"` only after its own `Cancel(c)` or session close. | [Conformance](../spec/conformance.md), [Cancellation and concurrency](../spec/invocation.md#cancellation-and-concurrency) |
+| [`lifecycle/Forwarding.tla`](lifecycle/Forwarding.tla) | A client calling and subscribing through a first provider (proxy) that validates inputs and forwards to a second provider (upstream). | [Forwarding](../spec/invocation.md#forwarding) |
+
+### Session
+
+The variables of `Session.tla` are those that a client can see:
+
+| Variable | Value |
+| --- | --- |
+| `session` | `"open"`, `"closing"` or `"closed"` |
+| `phase` | For each call: `"unsent"`, `"running"` or `"ended"`. For each subscription: `"unsent"`, `"pending"` (asked for, not started), `"active"` or `"ended"` |
+| `outcome` | For each call or subscription that ended: the outcome of the call, the kind of call failure before the first occurrence (`CallFailureKinds`), or `"complete"`, `"cancelled"` or `"internal"` for a subscription that started. `"none"` before the end |
+| `cancelled` | The calls and the subscriptions that the client cancelled |
+| `late` | The calls and the subscriptions that the client sent after the session started to close |
+
+The actions are `Call`, `CallEnds`, `Subscribe`, `SubscriptionStarts`, `SubscriptionFails`, `Occurrence`, `SubscriptionEnds`, `Cancel`, `StartClosing` and `Close`. Where the specification allows more than one order, the model allows each one:
+
+- A cancellation is a request. A call that the client cancels can still end with a value, and a subscription that the client cancels can still end as complete, when the provider ended it first. A subscription can give occurrences after the client cancels it, until it ends.
+- The provider can end any call as `cancelled`, and can refuse any subscription before it starts with any kind in `CallFailureKinds`.
+- A subscription can stay without an end while the session is open. Only the client or the end of the session stops it.
+- A call or a subscription that the client sends after the session starts to close fails as `cancelled`, and such a subscription does not start.
+- A subscription that started before or after the session starts to close ends as `cancelled` only when the client cancelled it.
+
+| Property (`Session.cfg`) | Kind | Guarantee |
+| --- | --- | --- |
+| `EndsOnce` | Safety | A call or a subscription that ended does not end again or change its outcome. |
+| `CancelEndsNoOther` | Safety | The step in which the client cancels a call or a subscription ends no other call or subscription. |
+| `LateWorkIsCancelled` | Safety | A call or a subscription sent after the session started to close ends as `cancelled`, and such a subscription does not start. |
+| `ClosingCancelsNoSubscription` | Safety | A subscription that started and ends after the session starts to close ends as `cancelled` only when the client cancelled it. |
+| `EveryCallEnds` | Liveness | Each call ends. |
+| `EverySubscriptionEnds` | Liveness | Each subscription ends. |
+| `ClosingEndsEverything` | Liveness | After the session starts to close, a state comes in which each call and each subscription ended. |
+
+### FixtureSession
+
+`FixtureSession.tla` instantiates `Session.tla` and adds `released \subseteq Calls` with a `Release(c)` action for held calls (`fixture.hold` and `fixture.release`). Because a held call ends as `"cancelled"` only after its own `Cancel(c)` or session close, a two-step behaviour where cancelling `c1` causes `c2` to end as `"cancelled"` (`[Call(c1), Call(c2), Cancel(c1), CallEnds(c2, "cancelled")]`) is rejected.
+
+| Property (`FixtureSession.cfg`) | Kind | Guarantee |
+| --- | --- | --- |
+| `RefinesSession` | Safety | Every step of `FixtureSession` is a step of `Session` or leaves `Session` variables unchanged. |
+| `EveryCallEnds` | Liveness | Each held call ends. |
+| `EverySubscriptionEnds` | Liveness | Each subscription ends. |
+| `ClosingEndsEverything` | Liveness | After the session starts to close, each call and each subscription ends. |
+| `HeldCallCancelledOnlyByOwnCancelOrClose` | Safety | A held call never ends as `"cancelled"` while `session = "open"` and `c \notin cancelled`. |
+| `HeldCallValueOnlyAfterRelease` | Safety | A held call never ends as `"value"` before `c \in released`. |
+
+### Forwarding
+
+`Forwarding.tla` models a client sending calls and subscriptions through a proxy to an upstream provider (`clientPhase`, `clientOutcome`, `upstreamPhase`, `upstreamOutcome`, `clientCancelled`, `upstreamCancelled`, `localRejected`).
+
+| Property (`Forwarding.cfg`) | Kind | Guarantee |
+| --- | --- | --- |
+| `ForwardCallOutcomeUnchanged` | Safety | The proxy delivers an upstream call outcome to the client without change. |
+| `ForwardSubscriptionFailureUnchanged` | Safety | The proxy delivers an upstream subscription start failure to the client without change. |
+| `ForwardSubscriptionEndUnchanged` | Safety | The proxy delivers an upstream subscription end kind to the client without change. |
+| `ForwardCancelPropagates` | Liveness | Cancelling a forwarded call or subscription eventually cancels the upstream work or ends it. |
+| `InvalidInputNotForwarded` | Safety | An input rejected locally as `invalid-input` is never forwarded to upstream. |
+
+### Broken variants
+
+A check that never fails proves nothing. Each model has a companion `<Model>Broken.tla` (`SessionBroken.tla`, `FixtureSessionBroken.tla`, `ForwardingBroken.tla`) with one broken specification `Broken<property>` for each `INVARIANT` and `PROPERTY` of `<Model>.cfg`.
+
+`moon run model:lifecycle` runs [`scripts/lifecycle.ts`](scripts/lifecycle.ts):
+
+1. Checks `Session.tla`, `FixtureSession.tla` and `Forwarding.tla` against their `.cfg` files and fails on any violation, printing the counterexample trace.
+2. Checks that every `INVARIANT` and `PROPERTY` in each `.cfg` has a matching `Broken<property>` in `<Model>Broken.tla`, and that every `Broken<property>` matches a property in `<Model>.cfg`.
+3. Checks each `Broken<property>` with only its property and fails unless everystate rejects it naming `<property>`.
+4. Runs `everystate conform` against `FixtureSession.tla` to confirm that the two-step trace `[Call(c1), Call(c2), Cancel(c1), CallEnds(c2, "cancelled")]` is rejected at line 4, and that a valid cancel-and-release trace conforms.
+
+### Change a lifecycle rule
+
+1. Change the action in the model that follows the rule, and the comment that names the sentence of the specification.
+2. For a new guarantee, add a property to the model and to its `.cfg` file, and add `Broken<property>` to its `*Broken.tla` file.
+3. Run `moon run model:lifecycle`. On a violation, read the trace that everystate prints as steps of a client, and fix the model or the rule.
+4. To check one model by hand from `model/lifecycle`: `../node_modules/.bin/everystate Session.tla`.
