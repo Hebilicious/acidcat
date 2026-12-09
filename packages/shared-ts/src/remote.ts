@@ -2,6 +2,8 @@ import {
   callFailureJson,
   CORS_EXPOSE_HEADERS,
   corsAllowHeaders,
+  HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
+  HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS,
   HTTP_CORS_ALLOW_METHODS,
   HTTP_CORS_DEFAULT_ALLOW_HEADERS,
   HTTP_STATUS,
@@ -44,14 +46,29 @@ export interface Screening {
   readonly maximumBytes?: number | undefined;
 }
 
-export function corsPreflight(surface: "http" | "mcp", request: Request, allowedOrigins: AllowedOrigins | undefined): Response | undefined {
+export function corsPreflight(
+  surface: "http" | "mcp",
+  request: Request,
+  allowedOrigins: AllowedOrigins | undefined,
+  options?: { readonly attachments?: boolean | undefined },
+): Response | undefined {
   if (request.method !== "OPTIONS") return undefined;
   const origin = request.headers.get("Origin");
   if (origin === null) return undefined;
   const allowed = allowedOrigins ?? [];
   if (!isAllowedOrigin(origin, request, allowed)) return new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
-  const allowMethods = surface === "http" ? HTTP_CORS_ALLOW_METHODS : MCP_CORS_ALLOW_METHODS;
-  const defaultHeaders = surface === "http" ? HTTP_CORS_DEFAULT_ALLOW_HEADERS : MCP_CORS_DEFAULT_ALLOW_HEADERS;
+  const allowMethods =
+    surface === "mcp"
+      ? MCP_CORS_ALLOW_METHODS
+      : options?.attachments === true
+        ? HTTP_ATTACHMENTS_CORS_ALLOW_METHODS
+        : HTTP_CORS_ALLOW_METHODS;
+  const defaultHeaders =
+    surface === "mcp"
+      ? MCP_CORS_DEFAULT_ALLOW_HEADERS
+      : options?.attachments === true
+        ? HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS
+        : HTTP_CORS_DEFAULT_ALLOW_HEADERS;
   return new Response(null, {
     status: 204,
     headers: {

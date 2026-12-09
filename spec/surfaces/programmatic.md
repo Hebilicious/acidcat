@@ -67,6 +67,15 @@ Each language surface serves [events](../events.md).
 - **Listing.** A session lists the event handles of all the events in its target. A subscription to an id that is not in the target fails as `unknown-capability`. A language surface MAY give an event handle for an event that is not in the target. Each subscription through it fails as `unknown-capability`.
 - **Types.** A language surface with static types SHOULD take the types of the input and the payload from the schemas of the event.
 
+## Attachments
+
+A session supports [attachments](../extensions/attachments.md) backed by a pluggable streaming attachment store (defaulting to an in-memory store).
+
+- **Client operations on a session.** A session lets its caller register an attachment from a byte stream (`put`), read metadata (`head`), open a byte stream (`get`), and release a client-registered handle (`release`). Closing the session releases every unretained attachment registered through it.
+- **Provider operations in a call.** A capability call lets the provider open an attachment stream (`get`/`open`), read metadata (`head`), register a provider-owned output attachment (`put`), retain an input attachment across session close (`keep`), and release an attachment (`release`).
+- **Isolation.** Operations see only attachments owned by the session (or principal). A handle owned by another session behaves as absent.
+- **Idempotency.** Releasing an unknown or already-released handle succeeds with no effect. A client release of a provider-owned or retained handle has no effect.
+
 ## What a language surface document tells
 
 A language surface document links this contract and tells, for its language:

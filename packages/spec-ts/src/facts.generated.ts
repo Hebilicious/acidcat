@@ -162,6 +162,32 @@ export const HTTP_CORS_ALLOW_METHODS = "GET, POST";
 
 export const HTTP_CORS_DEFAULT_ALLOW_HEADERS = "Content-Type, Authorization, Last-Event-ID";
 
+export const HTTP_ATTACHMENTS_CORS_ALLOW_METHODS = "GET, POST, HEAD, DELETE";
+
+export const HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS = "Content-Type, Authorization, Last-Event-ID, X-Attachment-Name, X-Attachment-SHA256";
+
+export const ATTACHMENT_FORMAT = "acidcat-attachment";
+
+export const ATTACHMENT_HANDLE_MIN_LENGTH = 1;
+
+export const ATTACHMENT_HANDLE_MAX_LENGTH = 128;
+
+export const ATTACHMENT_FAILURE_TAG = "AttachmentUnavailable";
+
+export const ATTACHMENT_DEFAULT_MEDIA_TYPE = "application/octet-stream";
+
+export const ATTACHMENT_DEFAULT_NAME = "attachment";
+
+export const ATTACHMENT_NAME_HEADER = "X-Attachment-Name";
+
+export const ATTACHMENT_SHA256_HEADER = "X-Attachment-SHA256";
+
+export const ATTACHMENT_MAX_BYTES_DEFAULT = 104857600;
+
+export const MCP_ATTACHMENT_SCHEME = "attachment";
+
+export const MCP_ATTACHMENT_MAX_READ_BYTES = 16777216;
+
 export const MCP_CORS_ALLOW_METHODS = "POST";
 
 export const MCP_CORS_DEFAULT_ALLOW_HEADERS = "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name";

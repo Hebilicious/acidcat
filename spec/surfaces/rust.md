@@ -89,3 +89,9 @@ impl Occurrences {
   | `internal` | Gives `Some(Err(failure))`, whose `kind` is `Internal`. After that, it gives `None` |
 
 - **Cancellation.** `cancel` cancels the subscription, and so does dropping the `Occurrences`. To cancel while `next` waits, drop the future of `next`, for example in `tokio::select!`, then cancel or drop the `Occurrences`.
+
+## Attachments
+
+- **Store seam.** `AttachmentStore` is an async trait with streaming `put`, `get`, `head`, `keep` and `delete` using `AttachmentStream` (`BoxStream<'static, Result<Bytes, AttachmentError>>`). `MemoryAttachmentStore` is the built-in default store and works on both Tokio and `wasm32-unknown-unknown`.
+- **Session.** `Session::with_attachments` attaches a custom store and optional owner. `session.attachments()` exposes `put`, `get`, `head` and `release`. `session.close_attachments().await` (and `Session::close`) releases unretained handles registered in the session.
+- **Call.** `call.attachments()` exposes `put`, `get`, `head`, `keep` and `release` inside capability handlers.

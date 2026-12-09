@@ -83,3 +83,24 @@ A GraphQL server can use an event handle as the source of a subscription. The `s
 - **Handles.** `handles` is a `ReadonlyMap` of the handles, by id. The session also has a `ReadonlyMap` of the event handles, by id: `eventHandles` in `@acid-cat/core-ts`, and `events` in `@acid-cat/core-effect`. `catalog` is the catalog of the target, as a catalog document.
 - **Closing.** `dispose(): Promise<void>` closes a session.
 - **Signal.** The session has its own `signal`, an `AbortSignal`. It aborts when the session starts to close, and it cancels all the work of the session.
+
+## Attachments
+
+```ts
+interface AttachmentMeta {
+  readonly handle: string;
+  readonly name: string;
+  readonly mediaType: string;
+  readonly size: number;
+  readonly etag?: string;
+  readonly sha256?: string;
+}
+
+interface Attachment extends AttachmentMeta {
+  readonly body: ReadableStream<Uint8Array>;
+}
+```
+
+- **Store seam.** `AttachmentStore` provides streaming `put`, `get`, `head`, `keep` and `delete` operations using Web `ReadableStream<Uint8Array>`. `memoryAttachmentStore()` (`Attachment.memoryStore` in `@acid-cat/core-effect`) provides the built-in default store.
+- **Session.** `session.attachments` provides `put`, `get`, `head` and `release`. Closing the session releases unretained handles registered in it.
+- **Call.** In `@acid-cat/core-ts`, `call.attachments` provides `put`, `get`, `head`, `keep` and `release`. In `@acid-cat/core-effect`, capabilities access the same operations through `Session.Attachments`.

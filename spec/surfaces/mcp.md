@@ -181,6 +181,21 @@ The server serves the extension only in revision `2026-07-28`, and only if its t
 - **Results.** Each result has `resultType: "complete"`, `ttlMs: 0` and `cacheScope: "private"`.
 - **Earlier revisions.** A client that opens the session with the `initialize` handshake gets no skills. The capabilities of `initialize` have no `resources` member and no `extensions` member for skills.
 
+## Attachments
+
+A tool whose input or output schema has `format: "acidcat-attachment"` keeps that `format` unchanged in `tools/list`.
+
+- **Handles in `tools/call`.** Clients pass attachment handles as strings in `params.arguments` and receive output handles as strings in tool results. A capability failure `AttachmentUnavailable` returns a normal failure tool result (`isError: true`, `{ "ok": false, "error": { "_tag": "AttachmentUnavailable", ... } }`).
+- **Ownership.** Through stdio, the process is one session, so a handle returned by one tool call can be passed into a later tool call in the same session, and unretained handles are released when the session closes. Through HTTP, when the deployment configures an attachment store on the server, handles are scoped to the request's principal (or the default owner when no principal is configured), so handles can be shared across tool calls and with a companion HTTP `/attachments` surface for the same principal.
+- **Reading via `resources/read`.** In revision `2026-07-28`, when the server has attachments configured:
+  - `server/discover` declares `"resources": {}` in its capabilities.
+  - `resources/read` accepts URIs of the form `attachment://<handle>`. Through HTTP, `Mcp-Name` mirrors `params.uri`, as for all `resources/read` requests.
+  - If `<handle>` is unknown, released, or owned by another session or principal, the server returns JSON-RPC error `-32602` with message `Resource not found: <uri>`.
+  - If the attachment size exceeds the server's inline read limit (16 MiB by default), the server returns JSON-RPC error `ResourceExhausted` (`-32025`) with `data: { "limit": "attachmentBytes", "max": <limit>, "size": <size> }`.
+  - Otherwise, the server returns `{ "resultType": "complete", "ttlMs": 0, "cacheScope": "private", "contents": [{ "uri", "mimeType", "text" | "blob" }] }`. When `mimeType` starts with `text/` or equals `application/json` and the bytes are valid UTF-8, the item uses `text`; otherwise it uses base64 `blob`.
+  - Dynamic attachment handles are not listed in `resources/list`.
+  - Earlier revisions (`initialize`) still pass and return handle strings in `tools/call`, and do not serve `attachment://` through `resources/read`.
+
 ## HTTP
 
 - The server uses one URL. It SHOULD be `/mcp` on the origin of the application.

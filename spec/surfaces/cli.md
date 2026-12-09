@@ -39,6 +39,7 @@ A protocol surface that serves the catalog of a target as a command line. The co
   | `number` | `--name <number>` | `[--name <number>]` |
   | `boolean` | `--name` | `[--name]` |
   | A [document input](#standard-input) | `--name <document>` | `[--name <document>]` |
+  | An [attachment input](#attachments) | `--name <file>` | `[--name <file>]` |
   | Other `string` | `--name <string>` | `[--name <string>]` |
   | `array` with simple items | `--name <value>...`, with `<value>` as for the `items` schema, for example `--name <integer>...` or `--name <a\|b>...` | `[--name <value>...]` |
   | A [filter flag](#filters) | `--where <filter>...` | `[--where <filter>...]` |
@@ -298,6 +299,18 @@ Filters (--where <field>=<value>,... or <field>!=<value>,...):
 ```
 
 A capability with a [page output](#pages) gives the same `where` to each call.
+
+### Attachments
+
+An **attachment input** is a top-level property of an input schema (or the items of a repeated array property) whose schema, after resolving `$ref`, has `type: "string"`, `format: "acidcat-attachment"`, and no `enum`.
+
+- **Usage.** An attachment input shows `<file>` in `usage` (`--name <file>`, `[--name <file>]`, or `--name <file>...` for a repeated array). In a positional argument, it shows `<name>` or `[<name>]`, as for other strings.
+- **File binding.** For a capability command or alias (not `call <id> '<json>'`, which passes JSON text directly), each value of an attachment flag binds binary data into an attachment handle before the capability runs:
+  - If the value is `-`, the program reads raw binary bytes from standard input (no UTF-8 requirement) and registers an attachment with `name: "stdin"` and `mediaType: "application/octet-stream"`. At most one value in a call can read standard input, counting both [standard input](#standard-input) values and attachment `-` values together.
+  - Otherwise, the value is a file path. The program checks that the path is a readable regular file and streams its bytes into an attachment with `name` equal to the file's base name and `mediaType` inferred from the file extension (or `"application/octet-stream"` when unknown). If the file cannot be opened or is not a regular file, the program writes an error to standard error, writes nothing to standard output, does not call the capability, and exits with code 3.
+- **Order.** The program checks the command, flags, required flags, non-attachment flag values, and the single-`-` rule before opening any file or reading standard input.
+- **Forwarding.** When the command line forwards the capability to an HTTP server whose provider supports attachments, it streams each attachment to `POST {base}/attachments` on that server and passes the returned handle in the forwarded capability call.
+- **Lifetime.** Unretained attachments registered for the command are released when the session closes after the call ends.
 
 ## Server
 

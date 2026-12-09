@@ -375,6 +375,19 @@ const mcpServerCardCorsHeaders = list(field(facts, "mcpServerCardCorsHeaders")).
 const corsExposeHeaders = string(field(facts, "corsExposeHeaders"));
 const httpCorsAllowMethods = string(field(facts, "httpCorsAllowMethods"));
 const httpCorsDefaultAllowHeaders = string(field(facts, "httpCorsDefaultAllowHeaders"));
+const httpAttachmentsCorsAllowMethods = string(field(facts, "httpAttachmentsCorsAllowMethods"));
+const httpAttachmentsCorsDefaultAllowHeaders = string(field(facts, "httpAttachmentsCorsDefaultAllowHeaders"));
+const attachmentFormat = string(field(facts, "attachmentFormat"));
+const attachmentHandleMinLength = integer(field(facts, "attachmentHandleMinLength"));
+const attachmentHandleMaxLength = integer(field(facts, "attachmentHandleMaxLength"));
+const attachmentFailureTag = string(field(facts, "attachmentFailureTag"));
+const attachmentDefaultMediaType = string(field(facts, "attachmentDefaultMediaType"));
+const attachmentDefaultName = string(field(facts, "attachmentDefaultName"));
+const attachmentNameHeader = string(field(facts, "attachmentNameHeader"));
+const attachmentSha256Header = string(field(facts, "attachmentSha256Header"));
+const attachmentMaxBytesDefault = integer(field(facts, "attachmentMaxBytesDefault"));
+const mcpAttachmentScheme = string(field(facts, "mcpAttachmentScheme"));
+const mcpAttachmentMaxReadBytes = integer(field(facts, "mcpAttachmentMaxReadBytes"));
 const mcpCorsAllowMethods = string(field(facts, "mcpCorsAllowMethods"));
 const mcpCorsDefaultAllowHeaders = string(field(facts, "mcpCorsDefaultAllowHeaders"));
 const mcpServerCardLengths = [
@@ -837,6 +850,32 @@ const specFacts = [
   "",
   `export const HTTP_CORS_DEFAULT_ALLOW_HEADERS = ${JSON.stringify(httpCorsDefaultAllowHeaders)};`,
   "",
+  `export const HTTP_ATTACHMENTS_CORS_ALLOW_METHODS = ${JSON.stringify(httpAttachmentsCorsAllowMethods)};`,
+  "",
+  `export const HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS = ${JSON.stringify(httpAttachmentsCorsDefaultAllowHeaders)};`,
+  "",
+  `export const ATTACHMENT_FORMAT = ${JSON.stringify(attachmentFormat)};`,
+  "",
+  `export const ATTACHMENT_HANDLE_MIN_LENGTH = ${attachmentHandleMinLength};`,
+  "",
+  `export const ATTACHMENT_HANDLE_MAX_LENGTH = ${attachmentHandleMaxLength};`,
+  "",
+  `export const ATTACHMENT_FAILURE_TAG = ${JSON.stringify(attachmentFailureTag)};`,
+  "",
+  `export const ATTACHMENT_DEFAULT_MEDIA_TYPE = ${JSON.stringify(attachmentDefaultMediaType)};`,
+  "",
+  `export const ATTACHMENT_DEFAULT_NAME = ${JSON.stringify(attachmentDefaultName)};`,
+  "",
+  `export const ATTACHMENT_NAME_HEADER = ${JSON.stringify(attachmentNameHeader)};`,
+  "",
+  `export const ATTACHMENT_SHA256_HEADER = ${JSON.stringify(attachmentSha256Header)};`,
+  "",
+  `export const ATTACHMENT_MAX_BYTES_DEFAULT = ${attachmentMaxBytesDefault};`,
+  "",
+  `export const MCP_ATTACHMENT_SCHEME = ${JSON.stringify(mcpAttachmentScheme)};`,
+  "",
+  `export const MCP_ATTACHMENT_MAX_READ_BYTES = ${mcpAttachmentMaxReadBytes};`,
+  "",
   `export const MCP_CORS_ALLOW_METHODS = ${JSON.stringify(mcpCorsAllowMethods)};`,
   "",
   `export const MCP_CORS_DEFAULT_ALLOW_HEADERS = ${JSON.stringify(mcpCorsDefaultAllowHeaders)};`,
@@ -1007,6 +1046,19 @@ const rustFacts = [
   rustConst("CORS_EXPOSE_HEADERS", "&str", rustString(corsExposeHeaders)),
   rustConst("HTTP_CORS_ALLOW_METHODS", "&str", rustString(httpCorsAllowMethods)),
   rustConst("HTTP_CORS_DEFAULT_ALLOW_HEADERS", "&str", rustString(httpCorsDefaultAllowHeaders)),
+  rustConst("HTTP_ATTACHMENTS_CORS_ALLOW_METHODS", "&str", rustString(httpAttachmentsCorsAllowMethods)),
+  rustConst("HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS", "&str", rustString(httpAttachmentsCorsDefaultAllowHeaders)),
+  rustConst("ATTACHMENT_FORMAT", "&str", rustString(attachmentFormat)),
+  rustConst("ATTACHMENT_HANDLE_MIN_LENGTH", "usize", String(attachmentHandleMinLength)),
+  rustConst("ATTACHMENT_HANDLE_MAX_LENGTH", "usize", String(attachmentHandleMaxLength)),
+  rustConst("ATTACHMENT_FAILURE_TAG", "&str", rustString(attachmentFailureTag)),
+  rustConst("ATTACHMENT_DEFAULT_MEDIA_TYPE", "&str", rustString(attachmentDefaultMediaType)),
+  rustConst("ATTACHMENT_DEFAULT_NAME", "&str", rustString(attachmentDefaultName)),
+  rustConst("ATTACHMENT_NAME_HEADER", "&str", rustString(attachmentNameHeader)),
+  rustConst("ATTACHMENT_SHA256_HEADER", "&str", rustString(attachmentSha256Header)),
+  rustConst("ATTACHMENT_MAX_BYTES_DEFAULT", "u64", String(attachmentMaxBytesDefault)),
+  rustConst("MCP_ATTACHMENT_SCHEME", "&str", rustString(mcpAttachmentScheme)),
+  rustConst("MCP_ATTACHMENT_MAX_READ_BYTES", "u64", String(mcpAttachmentMaxReadBytes)),
   rustConst("MCP_CORS_ALLOW_METHODS", "&str", rustString(mcpCorsAllowMethods)),
   rustConst("MCP_CORS_DEFAULT_ALLOW_HEADERS", "&str", rustString(mcpCorsDefaultAllowHeaders)),
   ...mcpServerCardLengths.map(([name, length]) => rustConst(name, "usize", String(length))),
@@ -1189,6 +1241,19 @@ const goFacts = [
     ["CORSExposeHeaders", goString(corsExposeHeaders)],
     ["HTTPCORSAllowMethods", goString(httpCorsAllowMethods)],
     ["HTTPCORSDefaultAllowHeaders", goString(httpCorsDefaultAllowHeaders)],
+    ["HTTPAttachmentsCORSAllowMethods", goString(httpAttachmentsCorsAllowMethods)],
+    ["HTTPAttachmentsCORSDefaultAllowHeaders", goString(httpAttachmentsCorsDefaultAllowHeaders)],
+    ["AttachmentFormat", goString(attachmentFormat)],
+    ["AttachmentHandleMinLength", String(attachmentHandleMinLength)],
+    ["AttachmentHandleMaxLength", String(attachmentHandleMaxLength)],
+    ["AttachmentFailureTag", goString(attachmentFailureTag)],
+    ["AttachmentDefaultMediaType", goString(attachmentDefaultMediaType)],
+    ["AttachmentDefaultName", goString(attachmentDefaultName)],
+    ["AttachmentNameHeader", goString(attachmentNameHeader)],
+    ["AttachmentSHA256Header", goString(attachmentSha256Header)],
+    ["AttachmentMaxBytesDefault", String(attachmentMaxBytesDefault)],
+    ["MCPAttachmentScheme", goString(mcpAttachmentScheme)],
+    ["MCPAttachmentMaxReadBytes", String(mcpAttachmentMaxReadBytes)],
     ["MCPCORSAllowMethods", goString(mcpCorsAllowMethods)],
     ["MCPCORSDefaultAllowHeaders", goString(mcpCorsDefaultAllowHeaders)],
     ...mcpServerCardLengths.map(([name, length]) => [goExported(name), String(length)] as const),

@@ -144,6 +144,20 @@ pub(crate) const CORS_EXPOSE_HEADERS: &str = "*";
 pub(crate) const HTTP_CORS_ALLOW_METHODS: &str = "GET, POST";
 pub(crate) const HTTP_CORS_DEFAULT_ALLOW_HEADERS: &str =
     "Content-Type, Authorization, Last-Event-ID";
+pub(crate) const HTTP_ATTACHMENTS_CORS_ALLOW_METHODS: &str = "GET, POST, HEAD, DELETE";
+pub(crate) const HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS: &str =
+    "Content-Type, Authorization, Last-Event-ID, X-Attachment-Name, X-Attachment-SHA256";
+pub(crate) const ATTACHMENT_FORMAT: &str = "acidcat-attachment";
+pub(crate) const ATTACHMENT_HANDLE_MIN_LENGTH: usize = 1;
+pub(crate) const ATTACHMENT_HANDLE_MAX_LENGTH: usize = 128;
+pub(crate) const ATTACHMENT_FAILURE_TAG: &str = "AttachmentUnavailable";
+pub(crate) const ATTACHMENT_DEFAULT_MEDIA_TYPE: &str = "application/octet-stream";
+pub(crate) const ATTACHMENT_DEFAULT_NAME: &str = "attachment";
+pub(crate) const ATTACHMENT_NAME_HEADER: &str = "X-Attachment-Name";
+pub(crate) const ATTACHMENT_SHA256_HEADER: &str = "X-Attachment-SHA256";
+pub(crate) const ATTACHMENT_MAX_BYTES_DEFAULT: u64 = 104857600;
+pub(crate) const MCP_ATTACHMENT_SCHEME: &str = "attachment";
+pub(crate) const MCP_ATTACHMENT_MAX_READ_BYTES: u64 = 16777216;
 pub(crate) const MCP_CORS_ALLOW_METHODS: &str = "POST";
 pub(crate) const MCP_CORS_DEFAULT_ALLOW_HEADERS: &str =
     "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name";
