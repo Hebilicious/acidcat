@@ -1,0 +1,29 @@
+[package]
+name = "acid-cat-explore"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+acid-cat-catalog = { path = "../packages/catalog/rust" }
+acid-cat-core = { path = "../packages/core-rust" }
+async-stream = "0.3"
+bytes = "1.11.1"
+ephyra = { version = "0.0.1", features = ["coverage"] }
+futures = "0.3.32"
+http = "1.5.0"
+http-body-util = "0.1.5"
+hyper = { version = "1.11.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.20", features = ["client-legacy", "http1", "tokio"] }
+schemars = "1.2.2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.149", features = ["float_roundtrip", "preserve_order"] }
+tokio = { version = "1.53.1", features = ["full"] }
+tokio-tungstenite = "0.30.0"
+tokio-util = { version = "0.7.19" }
+uuid = { version = "1.23.1", features = ["v4"] }
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

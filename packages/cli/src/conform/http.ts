@@ -102,6 +102,7 @@ export async function checkHttp(
   });
   for (const [name, id, input, status, kind] of [
     ["invalid input has the status 422", "fixture.echo", { text: 1 }, 422, "invalid-input"],
+    ["a capability without an input schema rejects a non-object JSON input with 422", "fixture.crash", [], 422, "invalid-input"],
     ["a capability outside the target has the status 404", "fixture.hidden", {}, 404, "unknown-capability"],
     ["an unauthenticated capability call has the status 401", "fixture.guard", { kind: "unauthenticated" }, 401, "unauthenticated"],
     ["a forbidden capability call has the status 403", "fixture.guard", { kind: "forbidden" }, 403, "forbidden"],
