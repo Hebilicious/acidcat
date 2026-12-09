@@ -1,3 +1,6 @@
+import { DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
+import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
+import { handleAttachmentDelete, handleAttachmentRead, handleAttachmentUpload, matchAttachmentRoute, screenAttachmentRequest } from "@acid-cat/shared-ts/http-attachments";
 import { createHttpWebSocket, serveHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
 import { admitted, callFailureResponse, corsPreflight, jsonResponse, pathUnder, withCorsHeaders } from "@acid-cat/shared-ts/remote";
@@ -13,7 +16,7 @@ import {
   normalizeCallFailure,
 } from "@acid-cat/spec-ts";
 import type { AllowedOrigins, CallFailure } from "@acid-cat/spec-ts";
-import { Cause, Effect, Exit, Layer, Scope, Stream } from "effect";
+import { Cause, Effect, Exit, Layer, Option, Scope, Stream } from "effect";
 
 import type * as App from "./App.ts";
 import { cancelOnAbort } from "./internal/cancel.ts";
@@ -27,6 +30,15 @@ import * as Session from "./Session.ts";
 export type { HttpWebSocket, HttpWebSocketUpgrade } from "@acid-cat/shared-ts/http-ws";
 export type { AllowedOrigins } from "@acid-cat/spec-ts";
 export type { ClientHeaders, ClientResponse, HttpClientWebSocket, HttpEventTransport, WebSocketFactory } from "./internal/httpClient.ts";
+
+export interface AttachmentsOptions {
+  /** Pluggable streaming attachment store. Defaults to an in-memory store scoped to this handler. */
+  readonly store?: AttachmentStore | undefined;
+  /** Maximum upload size in bytes. Defaults to 100 MiB. */
+  readonly maximumBytes?: number | undefined;
+  /** Owner (principal) for attachment isolation. Defaults to a shared anonymous owner. */
+  readonly owner?: ((request: Request) => Effect.Effect<Option.Option<string>>) | undefined;
+}
 
 export interface Options<R = never> {
   /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
@@ -67,6 +79,8 @@ export interface Options<R = never> {
   readonly closing?: AbortSignal | undefined;
   /** Decorate response headers after execution and before the per-request scope closes. */
   readonly onResponse?: ((response: ResponseDecoration) => Effect.Effect<void, never, R>) | undefined;
+  /** Enable HTTP attachment routes (`/attachments`, `/attachments/{handle}`). */
+  readonly attachments?: AttachmentsOptions | undefined;
 }
 
 export interface WebHandler {
@@ -123,6 +137,7 @@ export function toWebHandler<R, E, RO = never>(
 }
 
 function webHandler<R, E, RO>(app: App.App<R>, layer: Layer.Layer<R | RO, E, IncomingRequest>, options: Options<RO>): WebHandler {
+  const attachmentStore = options.attachments === undefined ? undefined : (options.attachments.store ?? memoryAttachmentStore());
   const { answer, openContext } = answerWith(layer, options.services);
   const ws = createHttpWebSocket(
     {
@@ -137,10 +152,27 @@ function webHandler<R, E, RO>(app: App.App<R>, layer: Layer.Layer<R | RO, E, Inc
 
   const handleRequest = async (request: Request): Promise<Response> => {
     if (isHttpWsUpgrade(request)) return ws.handleUpgrade(request);
-    const preflight = corsPreflight("http", request, options.allowedOrigins);
+    const preflight = corsPreflight("http", request, options.allowedOrigins, { attachments: attachmentStore !== undefined });
     if (preflight !== undefined) return preflight;
+    const url = new URL(request.url);
+    const path = pathUnder(url.pathname, options.base ?? "");
+    const attachmentRoute = attachmentStore === undefined ? undefined : matchAttachmentRoute(path);
+    if (attachmentRoute !== undefined && attachmentStore !== undefined) {
+      const screened = screenAttachmentRequest(request, attachmentRoute, {
+        allowedOrigins: options.allowedOrigins,
+        maximumBytes: options.attachments?.maximumBytes,
+      });
+      const response =
+        screened !== undefined
+          ? screened
+          : await answer(request, (scope) => answerAttachment(request, attachmentRoute, attachmentStore, options, scope));
+      return withCorsHeaders(request, options.allowedOrigins, response);
+    }
     const body = await admitted("http", request, options);
-    const response = body instanceof Response ? body : await answer(request, (scope) => respond(app, request, body.text, options, scope));
+    const response =
+      body instanceof Response
+        ? body
+        : await answer(request, (scope) => respond(app, request, body.text, options, scope, attachmentStore));
     return withCorsHeaders(request, options.allowedOrigins, response);
   };
 
@@ -254,19 +286,65 @@ const openWsSession = <R, RO = never>(app: App.App<R>, options: Options<RO>, rel
  * of a subscription ends.
  */
 export const handle = <R, RO = never>(app: App.App<R>, request: Request, options: Options<RO>): Effect.Effect<Response, never, R | RO> => {
-  const preflight = corsPreflight("http", request, options.allowedOrigins);
+  const attachmentStore = options.attachments?.store;
+  const preflight = corsPreflight("http", request, options.allowedOrigins, { attachments: attachmentStore !== undefined });
   if (preflight !== undefined) return Effect.succeed(preflight);
+  const url = new URL(request.url);
+  const path = pathUnder(url.pathname, options.base ?? "");
+  const attachmentRoute = attachmentStore === undefined ? undefined : matchAttachmentRoute(path);
+  if (attachmentRoute !== undefined && attachmentStore !== undefined) {
+    const screened = screenAttachmentRequest(request, attachmentRoute, {
+      allowedOrigins: options.allowedOrigins,
+      maximumBytes: options.attachments?.maximumBytes,
+    });
+    const result =
+      screened !== undefined
+        ? Effect.succeed(screened)
+        : Effect.flatMap(Scope.make(), (scope) => answerAttachment(request, attachmentRoute, attachmentStore, options, scope));
+    return result.pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, response)));
+  }
   return Effect.flatMap(
     Effect.promise(() => admitted("http", request, options)),
-    (body) => (body instanceof Response ? Effect.succeed(body) : Effect.flatMap(Scope.make(), (scope) => respond(app, request, body.text, options, scope))),
+    (body) => (body instanceof Response ? Effect.succeed(body) : Effect.flatMap(Scope.make(), (scope) => respond(app, request, body.text, options, scope, attachmentStore))),
   ).pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, response)));
 };
 
-const respond = <R, RO>(app: App.App<R>, request: Request, body: string, options: Options<RO>, scope: Scope.Closeable): Effect.Effect<Response, never, R | RO> =>
+const ownerOf = <RO>(request: Request, options: Options<RO>): Effect.Effect<string> =>
+  options.attachments?.owner === undefined
+    ? Effect.succeed(DEFAULT_ATTACHMENT_OWNER)
+    : Effect.map(options.attachments.owner(request), (value) => Option.getOrElse(value, () => DEFAULT_ATTACHMENT_OWNER));
+
+const answerAttachment = <RO>(
+  request: Request,
+  route: NonNullable<ReturnType<typeof matchAttachmentRoute>>,
+  store: AttachmentStore,
+  options: Options<RO>,
+  scope: Scope.Closeable,
+): Effect.Effect<Response, never, RO> =>
+  Effect.gen(function* () {
+    const owner = yield* ownerOf(request, options);
+    if (route.kind === "upload") return yield* Effect.promise(() => handleAttachmentUpload(request, store, owner, options.attachments?.maximumBytes));
+    if (request.method === "DELETE") return yield* Effect.promise(() => handleAttachmentDelete(route.handle, store, owner));
+    return yield* Effect.promise(() => handleAttachmentRead(request.method === "HEAD" ? "HEAD" : "GET", route.handle, store, owner, request.signal));
+  }).pipe(Effect.flatMap(decorateResponse(options.onResponse, request)), closeUnlessStreaming(scope));
+
+const respond = <R, RO>(
+  app: App.App<R>,
+  request: Request,
+  body: string,
+  options: Options<RO>,
+  scope: Scope.Closeable,
+  attachmentStore?: AttachmentStore,
+): Effect.Effect<Response, never, R | RO> =>
   Effect.gen(function* () {
     const url = new URL(request.url);
     const path = pathUnder(url.pathname, options.base ?? "");
-    const session = yield* Session.make(app, { target: options.target ?? "api", eventBuffer: options.eventBuffer }).pipe(Scope.provide(scope));
+    const attachmentOwner = attachmentStore === undefined ? undefined : yield* ownerOf(request, options);
+    const session = yield* Session.make(app, {
+      target: options.target ?? "api",
+      eventBuffer: options.eventBuffer,
+      ...(attachmentStore === undefined ? {} : { attachments: attachmentStore, attachmentOwner, releaseAttachmentsOnClose: false }),
+    }).pipe(Scope.provide(scope));
 
     if (request.method === "GET" && path === "/capabilities") {
       const listed = yield* session.capabilities.pipe(cancelOnAbort(request.signal));

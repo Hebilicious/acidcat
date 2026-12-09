@@ -94,6 +94,10 @@ name = "aliases"
 required-features = ["native"]
 
 [[test]]
+name = "attachments"
+required-features = ["native"]
+
+[[test]]
 name = "cli_output_cases"
 required-features = ["native"]
 

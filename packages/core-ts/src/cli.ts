@@ -30,6 +30,7 @@ import {
   cliWritten,
   commandPath,
   INTERRUPT_GRACE_MS,
+  isAttachmentSchema,
   isCallFailure,
   isJsonObject,
   normalizeCallFailure,
@@ -39,7 +40,12 @@ import {
 } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CliAlias, CliFilterField, JsonObject, Outcome } from "@acid-cat/spec-ts";
 
+import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
+import { CliAttachmentOpenError, nodeReadAttachmentFile, registerCliAttachment } from "@acid-cat/shared-ts/cli-attachments";
+import type { CliAttachmentFile } from "@acid-cat/shared-ts/cli-attachments";
 import { checkCommandPaths, takenFlags } from "@acid-cat/shared-ts/cli-commands";
+
+export type { CliAttachmentFile } from "@acid-cat/shared-ts/cli-attachments";
 import { autoForm, filled, outputErrors, outputFlagHelp, outputRun, ui as cliUi } from "@acid-cat/shared-ts/cli-output";
 import type { OutputRun } from "@acid-cat/shared-ts/cli-output";
 import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/shared-ts/cli-output.generated";
@@ -72,6 +78,8 @@ export interface CliOptions<Context> {
    * with 130. The default is `INTERRUPT_GRACE_MS`.
    */
   readonly interruptGraceMs?: number | undefined;
+  /** Pluggable attachment store for local attachment flags. Defaults to an in-memory store. */
+  readonly attachments?: AttachmentStore | undefined;
 }
 
 export interface CliIo {
@@ -87,6 +95,8 @@ export interface CliIo {
    * input (spec/surfaces/cli.md#standard-input). The default is no bytes.
    */
   readonly stdin?: (() => Promise<Uint8Array>) | undefined;
+  /** Open a local file for an attachment flag (`format: "acidcat-attachment"`). */
+  readonly readFile?: ((filePath: string) => Promise<CliAttachmentFile | undefined>) | undefined;
   readonly signal?: AbortSignal | undefined;
   /** The form that `default: "auto"` of the option `output` gives. The default is `"json"`. */
   readonly output?: CliForm | undefined;
@@ -132,6 +142,7 @@ export function main<Context>(app: App<Context>, options: CliOptions<Context>, a
     stderr: (text) => process.stderr.write(`${text}\n`),
     write: (text) => process.stdout.write(text),
     stdin: async () => Buffer.concat(await Array.fromAsync(process.stdin)),
+    readFile: nodeReadAttachmentFile,
     signal: interrupt.signal,
     output: autoForm(process.stdout.isTTY, process.env),
     color: process.stdout.isTTY && (process.env.NO_COLOR ?? "") === "",
@@ -156,7 +167,12 @@ const listedAvailability = (served: ReadonlyMap<string, Availability>, id: strin
 /** Run the command line with arguments. The result is the exit code (spec/surfaces/cli.md#outcomes). */
 export async function runCli<Context>(app: App<Context>, options: CliOptions<Context>, argv: readonly string[], io: CliIo): Promise<number> {
   const target = options.target ?? "cli";
-  const session = createSession(app, { target, context: options.context, toJsonSchema: options.toJsonSchema });
+  const session = createSession(app, {
+    target,
+    context: options.context,
+    toJsonSchema: options.toJsonSchema,
+    ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
+  });
   const catalog = session.catalog;
   const availabilityOf = async (id: string): Promise<Availability> => listedAvailability(await session.capabilities({ signal: io.signal }), id);
   const types = catalog.$defs ?? {};
@@ -250,9 +266,45 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     }
   };
   const jsonInput = async (text: string): Promise<string> => (text === "-" ? await standardInput() : text);
-  const flagsInput = async (args: readonly string[], schema: JsonObject): Promise<Record<string, unknown>> => {
-    const { input, fromStandardInput } = parseFlags(args, schema);
-    if (fromStandardInput !== undefined) input.set(fromStandardInput.name, valueOf(fromStandardInput.name, await standardInput(), fromStandardInput.type));
+  const forwardedStoreFor = (id: string | undefined): AttachmentStore | undefined => {
+    if (id === undefined) return undefined;
+    const cap = app.capabilities.find((each) => each.id === id && each.audience.includes(target));
+    return cap?.forwardedTo?.(options.context).attachmentStore;
+  };
+  const registerAttachment = async (id: string | undefined, source: string): Promise<string> => {
+    try {
+      return await registerCliAttachment(source, {
+        forwardedStore: forwardedStoreFor(id),
+        sessionAttachments: session.attachments,
+        readStdin: async () => (await io.stdin?.()) ?? new Uint8Array(),
+        readFile: async (path) => await io.readFile?.(path),
+        signal: io.signal,
+      });
+    } catch (error) {
+      if (error instanceof CliAttachmentOpenError) {
+        throw new UsageError(error.message, CLI_EXIT_CODES["invalid-input"]);
+      }
+      throw error;
+    }
+  };
+  const flagsInput = async (args: readonly string[], schema: JsonObject, capabilityId?: string): Promise<Record<string, unknown>> => {
+    const { input, fromStandardInput, attachments } = parseFlags(args, schema);
+    if (fromStandardInput !== undefined) {
+      if (fromStandardInput.attachment) {
+        input.set(fromStandardInput.name, await registerAttachment(capabilityId, "-"));
+      } else {
+        input.set(fromStandardInput.name, valueOf(fromStandardInput.name, await standardInput(), fromStandardInput.type));
+      }
+    }
+    for (const binding of attachments) {
+      if (binding.kind === "single") {
+        input.set(binding.name, await registerAttachment(capabilityId, binding.path));
+      } else {
+        const handles: string[] = [];
+        for (const path of binding.paths) handles.push(await registerAttachment(capabilityId, path));
+        input.set(binding.name, handles);
+      }
+    }
     return Object.fromEntries(input);
   };
 
@@ -313,7 +365,9 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const { flagArgs, resume } = alias.kind === "event" ? resumeFlags(read) : { flagArgs: read, resume: {} };
     const run = async (input: unknown): Promise<number> =>
       alias.kind === "event" ? await follow(alias.id, input, resume) : await invoke(alias.id, input);
-    if (schema.properties !== undefined) return await run({ ...alias.input, ...(await flagsInput(flagArgs, schema)) });
+    if (schema.properties !== undefined) {
+      return await run({ ...alias.input, ...(await flagsInput(flagArgs, schema, alias.kind === "capability" ? alias.id : undefined)) });
+    }
     const [text = "{}", extra] = flagArgs;
     if (extra !== undefined) throw new UsageError(`Unexpected argument ${extra}.`, CLI_EXIT_CODES["invalid-input"]);
     const json = await jsonInput(text);
@@ -447,7 +501,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
       io.stdout(cliHelp(usageOf(match.id), capability.description, schema));
       return CLI_EXIT_CODES.value;
     }
-    return await invoke(match.id, await flagsInput(flagArgs, schema));
+    return await invoke(match.id, await flagsInput(flagArgs, schema, match.id));
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     io.stderr(error.message);
@@ -495,9 +549,14 @@ function resumeFlags(args: readonly string[]): { readonly flagArgs: string[]; re
   return { flagArgs, resume };
 }
 
+type AttachmentBinding =
+  | { readonly kind: "single"; readonly name: string; readonly path: string }
+  | { readonly kind: "array"; readonly name: string; readonly paths: readonly string[] };
+
 interface ParsedFlags {
   readonly input: Map<string, unknown>;
-  readonly fromStandardInput: { readonly name: string; readonly type: JsonObject } | undefined;
+  readonly fromStandardInput: { readonly name: string; readonly type: JsonObject; readonly attachment: boolean } | undefined;
+  readonly attachments: readonly AttachmentBinding[];
 }
 
 function parseFlags(args: readonly string[], schema: JsonObject): ParsedFlags {
@@ -506,7 +565,9 @@ function parseFlags(args: readonly string[], schema: JsonObject): ParsedFlags {
   // A map, not an object, so that a flag name such as `__proto__` or `constructor` is an ordinary key.
   const input = new Map<string, unknown>();
   let fromStandardInput: ParsedFlags["fromStandardInput"];
-  const repeated = new Map<string, { readonly items: JsonObject; readonly values: string[] }>();
+  let stdinClaimed = false;
+  const attachmentSingles = new Map<string, string>();
+  const repeated = new Map<string, { readonly items: JsonObject; readonly values: string[]; readonly attachment: boolean }>();
   const filterValues: string[] = [];
   let filterFields: readonly CliFilterField[] | undefined;
   const flagsAndValues = args.values();
@@ -515,45 +576,76 @@ function parseFlags(args: readonly string[], schema: JsonObject): ParsedFlags {
     const [name = "", inline] = arg.slice(2).split(/=(.*)/s, 2);
     const property = ownMember(properties, name);
     if (property === undefined) throw new UsageError(`Unknown flag --${name}.`, CLI_EXIT_CODES["invalid-input"]);
-    const type = cliResolve(objectOrEmpty(property), definitions);
+    const declared = objectOrEmpty(property);
+    const type = cliResolve(declared, definitions);
     if (type.type === "boolean") {
       input.set(name, inline === undefined ? true : inline === "true");
       continue;
     }
     const text = inline ?? flagsAndValues.next().value;
     if (text === undefined) throw new UsageError(`The flag --${name} needs a value.`, CLI_EXIT_CODES["invalid-input"]);
-    const fields = cliFilterFields(name, objectOrEmpty(property), definitions);
+    const fields = cliFilterFields(name, declared, definitions);
     if (fields !== undefined) {
       filterFields = fields;
       filterValues.push(text);
       continue;
     }
     const items = cliRepeatedItems(type, definitions);
-    if (text === "-" && cliStandardInput(objectOrEmpty(property), definitions) !== "none") {
-      if (fromStandardInput !== undefined) throw new UsageError(MESSAGES.twoStandardInputs, CLI_EXIT_CODES["invalid-input"]);
-      fromStandardInput = { name, type };
+    const isAttachment = isAttachmentSchema(declared, definitions);
+    const isAttachmentArray = items !== undefined && isAttachmentSchema(items, definitions);
+    if (text === "-" && (cliStandardInput(declared, definitions) !== "none" || isAttachment)) {
+      if (stdinClaimed) throw new UsageError(MESSAGES.twoStandardInputs, CLI_EXIT_CODES["invalid-input"]);
+      stdinClaimed = true;
+      fromStandardInput = { name, type, attachment: isAttachment };
       input.delete(name);
+      attachmentSingles.delete(name);
+    } else if (isAttachment) {
+      attachmentSingles.set(name, text);
+      input.delete(name);
+      if (fromStandardInput?.name === name) fromStandardInput = undefined;
     } else if (items === undefined) {
       input.set(name, valueOf(name, text, type));
     } else {
-      const flag = repeated.get(name) ?? { items, values: [] };
+      if (isAttachmentArray && text === "-") {
+        if (stdinClaimed) throw new UsageError(MESSAGES.twoStandardInputs, CLI_EXIT_CODES["invalid-input"]);
+        stdinClaimed = true;
+      }
+      const flag = repeated.get(name) ?? { items, values: [], attachment: isAttachmentArray };
       flag.values.push(text);
       repeated.set(name, flag);
     }
   }
-  for (const [name, { items, values }] of repeated) {
-    input.set(name, cliJsonArray(values) ?? values.map((text) => valueOf(name, text, items)));
+  const attachments: AttachmentBinding[] = [];
+  for (const [name, path] of attachmentSingles) attachments.push({ kind: "single", name, path });
+  for (const [name, { items, values, attachment }] of repeated) {
+    if (attachment) {
+      const jsonArray = cliJsonArray(values);
+      if (jsonArray !== undefined && jsonArray.every((each): each is string => typeof each === "string")) {
+        attachments.push({ kind: "array", name, paths: jsonArray });
+      } else {
+        attachments.push({ kind: "array", name, paths: values });
+      }
+    } else {
+      input.set(name, cliJsonArray(values) ?? values.map((text) => valueOf(name, text, items)));
+    }
   }
   if (filterFields !== undefined) {
     const read = cliFilters(filterValues, filterFields);
     if ("error" in read) throw new UsageError(read.error, CLI_EXIT_CODES["invalid-input"]);
     input.set("where", read.filters);
   }
+  const attachmentNames = new Set(attachments.map((each) => each.name));
   const required = Array.isArray(schema.required) ? schema.required.filter((name): name is string => typeof name === "string") : [];
   for (const name of required) {
-    if (!input.has(name) && fromStandardInput?.name !== name) throw new UsageError(`The flag --${name} is required.`, CLI_EXIT_CODES["invalid-input"]);
+    if (!input.has(name) && fromStandardInput?.name !== name && !attachmentNames.has(name)) {
+      throw new UsageError(`The flag --${name} is required.`, CLI_EXIT_CODES["invalid-input"]);
+    }
   }
-  return { input, fromStandardInput: fromStandardInput === undefined || input.has(fromStandardInput.name) ? undefined : fromStandardInput };
+  return {
+    input,
+    fromStandardInput: fromStandardInput === undefined || input.has(fromStandardInput.name) ? undefined : fromStandardInput,
+    attachments,
+  };
 }
 
 function valueOf(name: string, text: string, type: JsonObject): unknown {

@@ -16,9 +16,10 @@ use tokio_util::task::TaskTracker;
 use super::poll::{PollLeases, PollOptions};
 use super::skills;
 use super::{
-    EventStream, HANDSHAKE_VERSIONS, OpenSession, PROTOCOL_VERSION, PROTOCOL_VERSION_KEY, RpcError,
-    SUBSCRIPTION_ID_KEY, call_tool, capabilities, codes, list_events, list_tools, response,
-    server_info, serves_events,
+    EventStream, HANDSHAKE_VERSIONS, McpAttachments, OpenSession, PROTOCOL_VERSION,
+    PROTOCOL_VERSION_KEY, RpcError, SUBSCRIPTION_ID_KEY, call_tool, capabilities, codes,
+    is_attachment_uri, list_events, list_tools, read_attachment_resource, response, server_info,
+    serves_events,
 };
 use crate::app::Application;
 use crate::remote::KEEPALIVE;
@@ -45,6 +46,8 @@ pub struct McpStdioOptions {
     /// The settings of poll delivery. Each lease has a session of its own. The leases have no identity, because the
     /// process serves one client.
     pub poll: PollOptions,
+    /// Serve attachment handles in tool calls and `attachment://` URIs via `resources/read`.
+    pub attachments: Option<McpAttachments>,
 }
 
 impl McpStdioOptions {
@@ -58,6 +61,7 @@ impl McpStdioOptions {
             heartbeat: KEEPALIVE,
             buffer_limit: DEFAULT_BUFFER_LIMIT,
             poll: PollOptions::default(),
+            attachments: None,
         }
     }
 }
@@ -111,16 +115,41 @@ pub async fn run_stdio<C, R, W>(
             }
         }
     });
-    let session =
-        Session::with_buffer_limit(&app, &options.target, context.clone(), options.buffer_limit);
+    let session = match &options.attachments {
+        Some(attachments) => Session::open_internal(
+            &app,
+            &options.target,
+            context.clone(),
+            options.buffer_limit,
+            attachments.store.clone(),
+            None,
+            true,
+        ),
+        None => {
+            Session::with_buffer_limit(&app, &options.target, context.clone(), options.buffer_limit)
+        }
+    };
     let open: OpenSession<C> = {
-        let (app, context, target, limit) = (
+        let (app, context, target, limit, attachments, owner) = (
             app.clone(),
             context.clone(),
             options.target.clone(),
             options.buffer_limit,
+            options.attachments.clone(),
+            session.attachment_owner().to_owned(),
         );
-        Arc::new(move || Session::with_buffer_limit(&app, &target, context.clone(), limit))
+        Arc::new(move || match &attachments {
+            Some(attachments) => Session::open_internal(
+                &app,
+                &target,
+                context.clone(),
+                limit,
+                attachments.store.clone(),
+                Some(owner.clone()),
+                false,
+            ),
+            None => Session::with_buffer_limit(&app, &target, context.clone(), limit),
+        })
     };
     let instructions = options
         .instructions
@@ -174,6 +203,7 @@ pub async fn run_stdio<C, R, W>(
         token.cancel();
     }
     server.session.close();
+    server.session.close_attachments().await;
     announcer.abort();
     server.tasks.close();
     server.tasks.wait().await;
@@ -376,7 +406,15 @@ impl<C: Send + Sync + 'static> Server<C> {
         let session = &self.session;
         match method {
             "server/discover" => {
-                let mut result = json!({ "supportedVersions": supported, "capabilities": capabilities(session, &self.skills, true) });
+                let mut result = json!({
+                    "supportedVersions": supported,
+                    "capabilities": capabilities(
+                        session,
+                        &self.skills,
+                        true,
+                        self.options.attachments.is_some(),
+                    ),
+                });
                 if let Some(instructions) = &self.instructions {
                     result["instructions"] = json!(instructions);
                 }
@@ -428,9 +466,29 @@ impl<C: Send + Sync + 'static> Server<C> {
                 _ => {}
             }
         }
+        if method == "resources/read"
+            && let Some(attachments) = &self.options.attachments
+            && let Some(uri) = params.get("uri").and_then(Value::as_str)
+            && is_attachment_uri(uri)
+        {
+            let answer = read_attachment_resource(
+                uri,
+                &attachments.store,
+                session.attachment_owner(),
+                attachments.maximum_read_bytes,
+            )
+            .await
+            .map(|result| complete(Value::Object(result), false));
+            return self.answer(&id, answer).await;
+        }
         if modern && let Some(answer) = skills::answer(&self.skills, method, &params) {
             let answer = answer.map(|result| complete(Value::Object(result), true));
             return self.answer(&id, answer).await;
+        }
+        if method == "resources/list" && self.options.attachments.is_some() {
+            return self
+                .answer(&id, Ok(complete(json!({ "resources": [] }), true)))
+                .await;
         }
         let error = RpcError::new(
             codes::METHOD_NOT_FOUND,

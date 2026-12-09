@@ -1,3 +1,5 @@
+import { AttachmentError } from "@acid-cat/shared-ts/attachments";
+import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { derivedFrom, undeclared } from "@acid-cat/shared-ts/forward";
 import { callFailure } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, Occurrence, Outcome, Result } from "@acid-cat/spec-ts";
@@ -35,6 +37,7 @@ export interface Provider {
    * snapshot, the initial state of each stateful capability, and subsequent updates as they change.
    */
   observe?(options?: { readonly signal?: AbortSignal | undefined }): Promise<AsyncIterable<CapabilityUpdate> | CallFailure>;
+  readonly attachmentStore?: AttachmentStore | undefined;
 }
 
 /** The operation of a provider that a call of a `lazyProviderWith` makes. */
@@ -69,7 +72,22 @@ export function lazyProvider(connect: () => Promise<Provider | CallFailure>): Pr
 export function lazyProviderWith<Failure>(connect: () => Promise<Result<Provider, Failure>>, refuse: (error: Failure, call: ProviderCall) => CallFailure): Provider {
   let connection: Promise<Result<Provider, Failure>> | undefined;
   const connected = (signal: AbortSignal | undefined) => untilAborted((connection ??= connect()), signal);
+  const storeOf = async (signal: AbortSignal | undefined): Promise<AttachmentStore> => {
+    const provider = await connected(signal);
+    if (provider === undefined) throw new AttachmentError("store-error", "The attachment operation was cancelled.");
+    if (!provider.ok) throw new AttachmentError("store-error", refuse(provider.error, { operation: "capabilities" }).message);
+    if (provider.value.attachmentStore === undefined) throw new AttachmentError("store-error", "The provider does not support attachments.");
+    return provider.value.attachmentStore;
+  };
+  const attachmentStore: AttachmentStore = {
+    put: async (input) => (await storeOf(input.signal)).put(input),
+    get: async (handle, owner, options) => (await storeOf(options?.signal)).get(handle, owner, options),
+    head: async (handle, owner, options) => (await storeOf(options?.signal)).head(handle, owner, options),
+    keep: async (handle, owner) => (await storeOf(undefined)).keep(handle, owner),
+    delete: async (handle, owner, options) => (await storeOf(undefined)).delete(handle, owner, options),
+  };
   return {
+    attachmentStore,
     capabilities: async (options) => {
       const provider = await connected(options?.signal);
       if (provider === undefined) return callFailure("cancelled", "The call was cancelled.");

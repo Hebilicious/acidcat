@@ -1,3 +1,5 @@
+import { DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
+import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { admitted, corsPreflight, jsonResponse, mcpRejection, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import {
   bundle,
@@ -31,7 +33,7 @@ import * as App from "./App.ts";
 import { cancelOnAbort } from "./internal/cancel.ts";
 import * as McpEvents from "./internal/mcpEvents.ts";
 import { discoveredWithSkills, discoversSkills, skillAnswerOf, skillsOf, withSkillCapabilities } from "./internal/mcpSkills.ts";
-import type { McpSkills, SkillAnswer } from "./internal/mcpSkills.ts";
+import type { McpAttachmentContext, McpSkills, SkillAnswer } from "./internal/mcpSkills.ts";
 import { makePolls } from "./internal/poll.ts";
 import type { Opener, Polls, PollOptions } from "./internal/poll.ts";
 import { refsOf } from "./internal/served.ts";
@@ -54,6 +56,13 @@ export type { WebhookOptions, WebhookRequest, WebhookResponse, WebhookSender } f
  */
 export { mcpHandshake as withHandshake } from "@acid-cat/mcp-handshake";
 export type { McpHandshakeOptions as HandshakeOptions } from "@acid-cat/mcp-handshake";
+
+export interface AttachmentsOptions {
+  /** Pluggable streaming attachment store. Defaults to an in-memory store scoped to this handler. */
+  readonly store?: AttachmentStore | undefined;
+  /** Maximum bytes allowed for inline `resources/read` of `attachment://<handle>`. Defaults to 16 MiB. */
+  readonly maximumReadBytes?: number | undefined;
+}
 
 export interface Options<R = never> {
   /** The name and version that the server tells to clients. */
@@ -117,6 +126,8 @@ export interface Options<R = never> {
   readonly closing?: AbortSignal | undefined;
   /** Decorate response headers after execution and before the per-request scope closes. */
   readonly onResponse?: ((response: ResponseDecoration) => Effect.Effect<void, never, R>) | undefined;
+  /** Enable MCP attachment handle sharing and `resources/read` for `attachment://<handle>`. */
+  readonly attachments?: AttachmentsOptions | undefined;
 }
 
 export interface WebHandler {
@@ -134,6 +145,7 @@ interface Deliveries {
 interface Served extends Deliveries {
   readonly skills: McpSkills;
   readonly keep: Keep;
+  readonly attachmentStore: AttachmentStore | undefined;
 }
 
 const makeDeliveries = (options: Pick<Options, "poll" | "webhooks">): Effect.Effect<Deliveries, never, Scope.Scope> =>
@@ -167,6 +179,7 @@ export function toWebHandler<R, E, RO = never>(app: App.App<R>, layer: Layer.Lay
 export function toWebHandler<R, E, RO = never>(app: App.App<R>, layer: Layer.Layer<R | RO, E, IncomingRequest>, options: Options<RO>): WebHandler {
   const identity = cardIdentity(app, options);
   const skills = skillsOf(app, options.target ?? "mcp");
+  const attachmentStore = options.attachments === undefined ? undefined : (options.attachments.store ?? memoryAttachmentStore());
   const { answer, dispose: release } = answerWith(layer, options.services);
   const scope = Effect.runSync(Scope.make());
   const deliveries = Effect.runSync(makeDeliveries(options).pipe(Scope.provide(scope)));
@@ -176,7 +189,10 @@ export function toWebHandler<R, E, RO = never>(app: App.App<R>, layer: Layer.Lay
     const preflight = corsPreflight("mcp", request, options.allowedOrigins);
     if (preflight !== undefined) return preflight;
     const admitted = await admit(request, options);
-    const response = admitted instanceof Response ? admitted : await answer(admitted.request, (requestScope, keep) => respond(app, admitted, options, requestScope, { ...deliveries, skills, keep }));
+    const response =
+      admitted instanceof Response
+        ? admitted
+        : await answer(admitted.request, (requestScope, keep) => respond(app, admitted, options, requestScope, { ...deliveries, skills, keep, attachmentStore }));
     return withCorsHeaders(request, options.allowedOrigins, response);
   };
   const dispose = async () => {
@@ -198,7 +214,9 @@ export function toWebHandler<R, E, RO = never>(app: App.App<R>, layer: Layer.Lay
 export const handle = <R, RO = never>(app: App.App<R>, request: Request, options: Options<RO>) =>
   Effect.flatMap(Effect.sync(() => skillsOf(app, options.target ?? "mcp")), (skills) =>
     Effect.flatMap(answerCard(request, cardIdentity(app, options), undefined), (card) =>
-      card !== undefined ? Effect.succeed(card) : answerAdmitted(app, request, options, { polls: undefined, webhooks: undefined, skills, keep: keepNothing }),
+      card !== undefined
+        ? Effect.succeed(card)
+        : answerAdmitted(app, request, options, { polls: undefined, webhooks: undefined, skills, keep: keepNothing, attachmentStore: options.attachments?.store }),
     ),
   );
 
@@ -213,9 +231,10 @@ export const makeHandle = <R, RO = never>(app: App.App<R>, options: Options<RO>)
     const identity = yield* Effect.sync(() => cardIdentity(app, options));
     const skills = yield* Effect.sync(() => skillsOf(app, options.target ?? "mcp"));
     const deliveries = yield* makeDeliveries(options);
+    const attachmentStore = options.attachments === undefined ? undefined : (options.attachments.store ?? memoryAttachmentStore());
     return (request: Request) =>
       Effect.flatMap(answerCard(request, identity, deliveries.webhooks), (card) =>
-        card !== undefined ? Effect.succeed(card) : answerAdmitted(app, request, options, { ...deliveries, skills, keep: keepNothing }),
+        card !== undefined ? Effect.succeed(card) : answerAdmitted(app, request, options, { ...deliveries, skills, keep: keepNothing, attachmentStore }),
       );
   });
 
@@ -265,9 +284,21 @@ async function admit(request: Request, options: Pick<Options, "allowedOrigins" |
 
 const respond = <R, RO>(app: App.App<R>, admitted: Admitted, options: Options<RO>, scope: Scope.Closeable, state: Served) =>
   Effect.gen(function* () {
-    const skill = skillRequestOf(admitted, state.skills, options);
+    const principal = options.principal === undefined ? Option.none<string>() : yield* options.principal(admitted.request);
+    const attachmentOwner = Option.getOrElse(principal, () => DEFAULT_ATTACHMENT_OWNER);
+    const attachmentContext: McpAttachmentContext | undefined =
+      state.attachmentStore === undefined
+        ? undefined
+        : { store: state.attachmentStore, owner: attachmentOwner, maximumReadBytes: options.attachments?.maximumReadBytes };
+    const skill = skillRequestOf(admitted, state.skills, options, attachmentContext);
     if (skill !== undefined) return yield* answerSkill(admitted.request, skill);
-    const sessionOptions = { target: options.target ?? "mcp", eventBuffer: options.eventBuffer };
+    const sessionOptions: Session.Options = {
+      target: options.target ?? "mcp",
+      eventBuffer: options.eventBuffer,
+      ...(state.attachmentStore === undefined
+        ? {}
+        : { attachments: state.attachmentStore, attachmentOwner, releaseAttachmentsOnClose: false }),
+    };
     const session = yield* Session.make(app, sessionOptions).pipe(Scope.provide(scope));
     const hasEvents = session.catalog.events !== undefined;
     const request = admitted.request;
@@ -293,7 +324,8 @@ const respond = <R, RO>(app: App.App<R>, admitted: Admitted, options: Options<RO
     );
     if (sent === undefined) return new Response(null, { status: 500 });
     const response = HttpServerResponse.toWeb(sent);
-    return discoversSkills(state.skills, admitted.message) ? yield* discoveredWithSkills(response, state.skills) : response;
+    const hasAttachments = attachmentContext !== undefined;
+    return discoversSkills(state.skills, admitted.message, hasAttachments) ? yield* discoveredWithSkills(response, state.skills, hasAttachments) : response;
   }).pipe(Effect.flatMap(decorateResponse(options.onResponse, admitted.request)), closeUnlessStreaming(scope));
 
 const answerSkill = (http: Request, skill: SkillAnswer): Effect.Effect<Response> => {
@@ -312,8 +344,12 @@ const ofRevision = (admitted: Admitted): boolean => admitted.request.headers.get
 
 const eventsRequestOf = (admitted: Admitted): McpEvents.RevisionRequest | undefined => (ofRevision(admitted) ? McpEvents.eventsRequestOf(admitted.message) : undefined);
 
-const skillRequestOf = (admitted: Admitted, skills: McpSkills, server: Pick<Options, "name" | "version"> | undefined): SkillAnswer | undefined =>
-  ofRevision(admitted) ? skillAnswerOf(skills, admitted.message, server) : undefined;
+const skillRequestOf = (
+  admitted: Admitted,
+  skills: McpSkills,
+  server: Pick<Options, "name" | "version"> | undefined,
+  attachments?: McpAttachmentContext,
+): SkillAnswer | undefined => (ofRevision(admitted) ? skillAnswerOf(skills, admitted.message, server, attachments) : undefined);
 
 const answerEvents = <R, RO>(
   app: App.App<R>,
@@ -568,6 +604,8 @@ export interface StdioOptions {
   readonly eventBuffer?: number | undefined;
   /** The settings of poll delivery (spec/surfaces/mcp.md#poll). The process has no principal. */
   readonly poll?: PollOptions | undefined;
+  /** Enable MCP attachment `resources/read` for `attachment://<handle>` and custom attachment store. */
+  readonly attachments?: AttachmentsOptions | undefined;
 }
 
 type Inbound = { readonly _tag: "Request"; readonly request: McpEvents.RevisionRequest } | { readonly _tag: "Cancel"; readonly id: McpEvents.RequestId };
@@ -594,20 +632,33 @@ export const layerStdio = <R>(app: App.App<R>, options: StdioOptions) =>
       const target = options.target ?? "mcp";
       const hasEvents = targetCatalog(App.document(app), target).events !== undefined;
       const skills = yield* Effect.sync(() => skillsOf(app, target));
+      const attachmentStore = options.attachments === undefined ? undefined : (options.attachments.store ?? memoryAttachmentStore());
+      const attachmentOwner = globalThis.crypto.randomUUID();
+      const attachmentContext: McpAttachmentContext | undefined =
+        attachmentStore === undefined ? undefined : { store: attachmentStore, owner: attachmentOwner, maximumReadBytes: options.attachments?.maximumReadBytes };
       const events: EventsInput | undefined = hasEvents ? { inbox: yield* Queue.unbounded<Inbound>(), initializes: new Set() } : undefined;
       return Layer.effectDiscard(
         Effect.gen(function* () {
-          const sessionOptions = { target, eventBuffer: options.eventBuffer };
+          const sessionOptions: Session.Options = {
+            target,
+            eventBuffer: options.eventBuffer,
+            ...(attachmentStore === undefined ? {} : { attachments: attachmentStore, attachmentOwner }),
+          };
           const session = yield* Session.make(app, sessionOptions);
           yield* serveTools(session, options.textOnly === true);
           if (events === undefined) return;
           const context = yield* Effect.context<R>();
+          const pollSessionOptions: Session.Options = {
+            target,
+            eventBuffer: options.eventBuffer,
+            ...(attachmentStore === undefined ? {} : { attachments: attachmentStore, attachmentOwner, releaseAttachmentsOnClose: false }),
+          };
           const answerOptions: McpEvents.AnswerOptions<R> = {
             defaultHeartbeatMs: options.heartbeatMs ?? KEEPALIVE_MS,
             principal: Option.none(),
             polls: yield* makePolls(options.poll),
             webhooks: undefined,
-            open: (holder) => Session.make(app, sessionOptions).pipe(Scope.provide(holder), Effect.provideContext(context)),
+            open: (holder) => Session.make(app, pollSessionOptions).pipe(Scope.provide(holder), Effect.provideContext(context)),
           };
           yield* serveEvents(session, events.inbox, answerOptions);
         }),
@@ -621,17 +672,24 @@ export const layerStdio = <R>(app: App.App<R>, options: StdioOptions) =>
             ...(hasEvents ? { extensions: McpEvents.EXTENSIONS } : {}),
           }),
         ),
-        Layer.provide(Layer.effect(Stdio.Stdio, Effect.map(Effect.service(Stdio.Stdio), (stdio) => framed(stdio, events, skills, options)))),
+        Layer.provide(Layer.effect(Stdio.Stdio, Effect.map(Effect.service(Stdio.Stdio), (stdio) => framed(stdio, events, skills, options, attachmentContext)))),
         // Standard output carries only MCP messages, so the logs go to standard error.
         Layer.provide(Layer.succeed(Logger.LogToStderr, true)),
       );
     }),
   );
 
-const framed = (stdio: Stdio.Stdio, events: EventsInput | undefined, skills: McpSkills, server: Pick<StdioOptions, "name" | "version">): Stdio.Stdio => {
+const framed = (
+  stdio: Stdio.Stdio,
+  events: EventsInput | undefined,
+  skills: McpSkills,
+  server: Pick<StdioOptions, "name" | "version">,
+  attachments?: McpAttachmentContext,
+): Stdio.Stdio => {
   const write = (line: string) => Effect.ignore(Stream.run(Stream.make(line), stdio.stdout()));
   const parseError = `${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "The line is not JSON." } })}\n`;
   const discovers = new Set<McpEvents.RequestId>();
+  const hasAttachments = attachments !== undefined;
   const parse = (line: string): { readonly json: unknown } | undefined => {
     try {
       return { json: JSON.parse(line) };
@@ -640,9 +698,9 @@ const framed = (stdio: Stdio.Stdio, events: EventsInput | undefined, skills: Mcp
     }
   };
   const route = (message: unknown): Effect.Effect<boolean> => {
-    const skill = skillAnswerOf(skills, message, server);
+    const skill = skillAnswerOf(skills, message, server, attachments);
     if (skill !== undefined) return Effect.as(Effect.flatMap(skill.message, (answer) => write(`${JSON.stringify(answer)}\n`)), false);
-    const discover = discoversSkills(skills, message) ? McpEvents.revisionRequestOf(message) : undefined;
+    const discover = discoversSkills(skills, message, hasAttachments) ? McpEvents.revisionRequestOf(message) : undefined;
     if (discover !== undefined) discovers.add(discover.id);
     if (events === undefined || !isJsonObject(message)) return Effect.succeed(true);
     const request = McpEvents.eventsRequestOf(message);
@@ -666,11 +724,11 @@ const framed = (stdio: Stdio.Stdio, events: EventsInput | undefined, skills: Mcp
   );
   const initializes = events?.initializes ?? new Set<McpEvents.RequestId>();
   const stdout: Stdio.Stdio["stdout"] = (options) =>
-    stdio.stdout(options).pipe(Sink.mapInput((chunk: string | Uint8Array) => (typeof chunk === "string" ? withSkillsDiscovered(withoutEventsExtension(chunk, initializes), discovers, skills) : chunk)));
+    stdio.stdout(options).pipe(Sink.mapInput((chunk: string | Uint8Array) => (typeof chunk === "string" ? withSkillsDiscovered(withoutEventsExtension(chunk, initializes), discovers, skills, hasAttachments) : chunk)));
   return Stdio.make({ ...stdio, stdin, stdout });
 };
 
-function withSkillsDiscovered(chunk: string, discovers: Set<McpEvents.RequestId>, skills: McpSkills): string {
+function withSkillsDiscovered(chunk: string, discovers: Set<McpEvents.RequestId>, skills: McpSkills, hasAttachments: boolean): string {
   if (discovers.size === 0) return chunk;
   let message: unknown;
   try {
@@ -680,7 +738,7 @@ function withSkillsDiscovered(chunk: string, discovers: Set<McpEvents.RequestId>
   }
   if (!isJsonObject(message) || (typeof message.id !== "string" && typeof message.id !== "number") || !discovers.has(message.id)) return chunk;
   discovers.delete(message.id);
-  return `${JSON.stringify(withSkillCapabilities(message, skills))}\n`;
+  return `${JSON.stringify(withSkillCapabilities(message, skills, hasAttachments))}\n`;
 }
 
 /**

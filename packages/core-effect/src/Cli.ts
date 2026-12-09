@@ -1,3 +1,6 @@
+import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
+import { nodeReadAttachmentFile, registerCliAttachment } from "@acid-cat/shared-ts/cli-attachments";
+import type { CliAttachmentFile } from "@acid-cat/shared-ts/cli-attachments";
 import { checkCommandPaths, takenFlags } from "@acid-cat/shared-ts/cli-commands";
 import { filled, outputErrors, outputFlagHelp, outputRun, programArguments, ui } from "@acid-cat/shared-ts/cli-output";
 import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/shared-ts/cli-output.generated";
@@ -32,6 +35,7 @@ import {
   cliValueFlags,
   cliWritten,
   commandPath,
+  isAttachmentSchema,
   isCallFailure,
   isJsonObject,
   MISSING_CAPABILITY_MESSAGE,
@@ -53,6 +57,7 @@ import * as Session from "./Session.ts";
 
 export { formOf, layout } from "./internal/human.ts";
 export type { Environment, Form, OutputFlag, Ui } from "./internal/human.ts";
+export type { CliAttachmentFile } from "@acid-cat/shared-ts/cli-attachments";
 
 /** The human form of the output. Without it, the command line writes JSON only, and takes no output flag. */
 export interface Output {
@@ -96,7 +101,14 @@ export interface Options {
    * the process exits with 130. The default is `INTERRUPT_GRACE_MS`.
    */
   readonly interruptGraceMs?: number | undefined;
+  /** Pluggable attachment store for local attachment flags. Defaults to an in-memory store. */
+  readonly attachments?: AttachmentStore | undefined;
 }
+
+export const AttachmentFiles = Context.Reference<(filePath: string) => Promise<CliAttachmentFile | undefined>>(
+  "@acid-cat/core-effect/Cli/AttachmentFiles",
+  { defaultValue: () => nodeReadAttachmentFile },
+);
 
 /**
  * Standard output, and the environment of the process, that decide the form of the output under `default: "auto"`
@@ -444,7 +456,11 @@ export type AppCommand<R, E = never> = Command.Command<string, {}, {}, E, R>;
  */
 export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
   const target = options.target ?? "cli";
-  const openProvider: Effect.Effect<Provider.Shape, never, R | Scope.Scope> = Session.make(app, { target });
+  const openSession: Effect.Effect<Session.Session<R>, never, R | Scope.Scope> = Session.make(app, {
+    target,
+    ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
+  });
+  const openProvider: Effect.Effect<Provider.Shape, never, R | Scope.Scope> = openSession;
   const document = App.document(app);
   const catalog: CatalogDocument = {
     ...document,
@@ -500,6 +516,61 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     return page(cliFirstPage(pages, input), []);
   };
 
+  const forwardedStoreFor = (id: string): Effect.Effect<AttachmentStore | undefined, never, R> => {
+    const cap = app.capabilities.find((each) => each.id === id && each.audience.includes(target));
+    if (cap?.forwardedTo === undefined) return Effect.succeed(undefined);
+    return Effect.map(cap.forwardedTo, (provider) => provider.attachmentStore);
+  };
+
+  const resolveAttachmentsAndInvoke = (id: string, input: Record<string, unknown>) =>
+    withStandardInput(input, (withStd) => {
+      const invokeWithBindings = Effect.scoped(
+        Effect.gen(function* () {
+          const session = yield* openSession;
+          const forwardedStore = yield* forwardedStoreFor(id);
+          const readFile = yield* AttachmentFiles;
+          const registerSource = (source: string) =>
+            Effect.gen(function* () {
+              const stdinBytes = source === STANDARD_INPUT ? yield* standardInputBytes : undefined;
+              return yield* Effect.tryPromise({
+                try: () =>
+                  registerCliAttachment(source, {
+                    forwardedStore,
+                    sessionAttachments: session.attachments,
+                    readStdin: async () => stdinBytes ?? new Uint8Array(),
+                    readFile,
+                  }),
+                catch: (error) => (error instanceof Error ? error.message : String(error)),
+              });
+            });
+
+          const entries: [string, unknown][] = [];
+          for (const [key, value] of Object.entries(withStd)) {
+            if (value instanceof FromAttachment) {
+              if (value.repeated) {
+                const handles: string[] = [];
+                for (const path of value.paths) handles.push(yield* registerSource(path));
+                entries.push([key, handles]);
+              } else {
+                const [first = ""] = value.paths;
+                entries.push([key, yield* registerSource(first)]);
+              }
+            } else {
+              entries.push([key, value]);
+            }
+          }
+          return yield* invokePages(session, id, Object.fromEntries(entries));
+        }),
+      );
+      const printAndKeepTheExitCode = (outcome: Outcome<unknown, unknown>) =>
+        Effect.andThen(print(id, outcome), Effect.flatMap(KeepWrittenExitCode, (keep) => Effect.sync(() => keep(cliExitCode(outcome)))));
+      return keepTheOutcomeOfASessionAfterAnInterrupt(
+        Effect.flatMap(Effect.result(invokeWithBindings), (settled) =>
+          settled._tag === "Failure" ? invalidInput(settled.failure) : printAndKeepTheExitCode(settled.success),
+        ),
+      );
+    });
+
   const invoke = (id: string, input: unknown) => {
     const called = Effect.scoped(Effect.flatMap(openProvider, (provider) => invokePages(provider, id, input)));
     const printAndKeepTheExitCode = (outcome: Outcome<unknown, unknown>) =>
@@ -526,7 +597,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     const path = commandPath(id);
     const name = path.at(-1);
     if (name === undefined) throw new Error(`The capability id ${id} has no words.`);
-    const leaf: AppCommand<R> = Command.make(name, flags, (parsed: Record<string, unknown>) => withStandardInput(inputFrom(parsed), (input) => invoke(id, input))).pipe(
+    const leaf: AppCommand<R> = Command.make(name, flags, (parsed: Record<string, unknown>) => resolveAttachmentsAndInvoke(id, inputFrom(parsed))).pipe(
       Command.withDescription(capability.description),
       Command.annotate(HelpText, cliHelp(usageOf(id, capability.input), capability.description, capability.input === undefined ? undefined : cliInputSchema(capability.input, types))),
     );
@@ -707,7 +778,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
           ? finish(Command.make(name, jsonInput, ({ input }) => invokeJson(alias.id, input)))
           : finish(
               Command.make(name, flagsOfBundled(schema ?? { type: "object" }), (parsed: Record<string, unknown>) =>
-                withStandardInput(inputFrom(parsed), (flags) => invoke(alias.id, { ...alias.input, ...flags })),
+                resolveAttachmentsAndInvoke(alias.id, { ...alias.input, ...inputFrom(parsed) }),
               ),
             );
     return { kind: alias.kind, id: alias.id, entry, subcommand };
@@ -781,7 +852,26 @@ function flagFor(name: string, declared: JsonObject, definitions: JsonObject, re
   const items = cliRepeatedItems(property, definitions);
   const filterFields = cliFilterFields(name, declared, definitions);
   const reads = cliStandardInput(declared, definitions);
-  const read = filterFields !== undefined ? filterFlag(name, filterFields) : items === undefined ? scalarFlag(name, property, reads) : repeatedFlag(name, items);
+  const attachment = isAttachmentSchema(declared, definitions);
+  const attachmentArray = items !== undefined && isAttachmentSchema(items, definitions);
+  const read =
+    filterFields !== undefined
+      ? filterFlag(name, filterFields)
+      : attachment
+        ? Flag.String(name).pipe(Flag.map((text) => new FromAttachment(name, [text], false)))
+        : attachmentArray
+          ? Flag.String(name).pipe(
+              Flag.atLeast(1),
+              Flag.map((values) => {
+                const jsonArray = cliJsonArray(values);
+                const paths =
+                  jsonArray !== undefined && jsonArray.every((each): each is string => typeof each === "string") ? jsonArray : values;
+                return new FromAttachment(name, paths, true);
+              }),
+            )
+          : items === undefined
+            ? scalarFlag(name, property, reads)
+            : repeatedFlag(name, items);
   const flag = describe(read, property);
   return required ? flag : flag.pipe(Flag.optional);
 }
@@ -795,6 +885,18 @@ class FromStandardInput {
   constructor(name: string, reads: Exclude<CliStandardInput, "none">) {
     this.name = name;
     this.reads = reads;
+  }
+}
+
+class FromAttachment {
+  readonly name: string;
+  readonly paths: readonly string[];
+  readonly repeated: boolean;
+
+  constructor(name: string, paths: readonly string[], repeated: boolean) {
+    this.name = name;
+    this.paths = paths;
+    this.repeated = repeated;
   }
 }
 
@@ -873,13 +975,26 @@ const invalidInput = (message: string) =>
     }),
   );
 
-const standardInputText = Effect.gen(function* () {
+const standardInputBytes: Effect.Effect<Uint8Array, string> = Effect.gen(function* () {
   const stdin = yield* StandardInput;
   if (stdin === undefined) return yield* Effect.die(new Error("Only runCommand can read standard input."));
   const chunks = yield* Effect.orDie(Stream.runCollect(stdin));
+  let total = 0;
+  for (const chunk of chunks) total += chunk.byteLength;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+});
+
+const standardInputText = Effect.gen(function* () {
+  const bytes = yield* standardInputBytes;
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   try {
-    return chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join("") + decoder.decode();
+    return decoder.decode(bytes);
   } catch {
     return yield* Effect.fail(MESSAGES.standardInputNotText);
   }
@@ -896,9 +1011,12 @@ const valueFromStandardInput = (from: FromStandardInput, text: string): Effect.E
 
 const withStandardInput = <A, E, R>(input: Record<string, unknown>, run: (input: Record<string, unknown>) => Effect.Effect<A, E, R>) => {
   const reading = Object.values(input).filter((value) => value instanceof FromStandardInput);
+  const attachmentStds = Object.values(input)
+    .filter((value): value is FromAttachment => value instanceof FromAttachment)
+    .reduce((count, item) => count + item.paths.filter((path) => path === STANDARD_INPUT).length, 0);
+  if (reading.length + attachmentStds > 1) return invalidInput(MESSAGES.twoStandardInputs);
   const [from] = reading;
   if (from === undefined) return Effect.suspend(() => run(input));
-  if (reading.length > 1) return invalidInput(MESSAGES.twoStandardInputs);
   return orInvalidInput(
     Effect.flatMap(standardInputText, (text) => valueFromStandardInput(from, text)),
     (value) => run(Object.fromEntries([...Object.entries(input), [from.name, value]])),

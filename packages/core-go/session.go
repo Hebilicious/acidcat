@@ -16,12 +16,35 @@ const capabilityFailedMessage = "The capability failed."
 type SessionOption func(*sessionConfig)
 
 type sessionConfig struct {
-	bufferLimit int
+	bufferLimit            int
+	attachmentStore        AttachmentStore
+	attachmentOwner        string
+	releaseAttachmentsSet  bool
+	releaseAttachmentsFlag bool
 }
 
 func WithBufferLimit(limit int) SessionOption {
 	return func(cfg *sessionConfig) {
 		cfg.bufferLimit = limit
+	}
+}
+
+func WithAttachmentStore(store AttachmentStore) SessionOption {
+	return func(cfg *sessionConfig) {
+		cfg.attachmentStore = store
+	}
+}
+
+func WithAttachmentOwner(owner string) SessionOption {
+	return func(cfg *sessionConfig) {
+		cfg.attachmentOwner = owner
+	}
+}
+
+func WithReleaseAttachmentsOnClose(release bool) SessionOption {
+	return func(cfg *sessionConfig) {
+		cfg.releaseAttachmentsSet = true
+		cfg.releaseAttachmentsFlag = release
 	}
 }
 
@@ -42,6 +65,7 @@ type Session[C any] struct {
 	capabilityIDs []string
 	eventIDs      []string
 	bufferLimit   int
+	attachments   *attachmentRegistry
 }
 
 func OpenSession[C any](app *Application[C], target string, appCtx C, options ...SessionOption) *Session[C] {
@@ -82,6 +106,11 @@ func OpenSession[C any](app *Application[C], target string, appCtx C, options ..
 		events[ev.definition.id] = ev
 	}
 
+	releaseOnClose := true
+	if cfg.releaseAttachmentsSet {
+		releaseOnClose = cfg.releaseAttachmentsFlag
+	}
+
 	return &Session[C]{
 		app:           app,
 		target:        target,
@@ -93,6 +122,7 @@ func OpenSession[C any](app *Application[C], target string, appCtx C, options ..
 		capabilityIDs: capabilityIDs,
 		eventIDs:      eventIDs,
 		bufferLimit:   cfg.bufferLimit,
+		attachments:   newAttachmentRegistry(cfg.attachmentStore, cfg.attachmentOwner, releaseOnClose),
 	}
 }
 
@@ -376,9 +406,37 @@ func (s *Session[C]) isClosing() bool {
 	}
 }
 
+func (s *Session[C]) Attachments() *SessionAttachments {
+	return &SessionAttachments{registry: s.attachments}
+}
+
+func (s *Session[C]) AttachmentStore() AttachmentStore {
+	return &ownedAttachmentStore{
+		store: s.attachments.store,
+		owner: s.attachments.owner,
+	}
+}
+
+func (s *Session[C]) AttachmentOwner() string {
+	return s.attachments.owner
+}
+
+func (s *Session[C]) ForwardedAttachmentStore(id string) AttachmentStore {
+	served, ok := s.capabilities[id]
+	if !ok || served.capability.definition.forward == nil {
+		return nil
+	}
+	provider := served.capability.definition.forward(s.context)
+	if ap, ok := provider.(AttachmentProvider); ok {
+		return ap.AttachmentStore()
+	}
+	return nil
+}
+
 func (s *Session[C]) Close() {
 	s.closeOnce.Do(func() {
 		close(s.closing)
+		s.attachments.close()
 	})
 }
 
@@ -539,7 +597,7 @@ func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 			res.outcome = provider.Invoke(callCtx, id, fwdInput)
 			return res
 		}
-		res.outcome, res.decodeErr, res.defect = cap.definition.run(callCtx, input, s.context, s.target, s.app)
+		res.outcome, res.decodeErr, res.defect = cap.definition.run(callCtx, input, s.context, s.target, s.app, &CallAttachments{registry: s.attachments})
 		return res
 	}
 

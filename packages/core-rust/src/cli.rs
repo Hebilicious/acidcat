@@ -5,12 +5,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::Provider;
+use bytes::Bytes;
 use futures::stream::StreamExt;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::{Application, CapabilityDefinition, EventDefinition};
+use crate::attachments::{
+    AttachmentError, AttachmentPutInput, AttachmentStore, AttachmentStream, StorePutInput,
+    bytes_stream, is_attachment_schema, media_type_for_extension, sanitize_attachment_name,
+};
+use crate::facts_generated::{ATTACHMENT_DEFAULT_MEDIA_TYPE, ATTACHMENT_DEFAULT_NAME};
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
 use crate::schema::{cli_input_schema, resolve};
 use crate::session::{Session, SubscribeOptions};
@@ -356,6 +363,8 @@ pub struct CliOptions {
     /// The time after the first interrupt at which [`cli_main`] and [`run_cli_process`] exit with code 130, if the
     /// call or the subscription has not ended. The default is [`INTERRUPT_GRACE`].
     pub interrupt_grace: Duration,
+    /// Optional attachment store for local attachment flags. Defaults to an in-memory store.
+    pub attachments: Option<Arc<dyn AttachmentStore>>,
 }
 
 impl CliOptions {
@@ -370,6 +379,7 @@ impl CliOptions {
             color: None,
             pretty: None,
             interrupt_grace: INTERRUPT_GRACE,
+            attachments: None,
         }
     }
 
@@ -585,8 +595,12 @@ pub async fn run_cli<C: Send + Sync + 'static>(
     io: &mut CliIo,
 ) -> Result<i32, String> {
     let catalog = app.target_catalog(&options.target);
-    let session = Session::open(app, &options.target, context);
-    let _close = crate::remote::OnDrop(|| session.close());
+    let session = match &options.attachments {
+        Some(store) => {
+            Session::with_attachments(app, &options.target, context, store.clone(), None)
+        }
+        None => Session::open(app, &options.target, context),
+    };
     let provider: &dyn Provider = &session;
     let ids_of = |member: &str| -> Vec<String> {
         catalog
@@ -866,6 +880,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
             }
             Some("watch") => {
                 watch(
+                    &session,
                     provider,
                     printer,
                     &catalog,
@@ -890,6 +905,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     alias_of_args(args, &aliases, &paths) =>
             {
                 run_alias(
+                    &session,
                     provider,
                     printer,
                     &catalog,
@@ -943,7 +959,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     (io.stdout)(&help(&usage_of(id), description_of(&entry), Some(&schema)));
                     return Ok(exit::VALUE);
                 }
-                let input = parse_flags(flags, &schema, io)?;
+                let input = parse_flags(flags, &schema, io, &session, Some(id)).await?;
                 let outcome =
                     invoke_pages(provider, &catalog, id, Value::Object(input), &io.cancel).await;
                 Ok(printer.outcome(io, id, &outcome))
@@ -951,6 +967,8 @@ pub async fn run_cli<C: Send + Sync + 'static>(
         }
     }
     .await;
+    session.close();
+    session.close_attachments().await;
     Ok(result.unwrap_or_else(|error| {
         (io.stderr)(&error.message);
         error.code
@@ -1062,7 +1080,8 @@ async fn invalid_json(
     }
 }
 
-async fn run_alias(
+async fn run_alias<C: Send + Sync + 'static>(
+    session: &Session<C>,
     provider: &dyn Provider,
     printer: &Printer<'_>,
     catalog: &Value,
@@ -1100,7 +1119,8 @@ async fn run_alias(
     };
     let input = if schema.get("properties").is_some() {
         let mut input = alias.fixed_input.clone().unwrap_or_default();
-        input.extend(parse_flags(&args, &schema, io)?);
+        let capability_id = (!is_event).then_some(alias.id.as_str());
+        input.extend(parse_flags(&args, &schema, io, session, capability_id).await?);
         Value::Object(input)
     } else {
         if let Some(extra) = args.get(1) {
@@ -1134,7 +1154,8 @@ async fn run_alias(
     }
 }
 
-async fn watch(
+async fn watch<C: Send + Sync + 'static>(
+    session: &Session<C>,
     provider: &dyn Provider,
     printer: &Printer<'_>,
     catalog: &Value,
@@ -1167,7 +1188,7 @@ async fn watch(
         max_age_ms,
     } = resume_flags(&flags_and_values(AliasKind::Event, &[], &schema, args)?)?;
     let input = if schema.get("properties").is_some() {
-        Value::Object(parse_flags(&flags, &schema, io)?)
+        Value::Object(parse_flags(&flags, &schema, io, session, None).await?)
     } else {
         if let Some(extra) = flags.get(1) {
             return Err(usage_error(
@@ -1465,6 +1486,9 @@ fn repeated_items(property: &Value, definitions: &Map<String, Value>) -> Option<
 fn flag_value(property: &Value) -> String {
     if let Some(strings) = is_string_enum(property) {
         return strings.join("|");
+    }
+    if is_attachment_schema(property) {
+        return "file".to_owned();
     }
     match property.get("type").and_then(Value::as_str) {
         Some(kind @ ("integer" | "number" | "string")) => kind.to_owned(),
@@ -2240,15 +2264,136 @@ fn read_arguments(
     ArgumentsRead::Read(read)
 }
 
-fn parse_flags(
+enum PendingAttachment {
+    Single { name: String, spec: String },
+    Repeated { name: String, specs: Vec<String> },
+}
+
+async fn upload_cli_attachment<C: Send + Sync + 'static>(
+    spec: &str,
+    io: &mut CliIo,
+    session: &Session<C>,
+    capability_id: Option<&str>,
+) -> Result<String, UsageError> {
+    let (name, media_type, body, size): (String, String, AttachmentStream, Option<u64>) = if spec
+        == FROM_STANDARD_INPUT
+    {
+        let bytes = (io.stdin)().map_err(|error| {
+            usage_error(
+                format!("Failed to read standard input: {error}"),
+                exit::INVALID_INPUT,
+            )
+        })?;
+        let size = bytes.len() as u64;
+        (
+            "stdin".to_owned(),
+            ATTACHMENT_DEFAULT_MEDIA_TYPE.to_owned(),
+            bytes_stream(bytes),
+            Some(size),
+        )
+    } else {
+        let path = std::path::PathBuf::from(spec);
+        let metadata = std::fs::metadata(&path).map_err(|_| {
+            usage_error(
+                format!("Attachment file not found: {spec}."),
+                exit::INVALID_INPUT,
+            )
+        })?;
+        if !metadata.is_file() {
+            return Err(usage_error(
+                format!("Attachment path is not a file: {spec}."),
+                exit::INVALID_INPUT,
+            ));
+        }
+        let file = std::fs::File::open(&path).map_err(|_| {
+            usage_error(
+                format!("Attachment file cannot be opened: {spec}."),
+                exit::INVALID_INPUT,
+            )
+        })?;
+        let size = metadata.len();
+        let raw_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(ATTACHMENT_DEFAULT_NAME);
+        let name = sanitize_attachment_name(Some(raw_name));
+        let media_type = media_type_for_extension(&name).to_owned();
+        let (tx, rx) = mpsc::channel::<Result<Bytes, AttachmentError>>(4);
+        tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let mut reader = file;
+            let mut chunk = vec![0_u8; 64 * 1024];
+            loop {
+                match reader.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        if tx
+                            .blocking_send(Ok(Bytes::copy_from_slice(&chunk[..read])))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        let _ =
+                            tx.blocking_send(Err(AttachmentError::store_error(error.to_string())));
+                        break;
+                    }
+                }
+            }
+        });
+        let stream: AttachmentStream = futures::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|item| (item, rx))
+        })
+        .boxed();
+        (name, media_type, stream, Some(size))
+    };
+
+    let forwarded = capability_id.and_then(|id| session.forwarded_attachment_store(id));
+    let meta = match forwarded {
+        Some(store) => store
+            .put(StorePutInput {
+                owner: session.attachment_owner().to_owned(),
+                retained: false,
+                name,
+                media_type,
+                body,
+                size,
+                max_bytes: None,
+                expected_sha256: None,
+            })
+            .await
+            .map_err(|error| usage_error(error.message, exit::INVALID_INPUT))?,
+        None => {
+            let mut put = AttachmentPutInput::from_stream(body)
+                .name(name)
+                .media_type(media_type);
+            if let Some(size) = size {
+                put = put.size(size);
+            }
+            session
+                .attachments()
+                .put(put)
+                .await
+                .map_err(|error| usage_error(error.message, exit::INVALID_INPUT))?
+        }
+    };
+    Ok(meta.handle)
+}
+
+async fn parse_flags<C: Send + Sync + 'static>(
     args: &[String],
     schema: &Value,
     io: &mut CliIo,
+    session: &Session<C>,
+    capability_id: Option<&str>,
 ) -> Result<Map<String, Value>, UsageError> {
     let properties = object_at(schema, "properties");
     let definitions = object_at(schema, "$defs");
     let mut input = Map::new();
     let mut from_standard_input: Option<(&str, &Value)> = None;
+    let mut stdin_attachment_used = false;
+    let mut pending_attachments: Vec<PendingAttachment> = Vec::new();
     let mut repeated: Vec<(String, Value, Vec<String>)> = Vec::new();
     let filter_fields = input_filter_fields(schema);
     let mut filter_texts: Vec<String> = Vec::new();
@@ -2287,10 +2432,35 @@ fn parse_flags(
             filter_texts.push(text);
             continue;
         }
+        if is_attachment_schema(property) {
+            if text == FROM_STANDARD_INPUT {
+                if from_standard_input.is_some() || stdin_attachment_used {
+                    return Err(usage_error(
+                        TWO_STANDARD_INPUTS_MESSAGE,
+                        exit::INVALID_INPUT,
+                    ));
+                }
+                stdin_attachment_used = true;
+            }
+            if let Some(PendingAttachment::Single { spec, .. }) =
+                pending_attachments.iter_mut().find(
+                    |entry| matches!(entry, PendingAttachment::Single { name: n, .. } if n == name),
+                )
+            {
+                *spec = text;
+            } else {
+                pending_attachments.push(PendingAttachment::Single {
+                    name: name.to_owned(),
+                    spec: text,
+                });
+            }
+            input.remove(name);
+            continue;
+        }
         if text == FROM_STANDARD_INPUT
             && standard_input(declared, definitions) != StandardInput::None
         {
-            if from_standard_input.is_some() {
+            if from_standard_input.is_some() || stdin_attachment_used {
                 return Err(usage_error(
                     TWO_STANDARD_INPUTS_MESSAGE,
                     exit::INVALID_INPUT,
@@ -2303,6 +2473,30 @@ fn parse_flags(
         match repeated_items(property, definitions) {
             None => {
                 input.insert(name.to_owned(), value_of(name, &text, property)?);
+            }
+            Some(items) if is_attachment_schema(&items) => {
+                if text == FROM_STANDARD_INPUT {
+                    if from_standard_input.is_some() || stdin_attachment_used {
+                        return Err(usage_error(
+                            TWO_STANDARD_INPUTS_MESSAGE,
+                            exit::INVALID_INPUT,
+                        ));
+                    }
+                    stdin_attachment_used = true;
+                }
+                if let Some(PendingAttachment::Repeated { specs, .. }) = pending_attachments
+                    .iter_mut()
+                    .find(|entry| {
+                        matches!(entry, PendingAttachment::Repeated { name: n, .. } if n == name)
+                    })
+                {
+                    specs.push(text);
+                } else {
+                    pending_attachments.push(PendingAttachment::Repeated {
+                        name: name.to_owned(),
+                        specs: vec![text],
+                    });
+                }
             }
             Some(items) => match repeated.iter_mut().find(|(each, _, _)| each == name) {
                 Some((_, _, values)) => values.push(text),
@@ -2332,6 +2526,12 @@ fn parse_flags(
         input.insert(WHERE.to_owned(), filters(&fields, &filter_texts)?);
     }
     let from_standard_input = from_standard_input.filter(|(name, _)| !input.contains_key(*name));
+    let has_pending_attachment = |name: &str| {
+        pending_attachments.iter().any(|entry| match entry {
+            PendingAttachment::Single { name: n, .. }
+            | PendingAttachment::Repeated { name: n, .. } => n == name,
+        })
+    };
     for name in schema
         .get("required")
         .and_then(Value::as_array)
@@ -2339,7 +2539,10 @@ fn parse_flags(
         .flatten()
         .filter_map(Value::as_str)
     {
-        if !input.contains_key(name) && from_standard_input.is_none_or(|(read, _)| read != name) {
+        if !input.contains_key(name)
+            && from_standard_input.is_none_or(|(read, _)| read != name)
+            && !has_pending_attachment(name)
+        {
             return Err(usage_error(
                 format!("The flag --{name} is required."),
                 exit::INVALID_INPUT,
@@ -2349,6 +2552,23 @@ fn parse_flags(
     if let Some((name, property)) = from_standard_input {
         let text = standard_input_text(io)?;
         input.insert(name.to_owned(), value_of(name, &text, property)?);
+    }
+    for pending in pending_attachments {
+        match pending {
+            PendingAttachment::Single { name, spec } => {
+                let handle = upload_cli_attachment(&spec, io, session, capability_id).await?;
+                input.insert(name, json!(handle));
+            }
+            PendingAttachment::Repeated { name, specs } => {
+                let mut handles = Vec::with_capacity(specs.len());
+                for spec in specs {
+                    handles.push(json!(
+                        upload_cli_attachment(&spec, io, session, capability_id).await?
+                    ));
+                }
+                input.insert(name, Value::Array(handles));
+            }
+        }
     }
     Ok(input)
 }

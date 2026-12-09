@@ -1,6 +1,7 @@
 #![cfg_attr(feature = "native", doc = include_str!("../README.md"))]
 
 mod app;
+mod attachments;
 #[cfg(feature = "native")]
 mod client;
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
@@ -19,6 +20,12 @@ mod subscription;
 pub use app::{
     App, Application, Call, Capability, CapabilityDefinition, Declarations, Emitted, Event,
     EventDefinition, NoInput, NoPayload, StateWatch, Subscription, Target,
+};
+pub use attachments::{
+    ATTACHMENT_FAILURE_TAG, Attachment, AttachmentError, AttachmentErrorKind, AttachmentMeta,
+    AttachmentPutInput, AttachmentStore, AttachmentStream, CallAttachments, MemoryAttachmentStore,
+    SessionAttachments, StorePutInput, bytes_stream, is_attachment_handle, is_attachment_schema,
+    parse_attachment_uri, read_all_bytes,
 };
 pub use filter::FilterOp;
 pub use outcome::{

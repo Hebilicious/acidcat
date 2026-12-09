@@ -16,6 +16,9 @@ use crate::app::{
     Application, Dispatch, EventSource, ServedCapability, ServedEvent, StateWatch, call,
     subscription,
 };
+use crate::attachments::{
+    AttachmentRegistry, AttachmentStore, MemoryAttachmentStore, SessionAttachments,
+};
 use crate::facts_generated::MISSING_CAPABILITY_MESSAGE;
 use crate::outcome::{Availability, CallFailure, Defect, Kind, Outcome};
 use crate::provider::{CapabilityUpdate, CapabilityUpdateStream, Provider};
@@ -82,6 +85,7 @@ struct Inner<C> {
     capability_ids: Vec<String>,
     event_ids: Vec<String>,
     buffer_limit: usize,
+    attachments: AttachmentRegistry,
 }
 
 const CAPABILITY_FAILED: &str = "The capability failed.";
@@ -116,6 +120,44 @@ impl<C: Send + Sync + 'static> Session<C> {
         context: Arc<C>,
         buffer_limit: usize,
     ) -> Self {
+        Self::open_internal(
+            app,
+            target,
+            context,
+            buffer_limit,
+            Arc::new(MemoryAttachmentStore::new()),
+            None,
+            true,
+        )
+    }
+
+    pub fn with_attachments(
+        app: &Arc<Application<C>>,
+        target: &str,
+        context: Arc<C>,
+        store: Arc<dyn AttachmentStore>,
+        owner: Option<String>,
+    ) -> Self {
+        Self::open_internal(
+            app,
+            target,
+            context,
+            DEFAULT_BUFFER_LIMIT,
+            store,
+            owner,
+            true,
+        )
+    }
+
+    pub(crate) fn open_internal(
+        app: &Arc<Application<C>>,
+        target: &str,
+        context: Arc<C>,
+        buffer_limit: usize,
+        store: Arc<dyn AttachmentStore>,
+        owner: Option<String>,
+        release_on_close: bool,
+    ) -> Self {
         let mut capabilities = HashMap::new();
         let mut capability_ids = Vec::new();
         for capability in &app.capabilities {
@@ -149,6 +191,7 @@ impl<C: Send + Sync + 'static> Session<C> {
                 events.insert(event.definition.id.clone(), event.clone());
             }
         }
+        let owner = owner.unwrap_or_else(|| format!("session:{}", uuid::Uuid::new_v4()));
         Session {
             inner: Arc::new(Inner {
                 catalog: app.target_catalog(target),
@@ -161,6 +204,7 @@ impl<C: Send + Sync + 'static> Session<C> {
                 capability_ids,
                 event_ids,
                 buffer_limit: buffer_limit.max(1),
+                attachments: AttachmentRegistry::new(store, owner, release_on_close),
             }),
         }
     }
@@ -476,10 +520,37 @@ impl<C: Send + Sync + 'static> Session<C> {
         &self.inner.closing
     }
 
-    /// Close the session: accept no new calls and subscriptions, cancel the calls in progress, and end each
-    /// subscription as complete.
+    pub fn attachments(&self) -> SessionAttachments {
+        self.inner.attachments.session_view()
+    }
+
+    /// Release every unretained attachment registered in this session and await store cleanup.
+    pub async fn close_attachments(&self) {
+        self.inner.attachments.close_async().await;
+    }
+
+    pub(crate) fn attachment_store(&self) -> Arc<dyn AttachmentStore> {
+        self.inner.attachments.store().clone()
+    }
+
+    pub(crate) fn attachment_owner(&self) -> &str {
+        self.inner.attachments.owner()
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn forwarded_attachment_store(&self, id: &str) -> Option<Arc<dyn AttachmentStore>> {
+        let served = self.inner.capabilities.get(id)?;
+        match &served.capability.definition.run {
+            Dispatch::Forward(provider) => provider(&self.inner.context).attachment_store(),
+            Dispatch::Local(_) => None,
+        }
+    }
+
+    /// Close the session: accept no new calls and subscriptions, cancel the calls in progress, end each
+    /// subscription as complete, and release unretained attachments registered in this session.
     pub fn close(&self) {
         self.inner.closing.cancel();
+        self.inner.attachments.close_sync();
     }
 
     /// A message after the availability of a capability changes. One message can stand for more than one change. The
@@ -614,6 +685,7 @@ impl<C: Send + Sync + 'static> Session<C> {
                     inner.target.clone(),
                     inner.app.clone(),
                     token.clone(),
+                    inner.attachments.call_view(),
                 ),
             )
             .map(|work| {

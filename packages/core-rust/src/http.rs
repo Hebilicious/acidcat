@@ -1,18 +1,30 @@
 //! The HTTP surface (spec/surfaces/http.md): JSON through HTTP, and events as server-sent events.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
 use futures::stream::StreamExt;
-use http::{HeaderValue, Method, Request, Response, header};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, header};
+use http_body::Frame;
+use http_body_util::{BodyExt, StreamBody};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::app::Application;
+use crate::attachments::{
+    AttachmentError, AttachmentErrorKind, AttachmentMeta, AttachmentStore, AttachmentStream,
+    StorePutInput, attachment_content_disposition, is_attachment_handle, is_sha256_hex,
+    normalize_attachment_media_type, parse_content_disposition_filename, percent_decode,
+    sanitize_attachment_name,
+};
 use crate::facts_generated::{
-    HTTP_CAPABILITIES_STREAM_PATH, HTTP_CAPABILITY_STATE_SUFFIX, HTTP_CAPABILITY_UPDATE_TYPES,
-    HTTP_CORS_ALLOW_METHODS, HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+    ATTACHMENT_DEFAULT_NAME, ATTACHMENT_MAX_BYTES_DEFAULT, ATTACHMENT_NAME_HEADER,
+    ATTACHMENT_SHA256_HEADER, HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
+    HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS, HTTP_CAPABILITIES_STREAM_PATH,
+    HTTP_CAPABILITY_STATE_SUFFIX, HTTP_CAPABILITY_UPDATE_TYPES, HTTP_CORS_ALLOW_METHODS,
+    HTTP_CORS_DEFAULT_ALLOW_HEADERS,
 };
 use crate::http_ws;
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
@@ -42,6 +54,54 @@ pub mod ws {
     };
 }
 
+pub type AttachmentOwner = Arc<dyn Fn(&HeaderMap) -> Option<String> + Send + Sync>;
+
+/// Settings for the HTTP attachment routes (`spec/surfaces/http.md#attachments`).
+#[derive(Clone)]
+pub struct HttpAttachments {
+    pub store: Arc<dyn AttachmentStore>,
+    /// Maximum upload size in bytes. Defaults to 100 MiB.
+    pub maximum_bytes: u64,
+    /// Resolves the caller identity (owner) from request headers. Defaults to `"default"`.
+    pub owner: Option<AttachmentOwner>,
+}
+
+impl HttpAttachments {
+    pub fn new(store: Arc<dyn AttachmentStore>) -> Self {
+        Self {
+            store,
+            maximum_bytes: ATTACHMENT_MAX_BYTES_DEFAULT,
+            owner: None,
+        }
+    }
+
+    pub fn maximum_bytes(mut self, maximum_bytes: u64) -> Self {
+        self.maximum_bytes = maximum_bytes;
+        self
+    }
+
+    pub fn owner(mut self, owner: AttachmentOwner) -> Self {
+        self.owner = Some(owner);
+        self
+    }
+
+    fn resolve_owner(&self, headers: &HeaderMap) -> String {
+        self.owner
+            .as_ref()
+            .and_then(|resolve| resolve(headers))
+            .unwrap_or_else(|| "default".to_owned())
+    }
+}
+
+impl std::fmt::Debug for HttpAttachments {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HttpAttachments")
+            .field("maximum_bytes", &self.maximum_bytes)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct HttpOptions {
     /// The origins that can call the API. A request with no `Origin` header is accepted.
@@ -62,6 +122,8 @@ pub struct HttpOptions {
     pub connection_init_timeout: Duration,
     /// The number of occurrences that each subscription keeps for a client that reads slowly. The default is 256.
     pub buffer_limit: usize,
+    /// Serve `/attachments` and `/attachments/{handle}` backed by an [`AttachmentStore`].
+    pub attachments: Option<HttpAttachments>,
 }
 
 impl Default for HttpOptions {
@@ -75,6 +137,7 @@ impl Default for HttpOptions {
             keepalive: KEEPALIVE,
             connection_init_timeout: http_ws::DEFAULT_INIT_TIMEOUT,
             buffer_limit: DEFAULT_BUFFER_LIMIT,
+            attachments: None,
         }
     }
 }
@@ -176,18 +239,212 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
                 return response;
             }
         }
+        let (allow_methods, default_allow_headers) = if options.attachments.is_some() {
+            (
+                HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
+                HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS,
+            )
+        } else {
+            (HTTP_CORS_ALLOW_METHODS, HTTP_CORS_DEFAULT_ALLOW_HEADERS)
+        };
         if let Some(preflight) = cors_preflight(
             &request,
             &options.allowed_origins,
-            HTTP_CORS_ALLOW_METHODS,
-            HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+            allow_methods,
+            default_allow_headers,
         ) {
             return preflight;
         }
         let origin = request_origin(request.headers());
-        let mut response = self.handle_http(request, &rules).await;
+        let mut response = if let Some(attachments) = &options.attachments
+            && let Some(route) = match_attachment_route(request.uri().path(), &options.base)
+        {
+            self.handle_attachment(request, route, attachments).await
+        } else {
+            self.handle_http(request, &rules).await
+        };
         apply_cors_headers(&mut response, &origin, &options.allowed_origins);
         response
+    }
+
+    async fn handle_attachment(
+        &self,
+        request: Request<RequestBody>,
+        route: AttachmentRoute,
+        attachments: &HttpAttachments,
+    ) -> Response<ResponseBody> {
+        let options = &self.options;
+        let allowed_methods: &[Method] = match route {
+            AttachmentRoute::Upload => &[Method::POST],
+            AttachmentRoute::Item(_) => &[Method::GET, Method::HEAD, Method::DELETE],
+        };
+        if !allowed_methods.contains(request.method()) {
+            let allow = match route {
+                AttachmentRoute::Upload => "POST",
+                AttachmentRoute::Item(_) => "GET, HEAD, DELETE",
+            };
+            let mut response = no_store(empty_response(405));
+            response
+                .headers_mut()
+                .insert(header::ALLOW, HeaderValue::from_static(allow));
+            return response;
+        }
+        let origin_allowed = match request_origin(request.headers()) {
+            crate::remote::RequestOrigin::Absent => true,
+            crate::remote::RequestOrigin::Multiple => false,
+            crate::remote::RequestOrigin::Single(origin) => options
+                .allowed_origins
+                .iter()
+                .any(|allowed| allowed.as_bytes() == origin.as_bytes()),
+        };
+        if !origin_allowed {
+            return no_store(empty_response(403));
+        }
+        let size_hint = header_text(request.headers(), header::CONTENT_LENGTH.as_str())
+            .and_then(|text| text.trim().parse::<u64>().ok());
+        if matches!(route, AttachmentRoute::Upload)
+            && size_hint.is_some_and(|length| length > attachments.maximum_bytes)
+        {
+            return no_store(empty_response(413));
+        }
+        let (parts, body) = request.into_parts();
+        if let Err(refusal) = self.context.open(&parts).await {
+            return refusal.response();
+        }
+        let owner = attachments.resolve_owner(&parts.headers);
+        match route {
+            AttachmentRoute::Upload => {
+                let expected_sha256 = match header_text(&parts.headers, ATTACHMENT_SHA256_HEADER)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(raw) if is_sha256_hex(raw) => Some(raw.to_ascii_lowercase()),
+                    Some(_) => {
+                        return attachment_failure(
+                            400,
+                            Kind::InvalidInput,
+                            format!("{ATTACHMENT_SHA256_HEADER} must be 64 hexadecimal digits."),
+                        );
+                    }
+                    None => None,
+                };
+                let raw_name = header_text(&parts.headers, ATTACHMENT_NAME_HEADER)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        parse_content_disposition_filename(header_text(
+                            &parts.headers,
+                            header::CONTENT_DISPOSITION.as_str(),
+                        ))
+                    })
+                    .unwrap_or_else(|| ATTACHMENT_DEFAULT_NAME.to_owned());
+                let name = sanitize_attachment_name(Some(&raw_name));
+                let media_type = normalize_attachment_media_type(header_text(
+                    &parts.headers,
+                    header::CONTENT_TYPE.as_str(),
+                ));
+                let stream: AttachmentStream =
+                    futures::stream::unfold(body, |mut body| async move {
+                        loop {
+                            match body.frame().await {
+                                None => return None,
+                                Some(Ok(frame)) => {
+                                    if let Ok(data) = frame.into_data()
+                                        && !data.is_empty()
+                                    {
+                                        return Some((Ok(data), body));
+                                    }
+                                }
+                                Some(Err(error)) => {
+                                    return Some((
+                                        Err(AttachmentError::store_error(error.to_string())),
+                                        body,
+                                    ));
+                                }
+                            }
+                        }
+                    })
+                    .boxed();
+                match attachments
+                    .store
+                    .put(StorePutInput {
+                        owner,
+                        retained: false,
+                        name,
+                        media_type,
+                        body: stream,
+                        size: size_hint,
+                        max_bytes: Some(attachments.maximum_bytes),
+                        expected_sha256,
+                    })
+                    .await
+                {
+                    Ok(meta) => {
+                        let value = serde_json::to_value(&meta).unwrap_or(Value::Null);
+                        no_store(json_response(201, &value))
+                    }
+                    Err(error) => match error.kind {
+                        AttachmentErrorKind::TooLarge => no_store(empty_response(413)),
+                        AttachmentErrorKind::Sha256Mismatch => {
+                            attachment_failure(400, Kind::InvalidInput, error.message)
+                        }
+                        AttachmentErrorKind::StoreError => {
+                            attachment_failure(500, Kind::Internal, "Failed to store attachment.")
+                        }
+                    },
+                }
+            }
+            AttachmentRoute::Item(handle) => match parts.method {
+                Method::DELETE => {
+                    if let Some(handle) = handle {
+                        let _ = attachments.store.delete(&handle, &owner, false).await;
+                    }
+                    no_store(empty_response(204))
+                }
+                Method::HEAD => {
+                    let Some(handle) = handle else {
+                        return attachment_not_found(true);
+                    };
+                    match attachments.store.head(&handle, &owner).await {
+                        Ok(Some(meta)) => {
+                            let mut response = empty_response(200);
+                            write_attachment_headers(response.headers_mut(), &meta);
+                            response
+                        }
+                        Ok(None) => attachment_not_found(true),
+                        Err(_) => empty_response(500),
+                    }
+                }
+                Method::GET => {
+                    let Some(handle) = handle else {
+                        return attachment_not_found(false);
+                    };
+                    match attachments.store.get(&handle, &owner).await {
+                        Ok(Some(attachment)) => {
+                            let stream =
+                                futures::stream::unfold(attachment.body, |mut stream| async move {
+                                    match stream.next().await {
+                                        Some(Ok(bytes)) => {
+                                            Some((Ok::<_, Infallible>(Frame::data(bytes)), stream))
+                                        }
+                                        _ => None,
+                                    }
+                                });
+                            let mut response =
+                                Response::new(BodyExt::boxed_unsync(StreamBody::new(stream)));
+                            write_attachment_headers(response.headers_mut(), &attachment.meta);
+                            response
+                        }
+                        Ok(None) => attachment_not_found(false),
+                        Err(_) => json_response(
+                            500,
+                            &CallFailure::new(Kind::Internal, "Failed to read attachment.")
+                                .to_json(),
+                        ),
+                    }
+                }
+                _ => empty_response(405),
+            },
+        }
     }
 
     async fn handle_http(
@@ -225,12 +482,23 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
         context: &Arc<C>,
     ) -> Response<ResponseBody> {
         let options = &self.options;
-        let session = Session::with_buffer_limit(
-            &self.app,
-            &options.target,
-            context.clone(),
-            options.buffer_limit,
-        );
+        let session = match &options.attachments {
+            Some(attachments) => Session::open_internal(
+                &self.app,
+                &options.target,
+                context.clone(),
+                options.buffer_limit,
+                attachments.store.clone(),
+                Some(attachments.resolve_owner(&parts.headers)),
+                false,
+            ),
+            None => Session::with_buffer_limit(
+                &self.app,
+                &options.target,
+                context.clone(),
+                options.buffer_limit,
+            ),
+        };
         let close = session.clone();
         let guard = OnDrop(move || close.close());
 
@@ -522,19 +790,77 @@ fn rejected(rejection: Rejection) -> Response<ResponseBody> {
     response
 }
 
-fn percent_decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
-            decoded.push(u8::from_str_radix(hex, 16).ok()?);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
+enum AttachmentRoute {
+    Upload,
+    Item(Option<String>),
+}
+
+fn match_attachment_route(full_path: &str, base: &str) -> Option<AttachmentRoute> {
+    let path = full_path.strip_prefix(base)?;
+    if path == "/attachments" {
+        return Some(AttachmentRoute::Upload);
     }
-    String::from_utf8(decoded).ok()
+    if let Some(raw) = path.strip_prefix("/attachments/") {
+        let handle = percent_decode(raw)
+            .filter(|decoded| is_attachment_handle(decoded) && !decoded.contains('/'));
+        return Some(AttachmentRoute::Item(handle));
+    }
+    None
+}
+
+fn no_store(mut response: Response<ResponseBody>) -> Response<ResponseBody> {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn attachment_failure(
+    status: u16,
+    kind: Kind,
+    message: impl Into<String>,
+) -> Response<ResponseBody> {
+    no_store(json_response(
+        status,
+        &CallFailure::new(kind, message).to_json(),
+    ))
+}
+
+fn attachment_not_found(head: bool) -> Response<ResponseBody> {
+    if head {
+        let mut response = empty_response(404);
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        no_store(response)
+    } else {
+        attachment_failure(404, Kind::UnknownCapability, "Attachment not found.")
+    }
+}
+
+fn write_attachment_headers(headers: &mut HeaderMap, meta: &AttachmentMeta) {
+    if let Ok(value) = HeaderValue::from_str(&meta.media_type) {
+        headers.insert(header::CONTENT_TYPE, value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&meta.size.to_string()) {
+        headers.insert(header::CONTENT_LENGTH, value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&attachment_content_disposition(&meta.name)) {
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Some(etag) = &meta.etag
+        && let Ok(value) = HeaderValue::from_str(etag)
+    {
+        headers.insert(header::ETAG, value);
+    }
+    if let Some(sha256) = &meta.sha256
+        && let (Ok(name), Ok(value)) = (
+            HeaderName::try_from(ATTACHMENT_SHA256_HEADER),
+            HeaderValue::from_str(sha256),
+        )
+    {
+        headers.insert(name, value);
+    }
 }

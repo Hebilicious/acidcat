@@ -18,6 +18,7 @@ type Call[C, F any] struct {
 	context     C
 	target      string
 	application *Application[C]
+	attachments *CallAttachments
 }
 
 func (c *Call[C, F]) Target() string {
@@ -30,6 +31,10 @@ func (c *Call[C, F]) Context() C {
 
 func (c *Call[C, F]) Application() *Application[C] {
 	return c.application
+}
+
+func (c *Call[C, F]) Attachments() *CallAttachments {
+	return c.attachments
 }
 
 func (c *Call[C, F]) Fail(failure F) error {
@@ -96,7 +101,7 @@ func (d derivedTypeSlots) mergeInto(merge func(map[string]map[string]any)) {
 	}
 }
 
-type erasedRun[C any] func(ctx context.Context, input any, context C, target string, app *Application[C]) (outcome Outcome, decodeErr string, defect *Defect)
+type erasedRun[C any] func(ctx context.Context, input any, context C, target string, app *Application[C], attachments *CallAttachments) (outcome Outcome, decodeErr string, defect *Defect)
 
 type erasedSubscribe[C any] func(ctx context.Context, input any, sub *Subscription[C]) (eventSource, *CallFailure)
 
@@ -310,7 +315,7 @@ func (c *Capability[C, I, O, F]) Run(fn func(ctx context.Context, input I, call 
 	hasNoInput := isNoInputType(inType)
 	hasNoOutput := isNoOutputType(reflect.TypeFor[O]())
 
-	def.run = func(ctx context.Context, rawInput any, appCtx C, target string, app *Application[C]) (Outcome, string, *Defect) {
+	def.run = func(ctx context.Context, rawInput any, appCtx C, target string, app *Application[C], attachments *CallAttachments) (Outcome, string, *Defect) {
 		var typedInput I
 		if !hasNoInput {
 			if err := Decode(rawInput, &typedInput); err != nil {
@@ -321,6 +326,7 @@ func (c *Capability[C, I, O, F]) Run(fn func(ctx context.Context, input I, call 
 			context:     appCtx,
 			target:      target,
 			application: app,
+			attachments: attachments,
 		}
 		out, err := fn(ctx, typedInput, call)
 		if err != nil {

@@ -169,12 +169,13 @@ function attachmentHeaders(meta: AttachmentMeta): Headers {
 
 export function httpClientAttachmentStore(
   base: string,
-  baseHeaders: Headers,
+  baseHeaders: Headers | (() => Headers | Promise<Headers>),
   send: typeof fetch,
 ): AttachmentStore {
+  const resolveHeaders = async (): Promise<Headers> => new Headers(typeof baseHeaders === "function" ? await baseHeaders() : baseHeaders);
   return {
     async put(input) {
-      const headers = new Headers(baseHeaders);
+      const headers = await resolveHeaders();
       headers.set("Content-Type", input.mediaType);
       headers.set(ATTACHMENT_NAME_HEADER, sanitizeAttachmentName(input.name));
       if (input.expectedSha256 !== undefined) headers.set(ATTACHMENT_SHA256_HEADER, input.expectedSha256);
@@ -212,7 +213,7 @@ export function httpClientAttachmentStore(
     },
 
     async get(handle, _owner, options) {
-      const headers = new Headers(baseHeaders);
+      const headers = await resolveHeaders();
       const response = await send(`${base}/attachments/${encodeURIComponent(handle)}`, {
         method: "GET",
         headers,
@@ -230,7 +231,7 @@ export function httpClientAttachmentStore(
     },
 
     async head(handle, _owner, options) {
-      const headers = new Headers(baseHeaders);
+      const headers = await resolveHeaders();
       const response = await send(`${base}/attachments/${encodeURIComponent(handle)}`, {
         method: "HEAD",
         headers,
@@ -246,7 +247,7 @@ export function httpClientAttachmentStore(
     },
 
     async delete(handle) {
-      const headers = new Headers(baseHeaders);
+      const headers = await resolveHeaders();
       await send(`${base}/attachments/${encodeURIComponent(handle)}`, { method: "DELETE", headers });
     },
   };

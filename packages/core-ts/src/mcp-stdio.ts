@@ -1,10 +1,14 @@
+import { memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
+import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
+import { readMcpAttachmentResource } from "@acid-cat/shared-ts/mcp-attachments";
 import { mergeMcpCapabilities } from "@acid-cat/shared-ts/skills";
 import type { McpSkills } from "@acid-cat/shared-ts/skills";
-import { isJsonObject, KEEPALIVE_MS, MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_KEY, MCP_SUBSCRIPTION_ID, MCP_UNKNOWN_TOOL, mcpToolResult } from "@acid-cat/spec-ts";
+import { isJsonObject, KEEPALIVE_MS, MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_KEY, MCP_SUBSCRIPTION_ID, MCP_UNKNOWN_TOOL, mcpToolResult, parseAttachmentUri } from "@acid-cat/spec-ts";
 import type { JsonObject } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
 import { hasObjectOutput, listTools, skillsOrThrow } from "./mcp.ts";
+import type { McpAttachmentsOptions } from "./mcp.ts";
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
 import { eventCapabilities, listEvents, servesEvents, startEventStream, unsupportedWebhook } from "./mcp-events.ts";
@@ -40,6 +44,8 @@ export interface McpStdioSettings {
   readonly poll?: PollOptions | undefined;
   /** The clock of the poll leases and of the heartbeats of `events/stream`. The default is the clock of the system. */
   readonly clock?: Clock | undefined;
+  /** Enable MCP attachment `resources/read` for `attachment://<handle>` and custom attachment store. */
+  readonly attachments?: McpAttachmentsOptions | undefined;
 }
 
 export interface McpStdioIo {
@@ -89,11 +95,14 @@ export async function runMcpStdio<Context>(app: App<Context> | Application, opti
   if (isApplication(app)) return app.use((served, context) => runMcpStdio(served, { ...options, context }, io));
   if (!("context" in options)) throw new TypeError("Give the option context.");
   const skills = skillsOrThrow(app, options.target ?? "mcp");
+  const attachmentStore = options.attachments === undefined ? undefined : (options.attachments.store ?? memoryAttachmentStore());
+  const attachmentOwner = crypto.randomUUID();
   const session = createSession(app, {
     target: options.target ?? "mcp",
     context: options.context,
     toJsonSchema: options.toJsonSchema,
     ...(options.bufferLimit === undefined ? {} : { bufferLimit: options.bufferLimit }),
+    ...(attachmentStore === undefined ? {} : { attachments: attachmentStore, attachmentOwner }),
   });
   const instructions = options.instructions ?? app.description;
   const open: OpenSession = () => {
@@ -102,11 +111,26 @@ export async function runMcpStdio<Context>(app: App<Context> | Application, opti
       context: options.context,
       toJsonSchema: options.toJsonSchema,
       ...(options.bufferLimit === undefined ? {} : { bufferLimit: options.bufferLimit }),
+      ...(attachmentStore === undefined ? {} : { attachments: attachmentStore, attachmentOwner, releaseAttachmentsOnClose: false }),
     });
     return Promise.resolve({ session: own, close: own.dispose });
   };
   const leases = new PollLeases(options.poll, options.clock);
-  const server = new StdioServer(session, { name: options.name, version: options.version, instructions, textOnly: options.textOnly === true, heartbeatMs: options.heartbeatMs ?? KEEPALIVE_MS, clock: options.clock ?? systemClock }, io.write, { leases, open }, skills);
+  const server = new StdioServer(
+    session,
+    {
+      name: options.name,
+      version: options.version,
+      instructions,
+      textOnly: options.textOnly === true,
+      heartbeatMs: options.heartbeatMs ?? KEEPALIVE_MS,
+      clock: options.clock ?? systemClock,
+      attachments: attachmentStore === undefined ? undefined : { store: attachmentStore, owner: attachmentOwner, maximumReadBytes: options.attachments?.maximumReadBytes },
+    },
+    io.write,
+    { leases, open },
+    skills,
+  );
   try {
     for await (const line of lines(io.input)) server.receive(line);
   } finally {
@@ -144,6 +168,7 @@ interface ServerInfo {
   readonly textOnly: boolean;
   readonly heartbeatMs: number;
   readonly clock: Clock;
+  readonly attachments?: { readonly store: AttachmentStore; readonly owner: string; readonly maximumReadBytes?: number | undefined } | undefined;
 }
 
 class StdioServer {
@@ -234,7 +259,12 @@ class StdioServer {
         return complete(
           {
             supportedVersions: SUPPORTED_VERSIONS,
-            capabilities: mergeMcpCapabilities({ tools: { listChanged: true } }, eventCapabilities(this.#session), this.#skills.capabilities),
+            capabilities: mergeMcpCapabilities(
+              { tools: { listChanged: true } },
+              eventCapabilities(this.#session),
+              this.#skills.capabilities,
+              this.#options.attachments === undefined ? {} : { resources: {} },
+            ),
             ...(this.#options.instructions === undefined ? {} : { instructions: this.#options.instructions }),
           },
           true,
@@ -269,8 +299,21 @@ class StdioServer {
           }
       }
     }
+    if (method === "resources/read" && this.#options.attachments !== undefined) {
+      const uri = typeof message.params["uri"] === "string" ? message.params["uri"] : undefined;
+      if (uri !== undefined && parseAttachmentUri(uri) !== undefined) {
+        const read = await readMcpAttachmentResource(uri, this.#options.attachments.store, this.#options.attachments.owner, this.#options.attachments.maximumReadBytes);
+        return read.ok ? complete({ contents: [read.content] }, true) : this.#error(id, read.code, read.message, read.data);
+      }
+    }
     const answered = modern && method !== undefined ? await this.#skills.answer(method, message.params) : undefined;
     if (answered !== undefined) return "error" in answered ? this.#error(id, answered.error.code, answered.error.message) : complete(answered.result, true);
+    if (this.#options.attachments !== undefined && method === "resources/list") return complete({ resources: [] }, true);
+    if (this.#options.attachments !== undefined && method === "resources/read") {
+      const uri = typeof message.params["uri"] === "string" ? message.params["uri"] : "";
+      const read = await readMcpAttachmentResource(uri, this.#options.attachments.store, this.#options.attachments.owner, this.#options.attachments.maximumReadBytes);
+      return read.ok ? complete({ contents: [read.content] }, true) : this.#error(id, read.code, read.message, read.data);
+    }
     return this.#error(id, -32601, `Method not found: ${method}`);
   }
 

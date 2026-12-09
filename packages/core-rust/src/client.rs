@@ -67,13 +67,26 @@ pub(crate) async fn connect_unix_stream(
     Err("connection_refused")
 }
 
+pub(crate) async fn connect_with_body<B>(
+    url: &Uri,
+    tls: &Arc<rustls::ClientConfig>,
+    accepts: &(dyn Fn(&IpAddr) -> bool + Sync),
+) -> Result<SendRequest<B>, &'static str>
+where
+    B: http_body::Body + Send + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let stream = connect_stream(url, tls, accepts).await?;
+    handshake_with_body(stream).await
+}
+
 pub(crate) async fn connect(
     url: &Uri,
     tls: &Arc<rustls::ClientConfig>,
     accepts: &(dyn Fn(&IpAddr) -> bool + Sync),
 ) -> Result<SendRequest<Full<Bytes>>, &'static str> {
-    let stream = connect_stream(url, tls, accepts).await?;
-    handshake(stream).await
+    connect_with_body(url, tls, accepts).await
 }
 
 async fn connect_first(addresses: impl IntoIterator<Item = SocketAddr>) -> Option<TcpStream> {
@@ -86,13 +99,37 @@ async fn connect_first(addresses: impl IntoIterator<Item = SocketAddr>) -> Optio
 }
 
 #[cfg(unix)]
-pub(crate) async fn connect_unix(
+pub(crate) async fn connect_unix_with_body<B>(
     path: &std::path::Path,
-) -> Result<SendRequest<Full<Bytes>>, &'static str> {
+) -> Result<SendRequest<B>, &'static str>
+where
+    B: http_body::Body + Send + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
     let stream = tokio::net::UnixStream::connect(path)
         .await
         .map_err(|_| "connection_refused")?;
-    handshake(stream).await
+    handshake_with_body(stream).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn connect_unix(
+    path: &std::path::Path,
+) -> Result<SendRequest<Full<Bytes>>, &'static str> {
+    connect_unix_with_body(path).await
+}
+
+#[cfg(not(unix))]
+pub(crate) async fn connect_unix_with_body<B>(
+    _path: &std::path::Path,
+) -> Result<SendRequest<B>, &'static str>
+where
+    B: http_body::Body + Send + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    Err("connection_refused")
 }
 
 #[cfg(not(unix))]
@@ -102,9 +139,12 @@ pub(crate) async fn connect_unix(
     Err("connection_refused")
 }
 
-async fn handshake<S>(stream: S) -> Result<SendRequest<Full<Bytes>>, &'static str>
+async fn handshake_with_body<S, B>(stream: S) -> Result<SendRequest<B>, &'static str>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+    B: http_body::Body + Send + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
     let (sender, connection) =
         hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))

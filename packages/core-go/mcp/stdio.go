@@ -26,6 +26,7 @@ type StdioOptions struct {
 	Heartbeat    time.Duration
 	BufferLimit  int
 	Poll         PollOptions
+	Attachments  *AttachmentsOptions
 }
 
 func NewStdioOptions(name, version string) StdioOptions {
@@ -63,7 +64,11 @@ func RunStdio[C any](app *acidcat.Application[C], appCtx C, options StdioOptions
 	if err != nil {
 		panic(err.Error())
 	}
-	session := acidcat.OpenSession(app, opts.Target, appCtx, acidcat.WithBufferLimit(opts.BufferLimit))
+	sessionOpts := []acidcat.SessionOption{acidcat.WithBufferLimit(opts.BufferLimit)}
+	if opts.Attachments != nil && opts.Attachments.Store != nil {
+		sessionOpts = append(sessionOpts, acidcat.WithAttachmentStore(opts.Attachments.Store))
+	}
+	session := acidcat.OpenSession(app, opts.Target, appCtx, sessionOpts...)
 	instructions := opts.Instructions
 	if instructions == "" {
 		instructions = app.Description()
@@ -285,9 +290,22 @@ func (s *stdioServer[C]) handleNotification(method string, params map[string]any
 	s.mu.Unlock()
 }
 
+func (s *stdioServer[C]) hasAttachments() bool {
+	return s.options.Attachments != nil && s.options.Attachments.Store != nil
+}
+
 func (s *stdioServer[C]) openPollSession() func() (pollSession, func()) {
 	return func() (pollSession, func()) {
-		sess := acidcat.OpenSession(s.app, s.options.Target, s.appCtx, acidcat.WithBufferLimit(s.options.BufferLimit))
+		opts := []acidcat.SessionOption{acidcat.WithBufferLimit(s.options.BufferLimit)}
+		if s.hasAttachments() {
+			opts = append(
+				opts,
+				acidcat.WithAttachmentStore(s.options.Attachments.Store),
+				acidcat.WithAttachmentOwner(s.session.AttachmentOwner()),
+				acidcat.WithReleaseAttachmentsOnClose(false),
+			)
+		}
+		sess := acidcat.OpenSession(s.app, s.options.Target, s.appCtx, opts...)
 		return sess, sess.Close
 	}
 }
@@ -345,7 +363,7 @@ func (s *stdioServer[C]) handleRequest(ctx context.Context, id any, method strin
 	case "server/discover":
 		res := map[string]any{
 			"supportedVersions": supported,
-			"capabilities":      serverCapabilities(s.session, s.skills, true),
+			"capabilities":      serverCapabilities(s.session, s.skills, true, s.hasAttachments()),
 		}
 		if s.instructions != "" {
 			res["instructions"] = s.instructions
@@ -394,6 +412,18 @@ func (s *stdioServer[C]) handleRequest(ctx context.Context, id any, method strin
 		}
 	}
 
+	if method == "resources/read" && s.hasAttachments() {
+		if uri, ok := params["uri"].(string); ok && isAttachmentURI(uri) {
+			res, rpcErr := readAttachmentResource(ctx, uri, s.options.Attachments.Store, s.session.AttachmentOwner(), s.options.Attachments.maxReadBytes())
+			if rpcErr != nil {
+				s.answer(id, nil, rpcErr)
+			} else {
+				s.answer(id, complete(res, false), nil)
+			}
+			return
+		}
+	}
+
 	if modern {
 		if res, rpcErr, handled := answerSkill(s.skills, method, params); handled {
 			if rpcErr != nil {
@@ -403,6 +433,11 @@ func (s *stdioServer[C]) handleRequest(ctx context.Context, id any, method strin
 			}
 			return
 		}
+	}
+
+	if method == "resources/list" && s.hasAttachments() {
+		s.answer(id, complete(map[string]any{"resources": []any{}}, true), nil)
+		return
 	}
 
 	s.answer(id, nil, newRPCError(codeMethodNotFound, fmt.Sprintf("Method not found: %s", method)))

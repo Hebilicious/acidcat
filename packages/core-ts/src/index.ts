@@ -29,10 +29,21 @@ export { createSession } from "./session.ts";
 export type { EventHandle, EventHandleOf, FailuresOf, Handle, HandleOf, InputOf, OutputOf, PayloadOf, Session, SessionCapability, SessionEvent, SessionOptions, StateOf, SubscribeOptions } from "./session.ts";
 export { DEFAULT_BUFFER_LIMIT } from "./subscription.ts";
 export type { Occurrences } from "./subscription.ts";
+export { AttachmentError, memoryAttachmentStore, streamWithLimits } from "@acid-cat/shared-ts/attachments";
+export type {
+  Attachment,
+  AttachmentErrorCode,
+  AttachmentMeta,
+  AttachmentPutInput,
+  AttachmentStore,
+  CallAttachments,
+  ClientAttachments,
+  StorePutInput,
+} from "@acid-cat/shared-ts/attachments";
 export { skillFromFrontmatter as defineSkill } from "@acid-cat/shared-ts/skills";
 export type { Skill, SkillFiles, SkillFrontmatter, Skills } from "@acid-cat/shared-ts/skills";
 export { mcpHandler } from "./mcp.ts";
-export type { McpHandler, McpOptions, McpSettings } from "./mcp.ts";
+export type { McpAttachmentsOptions, McpHandler, McpOptions, McpSettings } from "./mcp.ts";
 export type { PollOptions } from "./mcp-poll.ts";
 export type { JsonRpcError, OpenSession, OwnSession, RpcAnswer, WebhookDelivery } from "./mcp-events.ts";
 export { systemClock } from "./clock.ts";
@@ -42,11 +53,11 @@ export type { McpHandshakeOptions } from "@acid-cat/mcp-handshake";
 export { main as mcpStdioMain, runMcpStdio } from "./mcp-stdio.ts";
 export type { McpStdioIo, McpStdioOptions, McpStdioSettings } from "./mcp-stdio.ts";
 export { httpHandler } from "./http.ts";
-export type { HttpHandler, HttpOptions, HttpSettings, HttpWebSocket, HttpWebSocketUpgrade } from "./http.ts";
+export type { HttpAttachmentsOptions, HttpHandler, HttpOptions, HttpSettings, HttpWebSocket, HttpWebSocketUpgrade } from "./http.ts";
 export { isRefusal, refuse } from "./context.ts";
 export type { ContextOption, Refusal, ResponseDecoration, ResponseHook } from "./context.ts";
 export { main as cliMain, runCli } from "./cli.ts";
-export type { CliIo, CliOptions } from "./cli.ts";
+export type { CliAttachmentFile, CliIo, CliOptions } from "./cli.ts";
 export { cliFormat } from "./cli-human.ts";
 export type { CliForm, CliFormat, CliOutput, CliOutputFlag, CliRender, CliUi } from "./cli-human.ts";
 export { httpClient } from "./http-client.ts";

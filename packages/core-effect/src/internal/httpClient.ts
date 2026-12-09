@@ -1,3 +1,6 @@
+import { createSessionAttachmentRegistry, DEFAULT_ATTACHMENT_OWNER } from "@acid-cat/shared-ts/attachments";
+import type { AttachmentStore, ClientAttachments } from "@acid-cat/shared-ts/attachments";
+import { httpClientAttachmentStore } from "@acid-cat/shared-ts/http-attachments";
 import { appendHeaderEntries, broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
 import { HttpWsPool } from "@acid-cat/shared-ts/http-ws-client";
 import type { WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
@@ -35,6 +38,8 @@ export type HttpEventTransport = "sse" | "websocket";
 export interface Client extends Shape {
   /** The base URL, with no `/` at the end, for example `http://pi.local:8080/cli`. */
   readonly base: string;
+  readonly attachmentStore: AttachmentStore;
+  readonly attachments: ClientAttachments;
 }
 
 export type ClientHeaders = Readonly<Record<string, string>> | (() => Effect.Effect<Readonly<Record<string, string>>>);
@@ -180,7 +185,19 @@ export function make(base: string, options: ClientOptions = {}): Client {
     capabilityUpdates,
   );
 
-  return { base: root, capabilities, invoke, subscribe, readState, observe };
+  const resolveAttachmentHeaders = async (): Promise<Headers> => {
+    const out = new Headers(staticHeaders);
+    if (dynamicHeaders !== undefined) {
+      const entries = await Effect.runPromise(dynamicHeaders());
+      const invalid = appendHeaderEntries(out, entries);
+      if (invalid !== undefined) throw new Error(invalid);
+    }
+    return out;
+  };
+  const attachmentStore = httpClientAttachmentStore(root, resolveAttachmentHeaders, globalThis.fetch);
+  const attachments = createSessionAttachmentRegistry(attachmentStore, DEFAULT_ATTACHMENT_OWNER, { releaseOnClose: false }).client;
+
+  return { base: root, attachmentStore, attachments, capabilities, invoke, subscribe, readState, observe };
 }
 
 const subscribeWebSocket = (
