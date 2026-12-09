@@ -10,12 +10,14 @@ import { Capability, Http, Mcp, Session } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
 import { checkSubscriptionsWhenTheServerCloses, providerReaches } from "../../../test-support/server-close.ts";
+import { checkTls13AndCustomListener } from "../../../test-support/tls-server.ts";
 import { until } from "../../../test-support/until.ts";
+import { testCertificate } from "./webhook-receiver.ts";
 
-async function serve(handler: NodeServer.WebHandler | NodeServer.Routes, options: NodeServer.ServeOptions) {
+async function serve(handler: NodeServer.WebHandler | NodeServer.Routes, options: NodeServer.ServeOptions | NodeServer.ListenerServeOptions) {
   const scope = Effect.runSync(Scope.make());
   const address = await Effect.runPromise(NodeServer.serve(handler, options).pipe(Scope.provide(scope)));
-  return { ...address, [Symbol.asyncDispose]: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+  return { ...address, close: () => Effect.runPromise(Scope.close(scope, Exit.void)), [Symbol.asyncDispose]: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
 }
 
 test("NodeServer.serve serves on 127.0.0.1 while its scope is open, and closes the server with the scope", async () => {
@@ -247,4 +249,12 @@ test("when its scope closes, NodeServer.serve ends the subscriptions that starte
     { port: 0 },
   );
   await checkSubscriptionsWhenTheServerCloses({ url: served.url, close: served[Symbol.asyncDispose] }, { quietEvent: "test.quiet", neverStartingEvent: "test.opening", reaches });
+});
+
+test("NodeServer.serve supports TLS 1.3 and a custom pre-bound listener", async () => {
+  await checkTls13AndCustomListener(
+    testCertificate(),
+    (handler, tls) => serve(handler, { port: 0, tls }),
+    (handler, listener, tls) => serve(handler, { listener, tls }),
+  );
 });

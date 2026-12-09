@@ -120,7 +120,7 @@ console.log(server.url); // http://127.0.0.1:3000
 - `httpHandler` exposes `screenWebSocket(request)` and `webSocket(request, socket)` for hosts that manage WebSocket upgrades themselves: `screenWebSocket` checks method, `Origin`, path, upgrade headers, and the `acidcat.events.v1` subprotocol, and returns a `Response` on rejection or `{ subprotocol, maximumBytes }` on acceptance before `webSocket` serves the connection.
 
 ::: caution
-`serve` is plain HTTP/1.1. For network clients, end TLS on the platform in front of it, for example a load balancer or Cloudflare Tunnel.
+`serve` serves plain HTTP/1.1 by default, and accepts `tls` (Node.js `https.ServerOptions`, including TLS 1.3 via `minVersion: "TLSv1.3"`) for HTTPS and `listener` for a pre-bound `node:net` server or file descriptor handle. Behind a platform such as a load balancer or Cloudflare Tunnel, end TLS on the platform.
 :::
 
 ### MCP through stdio

@@ -6,12 +6,14 @@ import { fileURLToPath } from "node:url";
 
 import { skillOf } from "@acid-cat/shared-ts/skill";
 import type { Skill } from "@acid-cat/shared-ts/skills";
-import { baseUrl, nodeServer, outgoingHeaders, portInUse, requestOf, router } from "@acid-cat/shared-ts/node-server";
+import { nodeServer, outgoingHeaders, portInUse, requestOf, router, servedAddress } from "@acid-cat/shared-ts/node-server";
+import type { CustomListener, TlsOptions } from "@acid-cat/shared-ts/node-server";
 import { attachNodeWebSockets, unixSocketWebSocket } from "@acid-cat/shared-ts/node-ws";
 import { ok } from "@acid-cat/spec-ts";
 import type { CallFailure, Result } from "@acid-cat/spec-ts";
 
 export { unixSocketWebSocket };
+export type { CustomListener, TlsOptions };
 export { webhookDelivery } from "./webhook.ts";
 export type { WebhookOptions } from "./webhook.ts";
 
@@ -49,16 +51,24 @@ export interface ServeOptions {
    * or `::` to accept connections from the network.
    */
   readonly hostname?: string | undefined;
+  readonly tls?: TlsOptions | undefined;
 }
 
 export interface UnixServeOptions {
   /** The path of a new Unix socket to listen on. Serving fails when a file is at this path. */
   readonly path: string;
+  readonly tls?: TlsOptions | undefined;
+}
+
+export interface ListenerServeOptions {
+  /** A pre-bound `node:net` server or file descriptor handle to accept connections from. */
+  readonly listener: CustomListener;
+  readonly tls?: TlsOptions | undefined;
 }
 
 /** A server that runs. `await using` closes it at the end of its block. */
 export interface Served extends AsyncDisposable {
-  /** The base URL, for example `http://127.0.0.1:3000`. */
+  /** The base URL, for example `http://127.0.0.1:3000` or `https://127.0.0.1:3000`. */
   readonly url: string;
   readonly port: number;
   /**
@@ -70,7 +80,7 @@ export interface Served extends AsyncDisposable {
 
 /** A server that runs on a Unix socket. `await using` closes it at the end of its block. */
 export interface UnixServed extends AsyncDisposable {
-  /** The base URL to give with the path of the socket, `http://localhost`. Each request uses it for its path and its `Host` header. */
+  /** The base URL to give with the path of the socket, `http://localhost` (or `https://localhost` with `tls`). Each request uses it for its path and its `Host` header. */
   readonly url: string;
   readonly path: string;
   /**
@@ -82,8 +92,8 @@ export interface UnixServed extends AsyncDisposable {
 
 /**
  * Serve one handler for all paths, or handlers by path prefix. The promise resolves when the server listens, and rejects
- * when it cannot listen, for example when the port is in use. The server serves plain HTTP/1.1. For HTTPS, HTTP/2 or
- * middleware, use a library for web handlers.
+ * when it cannot listen, for example when the port is in use. By default the server serves plain HTTP/1.1; pass `tls`
+ * for HTTPS (including TLS 1.3 via `minVersion: "TLSv1.3"`) or `listener` for a custom pre-bound `node:net` listener.
  *
  * - The signal of each request aborts when the client closes the connection before the response is complete. A handler
  *   that follows the signal then cancels its work.
@@ -96,12 +106,14 @@ export interface UnixServed extends AsyncDisposable {
  * With `path`, the server listens on a Unix socket. Give its clients the fetch of `unixSocketFetch`.
  */
 export function serve(handler: WebHandler | Routes, options: UnixServeOptions): Promise<UnixServed>;
+export function serve(handler: WebHandler | Routes, options: ListenerServeOptions): Promise<Served | UnixServed>;
 export function serve(handler: WebHandler | Routes, options?: ServeOptions): Promise<Served>;
-export function serve(handler: WebHandler | Routes, options?: ServeOptions | UnixServeOptions): Promise<Served | UnixServed>;
-export function serve(handler: WebHandler | Routes, options: ServeOptions | UnixServeOptions = {}): Promise<Served | UnixServed> {
+export function serve(handler: WebHandler | Routes, options?: ServeOptions | UnixServeOptions | ListenerServeOptions): Promise<Served | UnixServed>;
+export function serve(handler: WebHandler | Routes, options: ServeOptions | UnixServeOptions | ListenerServeOptions = {}): Promise<Served | UnixServed> {
   const route = router(handler);
   const closing = new AbortController();
-  const server = nodeServer((incoming, outgoing) => void answer(incoming, outgoing, route, closing.signal));
+  const isTls = options.tls !== undefined;
+  const server = nodeServer((incoming, outgoing) => void answer(incoming, outgoing, route, closing.signal), options.tls);
   const ws = attachNodeWebSockets(server, route, closing.signal);
   const close = async () => {
     closing.abort();
@@ -113,16 +125,19 @@ export function serve(handler: WebHandler | Routes, options: ServeOptions | Unix
       server.off("error", reject);
       resolve(served);
     };
+    if ("listener" in options) {
+      server.listen(options.listener, () => listening({ ...servedAddress(server, isTls), close, [Symbol.asyncDispose]: close }));
+      return;
+    }
     if ("path" in options) {
       const { path } = options;
-      server.listen(path, () => listening({ url: "http://localhost", path, close, [Symbol.asyncDispose]: close }));
+      server.listen(path, () => listening({ url: `${isTls ? "https" : "http"}://localhost`, path, close, [Symbol.asyncDispose]: close }));
       return;
     }
     const hostname = options.hostname ?? "127.0.0.1";
     server.listen(options.port ?? 3000, hostname, () => {
-      const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 0;
-      listening({ url: baseUrl(hostname, port), port, close, [Symbol.asyncDispose]: close });
+      const resolved = servedAddress(server, isTls, hostname);
+      listening({ ...resolved, close, [Symbol.asyncDispose]: close });
     });
   });
 }
@@ -143,7 +158,7 @@ export interface UntilCancelled {
  */
 export async function serveUntilCancelled(
   handler: WebHandler | Routes,
-  options: (ServeOptions | UnixServeOptions) & UntilCancelled,
+  options: (ServeOptions | UnixServeOptions | ListenerServeOptions) & UntilCancelled,
 ): Promise<Result<null, never> | CallFailure> {
   const served = await serve(handler, options).catch((error: unknown) => {
     const failure = portInUse(error);

@@ -494,6 +494,9 @@ mod server {
     #[derive(Clone)]
     struct ServerTasks(TaskTracker);
 
+    #[derive(Clone, Copy)]
+    struct ServerScheme(&'static str);
+
     pub(crate) fn server_closing(parts: &http::request::Parts) -> Option<CancellationToken> {
         parts
             .extensions
@@ -506,6 +509,13 @@ mod server {
             .extensions
             .get::<ServerTasks>()
             .map(|tasks| tasks.0.clone())
+    }
+
+    pub(crate) fn request_scheme<B>(request: &Request<B>) -> &'static str {
+        request
+            .extensions()
+            .get::<ServerScheme>()
+            .map_or("http", |scheme| scheme.0)
     }
 
     /// Close the session of a subscription request when its server starts to close, so that its subscriptions end as
@@ -530,17 +540,107 @@ mod server {
         });
     }
 
+    /// TLS configuration for a native server ([`serve_tls`], [`serve_listener`], [`serve_tcp_listener`], or
+    /// [`Listen::Tls`]). Supports TLS 1.3 and HTTP/2 (`h2`) alongside HTTP/1.1.
+    #[derive(Clone)]
+    pub struct TlsConfig {
+        config: Arc<rustls::ServerConfig>,
+    }
+
+    impl TlsConfig {
+        /// Build a TLS configuration from PEM-encoded certificate chain and private key bytes, accepting TLS 1.2 and
+        /// TLS 1.3 with `h2` and `http/1.1` ALPN protocols.
+        pub fn from_pem(
+            cert_pem: impl AsRef<[u8]>,
+            key_pem: impl AsRef<[u8]>,
+        ) -> std::io::Result<Self> {
+            build_tls_config(
+                cert_pem.as_ref(),
+                key_pem.as_ref(),
+                &[&rustls::version::TLS13, &rustls::version::TLS12],
+            )
+        }
+
+        /// Build a TLS 1.3-only configuration from PEM-encoded certificate chain and private key bytes, advertising
+        /// `h2` and `http/1.1` ALPN protocols.
+        pub fn from_pem_tls13(
+            cert_pem: impl AsRef<[u8]>,
+            key_pem: impl AsRef<[u8]>,
+        ) -> std::io::Result<Self> {
+            build_tls_config(
+                cert_pem.as_ref(),
+                key_pem.as_ref(),
+                &[&rustls::version::TLS13],
+            )
+        }
+
+        pub fn from_server_config(config: Arc<rustls::ServerConfig>) -> Self {
+            TlsConfig { config }
+        }
+    }
+
+    fn build_tls_config(
+        cert_pem: &[u8],
+        key_pem: &[u8],
+        versions: &[&'static rustls::SupportedProtocolVersion],
+    ) -> std::io::Result<TlsConfig> {
+        let mut cert_reader = std::io::Cursor::new(cert_pem);
+        let certs: Vec<_> = rustls_pemfile::certs(&mut cert_reader)
+            .collect::<Result<_, _>>()
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+        if certs.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "no PEM certificates found",
+            ));
+        }
+        let mut key_reader = std::io::Cursor::new(key_pem);
+        let key = rustls_pemfile::private_key(&mut key_reader)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "no PEM private key found")
+            })?;
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(versions)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        Ok(TlsConfig {
+            config: Arc::new(config),
+        })
+    }
+
     /// A server that serves handlers. `close` stops it.
     pub struct Served {
         /// The address of the server, for example `127.0.0.1:40123`.
         pub address: SocketAddr,
+        tls: bool,
         running: Running,
     }
 
     impl Served {
-        /// The base URL of the server, for example `http://127.0.0.1:40123`.
+        /// The base URL of the server, for example `http://127.0.0.1:40123` or `https://127.0.0.1:40123`.
         pub fn url(&self) -> String {
-            format!("http://{}", self.address)
+            let scheme = if self.tls { "https" } else { "http" };
+            format!("{scheme}://{}", self.address)
+        }
+
+        pub async fn close(self) {
+            self.running.close().await;
+        }
+    }
+
+    pub struct ListenerServed {
+        url: String,
+        running: Running,
+    }
+
+    impl ListenerServed {
+        pub fn url(&self) -> &str {
+            &self.url
         }
 
         pub async fn close(self) {
@@ -586,11 +686,43 @@ mod server {
     /// Serve handlers by path prefix on an address, for example `127.0.0.1:0` for a free port.
     pub async fn serve(address: SocketAddr, routes: Routes) -> std::io::Result<Served> {
         let listener = TcpListener::bind(address).await?;
+        serve_tcp_listener(listener, None, routes)
+    }
+
+    /// Serve handlers by path prefix over TLS (including TLS 1.3 and HTTP/2) on an address.
+    pub async fn serve_tls(
+        address: SocketAddr,
+        tls: TlsConfig,
+        routes: Routes,
+    ) -> std::io::Result<Served> {
+        let listener = TcpListener::bind(address).await?;
+        serve_tcp_listener(listener, Some(tls), routes)
+    }
+
+    pub fn serve_tcp_listener(
+        listener: TcpListener,
+        tls: Option<TlsConfig>,
+        routes: Routes,
+    ) -> std::io::Result<Served> {
         let address = listener.local_addr()?;
+        let is_tls = tls.is_some();
         Ok(Served {
             address,
-            running: run(listener, routes),
+            tls: is_tls,
+            running: run(listener, tls, routes),
         })
+    }
+
+    pub fn serve_listener<L: Listener>(
+        listener: L,
+        url: impl Into<String>,
+        tls: Option<TlsConfig>,
+        routes: Routes,
+    ) -> ListenerServed {
+        ListenerServed {
+            url: url.into(),
+            running: run(listener, tls, routes),
+        }
     }
 
     /// Serve handlers by path prefix on a new Unix socket at `path`. It fails when a file is at `path`. Give the client
@@ -601,14 +733,23 @@ mod server {
         routes: Routes,
     ) -> std::io::Result<UnixServed> {
         let path = path.into();
-        let running = run_unix(&path, routes)?;
+        let running = run_unix(&path, None, routes)?;
         Ok(UnixServed { path, running })
     }
 
-    /// Where [`serve_until_cancelled`] listens: an address, or a new Unix socket at a path.
+    /// Where [`serve_until_cancelled`] listens: a plain TCP address, a TLS address, a new Unix socket, or a pre-bound
+    /// [`TcpListener`] with optional [`TlsConfig`].
     pub enum Listen {
         Address(SocketAddr),
+        Tls {
+            address: SocketAddr,
+            tls: TlsConfig,
+        },
         UnixSocket(std::path::PathBuf),
+        TcpListener {
+            listener: TcpListener,
+            tls: Option<TlsConfig>,
+        },
     }
 
     impl From<SocketAddr> for Listen {
@@ -645,8 +786,18 @@ mod server {
                     .map_err(|error| in_use(error, address.port()))?;
                 until_cancelled(served.url(), cancel, listening, served.close()).await;
             }
+            Listen::Tls { address, tls } => {
+                let served = serve_tls(address, tls, routes)
+                    .await
+                    .map_err(|error| in_use(error, address.port()))?;
+                until_cancelled(served.url(), cancel, listening, served.close()).await;
+            }
             Listen::UnixSocket(path) => {
                 let served = serve_unix(path, routes).await?;
+                until_cancelled(served.url(), cancel, listening, served.close()).await;
+            }
+            Listen::TcpListener { listener, tls } => {
+                let served = serve_tcp_listener(listener, tls, routes)?;
                 until_cancelled(served.url(), cancel, listening, served.close()).await;
             }
         }
@@ -670,19 +821,27 @@ mod server {
     }
 
     #[cfg(unix)]
-    fn run_unix(path: &std::path::Path, routes: Routes) -> std::io::Result<Running> {
-        Ok(run(tokio::net::UnixListener::bind(path)?, routes))
+    fn run_unix(
+        path: &std::path::Path,
+        tls: Option<TlsConfig>,
+        routes: Routes,
+    ) -> std::io::Result<Running> {
+        Ok(run(tokio::net::UnixListener::bind(path)?, tls, routes))
     }
 
     #[cfg(not(unix))]
-    fn run_unix(_path: &std::path::Path, _routes: Routes) -> std::io::Result<Running> {
+    fn run_unix(
+        _path: &std::path::Path,
+        _tls: Option<TlsConfig>,
+        _routes: Routes,
+    ) -> std::io::Result<Running> {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "Unix sockets are not available on this system.",
         ))
     }
 
-    trait Listener: Send + 'static {
+    pub trait Listener: Send + 'static {
         type Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static;
 
         fn accept(&self) -> impl Future<Output = std::io::Result<Self::Stream>> + Send;
@@ -711,10 +870,11 @@ mod server {
         }
     }
 
-    fn run(listener: impl Listener, routes: Routes) -> Running {
+    fn run(listener: impl Listener, tls: Option<TlsConfig>, routes: Routes) -> Running {
         let mut routes = routes;
         routes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
         let routes = Arc::new(routes);
+        let acceptor = tls.map(|tls| tokio_rustls::TlsAcceptor::from(tls.config));
         let stop = CancellationToken::new();
         let stopped = stop.clone();
         let connections = TaskTracker::new();
@@ -725,12 +885,22 @@ mod server {
                     accepted = listener.accept() => accepted,
                 };
                 let Ok(stream) = accepted else { continue };
-                connections.spawn(serve_connection(
-                    stream,
-                    routes.clone(),
-                    stopped.clone(),
-                    connections.clone(),
-                ));
+                let routes = routes.clone();
+                let stopped = stopped.clone();
+                let tasks = connections.clone();
+                let acceptor = acceptor.clone();
+                connections.spawn(async move {
+                    if let Some(acceptor) = acceptor {
+                        let accepted = tokio::select! {
+                            () = stopped.cancelled() => return,
+                            accepted = acceptor.accept(stream) => accepted,
+                        };
+                        let Ok(tls_stream) = accepted else { return };
+                        serve_connection(tls_stream, "https", routes, stopped, tasks).await;
+                    } else {
+                        serve_connection(stream, "http", routes, stopped, tasks).await;
+                    }
+                });
             }
             drop(listener);
             connections.close();
@@ -741,6 +911,7 @@ mod server {
 
     async fn serve_connection(
         stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+        scheme: &'static str,
         routes: Arc<Routes>,
         stopped: CancellationToken,
         tasks: TaskTracker,
@@ -748,10 +919,12 @@ mod server {
         let (opened, mut open_responses) = watch::channel(0_usize);
         let closing = ServerClosing(stopped.clone());
         let server_tasks = ServerTasks(tasks);
+        let server_scheme = ServerScheme(scheme);
         let service =
             hyper::service::service_fn(move |mut request: Request<hyper::body::Incoming>| {
                 request.extensions_mut().insert(closing.clone());
                 request.extensions_mut().insert(server_tasks.clone());
+                request.extensions_mut().insert(server_scheme);
                 let routes = routes.clone();
                 opened.send_modify(|open| *open += 1);
                 let opened = opened.clone();
@@ -761,9 +934,10 @@ mod server {
                     Ok::<_, Infallible>(response.map(|body| until_dropped(body, complete)))
                 }
             });
-        let connection = hyper::server::conn::http1::Builder::new()
-            .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
-            .with_upgrades();
+        let builder =
+            hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
+        let connection =
+            builder.serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(stream), service);
         tokio::pin!(connection);
         let closed_with_no_open_response = async {
             stopped.cancelled().await;
@@ -801,9 +975,12 @@ mod server {
 }
 
 #[cfg(feature = "native")]
-pub use server::{Listen, Routes, Served, UnixServed, serve, serve_unix, serve_until_cancelled};
+pub use server::{
+    Listen, Listener, ListenerServed, Routes, Served, TlsConfig, UnixServed, serve, serve_listener,
+    serve_tcp_listener, serve_tls, serve_unix, serve_until_cancelled,
+};
 #[cfg(feature = "native")]
-pub(crate) use server::{close_with_server, server_closing, server_tasks};
+pub(crate) use server::{close_with_server, request_scheme, server_closing, server_tasks};
 
 #[cfg(all(test, feature = "native"))]
 mod tests {
@@ -1268,5 +1445,159 @@ mod tests {
             "no provider is reached after the server starts to close"
         );
         closed.await;
+    }
+
+    fn self_signed_pem() -> (String, String) {
+        let dir = std::env::temp_dir().join(format!("acid-cat-tls-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let key_path = dir.join("key.pem");
+        let cert_path = dir.join("cert.pem");
+        let status = std::process::Command::new("openssl")
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=DNS:localhost,IP:127.0.0.1",
+                "-keyout",
+            ])
+            .arg(&key_path)
+            .arg("-out")
+            .arg(&cert_path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("openssl runs");
+        assert!(status.success(), "openssl generates certificate");
+        let cert = std::fs::read_to_string(&cert_path).expect("cert PEM");
+        let key = std::fs::read_to_string(&key_path).expect("key PEM");
+        let _ = std::fs::remove_dir_all(&dir);
+        (cert, key)
+    }
+
+    #[tokio::test]
+    async fn serve_tls_supports_tls13_alpn_and_custom_listener() {
+        use crate::http::{HttpClient, HttpOptions, HttpSurface};
+        use crate::{App, Capability, Outcome};
+        use tokio::net::TcpListener;
+        use tokio_util::sync::CancellationToken;
+
+        let (cert_pem, key_pem) = self_signed_pem();
+        let tls = super::TlsConfig::from_pem_tls13(&cert_pem, &key_pem).expect("TLS 1.3 config");
+        let app = App::new()
+            .target("api", ["http"])
+            .capability(
+                Capability::new("test.ping", "Ping.")
+                    .audience(["api"])
+                    .run(|(): (), _| async move { Ok(()) }),
+            )
+            .build()
+            .expect("app builds");
+        let surface = Arc::new(HttpSurface::new(
+            app,
+            Arc::new(()),
+            HttpOptions {
+                target: "api".into(),
+                base: "/api".into(),
+                ..HttpOptions::default()
+            },
+        ));
+
+        let served = super::serve_tls(
+            "127.0.0.1:0".parse().expect("addr"),
+            tls.clone(),
+            vec![("/api".into(), surface.clone())],
+        )
+        .await
+        .expect("serve_tls starts");
+        assert!(served.url().starts_with("https://"), "{}", served.url());
+
+        let client = HttpClient::new(&format!("{}/api", served.url()))
+            .expect("client")
+            .trust_certificate(&cert_pem);
+        let outcome = client.invoke("test.ping", &serde_json::json!({})).await;
+        assert!(matches!(outcome, Outcome::Value(_)), "{outcome:?}");
+
+        let mut h2_client_cfg = crate::client::tls_config(&[cert_pem.clone()]);
+        h2_client_cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(h2_client_cfg));
+        let tcp = TcpStream::connect(served.address)
+            .await
+            .expect("tcp connect");
+        let server_name = rustls::pki_types::ServerName::try_from("localhost").expect("sni");
+        let tls_stream = connector
+            .connect(server_name.clone(), tcp)
+            .await
+            .expect("TLS 1.3 handshake");
+        let (_, conn) = tls_stream.get_ref();
+        assert_eq!(
+            conn.protocol_version(),
+            Some(rustls::ProtocolVersion::TLSv1_3)
+        );
+        assert_eq!(conn.alpn_protocol(), Some(b"h2".as_slice()));
+
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut roots = rustls::RootCertStore::empty();
+        for cert in rustls_pemfile::certs(&mut cert_pem.as_bytes()).flatten() {
+            let _ = roots.add(cert);
+        }
+        let tls12_cfg = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS12])
+            .expect("tls12")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let tls12_connector = tokio_rustls::TlsConnector::from(Arc::new(tls12_cfg));
+        let tcp = TcpStream::connect(served.address)
+            .await
+            .expect("tcp connect");
+        assert!(
+            tls12_connector.connect(server_name, tcp).await.is_err(),
+            "TLS 1.2 client must be rejected by TLS 1.3 server"
+        );
+        let _stalled_handshake = TcpStream::connect(served.address)
+            .await
+            .expect("stalled tcp connect");
+        served.close().await;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let cancel = CancellationToken::new();
+        let (url_tx, url_rx) = tokio::sync::oneshot::channel();
+        let stop = cancel.clone();
+        let task = tokio::spawn(async move {
+            super::serve_until_cancelled::<()>(
+                super::Listen::TcpListener {
+                    listener,
+                    tls: Some(tls),
+                },
+                vec![("/api".into(), surface)],
+                &stop,
+                move |url| {
+                    let _ = url_tx.send(url.to_owned());
+                },
+            )
+            .await
+        });
+        let custom_url = url_rx.await.expect("listening url");
+        assert!(custom_url.starts_with("https://"), "{custom_url}");
+        let custom_client = HttpClient::new(&format!("{custom_url}/api"))
+            .expect("client")
+            .trust_certificate(&cert_pem);
+        let custom_outcome = custom_client
+            .invoke("test.ping", &serde_json::json!({}))
+            .await;
+        assert!(
+            matches!(custom_outcome, Outcome::Value(_)),
+            "{custom_outcome:?}"
+        );
+        cancel.cancel();
+        task.await.expect("join").expect("serve_until_cancelled ok");
     }
 }
