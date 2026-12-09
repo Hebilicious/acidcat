@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { fetch as nuxtFetch, setup, useTestContext } from "@nuxt/test-utils/e2e";
+import { HTTP_WS_PING, HTTP_WS_SUBPROTOCOL } from "@acid-cat/spec-ts";
+import { fetch as nuxtFetch, setup, url, useTestContext } from "@nuxt/test-utils/e2e";
 import { describe, expect, it } from "vite-plus/test";
 
 const playgroundDir = fileURLToPath(new URL("../playground", import.meta.url));
@@ -13,6 +14,9 @@ describe("@acid-cat/nuxt with @acid-cat/core-ts", async () => {
     nuxtConfig: {
       devtools: { enabled: false },
       future: { compatibilityVersion: 5 },
+      acidCat: {
+        http: { websocket: true },
+      },
     },
   });
 
@@ -41,5 +45,25 @@ describe("@acid-cat/nuxt with @acid-cat/core-ts", async () => {
     expect(html).toContain('<p data-testid="increment-status">idle</p>');
     expect(html).toContain('<p data-testid="event-status">idle</p>');
     expect(html).toContain('<p data-testid="webmcp-phase">no-host</p>');
+  });
+
+  it("serves plain HTTP GET /events and WebSocket events on /_acidcat/events when websocket is enabled", async () => {
+    const listed = await nuxtFetch("/_acidcat/events");
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toStrictEqual([{ id: "counter.changed" }]);
+
+    const wsUrl = new URL("/_acidcat/events", url("/"));
+    wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
+    const { protocol, reply } = await new Promise<{ readonly protocol: string; readonly reply: string }>((resolve, reject) => {
+      const ws = new WebSocket(wsUrl.toString(), HTTP_WS_SUBPROTOCOL);
+      ws.addEventListener("open", () => ws.send(HTTP_WS_PING));
+      ws.addEventListener("message", (event) => {
+        ws.close();
+        resolve({ protocol: ws.protocol, reply: typeof event.data === "string" ? event.data : "" });
+      });
+      ws.addEventListener("error", () => reject(new Error("WebSocket failed to connect.")));
+    });
+    expect(protocol).toBe(HTTP_WS_SUBPROTOCOL);
+    expect(JSON.parse(reply)).toStrictEqual({ type: "pong" });
   });
 });

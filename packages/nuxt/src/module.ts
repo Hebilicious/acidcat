@@ -47,6 +47,7 @@ export interface ModuleOptions {
 export interface AcidCatPublicRuntimeConfig {
   readonly core: AcidCatCore;
   readonly httpBase: string | null;
+  readonly httpWebsocket: boolean;
   readonly mcpPath: string | null;
   readonly clientTarget: string | null;
   readonly webmcpTarget: string | null;
@@ -166,6 +167,7 @@ export default defineNuxtModule<ModuleOptions>({
       nuxt.options.runtimeConfig.public.acidCat = {
         core,
         httpBase: null,
+        httpWebsocket: false,
         mcpPath: null,
         clientTarget: null,
         webmcpTarget: null,
@@ -209,9 +211,12 @@ export default defineNuxtModule<ModuleOptions>({
     const clientTarget = resolvedTargets.clientTarget ?? null;
     const webmcpTarget = resolvedTargets.webmcp?.target ?? null;
 
+    const httpWebsocket = resolvedTargets.http?.websocket === true;
+
     nuxt.options.runtimeConfig.public.acidCat = {
       core,
       httpBase,
+      httpWebsocket,
       mcpPath,
       clientTarget,
       webmcpTarget,
@@ -286,6 +291,19 @@ export default defineNuxtModule<ModuleOptions>({
         route: `${resolvedTargets.http.base}/**`,
         handler: { nuxt: httpHandlerPath },
       });
+      if (resolvedTargets.http.websocket) {
+        nuxt.options.nitro.experimental = {
+          ...nuxt.options.nitro.experimental,
+          websocket: true,
+        };
+        addServerHandler({
+          route: `${resolvedTargets.http.base}/events`,
+          handler: {
+            nitro2: resolve("./runtime/server/events.nitro2"),
+            nitro3: resolve("./runtime/server/events.nitro3"),
+          },
+        });
+      }
     }
 
     if (resolvedTargets.mcp !== undefined) {

@@ -32,7 +32,7 @@ export default defineNuxtConfig({
     catalog: "catalog.acidcat.json",
     core: "ts", // or "effect"
     server: "server/acidcat",
-    http: { base: "/_acidcat" },
+    http: { base: "/_acidcat", websocket: false },
     mcp: { path: "/mcp" },
     allowedOrigins: "same-origin",
   },
@@ -42,6 +42,8 @@ export default defineNuxtConfig({
 At build time, the module checks the catalog with `@acid-cat/cli`, verifies that each configured surface target lists that surface, verifies that the browser target is a subset of the HTTP target, and generates target-scoped declarations into `.nuxt/acid-cat/catalog.ts` behind `#acid-cat`. Capabilities outside the browser target (such as CLI-only or MCP-only capabilities) stay out of the client bundle.
 
 Override `allowedOrigins` at run time with the `NUXT_ACID_CAT_ALLOWED_ORIGINS` environment variable (a comma-separated list of origins, optionally including `same-origin`).
+
+Set `http: { websocket: true }` to enable WebSocket event subscriptions on `GET {base}/events` (supporting both Nitro v2 and Nitro v3 while keeping plain HTTP `GET {base}/events` for the event list). Upgrades enforce `Origin` and `Sec-WebSocket-Protocol: acidcat.events.v1` through `handler.screenWebSocket`, preserve binary frames so the core closes them with `4400`, and switch browser `useEvent` subscriptions from SSE to WebSockets.
 
 ## Export the server handlers
 
@@ -108,7 +110,7 @@ const webmcp = useWebMcp();
 ```
 
 - **`useCapability`**: returns `status`, `value`, `failure`, `callFailure`, `available`, `reason`, `state`, `execute`, and `abort`. Capabilities with `readOnly: true` auto-run during SSR over Nitro's in-process fetch (forwarding request cookies) and hydrate from wire JSON in `useAsyncData`. Non-`readOnly` capabilities never run automatically during SSR.
-- **`useEvent`**: stays `"idle"` during SSR, subscribes over SSE in the browser, caps `occurrences`, and resumes from `latest.cursor` when `reconnect()` is called.
+- **`useEvent`**: stays `"idle"` during SSR, subscribes over SSE in the browser (or multiplexed WebSockets when `http.websocket` is `true`), caps `occurrences`, and resumes from `latest.cursor` when `reconnect()` is called.
 - **`useWebMcp`**: exposes `phase`, `message`, `activities`, `retry`, `remove`, and `stop(id?)`. The client plugin registers tools on `document.modelContext` or `navigator.modelContext` directly so AcidCat's WebMCP outcome envelope and dynamic availability removal remain conforming.
 - **`useAcidCatSession` / `useEffectSession`**: access the underlying forwarded `Session` (`core-ts`) or `{ session, handles, runPromise }` (`core-effect`).
 

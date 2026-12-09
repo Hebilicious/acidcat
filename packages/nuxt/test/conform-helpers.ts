@@ -6,7 +6,6 @@ import type { Check } from "@acid-cat/cli";
 import { expect } from "vite-plus/test";
 
 export const ALLOWED_ORIGIN = "https://allowed.acid-cat.invalid";
-export const WS_EVENTS_RULE = "spec/surfaces/http.md#websocket-events";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const fixtureCatalogPath = path.join(repoRoot, "packages/cli/conformance/fixture.acidcat.json");
@@ -44,17 +43,11 @@ export function createWebMcpConformCatalog(tag: string): { readonly catalogPath:
   };
 }
 
-export function assertConforms(
-  results: readonly Check[],
-  minimum: number,
-  options: { readonly ignoreRules?: readonly string[] } = {},
-): void {
-  const ignored = new Set(options.ignoreRules ?? []);
-  const relevant = results.filter((result) => !ignored.has(result.rule));
-  const failed = relevant.filter((result) => !result.passed);
+export function assertConforms(results: readonly Check[], minimum: number): void {
+  const failed = results.filter((result) => !result.passed);
   expect(
     failed.map((result) => `${result.surface}: ${result.name}: ${result.detail ?? "failed"}`),
   ).toStrictEqual([]);
-  expect(relevant.filter((result) => result.warning === true)).toStrictEqual([]);
-  expect(relevant.length).toBeGreaterThanOrEqual(minimum);
+  expect(results.filter((result) => result.warning === true)).toStrictEqual([]);
+  expect(results.length).toBeGreaterThanOrEqual(minimum);
 }

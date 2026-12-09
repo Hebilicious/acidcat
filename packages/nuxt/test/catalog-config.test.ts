@@ -53,11 +53,16 @@ describe("resolveTargets", () => {
   it("derives http, mcp, webmcp, and clientTarget unambiguously from surfaces", () => {
     const resolved = resolveTargets(sampleCatalog, {});
     expect(resolved).toStrictEqual({
-      http: { target: "api", base: "/_acidcat", serveCatalog: true },
+      http: { target: "api", base: "/_acidcat", serveCatalog: true, websocket: false },
       mcp: { target: "mcp", path: "/mcp" },
       webmcp: { target: "app" },
       clientTarget: "app",
     });
+  });
+
+  it("enables http.websocket only when opted in", () => {
+    const enabled = resolveTargets(sampleCatalog, { http: { websocket: true } });
+    expect(enabled.http?.websocket).toBe(true);
   });
 
   it("rejects ambiguous targets when multiple match a surface", () => {

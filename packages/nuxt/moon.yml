@@ -81,6 +81,7 @@ tasks:
       - "test"
       - "run"
       - "test/catalog-config.test.ts"
+      - "test/ws-bridge.test.ts"
       - "test/e2e.test.ts"
       - "test/effect.test.ts"
     deps: ["prepare"]

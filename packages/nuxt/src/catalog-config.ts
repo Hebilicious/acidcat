@@ -5,6 +5,7 @@ export interface HttpModuleOption {
   readonly base?: string | undefined;
   readonly target?: string | undefined;
   readonly serveCatalog?: boolean | undefined;
+  readonly websocket?: boolean | undefined;
 }
 
 export interface McpModuleOption {
@@ -32,6 +33,7 @@ export interface ResolvedTargets {
     readonly base: string;
     readonly target: string;
     readonly serveCatalog: boolean;
+    readonly websocket: boolean;
   } | undefined;
   readonly mcp?: {
     readonly path: string;
@@ -139,6 +141,7 @@ export function resolveTargets(catalog: CatalogDocument, options: TargetResoluti
         base: normalizeRoutePath(httpOption.base ?? "/_acidcat"),
         target,
         serveCatalog: httpOption.serveCatalog ?? true,
+        websocket: httpOption.websocket ?? false,
       };
     }
   }

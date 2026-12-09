@@ -17,9 +17,22 @@ export interface AcidCatMcpFactorySettings {
 
 export type AcidCatWebHandler = (request: Request) => Promise<Response>;
 
+export interface AcidCatHttpWebSocket {
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(type: "message", listener: (event: { readonly data: unknown }) => void): void;
+  addEventListener(type: "close", listener: (event: { readonly code: number; readonly reason: string }) => void): void;
+  addEventListener(type: "error", listener: () => void): void;
+}
+
+export interface AcidCatHttpWebSocketUpgrade {
+  readonly subprotocol?: string | undefined;
+  readonly maximumBytes: number;
+}
+
 export interface AcidCatServerHttpHandler extends AcidCatWebHandler {
-  readonly screenWebSocket?: ((request: Request) => unknown) | undefined;
-  readonly webSocket?: ((request: Request, socket: never) => Promise<void>) | undefined;
+  readonly screenWebSocket?: ((request: Request) => Response | AcidCatHttpWebSocketUpgrade) | undefined;
+  readonly webSocket?: ((request: Request, socket: AcidCatHttpWebSocket) => Promise<void>) | undefined;
 }
 
 export interface AcidCatServerMcpHandler extends AcidCatWebHandler {
@@ -73,6 +86,18 @@ function isSameOrigin(origin: string, request: Request): boolean {
   } catch {
     return false;
   }
+}
+
+export function missingHttpSurfaceResponse(): Response {
+  return new Response(JSON.stringify({ kind: "unknown-capability", message: "The AcidCat HTTP surface is not configured." }), {
+    status: 404,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+export async function serveHttpRequest(handler: AcidCatServerHttpHandler | undefined, request: Request): Promise<Response> {
+  if (handler === undefined) return missingHttpSurfaceResponse();
+  return await handler(request);
 }
 
 export async function disposeMcpHandler(handler: AcidCatServerMcpHandler | undefined): Promise<void> {

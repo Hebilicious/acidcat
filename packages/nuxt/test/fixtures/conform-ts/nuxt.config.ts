@@ -12,7 +12,7 @@ export default defineNuxtConfig({
     catalog: "../../../../cli/conformance/fixture.acidcat.json",
     core: "ts",
     server: "server/acidcat",
-    http: { target: "api", base: "/api" },
+    http: { target: "api", base: "/api", websocket: true },
     mcp: { target: "mcp", path: "/mcp" },
     webmcp: false,
     client: false,

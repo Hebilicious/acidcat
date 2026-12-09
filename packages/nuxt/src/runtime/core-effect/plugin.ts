@@ -27,7 +27,10 @@ export default defineNuxtPlugin({
 
     const forwarded = createForwardedFetch(httpBase);
     const httpLayer = Layer.provide(FetchHttpClient.layer, Layer.succeed(FetchHttpClient.Fetch, forwarded.fetch));
-    const client = Http.client(forwarded.baseUrl, { layer: httpLayer });
+    const client = Http.client(forwarded.baseUrl, {
+      layer: httpLayer,
+      ...(import.meta.client && config.httpWebsocket ? { events: "websocket" } : {}),
+    });
     const app = App.forwardRest(
       App.make({
         ...application,
