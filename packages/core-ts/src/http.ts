@@ -1,7 +1,19 @@
 import { createHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
 import { admitted, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
-import { CallFailureError, callFailure, httpEventMessage, httpStatus, isCallFailure, isHttpWsUpgrade, KEEPALIVE_MS, SSE_MEDIA_TYPE } from "@acid-cat/spec-ts";
+import {
+  CallFailureError,
+  callFailure,
+  HTTP_CAPABILITIES_STREAM_PATH,
+  httpCapabilityStateId,
+  httpCapabilityStreamMessage,
+  httpEventMessage,
+  httpStatus,
+  isCallFailure,
+  isHttpWsUpgrade,
+  KEEPALIVE_MS,
+  SSE_MEDIA_TYPE,
+} from "@acid-cat/spec-ts";
 import type { AllowedOrigins, CallFailure } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
@@ -87,10 +99,21 @@ export function httpHandler<Context>(app: App<Context> | Application, options: H
     let streamOwnsClose = false;
     try {
       if (request.method === "GET" && path === "/capabilities") {
+        const listed = await session.capabilities({ signal: request.signal });
         return jsonResponse(
           200,
-          [...session.handles.values()].map((handle) => ({ id: handle.id, ...handle.availability.getSnapshot() })),
+          [...listed.entries()].map(([id, availability]) => ({ id, ...availability })),
         );
+      }
+      if (request.method === "GET" && path === HTTP_CAPABILITIES_STREAM_PATH) {
+        const streamed = await streamCapabilities(session, request, { keepaliveMs: resolved.keepaliveMs ?? KEEPALIVE_MS, close });
+        streamOwnsClose = streamed.streamOwnsClose;
+        return streamed.response;
+      }
+      const stateId = request.method === "GET" && path !== undefined ? httpCapabilityStateId(path) : undefined;
+      if (stateId !== undefined) {
+        const result = await session.state(stateId, { signal: request.signal });
+        return "kind" in result ? jsonResponse(httpStatus(result), failureBody(result)) : jsonResponse(200, result.value);
       }
       if (request.method === "GET" && path === "/events") return jsonResponse(200, [...session.eventHandles.keys()].map((id) => ({ id })));
       if (request.method === "GET" && path === "/catalog" && resolved.serveCatalog !== false) return jsonResponse(200, session.catalog);
@@ -219,6 +242,42 @@ function notJson(session: Session, kind: "capability" | "event", id: string, sig
   return callFailure("invalid-input", "The request body is not JSON.");
 }
 
+function sseStream<T>(
+  iterator: AsyncIterator<T, unknown>,
+  format: (value: T) => string,
+  stream: { readonly keepaliveMs: number; readonly close: () => Promise<void> },
+): Response {
+  const pull = idlePuller(iterator, stream.keepaliveMs);
+  let ended = false;
+  const produce = async (): Promise<readonly string[] | undefined> => {
+    if (ended) return undefined;
+    const pulled = await pull();
+    if ("idle" in pulled) return [httpEventMessage.keepalive()];
+    if ("error" in pulled) {
+      ended = true;
+      return [httpEventMessage.error(callFailureOf(pulled.error))];
+    }
+    if (pulled.step.done === true) {
+      ended = true;
+      return [httpEventMessage.complete()];
+    }
+    return [format(pulled.step.value)];
+  };
+  const body = textStream(produce, () => void iterator.return?.(), stream.close);
+  return new Response(body, { status: 200, headers: { "Content-Type": SSE_MEDIA_TYPE, "Cache-Control": "no-store" } });
+}
+
+async function streamCapabilities(
+  session: Session,
+  request: Request,
+  stream: { readonly keepaliveMs: number; readonly close: () => Promise<void> },
+): Promise<{ readonly response: Response; readonly streamOwnsClose: boolean }> {
+  closeWithServer(request, session);
+  const observed = await session.observe({ signal: request.signal });
+  if ("kind" in observed) return { response: jsonResponse(httpStatus(observed), failureBody(observed)), streamOwnsClose: false };
+  return { response: sseStream(observed[Symbol.asyncIterator](), httpCapabilityStreamMessage.next, stream), streamOwnsClose: true };
+}
+
 async function subscribe(
   session: Session,
   id: string,
@@ -234,25 +293,7 @@ async function subscribe(
     maxAge: maxAgeOfText(url.searchParams.get("maxAgeMs")),
   });
   if ("kind" in subscribed) return { response: jsonResponse(httpStatus(subscribed), failureBody(subscribed)), streamOwnsClose: false };
-
-  const pull = idlePuller(subscribed, stream.keepaliveMs);
-  let ended = false;
-  const produce = async (): Promise<readonly string[] | undefined> => {
-    if (ended) return undefined;
-    const pulled = await pull();
-    if ("idle" in pulled) return [httpEventMessage.keepalive()];
-    if ("error" in pulled) {
-      ended = true;
-      return [httpEventMessage.error(callFailureOf(pulled.error))];
-    }
-    if (pulled.step.done === true) {
-      ended = true;
-      return [httpEventMessage.complete()];
-    }
-    return [httpEventMessage.next(pulled.step.value)];
-  };
-  const body = textStream(produce, () => void subscribed.return(), stream.close);
-  return { response: new Response(body, { status: 200, headers: { "Content-Type": SSE_MEDIA_TYPE, "Cache-Control": "no-store" } }), streamOwnsClose: true };
+  return { response: sseStream(subscribed, httpEventMessage.next, stream), streamOwnsClose: true };
 }
 
 function callFailureOf(error: unknown): CallFailure {

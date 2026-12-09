@@ -1,6 +1,6 @@
 import { derivedFrom, undeclared } from "@acid-cat/shared-ts/forward";
 import { callFailure } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, Occurrence, Outcome, Result } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CapabilityUpdate, Occurrence, Outcome, Result } from "@acid-cat/spec-ts";
 
 import type { AnyCapability, AnyEventDefinition, App, Decode, DecodedEvent } from "./app.ts";
 import type { StandardSchemaV1 } from "./standard-schema.ts";
@@ -28,13 +28,22 @@ export interface Provider {
    * occurrences reject with a `CallFailureError` when the subscription ends with a call failure.
    */
   subscribe(id: string, input: unknown, options?: SubscribeOptions): Promise<AsyncIterable<Occurrence> | CallFailure>;
+  /** Read the current state of a capability in its JSON form. */
+  state?(id: string, options?: { readonly signal?: AbortSignal | undefined }): Promise<{ readonly ok: true; readonly value: unknown } | CallFailure>;
+  /**
+   * Follow live capability availability and state updates of the target. The iterable yields the initial availability
+   * snapshot, the initial state of each stateful capability, and subsequent updates as they change.
+   */
+  observe?(options?: { readonly signal?: AbortSignal | undefined }): Promise<AsyncIterable<CapabilityUpdate> | CallFailure>;
 }
 
 /** The operation of a provider that a call of a `lazyProviderWith` makes. */
 export type ProviderCall =
   | { readonly operation: "capabilities" }
   | { readonly operation: "invoke"; readonly id: string; readonly input: unknown }
-  | { readonly operation: "subscribe"; readonly id: string; readonly input: unknown };
+  | { readonly operation: "subscribe"; readonly id: string; readonly input: unknown }
+  | { readonly operation: "state"; readonly id: string }
+  | { readonly operation: "observe" };
 
 /**
  * A provider that calls `connect` on the first call that reaches it, and gives each call to the provider that `connect`
@@ -76,6 +85,18 @@ export function lazyProviderWith<Failure>(connect: () => Promise<Result<Provider
       if (provider === undefined) return callFailure("cancelled", "The subscription was cancelled.");
       return provider.ok ? provider.value.subscribe(id, input, options) : refuse(provider.error, { operation: "subscribe", id, input });
     },
+    state: async (id, options) => {
+      const provider = await connected(options?.signal);
+      if (provider === undefined) return callFailure("cancelled", "The call was cancelled.");
+      if (!provider.ok) return refuse(provider.error, { operation: "state", id });
+      return provider.value.state === undefined ? callFailure("unknown-capability", `There is no state for capability ${id}.`) : provider.value.state(id, options);
+    },
+    observe: async (options) => {
+      const provider = await connected(options?.signal);
+      if (provider === undefined) return callFailure("cancelled", "The stream was cancelled.");
+      if (!provider.ok) return refuse(provider.error, { operation: "observe" });
+      return provider.value.observe === undefined ? callFailure("unknown-capability", "The provider does not stream capability updates.") : provider.value.observe(options);
+    },
   };
 }
 
@@ -113,7 +134,8 @@ export type ForwardedEventDefinition<Declaration extends ForwardedEvent, Context
  * gets the input unchanged, or `{}` when there is no input schema. On external calls, the outcome of the provider is
  * the outcome of the call without schema checks. Typed calls through `session.handle` or `session.call` validate the
  * value and failures against the declaration's schemas. The availability is the one that the provider gives in
- * `capabilities`. The capability keeps its state schema in the catalog, and has no state in a session.
+ * `capabilities`, and when the provider implements `observe`, the session forwards live availability updates and
+ * capability state snapshots.
  */
 export function forwardCapability<Context, const Declaration extends ForwardedCapability<Context>>(
   declaration: Declaration,

@@ -1145,6 +1145,8 @@ async fn a_lazy_provider_with_refuse_gives_each_call_the_call_failure_for_that_c
                 ProviderCall::Invoke { id, input } => format!("call {id} with {input}"),
                 ProviderCall::Subscribe { id, .. } => format!("watch {id}"),
                 ProviderCall::Capabilities => "list".to_owned(),
+                ProviderCall::State { id } => format!("state {id}"),
+                ProviderCall::Observe => "observe".to_owned(),
             };
             CallFailure::new(Kind::Unavailable, format!("{reason}: {instead}"))
         },

@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CallFailureError, isJsonObject, unavailable } from "@acid-cat/spec-ts";
-import type { Outcome, Result } from "@acid-cat/spec-ts";
-import { Cause, Console, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Sink, Stdio, Stream, SubscriptionRef } from "effect";
+import { AVAILABLE, CallFailureError, isJsonObject, unavailable } from "@acid-cat/spec-ts";
+import type { Availability, Outcome, Result } from "@acid-cat/spec-ts";
+import { Cause, Console, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Scope, Sink, Stdio, Stream, SubscriptionRef } from "effect";
 
-import { App, Capability, Cli, Event, Handles, Http, Mcp, Provider, Session } from "../src/index.ts";
+import { App, Capability, Cli, Event, Handles, Http, Mcp, Provider, Session, WebMcp } from "../src/index.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import { fixture, fixtureLayer } from "./fixture.ts";
 
@@ -320,7 +320,16 @@ describe("Provider.lazy", () => {
   });
 
   test("with refuse gives each operation the call failure for that operation", async () => {
-    const instead = (call: Provider.Call) => (call.operation === "capabilities" ? "list" : call.operation === "invoke" ? `call ${call.id} with ${JSON.stringify(call.input)}` : `watch ${call.id}`);
+    const instead = (call: Provider.Call) =>
+      call.operation === "capabilities"
+        ? "list"
+        : call.operation === "invoke"
+          ? `call ${call.id} with ${JSON.stringify(call.input)}`
+          : call.operation === "state"
+            ? `state ${call.id}`
+            : call.operation === "observe"
+              ? "observe"
+              : `watch ${call.id}`;
     const failures = await Effect.runPromise(
       Effect.gen(function* () {
         const counter = { connects: 0 };
@@ -566,5 +575,200 @@ describe("typed Session and Handles operations on forwarded sessions", () => {
         }),
       ).pipe(Effect.provide(through(provider))),
     );
+  });
+});
+
+async function waitFor(check: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("Timed out waiting for condition.");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+const SwitchState = Schema.Struct({ on: Schema.Boolean });
+
+function makeStatefulEffectApp() {
+  const availability = Effect.runSync(SubscriptionRef.make<Availability>(AVAILABLE));
+  const state = Effect.runSync(SubscriptionRef.make({ on: true }));
+  const set = (on: boolean) =>
+    Effect.gen(function* () {
+      yield* SubscriptionRef.set(availability, on ? AVAILABLE : unavailable("The switch is off."));
+      yield* SubscriptionRef.set(state, { on });
+    });
+  const app = App.make({
+    targets: { api: { surfaces: ["http", "webmcp"] } },
+    capabilities: [
+      Capability.make({
+        id: "switch.set",
+        description: "Set the switch.",
+        audience: ["api"],
+        input: SwitchState,
+        state: { schema: SwitchState, value: Effect.succeed(state) },
+        run: ({ on }) => set(on),
+      }),
+      Capability.make({
+        id: "switch.action",
+        description: "Run while the switch is on.",
+        audience: ["api"],
+        availability: Effect.succeed(availability),
+        state: { schema: SwitchState, value: Effect.succeed(state) },
+        run: () => Effect.succeed({ ok: true }),
+      }),
+      Capability.make({
+        id: "switch.ping",
+        description: "Stateless capability.",
+        audience: ["api"],
+        run: () => Effect.succeed({}),
+      }),
+    ],
+  });
+  return { app, set };
+}
+
+describe("HTTP availability and capability state stream", () => {
+  test("serves state snapshots, live stream updates, keepalive, forbidden origin, and complete on close", async (context) => {
+    const { app, set } = makeStatefulEffectApp();
+    const serverScope = Effect.runSync(Scope.make());
+    const served = await Effect.runPromise(
+      NodeServer.serve(Http.toWebHandler(app, { allowedOrigins: ["https://allowed.example"], target: "api", keepaliveMs: 40 }), { port: 0 }).pipe(
+        Scope.provide(serverScope),
+      ),
+    );
+    let closed = false;
+    const closeOnce = async () => {
+      if (closed) return;
+      closed = true;
+      await Effect.runPromise(Scope.close(serverScope, Exit.void));
+    };
+    context.after(closeOnce);
+
+    const forbidden = await fetch(`${served.url}/capabilities/stream`, { headers: { Origin: "https://evil.example" } });
+    assert.equal(forbidden.status, 403);
+
+    const client = Http.client(served.url);
+    assert.deepEqual(await Effect.runPromise(client.readState?.("switch.set") ?? Effect.void), { on: true });
+    const stateless = await Effect.runPromise(Effect.flip(client.readState?.("switch.ping") ?? Effect.fail(new Session.CallFailed({ kind: "internal", message: "missing" }))));
+    assert.equal(stateless.kind, "unknown-capability");
+
+    const raw = await fetch(`${served.url}/capabilities/stream`);
+    assert.equal(raw.status, 200);
+    assert.equal(raw.headers.get("content-type"), "text/event-stream");
+    assert.equal(raw.headers.get("cache-control"), "no-store");
+    const reader = raw.body?.getReader();
+    assert.ok(reader !== undefined);
+    const decoder = new TextDecoder();
+    let wire = "";
+    const readUntil = async (predicate: (text: string) => boolean) => {
+      while (!predicate(wire)) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        wire += decoder.decode(chunk.value, { stream: true });
+      }
+    };
+    await readUntil((text) => text.includes("\n:\n\n"));
+    assert.ok(wire.includes('"type":"availability"'));
+    assert.ok(wire.includes('"type":"state"'));
+
+    await Effect.runPromise(set(false));
+    await Effect.runPromise(set(false));
+    await readUntil((text) => text.includes('"available":false'));
+    assert.deepEqual(await Effect.runPromise(client.readState?.("switch.action") ?? Effect.void), { on: false });
+    const unavailableFrames = wire.split("event: next\n").filter((part) => part.includes('"available":false'));
+    assert.equal(unavailableFrames.length, 1);
+
+    const closing = closeOnce();
+    await readUntil((text) => text.includes("event: complete\ndata:\n\n"));
+    await reader.cancel();
+    await closing;
+    assert.ok(wire.includes("event: complete\ndata:\n\n"));
+  });
+
+  test("forwarded session reflects live availability in WebMCP and live state in Handles and session.state without eager connect", async (context) => {
+    const { app } = makeStatefulEffectApp();
+    const serverScope = Effect.runSync(Scope.make());
+    const served = await Effect.runPromise(
+      NodeServer.serve(Http.toWebHandler(app, { allowedOrigins: [], target: "api" }), { port: 0 }).pipe(Scope.provide(serverScope)),
+    );
+    context.after(() => Effect.runPromise(Scope.close(serverScope, Exit.void)));
+
+    let connects = 0;
+    const provider = await Effect.runPromise(
+      Provider.lazy(
+        Effect.sync(() => {
+          connects += 1;
+          return Http.client(served.url);
+        }),
+      ),
+    );
+    const forwarded = App.make({
+      targets: { api: { surfaces: ["webmcp"] } },
+      capabilities: [
+        Capability.forward(
+          { id: "switch.set", description: "Set the switch.", audience: ["api"], input: SwitchState, state: { schema: SwitchState } },
+          Effect.succeed(provider),
+        ),
+        Capability.forward(
+          { id: "switch.action", description: "Run while the switch is on.", audience: ["api"], state: { schema: SwitchState } },
+          Effect.succeed(provider),
+        ),
+      ],
+    });
+
+    const scope = Effect.runSync(Scope.make());
+    context.after(() => Effect.runPromise(Scope.close(scope, Exit.void)));
+
+    const session = await Effect.runPromise(Session.make(forwarded, { target: "api" }).pipe(Scope.provide(scope)));
+    const handles = await Effect.runPromise(Handles.make(forwarded, session).pipe(Scope.provide(scope)));
+    assert.equal(connects, 0);
+
+    const registered = new Map<string, WebMcp.ModelContextTool>();
+    const host: WebMcp.ModelContext = {
+      registerTool(tool, { signal }) {
+        registered.set(tool.name, tool);
+        signal.addEventListener("abort", () => {
+          if (registered.get(tool.name) === tool) registered.delete(tool.name);
+        });
+      },
+    };
+    const installed = await Effect.runPromise(WebMcp.install(session, { host }).pipe(Scope.provide(scope)));
+    assert.ok(Option.isSome(installed));
+
+    const seenStates: unknown[] = [];
+    const snapshot = handles.get("switch.set")?.snapshot;
+    assert.ok(snapshot !== undefined);
+    const sub = snapshot.subscribe((value) => seenStates.push(value));
+    context.after(() => sub.unsubscribe());
+
+    const streamedStates: unknown[] = [];
+    const stateFiber = await Effect.runPromise(
+      session.state("switch.set").pipe(
+        Stream.runForEach((value) => Effect.sync(() => { streamedStates.push(value); })),
+        Effect.forkIn(scope),
+      ),
+    );
+    context.after(() => Effect.runPromise(Fiber.interrupt(stateFiber)));
+
+    await waitFor(() => registered.has("switch.action") && seenStates.length > 0 && streamedStates.length > 0);
+    assert.equal(connects, 1);
+    const first = snapshot.getSnapshot();
+    assert.deepEqual(first, { on: true });
+    if (isJsonObject(first)) {
+      const mutable: Record<string, unknown> = first;
+      mutable.on = false;
+    }
+    assert.deepEqual(snapshot.getSnapshot(), { on: true });
+
+    await Effect.runPromise(session.invoke("switch.set", { on: false }));
+    await waitFor(() => !registered.has("switch.action"));
+    assert.deepEqual(await Effect.runPromise(session.availability("switch.action")), unavailable("The switch is off."));
+    assert.deepEqual(snapshot.getSnapshot(), { on: false });
+    assert.deepEqual(streamedStates.at(-1), { on: false });
+
+    await Effect.runPromise(session.invoke("switch.set", { on: true }));
+    await waitFor(() => registered.has("switch.action"));
+    assert.deepEqual(await Effect.runPromise(session.availability("switch.action")), AVAILABLE);
+    assert.deepEqual(snapshot.getSnapshot(), { on: true });
+    assert.deepEqual(streamedStates.at(-1), { on: true });
   });
 });

@@ -1,7 +1,20 @@
 import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
 import { HttpWsPool } from "@acid-cat/shared-ts/http-ws-client";
 import type { WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
-import { AVAILABLE, CALL_FAILURE_KINDS, CallFailureError, callFailure, isJsonObject, isOccurrence, SSE_MEDIA_TYPE, unavailable } from "@acid-cat/spec-ts";
+import {
+  AVAILABLE,
+  CALL_FAILURE_KINDS,
+  CallFailureError,
+  callFailure,
+  HTTP_CAPABILITIES_STREAM_PATH,
+  HTTP_CAPABILITY_STATE_SUFFIX,
+  isJsonObject,
+  isOccurrence,
+  parseCapabilityUpdate,
+  parseListedCapability,
+  SSE_MEDIA_TYPE,
+  unavailable,
+} from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CallFailureKind, Occurrence } from "@acid-cat/spec-ts";
 
 import type { Provider, SubscribeOptions } from "./provider.ts";
@@ -106,11 +119,23 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       if (!Array.isArray(answer.body)) return notAnAnswer;
       const served = new Map<string, Availability>();
       for (const item of answer.body) {
-        const entry = availabilityEntry(item);
+        const entry = parseListedCapability(item);
         if (entry === undefined) return notAnAnswer;
-        served.set(entry.id, entry.availability);
+        served.set(entry.id, entry.available ? AVAILABLE : unavailable(entry.reason));
       }
       return served;
+    },
+    async state(id, callOptions = {}) {
+      const response = await request("GET", `/capabilities/${encodeURIComponent(id)}${HTTP_CAPABILITY_STATE_SUFFIX}`, { signal: callOptions.signal });
+      if (!(response instanceof Response)) return response;
+      const answer = await read(response, callOptions.signal);
+      if (!("status" in answer)) return answer;
+      if (answer.status !== 200) return failureOf(answer.body);
+      return { ok: true, value: answer.body };
+    },
+    async observe(observeOptions = {}) {
+      const response = await request("GET", HTTP_CAPABILITIES_STREAM_PATH, { signal: observeOptions.signal });
+      return openSse(response, observeOptions.signal, parseCapabilityUpdate);
     },
     async invoke(id, input, callOptions = {}) {
       const response = await request("POST", `/capabilities/${encodeURIComponent(id)}`, { body: input, signal: callOptions.signal });
@@ -131,19 +156,27 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
         signal: subscribeOptions.signal,
         lastEventId: subscribeOptions.cursor,
       });
-      if (!(response instanceof Response)) return response;
-      if (response.status !== 200) {
-        const answer = await read(response, subscribeOptions.signal);
-        return "status" in answer ? failureOf(answer.body) : answer;
-      }
-      const mediaType = (response.headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase();
-      if (mediaType !== SSE_MEDIA_TYPE || response.body === null) {
-        await response.body?.cancel().catch(() => undefined);
-        return notAnAnswer;
-      }
-      return occurrencesOf(response.body, subscribeOptions.signal);
+      return openSse(response, subscribeOptions.signal, (value) => (isOccurrence(value) ? value : undefined));
     },
   };
+
+  async function openSse<T>(
+    response: Response | CallFailure,
+    signal: AbortSignal | undefined,
+    parse: (value: unknown) => T | undefined,
+  ): Promise<AsyncIterable<T> | CallFailure> {
+    if (!(response instanceof Response)) return response;
+    if (response.status !== 200) {
+      const answer = await read(response, signal);
+      return "status" in answer ? failureOf(answer.body) : answer;
+    }
+    const mediaType = (response.headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase();
+    if (mediaType !== SSE_MEDIA_TYPE || response.body === null) {
+      await response.body?.cancel().catch(() => undefined);
+      return notAnAnswer;
+    }
+    return sseMessagesOf(response.body, signal, parse);
+  }
 }
 
 /** True if the signal aborted. A function, so that TypeScript does not keep a test of the signal from before an await. */
@@ -156,13 +189,6 @@ const isCallFailureKind = (value: unknown): value is CallFailureKind => CALL_FAI
 function failureOf(body: unknown): CallFailure {
   if (isJsonObject(body) && isCallFailureKind(body.kind) && typeof body.message === "string") return callFailure(body.kind, body.message);
   return notAnAnswer;
-}
-
-function availabilityEntry(item: unknown): { readonly id: string; readonly availability: Availability } | undefined {
-  if (!isJsonObject(item) || typeof item.id !== "string") return undefined;
-  if (item.available === true) return { id: item.id, availability: AVAILABLE };
-  if (item.available === false && typeof item.reason === "string") return { id: item.id, availability: unavailable(item.reason) };
-  return undefined;
 }
 
 async function boundedText(response: Response, signal: AbortSignal | undefined): Promise<string | CallFailure> {
@@ -250,7 +276,11 @@ function parseJson(text: string): { readonly value: unknown } | undefined {
   }
 }
 
-async function* occurrencesOf(body: ReadableStream<Uint8Array>, signal: AbortSignal | undefined): AsyncGenerator<Occurrence> {
+async function* sseMessagesOf<T>(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal | undefined,
+  parseNext: (value: unknown) => T | undefined,
+): AsyncGenerator<T> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const parser = new SseParser();
@@ -270,8 +300,9 @@ async function* occurrencesOf(body: ReadableStream<Uint8Array>, signal: AbortSig
       for (const message of parser.push(decoder.decode(chunk.value, { stream: true }))) {
         const data = parseJson(message.data);
         if (message.event === "next") {
-          if (data === undefined || !isOccurrence(data.value)) throw new CallFailureError(notAnAnswer);
-          yield data.value;
+          const parsed = data === undefined ? undefined : parseNext(data.value);
+          if (parsed === undefined) throw new CallFailureError(notAnAnswer);
+          yield parsed;
         } else if (message.event === "complete") {
           return;
         } else if (message.event === "error") {

@@ -14,9 +14,13 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-use crate::facts_generated::{HTTP_WS_SUBPROTOCOL, SSE_MEDIA_TYPE, http_ws_close_codes};
+use crate::facts_generated::{
+    HTTP_CAPABILITIES_STREAM_PATH, HTTP_CAPABILITY_STATE_SUFFIX, HTTP_CAPABILITY_UPDATE_TYPES,
+    HTTP_WS_SUBPROTOCOL, SSE_MEDIA_TYPE, http_ws_close_codes,
+};
 use crate::http_ws::{self, ServerMessage};
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
+use crate::provider::{CapabilityUpdate, CapabilityUpdateStream};
 use crate::remote::OnDrop;
 use crate::subscription::Occurrence;
 
@@ -138,22 +142,29 @@ impl HttpClient {
         if status != 200 {
             return Err(call_failure(&body));
         }
-        let items = body.as_array().ok_or_else(not_an_answer)?;
-        items
-            .iter()
-            .map(|item| {
-                let id = item.get("id").and_then(Value::as_str);
-                let available = item.get("available").and_then(Value::as_bool);
-                let reason = item.get("reason").and_then(Value::as_str);
-                match (id, available, reason) {
-                    (Some(id), Some(true), _) => Ok((id.to_owned(), Availability::Available)),
-                    (Some(id), Some(false), Some(reason)) => {
-                        Ok((id.to_owned(), Availability::unavailable(reason)))
-                    }
-                    _ => Err(not_an_answer()),
-                }
-            })
-            .collect()
+        parse_capability_list(&body)
+    }
+
+    /// Read the current state of a capability in its JSON form: `GET {base}/capabilities/{id}/state`.
+    pub async fn state(&self, id: &str) -> Result<Value, CallFailure> {
+        let path = format!(
+            "/capabilities/{}{HTTP_CAPABILITY_STATE_SUFFIX}",
+            path_segment(id)
+        );
+        let answer = self.send(Method::GET, &path, None, None).await?;
+        let (status, body) = read(answer).await?;
+        if status != 200 {
+            return Err(call_failure(&body));
+        }
+        Ok(body)
+    }
+
+    /// Follow live capability availability and state updates: `GET {base}/capabilities/stream`.
+    pub async fn observe(&self) -> Result<CapabilityUpdateStream, CallFailure> {
+        let body = self
+            .open_sse(Method::GET, HTTP_CAPABILITIES_STREAM_PATH, None, None)
+            .await?;
+        Ok(sse_stream(body, parse_capability_update))
     }
 
     /// Call a capability: `POST {base}/capabilities/{id}`. Drop the future to cancel the call: the client closes the
@@ -202,9 +213,20 @@ impl HttpClient {
             Some(age) => format!("/events/{}?maxAgeMs={age}", path_segment(id)),
             None => format!("/events/{}", path_segment(id)),
         };
-        let answer = self
-            .send(Method::POST, &path, Some(input.to_string()), cursor)
+        let body = self
+            .open_sse(Method::POST, &path, Some(input.to_string()), cursor)
             .await?;
+        Ok(server_sent_events(body))
+    }
+
+    async fn open_sse(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<String>,
+        last_event_id: Option<&str>,
+    ) -> Result<Incoming, CallFailure> {
+        let answer = self.send(method, path, body, last_event_id).await?;
         if answer.status() != 200 {
             let (_, body) = read(answer).await?;
             return Err(call_failure(&body));
@@ -217,7 +239,7 @@ impl HttpClient {
         if !media_type.starts_with(SSE_MEDIA_TYPE) {
             return Err(not_an_answer());
         }
-        Ok(server_sent_events(answer.into_body()))
+        Ok(answer.into_body())
     }
 
     async fn connect(
@@ -671,16 +693,60 @@ fn broken() -> CallFailure {
     CallFailure::new(Kind::Internal, "The connection to the server broke.")
 }
 
-struct Reader {
+fn parse_capability_list(body: &Value) -> Result<Vec<(String, Availability)>, CallFailure> {
+    let items = body.as_array().ok_or_else(not_an_answer)?;
+    items
+        .iter()
+        .map(|item| {
+            let id = item.get("id").and_then(Value::as_str);
+            let available = item.get("available").and_then(Value::as_bool);
+            let reason = item.get("reason").and_then(Value::as_str);
+            match (id, available, reason) {
+                (Some(id), Some(true), _) => Ok((id.to_owned(), Availability::Available)),
+                (Some(id), Some(false), Some(reason)) => {
+                    Ok((id.to_owned(), Availability::unavailable(reason)))
+                }
+                _ => Err(not_an_answer()),
+            }
+        })
+        .collect()
+}
+
+fn parse_capability_update(data: &str) -> Result<CapabilityUpdate, CallFailure> {
+    let body: Value = serde_json::from_str(data).map_err(|_| not_an_answer())?;
+    let update_type = body.get("type").and_then(Value::as_str);
+    if update_type == Some(HTTP_CAPABILITY_UPDATE_TYPES[0]) {
+        let capabilities = body
+            .get("capabilities")
+            .ok_or_else(not_an_answer)
+            .and_then(parse_capability_list)?;
+        return Ok(CapabilityUpdate::Availability(capabilities));
+    }
+    if update_type == Some(HTTP_CAPABILITY_UPDATE_TYPES[1]) {
+        let id = body
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(not_an_answer)?;
+        let value = body.get("value").ok_or_else(not_an_answer)?.clone();
+        return Ok(CapabilityUpdate::State {
+            id: id.to_owned(),
+            value,
+        });
+    }
+    Err(not_an_answer())
+}
+
+struct Reader<T, F> {
     body: Incoming,
     buffer: Vec<u8>,
-    ready: VecDeque<Result<Occurrence, CallFailure>>,
+    ready: VecDeque<Result<T, CallFailure>>,
     event: String,
     data: Vec<String>,
     ended: bool,
+    parse: F,
 }
 
-impl Reader {
+impl<T, F: Fn(&str) -> Result<T, CallFailure>> Reader<T, F> {
     fn lines(&mut self) {
         // A line ends with CR LF, LF or CR. A CR at the end of the buffer waits for the next bytes, which can be its LF.
         while let Some(end) = self
@@ -723,9 +789,7 @@ impl Reader {
         let event = std::mem::take(&mut self.event);
         let data = std::mem::take(&mut self.data).join("\n");
         match event.as_str() {
-            "next" => self
-                .ready
-                .push_back(serde_json::from_str::<Occurrence>(&data).map_err(|_| not_an_answer())),
+            "next" => self.ready.push_back((self.parse)(&data)),
             "complete" => self.ended = true,
             "error" => {
                 let failure = serde_json::from_str::<Value>(&data)
@@ -739,7 +803,10 @@ impl Reader {
     }
 }
 
-fn server_sent_events(body: Incoming) -> BoxStream<'static, Result<Occurrence, CallFailure>> {
+fn sse_stream<T: Send + 'static, F: Fn(&str) -> Result<T, CallFailure> + Send + 'static>(
+    body: Incoming,
+    parse: F,
+) -> BoxStream<'static, Result<T, CallFailure>> {
     let reader = Reader {
         body,
         buffer: Vec::new(),
@@ -747,6 +814,7 @@ fn server_sent_events(body: Incoming) -> BoxStream<'static, Result<Occurrence, C
         event: String::new(),
         data: Vec::new(),
         ended: false,
+        parse,
     };
     futures::stream::unfold(reader, |mut reader| async move {
         loop {
@@ -780,6 +848,12 @@ fn server_sent_events(body: Incoming) -> BoxStream<'static, Result<Occurrence, C
         }
     })
     .boxed()
+}
+
+fn server_sent_events(body: Incoming) -> BoxStream<'static, Result<Occurrence, CallFailure>> {
+    sse_stream(body, |data| {
+        serde_json::from_str::<Occurrence>(data).map_err(|_| not_an_answer())
+    })
 }
 
 #[cfg(test)]
@@ -894,5 +968,49 @@ mod tests {
             assert_eq!(items.len(), 1, "{body:?}: {items:?}");
             assert_eq!(items[0].as_ref().unwrap().event_id, "1");
         }
+    }
+
+    #[tokio::test]
+    async fn state_and_observe_parse_capability_state_and_stream_updates() {
+        let state_base = server(Box::leak(json_answer(r#"{"on":true}"#).into_boxed_str())).await;
+        assert_eq!(
+            HttpClient::new(&state_base)
+                .unwrap()
+                .state("switch.set")
+                .await
+                .unwrap(),
+            json!({ "on": true })
+        );
+
+        let stream_body = concat!(
+            "event: next\ndata: {\"type\":\"availability\",\"capabilities\":[{\"id\":\"a\",\"available\":true},{\"id\":\"b\",\"available\":false,\"reason\":\"off\"}]}\n\n",
+            ":\n\n",
+            "event: next\ndata: {\"type\":\"state\",\"id\":\"a\",\"value\":{\"on\":true}}\n\n",
+            "event: complete\ndata:\n\n"
+        );
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{stream_body}",
+            stream_body.len()
+        );
+        let stream_base = server(Box::leak(answer.into_boxed_str())).await;
+        let stream = HttpClient::new(&stream_base)
+            .unwrap()
+            .observe()
+            .await
+            .expect("observe starts");
+        let updates: Vec<_> = stream.map(Result::unwrap).collect().await;
+        assert_eq!(
+            updates,
+            vec![
+                CapabilityUpdate::Availability(vec![
+                    ("a".to_owned(), Availability::Available),
+                    ("b".to_owned(), Availability::unavailable("off")),
+                ]),
+                CapabilityUpdate::State {
+                    id: "a".to_owned(),
+                    value: json!({ "on": true }),
+                },
+            ]
+        );
     }
 }

@@ -5,6 +5,7 @@ import { isJsonObject } from "@acid-cat/spec-ts";
 import { z } from "zod";
 
 import {
+  AVAILABLE,
   CallFailureError,
   callFailure,
   createSession,
@@ -17,6 +18,7 @@ import {
   forwardRest,
   httpClient,
   httpHandler,
+  installWebMcp,
   lazyProvider,
   lazyProviderWith,
   mcpHandler,
@@ -25,7 +27,7 @@ import {
   runMcpStdio,
   unavailable,
 } from "../src/index.ts";
-import type { AnyCapability, AnyEventDefinition, App, CallFailure, Provider, ProviderCall, Result } from "../src/index.ts";
+import type { AnyCapability, AnyEventDefinition, App, Availability, CallFailure, ModelContext, ModelContextTool, Provider, ProviderCall, Result } from "../src/index.ts";
 import { serve } from "../src/node.ts";
 import { fixture, options, toJsonSchema } from "./fixture.ts";
 import { mcpHeaders } from "./mcp-headers.ts";
@@ -276,7 +278,16 @@ describe("a lazy provider", () => {
 
   test("with refuse gives each call the call failure for that call", async () => {
     let connects = 0;
-    const instead = (call: ProviderCall) => (call.operation === "capabilities" ? "list" : call.operation === "invoke" ? `call ${call.id} with ${JSON.stringify(call.input)}` : `watch ${call.id}`);
+    const instead = (call: ProviderCall) =>
+      call.operation === "capabilities"
+        ? "list"
+        : call.operation === "invoke"
+          ? `call ${call.id} with ${JSON.stringify(call.input)}`
+          : call.operation === "state"
+            ? `state ${call.id}`
+            : call.operation === "observe"
+              ? "observe"
+              : `watch ${call.id}`;
     const provider = lazyProviderWith(
       async () => {
         connects += 1;
@@ -454,5 +465,197 @@ describe("typed calls, handles and event subscriptions on forwarded sessions", (
     assert.deepEqual(emptyOccurrences, [{}]);
     assert.ok(defects.includes("probe.bad.output"));
     assert.ok(defects.includes("probe.bad.event"));
+  });
+});
+
+function statefulApp() {
+  let on = true;
+  const availabilityListeners = new Set<(value: Availability) => void>();
+  const stateListeners = new Set<(value: { readonly on: boolean }) => void>();
+  const set = (next: boolean) => {
+    on = next;
+    const availability = on ? AVAILABLE : unavailable("The switch is off.");
+    availabilityListeners.forEach((listener) => listener(availability));
+    stateListeners.forEach((listener) => listener({ on }));
+  };
+  const app = defineApp({
+    targets: { api: { surfaces: ["http", "webmcp"] } },
+    capabilities: [
+      defineCapability({
+        id: "switch.set",
+        description: "Set the switch.",
+        audience: ["api"],
+        input: z.object({ on: z.boolean() }),
+        state: {
+          schema: z.object({ on: z.boolean() }),
+          source: () => ({
+            getSnapshot: () => ({ on }),
+            subscribe: (listener) => {
+              stateListeners.add(listener);
+              return { unsubscribe: () => stateListeners.delete(listener) };
+            },
+          }),
+        },
+        run: ({ on: next }) => {
+          set(next);
+          return ok(undefined);
+        },
+      }),
+      defineCapability({
+        id: "switch.action",
+        description: "Run while the switch is on.",
+        audience: ["api"],
+        availability: () => ({
+          getSnapshot: () => (on ? AVAILABLE : unavailable("The switch is off.")),
+          subscribe: (listener) => {
+            availabilityListeners.add(listener);
+            return { unsubscribe: () => availabilityListeners.delete(listener) };
+          },
+        }),
+        state: {
+          schema: z.object({ on: z.boolean() }),
+          source: () => ({
+            getSnapshot: () => ({ on }),
+            subscribe: (listener) => {
+              stateListeners.add(listener);
+              return { unsubscribe: () => stateListeners.delete(listener) };
+            },
+          }),
+        },
+        run: () => ok({ ok: true }),
+      }),
+      defineCapability({
+        id: "switch.ping",
+        description: "Stateless capability.",
+        audience: ["api"],
+        run: () => ok({}),
+      }),
+    ],
+  });
+  return { app, set };
+}
+
+async function waitFor(check: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("Timed out waiting for condition.");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+describe("HTTP availability and capability state stream", () => {
+  test("serves state snapshots, live stream updates, keepalive, forbidden origin, and complete on close", async (context) => {
+    const { app, set } = statefulApp();
+    const served = await serve(httpHandler(app, { allowedOrigins: ["https://allowed.example"], target: "api", context: {}, toJsonSchema, keepaliveMs: 40 }), { port: 0 });
+    let closed = false;
+    const closeOnce = async () => {
+      if (closed) return;
+      closed = true;
+      await served.close();
+    };
+    context.after(closeOnce);
+
+    const forbidden = await fetch(`${served.url}/capabilities/stream`, { headers: { Origin: "https://evil.example" } });
+    assert.equal(forbidden.status, 403);
+
+    const client = httpClient(served.url);
+    assert.deepEqual(await client.state?.("switch.set"), { ok: true, value: { on: true } });
+    assert.deepEqual(await client.state?.("switch.ping"), callFailure("unknown-capability", "There is no state for capability switch.ping."));
+    assert.deepEqual(await client.state?.("switch.missing"), callFailure("unknown-capability", "There is no capability switch.missing."));
+
+    const raw = await fetch(`${served.url}/capabilities/stream`);
+    assert.equal(raw.status, 200);
+    assert.equal(raw.headers.get("content-type"), "text/event-stream");
+    assert.equal(raw.headers.get("cache-control"), "no-store");
+    const reader = raw.body?.getReader();
+    assert.ok(reader !== undefined);
+    const decoder = new TextDecoder();
+    let wire = "";
+    const readUntil = async (predicate: (text: string) => boolean) => {
+      while (!predicate(wire)) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        wire += decoder.decode(chunk.value, { stream: true });
+      }
+    };
+    await readUntil((text) => text.includes("\n:\n\n"));
+    assert.ok(wire.includes('"type":"availability"'));
+    assert.ok(wire.includes('"type":"state"'));
+    assert.ok(wire.includes("\n:\n\n"));
+
+    set(false);
+    set(false);
+    await readUntil((text) => text.includes('"available":false'));
+    assert.deepEqual(await client.state?.("switch.action"), { ok: true, value: { on: false } });
+    const unavailableFrames = wire.split("event: next\n").filter((part) => part.includes('"available":false'));
+    assert.equal(unavailableFrames.length, 1);
+
+    const closing = closeOnce();
+    await readUntil((text) => text.includes("event: complete\ndata:\n\n"));
+    await reader.cancel();
+    await closing;
+    assert.ok(wire.includes("event: complete\ndata:\n\n"));
+  });
+
+  test("forwarded session reflects live availability in WebMCP and live state in handle.snapshot without eager connect", async (context) => {
+    const { app } = statefulApp();
+    const served = await serve(httpHandler(app, { allowedOrigins: [], target: "api", context: {}, toJsonSchema }), { port: 0 });
+    context.after(() => served.close());
+
+    let connects = 0;
+    const provider = lazyProvider(async () => {
+      connects += 1;
+      return httpClient(served.url);
+    });
+    const stateSchema = z.object({ on: z.boolean() });
+    const forwarded = defineApp({
+      targets: { api: { surfaces: ["webmcp"] } },
+      capabilities: [
+        forwardCapability({ id: "switch.set", description: "Set the switch.", audience: ["api"], input: z.object({ on: z.boolean() }), state: { schema: stateSchema } }, () => provider),
+        forwardCapability({ id: "switch.action", description: "Run while the switch is on.", audience: ["api"], state: { schema: stateSchema } }, () => provider),
+      ],
+    });
+
+    await using session = createSession(forwarded, { target: "api", context: {}, toJsonSchema });
+    assert.equal(connects, 0);
+
+    const registered = new Map<string, ModelContextTool>();
+    const host: ModelContext = {
+      registerTool(tool, { signal }) {
+        registered.set(tool.name, tool);
+        signal.addEventListener("abort", () => {
+          if (registered.get(tool.name) === tool) registered.delete(tool.name);
+        });
+      },
+    };
+    const installed = installWebMcp(session, { host });
+    assert.ok(installed !== undefined);
+    context.after(() => installed.dispose());
+
+    const seenStates: unknown[] = [];
+    const snapshot = session.handles.get("switch.set")?.snapshot;
+    assert.ok(snapshot !== undefined);
+    const sub = snapshot.subscribe((value) => seenStates.push(value));
+    context.after(() => sub.unsubscribe());
+
+    await waitFor(() => registered.has("switch.action") && seenStates.length > 0);
+    assert.equal(connects, 1);
+    const first = snapshot.getSnapshot();
+    assert.deepEqual(first, { on: true });
+    if (isJsonObject(first)) {
+      const mutable: Record<string, unknown> = first;
+      mutable.on = false;
+    }
+    assert.deepEqual(snapshot.getSnapshot(), { on: true });
+
+    await session.invoke("switch.set", { on: false });
+    await waitFor(() => !registered.has("switch.action"));
+    assert.deepEqual(session.handles.get("switch.action")?.availability.getSnapshot(), unavailable("The switch is off."));
+    assert.deepEqual(snapshot.getSnapshot(), { on: false });
+
+    await session.invoke("switch.set", { on: true });
+    await waitFor(() => registered.has("switch.action"));
+    assert.deepEqual(session.handles.get("switch.action")?.availability.getSnapshot(), AVAILABLE);
+    assert.deepEqual(snapshot.getSnapshot(), { on: true });
   });
 });

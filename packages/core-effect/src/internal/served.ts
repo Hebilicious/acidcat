@@ -1,11 +1,18 @@
 import type { Availability, Outcome } from "@acid-cat/spec-ts";
-import type { Effect, SubscriptionRef } from "effect";
+import type { Effect, Option, SubscriptionRef } from "effect";
 
 import type { Readable } from "../Capability.ts";
 
+export interface ObservedLifecycle {
+  readonly retain: Effect.Effect<void>;
+  readonly release: Effect.Effect<void>;
+}
+
 export interface ServedRefs {
   readonly availability: (id: string) => SubscriptionRef.SubscriptionRef<Availability> | undefined;
+  readonly availabilityLifecycle: (id: string) => ObservedLifecycle | undefined;
   readonly state: (id: string) => Readable<unknown> | undefined;
+  readonly forwardedState: (id: string) => { readonly ref: Readable<Option.Option<unknown>>; readonly lifecycle: ObservedLifecycle } | undefined;
   readonly execute: (id: string, input: unknown) => Effect.Effect<Outcome<unknown, unknown>>;
   readonly serves: (capability: { readonly id: string }) => boolean;
   readonly servesEvent: (event: { readonly id: string }) => boolean;

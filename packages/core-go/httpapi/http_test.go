@@ -325,3 +325,163 @@ func TestCORSPreflightSkipsAuthAndRefusalMergesVary(t *testing.T) {
 		t.Fatalf("expected 1 context call, got %d", calls)
 	}
 }
+
+type switchInput struct {
+	On bool `json:"on"`
+}
+
+type switchState struct {
+	On bool `json:"on"`
+}
+
+func TestHTTPAvailabilityAndCapabilityStateStream(t *testing.T) {
+	type appCtx struct {
+		avail *acidcat.Watch[acidcat.Availability]
+		state *acidcat.Watch[switchState]
+	}
+	availWatch := acidcat.NewWatch(acidcat.Available())
+	stateWatch := acidcat.NewWatch(switchState{On: true})
+	set := func(on bool) {
+		if on {
+			availWatch.Set(acidcat.Available())
+		} else {
+			availWatch.Set(acidcat.Unavailable("The switch is off."))
+		}
+		stateWatch.Set(switchState{On: on})
+	}
+
+	app, err := acidcat.NewApp[appCtx]().
+		Title("Switch").
+		Target("api", "http").
+		Capability(
+			acidcat.WithState(
+				acidcat.NewCapability[appCtx, switchInput, map[string]any, acidcat.NoFailure]("switch.set", "Set the switch.").
+					Audience("api"),
+				func(ctx appCtx) *acidcat.Watcher[switchState] { return ctx.state.Subscribe() },
+			).Run(func(_ context.Context, in switchInput, _ *acidcat.Call[appCtx, acidcat.NoFailure]) (map[string]any, error) {
+				set(in.On)
+				return map[string]any{"on": in.On}, nil
+			}),
+		).
+		Capability(
+			acidcat.WithState(
+				acidcat.NewCapability[appCtx, acidcat.NoInput, map[string]any, acidcat.NoFailure]("switch.action", "Run while on.").
+					Audience("api").
+					Availability(func(ctx appCtx) *acidcat.Watcher[acidcat.Availability] { return ctx.avail.Subscribe() }),
+				func(ctx appCtx) *acidcat.Watcher[switchState] { return ctx.state.Subscribe() },
+			).Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[appCtx, acidcat.NoFailure]) (map[string]any, error) {
+				return map[string]any{"ok": true}, nil
+			}),
+		).
+		Capability(
+			acidcat.NewCapability[appCtx, acidcat.NoInput, map[string]any, acidcat.NoFailure]("switch.ping", "Stateless.").
+				Audience("api").
+				Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[appCtx, acidcat.NoFailure]) (map[string]any, error) {
+					return map[string]any{}, nil
+				}),
+		).
+		Build()
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+
+	surface := httpapi.NewSurface(app, appCtx{avail: availWatch, state: stateWatch}, httpapi.Options{
+		AllowedOrigins: []string{"https://allowed.example"},
+		Target:         "api",
+		Keepalive:      40 * time.Millisecond,
+	})
+	srv, err := remote.Serve("127.0.0.1:0", []remote.Route{{Prefix: "/", Handler: surface}})
+	if err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	closed := false
+	closeOnce := func() {
+		if !closed {
+			closed = true
+			srv.Close()
+		}
+	}
+	defer closeOnce()
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL()+"/capabilities/stream", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("forbidden origin request: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", resp.StatusCode)
+	}
+
+	client, err := httpapi.NewClient(srv.URL())
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	val, cf := client.StateValue(context.Background(), "switch.set")
+	if cf != nil || val.(map[string]any)["on"] != true {
+		t.Fatalf("expected state {on:true}, got val=%+v cf=%+v", val, cf)
+	}
+	if _, cf := client.StateValue(context.Background(), "switch.ping"); cf == nil || cf.Kind != acidcat.KindUnknownCapability {
+		t.Fatalf("expected unknown-capability for stateless capability, got %+v", cf)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	updates, cf := client.Observe(ctx)
+	if cf != nil {
+		t.Fatalf("Observe: %+v", cf)
+	}
+	defer updates.Cancel()
+
+	first, ok, err := updates.Next(ctx)
+	if err != nil || !ok || first.Type != "availability" || len(first.Capabilities) != 3 {
+		t.Fatalf("expected initial availability update, got %+v ok=%v err=%v", first, ok, err)
+	}
+	second, ok, err := updates.Next(ctx)
+	if err != nil || !ok || second.Type != "state" || second.ID != "switch.set" {
+		t.Fatalf("expected initial state for switch.set, got %+v ok=%v err=%v", second, ok, err)
+	}
+	third, ok, err := updates.Next(ctx)
+	if err != nil || !ok || third.Type != "state" || third.ID != "switch.action" {
+		t.Fatalf("expected initial state for switch.action, got %+v ok=%v err=%v", third, ok, err)
+	}
+
+	set(false)
+	set(false)
+	seenUnavailable := false
+	seenFalseState := false
+	for !seenUnavailable || !seenFalseState {
+		u, ok, err := updates.Next(ctx)
+		if err != nil || !ok {
+			t.Fatalf("expected live update, got ok=%v err=%v", ok, err)
+		}
+		if u.Type == "availability" {
+			for _, item := range u.Capabilities {
+				if item.ID == "switch.action" && !item.Availability.Available {
+					seenUnavailable = true
+				}
+			}
+		} else if u.Type == "state" && u.ID == "switch.set" {
+			if m, ok := u.Value.(map[string]any); ok && m["on"] == false {
+				seenFalseState = true
+			}
+		}
+	}
+
+	val, cf = client.StateValue(context.Background(), "switch.action")
+	if cf != nil || val.(map[string]any)["on"] != false {
+		t.Fatalf("expected unavailable capability state {on:false}, got val=%+v cf=%+v", val, cf)
+	}
+
+	go closeOnce()
+	for {
+		_, ok, err := updates.Next(ctx)
+		if err != nil {
+			t.Fatalf("expected clean complete on server close, got err=%v", err)
+		}
+		if !ok {
+			break
+		}
+	}
+}

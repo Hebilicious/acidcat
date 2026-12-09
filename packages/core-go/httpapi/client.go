@@ -167,23 +167,7 @@ func (c *Client) send(ctx context.Context, method, path string, body []byte, las
 	return resp, nil
 }
 
-func (c *Client) Capabilities(ctx context.Context) ([]acidcat.CapabilityAvailability, *acidcat.CallFailure) {
-	if ctx.Err() != nil {
-		return nil, acidcat.CancelledCallFailure()
-	}
-	resp, cf := c.send(ctx, http.MethodGet, "/capabilities", nil, "")
-	if cf != nil {
-		return nil, cf
-	}
-	defer resp.Body.Close()
-
-	status, body, cf := readJSONResponse(ctx, resp)
-	if cf != nil {
-		return nil, cf
-	}
-	if status != http.StatusOK {
-		return nil, parseCallFailure(body)
-	}
+func parseCapabilityList(body any) ([]acidcat.CapabilityAvailability, *acidcat.CallFailure) {
 	items, ok := body.([]any)
 	if !ok {
 		return nil, notAnAnswer()
@@ -210,6 +194,125 @@ func (c *Client) Capabilities(ctx context.Context) ([]acidcat.CapabilityAvailabi
 		}
 	}
 	return out, nil
+}
+
+func parseCapabilityUpdate(data string) (acidcat.CapabilityUpdate, *acidcat.CallFailure) {
+	var raw any
+	if err := json.Unmarshal([]byte(data), &raw); err != nil {
+		return acidcat.CapabilityUpdate{}, notAnAnswer()
+	}
+	obj, ok := raw.(map[string]any)
+	if !ok {
+		return acidcat.CapabilityUpdate{}, notAnAnswer()
+	}
+	updateType, _ := obj["type"].(string)
+	if updateType == facts.HTTPCapabilityUpdateTypes[0] {
+		caps, cf := parseCapabilityList(obj["capabilities"])
+		if cf != nil {
+			return acidcat.CapabilityUpdate{}, cf
+		}
+		return acidcat.CapabilityUpdate{Type: updateType, Capabilities: caps}, nil
+	}
+	if updateType == facts.HTTPCapabilityUpdateTypes[1] {
+		id, okID := obj["id"].(string)
+		value, hasValue := obj["value"]
+		if !okID || !hasValue {
+			return acidcat.CapabilityUpdate{}, notAnAnswer()
+		}
+		return acidcat.CapabilityUpdate{Type: updateType, ID: id, Value: value}, nil
+	}
+	return acidcat.CapabilityUpdate{}, notAnAnswer()
+}
+
+func (c *Client) Capabilities(ctx context.Context) ([]acidcat.CapabilityAvailability, *acidcat.CallFailure) {
+	if ctx.Err() != nil {
+		return nil, acidcat.CancelledCallFailure()
+	}
+	resp, cf := c.send(ctx, http.MethodGet, "/capabilities", nil, "")
+	if cf != nil {
+		return nil, cf
+	}
+	defer resp.Body.Close()
+
+	status, body, cf := readJSONResponse(ctx, resp)
+	if cf != nil {
+		return nil, cf
+	}
+	if status != http.StatusOK {
+		return nil, parseCallFailure(body)
+	}
+	return parseCapabilityList(body)
+}
+
+func (c *Client) StateValue(ctx context.Context, id string) (any, *acidcat.CallFailure) {
+	if ctx.Err() != nil {
+		return nil, acidcat.CancelledCallFailure()
+	}
+	resp, cf := c.send(ctx, http.MethodGet, "/capabilities/"+pathSegment(id)+facts.HTTPCapabilityStateSuffix, nil, "")
+	if cf != nil {
+		return nil, cf
+	}
+	defer resp.Body.Close()
+
+	status, body, cf := readJSONResponse(ctx, resp)
+	if cf != nil {
+		return nil, cf
+	}
+	if status != http.StatusOK {
+		return nil, parseCallFailure(body)
+	}
+	return body, nil
+}
+
+func (c *Client) openSSE(ctx context.Context, method, path string, body []byte, lastEventID string) (*http.Response, context.Context, context.CancelFunc, *acidcat.CallFailure) {
+	streamCtx, streamCancel := context.WithCancel(ctx)
+	resp, cf := c.send(streamCtx, method, path, body, lastEventID)
+	if cf != nil {
+		streamCancel()
+		return nil, nil, nil, cf
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		_, parsed, rcf := readJSONResponse(streamCtx, resp)
+		streamCancel()
+		if rcf != nil {
+			return nil, nil, nil, rcf
+		}
+		return nil, nil, nil, parseCallFailure(parsed)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), facts.SSEMediaType) {
+		_ = resp.Body.Close()
+		streamCancel()
+		return nil, nil, nil, notAnAnswer()
+	}
+	return resp, streamCtx, streamCancel, nil
+}
+
+func (c *Client) Observe(ctx context.Context) (*acidcat.CapabilityUpdates, *acidcat.CallFailure) {
+	if ctx.Err() != nil {
+		return nil, acidcat.CancelledCallFailure()
+	}
+	resp, streamCtx, streamCancel, cf := c.openSSE(ctx, http.MethodGet, facts.HTTPCapabilitiesStreamPath, nil, "")
+	if cf != nil {
+		return nil, cf
+	}
+	updates, push, end := acidcat.NewCapabilityUpdates(func() {
+		streamCancel()
+		_ = resp.Body.Close()
+	})
+	go func() {
+		defer resp.Body.Close()
+		defer streamCancel()
+		readSSEMessages(streamCtx, resp.Body, func(data string) *acidcat.CallFailure {
+			update, ucf := parseCapabilityUpdate(data)
+			if ucf != nil {
+				return ucf
+			}
+			push(update)
+			return nil
+		}, end)
+	}()
+	return updates, nil
 }
 
 func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outcome {
@@ -279,26 +382,9 @@ func (c *Client) Subscribe(ctx context.Context, id string, input any, options ac
 	if err != nil {
 		return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error())
 	}
-	streamCtx, streamCancel := context.WithCancel(ctx)
-
-	resp, cf := c.send(streamCtx, http.MethodPost, path, rawBody, options.Cursor)
+	resp, streamCtx, streamCancel, cf := c.openSSE(ctx, http.MethodPost, path, rawBody, options.Cursor)
 	if cf != nil {
-		streamCancel()
 		return nil, cf
-	}
-	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
-		_, body, rcf := readJSONResponse(streamCtx, resp)
-		streamCancel()
-		if rcf != nil {
-			return nil, rcf
-		}
-		return nil, parseCallFailure(body)
-	}
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), facts.SSEMediaType) {
-		_ = resp.Body.Close()
-		streamCancel()
-		return nil, notAnAnswer()
 	}
 
 	occ, push, end, markEnded := acidcat.NewOccurrencesFromForward(func() {
@@ -318,6 +404,17 @@ func (c *Client) Subscribe(ctx context.Context, id string, input any, options ac
 
 func readSSEStream(ctx context.Context, body io.Reader, push func(acidcat.Occurrence, int), end func(*acidcat.CallFailure)) {
 	const limit = 1 << 20
+	readSSEMessages(ctx, body, func(data string) *acidcat.CallFailure {
+		var occ acidcat.Occurrence
+		if err := json.Unmarshal([]byte(data), &occ); err != nil {
+			return notAnAnswer()
+		}
+		push(occ, limit)
+		return nil
+	}, end)
+}
+
+func readSSEMessages(ctx context.Context, body io.Reader, onNext func(string) *acidcat.CallFailure, end func(*acidcat.CallFailure)) {
 	var buf []byte
 	var eventName string
 	var dataLines []string
@@ -330,13 +427,10 @@ func readSSEStream(ctx context.Context, body io.Reader, push func(acidcat.Occurr
 		dataLines = nil
 		switch ev {
 		case "next":
-			var occ acidcat.Occurrence
-			if err := json.Unmarshal([]byte(data), &occ); err != nil {
-				end(notAnAnswer())
+			if cf := onNext(data); cf != nil {
+				end(cf)
 				ended = true
-				return
 			}
-			push(occ, limit)
 		case "complete":
 			end(nil)
 			ended = true

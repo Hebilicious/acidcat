@@ -10,9 +10,13 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::app::Application;
-use crate::facts_generated::{HTTP_CORS_ALLOW_METHODS, HTTP_CORS_DEFAULT_ALLOW_HEADERS};
+use crate::facts_generated::{
+    HTTP_CAPABILITIES_STREAM_PATH, HTTP_CAPABILITY_STATE_SUFFIX, HTTP_CAPABILITY_UPDATE_TYPES,
+    HTTP_CORS_ALLOW_METHODS, HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+};
 use crate::http_ws;
-use crate::outcome::{CallFailure, Kind, Outcome};
+use crate::outcome::{Availability, CallFailure, Kind, Outcome};
+use crate::provider::CapabilityUpdate;
 #[cfg(feature = "native")]
 use crate::remote::close_with_server;
 use crate::remote::{
@@ -195,25 +199,31 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
         let guard = OnDrop(move || close.close());
 
         if parts.method == Method::GET {
+            if path == "/capabilities" {
+                let listed = session.capabilities(&CancellationToken::new()).await;
+                return json_response(200, &listed_capabilities_json(&listed));
+            }
+            if path == HTTP_CAPABILITIES_STREAM_PATH {
+                #[cfg(feature = "native")]
+                close_with_server(&parts, &session);
+                let updates = match session.observe(&CancellationToken::new()).await {
+                    Ok(updates) => updates,
+                    Err(failure) => return failure_response(&failure),
+                };
+                return sse_body(updates, guard, options.keepalive, sse_capability_message);
+            }
+            if let Some(rest) = path.strip_prefix("/capabilities/")
+                && let Some(encoded) = rest.strip_suffix(HTTP_CAPABILITY_STATE_SUFFIX)
+            {
+                let Some(id) = percent_decode(encoded) else {
+                    return no_route();
+                };
+                return match session.state_value(&id, &CancellationToken::new()).await {
+                    Ok(value) => json_response(200, &value),
+                    Err(failure) => failure_response(&failure),
+                };
+            }
             return match path.as_str() {
-                "/capabilities" => {
-                    let entries: Vec<Value> = session
-                        .capability_ids()
-                        .iter()
-                        .map(|id| {
-                            let mut entry = serde_json::Map::new();
-                            entry.insert("id".into(), json!(id));
-                            entry.extend(
-                                session
-                                    .availability(id)
-                                    .map(|availability| availability.members())
-                                    .unwrap_or_default(),
-                            );
-                            Value::Object(entry)
-                        })
-                        .collect();
-                    json_response(200, &Value::Array(entries))
-                }
                 "/events" => json_response(
                     200,
                     &Value::Array(
@@ -286,43 +296,11 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
                     Ok(occurrences) => occurrences,
                     Err(failure) => return failure_response(&failure),
                 };
-                #[cfg(feature = "native")]
-                let stream = {
-                    let mut occurrences = occurrences;
-                    let keepalive = options.keepalive;
-                    async_stream(move |sender| async move {
-                        let _guard = guard;
-                        loop {
-                            let next =
-                                match tokio::time::timeout(keepalive, occurrences.next()).await {
-                                    Err(_) => {
-                                        if sender.send(":\n\n".to_owned()).await.is_err() {
-                                            return;
-                                        }
-                                        continue;
-                                    }
-                                    Ok(next) => next,
-                                };
-                            let (message, last) = sse_event_message(next);
-                            if sender.send(message).await.is_err() || last {
-                                return;
-                            }
-                        }
-                    })
-                };
-                #[cfg(not(feature = "native"))]
-                let stream = futures::stream::unfold(
-                    (occurrences, guard, false),
-                    |(mut occurrences, guard, done)| async move {
-                        if done {
-                            return None;
-                        }
-                        let (message, last) = sse_event_message(occurrences.next().await);
-                        Some((message, (occurrences, guard, last)))
-                    },
-                )
+                let updates = futures::stream::unfold(occurrences, |mut occurrences| async move {
+                    occurrences.next().await.map(|item| (item, occurrences))
+                })
                 .boxed();
-                sse_response(stream)
+                sse_body(updates, guard, options.keepalive, sse_event_message)
             }
         }
     }
@@ -335,22 +313,104 @@ impl<C: Send + Sync + 'static> Handler for HttpSurface<C> {
     }
 }
 
-fn sse_event_message(next: Option<Result<Occurrence, CallFailure>>) -> (String, bool) {
+fn listed_capabilities_json(items: &[(String, Availability)]) -> Value {
+    Value::Array(
+        items
+            .iter()
+            .map(|(id, availability)| {
+                let mut entry = serde_json::Map::new();
+                entry.insert("id".into(), json!(id));
+                entry.extend(availability.members());
+                Value::Object(entry)
+            })
+            .collect(),
+    )
+}
+
+fn sse_frame<T>(next: Option<Result<T, CallFailure>>, format: fn(T) -> String) -> (String, bool) {
     match next {
         None => (sse_message(Some("complete"), None, ""), true),
         Some(Err(failure)) => (
             sse_message(Some("error"), None, &failure.to_json().to_string()),
             true,
         ),
-        Some(Ok(occurrence)) => (
-            sse_message(
-                Some("next"),
-                occurrence.cursor.as_deref(),
-                &occurrence.to_json().to_string(),
-            ),
-            false,
+        Some(Ok(item)) => (format(item), false),
+    }
+}
+
+fn sse_body<T: Send + 'static>(
+    items: futures::stream::BoxStream<'static, Result<T, CallFailure>>,
+    guard: OnDrop<impl FnMut() + Send + 'static>,
+    #[cfg_attr(not(feature = "native"), allow(unused_variables))] keepalive: Duration,
+    format: fn(T) -> String,
+) -> Response<ResponseBody> {
+    #[cfg(feature = "native")]
+    let stream = {
+        let mut items = items;
+        async_stream(move |sender| async move {
+            let _guard = guard;
+            loop {
+                let next = match tokio::time::timeout(keepalive, items.next()).await {
+                    Err(_) => {
+                        if sender.send(":\n\n".to_owned()).await.is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                    Ok(next) => next,
+                };
+                let (message, last) = sse_frame(next, format);
+                if sender.send(message).await.is_err() || last {
+                    return;
+                }
+            }
+        })
+    };
+    #[cfg(not(feature = "native"))]
+    let stream = futures::stream::unfold(
+        (items, guard, false),
+        move |(mut items, guard, done)| async move {
+            if done {
+                return None;
+            }
+            let (message, last) = sse_frame(items.next().await, format);
+            Some((message, (items, guard, last)))
+        },
+    )
+    .boxed();
+    sse_response(stream)
+}
+
+fn sse_capability_message(update: CapabilityUpdate) -> String {
+    match update {
+        CapabilityUpdate::Availability(capabilities) => sse_message(
+            Some("next"),
+            None,
+            &json!({
+                "type": HTTP_CAPABILITY_UPDATE_TYPES[0],
+                "capabilities": listed_capabilities_json(&capabilities),
+            })
+            .to_string(),
+        ),
+        CapabilityUpdate::State { id, value } => sse_message(
+            Some("next"),
+            None,
+            &json!({
+                "type": HTTP_CAPABILITY_UPDATE_TYPES[1],
+                "id": id,
+                "value": value,
+            })
+            .to_string(),
         ),
     }
+}
+
+fn sse_event_message(occurrence: Occurrence) -> String {
+    sse_message(
+        Some("next"),
+        occurrence.cursor.as_deref(),
+        &occurrence.to_json().to_string(),
+    )
 }
 
 #[cfg(feature = "native")]

@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
 
 use futures::FutureExt;
+use futures::stream::{BoxStream, StreamExt, select_all};
 use serde_json::Value;
 #[cfg(feature = "native")]
 use tokio::sync::mpsc;
@@ -15,8 +16,9 @@ use crate::app::{
     Application, Dispatch, EventSource, ServedCapability, ServedEvent, StateWatch, call,
     subscription,
 };
+use crate::facts_generated::MISSING_CAPABILITY_MESSAGE;
 use crate::outcome::{Availability, CallFailure, Defect, Kind, Outcome};
-use crate::provider::Provider;
+use crate::provider::{CapabilityUpdate, CapabilityUpdateStream, Provider};
 use crate::subscription::{INTERNAL_MESSAGE, Occurrences, Parts, prepare};
 
 /// The number of occurrences that each subscription keeps for a client that reads slowly, if the surface gives no
@@ -214,6 +216,261 @@ impl<C: Send + Sync + 'static> Session<C> {
         Some(StateWatch::new(source(&self.inner.context)))
     }
 
+    /// Read the current state of a capability in its JSON form, including forwarded stateful capabilities.
+    pub async fn state_value(
+        &self,
+        id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Value, CallFailure> {
+        if self.inner.closing.is_cancelled() || cancel.is_cancelled() {
+            return Err(CallFailure::cancelled());
+        }
+        let Some(served) = self.inner.capabilities.get(id) else {
+            return Err(CallFailure::new(
+                Kind::UnknownCapability,
+                format!("There is no capability {id}."),
+            ));
+        };
+        match &served.capability.definition.run {
+            Dispatch::Forward(provider) => {
+                if served.capability.definition.state.is_none() {
+                    return Err(CallFailure::new(
+                        Kind::UnknownCapability,
+                        format!("There is no state for capability {id}."),
+                    ));
+                }
+                let provider = provider(&self.inner.context);
+                let token = self.inner.closing.child_token();
+                let _cancel_with_caller = cancel_when_cancelled(cancel, token.clone());
+                provider.state(id, &token).await
+            }
+            Dispatch::Local(_) => {
+                let Some(watch) = self.state(id) else {
+                    return Err(CallFailure::new(
+                        Kind::UnknownCapability,
+                        format!("There is no state for capability {id}."),
+                    ));
+                };
+                Ok(watch.snapshot())
+            }
+        }
+    }
+
+    /// Follow live capability availability and state updates of the target
+    /// (`spec/surfaces/http.md#availability-and-state`).
+    pub async fn observe(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<CapabilityUpdateStream, CallFailure> {
+        if self.inner.closing.is_cancelled() || cancel.is_cancelled() {
+            return Err(CallFailure::cancelled());
+        }
+
+        enum Signal {
+            LocalAvailability,
+            LocalState(String, Value),
+            Forwarded(usize, Result<CapabilityUpdate, CallFailure>),
+        }
+
+        let stream_cancel = self.inner.closing.child_token();
+        let cancel_guard = cancel_when_cancelled(cancel, stream_cancel.clone());
+        let mut streams: Vec<BoxStream<'static, Signal>> = Vec::new();
+        let mut local_states: Vec<(String, Value)> = Vec::new();
+        let mut forwarded_providers: Vec<(Arc<dyn Provider>, Vec<String>, HashSet<String>)> =
+            Vec::new();
+
+        for id in &self.inner.capability_ids {
+            let Some(served) = self.inner.capabilities.get(id) else {
+                continue;
+            };
+            match &served.capability.definition.run {
+                Dispatch::Local(_) => {
+                    if let Some(rx) = served.availability.clone() {
+                        streams.push(
+                            futures::stream::unfold(rx, |mut rx| async move {
+                                rx.changed().await.ok()?;
+                                Some((Signal::LocalAvailability, rx))
+                            })
+                            .boxed(),
+                        );
+                    }
+                    if let Some(watch) = self.state(id) {
+                        let initial = watch.snapshot();
+                        local_states.push((id.clone(), initial));
+                        let state_id = id.clone();
+                        streams.push(
+                            futures::stream::unfold(
+                                (watch, state_id),
+                                |(mut watch, state_id)| async move {
+                                    if !watch.changed().await {
+                                        return None;
+                                    }
+                                    let value = watch.snapshot();
+                                    Some((
+                                        Signal::LocalState(state_id.clone(), value),
+                                        (watch, state_id),
+                                    ))
+                                },
+                            )
+                            .boxed(),
+                        );
+                    }
+                }
+                Dispatch::Forward(provider_of) => {
+                    let provider = provider_of(&self.inner.context);
+                    if !provider.supports_observe() {
+                        continue;
+                    }
+                    let has_state = served.capability.definition.state.is_some();
+                    if let Some((_, ids, state_ids)) =
+                        forwarded_providers.iter_mut().find(|(each, _, _)| {
+                            std::ptr::addr_eq(Arc::as_ptr(each), Arc::as_ptr(&provider))
+                        })
+                    {
+                        ids.push(id.clone());
+                        if has_state {
+                            state_ids.insert(id.clone());
+                        }
+                    } else {
+                        let mut state_ids = HashSet::new();
+                        if has_state {
+                            state_ids.insert(id.clone());
+                        }
+                        forwarded_providers.push((provider, vec![id.clone()], state_ids));
+                    }
+                }
+            }
+        }
+
+        let mut forwarded_ids_by_provider: Vec<(Vec<String>, HashSet<String>)> = Vec::new();
+        for (provider, ids, state_ids) in forwarded_providers {
+            let index = forwarded_ids_by_provider.len();
+            if let Ok(upstream) = provider.observe(&stream_cancel).await {
+                streams.push(
+                    upstream
+                        .map(move |item| Signal::Forwarded(index, item))
+                        .boxed(),
+                );
+            }
+            forwarded_ids_by_provider.push((ids, state_ids));
+        }
+
+        let session = self.clone();
+        let forwarded_availabilities: HashMap<String, Availability> = HashMap::new();
+        let initial_availability = current_availabilities(&session, &forwarded_availabilities);
+        let mut queued = VecDeque::new();
+        queued.push_back(Ok(CapabilityUpdate::Availability(
+            initial_availability.clone(),
+        )));
+
+        struct State<C> {
+            session: Session<C>,
+            stream_cancel: CancellationToken,
+            _cancel_guard: Pin<Box<WaitForCancellationFutureOwned>>,
+            merged: futures::stream::SelectAll<BoxStream<'static, Signal>>,
+            has_sources: bool,
+            queued: VecDeque<Result<CapabilityUpdate, CallFailure>>,
+            forwarded_ids_by_provider: Vec<(Vec<String>, HashSet<String>)>,
+            forwarded_availabilities: HashMap<String, Availability>,
+            last_availability: Vec<(String, Availability)>,
+            last_state: HashMap<String, String>,
+        }
+
+        impl<C: Send + Sync + 'static> State<C> {
+            fn push_availability(&mut self) {
+                let current = current_availabilities(&self.session, &self.forwarded_availabilities);
+                if current != self.last_availability {
+                    self.last_availability = current.clone();
+                    self.queued
+                        .push_back(Ok(CapabilityUpdate::Availability(current)));
+                }
+            }
+
+            fn push_state(&mut self, id: String, value: Value) {
+                let key = value.to_string();
+                if self.last_state.get(&id).map(String::as_str) != Some(key.as_str()) {
+                    self.last_state.insert(id.clone(), key);
+                    self.queued
+                        .push_back(Ok(CapabilityUpdate::State { id, value }));
+                }
+            }
+        }
+
+        let has_sources = !streams.is_empty();
+        let mut state = State {
+            session,
+            stream_cancel,
+            _cancel_guard: cancel_guard,
+            merged: select_all(streams),
+            has_sources,
+            queued,
+            forwarded_ids_by_provider,
+            forwarded_availabilities,
+            last_availability: initial_availability,
+            last_state: HashMap::new(),
+        };
+        for (id, value) in local_states {
+            state.push_state(id, value);
+        }
+
+        Ok(futures::stream::unfold(state, |mut state| async move {
+            loop {
+                if let Some(next) = state.queued.pop_front() {
+                    return Some((next, state));
+                }
+                if state.stream_cancel.is_cancelled() {
+                    return None;
+                }
+                if !state.has_sources {
+                    state.stream_cancel.cancelled().await;
+                    return None;
+                }
+                let signal = tokio::select! {
+                    biased;
+                    () = state.stream_cancel.cancelled() => return None,
+                    signal = state.merged.next() => signal,
+                };
+                let Some(signal) = signal else {
+                    state.has_sources = false;
+                    continue;
+                };
+                match signal {
+                    Signal::LocalAvailability => state.push_availability(),
+                    Signal::LocalState(id, value) => state.push_state(id, value),
+                    Signal::Forwarded(index, Ok(CapabilityUpdate::Availability(items))) => {
+                        let by_id: HashMap<&str, &Availability> = items
+                            .iter()
+                            .map(|(id, availability)| (id.as_str(), availability))
+                            .collect();
+                        if let Some((ids, _)) = state.forwarded_ids_by_provider.get(index) {
+                            for id in ids {
+                                let next = by_id
+                                    .get(id.as_str())
+                                    .map(|availability| (*availability).clone())
+                                    .unwrap_or_else(|| {
+                                        Availability::unavailable(MISSING_CAPABILITY_MESSAGE)
+                                    });
+                                state.forwarded_availabilities.insert(id.clone(), next);
+                            }
+                        }
+                        state.push_availability();
+                    }
+                    Signal::Forwarded(index, Ok(CapabilityUpdate::State { id, value })) => {
+                        let allowed = state
+                            .forwarded_ids_by_provider
+                            .get(index)
+                            .is_some_and(|(_, state_ids)| state_ids.contains(&id));
+                        if allowed {
+                            state.push_state(id, value);
+                        }
+                    }
+                    Signal::Forwarded(_, Err(_)) => {}
+                }
+            }
+        })
+        .boxed())
+    }
+
     /// The token that is cancelled when the session starts to close.
     pub fn closing(&self) -> &CancellationToken {
         &self.inner.closing
@@ -317,10 +574,12 @@ impl<C: Send + Sync + 'static> Session<C> {
                 format!("There is no capability {id}."),
             ));
         };
-        if let Some(Availability::Unavailable { reason }) = self.availability(id) {
+        let capability = &served.capability;
+        if matches!(capability.definition.run, Dispatch::Local(_))
+            && let Some(Availability::Unavailable { reason }) = self.availability(id)
+        {
             return Outcome::CallFailure(CallFailure::new(Kind::Unavailable, reason));
         }
-        let capability = &served.capability;
         if let Some(issues) = capability
             .input
             .as_ref()
@@ -567,4 +826,22 @@ impl<C: Send + Sync + 'static> Session<C> {
             })
         }))
     }
+}
+
+fn current_availabilities<C: Send + Sync + 'static>(
+    session: &Session<C>,
+    forwarded: &HashMap<String, Availability>,
+) -> Vec<(String, Availability)> {
+    session
+        .capability_ids()
+        .iter()
+        .map(|id| {
+            let availability = forwarded
+                .get(id)
+                .cloned()
+                .or_else(|| session.availability(id))
+                .unwrap_or(Availability::Available);
+            (id.clone(), availability)
+        })
+        .collect()
 }

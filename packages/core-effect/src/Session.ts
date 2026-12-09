@@ -1,7 +1,8 @@
 import { derivedFrom, isServedFrom } from "@acid-cat/shared-ts/forward";
-import { AVAILABLE, callFailure, occurrenceOf, targetCatalog, unavailable } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogDocument, Emitted, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
-import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, FiberSet, Queue, Ref, Schema, Scope, Stream, SubscriptionRef } from "effect";
+import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
+import { AVAILABLE, callFailure, MISSING_CAPABILITY_MESSAGE, occurrenceOf, sameAvailability, targetCatalog, unavailable } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
+import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, FiberSet, Option, Queue, Ref, Result, Schema, Scope, Stream, SubscriptionRef } from "effect";
 
 import * as App from "./App.ts";
 import type * as Capability from "./Capability.ts";
@@ -12,6 +13,7 @@ import { AnyObject } from "./internal/schemas.ts";
 import type { Listed, Shape } from "./Provider.ts";
 import { resumeIssue } from "./internal/resume.ts";
 import { register } from "./internal/served.ts";
+import type { ObservedLifecycle } from "./internal/served.ts";
 
 /**
  * The target of the session that runs the effect (spec/invocation.md#sessions). The work of a capability, its
@@ -105,6 +107,9 @@ export interface Session<R = never> extends Shape {
    * target.
    */
   readonly state: (id: string) => Stream.Stream<unknown>;
+  /** Read the current state of a capability in its JSON form. */
+  readonly readState: (id: string) => Effect.Effect<unknown, CallFailed>;
+  readonly observe: Effect.Effect<Stream.Stream<CapabilityUpdate, CallFailed>, CallFailed, Scope.Scope>;
   /** A call with an input that is not trusted. The outcome is in its JSON form. This effect never fails. */
   readonly invoke: (id: string, input: unknown) => Effect.Effect<Outcome<unknown, unknown>>;
   /**
@@ -170,7 +175,111 @@ interface Served<R> {
   readonly capability: Capability.Any<R>;
   readonly availability: SubscriptionRef.SubscriptionRef<Availability> | undefined;
   readonly state: { readonly value: Capability.Readable<unknown>; readonly schema: Capability.AnySchema } | undefined;
+  readonly forwardedObserver: ForwardedObserver | undefined;
+  readonly forwardedState: SubscriptionRef.SubscriptionRef<Option.Option<unknown>> | undefined;
 }
+
+interface ForwardedObserver {
+  readonly registerAvailability: (id: string) => Effect.Effect<SubscriptionRef.SubscriptionRef<Availability>>;
+  readonly registerState: (id: string) => Effect.Effect<SubscriptionRef.SubscriptionRef<Option.Option<unknown>>>;
+  readonly lifecycle: ObservedLifecycle;
+  readonly stop: Effect.Effect<void>;
+}
+
+const makeForwardedObserver = (
+  provider: Shape,
+  running: FiberSet.FiberSet<unknown, unknown>,
+  closed: Ref.Ref<boolean>,
+): ForwardedObserver => {
+  const availabilityRefs = new Map<string, SubscriptionRef.SubscriptionRef<Availability>>();
+  const stateRefs = new Map<string, SubscriptionRef.SubscriptionRef<Option.Option<unknown>>>();
+  let subscribers = 0;
+  let active: Fiber.Fiber<unknown, unknown> | undefined;
+
+  const apply = (update: CapabilityUpdate): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      if (update.type === "availability") {
+        const byId = new Map<string, Availability>();
+        for (const item of update.capabilities) {
+          byId.set(item.id, item.available ? AVAILABLE : unavailable(item.reason));
+        }
+        for (const [id, ref] of availabilityRefs) {
+          const next = byId.get(id) ?? unavailable(MISSING_CAPABILITY_MESSAGE);
+          const previous = yield* SubscriptionRef.get(ref);
+          if (!sameAvailability(previous, next)) yield* SubscriptionRef.set(ref, next);
+        }
+        return;
+      }
+      const stateRef = stateRefs.get(update.id);
+      if (stateRef !== undefined) yield* SubscriptionRef.set(stateRef, Option.some(update.value));
+    });
+
+  const runLoop = Effect.gen(function* () {
+    const observe = provider.observe;
+    if (observe === undefined) return;
+    let backoffMs = OBSERVE_RETRY_BASE_MS;
+    while (!(yield* Ref.get(closed))) {
+      const outcome = yield* Effect.result(
+        Effect.scoped(
+          Effect.flatMap(observe, (stream) =>
+            Stream.runForEach(stream, (update) =>
+              Effect.andThen(
+                Effect.sync(() => {
+                  backoffMs = OBSERVE_RETRY_BASE_MS;
+                }),
+                apply(update),
+              ),
+            ),
+          ),
+        ),
+      );
+      if (outcome._tag === "Success") return;
+      if (!isRetryableObserveFailure(outcome.failure)) return;
+      if (yield* Ref.get(closed)) return;
+      yield* Effect.sleep(backoffMs);
+      backoffMs = Math.min(OBSERVE_RETRY_MAX_MS, backoffMs * 2);
+    }
+  });
+
+  const stop = Effect.suspend(() => {
+    const current = active;
+    active = undefined;
+    return current === undefined ? Effect.void : Fiber.interrupt(current);
+  });
+
+  const retain = Effect.gen(function* () {
+    subscribers += 1;
+    if (subscribers === 1 && !(yield* Ref.get(closed))) {
+      active = yield* FiberSet.run(running, runLoop);
+    }
+  });
+
+  const release = Effect.suspend(() => {
+    subscribers = Math.max(0, subscribers - 1);
+    return subscribers === 0 ? stop : Effect.void;
+  });
+
+  return {
+    registerAvailability: (id) =>
+      Effect.gen(function* () {
+        const existing = availabilityRefs.get(id);
+        if (existing !== undefined) return existing;
+        const created = yield* SubscriptionRef.make<Availability>(AVAILABLE);
+        availabilityRefs.set(id, created);
+        return created;
+      }),
+    registerState: (id) =>
+      Effect.gen(function* () {
+        const existing = stateRefs.get(id);
+        if (existing !== undefined) return existing;
+        const created = yield* SubscriptionRef.make<Option.Option<unknown>>(Option.none());
+        stateRefs.set(id, created);
+        return created;
+      }),
+    lifecycle: { retain, release },
+    stop,
+  };
+};
 
 /**
  * Open a session for a target. The session gets the availability and state refs of the capabilities in the target one
@@ -202,14 +311,34 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       }),
     );
 
+    const observers = new Map<Shape, ForwardedObserver>();
+    const observerFor = (provider: Shape): ForwardedObserver | undefined => {
+      if (provider.observe === undefined) return undefined;
+      let observer = observers.get(provider);
+      if (observer === undefined) {
+        observer = makeForwardedObserver(provider, running, closed);
+        observers.set(provider, observer);
+      }
+      return observer;
+    };
+
     const served = new Map<string, Served<R>>();
     for (const capability of app.capabilities) {
       if (!capability.audience.includes(options.target)) continue;
       if (served.has(capability.id)) throw new Error(`The capability ${capability.id} is declared two times.`);
+      if (capability.forwardedTo !== undefined) {
+        const provider = yield* inSession(capability.forwardedTo);
+        const observer = observerFor(provider);
+        const availability = observer === undefined ? undefined : yield* observer.registerAvailability(capability.id);
+        const forwardedState =
+          observer === undefined || capability.state === undefined ? undefined : yield* observer.registerState(capability.id);
+        served.set(capability.id, { capability, availability, state: undefined, forwardedObserver: observer, forwardedState });
+        continue;
+      }
       const availability = capability.availability === undefined ? undefined : yield* inSession(capability.availability);
       const stateValue = capability.pipeline.state === undefined ? undefined : yield* inSession(capability.pipeline.state);
       const state = stateValue === undefined || capability.state === undefined ? undefined : { value: stateValue, schema: capability.state.schema };
-      served.set(capability.id, { capability, availability, state });
+      served.set(capability.id, { capability, availability, state, forwardedObserver: undefined, forwardedState: undefined });
     }
 
     const events = new Map<string, Event.Any<R>>();
@@ -221,11 +350,45 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
     const capacity = Math.max(1, options.eventBuffer ?? DEFAULT_EVENT_BUFFER);
 
     const stateOf = (id: string): Stream.Stream<unknown> => {
-      const state = served.get(id)?.state;
-      if (state === undefined) return Stream.empty;
-      const encodeState = Schema.encodeUnknownEffect(state.schema);
-      return state.value.changes.pipe(Stream.mapEffect((value) => Effect.orDie(encodeState(value))));
+      const entry = served.get(id);
+      if (entry === undefined) return Stream.empty;
+      if (entry.state !== undefined) {
+        const encodeState = Schema.encodeUnknownEffect(entry.state.schema);
+        return entry.state.value.changes.pipe(Stream.mapEffect((value) => Effect.orDie(encodeState(value))));
+      }
+      if (entry.forwardedState !== undefined && entry.forwardedObserver !== undefined) {
+        const { forwardedState, forwardedObserver } = entry;
+        return Stream.unwrap(
+          Effect.acquireRelease(forwardedObserver.lifecycle.retain, () => forwardedObserver.lifecycle.release).pipe(
+            Effect.as(
+              SubscriptionRef.changes(forwardedState).pipe(
+                Stream.filterMap((each) => (Option.isSome(each) ? Result.succeed(structuredClone(each.value)) : Result.failVoid)),
+              ),
+            ),
+          ),
+        );
+      }
+      return Stream.empty;
     };
+
+    const readState = (id: string): Effect.Effect<unknown, CallFailed> =>
+      Effect.gen(function* () {
+        if (yield* Ref.get(closed)) return yield* new CallFailed(callFailure("cancelled", "The session is closed."));
+        const entry = served.get(id);
+        if (entry === undefined) return yield* new CallFailed(unknown(id));
+        if (entry.capability.forwardedTo !== undefined) {
+          if (entry.capability.state === undefined) return yield* new CallFailed(callFailure("unknown-capability", `There is no state for capability ${id}.`));
+          const provider = yield* inSession(entry.capability.forwardedTo);
+          if (provider.readState === undefined) return yield* new CallFailed(callFailure("unknown-capability", `There is no state for capability ${id}.`));
+          return yield* provider.readState(id);
+        }
+        const localState = entry.state;
+        if (localState === undefined) return yield* new CallFailed(callFailure("unknown-capability", `There is no state for capability ${id}.`));
+        const encodeState = Schema.encodeUnknownEffect(localState.schema);
+        return yield* Effect.suspend(() => encodeState(localState.value.get())).pipe(
+          Effect.catchCause(() => Effect.fail(new CallFailed(callFailure("internal", "The capability failed.")))),
+        );
+      });
 
     const unknown = (id: string) => callFailure("unknown-capability", `There is no capability ${id}.`);
 
@@ -261,8 +424,10 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         if (yield* Ref.get(closed)) return callFailure("cancelled", "The session is closed.");
         const entry = served.get(id);
         if (entry === undefined || (object !== undefined && !isServedFrom(entry.capability, object))) return unknown(id);
-        const current = yield* availabilityOf(id);
-        if (!current.available) return callFailure("unavailable", current.reason);
+        if (entry.capability.forwardedTo === undefined) {
+          const current = yield* availabilityOf(id);
+          if (!current.available) return callFailure("unavailable", current.reason);
+        }
         return entry.capability;
       });
 
@@ -480,13 +645,91 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       );
     }
 
+    const observerList = [...observers.values()];
+    const retainAllObservers = Effect.forEach(observerList, (observer) => observer.lifecycle.retain, { discard: true });
+    const releaseAllObservers = Effect.forEach(observerList, (observer) => observer.lifecycle.release, { discard: true });
+
     const availabilityRefs = [...served.values()].flatMap(({ availability }) => (availability === undefined ? [] : [readable(availability)]));
-    const changes = Stream.suspend(() =>
+    const mergedAvailabilityChanges = Stream.suspend(() =>
       Stream.mergeAll(
         availabilityRefs.map((ref) => changesAfter(ref, ref.get())),
         { concurrency: "unbounded" },
       ),
     ).pipe(Stream.as(undefined));
+    const changes =
+      observerList.length === 0
+        ? mergedAvailabilityChanges
+        : Stream.unwrap(Effect.acquireRelease(retainAllObservers, () => releaseAllObservers).pipe(Effect.as(mergedAvailabilityChanges)));
+
+    const observe: Effect.Effect<Stream.Stream<CapabilityUpdate, CallFailed>, CallFailed, Scope.Scope> = Effect.gen(function* () {
+      if (yield* Ref.get(closed)) return yield* new CallFailed(callFailure("cancelled", "The session is closed."));
+      const observeScope = yield* Effect.scope;
+      const queue = yield* Queue.unbounded<CapabilityUpdate, CallFailed | Cause.Done>();
+      let lastAvailability = "";
+      const lastState = new Map<string, string>();
+      const pushAvailability = Effect.gen(function* () {
+        const listed: Listed[] = [];
+        for (const id of served.keys()) {
+          listed.push({ id, ...(yield* availabilityOf(id)) });
+        }
+        const serialized = JSON.stringify(listed);
+        if (serialized === lastAvailability) return;
+        lastAvailability = serialized;
+        Queue.offerUnsafe(queue, { type: "availability", capabilities: listed });
+      });
+      const pushState = (id: string, value: unknown) =>
+        Effect.sync(() => {
+          if (value === undefined) return;
+          const serialized = JSON.stringify(value);
+          if (lastState.get(id) === serialized) return;
+          lastState.set(id, serialized);
+          Queue.offerUnsafe(queue, { type: "state", id, value });
+        });
+      const endQueue = Queue.end(queue).pipe(Effect.asVoid);
+      yield* Scope.addFinalizer(scope, endQueue);
+      yield* Scope.addFinalizer(observeScope, endQueue);
+
+      const watchers: Fiber.Fiber<unknown, unknown>[] = [];
+      const initialStates: { readonly id: string; readonly value: unknown }[] = [];
+      watchers.push(
+        yield* changes.pipe(Stream.runForEach(() => pushAvailability), Effect.forkIn(observeScope, { startImmediately: true })),
+      );
+      for (const [id, entry] of served) {
+        const localState = entry.state;
+        if (localState !== undefined) {
+          const encodeState = Schema.encodeUnknownEffect(localState.schema);
+          const start = localState.value.get();
+          watchers.push(
+            yield* changesAfter(localState.value, start).pipe(
+              Stream.mapEffect((value) => Effect.orDie(encodeState(value))),
+              Stream.runForEach((value) => pushState(id, value)),
+              Effect.forkIn(observeScope, { startImmediately: true }),
+            ),
+          );
+          const encoded = yield* Effect.result(Effect.suspend(() => encodeState(start)));
+          if (encoded._tag === "Success") initialStates.push({ id, value: encoded.success });
+        } else if (entry.forwardedState !== undefined && entry.forwardedObserver !== undefined) {
+          const { forwardedState, forwardedObserver } = entry;
+          const ref = readable(forwardedState);
+          const start = ref.get();
+          watchers.push(
+            yield* Stream.unwrap(
+              Effect.acquireRelease(forwardedObserver.lifecycle.retain, () => forwardedObserver.lifecycle.release).pipe(
+                Effect.as(changesAfter(ref, start)),
+              ),
+            ).pipe(
+              Stream.runForEach((each) => (Option.isSome(each) ? pushState(id, structuredClone(each.value)) : Effect.void)),
+              Effect.forkIn(observeScope, { startImmediately: true }),
+            ),
+          );
+          if (Option.isSome(start)) initialStates.push({ id, value: structuredClone(start.value) });
+        }
+      }
+      yield* pushAvailability;
+      for (const { id, value } of initialStates) yield* pushState(id, value);
+      yield* Scope.addFinalizer(observeScope, Fiber.interruptAll(watchers));
+      return Stream.fromQueue(queue);
+    });
 
     let catalog: CatalogDocument | undefined;
 
@@ -499,6 +742,8 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       capabilities,
       changes,
       state: stateOf,
+      readState,
+      observe,
       invoke,
       call: typedCall,
       execute,
@@ -508,7 +753,13 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
     };
     register(session, {
       availability: (id) => served.get(id)?.availability,
+      availabilityLifecycle: (id) => served.get(id)?.forwardedObserver?.lifecycle,
       state: (id) => served.get(id)?.state?.value,
+      forwardedState: (id) => {
+        const entry = served.get(id);
+        if (entry?.forwardedState === undefined || entry.forwardedObserver === undefined) return undefined;
+        return { ref: readable(entry.forwardedState), lifecycle: entry.forwardedObserver.lifecycle };
+      },
       execute: (id, input) => throughPipeline(id, (pipeline) => pipeline.execute(input)),
       serves: (capability) => isServedFrom(served.get(capability.id)?.capability, capability),
       servesEvent: (event) => isServedFrom(events.get(event.id), event),

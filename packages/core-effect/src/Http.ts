@@ -1,7 +1,18 @@
 import { createHttpWebSocket, serveHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
 import { admitted, corsPreflight, jsonResponse, pathUnder, withCorsHeaders } from "@acid-cat/shared-ts/remote";
-import { callFailure, HTTP_STATUS, httpEventMessage, httpStatus, isCallFailure, isHttpWsUpgrade, KEEPALIVE_MS } from "@acid-cat/spec-ts";
+import {
+  callFailure,
+  HTTP_CAPABILITIES_STREAM_PATH,
+  HTTP_STATUS,
+  httpCapabilityStateId,
+  httpCapabilityStreamMessage,
+  httpEventMessage,
+  httpStatus,
+  isCallFailure,
+  isHttpWsUpgrade,
+  KEEPALIVE_MS,
+} from "@acid-cat/spec-ts";
 import type { AllowedOrigins, CallFailure } from "@acid-cat/spec-ts";
 import { Cause, Effect, Exit, Layer, Scope, Stream } from "effect";
 
@@ -257,12 +268,22 @@ const respond = <R>(app: App.App<R>, request: Request, body: string, options: Op
     const session = yield* Session.make(app, { target: options.target ?? "api", eventBuffer: options.eventBuffer }).pipe(Scope.provide(scope));
 
     if (request.method === "GET" && path === "/capabilities") {
-      const list = [];
-      for (const capability of app.capabilities) {
-        if (!capability.audience.includes(session.target)) continue;
-        list.push({ id: capability.id, ...(yield* session.availability(capability.id)) });
+      const listed = yield* session.capabilities.pipe(cancelOnAbort(request.signal));
+      if ("kind" in listed) return jsonResponse(HTTP_STATUS[listed.kind], { kind: listed.kind, message: listed.message });
+      return jsonResponse(200, listed);
+    }
+    if (request.method === "GET" && path === HTTP_CAPABILITIES_STREAM_PATH) {
+      return yield* streamCapabilities(session, request, options, scope);
+    }
+    const stateId = request.method === "GET" && path !== undefined ? httpCapabilityStateId(path) : undefined;
+    if (stateId !== undefined) {
+      const result = yield* Effect.result(session.readState(stateId)).pipe(cancelOnAbort(request.signal));
+      if ("kind" in result) return jsonResponse(HTTP_STATUS[result.kind], { kind: result.kind, message: result.message });
+      if (result._tag === "Failure") {
+        const { kind, message } = result.failure;
+        return jsonResponse(HTTP_STATUS[kind], { kind, message });
       }
-      return jsonResponse(200, list);
+      return jsonResponse(200, result.success);
     }
     if (request.method === "GET" && path === "/events") {
       return jsonResponse(200, Object.keys(session.catalog.events ?? {}).map((id) => ({ id })));
@@ -301,11 +322,60 @@ const failureBeforeInput = <R>(
     return availability.available ? undefined : callFailure("unavailable", availability.reason);
   });
 
+function decodedId(encoded: string): string | undefined {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return undefined;
+  }
+}
+
 function routeOf(path: string): { readonly kind: "capability" | "event"; readonly id: string } | undefined {
-  if (path.startsWith("/capabilities/")) return { kind: "capability", id: decodeURIComponent(path.slice("/capabilities/".length)) };
-  if (path.startsWith("/events/")) return { kind: "event", id: decodeURIComponent(path.slice("/events/".length)) };
+  if (path.startsWith("/capabilities/")) {
+    const id = decodedId(path.slice("/capabilities/".length));
+    return id === undefined ? undefined : { kind: "capability", id };
+  }
+  if (path.startsWith("/events/")) {
+    const id = decodedId(path.slice("/events/".length));
+    return id === undefined ? undefined : { kind: "event", id };
+  }
   return undefined;
 }
+
+const sseResponse = <A>(
+  stream: Stream.Stream<A, Session.CallFailed>,
+  format: (value: A) => string,
+  request: Request,
+  options: Options,
+  scope: Scope.Closeable,
+): Effect.Effect<Streaming> =>
+  Effect.gen(function* () {
+    const messages = Stream.concat(Stream.map(stream, format), Stream.make(httpEventMessage.complete())).pipe(
+      Stream.catchTag("CallFailed", (failure) => Stream.make(httpEventMessage.error(failure))),
+    );
+    const body = withHeartbeat(messages, options.keepaliveMs ?? KEEPALIVE_MS, httpEventMessage.keepalive).pipe(
+      Stream.encodeText,
+      Stream.ensuring(Scope.close(scope, Exit.void)),
+      Stream.toReadableStreamWith(yield* Effect.context<never>(), { signal: request.signal }),
+    );
+    return eventStream(body, request, scope);
+  });
+
+const streamCapabilities = <R>(
+  session: Session.Session<R>,
+  request: Request,
+  options: Options,
+  scope: Scope.Closeable,
+): Effect.Effect<Response | Streaming> =>
+  Effect.gen(function* () {
+    yield* closeWithServer(request, scope);
+    const started = yield* Effect.result(session.observe.pipe(Scope.provide(scope)));
+    if (started._tag === "Failure") {
+      const { kind, message } = started.failure;
+      return jsonResponse(HTTP_STATUS[kind], { kind, message });
+    }
+    return yield* sseResponse(started.success, httpCapabilityStreamMessage.next, request, options, scope);
+  });
 
 const subscribe = <R>(
   session: Session.Session<R>,
@@ -330,13 +400,5 @@ const subscribe = <R>(
       const { kind, message } = started.failure;
       return jsonResponse(HTTP_STATUS[kind], { kind, message });
     }
-    const messages = Stream.concat(Stream.map(started.success, httpEventMessage.next), Stream.make(httpEventMessage.complete())).pipe(
-      Stream.catchTag("CallFailed", (failure) => Stream.make(httpEventMessage.error(failure))),
-    );
-    const body = withHeartbeat(messages, options.keepaliveMs ?? KEEPALIVE_MS, httpEventMessage.keepalive).pipe(
-      Stream.encodeText,
-      Stream.ensuring(Scope.close(scope, Exit.void)),
-      Stream.toReadableStreamWith(yield* Effect.context<never>(), { signal: request.signal }),
-    );
-    return eventStream(body, request, scope);
+    return yield* sseResponse(started.success, httpEventMessage.next, request, options, scope);
   });

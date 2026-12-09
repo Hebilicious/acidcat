@@ -1,10 +1,11 @@
 import { callFailure } from "@acid-cat/spec-ts";
-import type { Availability, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
+import type { Availability, CapabilityUpdate, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Context, Effect, Fiber } from "effect";
 import type { Scope, Stream } from "effect";
 
-import type { CallFailed } from "./Session.ts";
+import { CallFailed } from "./Session.ts";
 
+export type { CapabilityUpdate } from "@acid-cat/spec-ts";
 export type Listed = { readonly id: string } & Availability;
 
 /**
@@ -21,6 +22,13 @@ export interface Shape {
    * the call failure that ends the subscription. Close the scope, or interrupt the stream, to cancel the subscription.
    */
   readonly subscribe: (id: string, input: unknown, options?: Resume) => Effect.Effect<Stream.Stream<Occurrence, CallFailed>, CallFailed, Scope.Scope>;
+  /** Read the current state of a capability in its JSON form. */
+  readonly readState?: (id: string) => Effect.Effect<unknown, CallFailed>;
+  /**
+   * Follow live capability availability and state updates of the target. The stream emits the initial availability
+   * snapshot, the initial state of each stateful capability, and subsequent updates as they change.
+   */
+  readonly observe?: Effect.Effect<Stream.Stream<CapabilityUpdate, CallFailed>, CallFailed, Scope.Scope>;
 }
 
 /**
@@ -33,7 +41,9 @@ export class Provider extends Context.Service<Provider, Shape>()("@acid-cat/core
 export type Call =
   | { readonly operation: "capabilities" }
   | { readonly operation: "invoke"; readonly id: string; readonly input: unknown }
-  | { readonly operation: "subscribe"; readonly id: string; readonly input: unknown };
+  | { readonly operation: "subscribe"; readonly id: string; readonly input: unknown }
+  | { readonly operation: "state"; readonly id: string }
+  | { readonly operation: "observe" };
 
 /**
  * A provider that runs `connect` on the first operation that reaches it, and gives each operation to the provider that
@@ -65,5 +75,16 @@ export const lazyWith = <E, R>(connect: Effect.Effect<Shape, E, R>, refuse: (err
           Effect.catchTag("CallFailed", (failed) => Effect.succeed(callFailure(failed.kind, failed.message))),
         ),
       subscribe: (id, input, options) => Effect.flatMap(connected({ operation: "subscribe", id, input }), (provider) => provider.subscribe(id, input, options)),
+      readState: (id) =>
+        Effect.flatMap(connected({ operation: "state", id }), (provider) =>
+          provider.readState === undefined
+            ? Effect.fail(new CallFailed(callFailure("unknown-capability", `There is no state for capability ${id}.`)))
+            : provider.readState(id),
+        ),
+      observe: Effect.flatMap(connected({ operation: "observe" }), (provider) =>
+        provider.observe === undefined
+          ? Effect.fail(new CallFailed(callFailure("unknown-capability", "The provider does not stream capability updates.")))
+          : provider.observe,
+      ),
     };
   });

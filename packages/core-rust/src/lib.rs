@@ -25,7 +25,10 @@ pub use outcome::{
     Availability, CallFailure, Defect, Kind, NoFailure, Outcome, RunError, RunResult, fail,
     fail_call,
 };
-pub use provider::{OccurrenceStream, Provider, ProviderCall, lazy_provider, lazy_provider_with};
+pub use provider::{
+    CapabilityUpdate, CapabilityUpdateStream, OccurrenceStream, Provider, ProviderCall,
+    lazy_provider, lazy_provider_with,
+};
 pub use session::{DEFAULT_BUFFER_LIMIT, Session, SubscribeOptions};
 pub use skill::Skill;
 pub use subscription::{Occurrence, Occurrences};

@@ -2,9 +2,13 @@ package acidcat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
+
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
 )
 
 const capabilityFailedMessage = "The capability failed."
@@ -146,6 +150,219 @@ func (s *Session[C]) State(id string) *StateWatch {
 	return &StateWatch{source: served.capability.definition.stateSource(s.context)}
 }
 
+func (s *Session[C]) StateValue(ctx context.Context, id string) (any, *CallFailure) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.isClosing() || ctx.Err() != nil {
+		return nil, CancelledCallFailure()
+	}
+	served, ok := s.capabilities[id]
+	if !ok {
+		return nil, NewCallFailure(KindUnknownCapability, fmt.Sprintf("There is no capability %s.", id))
+	}
+	if served.capability.definition.forward != nil {
+		if served.capability.definition.stateSchema == nil && served.capability.definition.stateSource == nil {
+			return nil, NewCallFailure(KindUnknownCapability, fmt.Sprintf("There is no state for capability %s.", id))
+		}
+		provider := served.capability.definition.forward(s.context)
+		obs, ok := provider.(ObservableProvider)
+		if !ok {
+			return nil, NewCallFailure(KindUnknownCapability, fmt.Sprintf("There is no state for capability %s.", id))
+		}
+		callCtx, cancel := context.WithCancel(ctx)
+		go func() {
+			select {
+			case <-s.closing:
+				cancel()
+			case <-callCtx.Done():
+			}
+		}()
+		defer cancel()
+		return obs.StateValue(callCtx, id)
+	}
+	watch := s.State(id)
+	if watch == nil {
+		return nil, NewCallFailure(KindUnknownCapability, fmt.Sprintf("There is no state for capability %s.", id))
+	}
+	return watch.Snapshot(), nil
+}
+
+func (s *Session[C]) Observe(ctx context.Context) (*CapabilityUpdates, *CallFailure) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.isClosing() || ctx.Err() != nil {
+		return nil, CancelledCallFailure()
+	}
+	streamCtx, streamCancel := context.WithCancel(ctx)
+	updates, push, end := NewCapabilityUpdates(streamCancel)
+
+	type localState struct {
+		id    string
+		watch *StateWatch
+		init  any
+	}
+	type forwardedGroup struct {
+		provider ObservableProvider
+		ids      []string
+		stateIDs map[string]bool
+	}
+
+	var availWatchers []*Watcher[Availability]
+	var stateWatchers []localState
+	var forwardedGroups []*forwardedGroup
+
+	for _, id := range s.capabilityIDs {
+		served := s.capabilities[id]
+		if served.capability.definition.forward == nil {
+			if served.availability != nil {
+				availWatchers = append(availWatchers, served.availability.watch.Subscribe())
+			}
+			if watch := s.State(id); watch != nil {
+				stateWatchers = append(stateWatchers, localState{id: id, watch: watch, init: watch.Snapshot()})
+			}
+			continue
+		}
+		provider := served.capability.definition.forward(s.context)
+		obs, ok := provider.(ObservableProvider)
+		if !ok {
+			continue
+		}
+		hasState := served.capability.definition.stateSchema != nil || served.capability.definition.stateSource != nil
+		var found *forwardedGroup
+		for _, g := range forwardedGroups {
+			if g.provider == obs {
+				found = g
+				break
+			}
+		}
+		if found == nil {
+			found = &forwardedGroup{provider: obs, stateIDs: map[string]bool{}}
+			forwardedGroups = append(forwardedGroups, found)
+		}
+		found.ids = append(found.ids, id)
+		if hasState {
+			found.stateIDs[id] = true
+		}
+	}
+
+	var mu sync.Mutex
+	forwardedAvail := map[string]Availability{}
+	var lastAvail []CapabilityAvailability
+	hasLastAvail := false
+	lastStateKey := map[string]string{}
+
+	snapshotCapabilities := func() []CapabilityAvailability {
+		list := make([]CapabilityAvailability, 0, len(s.capabilityIDs))
+		for _, id := range s.capabilityIDs {
+			avail, ok := forwardedAvail[id]
+			if !ok {
+				avail, _ = s.Availability(id)
+			}
+			list = append(list, CapabilityAvailability{ID: id, Availability: avail})
+		}
+		return list
+	}
+	emitAvailability := func() {
+		mu.Lock()
+		list := snapshotCapabilities()
+		changed := !hasLastAvail || !slices.Equal(list, lastAvail)
+		if changed {
+			lastAvail = list
+			hasLastAvail = true
+		}
+		mu.Unlock()
+		if changed {
+			push(CapabilityUpdate{Type: facts.HTTPCapabilityUpdateTypes[0], Capabilities: list})
+		}
+	}
+	emitState := func(id string, value any) {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return
+		}
+		key := string(raw)
+		mu.Lock()
+		changed := lastStateKey[id] != key
+		if changed {
+			lastStateKey[id] = key
+		}
+		mu.Unlock()
+		if changed {
+			push(CapabilityUpdate{Type: facts.HTTPCapabilityUpdateTypes[1], ID: id, Value: value})
+		}
+	}
+
+	emitAvailability()
+	for _, st := range stateWatchers {
+		emitState(st.id, st.init)
+	}
+
+	go func() {
+		select {
+		case <-s.closing:
+			streamCancel()
+			end(nil)
+		case <-streamCtx.Done():
+			end(nil)
+		}
+	}()
+
+	for _, w := range availWatchers {
+		watcher := w
+		go func() {
+			for watcher.Changed(streamCtx) {
+				emitAvailability()
+			}
+		}()
+	}
+	for _, st := range stateWatchers {
+		local := st
+		go func() {
+			for local.watch.Changed(streamCtx) {
+				emitState(local.id, local.watch.Snapshot())
+			}
+		}()
+	}
+	for _, g := range forwardedGroups {
+		group := g
+		go func() {
+			upstream, cf := group.provider.Observe(streamCtx)
+			if cf != nil {
+				return
+			}
+			defer upstream.Cancel()
+			for {
+				update, ok, err := upstream.Next(streamCtx)
+				if !ok || err != nil {
+					return
+				}
+				if update.Type == facts.HTTPCapabilityUpdateTypes[0] {
+					byID := map[string]Availability{}
+					for _, item := range update.Capabilities {
+						byID[item.ID] = item.Availability
+					}
+					mu.Lock()
+					for _, id := range group.ids {
+						if avail, found := byID[id]; found {
+							forwardedAvail[id] = avail
+						} else {
+							forwardedAvail[id] = Unavailable(facts.MissingCapabilityMessage)
+						}
+					}
+					mu.Unlock()
+					emitAvailability()
+				} else if update.Type == facts.HTTPCapabilityUpdateTypes[1] && group.stateIDs[update.ID] {
+					emitState(update.ID, update.Value)
+				}
+			}
+		}()
+	}
+
+	return updates, nil
+}
+
 func (s *Session[C]) Closing() <-chan struct{} {
 	return s.closing
 }
@@ -272,8 +489,10 @@ func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 	if !ok {
 		return CallFailureOutcome(NewCallFailure(KindUnknownCapability, fmt.Sprintf("There is no capability %s.", id)))
 	}
-	if avail, ok := s.Availability(id); ok && !avail.Available {
-		return CallFailureOutcome(NewCallFailure(KindUnavailable, avail.Reason))
+	if served.capability.definition.forward == nil {
+		if avail, ok := s.Availability(id); ok && !avail.Available {
+			return CallFailureOutcome(NewCallFailure(KindUnavailable, avail.Reason))
+		}
 	}
 	cap := served.capability
 	if cap.input != nil {
