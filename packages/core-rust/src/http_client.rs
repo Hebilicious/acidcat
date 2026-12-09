@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use futures::SinkExt;
 use futures::stream::{BoxStream, StreamExt};
-use http::{HeaderName, HeaderValue, Method, Request, Uri, header};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode, Uri, header};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use serde_json::{Map, Value, json};
@@ -36,12 +36,17 @@ pub enum EventTransport {
     WebSocket,
 }
 
+type DynamicHeadersFn = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
+type ClientResponseHook = Arc<dyn Fn(StatusCode, &HeaderMap) + Send + Sync>;
+
 /// A client of an HTTP surface at a base URL, for example `http://pi.local:8080/api`. Clones share the settings and
 /// any multiplexed WebSocket connection.
 #[derive(Clone)]
 pub struct HttpClient {
     base: String,
     headers: Vec<(HeaderName, HeaderValue)>,
+    dynamic_headers: Option<DynamicHeadersFn>,
+    on_response: Option<ClientResponseHook>,
     trusted_certificates: Vec<String>,
     tls: Arc<rustls::ClientConfig>,
     unix_socket: Option<std::path::PathBuf>,
@@ -90,6 +95,8 @@ impl HttpClient {
         Ok(HttpClient {
             base,
             headers: Vec::new(),
+            dynamic_headers: None,
+            on_response: None,
             trusted_certificates: Vec::new(),
             tls: Arc::new(crate::client::tls_config(&[])),
             unix_socket: None,
@@ -114,6 +121,24 @@ impl HttpClient {
         value.set_sensitive(true);
         self.headers.push((name, value));
         Ok(self)
+    }
+
+    /// Supply dynamic headers before each request and WebSocket connection, for example a rotating token or bookmark.
+    pub fn dynamic_headers<F>(mut self, headers: F) -> Self
+    where
+        F: Fn() -> Vec<(String, String)> + Send + Sync + 'static,
+    {
+        self.dynamic_headers = Some(Arc::new(headers));
+        self
+    }
+
+    /// Inspect each HTTP response status and headers before the call returns.
+    pub fn on_response<F>(mut self, hook: F) -> Self
+    where
+        F: Fn(StatusCode, &HeaderMap) + Send + Sync + 'static,
+    {
+        self.on_response = Some(Arc::new(hook));
+        self
     }
 
     /// Trust a certificate in PEM form, also a self-signed one, for an `https` URL.
@@ -252,6 +277,26 @@ impl HttpClient {
         crate::client::connect(url, &self.tls, &|_| true).await
     }
 
+    fn resolved_headers(&self) -> Result<Vec<(HeaderName, HeaderValue)>, CallFailure> {
+        let mut all = self.headers.clone();
+        if let Some(dynamic) = &self.dynamic_headers {
+            for (raw_name, raw_value) in dynamic() {
+                let name = HeaderName::try_from(raw_name.as_str()).map_err(|_| {
+                    CallFailure::new(Kind::InvalidInput, "The header name is not valid.")
+                })?;
+                let mut value = HeaderValue::try_from(raw_value.as_str()).map_err(|_| {
+                    CallFailure::new(
+                        Kind::InvalidInput,
+                        format!("The value of the header {name} is not valid."),
+                    )
+                })?;
+                value.set_sensitive(true);
+                all.push((name, value));
+            }
+        }
+        Ok(all)
+    }
+
     async fn send(
         &self,
         method: Method,
@@ -265,6 +310,7 @@ impl HttpClient {
                 format!("The server at {} does not answer.", self.base),
             )
         };
+        let extra_headers = self.resolved_headers()?;
         let url: Uri = format!("{}{path}", self.base)
             .parse()
             .map_err(|_| CallFailure::new(Kind::InvalidInput, format!("{path} is not a path.")))?;
@@ -286,16 +332,20 @@ impl HttpClient {
         if let Some(cursor) = last_event_id {
             request = request.header("Last-Event-ID", cursor);
         }
-        for (name, value) in &self.headers {
+        for (name, value) in &extra_headers {
             request = request.header(name, value);
         }
         let request = request
             .body(Full::new(Bytes::from(body.unwrap_or_default())))
             .map_err(|_| CallFailure::new(Kind::InvalidInput, "The request is not valid."))?;
-        sender
+        let answer = sender
             .send_request(request)
             .await
-            .map_err(|_| unreachable())
+            .map_err(|_| unreachable())?;
+        if let Some(hook) = &self.on_response {
+            hook(answer.status(), answer.headers());
+        }
+        Ok(answer)
     }
 
     async fn subscribe_ws(
@@ -403,6 +453,7 @@ impl HttpClient {
         }
         .map_err(|_| unreachable())?;
 
+        let all_headers = self.resolved_headers()?;
         let mut request = ws_url
             .as_str()
             .into_client_request()
@@ -411,7 +462,7 @@ impl HttpClient {
             "sec-websocket-protocol",
             HeaderValue::from_static(HTTP_WS_SUBPROTOCOL),
         );
-        for (name, value) in &self.headers {
+        for (name, value) in &all_headers {
             request.headers_mut().insert(name, value.clone());
         }
 
@@ -420,8 +471,7 @@ impl HttpClient {
             .map_err(|_| unreachable())?;
         let (mut ws_sink, mut ws_stream) = ws.split();
 
-        let init_headers: Map<String, Value> = self
-            .headers
+        let init_headers: Map<String, Value> = all_headers
             .iter()
             .filter_map(|(k, v)| v.to_str().ok().map(|s| (k.as_str().to_owned(), json!(s))))
             .collect();

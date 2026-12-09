@@ -25,8 +25,9 @@ use crate::facts_generated::{MCP_CORS_ALLOW_METHODS, MCP_CORS_DEFAULT_ALLOW_HEAD
 use crate::http::async_stream;
 use crate::remote::{
     Contexts, DEFAULT_MAXIMUM_BYTES, Handler, KEEPALIVE, OnDrop, Refusal, Rejection, RequestBody,
-    ResponseBody, Rules, apply_cors_headers, close_with_server, cors_preflight, empty_response,
-    header_text, json_response, read_request, request_origin, sse_message, sse_response,
+    ResponseBody, ResponseHook, Rules, apply_cors_headers, apply_response_hook, close_with_server,
+    cors_preflight, empty_response, header_text, json_response, read_request, request_origin,
+    sse_message, sse_response,
 };
 use crate::session::{DEFAULT_BUFFER_LIMIT, Session};
 use crate::skill::ServedSkill;
@@ -103,12 +104,14 @@ struct Inner<C> {
 /// poll leases and the webhook subscriptions.
 pub struct McpSurface<C> {
     inner: Arc<Inner<C>>,
+    on_response: Option<ResponseHook<C>>,
 }
 
 impl<C> Clone for McpSurface<C> {
     fn clone(&self) -> Self {
         McpSurface {
             inner: self.inner.clone(),
+            on_response: self.on_response.clone(),
         }
     }
 }
@@ -225,7 +228,17 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                 webhooks,
                 card,
             }),
+            on_response: None,
         }
+    }
+
+    /// Decorate response headers after execution and before the context drops.
+    pub fn on_response<F>(mut self, hook: F) -> Self
+    where
+        F: Fn(&http::request::Parts, http::StatusCode, &C, &mut HeaderMap) + Send + Sync + 'static,
+    {
+        self.on_response = Some(Arc::new(hook));
+        self
     }
 
     /// End the poll leases and the webhook subscriptions.
@@ -294,14 +307,26 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
             Ok(context) => context,
             Err(refusal) => return refusal.response(),
         };
-        let message = read_message(&body);
+        let mut response = self.handle_mcp_with_context(&parts, &body, &context).await;
+        apply_response_hook(self.on_response.as_ref(), &parts, &context, &mut response);
+        response
+    }
+
+    async fn handle_mcp_with_context(
+        &self,
+        parts: &http::request::Parts,
+        body: &Value,
+        context: &Arc<C>,
+    ) -> Response<ResponseBody> {
+        let options = &self.inner.options;
+        let message = read_message(body);
         let header = header_text(&parts.headers, "mcp-protocol-version");
         let handshake = match header {
             None => message.meta_version.as_ref().and_then(Value::as_str) != Some(PROTOCOL_VERSION),
             Some(version) => HANDSHAKE_VERSIONS.contains(&version),
         };
         if options.handshake && handshake {
-            return self.handshake(message, &context).await;
+            return self.handshake(message, context).await;
         }
 
         // Revision 2026-07-28: each request names its revision in a header, and repeats it in `_meta`.
@@ -357,7 +382,7 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
             Some(_) => {}
         }
 
-        let session = (self.open(&context))();
+        let session = (self.open(context))();
         let close = session.clone();
         let guard = OnDrop(move || close.close());
         let method = message.method.as_deref().unwrap_or_default();
@@ -426,7 +451,7 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                 true,
             ),
             "events/stream" if events && !id.is_null() => {
-                close_with_server(&parts, &session);
+                close_with_server(parts, &session);
                 let mut stream = match EventStream::start(
                     &session,
                     id.clone(),
@@ -461,14 +486,14 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                     ("events/poll", _, _) => {
                         self.inner
                             .leases
-                            .poll(principal.as_deref(), &message.params, &self.open(&context))
+                            .poll(principal.as_deref(), &message.params, &self.open(context))
                             .await
                     }
                     (_, None, _) => Err(RpcError::unsupported_webhook()),
                     (_, Some(_), None) => Err(RpcError::new(codes::FORBIDDEN, "Forbidden")),
                     ("events/subscribe", Some(webhooks), Some(principal)) => {
                         webhooks
-                            .subscribe(principal, &message.params, &self.open(&context))
+                            .subscribe(principal, &message.params, &self.open(context))
                             .await
                     }
                     (_, Some(webhooks), Some(principal)) => {

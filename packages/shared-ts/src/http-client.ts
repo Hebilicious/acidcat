@@ -14,6 +14,23 @@ export const OBSERVE_RETRY_MAX_MS = 5_000;
 export const isRetryableObserveFailure = (failure: CallFailure): boolean =>
   failure.kind === "unavailable" || (failure.kind === "internal" && failure.message === broken.message);
 
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+export function invalidHeaderMessage(name: string): string {
+  return `The header ${HEADER_NAME.test(name) ? name : "with that name"} is not valid.`;
+}
+
+export function appendHeaderEntries(target: Headers, entries: Readonly<Record<string, string>>): string | undefined {
+  for (const [name, value] of Object.entries(entries)) {
+    try {
+      target.append(name, value);
+    } catch {
+      return invalidHeaderMessage(name);
+    }
+  }
+  return undefined;
+}
+
 export function serverBase(url: string): string {
   if (!URL.canParse(url)) throw new Error("The URL of the server is not a URL.");
   const parsed = new URL(url);

@@ -102,7 +102,7 @@ fn written(
 fn serving(app: App<Unit>) -> App<Unit> {
     use acid_cat_core::http::{HttpOptions, HttpSurface};
     use acid_cat_core::mcp::{McpStdioOptions, serve_stdio};
-    use acid_cat_core::remote::{Listen, serve_until_cancelled};
+    use acid_cat_core::remote::{HeaderName, Listen, serve_until_cancelled};
     let skill = concat!(env!("CARGO_MANIFEST_DIR"), "/../mcp-skills/aircon");
     let skill = Skill::read_dir("aircon", skill)
         .unwrap_or_else(|error| panic!("the files of the skill aircon can be read: {error}"));
@@ -116,7 +116,12 @@ fn serving(app: App<Unit>) -> App<Unit> {
                         base: "/api".into(),
                         ..HttpOptions::default()
                     };
-                    let api = HttpSurface::new(call.application(), call.context_arc(), options);
+                    let api = HttpSurface::new(call.application(), call.context_arc(), options)
+                        .on_response(|parts, _, _, headers| {
+                            if let Some(id) = parts.headers.get("x-request-id") {
+                                headers.insert(HeaderName::from_static("x-request-id"), id.clone());
+                            }
+                        });
                     let listen = match std::env::var_os("AIRCON_SOCKET") {
                         Some(socket) => Listen::UnixSocket(socket.into()),
                         None => Listen::Address(

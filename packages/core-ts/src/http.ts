@@ -1,6 +1,6 @@
 import { createHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
-import { admitted, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
+import { admitted, applyResponseHook, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import {
   CallFailureError,
   callFailure,
@@ -18,7 +18,7 @@ import type { AllowedOrigins, CallFailure } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
 import { openContext } from "./context.ts";
-import type { ContextOption } from "./context.ts";
+import type { ContextOption, ResponseDecoration, ResponseHook } from "./context.ts";
 import { createSession, isApplication, maxAgeOf, maxAgeOfText, subscribeWithMaxAge } from "./session.ts";
 import type { Session } from "./session.ts";
 import { closeWithServer } from "./server-closing.ts";
@@ -27,7 +27,11 @@ import { idlePuller, textStream } from "./stream.ts";
 export type { HttpWebSocket, HttpWebSocketUpgrade } from "@acid-cat/shared-ts/http-ws";
 export type { AllowedOrigins } from "@acid-cat/spec-ts";
 
-export type HttpOptions<Context> = HttpSettings & ContextOption<Context>;
+export type HttpOptions<Context> = Omit<HttpSettings, "onResponse"> &
+  ContextOption<Context> & {
+    /** Decorate response headers after execution and before context disposal. */
+    readonly onResponse?: ResponseHook<Context> | undefined;
+  };
 
 export interface HttpSettings {
   /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
@@ -55,6 +59,8 @@ export interface HttpSettings {
   readonly bufferLimit?: number | undefined;
   /** When this signal aborts, active SSE and WebSocket subscriptions end cleanly as complete (spec/surfaces/README.md#remote-surfaces). */
   readonly closing?: AbortSignal | undefined;
+  /** Decorate response headers after execution and before context disposal. */
+  readonly onResponse?: ((response: Omit<ResponseDecoration<never>, "context">) => void | Promise<void>) | undefined;
 }
 
 export interface HttpHandler {
@@ -70,12 +76,23 @@ export interface HttpHandler {
  * `createContext` can refuse a request: then the handler answers with the refusal, and opens no session. Give the
  * `application` of a call or a subscription to serve the application of its session, with the context of its session.
  */
+function isHttpApplicationArgs<Context>(
+  args: [application: Application, settings: HttpSettings] | [app: App<Context>, options: HttpOptions<Context>],
+): args is [application: Application, settings: HttpSettings] {
+  return isApplication(args[0]);
+}
+
 export function httpHandler(application: Application, settings: HttpSettings): HttpHandler;
 export function httpHandler<Context>(app: App<Context>, options: HttpOptions<Context>): HttpHandler;
-export function httpHandler<Context>(app: App<Context> | Application, options: HttpOptions<Context> | HttpSettings): HttpHandler {
-  if (isApplication(app)) return app.use((served, context) => httpHandler(served, { ...options, context, createContext: undefined }));
-  if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
-  const resolved = options;
+export function httpHandler<Context>(
+  ...args: [application: Application, settings: HttpSettings] | [app: App<Context>, options: HttpOptions<Context>]
+): HttpHandler {
+  if (isHttpApplicationArgs(args)) {
+    const [application, settings] = args;
+    return application.use((served, context) => httpHandler(served, { ...settings, context, createContext: undefined }));
+  }
+  const [app, resolved] = args;
+  if (!("context" in resolved) && !("createContext" in resolved)) throw new TypeError("Give the option context or createContext.");
   const ws = createHttpWebSocket(wsBackend(app, resolved), resolved);
 
   const handleHttp = async (request: Request): Promise<Response> => {
@@ -96,50 +113,67 @@ export function httpHandler<Context>(app: App<Context> | Application, options: H
       await session.dispose();
       await opened.release();
     };
+    const onResponse = resolved.onResponse;
+    const decorate = (response: Response): Promise<Response> =>
+      onResponse === undefined
+        ? Promise.resolve(response)
+        : applyResponseHook(response, (headers) => onResponse({ request, status: response.status, headers, context: opened.context }));
     let streamOwnsClose = false;
     try {
+      let response: Response;
       if (request.method === "GET" && path === "/capabilities") {
         const listed = await session.capabilities({ signal: request.signal });
-        return jsonResponse(
+        response = jsonResponse(
           200,
           [...listed.entries()].map(([id, availability]) => ({ id, ...availability })),
         );
-      }
-      if (request.method === "GET" && path === HTTP_CAPABILITIES_STREAM_PATH) {
+      } else if (request.method === "GET" && path === HTTP_CAPABILITIES_STREAM_PATH) {
         const streamed = await streamCapabilities(session, request, { keepaliveMs: resolved.keepaliveMs ?? KEEPALIVE_MS, close });
+        response = await decorate(streamed.response);
         streamOwnsClose = streamed.streamOwnsClose;
-        return streamed.response;
+        return response;
+      } else {
+        const stateId = request.method === "GET" && path !== undefined ? httpCapabilityStateId(path) : undefined;
+        if (stateId !== undefined) {
+          const result = await session.state(stateId, { signal: request.signal });
+          response = "kind" in result ? jsonResponse(httpStatus(result), failureBody(result)) : jsonResponse(200, result.value);
+        } else if (request.method === "GET" && path === "/events") {
+          response = jsonResponse(200, [...session.eventHandles.keys()].map((id) => ({ id })));
+        } else if (request.method === "GET" && path === "/catalog" && resolved.serveCatalog !== false) {
+          response = jsonResponse(200, session.catalog);
+        } else {
+          const route = request.method === "POST" && path !== undefined ? postRoute(path) : undefined;
+          const id = route === undefined ? undefined : decodedId(route.id);
+          if (route === undefined || id === undefined) {
+            response = jsonResponse(404, callFailure("unknown-capability", "There is no such route."));
+          } else {
+            let input: unknown;
+            let invalidJson = false;
+            try {
+              input = body.text === "" ? {} : JSON.parse(body.text);
+            } catch {
+              invalidJson = true;
+            }
+            if (invalidJson) {
+              const failure = notJson(session, route.kind, id, request.signal);
+              response = jsonResponse(httpStatus(failure), failureBody(failure));
+            } else if (route.kind === "capability") {
+              const outcome = await session.invoke(id, input, { signal: request.signal });
+              response = jsonResponse(httpStatus(outcome), isCallFailure(outcome) ? failureBody(outcome) : outcome);
+            } else {
+              const subscribed = await subscribe(session, id, input, url, request, {
+                keepaliveMs: resolved.keepaliveMs ?? KEEPALIVE_MS,
+                close,
+                closing: resolved.closing,
+              });
+              response = await decorate(subscribed.response);
+              streamOwnsClose = subscribed.streamOwnsClose;
+              return response;
+            }
+          }
+        }
       }
-      const stateId = request.method === "GET" && path !== undefined ? httpCapabilityStateId(path) : undefined;
-      if (stateId !== undefined) {
-        const result = await session.state(stateId, { signal: request.signal });
-        return "kind" in result ? jsonResponse(httpStatus(result), failureBody(result)) : jsonResponse(200, result.value);
-      }
-      if (request.method === "GET" && path === "/events") return jsonResponse(200, [...session.eventHandles.keys()].map((id) => ({ id })));
-      if (request.method === "GET" && path === "/catalog" && resolved.serveCatalog !== false) return jsonResponse(200, session.catalog);
-      const route = request.method === "POST" && path !== undefined ? postRoute(path) : undefined;
-      if (route === undefined) return jsonResponse(404, callFailure("unknown-capability", "There is no such route."));
-
-      const id = decodedId(route.id);
-      if (id === undefined) return jsonResponse(404, callFailure("unknown-capability", "There is no such route."));
-      let input: unknown;
-      try {
-        input = body.text === "" ? {} : JSON.parse(body.text);
-      } catch {
-        const failure = notJson(session, route.kind, id, request.signal);
-        return jsonResponse(httpStatus(failure), failureBody(failure));
-      }
-      if (route.kind === "capability") {
-        const outcome = await session.invoke(id, input, { signal: request.signal });
-        return jsonResponse(httpStatus(outcome), isCallFailure(outcome) ? failureBody(outcome) : outcome);
-      }
-      const subscribed = await subscribe(session, id, input, url, request, {
-        keepaliveMs: resolved.keepaliveMs ?? KEEPALIVE_MS,
-        close,
-        closing: resolved.closing,
-      });
-      streamOwnsClose = subscribed.streamOwnsClose;
-      return subscribed.response;
+      return await decorate(response);
     } finally {
       if (!streamOwnsClose) await close();
     }

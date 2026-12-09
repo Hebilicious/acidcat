@@ -35,7 +35,17 @@ const serverRun = Capability.make({
   run: ({ port }) =>
     Effect.flatMap(Session.Application, (application) =>
       NodeServer.serveUntilCancelled(
-        { "/api": Http.toWebHandler(application, { target: "api", base: "/api" }) },
+        {
+          "/api": Http.toWebHandler(application, {
+            target: "api",
+            base: "/api",
+            onResponse: ({ request, headers }) =>
+              Effect.sync(() => {
+                const requestId = request.headers.get("X-Request-Id");
+                if (requestId !== null) headers.set("X-Request-Id", requestId);
+              }),
+          }),
+        },
         { ...(socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }), listening: ({ url }) => Console.error(`${url}/api`) },
       ),
     ),

@@ -33,6 +33,8 @@ const (
 type Client struct {
 	base                string
 	headers             []remote.Header
+	dynamicHeaders      func(context.Context) http.Header
+	onResponse          func(context.Context, int, http.Header)
 	trustedCertificates []string
 	unixSocket          string
 	events              EventTransport
@@ -98,6 +100,18 @@ func (c *Client) Header(name, value string) (*Client, error) {
 	return copied, nil
 }
 
+func (c *Client) DynamicHeaders(fn func(context.Context) http.Header) *Client {
+	copied := c.cloneConfig()
+	copied.dynamicHeaders = fn
+	return copied
+}
+
+func (c *Client) OnResponse(fn func(context.Context, int, http.Header)) *Client {
+	copied := c.cloneConfig()
+	copied.onResponse = fn
+	return copied
+}
+
 func (c *Client) TrustCertificate(pem string) *Client {
 	copied := c.cloneConfig()
 	copied.trustedCertificates = append(copied.trustedCertificates, pem)
@@ -134,9 +148,31 @@ func (c *Client) httpClient() *http.Client {
 	}
 }
 
+func (c *Client) resolveHeaders(ctx context.Context) ([]remote.Header, *acidcat.CallFailure) {
+	resolved := append([]remote.Header{}, c.headers...)
+	if c.dynamicHeaders != nil {
+		for name, values := range c.dynamicHeaders(ctx) {
+			if !isValidHeaderName(name) {
+				return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, "The header name is not valid.")
+			}
+			for _, value := range values {
+				if !isValidHeaderValue(value) {
+					return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, fmt.Sprintf("The value of the header %s is not valid.", name))
+				}
+				resolved = append(resolved, remote.Header{Name: name, Value: value})
+			}
+		}
+	}
+	return resolved, nil
+}
+
 func (c *Client) send(ctx context.Context, method, path string, body []byte, lastEventID string) (*http.Response, *acidcat.CallFailure) {
 	unreachable := func() *acidcat.CallFailure {
 		return acidcat.NewCallFailure(acidcat.KindUnavailable, fmt.Sprintf("The server at %s does not answer.", c.base))
+	}
+	headers, cf := c.resolveHeaders(ctx)
+	if cf != nil {
+		return nil, cf
 	}
 	fullURL := c.base + path
 	var reader io.Reader
@@ -154,7 +190,7 @@ func (c *Client) send(ctx context.Context, method, path string, body []byte, las
 	if lastEventID != "" {
 		req.Header.Set("Last-Event-ID", lastEventID)
 	}
-	for _, h := range c.headers {
+	for _, h := range headers {
 		req.Header.Add(h.Name, h.Value)
 	}
 	resp, err := c.httpClient().Do(req)
@@ -163,6 +199,9 @@ func (c *Client) send(ctx context.Context, method, path string, body []byte, las
 			return nil, acidcat.CancelledCallFailure()
 		}
 		return nil, unreachable()
+	}
+	if c.onResponse != nil {
+		c.onResponse(ctx, resp.StatusCode, resp.Header.Clone())
 	}
 	return resp, nil
 }
@@ -597,8 +636,12 @@ func (c *Client) acquireWS(ctx context.Context) (*wsClientConn, *acidcat.CallFai
 		return nil, unreachable()
 	}
 
+	resolvedHeaders, cf := c.resolveHeaders(ctx)
+	if cf != nil {
+		return nil, cf
+	}
 	headers := http.Header{}
-	for _, h := range c.headers {
+	for _, h := range resolvedHeaders {
 		headers.Add(h.Name, h.Value)
 	}
 	dialOpts := &websocket.DialOptions{
@@ -616,9 +659,9 @@ func (c *Client) acquireWS(ctx context.Context) (*wsClientConn, *acidcat.CallFai
 	conn.SetReadLimit(maximumAnswerBytes)
 
 	initMsg := map[string]any{"type": "connection_init"}
-	if len(c.headers) > 0 {
+	if len(resolvedHeaders) > 0 {
 		hdrMap := map[string]string{}
-		for _, h := range c.headers {
+		for _, h := range resolvedHeaders {
 			hdrMap[strings.ToLower(h.Name)] = h.Value
 		}
 		initMsg["headers"] = hdrMap

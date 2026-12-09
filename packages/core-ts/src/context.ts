@@ -1,3 +1,12 @@
+export interface ResponseDecoration<Context> {
+  readonly request: Request;
+  readonly status: number;
+  readonly headers: Headers;
+  readonly context: Context;
+}
+
+export type ResponseHook<Context> = (response: ResponseDecoration<Context>) => void | Promise<void>;
+
 export type ContextOption<Context> =
   | {
       readonly context: Context;

@@ -39,16 +39,16 @@ async function answer(handler: WebHandler, request: Request, message: JsonObject
   const paramHeaders = ownMethod === "tools/call" ? mcpParamHeaders(await inputSchemaOf(handler, request, params["name"]), params["arguments"]) : {};
   const response = await handler(asCurrentRevisionRequest(request, ownMethod, ownMethod === "server/discover" ? {} : params, paramHeaders));
   if (!response.ok) return response;
-  const cors = copyCorsHeaders(response.headers);
+  const headers = copyResponseHeaders(response.headers);
   const reply = parseObject(await response.text()) ?? {};
-  if (!("id" in message)) return new Response(null, { status: 202, headers: cors });
+  if (!("id" in message)) return new Response(null, { status: 202, headers });
   const id = message["id"];
   const result = reply["result"];
-  if (!isJsonObject(result)) return json({ jsonrpc: "2.0", id, error: reply["error"] ?? { code: -32603, message: "The server gave no result." } }, cors);
-  if (method === "initialize") return json({ jsonrpc: "2.0", id, result: initializeResult(params["protocolVersion"], result) }, cors);
-  if (method === "ping") return json({ jsonrpc: "2.0", id, result: {} }, cors);
-  if (ownMethod === "server/discover") return json({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } }, cors);
-  return json({ jsonrpc: "2.0", id, result: Object.fromEntries(Object.entries(result).filter(([member]) => !CURRENT_ONLY_MEMBERS.has(member))) }, cors);
+  if (!isJsonObject(result)) return json({ jsonrpc: "2.0", id, error: reply["error"] ?? { code: -32603, message: "The server gave no result." } }, headers);
+  if (method === "initialize") return json({ jsonrpc: "2.0", id, result: initializeResult(params["protocolVersion"], result) }, headers);
+  if (method === "ping") return json({ jsonrpc: "2.0", id, result: {} }, headers);
+  if (ownMethod === "server/discover") return json({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } }, headers);
+  return json({ jsonrpc: "2.0", id, result: Object.fromEntries(Object.entries(result).filter(([member]) => !CURRENT_ONLY_MEMBERS.has(member))) }, headers);
 }
 
 async function cardWithHandshake(handler: WebHandler, request: Request): Promise<Response> {
@@ -130,11 +130,12 @@ function parseObject(text: string): JsonObject | undefined {
   }
 }
 
-function copyCorsHeaders(from: Headers): Headers {
+const SKIPPED_RESPONSE_HEADERS = new Set(["content-type", "content-length", "transfer-encoding", "mcp-session-id"]);
+
+function copyResponseHeaders(from: Headers): Headers {
   const headers = new Headers();
-  for (const name of ["Access-Control-Allow-Origin", "Access-Control-Expose-Headers", "Vary"]) {
-    const value = from.get(name);
-    if (value !== null) headers.set(name, value);
+  for (const [name, value] of from) {
+    if (!SKIPPED_RESPONSE_HEADERS.has(name.toLowerCase())) headers.append(name, value);
   }
   return headers;
 }

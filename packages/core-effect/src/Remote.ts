@@ -9,6 +9,12 @@ export interface RequestHead {
   readonly headers: Headers;
 }
 
+export interface ResponseDecoration {
+  readonly request: Request;
+  readonly status: number;
+  readonly headers: Headers;
+}
+
 /**
  * The head of the request whose services a per-request layer builds. Only a layer that a handler builds with
  * `services: "per-request"` can read it.

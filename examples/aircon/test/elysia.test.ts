@@ -66,7 +66,14 @@ test("a failure gives 409, a call failure its status, and a bad body 422", async
 test("the HTTP surface is mounted at /api, and a foreign origin is rejected", async () => {
   const unit = new Unit();
   const app = elysiaApi({ unit });
-  const response = await app.handle(request("/api/capabilities/aircon.power.set", { method: "POST", body: { on: true } }));
+  const response = await app.handle(
+    new Request("http://localhost/api/capabilities/aircon.power.set", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Request-Id": "elysia-1" },
+      body: JSON.stringify({ on: true }),
+    }),
+  );
+  assert.equal(response.headers.get("X-Request-Id"), "elysia-1");
   assert.deepEqual(await response.json(), { ok: true, value: null });
   assert.equal(unit.state.power, true);
   const state = await app.handle(request("/api/capabilities/aircon.status.get/state"));

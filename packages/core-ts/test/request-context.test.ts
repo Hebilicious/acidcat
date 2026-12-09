@@ -3,9 +3,9 @@ import { test } from "node:test";
 
 import { z } from "zod";
 
-import { capabilitiesFor, createSession, defineApp, eventsFor, httpHandler, isRefusal, mcpHandler, ok, refuse } from "../src/index.ts";
+import { capabilitiesFor, createSession, defineApp, eventsFor, httpClient, httpHandler, isRefusal, mcpHandler, mcpHandshake, ok, refuse } from "../src/index.ts";
 import type { Application, Refusal } from "../src/index.ts";
-import { webhookDelivery } from "../src/node.ts";
+import { serve, webhookDelivery } from "../src/node.ts";
 import { readJson, toJsonSchema } from "./fixture.ts";
 import { ManualClock } from "./manual-clock.ts";
 import { sseReader } from "../../../test-support/sse.ts";
@@ -322,4 +322,187 @@ test("CORS preflight skips createContext and a refusal from an allowed origin ke
   assert.equal(mcpRefused.headers.get("Access-Control-Expose-Headers"), "*");
   assert.equal(mcpRefused.headers.get("Vary"), "Accept-Encoding, Origin");
   assert.equal(called, 2);
+});
+
+test("HTTP and MCP onResponse decorates headers after execution and before context disposal, and HTTP client propagates dynamic headers", async (t) => {
+  interface BookmarkContext {
+    bookmark: string;
+    disposed: boolean;
+  }
+  const cap = capabilitiesFor<BookmarkContext>();
+  const ev = eventsFor<BookmarkContext>();
+  const bookmarkApp = defineApp({
+    description: "Bookmark session test.",
+    targets: { api: { surfaces: ["http"] }, mcp: { surfaces: ["mcp"] } },
+    capabilities: [
+      cap({
+        id: "bookmark.advance",
+        description: "Advance the request bookmark.",
+        audience: ["api", "mcp"],
+        output: z.object({ seen: z.string(), next: z.string() }),
+        run: (_input, { context }) => {
+          const seen = context.bookmark;
+          context.bookmark = `${seen}-next`;
+          return ok({ seen, next: context.bookmark });
+        },
+      }),
+    ],
+    events: [
+      ev({
+        id: "bookmark.ping",
+        description: "Emit the current bookmark once.",
+        audience: ["api", "mcp"],
+        payload: z.object({ bookmark: z.string() }),
+        async *subscribe(_input, { context }) {
+          yield { data: { bookmark: context.bookmark } };
+        },
+      }),
+    ],
+  });
+
+  const origin = "https://app.example.com";
+  let released = 0;
+  let hookCalls = 0;
+  const createContext = (request: Request): (BookmarkContext & AsyncDisposable) | Refusal => {
+    if (request.headers.get("X-Deny") === "1") return refuse(429, "Slow down.", { "Retry-After": "5" });
+    const ctx: BookmarkContext & AsyncDisposable = {
+      bookmark: request.headers.get("x-d1-bookmark") ?? "b0",
+      disposed: false,
+      [Symbol.asyncDispose]: async () => {
+        ctx.disposed = true;
+        released += 1;
+      },
+    };
+    return ctx;
+  };
+  const onResponse = ({ request, status, headers, context }: { readonly request: Request; readonly status: number; readonly headers: Headers; readonly context: BookmarkContext }) => {
+    hookCalls += 1;
+    assert.equal(context.disposed, false, "onResponse runs before context disposal");
+    headers.set("x-d1-bookmark", context.bookmark);
+    headers.set("X-Status-Seen", String(status));
+    headers.set("Content-Type", "text/plain");
+    headers.set("Vary", "X-Tenant");
+    const reqId = request.headers.get("X-Request-Id");
+    if (reqId !== null) headers.set("X-Request-Id", reqId);
+  };
+
+  const http = httpHandler(bookmarkApp, { allowedOrigins: [origin], base: "/api", toJsonSchema, createContext, onResponse });
+  await using mcp = mcpHandler(bookmarkApp, { name: "bm", version: "0.0.0", allowedOrigins: [origin], toJsonSchema, createContext, onResponse });
+  const legacyMcp = mcpHandshake(mcp);
+
+  const server = await serve({ "/api": http, "/mcp": legacyMcp }, { port: 0 });
+  t.after(() => server.close());
+
+  const preflight = await http(new Request("https://bm.example/api/capabilities", { method: "OPTIONS", headers: { Origin: origin } }));
+  assert.equal(preflight.status, 204);
+  const refused = await http(new Request("https://bm.example/api/capabilities", { headers: { Origin: origin, "X-Deny": "1" } }));
+  assert.equal(refused.status, 429);
+  assert.equal(refused.headers.get("Retry-After"), "5");
+  assert.equal(hookCalls, 0);
+
+  let clientBookmark = "b1";
+  const observedStatuses: { readonly status: number; readonly bookmark: string | null; readonly retryAfter: string | null }[] = [];
+  let denyNext = false;
+  const client = httpClient(`${server.url}/api`, {
+    headers: async () => ({
+      "x-d1-bookmark": clientBookmark,
+      "X-Request-Id": `req-${observedStatuses.length + 1}`,
+      ...(denyNext ? { "X-Deny": "1" } : {}),
+    }),
+    onResponse: ({ status, headers }) => {
+      observedStatuses.push({ status, bookmark: headers.get("x-d1-bookmark"), retryAfter: headers.get("Retry-After") });
+      const next = headers.get("x-d1-bookmark");
+      if (next !== null) clientBookmark = next;
+    },
+  });
+
+  const first = await client.invoke("bookmark.advance", {});
+  assert.deepEqual(first, { ok: true, value: { seen: "b1", next: "b1-next" } });
+  assert.equal(clientBookmark, "b1-next");
+  assert.equal(released, 1);
+
+  const second = await client.invoke("bookmark.advance", {});
+  assert.deepEqual(second, { ok: true, value: { seen: "b1-next", next: "b1-next-next" } });
+  assert.equal(clientBookmark, "b1-next-next");
+  assert.equal(released, 2);
+
+  denyNext = true;
+  const limited = await client.invoke("bookmark.advance", {});
+  assert.equal("kind" in limited, true);
+  assert.equal(observedStatuses.at(-1)?.status, 429);
+  assert.equal(observedStatuses.at(-1)?.retryAfter, "5");
+  denyNext = false;
+
+  const stream = await client.subscribe("bookmark.ping", {});
+  assert.ok(!("kind" in stream));
+  const received: unknown[] = [];
+  for await (const occ of stream) received.push(occ.data);
+  assert.deepEqual(received, [{ bookmark: "b1-next-next" }]);
+  assert.equal(observedStatuses.at(-1)?.bookmark, "b1-next-next");
+
+  const wsClient = httpClient(`${server.url}/api`, {
+    events: "websocket",
+    headers: () => ({ "x-d1-bookmark": "ws-b9" }),
+  });
+  const wsStream = await wsClient.subscribe("bookmark.ping", {});
+  assert.ok(!("kind" in wsStream));
+  const wsReceived: unknown[] = [];
+  for await (const occ of wsStream) wsReceived.push(occ.data);
+  assert.deepEqual(wsReceived, [{ bookmark: "ws-b9" }]);
+
+  const corsAnswer = await http(
+    new Request("https://bm.example/api/capabilities/bookmark.advance", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json", "x-d1-bookmark": "c1", "X-Request-Id": "r-cors" },
+      body: "{}",
+    }),
+  );
+  assert.equal(corsAnswer.headers.get("Content-Type"), "application/json");
+  assert.equal(corsAnswer.headers.get("x-d1-bookmark"), "c1-next");
+  assert.equal(corsAnswer.headers.get("X-Request-Id"), "r-cors");
+  assert.equal(corsAnswer.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.equal(corsAnswer.headers.get("Vary"), "X-Tenant, Origin");
+
+  const mcpAnswer = await mcp(
+    new Request("https://bm.example/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2026-07-28",
+        ...mcpHeaders("tools/call", { name: "bookmark.advance" }),
+        Origin: origin,
+        "x-d1-bookmark": "m1",
+        "X-Request-Id": "r-mcp",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "bookmark.advance", arguments: {}, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
+      }),
+    }),
+  );
+  assert.equal(mcpAnswer.status, 200);
+  assert.equal(mcpAnswer.headers.get("Content-Type"), "application/json");
+  assert.equal(mcpAnswer.headers.get("x-d1-bookmark"), "m1-next");
+  assert.equal(mcpAnswer.headers.get("X-Request-Id"), "r-mcp");
+  assert.equal(mcpAnswer.headers.get("Vary"), "X-Tenant, Origin");
+
+  const handshakeAnswer = await legacyMcp(
+    new Request("https://bm.example/mcp", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json", "MCP-Protocol-Version": "2025-11-25", "x-d1-bookmark": "h1", "X-Request-Id": "r-hs" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "bookmark.advance", arguments: {} } }),
+    }),
+  );
+  assert.equal(handshakeAnswer.status, 200);
+  assert.equal(handshakeAnswer.headers.get("Content-Type"), "application/json");
+  assert.equal(handshakeAnswer.headers.get("x-d1-bookmark"), "h1-next");
+  assert.equal(handshakeAnswer.headers.get("X-Request-Id"), "r-hs");
+  assert.equal(handshakeAnswer.headers.get("Mcp-Session-Id"), null);
+
+  const badHeaderClient = httpClient(`${server.url}/api`, { headers: () => ({ Authorization: "Bearer secret\nnewline" }) });
+  const badOutcome = await badHeaderClient.invoke("bookmark.advance", {});
+  assert.equal("kind" in badOutcome && badOutcome.kind, "invalid-input");
+  assert.ok("message" in badOutcome && !badOutcome.message.includes("secret"));
 });

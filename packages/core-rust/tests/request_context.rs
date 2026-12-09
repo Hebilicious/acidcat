@@ -459,3 +459,331 @@ async fn cors_preflight_skips_request_context_and_refusal_merges_vary() {
     assert_eq!(mcp_refused.headers()["vary"], "Accept-Encoding, Origin");
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn http_and_mcp_on_response_and_dynamic_client_headers_propagate_bookmarks() {
+    use std::sync::Mutex;
+
+    use acid_cat_core::http::{EventTransport, HttpClient};
+    use acid_cat_core::remote::serve;
+    use futures::StreamExt;
+    use http::{HeaderName, HeaderValue};
+
+    struct BookmarkContext {
+        bookmark: Mutex<String>,
+        alive: Arc<AtomicUsize>,
+    }
+
+    impl Drop for BookmarkContext {
+        fn drop(&mut self) {
+            self.alive.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+    struct AdvanceOut {
+        seen: String,
+        next: String,
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+    struct PingPayload {
+        bookmark: String,
+    }
+
+    let bm_app = App::<BookmarkContext>::new()
+        .target("api", ["http"])
+        .target("mcp", ["mcp"])
+        .capability(
+            acid_cat_core::Capability::<BookmarkContext>::new(
+                "bookmark.advance",
+                "Advance the request bookmark.",
+            )
+            .audience(["api", "mcp"])
+            .output::<AdvanceOut>()
+            .run(|(), call| async move {
+                let mut guard = call.context().bookmark.lock().unwrap();
+                let seen = guard.clone();
+                let next = format!("{seen}-next");
+                *guard = next.clone();
+                Ok(AdvanceOut { seen, next })
+            }),
+        )
+        .event(
+            acid_cat_core::Event::<BookmarkContext>::new(
+                "bookmark.ping",
+                "Emit the current bookmark once.",
+            )
+            .audience(["api", "mcp"])
+            .payload::<PingPayload>()
+            .subscribe(|(), sub| {
+                let bookmark = sub.context().bookmark.lock().unwrap().clone();
+                futures::stream::iter([Ok(acid_cat_core::Emitted::new(PingPayload { bookmark }))])
+            }),
+        )
+        .build()
+        .expect("bookmark app conforms");
+
+    let origin = "https://app.example.com";
+    let alive = Arc::new(AtomicUsize::new(0));
+    let hook_calls = Arc::new(AtomicUsize::new(0));
+
+    let make_context = {
+        let alive = alive.clone();
+        move |parts: &http::request::Parts| {
+            let alive = alive.clone();
+            let deny = parts.headers.get("x-deny").and_then(|v| v.to_str().ok()) == Some("1");
+            let initial = parts
+                .headers
+                .get("x-d1-bookmark")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("r0")
+                .to_owned();
+            std::future::ready(if deny {
+                Err(Refusal::new(429, "Slow down.").header("Retry-After", "9"))
+            } else {
+                alive.fetch_add(1, Ordering::SeqCst);
+                Ok(BookmarkContext {
+                    bookmark: Mutex::new(initial),
+                    alive,
+                })
+            })
+        }
+    };
+
+    let make_hook = |hook_calls: Arc<AtomicUsize>, alive: Arc<AtomicUsize>| {
+        move |parts: &http::request::Parts,
+              status: http::StatusCode,
+              ctx: &BookmarkContext,
+              headers: &mut http::HeaderMap| {
+            hook_calls.fetch_add(1, Ordering::SeqCst);
+            assert!(
+                alive.load(Ordering::SeqCst) > 0,
+                "on_response runs before context drops"
+            );
+            let bm = ctx.bookmark.lock().unwrap().clone();
+            headers.insert(
+                HeaderName::from_static("x-d1-bookmark"),
+                HeaderValue::from_str(&bm).unwrap(),
+            );
+            headers.insert(
+                HeaderName::from_static("x-status-seen"),
+                HeaderValue::from_str(status.as_str()).unwrap(),
+            );
+            headers.insert(
+                http::header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain"),
+            );
+            headers.insert(http::header::VARY, HeaderValue::from_static("X-Tenant"));
+            if let Some(req_id) = parts.headers.get("x-request-id") {
+                headers.insert(HeaderName::from_static("x-request-id"), req_id.clone());
+            }
+        }
+    };
+
+    let http = HttpSurface::with_request_context(
+        bm_app.clone(),
+        make_context.clone(),
+        HttpOptions {
+            allowed_origins: vec![origin.into()],
+            base: "/api".into(),
+            ..HttpOptions::default()
+        },
+    )
+    .on_response(make_hook(hook_calls.clone(), alive.clone()));
+
+    let mut mcp_opts = McpOptions::new("bm", "0.0.0");
+    mcp_opts.allowed_origins = vec![origin.into()];
+    let mcp = McpSurface::with_request_context(bm_app, make_context, mcp_opts)
+        .on_response(make_hook(hook_calls.clone(), alive.clone()));
+
+    let preflight = http
+        .handle(request_body(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/api/capabilities")
+                .header("origin", origin)
+                .body(Full::new(bytes::Bytes::new()))
+                .unwrap(),
+        ))
+        .await;
+    assert_eq!(preflight.status(), 204);
+    let refused = http
+        .handle(request_body(
+            Request::get("/api/capabilities")
+                .header("origin", origin)
+                .header("x-deny", "1")
+                .body(Full::new(bytes::Bytes::new()))
+                .unwrap(),
+        ))
+        .await;
+    assert_eq!(refused.status(), 429);
+    assert_eq!(refused.headers()["retry-after"], "9");
+    assert_eq!(hook_calls.load(Ordering::SeqCst), 0);
+
+    let served = serve(
+        "127.0.0.1:0".parse().unwrap(),
+        vec![
+            ("/api".into(), Arc::new(http.clone())),
+            ("/mcp".into(), Arc::new(mcp.clone())),
+        ],
+    )
+    .await
+    .unwrap();
+
+    let client_bookmark = Arc::new(Mutex::new("r1".to_owned()));
+    let deny_next = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let last_status = Arc::new(Mutex::new((0_u16, None::<String>)));
+
+    let client = HttpClient::new(&format!("{}/api", served.url()))
+        .unwrap()
+        .dynamic_headers({
+            let bm = client_bookmark.clone();
+            let deny = deny_next.clone();
+            move || {
+                let mut hdrs = vec![("x-d1-bookmark".into(), bm.lock().unwrap().clone())];
+                if deny.load(Ordering::SeqCst) {
+                    hdrs.push(("x-deny".into(), "1".into()));
+                }
+                hdrs
+            }
+        })
+        .on_response({
+            let bm = client_bookmark.clone();
+            let last_status = last_status.clone();
+            move |status, headers| {
+                let retry = headers
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                *last_status.lock().unwrap() = (status.as_u16(), retry);
+                if let Some(next) = headers.get("x-d1-bookmark").and_then(|v| v.to_str().ok()) {
+                    *bm.lock().unwrap() = next.to_owned();
+                }
+            }
+        });
+
+    assert_eq!(
+        client.invoke("bookmark.advance", &json!({})).await,
+        acid_cat_core::Outcome::Value(json!({ "seen": "r1", "next": "r1-next" }))
+    );
+    assert_eq!(*client_bookmark.lock().unwrap(), "r1-next");
+    assert_eq!(alive.load(Ordering::SeqCst), 0);
+
+    assert_eq!(
+        client.invoke("bookmark.advance", &json!({})).await,
+        acid_cat_core::Outcome::Value(json!({ "seen": "r1-next", "next": "r1-next-next" }))
+    );
+    assert_eq!(*client_bookmark.lock().unwrap(), "r1-next-next");
+
+    deny_next.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        client.invoke("bookmark.advance", &json!({})).await,
+        acid_cat_core::Outcome::CallFailure(_)
+    ));
+    assert_eq!(*last_status.lock().unwrap(), (429, Some("9".into())));
+    deny_next.store(false, Ordering::SeqCst);
+
+    let mut sse = client
+        .subscribe("bookmark.ping", &json!({}), None, None)
+        .await
+        .unwrap();
+    let first_sse = sse.next().await.unwrap().unwrap();
+    assert_eq!(first_sse.data, json!({ "bookmark": "r1-next-next" }));
+
+    let ws_client = HttpClient::new(&format!("{}/api", served.url()))
+        .unwrap()
+        .events(EventTransport::WebSocket)
+        .dynamic_headers(|| vec![("x-d1-bookmark".into(), "ws-r9".into())]);
+    let mut ws = ws_client
+        .subscribe("bookmark.ping", &json!({}), None, None)
+        .await
+        .unwrap();
+    let first_ws = ws.next().await.unwrap().unwrap();
+    assert_eq!(first_ws.data, json!({ "bookmark": "ws-r9" }));
+
+    let cors_answer = http
+        .handle(request_body(
+            Request::post("/api/capabilities/bookmark.advance")
+                .header("origin", origin)
+                .header("content-type", "application/json")
+                .header("x-d1-bookmark", "c1")
+                .header("x-request-id", "req-rust")
+                .body(Full::new(bytes::Bytes::from("{}")))
+                .unwrap(),
+        ))
+        .await;
+    assert_eq!(cors_answer.headers()["content-type"], "application/json");
+    assert_eq!(cors_answer.headers()["x-d1-bookmark"], "c1-next");
+    assert_eq!(cors_answer.headers()["x-request-id"], "req-rust");
+    assert_eq!(cors_answer.headers()["vary"], "X-Tenant, Origin");
+
+    let mcp_answer = mcp
+        .handle(request_body(
+            Request::post("/mcp")
+                .header("origin", origin)
+                .header("content-type", "application/json")
+                .header("mcp-protocol-version", PROTOCOL_VERSION)
+                .header("mcp-method", "tools/call")
+                .header("mcp-name", "bookmark.advance")
+                .header("x-d1-bookmark", "m1")
+                .header("x-request-id", "req-mcp")
+                .body(Full::new(bytes::Bytes::from(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "bookmark.advance",
+                            "arguments": {},
+                            "_meta": { "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION }
+                        }
+                    })
+                    .to_string(),
+                )))
+                .unwrap(),
+        ))
+        .await;
+    assert_eq!(mcp_answer.status(), 200);
+    assert_eq!(mcp_answer.headers()["content-type"], "application/json");
+    assert_eq!(mcp_answer.headers()["x-d1-bookmark"], "m1-next");
+    assert_eq!(mcp_answer.headers()["x-request-id"], "req-mcp");
+    assert_eq!(mcp_answer.headers()["vary"], "X-Tenant, Origin");
+
+    let hs_answer = mcp
+        .handle(request_body(
+            Request::post("/mcp")
+                .header("origin", origin)
+                .header("content-type", "application/json")
+                .header("mcp-protocol-version", "2025-11-25")
+                .header("x-d1-bookmark", "h1")
+                .header("x-request-id", "req-hs")
+                .body(Full::new(bytes::Bytes::from(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "tools/call",
+                        "params": { "name": "bookmark.advance", "arguments": {} }
+                    })
+                    .to_string(),
+                )))
+                .unwrap(),
+        ))
+        .await;
+    assert_eq!(hs_answer.status(), 200);
+    assert_eq!(hs_answer.headers()["x-d1-bookmark"], "h1-next");
+    assert_eq!(hs_answer.headers()["x-request-id"], "req-hs");
+
+    let bad_client = HttpClient::new(&format!("{}/api", served.url()))
+        .unwrap()
+        .dynamic_headers(|| vec![("Authorization".into(), "Bearer secret\nnewline".into())]);
+    match bad_client.invoke("bookmark.advance", &json!({})).await {
+        acid_cat_core::Outcome::CallFailure(cf) => {
+            assert_eq!(cf.kind, acid_cat_core::Kind::InvalidInput);
+            assert!(!cf.message.contains("secret"));
+        }
+        other => panic!("expected invalid-input, got {other:?}"),
+    }
+
+    served.close().await;
+}

@@ -7,7 +7,7 @@ import {
 } from "@acid-cat/spec-ts";
 import type { CallFailure, Occurrence, Resume } from "@acid-cat/spec-ts";
 
-import { broken, notAnAnswer } from "./http-client.ts";
+import { appendHeaderEntries, broken, notAnAnswer } from "./http-client.ts";
 import { httpWebSocketUrl } from "./http-ws.ts";
 
 /** Minimal client WebSocket interface compatible with global `WebSocket` (browsers and Node >=24) and `ws`. */
@@ -28,9 +28,13 @@ export interface HttpWsSubscriptionSink {
   onError(failure: CallFailure): void;
 }
 
+export type DynamicHeaders =
+  | Readonly<Record<string, string>>
+  | (() => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>);
+
 export interface HttpWsPoolOptions {
   readonly base: string;
-  readonly headers?: Readonly<Record<string, string>> | undefined;
+  readonly headers?: DynamicHeaders | undefined;
   readonly webSocket?: WebSocketFactory | undefined;
 }
 
@@ -73,14 +77,19 @@ const safeClose = (socket: HttpClientWebSocket, code: number, reason?: string) =
 export class HttpWsPool {
   readonly #base: string;
   readonly #url: string;
-  readonly #headers: Readonly<Record<string, string>> | undefined;
+  readonly #headers: DynamicHeaders | undefined;
   readonly #createSocket: WebSocketFactory;
   #connection: SharedConnection | undefined;
 
   constructor(options: HttpWsPoolOptions) {
     this.#base = options.base;
     this.#url = httpWebSocketUrl(options.base);
-    this.#headers = options.headers !== undefined && Object.keys(options.headers).length > 0 ? options.headers : undefined;
+    this.#headers =
+      typeof options.headers === "function"
+        ? options.headers
+        : options.headers !== undefined && Object.keys(options.headers).length > 0
+          ? options.headers
+          : undefined;
     this.#createSocket = options.webSocket ?? defaultWebSocket;
   }
 
@@ -169,11 +178,33 @@ export class HttpWsPool {
     socket.addEventListener("open", () => {
       if (connection.phase !== "connecting") return;
       connection.opened = true;
-      try {
-        socket.send(httpWsClientMessage.connectionInit(this.#headers));
-      } catch {
-        failConnection(broken);
-      }
+      void (async () => {
+        let initHeaders: Readonly<Record<string, string>> | undefined;
+        try {
+          if (typeof this.#headers === "function") {
+            const resolved = await this.#headers();
+            const invalid = appendHeaderEntries(new Headers(), resolved);
+            if (invalid !== undefined) {
+              failConnection(callFailure("invalid-input", invalid));
+              safeClose(socket, HTTP_WS_CLOSE_CODES.normal);
+              return;
+            }
+            initHeaders = Object.keys(resolved).length > 0 ? resolved : undefined;
+          } else {
+            initHeaders = this.#headers;
+          }
+        } catch {
+          failConnection(callFailure("internal", "Could not build request headers."));
+          safeClose(socket, HTTP_WS_CLOSE_CODES.normal);
+          return;
+        }
+        if (connection.phase !== "connecting") return;
+        try {
+          socket.send(httpWsClientMessage.connectionInit(initHeaders));
+        } catch {
+          failConnection(broken);
+        }
+      })();
     });
 
     socket.addEventListener("message", (event) => {

@@ -111,7 +111,9 @@ test("the MCP surface gives the x-mcp-header annotation of aircon.power.set, and
     assert.equal(rejected.status, 400);
     assert.equal(Message.parse(await rejected.json()).error?.code, -32020);
   }
-  assert.equal((await call({ "Mcp-Param-On": "false" })).status, 200);
+  const okResponse = await call({ "Mcp-Param-On": "false", "X-Request-Id": "mcp-1" });
+  assert.equal(okResponse.status, 200);
+  assert.equal(okResponse.headers.get("X-Request-Id"), "mcp-1");
 });
 
 test("the text-only MCP surface lists no outputSchema, and gives each value only as JSON text", async () => {

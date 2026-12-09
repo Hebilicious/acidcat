@@ -1,4 +1,4 @@
-import { admitted, corsPreflight, mcpRejection, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
+import { admitted, applyResponseHook, corsPreflight, mcpRejection, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import { mcpSkills, mergeMcpCapabilities } from "@acid-cat/shared-ts/skills";
 import type { McpSkills } from "@acid-cat/shared-ts/skills";
 import {
@@ -24,7 +24,7 @@ import type { AllowedOrigins, JsonObject, McpServerCardSettings } from "@acid-ca
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
 import { openContext } from "./context.ts";
-import type { ContextOption } from "./context.ts";
+import type { ContextOption, ResponseDecoration, ResponseHook } from "./context.ts";
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
 import { eventCapabilities, forbidden, listEvents, servesEvents, startEventStream, unsupportedWebhook } from "./mcp-events.ts";
@@ -36,7 +36,11 @@ import { createSession, isApplication } from "./session.ts";
 import type { Session } from "./session.ts";
 import { textStream } from "./stream.ts";
 
-export type McpOptions<Context> = McpSettings & ContextOption<Context>;
+export type McpOptions<Context> = Omit<McpSettings, "onResponse"> &
+  ContextOption<Context> & {
+    /** Decorate response headers after execution and before context disposal. */
+    readonly onResponse?: ResponseHook<Context> | undefined;
+  };
 
 export interface McpSettings {
   readonly name: string;
@@ -86,6 +90,8 @@ export interface McpSettings {
   readonly serverCard?: McpServerCardSettings | false | undefined;
   /** When this signal aborts, active `events/stream` subscriptions end cleanly as complete (spec/surfaces/README.md#remote-surfaces). */
   readonly closing?: AbortSignal | undefined;
+  /** Decorate response headers after execution and before context disposal. */
+  readonly onResponse?: ((response: Omit<ResponseDecoration<never>, "context">) => void | Promise<void>) | undefined;
 }
 
 export function skillsOrThrow(app: App<never>, target: string): McpSkills {
@@ -137,10 +143,22 @@ function readRequest(body: unknown): JsonRpcRequest {
  * has ended. Give the `application` of a call or a subscription to serve the application of its session, with the
  * context of its session.
  */
+function isMcpApplicationArgs<Context>(
+  args: [application: Application, settings: McpSettings] | [app: App<Context>, options: McpOptions<Context>],
+): args is [application: Application, settings: McpSettings] {
+  return isApplication(args[0]);
+}
+
 export function mcpHandler(application: Application, settings: McpSettings): McpHandler;
 export function mcpHandler<Context>(app: App<Context>, options: McpOptions<Context>): McpHandler;
-export function mcpHandler<Context>(app: App<Context> | Application, options: McpOptions<Context> | McpSettings): McpHandler {
-  if (isApplication(app)) return app.use((served, context) => mcpHandler(served, { ...options, context, createContext: undefined }));
+export function mcpHandler<Context>(
+  ...args: [application: Application, settings: McpSettings] | [app: App<Context>, options: McpOptions<Context>]
+): McpHandler {
+  if (isMcpApplicationArgs(args)) {
+    const [application, settings] = args;
+    return application.use((served, context) => mcpHandler(served, { ...settings, context, createContext: undefined }));
+  }
+  const [app, options] = args;
   if (!("context" in options) && !("createContext" in options)) throw new TypeError("Give the option context or createContext.");
   const skills = skillsOrThrow(app, options.target ?? "mcp");
   const leases = new PollLeases(options.poll, options.clock);
@@ -162,10 +180,18 @@ export function mcpHandler<Context>(app: App<Context> | Application, options: Mc
 
     const opened = await openContext<Context>(options, request);
     if ("refusal" in opened) return refusalResponse(opened.refusal);
+    const onResponse = options.onResponse;
+    const decorate = (response: Response): Promise<Response> =>
+      onResponse === undefined
+        ? Promise.resolve(response)
+        : applyResponseHook(response, (headers) => onResponse({ request, status: response.status, headers, context: opened.context }));
     const withoutSession = answerWithoutSession(request, message);
     if (withoutSession !== undefined) {
-      await opened.release();
-      return withoutSession;
+      try {
+        return await decorate(withoutSession);
+      } finally {
+        await opened.release();
+      }
     }
     const id = message.id ?? null;
 
@@ -192,9 +218,11 @@ export function mcpHandler<Context>(app: App<Context> | Application, options: Mc
     const { session, close } = await open();
     let streamOwnsClose = false;
     try {
+      let response: Response;
       const mismatch = mcpHeaderMismatch((name) => request.headers.get(name), message.method ?? "", message.params, inputSchemaOf(session, message));
-      if (mismatch !== undefined) return error(400, id, MCP_HEADER_MISMATCH, mismatch);
-      if (message.method === "events/stream" && message.id !== null && message.id !== undefined && servesEvents(session)) {
+      if (mismatch !== undefined) {
+        response = error(400, id, MCP_HEADER_MISMATCH, mismatch);
+      } else if (message.method === "events/stream" && message.id !== null && message.id !== undefined && servesEvents(session)) {
         closeWithServer(request, session, options.closing);
         const started = await startEventStream(session, message.id, message.params, {
           defaultHeartbeatMs: options.heartbeatMs ?? KEEPALIVE_MS,
@@ -202,20 +230,27 @@ export function mcpHandler<Context>(app: App<Context> | Application, options: Mc
           signal: request.signal,
           clock: options.clock ?? systemClock,
         });
-        if ("error" in started) return error(200, id, started.error.code, started.error.message, started.error.data);
-        const { messages, cancel } = started;
-        const produce = async () => (await messages())?.map((each) => sseMessage({ data: JSON.stringify(each) }));
-        const body = textStream(produce, cancel, close);
-        streamOwnsClose = true;
-        return new Response(body, { status: 200, headers: { "Content-Type": SSE_MEDIA_TYPE, "Cache-Control": "no-store" } });
-      }
-      if (servesEvents(session) && message.method !== undefined && LONG_LIVED.has(message.method)) {
+        if ("error" in started) {
+          response = error(200, id, started.error.code, started.error.message, started.error.data);
+        } else {
+          const { messages, cancel } = started;
+          const produce = async () => (await messages())?.map((each) => sseMessage({ data: JSON.stringify(each) }));
+          const body = textStream(produce, cancel, close);
+          response = await decorate(new Response(body, { status: 200, headers: { "Content-Type": SSE_MEDIA_TYPE, "Cache-Control": "no-store" } }));
+          streamOwnsClose = true;
+          return response;
+        }
+      } else if (servesEvents(session) && message.method !== undefined && LONG_LIVED.has(message.method)) {
         const principal = await options.principal?.(request);
         const answered = await longLived(message.method, message.params, principal, open, leases, options.webhooks);
-        if ("error" in answered) return error(200, id, answered.error.code, answered.error.message, answered.error.data);
-        return reply(id, { _meta: serverInfoOf(options), resultType: "complete", ...answered.result });
+        response =
+          "error" in answered
+            ? error(200, id, answered.error.code, answered.error.message, answered.error.data)
+            : reply(id, { _meta: serverInfoOf(options), resultType: "complete", ...answered.result });
+      } else {
+        response = await answer(session, skills, message, { ...options, instructions: options.instructions ?? app.description }, request.signal);
       }
-      return await answer(session, skills, message, { ...options, instructions: options.instructions ?? app.description }, request.signal);
+      return await decorate(response);
     } finally {
       if (!streamOwnsClose) await close();
     }
@@ -279,9 +314,15 @@ async function longLived(method: string, params: JsonObject, principal: string |
   return method === "events/subscribe" ? webhooks.subscribe(principal, params, open) : webhooks.unsubscribe(principal, params);
 }
 
-const serverInfoOf = (options: McpSettings): JsonObject => ({ "io.modelcontextprotocol/serverInfo": { name: options.name, version: options.version } });
+const serverInfoOf = (options: Pick<McpSettings, "name" | "version">): JsonObject => ({ "io.modelcontextprotocol/serverInfo": { name: options.name, version: options.version } });
 
-async function answer(session: Session, skills: McpSkills, message: JsonRpcRequest, options: McpSettings, signal: AbortSignal): Promise<Response> {
+async function answer(
+  session: Session,
+  skills: McpSkills,
+  message: JsonRpcRequest,
+  options: Pick<McpSettings, "name" | "version" | "instructions" | "textOnly" | "webhooks">,
+  signal: AbortSignal,
+): Promise<Response> {
   const id = message.id ?? null;
   const complete = (result: object, list = false) =>
     reply(id, {

@@ -1,6 +1,6 @@
-import { broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
+import { appendHeaderEntries, broken, MAXIMUM_ANSWER_BYTES, notAnAnswer, serverBase } from "@acid-cat/shared-ts/http-client";
 import { HttpWsPool } from "@acid-cat/shared-ts/http-ws-client";
-import type { WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
+import type { DynamicHeaders, WebSocketFactory } from "@acid-cat/shared-ts/http-ws-client";
 import {
   AVAILABLE,
   CALL_FAILURE_KINDS,
@@ -23,12 +23,21 @@ export type { HttpClientWebSocket, WebSocketFactory } from "@acid-cat/shared-ts/
 
 export type HttpEventTransport = "sse" | "websocket";
 
+export type HttpClientHeaders = DynamicHeaders;
+
+export interface HttpClientResponse {
+  readonly status: number;
+  readonly headers: Headers;
+}
+
 export interface HttpClientOptions {
   /**
-   * The headers to send with each request, for example `{ Authorization: "Bearer …" }`. The client never writes them in
-   * a message or an error.
+   * The headers to send with each request, for example `{ Authorization: "Bearer …" }`, or a function that returns them
+   * before each request. The client never writes them in a message or an error.
    */
-  readonly headers?: Readonly<Record<string, string>> | undefined;
+  readonly headers?: HttpClientHeaders | undefined;
+  /** Inspect each HTTP response status and headers before the call returns. */
+  readonly onResponse?: ((response: HttpClientResponse) => void | Promise<void>) | undefined;
   /** The function that sends the requests. The default is the global `fetch`. */
   readonly fetch?: typeof fetch | undefined;
   /** How `subscribe` connects to events: `"sse"` (default) or `"websocket"` (multiplexed over `GET {base}/events`). */
@@ -61,23 +70,38 @@ export interface HttpClient extends Provider {
  */
 export function httpClient(url: string, options: HttpClientOptions = {}): HttpClient {
   const base = serverBase(url);
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(options.headers ?? {})) {
-    try {
-      headers.append(name, value);
-    } catch {
-      throw new Error(`The header ${/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) ? name : "with that name"} is not valid.`);
-    }
-  }
-  const send = options.fetch ?? fetch;
+  const rawHeaders = options.headers;
+  const staticHeaders = typeof rawHeaders === "function" ? undefined : new Headers();
   const headerEntries: Record<string, string> = {};
-  for (const [name, value] of Object.entries(options.headers ?? {})) headerEntries[name] = value;
-  const wsPool = options.events === "websocket" ? new HttpWsPool({ base, headers: headerEntries, webSocket: options.webSocket }) : undefined;
+  if (staticHeaders !== undefined && typeof rawHeaders !== "function") {
+    const entries = rawHeaders ?? {};
+    const invalid = appendHeaderEntries(staticHeaders, entries);
+    if (invalid !== undefined) throw new Error(invalid);
+    for (const [name, value] of Object.entries(entries)) headerEntries[name] = value;
+  }
+  const dynamicHeaders = typeof rawHeaders === "function" ? rawHeaders : undefined;
+  const onResponse = options.onResponse;
+  const send = options.fetch ?? fetch;
+  const wsPool =
+    options.events === "websocket"
+      ? new HttpWsPool({ base, headers: dynamicHeaders ?? headerEntries, webSocket: options.webSocket })
+      : undefined;
   const notAnswering = () => callFailure("unavailable", `The server at ${base} does not answer.`);
 
   async function request(method: "GET" | "POST", path: string, init: { readonly body?: unknown; readonly signal?: AbortSignal | undefined; readonly lastEventId?: string | undefined }): Promise<Response | CallFailure> {
     if (aborted(init.signal)) return cancelled();
-    const requestHeaders = new Headers(headers);
+    const requestHeaders = new Headers(staticHeaders);
+    if (dynamicHeaders !== undefined) {
+      let entries: Readonly<Record<string, string>>;
+      try {
+        entries = await dynamicHeaders();
+      } catch {
+        return aborted(init.signal) ? cancelled() : callFailure("internal", "Could not build request headers.");
+      }
+      if (aborted(init.signal)) return cancelled();
+      const invalid = appendHeaderEntries(requestHeaders, entries);
+      if (invalid !== undefined) return callFailure("invalid-input", invalid);
+    }
     requestHeaders.set("Accept", `application/json, ${SSE_MEDIA_TYPE}`);
     if (init.lastEventId !== undefined) {
       try {
@@ -91,11 +115,21 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       requestHeaders.set("Content-Type", "application/json");
       body = JSON.stringify(init.body ?? {});
     }
+    let response: Response;
     try {
-      return await send(`${base}${path}`, { method, headers: requestHeaders, ...(body === undefined ? {} : { body }), ...(init.signal === undefined ? {} : { signal: init.signal }) });
+      response = await send(`${base}${path}`, { method, headers: requestHeaders, ...(body === undefined ? {} : { body }), ...(init.signal === undefined ? {} : { signal: init.signal }) });
     } catch {
       return aborted(init.signal) ? cancelled() : notAnswering();
     }
+    if (onResponse !== undefined) {
+      try {
+        await onResponse({ status: response.status, headers: new Headers(response.headers) });
+      } catch {
+        await response.body?.cancel().catch(() => undefined);
+        return aborted(init.signal) ? cancelled() : callFailure("internal", "The response hook failed.");
+      }
+    }
+    return response;
   }
 
   async function read(response: Response, signal: AbortSignal | undefined): Promise<{ readonly status: number; readonly body: unknown } | CallFailure> {

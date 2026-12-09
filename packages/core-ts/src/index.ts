@@ -44,13 +44,13 @@ export type { McpStdioIo, McpStdioOptions, McpStdioSettings } from "./mcp-stdio.
 export { httpHandler } from "./http.ts";
 export type { HttpHandler, HttpOptions, HttpSettings, HttpWebSocket, HttpWebSocketUpgrade } from "./http.ts";
 export { isRefusal, refuse } from "./context.ts";
-export type { ContextOption, Refusal } from "./context.ts";
+export type { ContextOption, Refusal, ResponseDecoration, ResponseHook } from "./context.ts";
 export { main as cliMain, runCli } from "./cli.ts";
 export type { CliIo, CliOptions } from "./cli.ts";
 export { cliFormat } from "./cli-human.ts";
 export type { CliForm, CliFormat, CliOutput, CliOutputFlag, CliRender, CliUi } from "./cli-human.ts";
 export { httpClient } from "./http-client.ts";
-export type { HttpClient, HttpClientOptions, HttpClientWebSocket, HttpEventTransport, HttpSubscribeOptions, WebSocketFactory } from "./http-client.ts";
+export type { HttpClient, HttpClientHeaders, HttpClientOptions, HttpClientResponse, HttpClientWebSocket, HttpEventTransport, HttpSubscribeOptions, WebSocketFactory } from "./http-client.ts";
 export { findHost, installWebMcp } from "./webmcp.ts";
 export type { Installation, ModelContext, ModelContextTool, Phase, Status } from "./webmcp.ts";
 export type { StandardJSONSchemaV1, StandardSchemaV1 } from "./standard-schema.ts";
