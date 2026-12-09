@@ -9,6 +9,8 @@ import type { Availability, CallFailure, Occurrence, Outcome } from "@acid-cat/s
 import { isObject, isStringArray, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { abortable, Checks, eventIdsOf, expect, expectEqual, expectOccurrence, fixture, idsOf, isOutcome, orStop, sorted, startsOf, until } from "./check.ts";
+import { outcomeName, Sessions } from "./lifecycle.ts";
+import type { Session, WatchTrace } from "./lifecycle.ts";
 import { checkProperties } from "./properties.ts";
 import type { Invoke } from "./properties.ts";
 
@@ -614,11 +616,69 @@ function verifyTargetCatalog(catalog: JsonObject, target: string): void {
   }
 }
 
+const languageOutcomeName = (outcome: LanguageOutcome): string =>
+  isNoHandle(outcome) ? "unknown-capability" : outcomeName(outcome);
+
+const subscribeFailureKind = (failure: SubscribeFailure | undefined): string | undefined =>
+  failure === undefined ? undefined : isNoHandle(failure) ? "unknown-capability" : failure.kind;
+
+function recordLanguageNext(watch: WatchTrace, step: NextResultEvent): void {
+  if (step.status === "value") watch.occurrence();
+  else if (step.status === "error") watch.ended(step.failure.kind);
+  else if (step.status === "abandoned") watch.ended("cancelled");
+  else if (!watch.isEnded) watch.ended(watch.isCancelled ? "cancelled" : "complete");
+}
+
+async function tracedCall(
+  trace: Session,
+  adapter: LanguageAdapter,
+  session: string,
+  capability: string,
+  input: unknown,
+  signal: AbortSignal,
+  options: { readonly via?: "session" | "external" | undefined; readonly preCancelled?: boolean | undefined } = {},
+): Promise<CallEndEvent> {
+  const call = trace.startCall(capability);
+  if (options.preCancelled === true) call.cancel();
+  const result = await adapter.call(session, capability, input, signal, options);
+  call.ended(languageOutcomeName(result.outcome));
+  return result;
+}
+
+async function tracedSubscribe(
+  trace: Session,
+  adapter: LanguageAdapter,
+  session: string,
+  event: string,
+  input: unknown,
+  signal: AbortSignal,
+  options: {
+    readonly cursor?: string | undefined;
+    readonly maxAgeMs?: number | undefined;
+    readonly via?: "session" | "external" | undefined;
+    readonly preCancelled?: boolean | undefined;
+  } = {},
+) {
+  const watch = trace.watch(event);
+  if (options.preCancelled === true) watch.cancel();
+  const sub = await adapter.subscribe(session, event, input, signal, options);
+  if (sub.result.started) watch.started();
+  else watch.failed(subscribeFailureKind(sub.result.failure));
+  return { ...sub, watch };
+}
+
+async function tracedNext(watch: WatchTrace, adapter: LanguageAdapter, work: string, signal: AbortSignal): Promise<NextResultEvent> {
+  const step = await adapter.next(work, signal);
+  recordLanguageNext(watch, step);
+  return step;
+}
+
 export async function checkLanguage(
   command: readonly string[],
   options: { readonly deadline: number; readonly signal?: AbortSignal | undefined },
 ): Promise<readonly Checks[]> {
   const checks = new Checks("language", options.deadline, options.signal);
+  const sessions = new Sessions();
   const adapter = new LanguageAdapter(command);
   let language: SupportedLanguage | undefined;
 
@@ -654,69 +714,73 @@ export async function checkLanguage(
 
     await checks.run("a call returns a value, a failure, or the expected call failure, and validates input before running", PROGRAMMATIC_HANDLES, async (signal) => {
       const { session, capabilities } = await adapter.open("mcp", signal);
+      const trace = sessions.open("language calls");
       try {
-        const echo = await adapter.call(session, "fixture.echo", { text: "hello" }, signal);
+        const echo = await tracedCall(trace, adapter, session, "fixture.echo", { text: "hello" }, signal);
         expectEqual(echo.outcome, { ok: true, value: { text: "hello" } }, "fixture.echo outcome");
 
-        const refused = await adapter.call(session, "fixture.refuse", {}, signal);
+        const refused = await tracedCall(trace, adapter, session, "fixture.refuse", {}, signal);
         expectEqual(refused.outcome, { ok: false, error: { _tag: "Refused", reason: "No." } }, "fixture.refuse outcome");
 
-        const crashed = await adapter.call(session, "fixture.crash", {}, signal);
+        const crashed = await tracedCall(trace, adapter, session, "fixture.crash", {}, signal);
         const crashFailure = expectCallFailureKind(crashed.outcome, "internal", "fixture.crash");
         expectNoSecretLeak(crashFailure.message);
 
-        const hidden = await adapter.call(session, "fixture.hidden", {}, signal);
+        const hidden = await tracedCall(trace, adapter, session, "fixture.hidden", {}, signal);
         expectUnknownOrNoHandle(hidden.outcome, "fixture.hidden", capabilities);
 
-        const missing = await adapter.call(session, "fixture.missing", {}, signal);
+        const missing = await tracedCall(trace, adapter, session, "fixture.missing", {}, signal);
         expectUnknownOrNoHandle(missing.outcome, "fixture.missing", capabilities);
 
         const beforeInvalid = await readStarts(adapter, session, signal);
-        const invalid = await adapter.call(session, "fixture.echo", { text: 123 }, signal);
+        const invalid = await tracedCall(trace, adapter, session, "fixture.echo", { text: 123 }, signal);
         expectCallFailureKind(invalid.outcome, "invalid-input", "invalid input to fixture.echo");
         const afterInvalid = await readStarts(adapter, session, signal);
         expectEqual(afterInvalid.echo, beforeInvalid.echo, "fixture.echo must not start on invalid input");
 
-        const preCancelled = await adapter.call(session, "fixture.echo", { text: "never" }, signal, { preCancelled: true });
+        const preCancelled = await tracedCall(trace, adapter, session, "fixture.echo", { text: "never" }, signal, { preCancelled: true });
         expectCallFailureKind(preCancelled.outcome, "cancelled", "pre-cancelled call to fixture.echo");
         const afterPreCancelled = await readStarts(adapter, session, signal);
         expectEqual(afterPreCancelled.echo, beforeInvalid.echo, "fixture.echo must not start when pre-cancelled");
 
-        expectValue((await adapter.call(session, "fixture.switch.set", { on: false }, signal)).outcome, "turn switch off");
-        const off = await adapter.call(session, "fixture.toggle", {}, signal);
+        expectValue((await tracedCall(trace, adapter, session, "fixture.switch.set", { on: false }, signal)).outcome, "turn switch off");
+        const off = await tracedCall(trace, adapter, session, "fixture.toggle", {}, signal);
         const unavailableFailure = expectCallFailureKind(off.outcome, "unavailable", "fixture.toggle while switch is off");
         expect(unavailableFailure.message.length > 0, "unavailable failure must include a reason");
 
-        expectValue((await adapter.call(session, "fixture.switch.set", { on: true }, signal)).outcome, "turn switch on");
-        const on = await adapter.call(session, "fixture.toggle", {}, signal);
+        expectValue((await tracedCall(trace, adapter, session, "fixture.switch.set", { on: true }, signal)).outcome, "turn switch on");
+        const on = await tracedCall(trace, adapter, session, "fixture.toggle", {}, signal);
         expectEqual(on.outcome, { ok: true, value: null }, "fixture.toggle while switch is on");
       } finally {
         const cleanup = AbortSignal.timeout(options.deadline);
         await adapter.call(session, "fixture.switch.set", { on: true }, cleanup).catch(() => undefined);
         await adapter.closeSession(session, cleanup).catch(() => undefined);
+        trace.closes();
       }
     });
 
     if (caps.hasExternalHandle) {
       await checks.run("external handle calls reject with TypeError for invalid-input and AbortError for cancelled", TYPESCRIPT_HANDLES, async (signal) => {
         const { session } = await adapter.open("app", signal);
+        const trace = sessions.open("language external handle calls");
         try {
-          const ok = await adapter.call(session, "fixture.echo", { text: "ext" }, signal, { via: "external" });
+          const ok = await tracedCall(trace, adapter, session, "fixture.echo", { text: "ext" }, signal, { via: "external" });
           expectEqual(ok.outcome, { ok: true, value: { text: "ext" } }, "external fixture.echo");
 
-          const invalid = await adapter.call(session, "fixture.echo", { text: 123 }, signal, { via: "external" });
+          const invalid = await tracedCall(trace, adapter, session, "fixture.echo", { text: 123 }, signal, { via: "external" });
           expectCallFailureKind(invalid.outcome, "invalid-input", "external invalid input");
           expectEqual(invalid.errorName, "TypeError", "error.name for invalid-input");
 
-          const cancelled = await adapter.call(session, "fixture.echo", { text: "cancel" }, signal, { via: "external", preCancelled: true });
+          const cancelled = await tracedCall(trace, adapter, session, "fixture.echo", { text: "cancel" }, signal, { via: "external", preCancelled: true });
           expectCallFailureKind(cancelled.outcome, "cancelled", "external pre-cancelled call");
           expectEqual(cancelled.errorName, "AbortError", "error.name for cancelled");
 
-          const crashed = await adapter.call(session, "fixture.crash", {}, signal, { via: "external" });
+          const crashed = await tracedCall(trace, adapter, session, "fixture.crash", {}, signal, { via: "external" });
           const crashFailure = expectCallFailureKind(crashed.outcome, "internal", "external fixture.crash");
           expectNoSecretLeak(crashFailure.message);
         } finally {
           await adapter.closeSession(session, AbortSignal.timeout(options.deadline)).catch(() => undefined);
+          trace.closes();
         }
       });
     }
@@ -808,13 +872,34 @@ export async function checkLanguage(
     await checks.run("cancelling one call or closing one session leaves other calls and sessions unaffected", PROGRAMMATIC_SESSIONS, async (signal) => {
       const s1 = await adapter.open("mcp", signal);
       const s2 = await adapter.open("mcp", signal);
+      const s1Trace = sessions.open("language held calls on s1", { mode: "fixture" });
+      const s2Trace = sessions.open("language held call on s2", { mode: "fixture" });
       const k1 = `lang-k1-${randomUUID()}`;
       const k2 = `lang-k2-${randomUUID()}`;
       const k3 = `lang-k3-${randomUUID()}`;
+      const c1Trace = s1Trace.startCall(`fixture.hold (${k1})`);
+      const c2Trace = s1Trace.startCall(`fixture.hold (${k2})`);
+      const c3Trace = s2Trace.startCall(`fixture.hold (${k3})`);
       try {
         const c1 = await adapter.startCall(s1.session, "fixture.hold", { key: k1 }, signal);
         const c2 = await adapter.startCall(s1.session, "fixture.hold", { key: k2 }, signal);
         const c3 = await adapter.startCall(s2.session, "fixture.hold", { key: k3 }, signal);
+        const c1Settled = c1.settled.then((end) => {
+          c1Trace.ended(languageOutcomeName(end.outcome));
+          return end;
+        });
+        const c2Settled = c2.settled.then((end) => {
+          c2Trace.ended(languageOutcomeName(end.outcome));
+          return end;
+        });
+        const c3Settled = c3.settled.then((end) => {
+          c3Trace.ended(languageOutcomeName(end.outcome));
+          return end;
+        });
+        c1Settled.catch(() => undefined);
+        c2Settled.catch(() => undefined);
+        c3Settled.catch(() => undefined);
+        sessions.wait(Promise.allSettled([c1Settled, c2Settled, c3Settled]));
 
         await until(
           "all three held calls appear in fixture.held",
@@ -823,8 +908,9 @@ export async function checkLanguage(
           signal,
         );
 
+        c1Trace.cancel();
         await adapter.cancel(c1.work, signal, "cancel");
-        const c1End = await abortable(c1.settled, signal);
+        const c1End = await abortable(c1Settled, signal);
         expectCallFailureKind(c1End.outcome, "cancelled", "cancelled hold call");
 
         const heldAfterCancel = await until(
@@ -836,11 +922,12 @@ export async function checkLanguage(
         expect(heldAfterCancel.includes(k2) && heldAfterCancel.includes(k3), `other held calls must remain held, got ${JSON.stringify(heldAfterCancel)}`);
 
         const closing = adapter.waitSessionClosing(s1.session, signal);
+        s1Trace.startClosing();
         const closeReply = await adapter.closeSession(s1.session, signal);
         expectEqual(closeReply.closing, true, "closed s1 reports closing: true");
         await closing;
 
-        const c2End = await abortable(c2.settled, signal);
+        const c2End = await abortable(c2Settled, signal);
         expectCallFailureKind(c2End.outcome, "cancelled", "held call on closed session");
 
         const heldAfterClose = await until(
@@ -851,81 +938,90 @@ export async function checkLanguage(
         );
         expect(heldAfterClose.includes(k3), `held call on other session must stay held, got ${JSON.stringify(heldAfterClose)}`);
 
-        const afterClose = await adapter.call(s1.session, "fixture.echo", { text: "late" }, signal);
+        const afterClose = await tracedCall(s1Trace, adapter, s1.session, "fixture.echo", { text: "late" }, signal);
         expectCallFailureKind(afterClose.outcome, "cancelled", "call on closed session");
 
+        c3Trace.release();
         expectValue((await adapter.call(s2.session, "fixture.release", { key: k3 }, signal)).outcome, "release k3");
-        const c3End = await abortable(c3.settled, signal);
+        const c3End = await abortable(c3Settled, signal);
         expectEqual(c3End.outcome, { ok: true, value: { key: k3 } }, "released call on s2");
       } finally {
         const cleanup = AbortSignal.timeout(options.deadline);
+        if (!c1Trace.isEnded) c1Trace.release();
+        if (!c2Trace.isEnded) c2Trace.release();
+        if (!c3Trace.isEnded) c3Trace.release();
         await adapter.call(s2.session, "fixture.release", { key: k1 }, cleanup).catch(() => undefined);
         await adapter.call(s2.session, "fixture.release", { key: k2 }, cleanup).catch(() => undefined);
         await adapter.call(s2.session, "fixture.release", { key: k3 }, cleanup).catch(() => undefined);
         await adapter.closeSession(s1.session, cleanup).catch(() => undefined);
         await adapter.closeSession(s2.session, cleanup).catch(() => undefined);
+        s1Trace.close();
+        s2Trace.close();
       }
     });
 
     await checks.run("a subscription rejects unknown events, invalid input, invalid maxAgeMs and pre-cancelled starts before running", PROGRAMMATIC_EVENTS, async (signal) => {
       const { session, events } = await adapter.open("mcp", signal);
+      const trace = sessions.open("language subscription refusals");
       try {
-        const secret = await adapter.subscribe(session, "fixture.secret", {}, signal);
+        const secret = await tracedSubscribe(trace, adapter, session, "fixture.secret", {}, signal);
         expect(secret.result.started === false && secret.result.failure !== undefined, `fixture.secret on mcp must fail, got ${JSON.stringify(secret.result)}`);
         expectUnknownOrNoHandle(secret.result.failure, "fixture.secret", events);
 
-        const missing = await adapter.subscribe(session, "fixture.missing", {}, signal);
+        const missing = await tracedSubscribe(trace, adapter, session, "fixture.missing", {}, signal);
         expect(missing.result.started === false && missing.result.failure !== undefined, `fixture.missing must fail, got ${JSON.stringify(missing.result)}`);
         expectUnknownOrNoHandle(missing.result.failure, "fixture.missing", events);
 
         const beforeInvalid = await readStarts(adapter, session, signal);
-        const badInput = await adapter.subscribe(session, "fixture.ticks", { count: -1 }, signal);
+        const badInput = await tracedSubscribe(trace, adapter, session, "fixture.ticks", { count: -1 }, signal);
         expect(badInput.result.started === false && badInput.result.failure !== undefined, `invalid input to fixture.ticks must fail, got ${JSON.stringify(badInput.result)}`);
         expectEqual(badInput.result.failure.kind, "invalid-input", "invalid input to fixture.ticks");
         expectEqual((await readStarts(adapter, session, signal)).ticks, beforeInvalid.ticks, "fixture.ticks must not start on invalid input");
 
         for (const maxAgeMs of [-1, 1.5]) {
-          const badAge = await adapter.subscribe(session, "fixture.ticks", { count: 1 }, signal, { maxAgeMs });
+          const badAge = await tracedSubscribe(trace, adapter, session, "fixture.ticks", { count: 1 }, signal, { maxAgeMs });
           expect(badAge.result.started === false && badAge.result.failure !== undefined, `maxAgeMs=${String(maxAgeMs)} must fail`);
           expectEqual(badAge.result.failure.kind, "invalid-input", `maxAgeMs=${String(maxAgeMs)} failure kind`);
         }
 
-        const unknownWithBadAge = await adapter.subscribe(session, "fixture.missing", {}, signal, { maxAgeMs: -1 });
+        const unknownWithBadAge = await tracedSubscribe(trace, adapter, session, "fixture.missing", {}, signal, { maxAgeMs: -1 });
         expect(unknownWithBadAge.result.started === false && unknownWithBadAge.result.failure !== undefined, "unknown event with invalid maxAgeMs must fail");
         expectUnknownOrNoHandle(unknownWithBadAge.result.failure, "fixture.missing", events);
 
-        const preCancelled = await adapter.subscribe(session, "fixture.ticks", { count: 1 }, signal, { preCancelled: true });
+        const preCancelled = await tracedSubscribe(trace, adapter, session, "fixture.ticks", { count: 1 }, signal, { preCancelled: true });
         expect(preCancelled.result.started === false && preCancelled.result.failure !== undefined, "pre-cancelled subscribe must fail");
         expectEqual(preCancelled.result.failure.kind, "cancelled", "pre-cancelled subscribe failure kind");
         expectEqual((await readStarts(adapter, session, signal)).ticks, beforeInvalid.ticks, "fixture.ticks must not start when pre-cancelled");
 
-        const zeroAge = await adapter.subscribe(session, "fixture.ticks", { count: 0 }, signal, { maxAgeMs: 0 });
+        const zeroAge = await tracedSubscribe(trace, adapter, session, "fixture.ticks", { count: 0 }, signal, { maxAgeMs: 0 });
         expect(zeroAge.result.started, `maxAgeMs=0 must be accepted, got ${JSON.stringify(zeroAge.result)}`);
-        expectEqual(await adapter.next(zeroAge.work, signal), { status: "done" }, "zero-count ticks with maxAgeMs=0 ends done");
+        expectEqual(await tracedNext(zeroAge.watch, adapter, zeroAge.work, signal), { status: "done" }, "zero-count ticks with maxAgeMs=0 ends done");
 
         if (caps.hasExternalHandle) {
-          const extInvalid = await adapter.subscribe(session, "fixture.ticks", { count: -1 }, signal, { via: "external" });
+          const extInvalid = await tracedSubscribe(trace, adapter, session, "fixture.ticks", { count: -1 }, signal, { via: "external" });
           expect(extInvalid.result.started === false && extInvalid.result.failure !== undefined, "external invalid subscribe must fail");
           expectEqual(extInvalid.result.failure.kind, "invalid-input", "external invalid subscribe kind");
           expectEqual(extInvalid.result.errorName, "TypeError", "external invalid subscribe errorName");
 
-          const extCancelled = await adapter.subscribe(session, "fixture.ticks", { count: 1 }, signal, { via: "external", preCancelled: true });
+          const extCancelled = await tracedSubscribe(trace, adapter, session, "fixture.ticks", { count: 1 }, signal, { via: "external", preCancelled: true });
           expect(extCancelled.result.started === false && extCancelled.result.failure !== undefined, "external pre-cancelled subscribe must fail");
           expectEqual(extCancelled.result.failure.kind, "cancelled", "external pre-cancelled subscribe kind");
           expectEqual(extCancelled.result.errorName, "AbortError", "external pre-cancelled subscribe errorName");
         }
       } finally {
         await adapter.closeSession(session, AbortSignal.timeout(options.deadline)).catch(() => undefined);
+        trace.closes();
       }
     });
 
     await checks.run("a subscription delivers occurrences in order, resumes from a cursor, preserves gaps, and ends with internal then done on a defect", PROGRAMMATIC_EVENTS, async (signal) => {
       const { session } = await adapter.open("mcp", signal);
+      const trace = sessions.open("language subscriptions");
       try {
-        const ticks = await adapter.subscribe(session, "fixture.ticks", { count: 3 }, signal);
+        const ticks = await tracedSubscribe(trace, adapter, session, "fixture.ticks", { count: 3 }, signal);
         expect(ticks.result.started, `fixture.ticks failed to start: ${JSON.stringify(ticks.result)}`);
         for (const n of [1, 2, 3]) {
-          const step = await adapter.next(ticks.work, signal);
+          const step = await tracedNext(ticks.watch, adapter, ticks.work, signal);
           expect(step.status === "value", `expected value for tick ${String(n)}, got ${JSON.stringify(step)}`);
           const occurrence = expectOccurrence(step.occurrence, "fixture.ticks");
           expectEqual(occurrence.data, { n }, `tick ${String(n)} data`);
@@ -933,53 +1029,56 @@ export async function checkLanguage(
           expectEqual(occurrence.cursor, String(n), `tick ${String(n)} cursor`);
           expect(occurrence.truncated === undefined, `tick ${String(n)} must not be truncated`);
         }
-        expectEqual(await adapter.next(ticks.work, signal), { status: "done" }, "fixture.ticks ends as done");
+        expectEqual(await tracedNext(ticks.watch, adapter, ticks.work, signal), { status: "done" }, "fixture.ticks ends as done");
 
-        const resumed = await adapter.subscribe(session, "fixture.ticks", { count: 3 }, signal, { cursor: "1" });
+        const resumed = await tracedSubscribe(trace, adapter, session, "fixture.ticks", { count: 3 }, signal, { cursor: "1" });
         expect(resumed.result.started, "resumed fixture.ticks started");
         for (const n of [2, 3]) {
-          const step = await adapter.next(resumed.work, signal);
+          const step = await tracedNext(resumed.watch, adapter, resumed.work, signal);
           expect(step.status === "value", `expected resumed tick ${String(n)}, got ${JSON.stringify(step)}`);
           expectEqual(expectOccurrence(step.occurrence, "fixture.ticks").data, { n }, `resumed tick ${String(n)}`);
         }
-        expectEqual(await adapter.next(resumed.work, signal), { status: "done" }, "resumed fixture.ticks ends as done");
+        expectEqual(await tracedNext(resumed.watch, adapter, resumed.work, signal), { status: "done" }, "resumed fixture.ticks ends as done");
 
-        const gapped = await adapter.subscribe(session, "fixture.ticks", { count: 3, gap: 2 }, signal);
+        const gapped = await tracedSubscribe(trace, adapter, session, "fixture.ticks", { count: 3, gap: 2 }, signal);
         expect(gapped.result.started, "gapped fixture.ticks started");
         for (const n of [1, 2, 3]) {
-          const step = await adapter.next(gapped.work, signal);
+          const step = await tracedNext(gapped.watch, adapter, gapped.work, signal);
           expect(step.status === "value", `expected gapped tick ${String(n)}, got ${JSON.stringify(step)}`);
           const occurrence = expectOccurrence(step.occurrence, "fixture.ticks");
           expectEqual(occurrence.data, { n }, `gapped tick ${String(n)}`);
           expectEqual(occurrence.truncated === true, n === 2, `truncated flag on tick ${String(n)}`);
         }
-        expectEqual(await adapter.next(gapped.work, signal), { status: "done" }, "gapped fixture.ticks ends as done");
+        expectEqual(await tracedNext(gapped.watch, adapter, gapped.work, signal), { status: "done" }, "gapped fixture.ticks ends as done");
 
-        const broken = await adapter.subscribe(session, "fixture.broken", {}, signal);
+        const broken = await tracedSubscribe(trace, adapter, session, "fixture.broken", {}, signal);
         expect(broken.result.started, "fixture.broken started");
-        const firstBroken = await adapter.next(broken.work, signal);
+        const firstBroken = await tracedNext(broken.watch, adapter, broken.work, signal);
         expect(firstBroken.status === "value", `expected first occurrence from fixture.broken, got ${JSON.stringify(firstBroken)}`);
         expectEqual(expectOccurrence(firstBroken.occurrence, "fixture.broken").data, { n: 1 }, "first occurrence of fixture.broken");
 
-        const errStep = await adapter.next(broken.work, signal);
+        const errStep = await tracedNext(broken.watch, adapter, broken.work, signal);
         expect(errStep.status === "error", `expected error after defect in fixture.broken, got ${JSON.stringify(errStep)}`);
         expectEqual(errStep.failure.kind, "internal", "defect in fixture.broken has kind internal");
         expectNoSecretLeak(errStep.failure.message);
 
-        expectEqual(await adapter.next(broken.work, signal), { status: "done" }, "next after defect in fixture.broken resolves done");
+        expectEqual(await tracedNext(broken.watch, adapter, broken.work, signal), { status: "done" }, "next after defect in fixture.broken resolves done");
       } finally {
         await adapter.closeSession(session, AbortSignal.timeout(options.deadline)).catch(() => undefined);
+        trace.closes();
       }
     });
 
     await checks.run("concurrent subscriptions are isolated, cancelling while waiting ends only that subscription, and closing a session ends open subscriptions", PROGRAMMATIC_EVENTS, async (signal) => {
       const s1 = await adapter.open("mcp", signal);
       const s2 = await adapter.open("mcp", signal);
+      const s1Trace = sessions.open("language concurrent subscriptions on s1");
+      const s2Trace = sessions.open("language concurrent subscriptions on s2");
       const keyA = `lang-watch-a-${randomUUID()}`;
       const keyB = `lang-watch-b-${randomUUID()}`;
       try {
-        const subA = await adapter.subscribe(s1.session, "fixture.watch", { key: keyA }, signal);
-        const subB = await adapter.subscribe(s1.session, "fixture.watch", { key: keyB }, signal);
+        const subA = await tracedSubscribe(s1Trace, adapter, s1.session, "fixture.watch", { key: keyA }, signal);
+        const subB = await tracedSubscribe(s1Trace, adapter, s1.session, "fixture.watch", { key: keyB }, signal);
         expect(subA.result.started && subB.result.started, "both fixture.watch subscriptions started");
 
         await until(
@@ -990,8 +1089,10 @@ export async function checkLanguage(
         );
 
         const pendingA = await adapter.startNext(subA.work, signal);
+        subA.watch.cancel();
         await adapter.cancel(subA.work, signal, caps.iteratorReturn ? "return" : "cancel");
         const resA = await abortable(pendingA.settled, signal);
+        recordLanguageNext(subA.watch, resA);
         expectEqual(resA.status, caps.iteratorReturn ? "done" : "abandoned", "pending next after cancel");
 
         const watchingAfterCancel = await until(
@@ -1008,13 +1109,16 @@ export async function checkLanguage(
         const sigB = await adapter.call(s2.session, "fixture.signal", { key: keyB, value: "still" }, signal);
         expectEqual(sigB.outcome, { ok: true, value: { delivered: 1 } }, "signal to active key delivers to 1");
 
-        const stepB = await adapter.next(subB.work, signal);
+        const stepB = await tracedNext(subB.watch, adapter, subB.work, signal);
         expect(stepB.status === "value", `active subscription receives occurrence, got ${JSON.stringify(stepB)}`);
         expectEqual(expectOccurrence(stepB.occurrence, "fixture.watch").data, { key: keyB, value: "still" }, "active subscription data");
 
         const pendingB = await adapter.startNext(subB.work, signal);
+        s1Trace.startClosing();
         await adapter.closeSession(s1.session, signal);
-        expectEqual(await abortable(pendingB.settled, signal), { status: "done" }, "closing session ends open subscription as done");
+        const resB = await abortable(pendingB.settled, signal);
+        recordLanguageNext(subB.watch, resB);
+        expectEqual(resB, { status: "done" }, "closing session ends open subscription as done");
 
         await until(
           "closed session key leaves fixture.watching",
@@ -1023,33 +1127,39 @@ export async function checkLanguage(
           signal,
         );
 
-        const afterCloseSub = await adapter.subscribe(s1.session, "fixture.ticks", { count: 1 }, signal);
+        const afterCloseSub = await tracedSubscribe(s1Trace, adapter, s1.session, "fixture.ticks", { count: 1 }, signal);
         expect(afterCloseSub.result.started === false && afterCloseSub.result.failure !== undefined, "subscribing on a closed session must fail");
         expectEqual(afterCloseSub.result.failure.kind, "cancelled", "subscribing on a closed session fails as cancelled");
 
         if (caps.iteratorReturn) {
           const keySig = `lang-watch-sig-${randomUUID()}`;
-          const subSig = await adapter.subscribe(s2.session, "fixture.watch", { key: keySig }, signal);
+          const subSig = await tracedSubscribe(s2Trace, adapter, s2.session, "fixture.watch", { key: keySig }, signal);
           expect(subSig.result.started, "signal-cancelled fixture.watch started");
           await until("signal watch key appears in fixture.watching", () => readWatching(adapter, s2.session, signal), (keys) => keys.includes(keySig), signal);
           const pendingSig = await adapter.startNext(subSig.work, signal);
+          subSig.watch.cancel();
           await adapter.cancel(subSig.work, signal, "cancel");
-          expectEqual(await abortable(pendingSig.settled, signal), { status: "done" }, "cancelling via signal while next waits resolves done");
+          const resSig = await abortable(pendingSig.settled, signal);
+          recordLanguageNext(subSig.watch, resSig);
+          expectEqual(resSig, { status: "done" }, "cancelling via signal while next waits resolves done");
           await until("signal-cancelled key leaves fixture.watching", () => readWatching(adapter, s2.session, signal), (keys) => !keys.includes(keySig), signal);
         }
       } finally {
         const cleanup = AbortSignal.timeout(options.deadline);
         await adapter.closeSession(s1.session, cleanup).catch(() => undefined);
         await adapter.closeSession(s2.session, cleanup).catch(() => undefined);
+        s1Trace.close();
+        s2Trace.close();
       }
     });
 
     await checks.run("a slow subscriber loses the oldest occurrences and sees truncated: true on the next occurrence", EVENTS_SLOW, async (signal) => {
       const s1 = await adapter.open("mcp", signal, 2);
       const s2 = await adapter.open("mcp", signal);
+      const trace = sessions.open("language slow subscriber");
       const key = `lang-slow-${randomUUID()}`;
       try {
-        const sub = await adapter.subscribe(s1.session, "fixture.watch", { key }, signal);
+        const sub = await tracedSubscribe(trace, adapter, s1.session, "fixture.watch", { key }, signal);
         expect(sub.result.started, "slow fixture.watch started");
         await until("slow watch key appears in fixture.watching", () => readWatching(adapter, s2.session, signal), (keys) => keys.includes(key), signal);
 
@@ -1061,7 +1171,7 @@ export async function checkLanguage(
 
         const received: Occurrence[] = [];
         for (let i = 0; i < values.length; i += 1) {
-          const step = await adapter.next(sub.work, signal);
+          const step = await tracedNext(sub.watch, adapter, sub.work, signal);
           expect(step.status === "value", `expected buffered occurrence, got ${JSON.stringify(step)}`);
           const occurrence = expectOccurrence(step.occurrence, "fixture.watch");
           received.push(occurrence);
@@ -1074,8 +1184,11 @@ export async function checkLanguage(
         const cleanup = AbortSignal.timeout(options.deadline);
         await adapter.closeSession(s1.session, cleanup).catch(() => undefined);
         await adapter.closeSession(s2.session, cleanup).catch(() => undefined);
+        trace.closes();
       }
     });
+
+    await sessions.check(checks);
 
     if (options.signal?.aborted === true) return [checks];
     const propSession = await adapter.open("mcp", orStop(AbortSignal.timeout(options.deadline), options.signal));

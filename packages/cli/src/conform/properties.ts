@@ -8,6 +8,7 @@ import fc from "fast-check";
 import { isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { Checks, expect, isOutcome, until } from "./check.ts";
+import { outcomeName, recordCall, Sessions } from "./lifecycle.ts";
 import { mcpClient } from "./mcp.ts";
 
 const RULE = "spec/invocation.md#cancellation-and-concurrency";
@@ -111,14 +112,31 @@ async function heldKeys(invoke: Invoke, signal: AbortSignal): Promise<readonly s
   return keys;
 }
 
-async function cancelSome(invoke: Invoke, flags: readonly boolean[], signal: AbortSignal, deadline: number): Promise<void> {
+async function cancelSome(invoke: Invoke, flags: readonly boolean[], signal: AbortSignal, deadline: number, sessions: Sessions): Promise<void> {
+  const session = sessions.open("concurrent held calls", { mode: "fixture" });
   const calls = flags.map((cancelled) => {
     const key = randomUUID();
     const controller = new AbortController();
     const reason = new Error(`acid-cat conform cancels the call that holds ${key}`);
-    const settled = settle(invoke("fixture.hold", { key }, AbortSignal.any([controller.signal, signal])));
-    return { key, cancelled, cancel: () => controller.abort(reason), reason, settled };
+    const trace = session.startCall(`fixture.hold (${key})`);
+    const settled = settle(invoke("fixture.hold", { key }, AbortSignal.any([controller.signal, signal]))).then((result) => {
+      if ("outcome" in result) trace.ended(outcomeName(result.outcome));
+      else if (result.rejected === reason) trace.ended("cancelled");
+      return result;
+    });
+    return {
+      key,
+      cancelled,
+      trace,
+      cancel: () => {
+        trace.cancel();
+        controller.abort(reason);
+      },
+      reason,
+      settled,
+    };
   });
+  sessions.wait(Promise.allSettled(calls.map((call) => call.settled)));
   const cancelled = calls.filter((call) => call.cancelled);
   const kept = calls.filter((call) => !call.cancelled);
   const read = () => heldKeys(invoke, signal);
@@ -132,6 +150,7 @@ async function cancelSome(invoke: Invoke, flags: readonly boolean[], signal: Abo
     const held = await until("the cancelled calls stop holding", read, (held) => cancelled.every((call) => !held.includes(call.key)), signal);
     expect(kept.every((call) => held.includes(call.key)), "a call that was not cancelled stopped holding");
     for (const call of kept) {
+      call.trace.release();
       await invoke("fixture.release", { key: call.key }, signal);
       const settled = await call.settled;
       const own = { ok: true, value: { key: call.key } };
@@ -139,7 +158,12 @@ async function cancelSome(invoke: Invoke, flags: readonly boolean[], signal: Abo
     }
   } finally {
     const cleanup = AbortSignal.timeout(deadline);
-    await Promise.all(calls.map((call) => invoke("fixture.release", { key: call.key }, cleanup).catch(() => undefined)));
+    await Promise.all(
+      calls.map((call) => {
+        if (!call.trace.isEnded) call.trace.release();
+        return invoke("fixture.release", { key: call.key }, cleanup).catch(() => undefined);
+      }),
+    );
   }
 }
 
@@ -147,12 +171,19 @@ const cancellations = fc.array(fc.boolean(), { minLength: 2, maxLength: 5 }).fil
 
 export async function checkProperties(surface: string, invoke: Invoke, deadline: number, signal?: AbortSignal): Promise<Checks> {
   const checks = new Checks(`${surface} properties`, deadline, signal);
+  const sessions = new Sessions();
 
   await checks.runEach("concurrent calls each get exactly their own outcome", RULE, async (each) => {
     await fc.assert(
       fc.asyncProperty(fc.array(operation, { minLength: 1, maxLength: 12 }), (operations) =>
         each(async (signal) => {
-          const calls = await Promise.all(operations.map(async (op) => ({ op, outcome: await callFor(invoke, op, signal) })));
+          const session = sessions.open("concurrent calls");
+          const calls = await Promise.all(
+            operations.map(async (op) => ({
+              op,
+              outcome: await recordCall(session, op.kind, signal, () => callFor(invoke, op, signal), outcomeName),
+            })),
+          );
           calls.forEach(({ op, outcome }) => expect(agrees(op, outcome), `${op.kind} gave ${JSON.stringify(outcome)}`));
         }),
       ),
@@ -162,10 +193,11 @@ export async function checkProperties(surface: string, invoke: Invoke, deadline:
 
   await checks.runEach("cancelling a call affects only that call", RULE, async (each) => {
     await fc.assert(
-      fc.asyncProperty(cancellations, (flags) => each((signal) => cancelSome(invoke, flags, signal, deadline))),
+      fc.asyncProperty(cancellations, (flags) => each((signal) => cancelSome(invoke, flags, signal, deadline, sessions))),
       { numRuns: 5, includeErrorInReport: true },
     );
   });
 
+  await sessions.check(checks);
   return checks;
 }

@@ -43,7 +43,7 @@ acid-cat conform --mcp http://127.0.0.1:3000/mcp --http http://127.0.0.1:3000/ap
   --webmcp http://127.0.0.1:3000/page
 ```
 
-Through each surface, `conform` tests the list of capabilities, each outcome and each kind of call failure, availability, state (through HTTP and `--language`), HTTP live availability/state streams, cancellation, events and their occurrences, attachments (HTTP upload/download/release, CLI file and binary stdin flags, and MCP `attachment://` resources), and the rejections of remote surfaces. A failed check of a SHOULD rule gives a warning and passes. The exit code is 1 if a check fails.
+Through each surface, `conform` tests the list of capabilities, each outcome and each kind of call failure, availability, state (through HTTP and `--language`), HTTP live availability/state streams, cancellation, events and their occurrences, attachments (HTTP upload/download/release, CLI file and binary stdin flags, and MCP `attachment://` resources), the rejections of remote surfaces, and joint session traces checked against the TLA+ lifecycle models. A failed check of a SHOULD rule gives a warning and passes. The exit code is 1 if a check fails.
 
 Each core in the repository runs `acid-cat conform` in its tests. A core in another language does the same.
 

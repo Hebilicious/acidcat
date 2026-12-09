@@ -167,6 +167,38 @@ Each test has one deadline: `--deadline`, in milliseconds, 30 seconds by default
 
 A test that a SHOULD rule fails gives a warning, not an error. Tests that need access to the code, for example of internal logs, are not part of conformance.
 
+### The lifecycle of sessions
+
+While `acid-cat conform` tests a surface, it records a joint trace for each session: the calls, subscriptions, cancellations, releases of held calls (`fixture.hold` + `fixture.release`) and session closes that it observes, in order. At the end of each surface's checks (and after each property suite), it checks each joint trace against the TLA+ lifecycle models [`model/lifecycle/Session.tla`](../model/lifecycle/Session.tla) and [`model/lifecycle/FixtureSession.tla`](../model/lifecycle/FixtureSession.tla) with the trace conformance of everystate.
+
+- **General sessions (`Session.tla`).** Checks single and concurrent calls, single and multiplexed subscriptions, cancellations, defects, session close, and late work sent after closing.
+- **Held-call sessions (`FixtureSession.tla`).** Checks concurrent `fixture.hold` calls where conform cancels some calls and releases the rest with `fixture.release`. A held call may end with `value` only after its own `Release(c)`, and may end as `cancelled` only after its own `Cancel(c)` or session close.
+
+| Surface | Session | Recorded steps |
+| --- | --- | --- |
+| MCP over HTTP | Each request, each concurrent subscription check, and each property run | `tools/call` is `Call`, and its answer (or aborted rejection) is `CallEnds`. `events/stream` is `Subscribe`. The first `notifications/events/active` is `SubscriptionStarts`. Each `notifications/events/event` is `Occurrence`. The result of `events/stream` is `SubscriptionEnds` (`internal` after `notifications/events/terminated`, `complete` otherwise). A JSON-RPC error of `events/stream` is `SubscriptionFails`. Aborting a request or closing a stream is `Cancel`. Concurrent `fixture.hold` property runs use `FixtureSession.tla` with `Release` before `fixture.release` |
+| MCP through stdio | Each process, each concurrent subscription check, and each property run | The same messages in line order. `notifications/cancelled` is `Cancel`. Closing standard input is `StartClosing`, and process exit is `Close`. Concurrent `fixture.hold` property runs use `FixtureSession.tla` |
+| HTTP (SSE and WebSockets) | Each request, each concurrent SSE check, each WebSocket connection, and each property run | `POST {base}/capabilities/{id}` is `Call`, and its answer is `CallEnds`. `POST {base}/events/{id}` is `Subscribe` (status 200 is `SubscriptionStarts`, another status is `SubscriptionFails`, `event: next` is `Occurrence`, `event: complete` is `SubscriptionEnds` with `complete`, `event: error` is `SubscriptionEnds` with `internal`, and closing the request is `Cancel`). On each WebSocket connection, `subscribe` is `Subscribe`, `subscribed` is `SubscriptionStarts`, `next` is `Occurrence`, `complete` from the server is `SubscriptionEnds` (`complete`), `error` is `SubscriptionFails` before start or `SubscriptionEnds` after start, `complete` from the client is `Cancel`, and closing the socket is `StartClosing` then `Close`. Concurrent `fixture.hold` property runs use `FixtureSession.tla` |
+| CLI | Each process | A capability command is `Call`, and the exit code gives `CallEnds`. `watch` is `Subscribe`, each output line is `Occurrence`, and the exit code gives the end (allowing one unseen `SubscriptionStarts` step). `SIGINT` is `Cancel`. Process exit is `StartClosing` then `Close`. The `fixture hold` interrupt check uses `FixtureSession.tla` |
+| WebMCP | The host, and the concurrent held-call check | Each tool call is `Call`, its result or rejection is `CallEnds`, host cancellation is `Cancel`, and closing the host is `StartClosing` then `Close`. The concurrent held-call check uses `FixtureSession.tla` |
+| Language surfaces | Each opened session and each property run | Adapter `call`, `subscribe`, `next`, `cancel`, `close` (`StartClosing`), and session teardown (`Close`) map directly to `Session.tla`, and concurrent held-call checks and property runs use `FixtureSession.tla` |
+
+- **Outcomes.** `CallEnds` records `value`, `failure`, or the kind of the call failure. `SubscriptionFails` records the kind of the call failure. When the client cannot tell the outcome (for example from a transport-level rejection with no outcome body), the step leaves the outcome unconstrained.
+- **Steps that a client cannot see.** The CLI does not signal when `watch` becomes active before its first occurrence, so its trace allows one unseen step before each step. An exit with code 130 or with code 5 before the first occurrence records only the final phase and outcome.
+- **Cancellation and release.** A second cancellation or a cancellation after an end is not a step. A client may read occurrences sent before cancellation reached the provider until the subscription ends ([Ending](events.md#ending)).
+- **Not in a trace.** Requests that test HTTP rejections and MCP headers, CLI usage errors, `--help` and `list`, WebSocket protocol-error closes before `connection_ack`, poll leases, and webhook subscriptions.
+
+At the end of each surface and property suite, conform adds the check `"each session gives the steps of its calls and subscriptions in an order that the lifecycle model allows"`. When a joint trace does not conform, its detail prints the items of the session, each numbered step with `>` on the first disallowed step, the message of everystate, and the steps that the model allows there.
+
+```text
+a request (c1 = tools/call fixture.echo with the id 2):
+  1. Call(c1)
+  2. CallEnds(c1, "value")
+> 3. CallEnds(c1, "value")
+everystate: mismatch: CallEnds cannot happen here: the spec does not allow it in the state the trace has reached.
+Steps that the model allows there: StartClosing.
+```
+
 ### The silence before a heartbeat
 
 The MCP surface sends a heartbeat when the server has sent nothing on the stream for the granted `heartbeatMs`. A client relies on this rule to know that a quiet stream is alive. A heartbeat that comes early harms no client. A client also cannot measure the silence of the server exactly: it sees only when it reads each message, and it reads a message late when its process does not run or runs other work first.

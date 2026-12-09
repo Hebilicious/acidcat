@@ -6,10 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { CLI_EXIT_CODES, CLI_WATCH_EXIT_CODES } from "@acid-cat/spec-ts";
+
 import { isArrayOf, isObject, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { abortable, Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, idsOf, isEven, isFour, isThreeOrFive, NON_NULL_NOTE_FILTER, NULL_NOTE_FILTER, orStop, pageItems, sorted, until } from "./check.ts";
 import type { Define } from "./check.ts";
+import { Sessions } from "./lifecycle.ts";
+import type { SessionMode } from "./lifecycle.ts";
 
 const RULE = "spec/surfaces/cli.md";
 
@@ -102,29 +106,98 @@ interface Run {
 
 type Stdin = "empty" | Uint8Array | "open";
 
+interface Recorded {
+  readonly sessions: Sessions;
+  readonly watch: boolean;
+  readonly mode?: SessionMode | undefined;
+}
+
+const UNSEEN_SUBSCRIPTION_START = 1;
+
+const OUTCOME_OF_EXIT = new Map<number | null, string>(Object.entries(CLI_EXIT_CODES).map(([outcome, code]) => [code, outcome]));
+
+function recordedSession(record: Recorded, args: readonly string[]) {
+  const label = JSON.stringify(args.join(" "));
+  if (record.watch) {
+    const session = record.sessions.open("a process of the command line", { hidden: UNSEEN_SUBSCRIPTION_START });
+    const watch = session.watch(label);
+    let occurrences = 0;
+    return {
+      line: () => {
+        occurrences += 1;
+        watch.occurrence();
+      },
+      interrupt: () => watch.cancel(),
+      exit: (code: number | null) => {
+        if (code !== null) {
+          if (code === CLI_WATCH_EXIT_CODES.complete) watch.ended("complete");
+          else if (code === CLI_WATCH_EXIT_CODES.internal && occurrences > 0) watch.ended("internal");
+          else if (code === CLI_WATCH_EXIT_CODES.internal || code === CLI_WATCH_EXIT_CODES.cancelled) watch.endedUnseen(OUTCOME_OF_EXIT.get(code) ?? "internal");
+          else watch.failed(OUTCOME_OF_EXIT.get(code));
+        }
+        session.closes();
+      },
+    };
+  }
+  const session = record.sessions.open("a process of the command line", { mode: record.mode });
+  const call = session.startCall(label);
+  return {
+    line: () => undefined,
+    interrupt: () => call.cancel(),
+    exit: (code: number | null) => {
+      if (code !== null) call.ended(OUTCOME_OF_EXIT.get(code));
+      session.closes();
+    },
+  };
+}
+
 /**
  * The rejection is observed here too, so that a check that stops waiting first, for example at the deadline, records a
  * failure and does not end the process with an unhandled rejection.
  */
-function start(command: readonly string[], args: readonly string[], signal: AbortSignal, stdin: Stdin = "empty") {
+function start(command: readonly string[], args: readonly string[], signal: AbortSignal, stdin: Stdin = "empty", record?: Recorded) {
   const [program, ...programArgs] = command;
   if (program === undefined) throw new Error("the command that starts the command line is empty");
+  const recorded = record === undefined ? undefined : recordedSession(record, args);
   const child = spawn(program, [...programArgs, ...args], { stdio: ["pipe", "pipe", "pipe"], signal, killSignal: "SIGKILL" });
   child.stdin.on("error", () => undefined);
   if (stdin !== "open") child.stdin.end(stdin === "empty" ? undefined : stdin);
   const run = new Promise<Run>((resolve, reject) => {
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (record?.watch === true) {
+        const lines = chunk.toString().split("\n").length - 1;
+        for (let line = 0; line < lines; line += 1) recorded?.line();
+      }
+      stdout.push(chunk);
+    });
     child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
     child.on("error", (error) => reject(signal.aborted ? new Error(`waiting until the command line exits: ${args.join(" ")}`) : error));
     child.on("close", (code, exitSignal) => {
       child.stdin.destroy();
+      recorded?.exit(code);
       resolve({ code, signal: exitSignal, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() });
     });
   });
   run.catch(() => undefined);
-  return { child, run };
+  const interrupt = () => {
+    recorded?.interrupt();
+    child.kill("SIGINT");
+  };
+  return { child, run, interrupt };
+}
+
+function runners(command: readonly string[], sessions: Sessions) {
+  const runner = (record?: Recorded) => (signal: AbortSignal, ...args: string[]) => start(command, args, signal, "empty", record).run;
+  const stdinRunner = (record?: Recorded) => (signal: AbortSignal, stdin: Stdin, ...args: string[]) => start(command, args, signal, stdin, record).run;
+  return {
+    run: runner(),
+    call: runner({ sessions, watch: false }),
+    watch: runner({ sessions, watch: true }),
+    callStdin: stdinRunner({ sessions, watch: false }),
+    watchStdin: stdinRunner({ sessions, watch: true }),
+  };
 }
 
 async function expectUsageError(result: Promise<Run>, code: number): Promise<void> {
@@ -144,27 +217,28 @@ type Listed = (signal: AbortSignal) => Promise<readonly Entry[]>;
 
 export async function checkCli(command: readonly string[], options: { readonly deadline: number; readonly signal?: AbortSignal | undefined }): Promise<Checks> {
   const checks = new Checks("cli", options.deadline, options.signal);
-  const run = (signal: AbortSignal, ...args: string[]) => start(command, args, signal).run;
+  const sessions = new Sessions();
+  const { call, watch } = runners(command, sessions);
   const listing = start(command, ["list"], orStop(AbortSignal.timeout(options.deadline), options.signal)).run.then((result) => entriesOf(result.stdout));
   listing.catch(() => undefined);
   const listed: Listed = (signal) => abortable(listing, signal);
 
   await checks.concurrently((check) => {
     check("a value goes to standard output with exit code 0", `${RULE}#outcomes`, async (signal) => {
-      const result = await run(signal, "fixture", "echo", "--text", "hello");
+      const result = await call(signal, "fixture", "echo", "--text", "hello");
       expectEqual(result.code, 0, "exit code");
       expectEqual(parseJson(result.stdout), { text: "hello" }, "standard output");
     });
     check("a value of a capability with no output schema writes nothing, with exit code 0", `${RULE}#outcomes`, async (signal) => {
       const calls = [["fixture", "release", "--key", "no-output"], ["call", "fixture.release", '{"key":"no-output"}'], ["release", "--key", "no-output"]];
-      for (const result of await Promise.all(calls.map((args) => run(signal, ...args)))) {
+      for (const result of await Promise.all(calls.map((args) => call(signal, ...args)))) {
         expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
         expectEqual(result.stdout, "", "standard output");
       }
     });
     check("a document is written as it is, with exit code 0, through its command, an alias and call", DOCUMENTS, async (signal) => {
       const calls = [DOCUMENT, ""].flatMap((text) => [["fixture", "document", "--text", text], ["call", "fixture.document", JSON.stringify({ text })], ["page", text]].map((args) => ({ text, args })));
-      for (const { text, result } of await Promise.all(calls.map(async ({ text, args }) => ({ text, result: await run(signal, ...args) })))) {
+      for (const { text, result } of await Promise.all(calls.map(async ({ text, args }) => ({ text, result: await call(signal, ...args) })))) {
         expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
         expectEqual(result.stdout, text, "standard output");
       }
@@ -185,7 +259,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
       ];
       await Promise.all(
         calls.map(async ([args, expected]) => {
-          const result = await run(signal, ...args);
+          const result = await call(signal, ...args);
           expectEqual(result.code, 0, `exit code of ${args.join(" ")}, with standard error ${JSON.stringify(result.stderr)}`);
           expectEqual(parseJson(result.stdout), expected, `standard output of ${args.join(" ")}`);
         }),
@@ -211,7 +285,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
       ];
       await Promise.all(
         calls.map(async ([args, items]) => {
-          const result = await run(signal, ...args);
+          const result = await call(signal, ...args);
           expectEqual(result.code, 0, `exit code of ${args.join(" ")}, with standard error ${JSON.stringify(result.stderr)}`);
           expectEqual(parseJson(result.stdout), { items, nextCursor: null }, `standard output of ${args.join(" ")}`);
         }),
@@ -228,7 +302,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
       ];
       await Promise.all(
         values.map(async ([value, named]) => {
-          const result = await run(signal, "fixture", "pages", "--count", "25", "--where", value);
+          const result = await call(signal, "fixture", "pages", "--count", "25", "--where", value);
           await expectUsageError(Promise.resolve(result), 3);
           for (const each of named) expect(result.stderr.includes(each), `standard error of --where ${value} must name ${each}, got ${JSON.stringify(result.stderr)}`);
         }),
@@ -242,7 +316,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
         const filePath = join(directory, "sample.bin");
         await writeFile(filePath, bytes);
 
-        const fromFile = await run(signal, "fixture", "attachment", "inspect", "--file", filePath);
+        const fromFile = await call(signal, "fixture", "attachment", "inspect", "--file", filePath);
         expectEqual(fromFile.code, 0, `file exit code, stderr ${JSON.stringify(fromFile.stderr)}`);
         expectEqual(parseJson(fromFile.stdout), { name: "sample.bin", mediaType: "application/octet-stream", size: bytes.byteLength, sha256: digest }, "from file");
 
@@ -250,7 +324,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
         expectEqual(fromStdin.code, 0, `stdin exit code, stderr ${JSON.stringify(fromStdin.stderr)}`);
         expectEqual(parseJson(fromStdin.stdout), { name: "stdin", mediaType: "application/octet-stream", size: bytes.byteLength, sha256: digest }, "from binary stdin");
 
-        const missing = await run(signal, "fixture", "attachment", "inspect", "--file", join(directory, "missing.bin"));
+        const missing = await call(signal, "fixture", "attachment", "inspect", "--file", join(directory, "missing.bin"));
         expectEqual(missing.code, 3, "missing file exit code");
         expectEqual(missing.stdout, "", "missing file stdout");
       } finally {
@@ -258,12 +332,12 @@ export async function checkCli(command: readonly string[], options: { readonly d
       }
     });
     check("a failure goes to standard output with exit code 1", `${RULE}#outcomes`, async (signal) => {
-      const result = await run(signal, "fixture", "refuse");
+      const result = await call(signal, "fixture", "refuse");
       expectEqual(result.code, 1, "exit code");
       expectEqual(memberOf(parseJson(result.stdout), "_tag"), "Refused", "_tag");
     });
     check("a defect goes to standard error with exit code 5", `${RULE}#outcomes`, async (signal) => {
-      const result = await run(signal, "fixture", "crash");
+      const result = await call(signal, "fixture", "crash");
       expectEqual(result.code, 5, "exit code");
       expect(/"kind":"internal"/.test(result.stderr), "standard error must contain the call failure");
     });
@@ -273,14 +347,14 @@ export async function checkCli(command: readonly string[], options: { readonly d
       ["rate-limited", 8],
     ] as const) {
       check(`a ${kind} capability call goes to standard error with exit code ${code}`, `${RULE}#outcomes`, async (signal) => {
-        const result = await run(signal, "fixture", "guard", "--kind", kind);
+        const result = await call(signal, "fixture", "guard", "--kind", kind);
         expectEqual(result.code, code, "exit code");
         expectEqual(result.stdout, "", "standard output");
         expectEqual(memberOf(parseJson(result.stderr), "kind"), kind, "kind on standard error");
       });
     }
     check("a rate-limited capability call with retryAfterSeconds writes retryAfterSeconds on standard error with exit code 8", `${RULE}#outcomes`, async (signal) => {
-      const result = await run(signal, "fixture", "guard", "--kind", "rate-limited", "--retryAfterSeconds", "60");
+      const result = await call(signal, "fixture", "guard", "--kind", "rate-limited", "--retryAfterSeconds", "60");
       expectEqual(result.code, 8, "exit code");
       expectEqual(result.stdout, "", "standard output");
       const parsed = parseJson(result.stderr);
@@ -306,7 +380,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
       ["a limit of a page output that the provider does not accept has exit code 3", ["fixture", "pages", "--count", "25", "--limit", "0"], 3],
     ] as const) {
       check(name, `${RULE}#outcomes`, async (signal) => {
-        await expectUsageError(run(signal, ...args), code);
+        await expectUsageError(call(signal, ...args), code);
       });
     }
   });
@@ -314,11 +388,11 @@ export async function checkCli(command: readonly string[], options: { readonly d
     const directory = await mkdtemp(join(tmpdir(), "acid-cat-conform-"));
     const marker = join(directory, "held");
     try {
-      const { child, run } = start(command, ["fixture", "hold", "--key", "interrupt", "--marker", marker], signal);
+      const { child, run: held, interrupt } = start(command, ["fixture", "hold", "--key", "interrupt", "--marker", marker], signal, "empty", { sessions, watch: false, mode: "fixture" });
       const ended = () => child.exitCode !== null || child.signalCode !== null;
       const state = await until("the call writes its marker file", async () => (existsSync(marker) ? "marked" : ended() ? "ended" : "waiting"), (each) => each !== "waiting", signal);
-      if (state === "marked") child.kill("SIGINT");
-      const result = await run;
+      if (state === "marked") interrupt();
+      const result = await held;
       expect(state === "marked", `the call must hold before the interrupt, but the command line ended with ${result.code}: ${result.stderr}`);
       expect(result.signal === null, `the process must exit, not end by the signal ${result.signal}`);
       expectEqual(result.code, 130, "exit code");
@@ -332,7 +406,7 @@ export async function checkCli(command: readonly string[], options: { readonly d
     check("each flag gives the value of its property, and a repeated flag gives one item for each occurrence", `${RULE}#commands`, async (signal) => {
       const scalars = ["--mode", "slow", "--count", "3", "--ratio=0.5", "--label", "x", "--verbose", "--extra", '{"a":1}'];
       const repeated = ["--steps", "2", "--tags", '["a"]', "--steps=1", "--tags", "b"];
-      const result = await run(signal, "fixture", "flags", ...scalars, ...repeated);
+      const result = await call(signal, "fixture", "flags", ...scalars, ...repeated);
       expectEqual(result.code, 0, "exit code");
       const expected = { mode: "slow", count: 3, ratio: 0.5, label: "x", verbose: true, extra: { a: 1 }, steps: [2, 1], tags: ['["a"]', "b"] };
       // The order of the members of an object has no meaning in JSON.
@@ -340,15 +414,15 @@ export async function checkCli(command: readonly string[], options: { readonly d
       expect(isDeepStrictEqual(output, expected), `standard output: expected ${JSON.stringify(expected)}, got ${JSON.stringify(output)}`);
     });
     check("a repeated flag that occurs once with JSON text of an array gives that array", `${RULE}#commands`, async (signal) => {
-      const result = await run(signal, "fixture", "flags", "--steps", "[2,1]", "--mode", "fast", "--verbose", '--tags=["a","b"]');
+      const result = await call(signal, "fixture", "flags", "--steps", "[2,1]", "--mode", "fast", "--verbose", '--tags=["a","b"]');
       expectEqual(result.code, 0, "exit code");
       const expected = { mode: "fast", verbose: true, steps: [2, 1], tags: ["a", "b"] };
       const output = parseJson(result.stdout);
       expect(isDeepStrictEqual(output, expected), `standard output: expected ${JSON.stringify(expected)}, got ${JSON.stringify(output)}`);
     });
     check("a required repeated flag must occur at least once, and gives its items", `${RULE}#commands`, async (signal) => {
-      await expectUsageError(run(signal, "fixture", "repeat"), 3);
-      const result = await run(signal, "fixture", "repeat", "--items", "a", "--items", "b");
+      await expectUsageError(call(signal, "fixture", "repeat"), 3);
+      const result = await call(signal, "fixture", "repeat", "--items", "a", "--items", "b");
       expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
       expectEqual(parseJson(result.stdout), { items: ["a", "b"] }, "standard output");
     });
@@ -357,26 +431,26 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const callMarker = join(directory, "call");
       const watchMarker = join(directory, "watch");
       try {
-        await expectUsageError(run(signal, "call", "fixture.hold", JSON.stringify({ key: 123, marker: callMarker })), 3);
+        await expectUsageError(call(signal, "call", "fixture.hold", JSON.stringify({ key: 123, marker: callMarker })), 3);
         expect(!existsSync(callMarker), "fixture.hold must not write its marker file when input is invalid");
-        await expectUsageError(run(signal, "watch", "fixture.watch", JSON.stringify({ key: 123, marker: watchMarker })), 3);
+        await expectUsageError(watch(signal, "watch", "fixture.watch", JSON.stringify({ key: 123, marker: watchMarker })), 3);
         expect(!existsSync(watchMarker), "fixture.watch must not write its marker file when input is invalid");
       } finally {
         await rm(directory, { recursive: true, force: true });
       }
     });
     check("a flag takes the next argument as its value, also when it starts with -", `${RULE}#commands`, async (signal) => {
-      const result = await run(signal, "fixture", "echo", "--text", "-x");
+      const result = await call(signal, "fixture", "echo", "--text", "-x");
       expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
       expectEqual(parseJson(result.stdout), { text: "-x" }, "standard output");
     });
     check("a first argument -- is ignored", `${RULE}#commands`, async (signal) => {
-      const result = await run(signal, "--", "fixture", "echo", "--text", "hello");
+      const result = await call(signal, "--", "fixture", "echo", "--text", "hello");
       expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
       expectEqual(parseJson(result.stdout), { text: "hello" }, "standard output");
     });
     check("call gives the value of a capability", `${RULE}#commands`, async (signal) => {
-      const result = await run(signal, "call", "fixture.echo", '{"text":"hello"}');
+      const result = await call(signal, "call", "fixture.echo", '{"text":"hello"}');
       expectEqual(result.code, 0, "exit code");
       expectEqual(parseJson(result.stdout), { text: "hello" }, "standard output");
     });
@@ -398,19 +472,20 @@ export async function checkCli(command: readonly string[], options: { readonly d
         expectEqual(rest.join(" "), kind === "event" ? EVENT_USAGES[id] : USAGES[id], `usage of ${id} after the name of the program`);
       }
     });
-    checkStandardInput(check, command);
+    checkStandardInput(check, command, sessions);
     checkHelp(check, command, listed);
-    checkAliases(check, command, listed);
-    checkWatch(check, command);
+    checkAliases(check, command, listed, sessions);
+    checkWatch(check, command, sessions);
   });
-  await checkWatchInterrupt(checks, command);
+  await checkWatchInterrupt(checks, command, sessions);
+  await sessions.check(checks);
   return checks;
 }
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 
-function checkStandardInput(check: Define, command: readonly string[]): void {
-  const run = (signal: AbortSignal, stdin: Stdin, ...args: string[]) => start(command, args, signal, stdin).run;
+function checkStandardInput(check: Define, command: readonly string[], sessions: Sessions): void {
+  const { callStdin: run, watchStdin: watch } = runners(command, sessions);
   const expectSame = (result: Run, inline: Run, what: string) => {
     expectEqual(result.code, inline.code, `exit code of ${what}, with standard error ${JSON.stringify(result.stderr)}`);
     expectEqual(result.stdout, inline.stdout, `standard output of ${what}`);
@@ -449,25 +524,26 @@ function checkStandardInput(check: Define, command: readonly string[]): void {
   });
   check("the input - of watch and of an alias of an event that takes JSON text reads the JSON text from standard input", STANDARD_INPUT, async (signal) => {
     for (const args of [["watch", "fixture.echoes"], ["echoes"]]) {
-      const result = await run(signal, bytes(json), ...args, "-");
+      const result = await watch(signal, bytes(json), ...args, "-");
       expectEqual(result.code, 0, `exit code of ${args.join(" ")} -, with standard error ${JSON.stringify(result.stderr)}`);
       expectEqual(occurrencesIn(result.stdout, "fixture.echoes").map((occurrence) => occurrence.data), [JSON.parse(json)], `the data of the occurrences of ${args.join(" ")} -`);
     }
   });
   check("a command line with an error beside the value - has the outcome of a valid value in place of -, and does not wait for standard input", STANDARD_INPUT, async (signal) => {
     const lines = [
-      [["call", "no.such.id"], ["-"], ["{}"]],
-      [["fixture", "read", "--data"], ["-"], ["{}"]],
-      [["fixture", "read", "--bogus", "x", "--text"], ["-"], ["t"]],
-      [["fixture", "flags", "--mode", "bad", "--extra"], ["-"], ["{}"]],
-      [["read", "--data"], ["-"], ["{}"]],
-      [["raw"], ["-", "extra"], ["{}", "extra"]],
-      [["watch", "fixture.echoes"], ["-", "extra"], ["{}", "extra"]],
-      [["echoes"], ["-", "--max-age-ms", "x"], ["{}", "--max-age-ms", "x"]],
+      [["call", "no.such.id"], ["-"], ["{}"], false],
+      [["fixture", "read", "--data"], ["-"], ["{}"], false],
+      [["fixture", "read", "--bogus", "x", "--text"], ["-"], ["t"], false],
+      [["fixture", "flags", "--mode", "bad", "--extra"], ["-"], ["{}"], false],
+      [["read", "--data"], ["-"], ["{}"], false],
+      [["raw"], ["-", "extra"], ["{}", "extra"], false],
+      [["watch", "fixture.echoes"], ["-", "extra"], ["{}", "extra"], true],
+      [["echoes"], ["-", "--max-age-ms", "x"], ["{}", "--max-age-ms", "x"], true],
     ] as const;
     await Promise.all(
-      lines.map(async ([start, reading, valid]) => {
-        const [result, inline] = await Promise.all([run(signal, "open", ...start, ...reading), run(signal, "empty", ...start, ...valid)]);
+      lines.map(async ([start, reading, valid, isWatch]) => {
+        const exec = isWatch ? watch : run;
+        const [result, inline] = await Promise.all([exec(signal, "open", ...start, ...reading), exec(signal, "empty", ...start, ...valid)]);
         expectSame(result, inline, [...start, ...reading].join(" "));
         expectEqual(result.stderr, inline.stderr, `standard error of ${[...start, ...reading].join(" ")}`);
       }),
@@ -578,8 +654,8 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
   );
 }
 
-function checkAliases(check: Define, command: readonly string[], listed: Listed): void {
-  const run = (signal: AbortSignal, ...args: string[]) => start(command, args, signal).run;
+function checkAliases(check: Define, command: readonly string[], listed: Listed, sessions: Sessions): void {
+  const { run: helpRun, call: run, watch } = runners(command, sessions);
   const expectOutput = (result: Run, expected: JsonObject) => {
     expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
     const output = parseJson(result.stdout);
@@ -627,7 +703,7 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
     expectOutput(await run(signal, "fixture", "echo", "--text", "hi"), { text: "hi" });
   });
   const ticks = async (signal: AbortSignal, ...args: string[]) => {
-    const result = await run(signal, "ticks", ...args);
+    const result = await watch(signal, "ticks", ...args);
     expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
     return occurrencesIn(result.stdout, "fixture.ticks");
   };
@@ -650,7 +726,7 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
   });
   check("an alias of an event whose input schema has no properties takes the input as JSON text", ALIASES, async (signal) => {
     const echoes = async (...args: string[]) => {
-      const result = await run(signal, "echoes", ...args);
+      const result = await watch(signal, "echoes", ...args);
       expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
       return occurrencesIn(result.stdout, "fixture.echoes").map((occurrence) => occurrence.data);
     };
@@ -658,7 +734,7 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
     expectEqual(await echoes(), [{}], "the data of the occurrences with no input");
   });
   check("an alias of an event writes internal to standard error with exit code 5 after a defect", ALIASES, async (signal) => {
-    const result = await run(signal, "broken-ticks");
+    const result = await watch(signal, "broken-ticks");
     expectEqual(result.code, 5, "exit code");
     expectEqual(occurrencesIn(result.stdout, "fixture.broken").map((occurrence) => occurrence.data), [{ n: 1 }], "the data of the occurrences");
     expect(/"kind":"internal"/.test(result.stderr), `standard error must contain the call failure internal, got ${JSON.stringify(result.stderr)}`);
@@ -681,7 +757,7 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
   });
   check("an alias of an event takes its positional arguments, and --cursor takes the next argument as its value", POSITIONAL_ARGUMENTS, async (signal) => {
     const data = async (...args: string[]) => {
-      const result = await run(signal, "ticks-to", ...args);
+      const result = await watch(signal, "ticks-to", ...args);
       expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
       return occurrencesIn(result.stdout, "fixture.ticks").map((occurrence) => occurrence.data);
     };
@@ -696,24 +772,24 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
     expectOutput(await run(signal, "--count", "2", "--verbose"), { mode: "fast", count: 2, verbose: true });
   });
   check("--help writes the help, and does not run the default alias", ALIASES, async (signal) => {
-    const result = await run(signal, "--help");
+    const result = await helpRun(signal, "--help");
     expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
     expectEqual(result.stderr, "", "standard error");
     expect(result.stdout.trim() !== "", "standard output must have the help");
     expect(!result.stdout.trimStart().startsWith("{"), `standard output must be the help, not the output of the default alias, got ${JSON.stringify(result.stdout)}`);
   });
-  for (const [name, args, code] of [
-    ["a flag of a property of the fixed input has exit code 3", ["quick", "--mode", "slow"], 3],
-    ["a flag of a property of the fixed input of an alias of an event has exit code 3", ["ticks", "--count", "3"], 3],
-    ["a flag that the default alias does not have has exit code 3", ["--nothing"], 3],
-    ["a missing required flag of an alias has exit code 3", ["say"], 3],
-    ["an alias with input that is not JSON has exit code 3", ["raw", "{"], 3],
-    ["an alias of an event with input that is not JSON has exit code 3", ["echoes", "{"], 3],
-    ["JSON text to an alias of a capability whose input schema refers to a type with properties has exit code 3", ["fixed-note", '{"text":"override"}'], 3],
-    ["an argument to an alias of a capability with no input has exit code 3", ["held-keys", "{}"], 3],
+  for (const [name, args, code, isWatch] of [
+    ["a flag of a property of the fixed input has exit code 3", ["quick", "--mode", "slow"], 3, false],
+    ["a flag of a property of the fixed input of an alias of an event has exit code 3", ["ticks", "--count", "3"], 3, true],
+    ["a flag that the default alias does not have has exit code 3", ["--nothing"], 3, false],
+    ["a missing required flag of an alias has exit code 3", ["say"], 3, false],
+    ["an alias with input that is not JSON has exit code 3", ["raw", "{"], 3, false],
+    ["an alias of an event with input that is not JSON has exit code 3", ["echoes", "{"], 3, true],
+    ["JSON text to an alias of a capability whose input schema refers to a type with properties has exit code 3", ["fixed-note", '{"text":"override"}'], 3, false],
+    ["an argument to an alias of a capability with no input has exit code 3", ["held-keys", "{}"], 3, false],
   ] as const) {
     check(name, ALIASES, async (signal) => {
-      expectEqual((await run(signal, ...args)).code, code, "exit code");
+      expectEqual((await (isWatch ? watch : run)(signal, ...args)).code, code, "exit code");
     });
   }
   for (const [name, args] of [
@@ -744,8 +820,8 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed)
 
 const EVENTS = `${RULE}#events`;
 
-function checkWatch(check: Define, command: readonly string[]): void {
-  const run = (signal: AbortSignal, ...args: string[]) => start(command, args, signal).run;
+function checkWatch(check: Define, command: readonly string[], sessions: Sessions): void {
+  const { watch: run } = runners(command, sessions);
   check("watch writes each occurrence as one line of JSON, and exits with 0 when the subscription is complete", EVENTS, async (signal) => {
     const result = await run(signal, "watch", "fixture.ticks", "--count", "2");
     expectEqual(result.code, 0, "exit code");
@@ -832,15 +908,15 @@ function checkWatch(check: Define, command: readonly string[]): void {
   }
 }
 
-async function checkWatchInterrupt(checks: Checks, command: readonly string[]): Promise<void> {
+async function checkWatchInterrupt(checks: Checks, command: readonly string[], sessions: Sessions): Promise<void> {
   await checks.run("an interrupt cancels watch with exit code 130", EVENTS, async (signal) => {
     const directory = await mkdtemp(join(tmpdir(), "acid-cat-conform-"));
     const marker = join(directory, "watching");
     try {
-      const { child, run: watched } = start(command, ["watch", "fixture.watch", "--key", "interrupt", "--marker", marker], signal);
+      const { child, run: watched, interrupt } = start(command, ["watch", "fixture.watch", "--key", "interrupt", "--marker", marker], signal, "empty", { sessions, watch: true });
       const ended = () => child.exitCode !== null || child.signalCode !== null;
       const state = await until("the subscription writes its marker file", async () => (existsSync(marker) ? "marked" : ended() ? "ended" : "waiting"), (each) => each !== "waiting", signal);
-      if (state === "marked") child.kill("SIGINT");
+      if (state === "marked") interrupt();
       const result = await watched;
       expect(state === "marked", `the subscription must start before the interrupt, but the command line ended with ${result.code}: ${result.stderr}`);
       expect(result.signal === null, `the process must exit, not end by the signal ${result.signal}`);

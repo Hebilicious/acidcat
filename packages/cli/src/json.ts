@@ -18,6 +18,14 @@ export function parseJson(text: string): unknown {
   return value;
 }
 
+export function parseJsonOrUndefined(text: string): unknown {
+  try {
+    return parseJson(text);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function readJson(response: Response): Promise<unknown> {
   const value: unknown = await response.json();
   return value;
