@@ -128,6 +128,28 @@ async fn the_mcp_server_of_a_target_with_no_skill_declares_no_skills_and_passes_
     );
 }
 
+#[tokio::test]
+async fn a_skill_with_pre_parsed_frontmatter_serves_without_yaml_frontmatter_and_checks_fields() {
+    let mut fm = serde_json::Map::new();
+    fm.insert("name".into(), json!("guide"));
+    fm.insert("description".into(), json!("How to use the tools."));
+    let skill = Skill::new("guide")
+        .file("SKILL.md", "# Guide without YAML frontmatter\n")
+        .frontmatter(fm);
+    let surface = surface(app(&["guide"], Some(skill)).expect("the application builds"));
+    let listed = rpc(&surface, "skills/list", json!({})).await;
+    assert_eq!(listed["skills"][0]["frontmatter"]["name"], json!("guide"));
+    assert_eq!(
+        listed["skills"][0]["frontmatter"]["description"],
+        json!("How to use the tools.")
+    );
+
+    let bad = Skill::new("guide")
+        .file("SKILL.md", "# Guide\n")
+        .frontmatter(serde_json::Map::new());
+    assert!(app(&["guide"], Some(bad)).is_err());
+}
+
 fn check_mcp_skills(url: &str, catalog: &str, target: &str) -> Value {
     let output = std::process::Command::new("node")
         .args(["test-support/check-mcp-skills.ts", url, catalog, target])

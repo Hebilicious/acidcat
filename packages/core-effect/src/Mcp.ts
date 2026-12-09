@@ -43,7 +43,7 @@ import type { IncomingRequest } from "./Remote.ts";
 import * as Session from "./Session.ts";
 
 export type { PollOptions } from "./internal/poll.ts";
-export type { Skill, SkillFiles, Skills } from "@acid-cat/shared-ts/skills";
+export type { Skill, SkillFiles, SkillFrontmatter, Skills } from "@acid-cat/shared-ts/skills";
 export type { AllowedOrigins, McpServerCardSettings as ServerCardSettings, WebhookSigningJwk } from "@acid-cat/spec-ts";
 export { WebhookSendError } from "./internal/webhooks.ts";
 export type { WebhookOptions, WebhookRequest, WebhookResponse, WebhookSender } from "./internal/webhooks.ts";

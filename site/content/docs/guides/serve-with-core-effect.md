@@ -180,7 +180,7 @@ const aircon = App.make({
 });
 ```
 
-A skill of the target with no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface stops the MCP server when it starts. In a runtime with no file system, such as a Cloudflare Worker, import the files as text, and give them to `Skill.make(files)`: `skills: { aircon: Skill.make({ "SKILL.md": skillMd }) }`. `Skill.make` reads the YAML frontmatter of the `SKILL.md`. Only `Skill` and the Node.js modules contain a YAML parser, so a bundle of the main entry has none.
+A skill of the target with no files, no `SKILL.md`, a frontmatter name that is not the name of the skill, or files that break another rule of the surface stops the MCP server when it starts. In a runtime with no file system, such as a Cloudflare Worker, pass pre-parsed frontmatter to `App.skill(files, frontmatter)` from `@acid-cat/core-effect` to avoid bundling a YAML parser (`skills: { aircon: App.skill({ "SKILL.md": skillMd }, { name: "aircon", description: "Control the air conditioner." }) }`), or parse YAML at run time with `Skill.make(files)` from `@acid-cat/core-effect/Skill`. Only `Skill` and the Node.js modules contain a YAML parser, so a bundle of the main entry has none.
 
 ### Typed calls
 

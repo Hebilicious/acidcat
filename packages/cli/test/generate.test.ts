@@ -1218,3 +1218,119 @@ test("generate gives each capability and event its own stable schema type name w
     }
   }
 });
+
+test("generate --target filters capabilities, events, targets and $defs across all four cores and trims $defs per schema in TS and Effect", (t) => {
+  const { folder, file } = folderOf(t);
+  writeFileSync(file, JSON.stringify({
+    acidcat: "0.1",
+    targets: {
+      web: { surfaces: ["typescript", "webmcp"] },
+      mcp: { surfaces: ["mcp"] },
+      cli: { surfaces: ["cli"] },
+    },
+    $defs: {
+      SharedLeaf: { type: "string", minLength: 1 },
+      WebType: { type: "object", properties: { leaf: { $ref: "#/$defs/SharedLeaf" } }, required: ["leaf"] },
+      McpType: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+      CliType: { type: "object", properties: { flag: { type: "boolean" } }, required: ["flag"] },
+    },
+    capabilities: {
+      "web.ping": {
+        description: "Ping without references.",
+        audience: ["web"],
+        input: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
+      },
+      "web.read": {
+        description: "Read a web object.",
+        audience: ["web", "mcp"],
+        output: { $ref: "#/$defs/WebType" },
+      },
+      "mcp.search": {
+        description: "Search from MCP.",
+        audience: ["mcp"],
+        input: { $ref: "#/$defs/McpType" },
+      },
+      "cli.admin": {
+        description: "Run an admin CLI command.",
+        audience: ["cli"],
+        input: { $ref: "#/$defs/CliType" },
+      },
+    },
+    events: {
+      "web.updated": {
+        description: "A web item changed.",
+        audience: ["web", "mcp"],
+        payload: { type: "object", properties: { item: { $ref: "#/$defs/WebType" } }, required: ["item"] },
+      },
+      "cli.tick": {
+        description: "A CLI tick fired.",
+        audience: ["cli"],
+        payload: { type: "object", properties: { info: { $ref: "#/$defs/CliType" } }, required: ["info"] },
+      },
+    },
+  }));
+
+  const missingTarget = generate(file, "ts", join(folder, "ghost.ts"), "--target", "ghost");
+  assert.equal(missingTarget.status, 1);
+  assert.match(missingTarget.stderr, /there is no target ghost/u);
+  assert.equal(existsSync(join(folder, "ghost.ts")), false);
+
+  for (const core of ["ts", "effect", "rust", "go"] as const) {
+    const ext = core === "rust" ? "rs" : core === "go" ? "go" : "ts";
+    const singleOut = join(folder, `web-${core}.${ext}`);
+    const single = generate(file, core, singleOut, "--target", "web");
+    assert.equal(single.status, 0, `${core}: ${single.stderr}`);
+    const singleSource = readFileSync(singleOut, "utf-8");
+    assert.match(singleSource, /\bWebType\b/u, `${core} keeps WebType`);
+    assert.match(singleSource, /\bSharedLeaf\b/u, `${core} keeps transitive SharedLeaf`);
+    assert.match(singleSource, /web\.ping/u, `${core} keeps web.ping`);
+    assert.match(singleSource, /web\.read/u, `${core} keeps web.read`);
+    assert.match(singleSource, /web\.updated/u, `${core} keeps web.updated`);
+    assert.doesNotMatch(singleSource, /\bMcpType\b/u, `${core} drops McpType`);
+    assert.doesNotMatch(singleSource, /\bCliType\b/u, `${core} drops CliType`);
+    assert.doesNotMatch(singleSource, /mcp\.search/u, `${core} drops mcp.search`);
+    assert.doesNotMatch(singleSource, /cli\.admin/u, `${core} drops cli.admin`);
+    assert.doesNotMatch(singleSource, /cli\.tick/u, `${core} drops cli.tick`);
+    assert.doesNotMatch(singleSource, /"mcp"/u, `${core} narrows audience and targets to web`);
+    assert.doesNotMatch(singleSource, /"cli"/u, `${core} drops cli target`);
+    if (core === "go") {
+      assert.equal(spawnSync("gofmt", ["-l", singleOut], { encoding: "utf-8" }).stdout.trim(), "");
+    }
+
+    const multiOut = join(folder, `web-mcp-${core}.${ext}`);
+    const multi = generate(file, core, multiOut, "--target", "web", "--target", "mcp");
+    assert.equal(multi.status, 0, `${core} multi: ${multi.stderr}`);
+    const multiSource = readFileSync(multiOut, "utf-8");
+    assert.match(multiSource, /\bWebType\b/u);
+    assert.match(multiSource, /\bSharedLeaf\b/u);
+    assert.match(multiSource, /\bMcpType\b/u);
+    assert.match(multiSource, /mcp\.search/u);
+    assert.doesNotMatch(multiSource, /\bCliType\b/u);
+    assert.doesNotMatch(multiSource, /cli\.admin/u);
+    assert.doesNotMatch(multiSource, /cli\.tick/u);
+  }
+
+  const fullTsOut = join(folder, "full-ts.ts");
+  const fullEffectOut = join(folder, "full-effect.ts");
+  assert.equal(generate(file, "ts", fullTsOut).status, 0);
+  assert.equal(generate(file, "effect", fullEffectOut).status, 0);
+  for (const outPath of [fullTsOut, fullEffectOut]) {
+    const source = readFileSync(outPath, "utf-8");
+    const pingDecl = /export const WebPingInput =[\s\S]*?;\n/u.exec(source)?.[0] ?? "";
+    assert.ok(pingDecl.length > 0, `found WebPingInput in ${outPath}`);
+    assert.doesNotMatch(pingDecl, /\$defs/u, `WebPingInput carries no $defs in ${outPath}`);
+    const updatedDecl = /export const WebUpdatedPayload =[\s\S]*?;\n/u.exec(source)?.[0] ?? "";
+    assert.ok(updatedDecl.length > 0, `found WebUpdatedPayload in ${outPath}`);
+    assert.match(updatedDecl, /\$def_SharedLeaf/u, `WebUpdatedPayload carries SharedLeaf in ${outPath}`);
+    assert.match(updatedDecl, /\$def_WebType/u, `WebUpdatedPayload carries WebType in ${outPath}`);
+    assert.doesNotMatch(updatedDecl, /\$def_McpType|\$def_CliType/u, `WebUpdatedPayload drops unrelated $defs in ${outPath}`);
+  }
+
+  symlinkSync(fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url)), join(folder, "node_modules"));
+  writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({
+    extends: fileURLToPath(new URL("../../../tsconfig.base.json", import.meta.url)),
+    include: ["web-ts.ts", "web-effect.ts", "web-mcp-ts.ts", "web-mcp-effect.ts", "full-ts.ts", "full-effect.ts"],
+  }));
+  const compiler = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)), "-p", folder], { encoding: "utf-8" });
+  assert.equal(compiler.status, 0, compiler.stdout + compiler.stderr);
+});

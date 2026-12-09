@@ -1,4 +1,4 @@
-import { isJsonObject, REFERENCE } from "@acid-cat/spec-ts";
+import { isJsonObject, REFERENCE, typesUsedBy } from "@acid-cat/spec-ts";
 import type { JsonObject } from "@acid-cat/spec-ts";
 
 import { GenerateError } from "./model.ts";
@@ -9,12 +9,24 @@ export function literal(value: unknown, indent?: number): string {
   return JSON.stringify(value, null, indent).replace(/"__proto__":/gu, '["__proto__"]:');
 }
 
-export const definitionsBlock = ({ definitions }: Declarations): string | undefined =>
-  Object.keys(definitions).length === 0 ? undefined : `export const $defs = ${literal(definitions, 2)} as const;`;
+const defBinding = (name: string) => `$def_${name}`;
+
+export function definitionsBlock({ definitions }: Declarations): string | undefined {
+  const entries = Object.entries(definitions);
+  if (entries.length === 0) return undefined;
+  const bindings = entries.map(([name, schema]) => `const ${defBinding(name)} = ${literal(schema, 2)} as const;`);
+  const summary = `export const $defs = {\n${entries.map(([name]) => `  ${literal(name)}: ${defBinding(name)},`).join("\n")}\n} as const;`;
+  return [...bindings, summary].join("\n\n");
+}
 
 export function carried({ definitions }: Declarations, schema: JsonObject): string {
-  if (Object.keys(definitions).length === 0) return literal(schema);
-  return `{ ${literal(schema).slice(1, -1)}${Object.keys(schema).length > 0 ? ", " : ""}$defs }`;
+  const used = typesUsedBy(schema, definitions);
+  if (used.size === 0) return literal(schema);
+  const entries = Object.keys(definitions)
+    .filter((name) => used.has(name))
+    .map((name) => `${literal(name)}: ${defBinding(name)}`);
+  const body = literal(schema).slice(1, -1);
+  return `{ ${body}${body.length > 0 ? ", " : ""}$defs: { ${entries.join(", ")} } }`;
 }
 
 export function declarationBlock({ id, name, metadata, members, failures }: Declaration, failuresOf: (failures: Declaration["failures"]) => string): string {

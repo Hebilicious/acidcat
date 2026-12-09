@@ -20,12 +20,42 @@ import { filled } from "./cli-output.ts";
 /** The files of a skill: each path, relative to the directory of the skill, with its bytes, or its text as UTF-8. */
 export type SkillFiles = { readonly [path: string]: Uint8Array | string };
 
+export type SkillFrontmatter = McpSkillEntry["frontmatter"];
+
 export interface Skill {
   readonly files: SkillFiles;
-  readonly frontmatter: Result<McpSkillEntry["frontmatter"], string>;
+  readonly frontmatter: Result<SkillFrontmatter, string>;
 }
 
 export type Skills = { readonly [name: string]: Skill };
+
+export function isJsonValue(value: unknown): boolean {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every(isJsonValue);
+  return isJsonObject(value) && Object.getPrototypeOf(value) === Object.prototype && Object.values(value).every(isJsonValue);
+}
+
+export function validateFrontmatter(value: unknown): Result<SkillFrontmatter, string> {
+  if (!isJsonObject(value) || !isJsonValue(value)) return { ok: false, error: MCP_SKILL_MESSAGES.notJsonMapping };
+  const { name, description } = value;
+  if (typeof name !== "string" || typeof description !== "string") return { ok: false, error: MCP_SKILL_MESSAGES.noNameOrDescription };
+  return { ok: true, value: { ...value, name, description } };
+}
+
+export function copySkillFiles(given: SkillFiles): SkillFiles {
+  return Object.fromEntries(Object.entries(given).map(([path, content]) => [path, typeof content === "string" ? content : new Uint8Array(content)]));
+}
+
+/**
+ * Make a skill from its files and pre-parsed frontmatter, with no YAML parser. Use in edge runtimes when the
+ * frontmatter is parsed at build time.
+ */
+export function skillFromFrontmatter(given: SkillFiles, frontmatter: SkillFrontmatter): Skill {
+  const files = copySkillFiles(given);
+  if (!Object.hasOwn(files, MCP_SKILL_FILE)) return { files, frontmatter: { ok: false, error: MCP_SKILL_MESSAGES.noSkillFile } };
+  return { files, frontmatter: validateFrontmatter(frontmatter) };
+}
 
 interface SkillFile {
   readonly path: string;

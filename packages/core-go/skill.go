@@ -25,8 +25,9 @@ import (
 var skillNameRegex = regexp.MustCompile(facts.MCPSkillNamePattern)
 
 type Skill struct {
-	Name  string
-	files map[string][]byte
+	Name        string
+	files       map[string][]byte
+	frontmatter map[string]any
 }
 
 func NewSkill(name string) Skill {
@@ -43,6 +44,15 @@ func (s Skill) File(path string, data []byte) Skill {
 	copied := make([]byte, len(data))
 	copy(copied, data)
 	s.files[path] = copied
+	return s
+}
+
+func (s Skill) Frontmatter(frontmatter map[string]any) Skill {
+	if frontmatter == nil {
+		s.frontmatter = map[string]any{}
+		return s
+	}
+	s.frontmatter = DeepCopyMap(frontmatter)
 	return s
 }
 
@@ -219,12 +229,18 @@ func buildServedSkill(name string, given *Skill) (*ServedSkill, string) {
 	if !ok {
 		return nil, facts.SkillMessageNoSkillFile
 	}
-	var skillText *string
-	if utf8.Valid(skillMD) {
-		s := string(skillMD)
-		skillText = &s
+	var fm map[string]any
+	var problem string
+	if given.frontmatter != nil {
+		fm, problem = validateFrontmatter(given.frontmatter)
+	} else {
+		var skillText *string
+		if utf8.Valid(skillMD) {
+			s := string(skillMD)
+			skillText = &s
+		}
+		fm, problem = parseFrontmatter(skillText)
 	}
-	fm, problem := parseFrontmatter(skillText)
 	if problem != "" {
 		return nil, problem
 	}
@@ -342,13 +358,23 @@ func parseFrontmatter(text *string) (map[string]any, string) {
 	if !ok {
 		return nil, facts.SkillMessageNotJSONMapping
 	}
+	return validateFrontmatter(mapping)
+}
+
+func validateFrontmatter(mapping map[string]any) (map[string]any, string) {
+	if mapping == nil {
+		return nil, facts.SkillMessageNotJSONMapping
+	}
+	if _, err := json.Marshal(mapping); err != nil {
+		return nil, facts.SkillMessageNotJSONMapping
+	}
 	if _, ok := mapping["name"].(string); !ok {
 		return nil, facts.SkillMessageNoNameOrDescription
 	}
 	if _, ok := mapping["description"].(string); !ok {
 		return nil, facts.SkillMessageNoNameOrDescription
 	}
-	return mapping, ""
+	return DeepCopyMap(mapping), ""
 }
 
 func yamlNodeToJSON(node *yaml.Node) (any, bool) {

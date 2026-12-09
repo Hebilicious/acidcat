@@ -1,7 +1,8 @@
 import { isJsonObject } from "@acid-cat/spec-ts";
 import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
-import { declarationsOf, GenerateError } from "./model.ts";
+import { declarationsOf, GenerateError, scopeCatalog } from "./model.ts";
+import type { GenerateOptions } from "./model.ts";
 import {
   applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, declaresTag, definitionNamesOf,
   definitionsBlock, helperCode, literal, ownSchema, placesOf, referencedType, sourceOf, typeNames,
@@ -105,8 +106,9 @@ function typeWriter(definitionNames: ReadonlyMap<string, string>, needed: Set<st
   return typeOf;
 }
 
-export function generateTs(catalog: CatalogDocument): string {
-  const model = declarationsOf(catalog, "ts", ["$defs", "application", "declarations", ...HELPERS.map(([name]) => name), ...IMPORTS.map(([name]) => name)]);
+export function generateTs(catalog: CatalogDocument, options?: GenerateOptions): string {
+  const scoped = scopeCatalog(catalog, options);
+  const model = declarationsOf(scoped, "ts", ["$defs", "application", "declarations", ...HELPERS.map(([name]) => name), ...IMPORTS.map(([name]) => name)]);
   const definitionNames = definitionNamesOf(model);
   const whereOf = placesOf(model);
   const needed = new Set<string>();

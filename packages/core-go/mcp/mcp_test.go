@@ -325,3 +325,57 @@ func TestMCPCORSPreflightSkipsAuthAndRefusalMergesVary(t *testing.T) {
 		t.Fatalf("expected 1 context call, got %d", calls)
 	}
 }
+
+func TestSkillPreParsedFrontmatter(t *testing.T) {
+	skill := acidcat.NewSkill("guide").
+		File("SKILL.md", []byte("# Guide without YAML frontmatter\n")).
+		Frontmatter(map[string]any{"name": "guide", "description": "How to use the tools."})
+	app, err := acidcat.NewApp[struct{}]().
+		Title("Preparsed Skills").
+		TargetWith("mcp", acidcat.Target{
+			Surfaces: []string{"mcp"},
+			Options:  map[string]any{"mcp": map[string]any{"skills": []string{"guide"}}},
+		}).
+		Skill(skill).
+		Build()
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	surface := NewSurface(app, struct{}{}, NewOptions("test", "1.0.0"))
+	defer surface.Close()
+
+	body, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "skills/list",
+		"params":  map[string]any{"_meta": map[string]any{protocolVerKey: ProtocolVersion}},
+	})
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("MCP-Protocol-Version", ProtocolVersion)
+	req.Header.Set("Mcp-Method", "skills/list")
+	rec := httptest.NewRecorder()
+	surface.ServeHTTP(rec, req)
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	skills := out["result"].(map[string]any)["skills"].([]any)
+	fm := skills[0].(map[string]any)["frontmatter"].(map[string]any)
+	if fm["name"] != "guide" || fm["description"] != "How to use the tools." {
+		t.Fatalf("unexpected frontmatter: %#v", fm)
+	}
+
+	badSkill := acidcat.NewSkill("guide").
+		File("SKILL.md", []byte("# Guide\n")).
+		Frontmatter(map[string]any{"name": "guide"})
+	if _, err := acidcat.NewApp[struct{}]().
+		TargetWith("mcp", acidcat.Target{
+			Surfaces: []string{"mcp"},
+			Options:  map[string]any{"mcp": map[string]any{"skills": []string{"guide"}}},
+		}).
+		Skill(badSkill).
+		Build(); err == nil {
+		t.Fatalf("expected error for missing description in pre-parsed frontmatter")
+	}
+}
