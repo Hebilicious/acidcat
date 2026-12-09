@@ -32,7 +32,7 @@ function assertFailedChecks(results: readonly Check[], expected: readonly string
   return failed;
 }
 
-describe("acid-cat conform fails the expected checks of a broken implementation, and returns", { concurrency: 4 }, () => {
+describe("acid-cat conform fails the expected checks of a broken implementation, and returns", () => {
   let broken: BrokenFixture | undefined;
 
   before(async () => {
@@ -93,7 +93,8 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
     assert.ok(afterInterrupt.length > 0, "the checks after the interrupt check run");
   });
 
-  test("cancel-other-call fails the call isolation property checks and lifecycle trace checks on HTTP and MCP", { timeout: TIMEOUT }, async (t) => {
+  describe("isolated fault checks", { concurrency: 2 }, () => {
+    test("cancel-other-call fails the call isolation property checks and lifecycle trace checks on HTTP and MCP", { timeout: TIMEOUT }, async (t) => {
     const server = fixture();
     const http = await conform({ signal: t.signal, http: server.httpUrl("cancel-other-call") });
     const mcp = await conform({ signal: t.signal, mcp: server.mcpUrl("cancel-other-call") });
@@ -339,5 +340,6 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
       assert.equal(result.status, 1, `expected exit 1 for ${args.join(" ")}, got ${result.status}`);
       assert.match(result.stderr, pattern, `unexpected stderr for ${args.join(" ")}: ${result.stderr}`);
     }
+  });
   });
 });

@@ -314,15 +314,15 @@ export async function checkCli(command: readonly string[], options: { readonly d
         const filePath = join(directory, "sample.bin");
         await writeFile(filePath, bytes);
 
-        const fromFile = await call(signal, "fixture", "attachment", "inspect", "--file", filePath);
+        const [fromFile, fromStdin, missing] = await Promise.all([
+          call(signal, "fixture", "attachment", "inspect", "--file", filePath),
+          start(command, ["fixture", "attachment", "inspect", "--file", "-"], signal, bytes).run,
+          call(signal, "fixture", "attachment", "inspect", "--file", join(directory, "missing.bin")),
+        ]);
         expectEqual(fromFile.code, 0, `file exit code, stderr ${JSON.stringify(fromFile.stderr)}`);
         expectEqual(parseJson(fromFile.stdout), { name: "sample.bin", mediaType: "application/octet-stream", size: bytes.byteLength, sha256: digest }, "from file");
-
-        const fromStdin = await start(command, ["fixture", "attachment", "inspect", "--file", "-"], signal, bytes).run;
         expectEqual(fromStdin.code, 0, `stdin exit code, stderr ${JSON.stringify(fromStdin.stderr)}`);
         expectEqual(parseJson(fromStdin.stdout), { name: "stdin", mediaType: "application/octet-stream", size: bytes.byteLength, sha256: digest }, "from binary stdin");
-
-        const missing = await call(signal, "fixture", "attachment", "inspect", "--file", join(directory, "missing.bin"));
         expectEqual(missing.code, 3, "missing file exit code");
         expectEqual(missing.stdout, "", "missing file stdout");
       } finally {
