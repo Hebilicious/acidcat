@@ -1,5 +1,10 @@
 import {
   ALIAS_MESSAGES,
+  ATTACHMENT_DEFAULT_MEDIA_TYPE,
+  ATTACHMENT_DEFAULT_NAME,
+  ATTACHMENT_FORMAT,
+  ATTACHMENT_HANDLE_MAX_LENGTH,
+  ATTACHMENT_HANDLE_MIN_LENGTH,
   FILTER_HELP,
   FILTER_MESSAGES,
   CALL_FAILURE_KINDS,
@@ -16,6 +21,7 @@ import {
   HTTP_WS_PROTECTED_HEADERS,
   HTTP_WS_REFUSAL_CODE_OFFSET,
   HTTP_WS_SUBPROTOCOL,
+  MCP_ATTACHMENT_SCHEME,
   MCP_EVENT_ERRORS,
   MCP_EVENTS_EXTENSION,
   MCP_HEARTBEAT_MAX_MS,
@@ -50,6 +56,15 @@ import {
 } from "./facts.generated.ts";
 
 export {
+  ATTACHMENT_DEFAULT_MEDIA_TYPE,
+  ATTACHMENT_DEFAULT_NAME,
+  ATTACHMENT_FAILURE_TAG,
+  ATTACHMENT_FORMAT,
+  ATTACHMENT_HANDLE_MAX_LENGTH,
+  ATTACHMENT_HANDLE_MIN_LENGTH,
+  ATTACHMENT_MAX_BYTES_DEFAULT,
+  ATTACHMENT_NAME_HEADER,
+  ATTACHMENT_SHA256_HEADER,
   CALL_FAILURE_KINDS,
   CLI_EXIT_CODES,
   CLI_GENERIC_COMMANDS,
@@ -57,6 +72,8 @@ export {
   CLI_RESUME_FLAGS,
   CLI_WATCH_EXIT_CODES,
   CORS_EXPOSE_HEADERS,
+  HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
+  HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS,
   HTTP_CORS_ALLOW_METHODS,
   HTTP_CORS_DEFAULT_ALLOW_HEADERS,
   HTTP_CAPABILITIES_STREAM_PATH,
@@ -74,6 +91,8 @@ export {
   HTTP_WS_SUBPROTOCOL,
   INTERRUPT_GRACE_MS,
   KEEPALIVE_MS,
+  MCP_ATTACHMENT_MAX_READ_BYTES,
+  MCP_ATTACHMENT_SCHEME,
   MCP_CORS_ALLOW_METHODS,
   MCP_CORS_DEFAULT_ALLOW_HEADERS,
   MCP_EVENT_ERRORS,
@@ -561,12 +580,13 @@ export function cliFlags(input: JsonObject): string[] {
     const declared = objectOrEmpty(properties[name]);
     const property = cliResolve(declared, definitions);
     const items = cliRepeatedItems(property, definitions);
-    const value = cliStandardInput(declared, definitions) === "document" ? "document" : flagValue(property);
+    const value = cliStandardInput(declared, definitions) === "document" ? "document" : isAttachmentSchema(declared, definitions) ? "file" : flagValue(property);
+    const itemValue = items !== undefined && isAttachmentSchema(items, definitions) ? "file" : items !== undefined ? flagValue(items) : "";
     const flag =
       cliFilterFields(name, declared, definitions) !== undefined
         ? `--${name} <filter>...`
         : items !== undefined
-          ? `--${name} <${flagValue(items)}>...`
+          ? `--${name} <${itemValue}>...`
           : property.type === "boolean"
             ? `--${name}`
             : `--${name} <${value}>`;
@@ -2396,4 +2416,103 @@ export interface McpSkillEntry {
   readonly uri: string;
   readonly frontmatter: JsonObject & { readonly name: string; readonly description: string };
   readonly resources: readonly McpSkillResource[];
+}
+
+export const isAttachmentHandle = (value: unknown): value is string =>
+  typeof value === "string" && value.length >= ATTACHMENT_HANDLE_MIN_LENGTH && value.length <= ATTACHMENT_HANDLE_MAX_LENGTH;
+
+export function isAttachmentSchema(property: JsonObject, definitions: JsonObject = {}): boolean {
+  const resolved = cliResolve(property, definitions);
+  if (isStringEnum(resolved.enum)) return false;
+  return resolved.type === "string" && (property.format === ATTACHMENT_FORMAT || resolved.format === ATTACHMENT_FORMAT);
+}
+
+export function isAttachmentArraySchema(property: JsonObject, definitions: JsonObject = {}): boolean {
+  const resolved = cliResolve(property, definitions);
+  if (resolved.type !== "array" || !isJsonObject(resolved.items)) return false;
+  return isAttachmentSchema(resolved.items, definitions);
+}
+
+export const attachmentUri = (handle: string): string => `${MCP_ATTACHMENT_SCHEME}://${handle}`;
+
+export function parseAttachmentUri(uri: string): string | undefined {
+  const prefix = `${MCP_ATTACHMENT_SCHEME}://`;
+  if (!uri.startsWith(prefix)) return undefined;
+  const handle = uri.slice(prefix.length);
+  if (!isAttachmentHandle(handle) || handle.includes("/")) return undefined;
+  return handle;
+}
+
+const SHA256_HEX = /^[0-9a-fA-F]{64}$/;
+
+export const isSha256Hex = (value: string): boolean => SHA256_HEX.test(value);
+
+export function normalizeAttachmentMediaType(header: string | null | undefined): string {
+  const mediaType = (header ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return mediaType === "" ? ATTACHMENT_DEFAULT_MEDIA_TYPE : mediaType;
+}
+
+export function sanitizeAttachmentName(raw: string | null | undefined): string {
+  if (typeof raw !== "string") return ATTACHMENT_DEFAULT_NAME;
+  const base = raw.split(/[\\/]/).pop() ?? "";
+  const cleaned = Array.from(base)
+    .filter((char) => {
+      const code = char.codePointAt(0) ?? 0;
+      return code >= 0x20 && code !== 0x7f && char !== '"' && char !== "\\";
+    })
+    .join("")
+    .trim();
+  return cleaned === "" || cleaned === "." || cleaned === ".." ? ATTACHMENT_DEFAULT_NAME : cleaned;
+}
+
+export function parseContentDispositionFilename(header: string | null | undefined): string | undefined {
+  if (typeof header !== "string") return undefined;
+  const quoted = /filename\s*=\s*"([^"]*)"/i.exec(header);
+  if (quoted?.[1] !== undefined) return quoted[1];
+  const bare = /filename\s*=\s*([^;\s]+)/i.exec(header);
+  return bare?.[1];
+}
+
+export const attachmentContentDisposition = (name: string): string => `attachment; filename="${sanitizeAttachmentName(name)}"`;
+
+export const isTextAttachmentMediaType = (mediaType: string): boolean => {
+  const normalized = normalizeAttachmentMediaType(mediaType);
+  return normalized.startsWith("text/") || normalized === "application/json";
+};
+
+const EXTENSION_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  ".fits": "application/fits",
+  ".fit": "application/fits",
+  ".fts": "application/fits",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".pdf": "application/pdf",
+  ".json": "application/json",
+  ".txt": "text/plain",
+  ".log": "text/plain",
+  ".md": "text/markdown",
+  ".csv": "text/csv",
+  ".xml": "application/xml",
+  ".gz": "application/gzip",
+  ".zip": "application/zip",
+};
+
+export function attachmentMediaTypeForPath(filePath: string): string {
+  const base = filePath.split(/[\\/]/).pop() ?? "";
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0) return ATTACHMENT_DEFAULT_MEDIA_TYPE;
+  const ext = base.slice(dot).toLowerCase();
+  return EXTENSION_MEDIA_TYPES[ext] ?? ATTACHMENT_DEFAULT_MEDIA_TYPE;
+}
+
+export function catalogUsesAttachments(catalog: CatalogDocument): boolean {
+  let found = false;
+  visitObjects(catalog, (node) => {
+    if (node.format === ATTACHMENT_FORMAT) found = true;
+  });
+  return found;
 }

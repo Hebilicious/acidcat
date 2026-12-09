@@ -34,7 +34,32 @@ The deployment chooses a base URL. All paths are relative to it.
 
 - **Cancellation.** When the client closes the request, the call is cancelled.
 - **Rejected requests.** The surface uses 405, 403, 415, 413 and 400 for the problems in [Remote surfaces](README.md#remote-surfaces), in that order. The media type is `application/json`. The surface accepts requests that have no `Origin` header.
-- **CORS.** The surface follows the CORS rules of [Remote surfaces](README.md#remote-surfaces). On an `OPTIONS` preflight from an allowed origin, `Access-Control-Allow-Methods` is `GET, POST`, the default `Access-Control-Allow-Headers` when `Access-Control-Request-Headers` is absent is `Content-Type, Authorization, Last-Event-ID`, and `Access-Control-Expose-Headers` is `*`. Normal responses from an allowed origin include `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin`.
+- **CORS.** The surface follows the CORS rules of [Remote surfaces](README.md#remote-surfaces). On an `OPTIONS` preflight from an allowed origin, `Access-Control-Allow-Methods` is `GET, POST` (or `GET, POST, HEAD, DELETE` when [attachments](#attachments) are enabled), the default `Access-Control-Allow-Headers` when `Access-Control-Request-Headers` is absent is `Content-Type, Authorization, Last-Event-ID` (plus `X-Attachment-Name, X-Attachment-SHA256` when attachments are enabled), and `Access-Control-Expose-Headers` is `*`. Normal responses from an allowed origin include `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin`.
+
+## Attachments
+
+When a deployment enables [attachments](../extensions/attachments.md) on the HTTP surface, it serves these routes relative to `{base}`:
+
+| Request | Answer |
+| --- | --- |
+| `POST {base}/attachments` with raw binary body | `201 Created`, JSON `{ "handle", "name", "mediaType", "size", "etag"?, "sha256"? }` |
+| `GET {base}/attachments/{handle}` | `200 OK`, raw binary stream with attachment headers |
+| `HEAD {base}/attachments/{handle}` | `200 OK`, the same headers as `GET`, no body |
+| `DELETE {base}/attachments/{handle}` | `204 No Content`, no body |
+
+- **Screening.** Attachment routes follow the `Origin` and deployment refusal rules of [Remote surfaces](README.md#remote-surfaces). `/attachments` accepts `POST` (else 405 with `Allow: POST`). `/attachments/{handle}` accepts `GET`, `HEAD` and `DELETE` (else 405 with `Allow: GET, HEAD, DELETE`). `POST {base}/attachments` accepts any `Content-Type` and arbitrary binary bytes (no JSON or UTF-8 requirement).
+- **Upload (`POST {base}/attachments`).**
+  - `Content-Type` gives `mediaType` (the media type before `;`, trimmed and lowercased). When absent or empty, `mediaType` defaults to `application/octet-stream`.
+  - `X-Attachment-Name` gives `name`. When absent, the surface reads `filename` from `Content-Disposition` if present, or defaults to `"attachment"`. Control characters and path separators are stripped.
+  - `X-Attachment-SHA256`, when present, MUST be 64 hexadecimal digits; otherwise the surface rejects the request with `400` and `{ "kind": "invalid-input", "message" }`. If the SHA-256 digest of the streamed bytes does not match, the surface discards the uploaded object and answers `400` with `{ "kind": "invalid-input", "message" }`.
+  - **Size limit.** The deployment sets the attachment size limit (100 MiB by default), separate from the JSON body limit. The surface counts bytes as they stream without buffering the full body in memory. If `Content-Length` exceeds the limit, or the streamed bytes exceed the limit, the surface aborts and discards the upload and answers `413` with `Cache-Control: no-store`.
+  - The response has status `201`, `Content-Type: application/json` and `Cache-Control: no-store`.
+- **Download (`GET` and `HEAD {base}/attachments/{handle}`).**
+  - `{handle}` is percent-decoded. If the handle is unknown, released, malformed, or owned by a different principal, the surface answers `404` with `Cache-Control: no-store` and, for `GET`, `{ "kind": "unknown-capability", "message" }`.
+  - Otherwise, the surface answers `200` with `Content-Type: <mediaType>`, `Content-Length: <size>`, `Content-Disposition: attachment; filename="<name>"`, `Cache-Control: no-store`, `ETag: <etag>` when the store gives one, and `X-Attachment-SHA256: <sha256>` when the store gives one. `GET` streams the bytes directly from the store; `HEAD` sends no body.
+- **Release (`DELETE {base}/attachments/{handle}`).**
+  - Releases a client-registered handle owned by the caller. A handle that is unknown, already released, owned by another principal, or retained by the provider has no effect. The surface always answers `204` with `Cache-Control: no-store`.
+- **Disabled.** When a deployment does not enable attachments, `/attachments` and `/attachments/*` are unknown routes.
 
 ## Availability and state
 

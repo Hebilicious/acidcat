@@ -66,6 +66,32 @@ module facts {
 
   pure val HTTP_CORS_DEFAULT_ALLOW_HEADERS: str = "Content-Type, Authorization, Last-Event-ID"
 
+  pure val HTTP_ATTACHMENTS_CORS_ALLOW_METHODS: str = "GET, POST, HEAD, DELETE"
+
+  pure val HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS: str = "Content-Type, Authorization, Last-Event-ID, X-Attachment-Name, X-Attachment-SHA256"
+
+  pure val ATTACHMENT_FORMAT: str = "acidcat-attachment"
+
+  pure val ATTACHMENT_HANDLE_MIN_LENGTH: int = 1
+
+  pure val ATTACHMENT_HANDLE_MAX_LENGTH: int = 128
+
+  pure val ATTACHMENT_FAILURE_TAG: str = "AttachmentUnavailable"
+
+  pure val ATTACHMENT_DEFAULT_MEDIA_TYPE: str = "application/octet-stream"
+
+  pure val ATTACHMENT_DEFAULT_NAME: str = "attachment"
+
+  pure val ATTACHMENT_NAME_HEADER: str = "X-Attachment-Name"
+
+  pure val ATTACHMENT_SHA256_HEADER: str = "X-Attachment-SHA256"
+
+  pure val ATTACHMENT_MAX_BYTES_DEFAULT: int = 104857600
+
+  pure val MCP_ATTACHMENT_SCHEME: str = "attachment"
+
+  pure val MCP_ATTACHMENT_MAX_READ_BYTES: int = 16777216
+
   pure val MCP_CORS_ALLOW_METHODS: str = "POST"
 
   pure val MCP_CORS_DEFAULT_ALLOW_HEADERS: str = "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name"
@@ -278,6 +304,19 @@ module factsData {
     corsExposeHeaders: str,
     httpCorsAllowMethods: str,
     httpCorsDefaultAllowHeaders: str,
+    httpAttachmentsCorsAllowMethods: str,
+    httpAttachmentsCorsDefaultAllowHeaders: str,
+    attachmentFormat: str,
+    attachmentHandleMinLength: int,
+    attachmentHandleMaxLength: int,
+    attachmentFailureTag: str,
+    attachmentDefaultMediaType: str,
+    attachmentDefaultName: str,
+    attachmentNameHeader: str,
+    attachmentSha256Header: str,
+    attachmentMaxBytesDefault: int,
+    mcpAttachmentScheme: str,
+    mcpAttachmentMaxReadBytes: int,
     mcpCorsAllowMethods: str,
     mcpCorsDefaultAllowHeaders: str,
     httpCapabilitiesStreamPath: str,
@@ -349,6 +388,19 @@ module factsData {
     corsExposeHeaders: CORS_EXPOSE_HEADERS,
     httpCorsAllowMethods: HTTP_CORS_ALLOW_METHODS,
     httpCorsDefaultAllowHeaders: HTTP_CORS_DEFAULT_ALLOW_HEADERS,
+    httpAttachmentsCorsAllowMethods: HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
+    httpAttachmentsCorsDefaultAllowHeaders: HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS,
+    attachmentFormat: ATTACHMENT_FORMAT,
+    attachmentHandleMinLength: ATTACHMENT_HANDLE_MIN_LENGTH,
+    attachmentHandleMaxLength: ATTACHMENT_HANDLE_MAX_LENGTH,
+    attachmentFailureTag: ATTACHMENT_FAILURE_TAG,
+    attachmentDefaultMediaType: ATTACHMENT_DEFAULT_MEDIA_TYPE,
+    attachmentDefaultName: ATTACHMENT_DEFAULT_NAME,
+    attachmentNameHeader: ATTACHMENT_NAME_HEADER,
+    attachmentSha256Header: ATTACHMENT_SHA256_HEADER,
+    attachmentMaxBytesDefault: ATTACHMENT_MAX_BYTES_DEFAULT,
+    mcpAttachmentScheme: MCP_ATTACHMENT_SCHEME,
+    mcpAttachmentMaxReadBytes: MCP_ATTACHMENT_MAX_READ_BYTES,
     mcpCorsAllowMethods: MCP_CORS_ALLOW_METHODS,
     mcpCorsDefaultAllowHeaders: MCP_CORS_DEFAULT_ALLOW_HEADERS,
     httpCapabilitiesStreamPath: HTTP_CAPABILITIES_STREAM_PATH,

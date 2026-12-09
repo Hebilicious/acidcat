@@ -95,3 +95,9 @@ func (o *Occurrences) Cancel()
   | `internal` | Returns `(Occurrence{}, false, *CallFailure)` whose `Kind` is `KindInternal`. After that, it returns `(Occurrence{}, false, nil)` |
 
 - **Cancellation.** `Cancel` cancels the subscription. Cancelling the `ctx` passed to `Next` stops waiting and returns `(Occurrence{}, false, nil)`; call `Cancel` to end the subscription and release its resources.
+
+## Attachments
+
+- **Store seam.** `AttachmentStore` is an interface with streaming `Put`, `Get`, `Head`, `Keep` and `Delete` using `io.Reader` and `io.ReadCloser`. `NewMemoryAttachmentStore()` provides the built-in default store.
+- **Session.** `WithAttachmentStore` and `WithAttachmentOwner` configure attachments on `OpenSession`. `session.Attachments()` exposes `Put`, `Get`, `Head` and `Release`. `session.Close()` releases unretained handles registered in the session.
+- **Call.** `call.Attachments()` exposes `Put`, `Get`, `Head`, `Keep` and `Release` inside capability handlers.
