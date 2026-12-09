@@ -59,6 +59,16 @@
         },
         {
           "type": "toml",
+          "path": "/packages/core-suite/test/rust-harness/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value=='acid-cat-catalog')].version"
+        },
+        {
+          "type": "toml",
+          "path": "/explore/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value=='acid-cat-catalog')].version"
+        },
+        {
+          "type": "toml",
           "path": "/packages/core-rust/Cargo.toml",
           "jsonpath": "$.dependencies['acid-cat-catalog'].version"
         }
@@ -74,6 +84,16 @@
         {
           "type": "toml",
           "path": "/examples/aircon/core-rust/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value=='acid-cat-core')].version"
+        },
+        {
+          "type": "toml",
+          "path": "/packages/core-suite/test/rust-harness/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value=='acid-cat-core')].version"
+        },
+        {
+          "type": "toml",
+          "path": "/explore/Cargo.lock",
           "jsonpath": "$.package[?(@.name.value=='acid-cat-core')].version"
         }
       ]
