@@ -9,7 +9,8 @@ import { Argument, Command, Flag } from "effect/cli";
 import packageJson from "../package.json" with { type: "json" };
 import { check, isCatalog, targetCatalog } from "./catalog.ts";
 import { DEADLINE } from "./conform/check.ts";
-import { generate, GenerateError } from "./generate/index.ts";
+import { generate, generateCapnp, GenerateError, parseCapnpLockfile } from "./generate/index.ts";
+import type { CapnpLockfile } from "./generate/index.ts";
 import { parseJson } from "./json.ts";
 
 class UnreadableFile extends Data.TaggedError("UnreadableFile")<{ readonly file: string; readonly reason: string }> {}
@@ -112,37 +113,102 @@ const generateCommand = Command.make(
   "generate",
   {
     file: Argument.String("catalog"),
-    core: Flag.Literals("core", ["effect", "ts", "rust", "go"]),
-    out: Flag.String("out"),
+    core: Flag.Literals("core", ["effect", "ts", "rust", "go", "capnp"]).pipe(Flag.optional),
+    capnp: Flag.Boolean("capnp").pipe(
+      Flag.withDescription("Generate a Cap'n Proto schema (.capnp) and deterministic ordinal lockfile (.capnp.lock.json)"),
+      Flag.withDefault(false),
+    ),
+    out: Flag.String("out").pipe(Flag.optional),
+    lock: Flag.String("lock").pipe(
+      Flag.withDescription("Path to the Cap'n Proto ordinal lockfile (defaults to <out>.lock.json)"),
+      Flag.optional,
+    ),
+    acidcatImport: Flag.String("acidcat-import").pipe(
+      Flag.withDescription("Cap'n Proto import path for schemas/acidcat.capnp instead of embedding shared protocol types"),
+      Flag.optional,
+    ),
     target: Flag.String("target").pipe(
       Flag.withDescription("Keep only the capabilities, events, targets and types of these targets"),
       Flag.atLeast(0),
     ),
     checkOnly: Flag.Boolean("check").pipe(Flag.withDescription("Check the generated file without writing it"), Flag.withDefault(false)),
   },
-  Effect.fn(function* ({ file, core, out, target, checkOnly }) {
+  Effect.fn(function* ({ file, core, capnp, out, lock, acidcatImport, target, checkOnly }) {
+    const selectedCore = Option.isSome(core) ? core.value : capnp ? "capnp" : undefined;
+    if (selectedCore === undefined) {
+      yield* Console.error("Give --core <effect|ts|rust|go|capnp> or --capnp.");
+      return yield* fail;
+    }
+    if (capnp && Option.isSome(core) && core.value !== "capnp") {
+      yield* Console.error("Cannot combine --capnp with --core " + core.value + ".");
+      return yield* fail;
+    }
     const { document } = yield* readCatalog(file);
     const { errors } = check(document);
     if (errors.length > 0 || !isCatalog(document)) {
       yield* Console.error(`${file}: ${errors.join("\n")}`);
       return yield* fail;
     }
+    if (selectedCore === "capnp") {
+      const outPath = Option.isSome(out) ? out.value : `${file.replace(/\.acidcat\.json$/u, "")}.capnp`;
+      const lockPath = Option.isSome(lock) ? lock.value : `${outPath}.lock.json`;
+      const fs = yield* FileSystem.FileSystem;
+      const lockExists = yield* fs.exists(lockPath).pipe(Effect.orElseSucceed(() => false));
+      let existingLock: CapnpLockfile | undefined;
+      if (lockExists) {
+        const lockText = yield* readText(lockPath);
+        try {
+          existingLock = parseCapnpLockfile(lockText, lockPath);
+        } catch (error) {
+          if (!(error instanceof GenerateError)) throw error;
+          yield* Console.error(`${file}: ${error.message}`);
+          return yield* fail;
+        }
+      }
+      let result: ReturnType<typeof generateCapnp>;
+      try {
+        result = generateCapnp(document, {
+          ...(target.length === 0 ? {} : { targets: target }),
+          lockfile: existingLock,
+          acidcatImport: Option.isSome(acidcatImport) ? acidcatImport.value : undefined,
+        });
+      } catch (error) {
+        if (!(error instanceof GenerateError)) throw error;
+        yield* Console.error(`${file}: ${error.message}`);
+        return yield* fail;
+      }
+      if (checkOnly) {
+        const currentSchema = yield* readText(outPath);
+        const currentLock = yield* readText(lockPath);
+        if (currentSchema === result.schema && currentLock === result.lockfileText) return;
+        yield* Console.error(`${outPath}: stale; run acid-cat generate --capnp without --check`);
+        return yield* fail;
+      }
+      yield* writeText(outPath, result.schema, true);
+      yield* writeText(lockPath, result.lockfileText, true);
+      return;
+    }
+    if (Option.isNone(out)) {
+      yield* Console.error("Missing required flag --out.");
+      return yield* fail;
+    }
+    const outPath = out.value;
     let source: string;
     try {
-      source = generate(document, core, target.length === 0 ? undefined : { targets: target });
+      source = generate(document, selectedCore, target.length === 0 ? undefined : { targets: target });
     } catch (error) {
       if (!(error instanceof GenerateError)) throw error;
       yield* Console.error(`${file}: ${error.message}`);
       return yield* fail;
     }
     if (checkOnly) {
-      if ((yield* readText(out)) === source) return;
-      yield* Console.error(`${out}: stale; run acid-cat generate without --check`);
+      if ((yield* readText(outPath)) === source) return;
+      yield* Console.error(`${outPath}: stale; run acid-cat generate without --check`);
       return yield* fail;
     }
-    yield* writeText(out, source, true);
+    yield* writeText(outPath, source, true);
   }, Effect.catchTag("UnreadableFile", reportUnreadable)),
-).pipe(Command.withDescription("Write the declarations and types of a catalog for a core."));
+).pipe(Command.withDescription("Write the declarations and types of a catalog for a core or Cap'n Proto."));
 
 const targetCommand = Command.make(
   "target",

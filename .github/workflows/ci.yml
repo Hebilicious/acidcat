@@ -128,6 +128,7 @@ jobs:
         with:
           tools: "rust go"
           cache-key: rust-go
+          capnp: "true"
           rust-workspaces: |
             packages/core-rust
             packages/core-suite/test/rust-harness
