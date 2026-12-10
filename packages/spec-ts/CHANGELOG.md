@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.42.0...@acid-cat/spec-ts@0.42.1) (2026-12-10)
+
+
+### Miscellaneous Chores
+
+* **@acid-cat/spec-ts:** Synchronize npm versions
+
 ## [0.42.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.41.0...@acid-cat/spec-ts@0.42.0) (2026-12-09)
 
 

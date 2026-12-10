@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.42.0...@acid-cat/cli@0.42.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **conform:** avoid CPU starvation in conform self-tests and parallelize attachment CLI checks ([#426](https://github.com/Hebilicious/acidcat/issues/426)) ([11ffaa0](https://github.com/Hebilicious/acidcat/commit/11ffaa0dd284f28115f9844d1ba60abc29357897))
+
 ## [0.42.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.41.0...@acid-cat/cli@0.42.0) (2026-12-09)
 
 
