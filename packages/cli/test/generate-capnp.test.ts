@@ -1,0 +1,285 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { generateCapnp, GenerateError, isCatalog, parseCapnpLockfile } from "../src/index.ts";
+import type { Catalog } from "../src/index.ts";
+import { bundledProgram } from "./bundled-program.ts";
+
+const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+const AIRCON_CATALOG = join(REPO_ROOT, "examples/aircon/catalog/aircon.acidcat.json");
+const SCHEMAS_DIR = join(REPO_ROOT, "schemas");
+
+function folderOf(t: TestContext): string {
+  const temporary = join(REPO_ROOT, ".tmp");
+  mkdirSync(temporary, { recursive: true });
+  const folder = mkdtempSync(join(temporary, "generate-capnp-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  return folder;
+}
+
+function hasCapnpCompiler(): boolean {
+  const probe = spawnSync("capnp", ["--version"], { encoding: "utf-8" });
+  return probe.status === 0;
+}
+
+function assertCapnpCompiles(file: string, includeDir?: string): void {
+  if (!hasCapnpCompiler()) return;
+  const args = ["compile", ...(includeDir === undefined ? [] : ["-I", includeDir]), "-o-", file];
+  const result = spawnSync("capnp", args, { encoding: "utf-8" });
+  assert.equal(result.status, 0, `capnp compile failed for ${file}:\n${result.stderr}`);
+}
+
+const runCli = (...args: string[]) =>
+  spawnSync(process.execPath, [bundledProgram("src/main.ts"), ...args], { encoding: "utf-8" });
+
+test("acid-cat generate --capnp emits a valid aircon schema and lockfile that passes capnp compile and --check", (t) => {
+  const folder = folderOf(t);
+  const out = join(folder, "aircon.capnp");
+  const lock = `${out}.lock.json`;
+
+  const first = runCli("generate", "--capnp", AIRCON_CATALOG, "--out", out);
+  assert.equal(first.status, 0, first.stderr);
+  assert.ok(existsSync(out));
+  assert.ok(existsSync(lock));
+  assertCapnpCompiles(out);
+
+  const checkRun = runCli("generate", "--capnp", AIRCON_CATALOG, "--out", out, "--check");
+  assert.equal(checkRun.status, 0, checkRun.stderr);
+
+  const parsedLock = parseCapnpLockfile(readFileSync(lock, "utf-8"), lock);
+  assert.equal(parsedLock.version, 1);
+  assert.match(parsedLock.fileId, /^0x[89a-f][0-9a-f]{15}$/u);
+  assert.ok(parsedLock.types.Status !== undefined);
+  assert.ok(parsedLock.types.ApiService !== undefined);
+
+  const importedOut = join(folder, "aircon-imported.capnp");
+  const importedRun = runCli("generate", "--core", "capnp", AIRCON_CATALOG, "--out", importedOut, "--acidcat-import", "/acidcat.capnp");
+  assert.equal(importedRun.status, 0, importedRun.stderr);
+  assertCapnpCompiles(importedOut, SCHEMAS_DIR);
+});
+
+test("reordering object properties preserves @N field ordinals and adding/removing fields keeps wire layout stable", (t) => {
+  const folder = folderOf(t);
+  const baseCatalog: Catalog = {
+    acidcat: "0.1",
+    title: "Telemetry",
+    targets: { api: { surfaces: ["capnp"] } },
+    $defs: {
+      Reading: {
+        type: "object",
+        required: ["alpha", "beta", "gamma"],
+        properties: {
+          alpha: { type: "number" },
+          beta: { type: "string" },
+          gamma: { type: "boolean" },
+        },
+      },
+    },
+    capabilities: {
+      "telemetry.read": {
+        description: "Read current telemetry.",
+        audience: ["api"],
+        output: { $ref: "#/$defs/Reading" },
+      },
+    },
+  };
+
+  const first = generateCapnp(baseCatalog);
+  const firstLock = first.lockfile.types.Reading;
+  assert.ok(firstLock !== undefined && firstLock.kind === "struct");
+  assert.equal(firstLock.fields.alpha?.ordinal, 0);
+  assert.equal(firstLock.fields.beta?.ordinal, 1);
+  assert.equal(firstLock.fields.gamma?.ordinal, 2);
+
+  const reorderedCatalog: Catalog = {
+    ...baseCatalog,
+    $defs: {
+      Reading: {
+        type: "object",
+        required: ["gamma", "beta", "alpha", "aardvark"],
+        properties: {
+          gamma: { type: "boolean" },
+          aardvark: { type: "integer" },
+          beta: { type: "string" },
+          alpha: { type: "number" },
+        },
+      },
+    },
+  };
+
+  const second = generateCapnp(reorderedCatalog, { lockfile: first.lockfile });
+  const secondLock = second.lockfile.types.Reading;
+  assert.ok(secondLock !== undefined && secondLock.kind === "struct");
+  assert.equal(secondLock.id, firstLock.id);
+  assert.equal(secondLock.fields.alpha?.ordinal, 0);
+  assert.equal(secondLock.fields.beta?.ordinal, 1);
+  assert.equal(secondLock.fields.gamma?.ordinal, 2);
+  assert.equal(secondLock.fields.aardvark?.ordinal, 3);
+
+  const removedCatalog: Catalog = {
+    ...baseCatalog,
+    $defs: {
+      Reading: {
+        type: "object",
+        required: ["alpha", "gamma", "aardvark", "zeta"],
+        properties: {
+          alpha: { type: "number" },
+          gamma: { type: "boolean" },
+          aardvark: { type: "integer" },
+          zeta: { type: "string" },
+        },
+      },
+    },
+  };
+
+  const third = generateCapnp(removedCatalog, { lockfile: second.lockfile });
+  const thirdLock = third.lockfile.types.Reading;
+  assert.ok(thirdLock !== undefined && thirdLock.kind === "struct");
+  assert.equal(thirdLock.fields.beta?.ordinal, 1);
+  assert.equal(thirdLock.fields.beta?.removed, true);
+  assert.equal(thirdLock.fields.zeta?.ordinal, 4);
+  assert.match(third.schema, /obsolete1 @1 :Text;/u);
+  assert.match(third.schema, /zeta @4 :Text;/u);
+
+  const schemaPath = join(folder, "evolved.capnp");
+  writeFileSync(schemaPath, third.schema);
+  assertCapnpCompiles(schemaPath);
+});
+
+test("incompatible field type changes are rejected with a diagnostic naming the type and field", () => {
+  const initial: Catalog = {
+    acidcat: "0.1",
+    title: "Unit",
+    targets: { api: { surfaces: ["capnp"] } },
+    $defs: {
+      Status: {
+        type: "object",
+        required: ["celsius"],
+        properties: { celsius: { type: "number" } },
+      },
+    },
+    capabilities: {
+      "unit.status.get": {
+        description: "Get unit status.",
+        audience: ["api"],
+        output: { $ref: "#/$defs/Status" },
+      },
+    },
+  };
+
+  const locked = generateCapnp(initial).lockfile;
+  const broken: Catalog = {
+    ...initial,
+    $defs: {
+      Status: {
+        type: "object",
+        required: ["celsius"],
+        properties: { celsius: { type: "string" } },
+      },
+    },
+  };
+
+  assert.throws(
+    () => generateCapnp(broken, { lockfile: locked }),
+    (error: unknown) => {
+      assert.ok(error instanceof GenerateError);
+      assert.match(error.message, /Status\.celsius/u);
+      assert.match(error.message, /Float64/u);
+      assert.match(error.message, /Text/u);
+      return true;
+    },
+  );
+});
+
+test("maps recursive JSONValue, NonFiniteNumber, additionalProperties maps, nullable primitives, and tagged failures", (t) => {
+  const folder = folderOf(t);
+  const raw: unknown = {
+    acidcat: "0.1",
+    title: "Observatory sample",
+    targets: { "device-host": { surfaces: ["capnp"] } },
+    $defs: {
+      JSONValue: {
+        anyOf: [
+          { type: "string" },
+          { type: "number" },
+          { type: "boolean" },
+          { type: "null" },
+          { type: "array", items: { $ref: "#/$defs/JSONValue" } },
+          { type: "object", additionalProperties: { $ref: "#/$defs/JSONValue" } },
+        ],
+      },
+      NonFiniteNumber: {
+        anyOf: [
+          { type: "number" },
+          { enum: ["Infinity", "-Infinity", "NaN"] },
+        ],
+      },
+      Metadata: {
+        type: "object",
+        additionalProperties: { $ref: "#/$defs/JSONValue" },
+      },
+      Session: {
+        type: "object",
+        required: ["token"],
+        properties: {
+          token: { type: "string" },
+          airmass: { type: ["number", "null"] },
+          extra: { $ref: "#/$defs/Metadata" },
+          metric: { $ref: "#/$defs/NonFiniteNumber" },
+        },
+      },
+    },
+    capabilities: {
+      "mount.slew.start": {
+        description: "Start slewing the mount.",
+        audience: ["device-host"],
+        input: {
+          type: "object",
+          required: ["ra", "dec"],
+          properties: {
+            ra: { type: "number" },
+            dec: { type: "number" },
+            session: { $ref: "#/$defs/Session" },
+          },
+        },
+        output: { $ref: "#/$defs/Session" },
+        failures: {
+          DeviceNotConnected: { type: "object", properties: { reason: { type: "string" } } },
+          InvalidState: { type: "object" },
+        },
+      },
+    },
+    events: {
+      "device.events.stream": {
+        description: "Stream device events.",
+        audience: ["device-host"],
+        payload: {
+          type: "object",
+          required: ["sequence"],
+          properties: {
+            sequence: { type: "integer" },
+            metadata: { $ref: "#/$defs/Metadata" },
+          },
+        },
+      },
+    },
+  };
+  assert.ok(isCatalog(raw));
+  const result = generateCapnp(raw);
+  assert.match(result.schema, /struct JSONValue @0x/u);
+  assert.match(result.schema, /struct NonFiniteNumber @0x/u);
+  assert.match(result.schema, /struct Metadata @0x/u);
+  assert.match(result.schema, /struct Session @0x/u);
+  assert.match(result.schema, /interface DeviceHostService @0x/u);
+  assert.match(result.schema, /hasAirmass @/u);
+  assert.match(result.schema, /struct MountSlewStartFailure @0x/u);
+
+  const schemaPath = join(folder, "observatory-sample.capnp");
+  writeFileSync(schemaPath, result.schema);
+  assertCapnpCompiles(schemaPath);
+});

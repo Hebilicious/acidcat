@@ -29,6 +29,10 @@ inputs:
     description: "Playwright browsers to install: none, chromium, or all."
     required: false
     default: "none"
+  capnp:
+    description: Install the Cap'n Proto compiler (capnp) for schema compilation checks.
+    required: false
+    default: "false"
   save-pnpm-store:
     description: Set to "true" on one job per run so concurrent jobs do not race to upload the same pnpm store.
     required: false
@@ -38,8 +42,22 @@ runs:
   using: composite
   steps:
     - name: Configure fast APT mirrors
-      if: inputs.rust-workspaces != '' || inputs.playwright == 'all'
+      if: inputs.rust-workspaces != '' || inputs.playwright == 'all' || inputs.capnp == 'true'
       uses: ./.github/actions/setup-apt-mirrors
+
+    - name: Install Cap'n Proto compiler
+      if: inputs.capnp == 'true'
+      shell: bash
+      run: |
+        if ! command -v capnp > /dev/null 2>&1 || [ ! -f /usr/include/capnp/stream.capnp ]; then
+          sudo apt-get update
+          if ! apt-cache show capnproto > /dev/null 2>&1; then
+            codename=$(. /etc/os-release && printf '%s' "$VERSION_CODENAME")
+            printf 'deb http://archive.ubuntu.com/ubuntu %s main universe\n' "$codename" | sudo tee /etc/apt/sources.list.d/acidcat-ubuntu-fallback.list > /dev/null
+            sudo apt-get update
+          fi
+          sudo apt-get install -y --no-install-recommends capnproto libcapnp-dev
+        fi
 
     - name: Start installing lld linker in background
       if: inputs.rust-workspaces != ''
