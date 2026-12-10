@@ -9,165 +9,28 @@ import { connect as tlsConnect, createServer as tlsCreateServer } from "node:tls
 import type { ConnectionOptions as TlsConnectOptions } from "node:tls";
 import { WebSocket, WebSocketServer } from "ws";
 import {
+  nodeWebSocketCapnpTransport as createRawNodeWsTransport,
+  streamCapnpTransport as createRawStreamTransport,
+} from "@acid-cat/capnp-ts/node";
+import {
   CAPNP_WS_CLOSE_CODES,
   CAPNP_WS_SUBPROTOCOL,
   isAllowedOrigin,
 } from "@acid-cat/spec-ts";
 import type { AllowedOrigins } from "@acid-cat/spec-ts";
 
-import {
-  CapnpFramingError,
-  inspectCapnpFrameLength,
-  resolveCapnpLimits,
-  StreamFrameDecoder,
-} from "./framing.ts";
+import { resolveCapnpLimits } from "./framing.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
 import { serveCapnpConnection } from "./server.ts";
 import type { CapnpConnectionServerOptions, CapnpServedConnection } from "./server.ts";
 import type { TlsOptions } from "../node-server.ts";
 
 export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits): CapnpConnectionTransport {
-  const resolved = resolveCapnpLimits(limits);
-  const decoder = new StreamFrameDecoder(resolved.maxMessageBytes);
-  let frameHandler: ((frame: Uint8Array) => void) | undefined;
-  let closeHandler: ((error?: Error) => void) | undefined;
-  const queuedFrames: Uint8Array[] = [];
-  let closed = false;
-
-  const emitClose = (error?: Error) => {
-    if (closed) return;
-    closed = true;
-    closeHandler?.(error);
-  };
-
-  stream.on("data", (chunk: Buffer | Uint8Array | string) => {
-    if (closed) return;
-    const bytes = typeof chunk === "string" ? Buffer.from(chunk) : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    let frames: readonly Uint8Array[];
-    try {
-      frames = decoder.push(bytes);
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      stream.destroy(err);
-      emitClose(err);
-      return;
-    }
-    for (const frame of frames) {
-      if (closed) break;
-      if (frameHandler !== undefined) frameHandler(frame);
-      else queuedFrames.push(frame);
-    }
-  });
-
-  stream.on("end", () => emitClose());
-  stream.on("close", () => emitClose());
-  stream.on("error", (error: Error) => emitClose(error));
-
-  return {
-    send: (frame) => {
-      if (closed || stream.destroyed) return;
-      stream.write(frame);
-    },
-    onFrame: (handler) => {
-      frameHandler = handler;
-      while (queuedFrames.length > 0 && !closed) {
-        const next = queuedFrames.shift();
-        if (next !== undefined) handler(next);
-      }
-    },
-    onClose: (handler) => {
-      closeHandler = handler;
-      if (closed) handler();
-    },
-    close: () => {
-      if (closed) return;
-      closed = true;
-      stream.end();
-      closeHandler?.();
-    },
-  };
+  return createRawStreamTransport(stream, resolveCapnpLimits(limits));
 }
 
 export function nodeWebSocketCapnpTransport(ws: WebSocket, limits?: CapnpLimits): CapnpConnectionTransport {
-  const resolved = resolveCapnpLimits(limits);
-  let frameHandler: ((frame: Uint8Array) => void) | undefined;
-  let closeHandler: ((error?: Error) => void) | undefined;
-  const queuedFrames: Uint8Array[] = [];
-  let closed = false;
-
-  const emitClose = (error?: Error) => {
-    if (closed) return;
-    closed = true;
-    closeHandler?.(error);
-  };
-
-  ws.on("message", (rawData, isBinary) => {
-    if (closed) return;
-    if (!isBinary) {
-      ws.close(CAPNP_WS_CLOSE_CODES.unsupportedData, "Text frames are not allowed.");
-      emitClose(new CapnpFramingError("malformed-frame", "Text frames are not allowed on Cap'n Proto WebSocket."));
-      return;
-    }
-    const bytes = rawData instanceof Buffer
-      ? new Uint8Array(rawData.buffer, rawData.byteOffset, rawData.byteLength)
-      : Array.isArray(rawData)
-        ? new Uint8Array(Buffer.concat(rawData))
-        : new Uint8Array(rawData);
-    if (bytes.byteLength > resolved.maxMessageBytes) {
-      ws.close(CAPNP_WS_CLOSE_CODES.messageTooBig, "Message exceeds limit.");
-      emitClose(new CapnpFramingError("message-too-big", `Cap'n Proto message exceeds ${resolved.maxMessageBytes} bytes.`));
-      return;
-    }
-    try {
-      const expected = inspectCapnpFrameLength(bytes, resolved.maxMessageBytes);
-      if (expected === undefined || expected !== bytes.byteLength) {
-        ws.close(CAPNP_WS_CLOSE_CODES.protocolError, "Malformed Cap'n Proto frame.");
-        emitClose(new CapnpFramingError("malformed-frame", "Malformed Cap'n Proto frame."));
-        return;
-      }
-    } catch (error) {
-      const code = error instanceof CapnpFramingError && error.code === "message-too-big"
-        ? CAPNP_WS_CLOSE_CODES.messageTooBig
-        : CAPNP_WS_CLOSE_CODES.protocolError;
-      ws.close(code, error instanceof Error ? error.message : "Framing error.");
-      emitClose(error instanceof Error ? error : new Error(String(error)));
-      return;
-    }
-    if (frameHandler !== undefined) frameHandler(bytes);
-    else queuedFrames.push(bytes);
-  });
-
-  ws.on("close", () => emitClose());
-  ws.on("error", (error) => emitClose(error));
-
-  return {
-    send: (frame) => {
-      if (closed || ws.readyState !== WebSocket.OPEN) return;
-      ws.send(frame, { binary: true });
-    },
-    onFrame: (handler) => {
-      frameHandler = handler;
-      while (queuedFrames.length > 0 && !closed) {
-        const next = queuedFrames.shift();
-        if (next !== undefined) handler(next);
-      }
-    },
-    onClose: (handler) => {
-      closeHandler = handler;
-      if (closed) handler();
-    },
-    close: (code = CAPNP_WS_CLOSE_CODES.normal, reason = "") => {
-      if (closed) return;
-      closed = true;
-      try {
-        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-          ws.close(code, reason);
-        }
-      } finally {
-        closeHandler?.();
-      }
-    },
-  };
+  return createRawNodeWsTransport(ws, resolveCapnpLimits(limits), CAPNP_WS_CLOSE_CODES);
 }
 
 export interface NodeCapnpServeOptions {

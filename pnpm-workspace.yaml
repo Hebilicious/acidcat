@@ -1,5 +1,6 @@
 packages:
   - "packages/spec-ts"
+  - "packages/capnp-ts"
   - "packages/shared-ts"
   - "packages/mcp-handshake"
   - "packages/cli"

@@ -50,8 +50,8 @@ import type {
   WireSubscriptionEnd,
 } from "./acidcat-schema.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
-import { RpcConnection, RpcExceptionError } from "./rpc.ts";
-import type { RpcCapability, RpcClientRef } from "./rpc.ts";
+import { RpcConnection, RpcExceptionError } from "@acid-cat/capnp-ts/rpc";
+import type { RpcCapability, RpcClientRef } from "@acid-cat/capnp-ts/rpc";
 import { AttachmentError } from "../attachments.ts";
 import type { AttachmentMeta, ClientAttachments } from "../attachments.ts";
 

@@ -24,6 +24,7 @@ tasks:
       - "/packages/core-suite/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/shared-ts/src/**/*.ts"
+      - "/packages/capnp-ts/src/**/*.ts"
       - "/packages/catalog/typescript/src/**/*.ts"
       - "/packages/cli/conformance/*.acidcat.json"
       - "/packages/cli/conformance/mcp-skills/**/*"

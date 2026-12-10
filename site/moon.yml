@@ -48,6 +48,7 @@ tasks:
       - "/skills/**/*"
       - "/packages/core-ts/src/**/*.ts"
       - "/packages/shared-ts/src/**/*.ts"
+      - "/packages/capnp-ts/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/mcp-handshake/src/**/*.ts"
       - "/packages/catalog/typescript/src/**/*.ts"

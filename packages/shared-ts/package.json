@@ -10,6 +10,7 @@
     "./capnp/*": "./src/capnp/*.ts"
   },
   "dependencies": {
+    "@acid-cat/capnp-ts": "workspace:*",
     "@acid-cat/spec-ts": "workspace:*",
     "capnp-es": "catalog:",
     "ws": "catalog:",

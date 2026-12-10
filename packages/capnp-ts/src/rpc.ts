@@ -20,6 +20,47 @@ class RawStruct extends Struct {
   static override readonly _capnp = { displayName: "Struct", id: "0", size: new ObjectSize(0, 0) };
 }
 
+export function initStructAtPtr(ptr: Pointer, size: ObjectSize): Struct {
+  const s = new Struct(ptr.segment, ptr.byteOffset);
+  utils.initStruct(size, s);
+  return s;
+}
+
+export function initChildStruct(parent: Struct, pointerIndex: number, size: ObjectSize): Struct {
+  const ptr = utils.getPointer(pointerIndex, parent);
+  return initStructAtPtr(ptr, size);
+}
+
+export function readRootStruct(ptr: Pointer): Struct {
+  return utils.getAs(RawStruct, ptr);
+}
+
+export function readChildStruct(parent: Struct, pointerIndex: number): Struct {
+  return utils.getAs(RawStruct, utils.getPointer(pointerIndex, parent));
+}
+
+export function writeDataBytes(parent: Struct, pointerIndex: number, bytes: Uint8Array): void {
+  const data = utils.initData(pointerIndex, bytes.byteLength, parent);
+  data.copyBuffer(bytes);
+}
+
+export function readDataBytes(parent: Struct, pointerIndex: number): Uint8Array {
+  const ptr = utils.getPointer(pointerIndex, parent);
+  if (utils.isNull(ptr)) return new Uint8Array(0);
+  const data = utils.getData(pointerIndex, parent);
+  return data.toUint8Array();
+}
+
+export function writeInterfaceField(parent: Struct, pointerIndex: number, capIndex: number): void {
+  utils.setInterfacePointer(capIndex, utils.getPointer(pointerIndex, parent));
+}
+
+export function readInterfaceCapIndex(parent: Struct, pointerIndex: number): number | undefined {
+  const ptr = utils.getPointer(pointerIndex, parent);
+  if (utils.isNull(ptr) || utils.getPointerType(ptr) !== PointerType.OTHER) return undefined;
+  return utils.getCapabilityId(ptr);
+}
+
 export class RpcExceptionError extends Error {
   readonly rpcType: Exception_Type;
 
@@ -1010,7 +1051,6 @@ export class RpcConnection {
         return;
       }
       const capIdx = utils.getCapabilityId(ptr);
-      question.retainedCapIndices.add(capIdx);
       const baseRef = question.resolvedCapRefs[capIdx] ?? null;
       if (baseRef !== null) {
         const importId = this.importIdOfClientRef(baseRef);
@@ -1020,9 +1060,11 @@ export class RpcConnection {
             entry.localRefs += 1;
             resolvedRef = this.createImportClientRef(importId);
           } else {
+            question.retainedCapIndices.add(capIdx);
             resolvedRef = baseRef;
           }
         } else {
+          question.retainedCapIndices.add(capIdx);
           resolvedRef = baseRef;
         }
       } else {

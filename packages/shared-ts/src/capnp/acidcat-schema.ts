@@ -1,6 +1,27 @@
-import { CompositeList, ObjectSize, Pointer, PointerType, Struct, utils } from "capnp-es";
+import { CompositeList, ObjectSize, Struct, utils } from "capnp-es";
+import {
+  initChildStruct,
+  initStructAtPtr,
+  readChildStruct,
+  readDataBytes,
+  readInterfaceCapIndex,
+  readRootStruct,
+  writeDataBytes,
+  writeInterfaceField,
+} from "@acid-cat/capnp-ts/rpc";
 import { CALL_FAILURE_KINDS, callFailure, normalizeCallFailure } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CallFailureKind, Occurrence } from "@acid-cat/spec-ts";
+
+export {
+  initChildStruct,
+  initStructAtPtr,
+  readChildStruct,
+  readDataBytes,
+  readInterfaceCapIndex,
+  readRootStruct,
+  writeDataBytes,
+  writeInterfaceField,
+};
 
 /** Canonical 64-bit Cap'n Proto interface IDs compiled from `schemas/acidcat.capnp`. */
 export const ACIDCAT_IFACE = {
@@ -65,10 +86,6 @@ export const SIZE = {
   ReadResults: new ObjectSize(8, 1),
 } as const;
 
-class RawStruct extends Struct {
-  static override readonly _capnp = { displayName: "Struct", id: "0", size: new ObjectSize(0, 0) };
-}
-
 class CapabilityInfoStruct extends Struct {
   static override readonly _capnp = { displayName: "CapabilityInfo", id: "c93594399bfa3cff", size: SIZE.CapabilityInfo };
 }
@@ -124,47 +141,6 @@ export type WireSubscriptionEnd =
 export type WireCapabilityUpdate =
   | { readonly tag: "availability"; readonly capabilities: readonly WireCapabilityInfo[] }
   | { readonly tag: "state"; readonly id: string; readonly valueBytes: Uint8Array };
-
-export function initStructAtPtr(ptr: Pointer, size: ObjectSize): Struct {
-  const s = new Struct(ptr.segment, ptr.byteOffset);
-  utils.initStruct(size, s);
-  return s;
-}
-
-export function initChildStruct(parent: Struct, pointerIndex: number, size: ObjectSize): Struct {
-  const ptr = utils.getPointer(pointerIndex, parent);
-  return initStructAtPtr(ptr, size);
-}
-
-export function readRootStruct(ptr: Pointer): Struct {
-  return utils.getAs(RawStruct, ptr);
-}
-
-export function readChildStruct(parent: Struct, pointerIndex: number): Struct {
-  return utils.getAs(RawStruct, utils.getPointer(pointerIndex, parent));
-}
-
-export function writeDataBytes(parent: Struct, pointerIndex: number, bytes: Uint8Array): void {
-  const data = utils.initData(pointerIndex, bytes.byteLength, parent);
-  data.copyBuffer(bytes);
-}
-
-export function readDataBytes(parent: Struct, pointerIndex: number): Uint8Array {
-  const ptr = utils.getPointer(pointerIndex, parent);
-  if (utils.isNull(ptr)) return new Uint8Array(0);
-  const data = utils.getData(pointerIndex, parent);
-  return data.toUint8Array();
-}
-
-export function writeInterfaceField(parent: Struct, pointerIndex: number, capIndex: number): void {
-  utils.setInterfacePointer(capIndex, utils.getPointer(pointerIndex, parent));
-}
-
-export function readInterfaceCapIndex(parent: Struct, pointerIndex: number): number | undefined {
-  const ptr = utils.getPointer(pointerIndex, parent);
-  if (utils.isNull(ptr) || utils.getPointerType(ptr) !== PointerType.OTHER) return undefined;
-  return utils.getCapabilityId(ptr);
-}
 
 export function callFailureKindToOrdinal(kind: CallFailureKind): number {
   const index = CALL_FAILURE_KINDS.indexOf(kind);

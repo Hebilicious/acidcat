@@ -1,0 +1,24 @@
+{
+  "name": "@acid-cat/capnp-ts",
+  "version": "0.42.2",
+  "private": true,
+  "description": "Pure TypeScript Level 1 two-party Cap'n Proto RPC runtime built on capnp-es.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./framing": "./src/framing.ts",
+    "./rpc": "./src/rpc.ts",
+    "./node": "./src/node.ts"
+  },
+  "dependencies": {
+    "capnp-es": "catalog:",
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "typescript": "catalog:"
+  }
+}

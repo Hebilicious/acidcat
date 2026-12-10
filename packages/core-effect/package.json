@@ -139,6 +139,7 @@
     }
   },
   "devDependencies": {
+    "@acid-cat/capnp-ts": "workspace:*",
     "@acid-cat/cli": "workspace:*",
     "@acid-cat/core-suite": "workspace:*",
     "@acid-cat/shared-ts": "workspace:*",

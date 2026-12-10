@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { dependencies, npmPackages, objectArrayMember, parseObject, publishedDependencies, root, sharedPackage } from "./npm-packages.ts";
+import { bundledWorkspacePackageNames, dependencies, npmPackages, objectArrayMember, parseObject, publishedDependencies, root } from "./npm-packages.ts";
 
 const isPrivate = (directory: string, name: string) => {
   const file = path.join(root, directory, "node_modules", name, "package.json");
@@ -30,7 +30,7 @@ for (const npmPackage of npmPackages) {
     }
   }
   for (const [name, version] of Object.entries(dependencies(manifest, "devDependencies", file))) {
-    if (!version.startsWith("workspace:") || name !== sharedPackage || linked.has(name)) continue;
+    if (!version.startsWith("workspace:") || !bundledWorkspacePackageNames.has(name) || linked.has(name)) continue;
     problems.push(
       `${npmPackage.name} bundles ${name}, which the npm group of linked-versions in release-please-config.json does not list: a change to ${name} alone would release no npm package`,
     );
