@@ -296,10 +296,17 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
     }
     let has_reading_type = g.bool_with(0.5);
     if has_reading_type {
+        let mut reading_props = Map::from_iter([
+            ("celsius".into(), json!({ "type": "number" })),
+            ("room".into(), json!({ "type": "string" })),
+        ]);
+        if g.bool_with(0.5) {
+            reading_props.insert("note".into(), json!({ "type": ["string", "null"] }));
+        }
         types.push(TypeSpec {
             name: "Reading".into(),
             schema: json!({
-                "properties": { "celsius": { "type": "number" }, "room": { "type": "string" } },
+                "properties": Value::Object(reading_props),
                 "required": ["celsius", "room"],
                 "type": "object"
             }),
@@ -392,19 +399,35 @@ fn generate_catalog_spec(g: &mut Source) -> CatalogSpec {
     }
 
     if g.bool_with(0.6) {
+        let note_input = if has_note_type {
+            json!({ "$ref": "#/$defs/Note" })
+        } else {
+            let mut props = Map::from_iter([
+                ("loud".into(), json!({ "type": "boolean" })),
+                ("text".into(), json!({ "type": "string" })),
+            ]);
+            if g.bool_with(0.5) {
+                props.insert(
+                    "attachment".into(),
+                    json!({
+                        "format": "acidcat-attachment",
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": "string"
+                    }),
+                );
+            }
+            json!({
+                "properties": Value::Object(props),
+                "required": ["text"],
+                "type": "object"
+            })
+        };
         capabilities.push(CapabilitySpec {
             id: "device.note.send".into(),
             description: "Send a note to the device display.".into(),
             audience: pick_audience(g),
-            input: Some(if has_note_type {
-                json!({ "$ref": "#/$defs/Note" })
-            } else {
-                json!({
-                    "properties": { "loud": { "type": "boolean" }, "text": { "type": "string" } },
-                    "required": ["text"],
-                    "type": "object"
-                })
-            }),
+            input: Some(note_input),
             output: Some(json!({ "type": "string" })),
             failures: vec![],
             read_only: false,

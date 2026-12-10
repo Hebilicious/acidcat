@@ -317,6 +317,23 @@ async function checkWithReceiver(checks: Checks, url: string, settings: WebhookS
     expectEqual(hook.received().length, 0, "the requests that the receiver got");
   });
 
+  await checks.run("events/subscribe maps auth and rate-limit start failures to Forbidden and ResourceExhausted without starting a subscription", RULE, async (signal) => {
+    const cases: readonly { readonly input: JsonObject; readonly code: number; readonly kind: string; readonly retryAfterSeconds?: number }[] = [
+      { input: { kind: "unauthenticated" }, code: -32024, kind: "unauthenticated" },
+      { input: { kind: "forbidden" }, code: -32024, kind: "forbidden" },
+      { input: { kind: "rate-limited", retryAfterSeconds: 42 }, code: -32025, kind: "rate-limited", retryAfterSeconds: 42 },
+    ];
+    for (const each of cases) {
+      const hook = receiver.url();
+      const error = errorOf(await channel.request("events/subscribe", subscribeParams("fixture.guarded", each.input, hook.url, newSecret()), signal));
+      expectEqual(error.code, each.code, `the JSON-RPC error code for ${each.kind}`);
+      expectEqual(memberOf(error.data, "kind"), each.kind, `data.kind for ${each.kind}`);
+      if (each.retryAfterSeconds !== undefined) expectEqual(memberOf(error.data, "retryAfterSeconds"), each.retryAfterSeconds, "data.retryAfterSeconds");
+      const unsub = errorOf(await unsubscribe("fixture.guarded", each.input, hook.url, signal));
+      expectEqual([unsub.code, memberOf(unsub.data, "kind")], [-32023, "subscription"], `events/unsubscribe after failed ${each.kind} subscribe`);
+    }
+  });
+
   await checks.run("the server verifies a new URL with a challenge, then answers with the subscription", RULE, async (signal) => {
     const trace = traces.open("webhook verification succeeds", maxPerPrincipal);
     const hook = receiver.url();

@@ -185,12 +185,14 @@ async fn main() {
                 Ok(FixtureEchoOutput { text: input.text })
             }),
         )
-        .capability(catalog::fixture_flags::<State>().run(|input, _| async move {
-            let output: FixtureFlagsOutput =
-                serde_json::from_value(serde_json::to_value(input).expect("flags serialize"))
-                    .expect("flags convert");
-            Ok(output)
-        }))
+        .capability(
+            catalog::fixture_flags::<State>().run(|input, _| async move {
+                let output: FixtureFlagsOutput =
+                    serde_json::from_value(serde_json::to_value(input).expect("flags serialize"))
+                        .expect("flags convert");
+                Ok(output)
+            }),
+        )
         .capability(catalog::fixture_guard::<State>().run(
             |FixtureGuardInput {
                  kind,
@@ -276,9 +278,10 @@ async fn main() {
                 Ok(())
             },
         ))
-        .capability(catalog::fixture_repeat::<State>().run(|input, _| async move {
-            Ok(FixtureRepeatOutput { items: input.items })
-        }))
+        .capability(
+            catalog::fixture_repeat::<State>()
+                .run(|input, _| async move { Ok(FixtureRepeatOutput { items: input.items }) }),
+        )
         .capability(catalog::fixture_signal::<State>().run(
             |FixtureSignalInput { key, value }, call| async move {
                 let watchers = call.context().watchers.lock().unwrap();
@@ -354,8 +357,10 @@ async fn main() {
                     FixtureGuardedInputKind::Forbidden => Kind::Forbidden,
                     FixtureGuardedInputKind::RateLimited => Kind::RateLimited,
                 };
-                let mut failure =
-                    CallFailure::new(kind, format!("Guard rejected event with {}.", kind.as_str()));
+                let mut failure = CallFailure::new(
+                    kind,
+                    format!("Guard rejected event with {}.", kind.as_str()),
+                );
                 if let Some(seconds) = retry_after_seconds {
                     failure = failure.with_retry_after_seconds(seconds as u64);
                 }

@@ -179,6 +179,36 @@ export async function checkServerStop(
       }
     });
 
+    await httpChecks.run("stopping the server ends an open capability availability stream with event: complete", STOP_RULE, async (signal) => {
+      const server = await take(signal);
+      const controller = new AbortController();
+      let stopped: Promise<void> | undefined;
+      try {
+        const base = server.http;
+        expect(base !== undefined, "the stoppable server must give http");
+        const response = await fetch(`${base}/capabilities/stream`, {
+          headers: { Accept: "text/event-stream" },
+          signal: AbortSignal.any([signal, controller.signal]),
+        });
+        expectEqual(response.status, 200, "status");
+        expect(response.headers.get("Content-Type")?.startsWith("text/event-stream") === true, `the media type must be text/event-stream, got ${response.headers.get("Content-Type")}`);
+        const reader = sseReader(response);
+        const initial = await reader.next();
+        expectEqual(initial?.event, "next", "initial event on /capabilities/stream");
+        stopped = server.stop();
+        stopped.catch(() => undefined);
+        let message = await reader.next();
+        while (message?.event === "next") message = await reader.next();
+        expect(message?.event === "complete", `expected event: complete, got ${JSON.stringify(message)}`);
+        expectEqual(message.data, "", "the data of event: complete");
+        expectEqual(await reader.next(), undefined, "the stream after event: complete");
+        await abortable(stopped, signal);
+      } finally {
+        controller.abort();
+        await abortable((stopped ?? server.stop()).catch(() => undefined), AbortSignal.timeout(options.deadline)).catch(() => undefined);
+      }
+    });
+
     await httpChecks.run("stopping the server ends an open WebSocket subscription with complete and closes with 1000", WS_RULE, async (signal) => {
       const server = await take(signal);
       let ws: Awaited<ReturnType<typeof openReadyWs>> | undefined;

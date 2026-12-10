@@ -41,7 +41,13 @@ export const FAULTS = [
   "language-no-truncation",
   "lease-expires-without-cancelling",
   "webhook-refuses-renewal-at-limit",
+  "cors-missing-origin",
+  "webmcp-rejects-call-failure",
+  "guard-drops-retry-after",
+  "skip-attachment-sha256",
 ] as const;
+
+export const ALLOWED_ORIGIN = "https://allowed.example";
 
 const LEASE_FAULT_MS = 500;
 
@@ -87,6 +93,10 @@ export function faultOptions(fault: Fault, { marker, starts = new Starts() }: { 
     case "language-no-truncation":
     case "lease-expires-without-cancelling":
     case "webhook-refuses-renewal-at-limit":
+    case "cors-missing-origin":
+    case "webmcp-rejects-call-failure":
+    case "guard-drops-retry-after":
+    case "skip-attachment-sha256":
       return options(new Holds(marker), new Watchers(marker), starts);
   }
 }
@@ -363,17 +373,96 @@ function wrapCancelOtherHold(inner: WebHandler, isHoldRequest: (request: Request
   };
 }
 
+function stripOriginHeader(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.delete("Access-Control-Allow-Origin");
+  return new Response(response.body, { status: response.status, headers });
+}
+
+function stripRetryAfterFromObject(value: unknown): unknown {
+  if (!isObject(value)) return value;
+  if (!("retryAfterSeconds" in value)) return value;
+  const { retryAfterSeconds: _dropped, ...rest } = value;
+  return rest;
+}
+
+function wrapGuardDropsRetryAfterHttp(inner: HttpHandler, base: string): WebHandler {
+  return wrapHttp(inner, async (request, next) => {
+    const response = await next(request);
+    const pathname = new URL(request.url).pathname;
+    if (response.status !== 429 || (pathname !== `${base}/capabilities/fixture.guard` && pathname !== `${base}/events/fixture.guarded`)) {
+      return response;
+    }
+    const headers = new Headers(response.headers);
+    headers.delete("Retry-After");
+    headers.delete("content-length");
+    const parsed = parseJsonBody(await response.text());
+    return new Response(JSON.stringify(stripRetryAfterFromObject(parsed)), { status: response.status, headers });
+  });
+}
+
+function wrapGuardDropsRetryAfterMcp(inner: WebHandler): WebHandler {
+  return async (request) => {
+    const response = await inner(request);
+    if (response.status !== 200 || response.headers.get("Content-Type")?.toLowerCase().startsWith("application/json") !== true) {
+      return response;
+    }
+    const text = await response.text();
+    const parsed = parseJsonBody(text);
+    if (!isObject(parsed)) return new Response(text, { status: response.status, headers: response.headers });
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    const error = memberOf(parsed, "error");
+    if (isObject(error) && isObject(error.data) && "retryAfterSeconds" in error.data) {
+      const updated = { ...parsed, error: { ...error, data: stripRetryAfterFromObject(error.data) } };
+      return new Response(JSON.stringify(updated), { status: response.status, headers });
+    }
+    const result = memberOf(parsed, "result");
+    const content: readonly unknown[] | undefined = isObject(result) && Array.isArray(result.content) ? result.content : undefined;
+    if (isObject(result) && result.isError === true && content !== undefined && content.length > 0) {
+      const [first, ...rest] = content;
+      if (isObject(first) && typeof first.text === "string") {
+        const innerParsed = parseJsonBody(first.text);
+        if (isObject(innerParsed) && "retryAfterSeconds" in innerParsed) {
+          const updated = {
+            ...parsed,
+            result: {
+              ...result,
+              content: [{ ...first, text: JSON.stringify(stripRetryAfterFromObject(innerParsed)) }, ...rest],
+            },
+          };
+          return new Response(JSON.stringify(updated), { status: response.status, headers });
+        }
+      }
+    }
+    return new Response(text, { status: response.status, headers: response.headers });
+  };
+}
+
+function wrapSkipAttachmentSha256(inner: HttpHandler, base: string): WebHandler {
+  return wrapHttp(inner, async (request, next) => {
+    if (request.method !== "POST" || new URL(request.url).pathname !== `${base}/attachments` || !request.headers.has("X-Attachment-Sha256")) {
+      return next(request);
+    }
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const headers = new Headers(request.headers);
+    headers.delete("X-Attachment-Sha256");
+    return forwardWithBody(next, request, bytes, headers);
+  });
+}
+
 function httpForFault(fault: Fault, base: string): WebHandler {
   const attachments = { store: memoryAttachmentStore(), maximumBytes: 1_048_576 };
+  const allowedOrigins = fault === "cors-missing-origin" ? [ALLOWED_ORIGIN] : [];
   if (fault === "trust-content-length") {
     const shared = faultOptions(fault);
-    const strict = httpHandler(fixture, { allowedOrigins: [], base, attachments, ...shared });
-    const permissive = httpHandler(fixture, { allowedOrigins: [], base, attachments, maximumBytes: 10 * 1024 * 1024, ...shared });
+    const strict = httpHandler(fixture, { allowedOrigins, base, attachments, ...shared });
+    const permissive = httpHandler(fixture, { allowedOrigins, base, attachments, maximumBytes: 10 * 1024 * 1024, ...shared });
     return wrapHttp(strict, (request, next) => (request.headers.has("content-length") ? next(request) : permissive(request)));
   }
   const starts = new Starts();
   const shared = fault === "cancel-other-call" ? options(new Holds(), new Watchers(), starts) : faultOptions(fault, { starts });
-  const inner = httpHandler(fixture, { allowedOrigins: [], base, attachments, ...shared });
+  const inner = httpHandler(fixture, { allowedOrigins, base, attachments, ...shared });
   if (fault === "cancel-other-call") {
     const wrapped = wrapCancelOtherHold(inner, (request) => new URL(request.url).pathname === `${base}/capabilities/fixture.hold`);
     const ws = httpWebSocketOf(inner);
@@ -383,15 +472,19 @@ function httpForFault(fault: Fault, base: string): WebHandler {
   if (fault === "end-call-twice") return wrapEndCallTwice(inner, base);
   if (fault === "occurrence-after-end") return wrapOccurrenceAfterEnd(inner, base);
   if (fault === "run-before-validate") return wrapRunBeforeValidateHttp(inner, base, starts);
+  if (fault === "cors-missing-origin") return wrapHttp(inner, async (request, next) => stripOriginHeader(await next(request)));
+  if (fault === "guard-drops-retry-after") return wrapGuardDropsRetryAfterHttp(inner, base);
+  if (fault === "skip-attachment-sha256") return wrapSkipAttachmentSha256(inner, base);
   return inner;
 }
 
 function mcpForFault(fault: Fault): { readonly handler: WebHandler; readonly close: () => Promise<void> } {
   const attachments = { store: memoryAttachmentStore() };
+  const allowedOrigins = fault === "cors-missing-origin" ? [ALLOWED_ORIGIN] : [];
   if (fault === "trust-content-length") {
     const shared = faultOptions(fault);
-    const strict: McpHandler = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], attachments, ...shared });
-    const permissive: McpHandler = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], attachments, maximumBytes: 10 * 1024 * 1024, ...shared });
+    const strict: McpHandler = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins, attachments, ...shared });
+    const permissive: McpHandler = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins, attachments, maximumBytes: 10 * 1024 * 1024, ...shared });
     const handler: WebHandler = (request) => (request.headers.has("content-length") ? strict(request) : permissive(request));
     return { handler, close: async () => void (await Promise.all([strict.close(), permissive.close()])) };
   }
@@ -400,7 +493,7 @@ function mcpForFault(fault: Fault): { readonly handler: WebHandler; readonly clo
   const inner: McpHandler = mcpHandler(fixture, {
     name: "fixture",
     version: "0.0.0",
-    allowedOrigins: [],
+    allowedOrigins,
     attachments,
     ...(fault === "wrong-default-heartbeat" ? { heartbeatMs: KEEPALIVE_MS + 1000 } : {}),
     ...shared,
@@ -415,6 +508,10 @@ function mcpForFault(fault: Fault): { readonly handler: WebHandler; readonly clo
     handler = wrapWrongHeartbeatGrant(inner);
   } else if (fault === "run-before-validate") {
     handler = wrapRunBeforeValidateMcp(inner, starts);
+  } else if (fault === "cors-missing-origin") {
+    handler = async (request) => stripOriginHeader(await inner(request));
+  } else if (fault === "guard-drops-retry-after") {
+    handler = wrapGuardDropsRetryAfterMcp(inner);
   } else if (fault === "skip-mcp-name-poll") {
     handler = wrapRewriteMcpHeaders(
       inner,
@@ -700,7 +797,38 @@ export async function startBrokenFixture(): Promise<BrokenFixture> {
                 );
               },
             }
-          : modelContext;
+          : fault === "webmcp-rejects-call-failure"
+            ? {
+                registerTool(tool: Parameters<typeof modelContext.registerTool>[0], registerOptions: Parameters<typeof modelContext.registerTool>[1]) {
+                  return modelContext.registerTool(
+                    {
+                      ...tool,
+                      execute: async (input, execOptions) => {
+                        const result = await tool.execute(input, execOptions);
+                        if (isObject(result) && typeof result.kind === "string" && !("ok" in result)) {
+                          throw new Error(typeof result.message === "string" ? result.message : result.kind);
+                        }
+                        return result;
+                      },
+                    },
+                    registerOptions,
+                  );
+                },
+              }
+            : fault === "guard-drops-retry-after"
+              ? {
+                  registerTool(tool: Parameters<typeof modelContext.registerTool>[0], registerOptions: Parameters<typeof modelContext.registerTool>[1]) {
+                    if (tool.name !== "fixture.guard") return modelContext.registerTool(tool, registerOptions);
+                    return modelContext.registerTool(
+                      {
+                        ...tool,
+                        execute: async (input, execOptions) => stripRetryAfterFromObject(await tool.execute(input, execOptions)),
+                      },
+                      registerOptions,
+                    );
+                  },
+                }
+              : modelContext;
       const installation = installWebMcp(session, { host: wrappedHost });
       if (installation === undefined) throw new Error("installWebMcp returned undefined");
       return async () => {

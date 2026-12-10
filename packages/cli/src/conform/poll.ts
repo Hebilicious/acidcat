@@ -214,15 +214,20 @@ export async function checkPoll(checks: Checks, channel: Channel, settings: Poll
 
   await checks.run("a failure before the first occurrence is a JSON-RPC error, and starts no lease", RULE, async (signal) => {
     const trace = traces.open("poll start failures leave no lease");
-    for (const [name, input, code] of [
-      ["fixture.secret", {}, -32023],
-      ["fixture.echo", { text: "x" }, -32023],
-      ["fixture.ticks", { count: MAXIMUM_TICKS + 1 }, -32602],
-    ] as const) {
+    const cases: readonly { readonly name: string; readonly input: JsonObject; readonly code: number; readonly dataKind?: string; readonly retryAfterSeconds?: number }[] = [
+      { name: "fixture.secret", input: {}, code: -32023, dataKind: "event" },
+      { name: "fixture.echo", input: { text: "x" }, code: -32023, dataKind: "event" },
+      { name: "fixture.ticks", input: { count: MAXIMUM_TICKS + 1 }, code: -32602 },
+      { name: "fixture.guarded", input: { kind: "unauthenticated" }, code: -32024, dataKind: "unauthenticated" },
+      { name: "fixture.guarded", input: { kind: "forbidden" }, code: -32024, dataKind: "forbidden" },
+      { name: "fixture.guarded", input: { kind: "rate-limited", retryAfterSeconds: 42 }, code: -32025, dataKind: "rate-limited", retryAfterSeconds: 42 },
+    ];
+    for (const each of cases) {
       for (const attempt of ["first", "second"]) {
-        const error = await pollError(trace, name, input, {}, signal);
-        expectEqual(error.code, code, `the JSON-RPC error code of the ${attempt} poll of ${name}`);
-        if (code === -32023) expectEqual(memberOf(error.data, "kind"), "event", `data.kind of the ${attempt} poll of ${name}`);
+        const error = await pollError(trace, each.name, each.input, {}, signal);
+        expectEqual(error.code, each.code, `the JSON-RPC error code of the ${attempt} poll of ${each.name}`);
+        if (each.dataKind !== undefined) expectEqual(memberOf(error.data, "kind"), each.dataKind, `data.kind of the ${attempt} poll of ${each.name}`);
+        if (each.retryAfterSeconds !== undefined) expectEqual(memberOf(error.data, "retryAfterSeconds"), each.retryAfterSeconds, `data.retryAfterSeconds of the ${attempt} poll of ${each.name}`);
       }
     }
   });

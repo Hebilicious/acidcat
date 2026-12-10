@@ -27,7 +27,7 @@ tasks:
     env:
       TEST_TIMEOUT_MS: "60000"
       NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
-    inputs: ["src/**/*.ts", "test/**/*.ts", "!test/webmcp-browser.test.ts", "!test/fixture-page.ts", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/model/lifecycle/*.tla", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json", "/packages/cli/conformance/mcp-skills/**/*", "/packages/core-suite/src/**/*.ts"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "!test/webmcp-browser.test.ts", "!test/fixture-page.ts", "!test/fixture-page-forwarded.ts", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/model/lifecycle/*.tla", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json", "/packages/cli/conformance/mcp-skills/**/*", "/packages/core-suite/src/**/*.ts"]
 
   test-webmcp:
     deps: ["cli:browser"]
@@ -42,7 +42,9 @@ tasks:
       - "src/Capability.ts"
       - "src/Event.ts"
       - "src/Handles.ts"
+      - "src/Http.ts"
       - "src/Provider.ts"
+      - "src/Remote.ts"
       - "src/Session.ts"
       - "src/WebMcp.ts"
       - "src/index.ts"
@@ -53,13 +55,19 @@ tasks:
       - "src/internal/served.ts"
       - "test/fixture.ts"
       - "test/fixture-page.ts"
+      - "test/fixture-page-forwarded.ts"
       - "test/webmcp-browser.test.ts"
       - "/model/lifecycle/*.tla"
       - "/packages/catalog/typescript/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/shared-ts/src/attachments.ts"
       - "/packages/shared-ts/src/catalog.ts"
       - "/packages/shared-ts/src/forward.ts"
       - "/packages/shared-ts/src/handles.ts"
+      - "/packages/shared-ts/src/http-attachments.ts"
+      - "/packages/shared-ts/src/http-client.ts"
+      - "/packages/shared-ts/src/http-ws.ts"
+      - "/packages/shared-ts/src/remote.ts"
       - "/packages/shared-ts/src/webmcp.ts"
       - "/packages/cli/src/index.ts"
       - "/packages/cli/src/json.ts"

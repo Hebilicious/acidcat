@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { byCodePoint, MCP_HEADER_MISMATCH, MCP_SKILL_FILE, MCP_SKILLS_EXTENSION, mcpResourceNotFound, mcpSkillMediaType, mcpSkillUri, mcpTargetSkills } from "@acid-cat/spec-ts";
+import { byCodePoint, MCP_HEADER_MISMATCH, MCP_MISSING_URI, MCP_SKILL_FILE, MCP_SKILLS_EXTENSION, mcpResourceNotFound, mcpSkillMediaType, mcpSkillUri, mcpTargetSkills } from "@acid-cat/spec-ts";
 import type { CatalogDocument } from "@acid-cat/spec-ts";
 
 import { isArrayOf, isObject, memberOf, readJson } from "../json.ts";
@@ -61,7 +61,7 @@ function unknownSkillOf(catalog: CatalogDocument): string {
   return unknown;
 }
 
-export async function checkSkills(checks: Checks, channel: Channel, catalog: CatalogDocument, target: string): Promise<void> {
+export async function checkSkills(checks: Checks, channel: Channel, catalog: CatalogDocument, target: string, transport: "http" | "stdio" = "http"): Promise<void> {
   const names = mcpTargetSkills(catalog.targets[target]);
   const others = Object.entries(catalog.targets)
     .filter(([name]) => name !== target)
@@ -177,6 +177,10 @@ export async function checkSkills(checks: Checks, channel: Channel, catalog: Cat
         const withOther = (error: { readonly code: unknown; readonly message: unknown }) => ({ code: error.code, message: typeof error.message === "string" ? error.message.replaceAll(unknown, uri) : error.message });
         expectEqual(await errorOf("resources/read", { uri }, signal), withOther(read), `the error of resources/read ${uri}`);
         expectEqual(await errorOf("skills/get", { uri }, signal), withOther(get), `the error of skills/get ${uri}`);
+      }
+      expectEqual(await errorOf("skills/get", {}, signal), { code: INVALID_PARAMS, message: MCP_MISSING_URI }, "the error of skills/get without uri");
+      if (transport === "stdio") {
+        expectEqual(await errorOf("resources/read", {}, signal), { code: INVALID_PARAMS, message: MCP_MISSING_URI }, "the error of resources/read without uri");
       }
     },
   );
