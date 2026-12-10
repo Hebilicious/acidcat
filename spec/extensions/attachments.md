@@ -52,6 +52,7 @@ A surface that supports attachments tells how a client registers and reads an at
 | Surface | Registration and reading |
 | --- | --- |
 | [HTTP](../surfaces/http.md#attachments) | `POST {base}/attachments`, `GET`/`HEAD {base}/attachments/{handle}`, `DELETE {base}/attachments/{handle}` |
+| [Cap'n Proto](../surfaces/capnp.md#attachments) | `Session.registerAttachment` (`AttachmentWriter`), `Session.openAttachment` (`Attachment`), `Session.releaseAttachment` |
 | [CLI](../surfaces/cli.md#attachments) | File path or `-` on flags whose schema has `format: "acidcat-attachment"` |
 | [MCP](../surfaces/mcp.md#attachments) | Handle strings in `tools/call`, and `resources/read` for `attachment://<handle>` |
 | [Programmatic](../surfaces/programmatic.md#attachments) | Session and call attachment operations backed by an attachment store |

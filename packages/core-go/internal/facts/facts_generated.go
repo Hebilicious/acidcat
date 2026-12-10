@@ -51,19 +51,26 @@ var WatchExitCodes = map[string]int{
 var GenericCommands = []string{"call", "list", "watch"}
 
 const (
-	KeepaliveMs                 = 15000
-	MissingCapabilityMessage    = "The server does not serve this capability."
-	InterruptGraceMs            = 1000
-	SSEMediaType                = "text/event-stream"
-	HTTPCapabilitiesStreamPath  = "/capabilities/stream"
-	HTTPCapabilityStateSuffix   = "/state"
-	HTTPWSSubprotocol           = "acidcat.events.v1"
-	HTTPWSInitTimeoutMs         = 5000
-	HTTPWSPing                  = "{\"type\":\"ping\"}"
-	HTTPWSPong                  = "{\"type\":\"pong\"}"
-	HTTPWSRefusalCodeOffset     = 4000
-	HTTPWSCloseReasonMaxBytes   = 123
-	HTTPWSProtectedHeaderPrefix = "sec-websocket-"
+	KeepaliveMs                      = 15000
+	MissingCapabilityMessage         = "The server does not serve this capability."
+	InterruptGraceMs                 = 1000
+	SSEMediaType                     = "text/event-stream"
+	HTTPCapabilitiesStreamPath       = "/capabilities/stream"
+	HTTPCapabilityStateSuffix        = "/state"
+	HTTPWSSubprotocol                = "acidcat.events.v1"
+	HTTPWSInitTimeoutMs              = 5000
+	HTTPWSPing                       = "{\"type\":\"ping\"}"
+	HTTPWSPong                       = "{\"type\":\"pong\"}"
+	HTTPWSRefusalCodeOffset          = 4000
+	HTTPWSCloseReasonMaxBytes        = 123
+	HTTPWSProtectedHeaderPrefix      = "sec-websocket-"
+	CapnpWSSubprotocol               = "acidcat.capnp.v1"
+	CapnpMaxMessageBytesDefault      = 8388608
+	CapnpTraversalLimitWordsDefault  = 8388608
+	CapnpNestingLimitDefault         = 64
+	CapnpAttachmentChunkBytesDefault = 65536
+	CapnpEventBufferLimitDefault     = 256
+	CapnpAuthTimeoutMsDefault        = 5000
 )
 
 var HTTPWSProtectedHeaders = []string{"host", "origin", "cookie", "upgrade", "connection"}
@@ -78,6 +85,13 @@ const (
 	HTTPWSCloseInitTimeout             = 4408
 	HTTPWSCloseSubscriberAlreadyExists = 4409
 	HTTPWSCloseTooManyInits            = 4429
+)
+
+const (
+	CapnpWSCloseNormal          = 1000
+	CapnpWSCloseProtocolError   = 1002
+	CapnpWSCloseUnsupportedData = 1003
+	CapnpWSCloseMessageTooBig   = 1009
 )
 
 const (

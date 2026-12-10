@@ -77,6 +77,27 @@ export const HTTP_WS_PROTECTED_HEADERS = ["host", "origin", "cookie", "upgrade",
 
 export const HTTP_WS_PROTECTED_HEADER_PREFIX = "sec-websocket-";
 
+export const CAPNP_WS_SUBPROTOCOL = "acidcat.capnp.v1";
+
+export const CAPNP_MAX_MESSAGE_BYTES_DEFAULT = 8388608;
+
+export const CAPNP_TRAVERSAL_LIMIT_WORDS_DEFAULT = 8388608;
+
+export const CAPNP_NESTING_LIMIT_DEFAULT = 64;
+
+export const CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT = 65536;
+
+export const CAPNP_EVENT_BUFFER_LIMIT_DEFAULT = 256;
+
+export const CAPNP_AUTH_TIMEOUT_MS_DEFAULT = 5000;
+
+export const CAPNP_WS_CLOSE_CODES = {
+  normal: 1000,
+  protocolError: 1002,
+  unsupportedData: 1003,
+  messageTooBig: 1009,
+} as const;
+
 export const MCP_PROTOCOL_VERSION = "2026-07-28";
 
 export const MCP_PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion";

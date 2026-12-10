@@ -1,0 +1,193 @@
+# Cap'n Proto surface
+
+A protocol surface that serves the catalog of a target through Cap'n Proto Level 1 two-party RPC. Any Cap'n Proto RPC client can use it. It follows the rules for [remote surfaces](README.md#remote-surfaces).
+
+## Two-tier model
+
+The Cap'n Proto surface has two layers, and neither layer reads the catalog file at run time:
+
+- **Layer 1 (generic protocol).** [`schemas/acidcat.capnp`](../../schemas/acidcat.capnp) defines a fixed Cap'n Proto RPC protocol that works for every catalog. Inputs, outputs, failures, states and event payloads travel as UTF-8 JSON bytes in `Data` fields inside Cap'n Proto messages.
+- **Layer 2 (typed schema codegen).** A build-time generator (`acid-cat generate --capnp`) writes a catalog-specific `.capnp` schema and a deterministic ordinal lockfile (`*.capnp.lock.json`) from the catalog. Layer 2 schemas import [`schemas/acidcat.capnp`](../../schemas/acidcat.capnp) for `CallFailure`, `CallFailureKind`, `Availability`, `SubscriptionEnd`, `SubscriptionHandle`, `Attachment`, `AttachmentMeta`, `AttachmentWriter`, `JsonValue` and `JsonEntry`.
+
+Every implementation of the `capnp` surface MUST implement Layer 1. An application MAY also generate and serve Layer 2 typed bindings at build time.
+
+## Names
+
+- In Layer 1, each capability id and event id is unchanged in `id` fields, for example `"aircon.power.set"`.
+- In Layer 2, a generator derives deterministic Cap'n Proto struct, enum and interface names from catalog ids and `$defs` type names. The ordinal lockfile (`*.capnp.lock.json`) pins file IDs, type IDs and field ordinals (`@0`, `@1`, …) across builds so reordering properties does not change wire layout. Incompatible field type changes fail generation.
+
+## Bootstrap and sessions
+
+Each Cap'n Proto RPC connection opens at most one AcidCat [session](../invocation.md#sessions) for one target. A server exposes one of two bootstrap capabilities:
+
+- **`Gate` (token or metadata authentication).** The bootstrap capability is `Gate`. The client calls `Gate.authenticate(bearerToken, metadata)` to obtain a `Session` capability. Because `session` is a top-level capability field in the return struct, the client MAY pipeline `Session` calls onto the promised `session` in the same round trip.
+  - When the deployment accepts the caller, the server opens one session, sets `refused` to `false`, and returns the `Session` capability.
+  - When the deployment refuses the caller, the server opens no session, sets `refused` to `true`, sets `refusal` to `{ status, message }` (with no internal data in `message`), and leaves `session` null. Any pipelined call on the null capability fails without running any capability or starting any subscription.
+  - On a target with both public and protected capabilities, `Gate.authenticate` with an empty `bearerToken` opens an anonymous session. Public capabilities and listing stay accessible, and protected capabilities return `unauthenticated`, `forbidden` or `rate-limited`.
+  - When the deployment sets an authentication timeout (5000 ms by default; 0 disables the timeout) and the client does not call `Gate.authenticate` within that time, the server closes the connection.
+- **Direct `Session` (mTLS or Unix domain socket).** When transport peer identity authenticates the connection (such as mutual TLS client certificates or Unix domain socket peer credentials) or the deployment requires no authentication, the bootstrap capability MAY be `Session` directly. The server opens the session when the connection is accepted.
+
+When a client calls `Session.close()`, drops the `Session` capability, or closes the connection, the server closes the session.
+
+## Listing
+
+- **`Session.listCapabilities()`** returns `List(CapabilityInfo)` for every capability in the catalog of the target, and no capability outside the target. Each `CapabilityInfo` gives:
+  - `id`: the capability id;
+  - `availability`: `{ available: true }` or `{ available: false, reason }`;
+  - `hasState`: `true` if the capability declares `state`;
+  - `hasReadOnly` / `readOnly`, `hasDestructive` / `destructive`, `hasIdempotent` / `idempotent`: the capability hints when declared in the catalog.
+- **`Session.listEvents()`** returns `List(EventInfo)` for every event in the catalog of the target, and no event outside the target. Each `EventInfo` gives `id`.
+
+## Input
+
+- In Layer 1, the client passes `input :Data` as UTF-8 JSON bytes representing a JSON object. An empty `Data` value represents `{}`.
+- If `input` is not empty and is not valid UTF-8 or valid JSON, or does not agree with the input schema, the call or subscription fails with `invalid-input`.
+- The server MUST run full JSON Schema 2020-12 validation (including constraints such as `minimum`, `maximum`, `pattern`, `multipleOf`, `required`, and the rule that `2.0` is an integer while IEEE 754 `NaN` and `Infinity` are not valid numbers) before invoking the handler. This rule applies to both Layer 1 and Layer 2.
+
+## Outcomes
+
+Each invocation returns an `Outcome` union:
+
+| Arm | Meaning | Value |
+| --- | --- | --- |
+| `value` | The capability returned a value | UTF-8 JSON bytes of the output value (`null` when the capability has no output schema) |
+| `failure` | The capability returned a declared failure | UTF-8 JSON bytes of the failure object (with `_tag`) |
+| `callFailure` | The call did not produce a result | A `CallFailure` struct |
+
+A declared failure MUST use the `failure` arm and MUST NOT use `callFailure` or a Cap'n Proto RPC exception.
+
+`CallFailure` carries:
+
+- `kind :CallFailureKind`: all eight [call failure kinds](../invocation.md#call-failures) in specification precedence order:
+  - `0` = `cancelled`
+  - `1` = `unknownCapability` (`unknown-capability`)
+  - `2` = `unavailable`
+  - `3` = `invalidInput` (`invalid-input`)
+  - `4` = `unauthenticated`
+  - `5` = `forbidden`
+  - `6` = `rateLimited` (`rate-limited`)
+  - `7` = `internal`
+- `message :Text`: human-readable message (with no internal data for `internal`).
+- `hasRetryAfterSeconds :Bool` and `retryAfterSeconds :UInt64`: when `kind` is `rateLimited` or `unavailable` and the failure carries `retryAfterSeconds`, `hasRetryAfterSeconds` is `true` and `retryAfterSeconds` holds that non-negative integer. For all other kinds, `hasRetryAfterSeconds` MUST be `false`.
+
+## Invocation and cancellation
+
+The client invokes a capability with `Session.startCall(id, input)`, which returns an `ActiveCall` capability. Because `call` is a top-level capability field, the client pipelines `call.wait()` onto the promised `ActiveCall` in one round trip.
+
+- **`ActiveCall.wait()`** resolves once with the `Outcome` of the call. Calling `wait()` again returns the same `Outcome`.
+- **Immediate call failures.** If `id` is unknown, the input is invalid, the capability is unavailable, the caller is not authorized, or the session is closing, `startCall` still returns an `ActiveCall` whose `wait()` resolves to `Outcome.callFailure` with the corresponding `CallFailure`.
+- **Graceful cancellation (`ActiveCall.cancel()`).** Calling `ActiveCall.cancel()` signals server-side cancellation for only that call without sending a Cap'n Proto RPC `Finish` on `wait()`.
+  - If the capability allows finishing after cancellation (`finishAfterCancel: true`) or has already finished, the handler finishes cleanly and `wait()` resolves with the handler's final `value`, `failure` or `callFailure`.
+  - If the capability does not finish after cancellation (`finishAfterCancel: false`), `wait()` resolves with `Outcome.callFailure` of kind `cancelled`.
+- **Hard client drop.** If the client sends a Cap'n Proto RPC `Finish` on `wait()`, releases `ActiveCall` before completion, or drops the connection, the server cancels the handler cleanly and releases resources. No other call or subscription on the session stops.
+
+## Events
+
+### Subscribing
+
+The client subscribes with:
+
+```capnp
+Session.subscribe(id, input, cursor, hasMaxAgeMs, maxAgeMs, sink) -> (result :SubscribeResult)
+```
+
+- `id` is the event id unchanged.
+- `input` follows the rules of [Input](#input).
+- When `cursor` is non-empty, it gives the resume cursor. An unset or empty `cursor` starts without a cursor.
+- When `hasMaxAgeMs` is `true`, `maxAgeMs` MUST be `0` or more; a negative value fails with `invalid-input`. When `hasMaxAgeMs` is `false`, `maxAgeMs` is ignored.
+- `sink` is an `EventSink` capability hosted by the client.
+
+`SubscribeResult` is a union:
+
+- **`handle :SubscriptionHandle`:** the subscription started.
+- **`callFailure :CallFailure`:** the subscription failed before the first occurrence. The server MUST NOT call `sink`.
+
+### Occurrences and slow clients
+
+The server delivers each occurrence by calling `EventSink.occurrence(occurrence) -> stream`. Each `Occurrence` carries:
+
+- `eventId :Text`
+- `name :Text` (the event id)
+- `timestamp :Text` (RFC 3339 UTC)
+- `data :Data` (UTF-8 JSON object bytes matching the event's payload schema)
+- `cursor :Text` (absent or empty when the occurrence carries no cursor)
+- `truncated :Bool`
+
+Cap'n Proto `-> stream` applies wire flow control between the server drainer and the client sink. To keep slow clients from stalling event producers ([Slow clients](../events.md#slow-clients)), the server MUST place a bounded ring buffer (`BufferLimit`, 256 occurrences by default) between the provider and the `EventSink.occurrence` stream drainer. When the ring buffer is full, the server MUST drop the oldest unread occurrence and set `truncated = true` on the next occurrence it delivers.
+
+### Ending and cancellation
+
+The server ends a started subscription once by calling `EventSink.end(result)` after all prior `EventSink.occurrence` calls (Cap'n Proto E-order guarantees delivery order):
+
+- **`SubscriptionEnd.complete`:** the provider has no more occurrences, or the session is closing gracefully.
+- **`SubscriptionEnd.callFailure`:** the provider failed during the subscription or produced an occurrence that violated the payload schema. `kind` MUST be `internal` and `message` MUST show no internal data.
+
+The client cancels a subscription by calling `SubscriptionHandle.cancel()` or by releasing `SubscriptionHandle`. Cancelling one subscription stops only that subscription and does not affect other subscriptions or calls on the session.
+
+## Availability and state
+
+- **`Session.getState(id)`** returns `StateResult`:
+  - `value :Data`: UTF-8 JSON bytes of the capability's current state (even when the capability is unavailable).
+  - `callFailure :CallFailure`: `unknown-capability` if `id` is not in the target or has no state, or `internal` if reading state fails.
+- **`Session.watchCapabilities(sink)`** registers a `CapabilityWatchSink` and returns `SubscribeResult` (`handle :SubscriptionHandle` or `callFailure`).
+  - On start, the server MUST send one `CapabilityUpdate.availability` carrying `CapabilityInfo` for every capability in the target, followed by one `CapabilityUpdate.state` for each capability in the target that has state.
+  - On subsequent changes, the server sends `availability` or `state` updates through `CapabilityWatchSink.update(...) -> stream` and MAY coalesce rapid updates.
+  - On graceful session close, the server calls `CapabilityWatchSink.end(complete)`. On read failure, the server calls `CapabilityWatchSink.end(callFailure)` with `kind = internal`.
+  - Calling `SubscriptionHandle.cancel()` or releasing the handle stops the watch.
+
+## Attachments
+
+When a deployment enables [attachments](../extensions/attachments.md) on the Cap'n Proto surface, the session serves three attachment methods:
+
+- **`Session.registerAttachment(name, mediaType, sha256)`** returns `AttachmentWriteResult` (`writer :AttachmentWriter` or `callFailure`):
+  - `name` defaults to `"attachment"` when empty; control characters and path separators are stripped.
+  - `mediaType` defaults to `"application/octet-stream"` when empty.
+  - When `sha256` is non-empty, it MUST be 64 hexadecimal digits; otherwise the server returns `invalid-input`.
+  - The client streams binary bytes in chunks through `AttachmentWriter.write(chunk) -> stream` (default chunk size 64 KiB, always below the deployment's maximum message size). The server streams chunks to the attachment store without buffering the full payload in memory.
+  - If total bytes exceed the attachment size limit (100 MiB by default), the server aborts and discards the upload and returns `invalid-input` on `finish()`.
+  - `AttachmentWriter.finish()` verifies the optional SHA-256 digest (discarding the upload and returning `invalid-input` on mismatch) and returns `AttachmentMeta` with the registered `handle`, `name`, `mediaType`, `size`, optional `etag` and optional `sha256`.
+  - Calling `AttachmentWriter.abort()` or releasing `AttachmentWriter` before `finish()` discards the partial upload.
+- **`Session.openAttachment(handle)`** returns `AttachmentOpenResult` (`attachment :Attachment` or `callFailure`):
+  - If `handle` is unknown, released, malformed, or owned by a different session or principal, the server returns `unknown-capability`.
+  - `Attachment.meta()` returns `AttachmentMeta`.
+  - `Attachment.read(maxBytes)` reads the next chunk up to `min(maxBytes, serverChunkLimit)` bytes (using the server default chunk size of 64 KiB when `maxBytes` is `0`) and sets `done = true` at end of stream.
+- **`Session.releaseAttachment(handle)`** releases a client-registered handle owned by the session or principal. Unknown, already released, other-owner, or provider-retained handles have no effect.
+
+When attachments are disabled, `registerAttachment` and `openAttachment` return `CallFailure(unavailable)` and `releaseAttachment` has no effect. Because Cap'n Proto sessions are stateful, unretained attachments registered by a session are released when that session closes.
+
+## Transports and screening
+
+The Cap'n Proto surface runs standard Cap'n Proto stream framing (unpacked segment framing) over three transports:
+
+1. **TCP with TLS 1.3.** Primary network transport. Deployments SHOULD require TLS 1.3 in production; plaintext TCP MAY be used on loopback for local development and tests.
+2. **Unix domain sockets.** Primary local IPC transport with optional peer-credential authentication.
+3. **WebSocket binary framing (optional).** For browser and edge runtimes that cannot open raw TCP sockets.
+   - The HTTP upgrade follows the HTTP screening and `Origin` rules of [Remote surfaces](README.md#remote-surfaces).
+   - The WebSocket subprotocol name is `acidcat.capnp.v1`. If the client offers `acidcat.capnp.v1` in `Sec-WebSocket-Protocol`, the server MUST select `acidcat.capnp.v1`.
+   - Each WebSocket binary frame carries exactly one complete Cap'n Proto RPC message (standard segment-framed bytes).
+   - If a client sends a text frame, the server MUST close the WebSocket with code `1003`.
+   - If a client sends a frame larger than the deployment's maximum message size, the server MUST close the WebSocket with code `1009`.
+   - If a client sends a malformed Cap'n Proto frame, the server MUST close the WebSocket with code `1002`.
+
+All transports MUST enforce the binary stream screening limits of [Remote surfaces](README.md#remote-surfaces):
+
+- **Maximum message size:** 8 MiB (8,388,608 bytes) by default. Messages exceeding the limit MUST be rejected before allocation and the connection closed.
+- **Traversal limit:** 8,388,608 words (64 MiB) by default on every decoded Cap'n Proto message reader.
+- **Nesting limit:** 64 levels by default on every decoded Cap'n Proto message reader.
+
+## Graceful close
+
+When the deployment stops a Cap'n Proto server:
+
+1. The server stops accepting new connections and rejects new `startCall` and `subscribe` calls on open sessions with `CallFailure(cancelled)`.
+2. For each active event subscription and capability watch, the server sends `end(complete)` and waits for delivery before closing the connection.
+3. The server SHOULD let in-flight calls settle and deliver their `Outcome` on `ActiveCall.wait()` before closing the transport (with WebSocket close code `1000` on WebSocket transports).
+
+## Design notes
+
+*This section is not normative.*
+
+- **Why `ActiveCall` instead of a single unary `call` method.** In Cap'n Proto RPC, client-side cancellation sends a `Finish` message and discards the question, so the server cannot deliver a return value after cancellation. AcidCat allows capabilities with `finishAfterCancel: true` (such as a server capability) to stop cleanly and return a final `Value` or `Failure`. Returning an `ActiveCall` capability lets the client pipeline `wait()` in 1 RTT and signal `cancel()` out of band while keeping `wait()` open for the final `Outcome`.
+- **Why a ring buffer in front of `EventSink.occurrence(...) -> stream`.** Cap'n Proto `-> stream` provides transport backpressure, which would stall an event producer if a single subscriber reads slowly. Buffering occurrences in AcidCat's bounded ring buffer before handing them to the Cap'n Proto stream drainer preserves AcidCat's non-blocking slow-client truncation semantics (`truncated = true`) while still respecting wire flow control.
+- **Why `Gate.authenticate` returns `(session, refused, refusal)` instead of a union.** Cap'n Proto RPC generates promise-pipelining accessors for top-level non-union capability fields. Returning `session` at top level allows clients in Go, Rust and TypeScript to pipeline `session.startCall(...)` and `call.wait()` in the same first round trip as authentication, while still delivering structured refusal status and message without parsing exception text.
+- **Why concrete Layer 1 types and concrete Layer 2 types.** Cap'n Proto generic type parameters accept only pointer types (never `Void` or primitives such as `Float64` or `Bool`), and several language code generators do not generate native generics for uninstantiated schema templates. Concrete Layer 1 types carrying UTF-8 JSON `Data` plus concrete generated Layer 2 types compile cleanly across all Cap'n Proto toolchains.
