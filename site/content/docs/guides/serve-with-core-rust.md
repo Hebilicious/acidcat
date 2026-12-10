@@ -1,12 +1,12 @@
 ---
 title: Serve with the Rust core
-description: Write capabilities and events in Rust with acid-cat-core, and serve them through the MCP, HTTP and CLI surfaces on Tokio.
+description: Write capabilities and events in Rust with acid-cat-core, and serve them through the MCP, HTTP, Cap'n Proto and CLI surfaces on Tokio.
 sidebar:
   order: 24
   label: Rust core
 ---
 
-`acid-cat-core` is the core for Rust, on [Tokio](https://tokio.rs). It serves capabilities and events through the Rust, MCP, HTTP and CLI surfaces, and passes every `acid-cat conform` check for these surfaces. You declare everything in code, and the core writes the catalog from it.
+`acid-cat-core` is the core for Rust, on [Tokio](https://tokio.rs). It serves capabilities and events through the Rust, MCP, HTTP, Cap'n Proto and CLI surfaces, and passes every `acid-cat conform` check for these surfaces. You declare everything in code, and the core writes the catalog from it.
 
 ```sh
 cargo add acid-cat-core
@@ -230,7 +230,7 @@ cargo run --manifest-path core-rust/Cargo.toml -- --off
 
 ## Cargo features and WebAssembly
 
-`acid-cat-core` enables its `native` feature by default, which includes the Tokio runtime, `hyper` servers, `HttpClient`, MCP and CLI surfaces, and `Session::availability_changes`.
+`acid-cat-core` enables its `native` feature by default, which includes the Tokio runtime, `hyper` servers, `HttpClient`, the `capnp` surface (`capnp::serve`, `capnp::serve_gate`, `capnp::CapnpClient` over TCP, TLS 1.3, Unix sockets, or WebSocket binary framing), MCP and CLI surfaces, and `Session::availability_changes`.
 
 To compile for `wasm32-unknown-unknown` (such as Cloudflare Workers and Durable Objects) without native networking, TLS, signals, or Tokio tasks, turn off default features:
 

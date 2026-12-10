@@ -63,6 +63,16 @@ The documents of the surfaces are at https://github.com/Hebilicious/acidcat/tree
 
 - Attachments: when `attachments` is enabled on HTTP, `POST {base}/attachments` streams raw binary uploads (`Content-Type`, `X-Attachment-Name` or `Content-Disposition`, optional `X-Attachment-SHA256`, default 100 MiB size limit separate from JSON limit) and returns `201` with `{ handle, name, mediaType, size, etag?, sha256? }`. `GET`/`HEAD {base}/attachments/{handle}` stream downloads with `Cache-Control: no-store` and `Content-Disposition`; `DELETE {base}/attachments/{handle}` is idempotent (`204`) and does not delete retained or other principals' handles. CORS preflight `Access-Control-Allow-Methods` becomes `GET, POST, HEAD, DELETE` and default `Access-Control-Allow-Headers` adds `X-Attachment-Name, X-Attachment-SHA256`.
 
+## Cap'n Proto
+
+- Two-tier design ([spec](https://github.com/Hebilicious/acidcat/blob/main/spec/surfaces/capnp.md)): Layer 1 serves the fixed protocol schema [`schemas/acidcat.capnp`](https://github.com/Hebilicious/acidcat/blob/main/schemas/acidcat.capnp) across `core-ts`, `core-effect`, `core-rust`, and `core-go`; Layer 2 generates typed `.capnp` schemas and deterministic `*.capnp.lock.json` ordinal lockfiles via `acid-cat generate --capnp`.
+- Bootstrap modes: `gate` (default on TCP/TLS and WebSocket: bootstrap `Gate`, call `Gate.authenticate` and pipeline `Session` in 1 RTT; refused calls never open a session) or `direct` (bootstrap `Session` directly on trusted Unix sockets or internal transports).
+- Cancellation: `Session.startCall` returns an `ActiveCall` capability (`wait()` + `cancel()`). Calling `cancel()` lets `finishAfterCancel: true` capabilities deliver their clean final `Value` or `Failure` on `wait()`, while `finishAfterCancel: false` capabilities return `CallFailure(cancelled)`. Hard drop or `Finish` cancels immediately.
+- Streaming slow clients: a bounded ring buffer (`BufferLimit`, default 256) sits in front of `EventSink.occurrence(...) -> stream`. When full, the server drops the oldest unread occurrence and sets `truncated = true` instead of stalling producers.
+- Transports: standard unpacked Cap'n Proto stream framing over TCP+TLS 1.3 and Unix domain sockets, plus optional WebSocket binary framing (`acidcat.capnp.v1`; text frames close with `1003`, oversized frames close with `1009`). Enforces `maxMessageBytes` (8 MiB default), `traversalLimitWords` (8 MiB words), and `nestingLimit` (64).
+- Attachments: `Session.registerAttachment` streams chunks through `AttachmentWriter.write -> stream` with optional SHA-256 verification and `finish()`, `Session.openAttachment` returns an `Attachment` capability with `meta()` and chunked `read(maxBytes)`, and `Session.releaseAttachment` releases client handles.
+- Test with `acid-cat conform --capnp <capnp://host:port|unix:///path|ws://host:port/path> [--capnp-mode gate|direct] [--capnp-token <token>]`.
+
 ## Command line
 
 - Each capability is a command: `aircon.power.set` gives `aircon power set`. Each input property is a flag. A flag that is not a switch takes the next argument as its value, also when it starts with `-`: `--key --cursor`. The exception is `--help`, or `-h`, which writes the help. Such a flag with no argument after it has exit code 3.

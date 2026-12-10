@@ -9,6 +9,7 @@ External implementers use [`acid-cat conform`](../cli/README.md#conform) from `@
 - **Blocking CLI interrupts (`--cli-blocking`):** tests the interrupt grace period and second-interrupt rule on Unix with a blocking CLI fixture (honoring `FIXTURE_INTERRUPT_GRACE_MS` and writing `<marker>.cancelled`).
 - **Per-request context (`--context-http`, `--context-mcp`, `--context-token`, `--context-caller`):** tests a dedicated two-item context fixture (`fixture.context` and `fixture.context.stream`) for caller and target propagation, 401/4401 refusals without acquiring context, and context release after calls, SSE streams, WebSocket connections, and MCP streams end.
 - **Broken-fixture self-tests (`moon run core-suite:self-test`):** runs `acid-cat conform` and `core-suite` against intentionally broken fixtures (`test/broken-fixture.ts`) to verify every check catches the fault it guards.
+- **Cross-language Cap'n Proto interop (`moon run core-suite:capnp-interop`):** runs Go, Rust, and TypeScript Cap'n Proto clients against all four cores' Cap'n Proto servers over TCP+Gate, Unix sockets, and WebSocket binary framing.
 - **Generated-code conformance (`moon run core-suite:generate-conform`):** runs `acid-cat generate` on `fixture.acidcat.json` for all four cores (`ts`, `effect`, `rust`, `go`), builds each server, and runs `acid-cat conform --http` against it.
 
 ## Usage
@@ -42,6 +43,7 @@ const checks = await coreSuite({
 | --- | --- |
 | `moon run core-suite:test-programs` | Bundles `src/main.ts` and `test/broken-fixture-program.ts` into `.out/programs/` |
 | `moon run core-suite:self-test` | Runs `test/conform-self-*.test.ts` (broken-fixture self-tests and `core-suite` flag validation) |
+| `moon run core-suite:capnp-interop` | Runs `test/capnp-interop.test.ts` (cross-language Go/Rust/TS Cap'n Proto interop matrix) |
 | `moon run core-suite:generate-conform` | Runs `test/generate-conform.test.ts` (four-core generated code through `acid-cat conform`) |
 | `moon run core-suite:test` | Runs both `self-test` and `generate-conform` |
 | `moon run core-suite:typecheck` | Type-checks `src/` and `test/` |

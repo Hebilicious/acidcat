@@ -46,11 +46,12 @@ sidebar:
 
    ```sh
    acid-cat conform --mcp http://127.0.0.1:3000/mcp --http http://127.0.0.1:3000/api \
-     --cli "node cli.ts" --mcp-stdio "node mcp.ts" \
+     --capnp tcp://127.0.0.1:3001 --cli "node cli.ts" --mcp-stdio "node mcp.ts" \
      --webmcp http://127.0.0.1:3000/page
    ```
 
    - `--mcp` and `--http` take the URL of a running server. For HTTP, give the base URL, before `/capabilities`.
+   - `--capnp` takes a Cap'n Proto endpoint (`tcp://`, `tls://`, `unix://`, `ws://`, or `wss://`), with optional `--capnp-mode gate` and `--capnp-token <token>`.
    - `--cli` and `--mcp-stdio` take a command. `conform` starts the program as a process.
    - `--webmcp` takes a page that serves the `app` target. `conform` opens it in Chromium with WebMCP enabled (`--enable-features=WebMCP`) and drives native `document.modelContext`.
 

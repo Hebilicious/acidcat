@@ -42,7 +42,7 @@ targets {
       default = "quick"
     }
   }
-  ["api"] { surfaces { "http" } }
+  ["api"] { surfaces { "http"; "capnp" } }
 }
 
 local allTargets = new Listing { "app"; "mcp"; "cli"; "api" }

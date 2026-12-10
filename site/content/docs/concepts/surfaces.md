@@ -1,13 +1,13 @@
 ---
 title: Surfaces
-description: A surface is one way for clients to reach a target, such as MCP, WebMCP, the CLI, HTTP or a language. AcidCat serves one catalog through many surfaces.
+description: A surface is one way for clients to reach a target, such as MCP, WebMCP, the CLI, HTTP, Cap'n Proto or a language. AcidCat serves one catalog through many surfaces.
 sidebar:
   order: 15
 ---
 
-AcidCat serves one catalog through many **surfaces**: MCP, WebMCP, the command line (CLI), HTTP, and languages such as TypeScript, Rust or Go. The clients of the CLI use commands, the clients of MCP use tools, and code uses handles. A core serves each surface by the rules of the [specification](/spec/surfaces/). A new capability or a new event needs no change to a surface.
+AcidCat serves one catalog through many **surfaces**: MCP, WebMCP, the command line (CLI), HTTP, Cap'n Proto, and languages such as TypeScript, Rust or Go. The clients of the CLI use commands, the clients of MCP use tools, and code uses handles. A core serves each surface by the rules of the [specification](/spec/surfaces/). A new capability or a new event needs no change to a surface.
 
-MCP, WebMCP, the CLI and HTTP are **protocol surfaces**: any language can implement them. Each language surface maps the **programmatic surface** to its language for code in the same process.
+MCP, WebMCP, the CLI, HTTP and Cap'n Proto are **protocol surfaces**: any language can implement them. Each language surface maps the **programmatic surface** to its language for code in the same process.
 
 The specification defines these surfaces:
 
@@ -16,6 +16,7 @@ The specification defines these surfaces:
 | `cli` | Protocol | A command line | `watch`, with one line of JSON for each occurrence |
 | `mcp` | Protocol | An MCP server through HTTP, or through standard input and output | The MCP events extension |
 | `http` | Protocol | JSON through HTTP | Server-sent events and multiplexed WebSockets |
+| `capnp` | Protocol | Binary Cap'n Proto RPC over TCP+TLS 1.3, Unix sockets, or WebSocket (`acidcat.capnp.v1`) | `EventSink` streaming with bounded slow-client ring buffers |
 | `webmcp` | Protocol | WebMCP tools in a web page | None |
 | `typescript` | Language | Handles in TypeScript and JavaScript | Async iterables |
 | `rust` | Language | The functions of a session in Rust | `Occurrences`, read with `next` |
@@ -32,6 +33,10 @@ The MCP surface serves the catalog of a target as a Model Context Protocol serve
 ## HTTP
 
 The HTTP surface serves the catalog of a target as JSON through HTTP, for any HTTP client. `GET {base}/capabilities` lists the capabilities, `POST {base}/capabilities/{id}` calls one with the input as the body, `GET {base}/capabilities/{id}/state` returns the current state of a stateful capability, and `GET {base}/capabilities/stream` streams live availability and state updates as server-sent events. A result has the status 200. Each kind of call failure has its own status: 401 for `unauthenticated`, 403 for `forbidden`, 404 for `unknown-capability`, 409 for `cancelled`, 422 for `invalid-input`, 429 for `rate-limited`, 500 for `internal` and 503 for `unavailable`; when `rate-limited` or `unavailable` carries `retryAfterSeconds`, the surface also sets the `Retry-After` response header. `POST {base}/events/{id}` subscribes to an event as a stream of server-sent events, and `GET {base}/events` with `Upgrade: websocket` multiplexes subscriptions over one WebSocket connection. When attachments are enabled, `POST {base}/attachments` streams binary uploads and `GET`/`HEAD`/`DELETE {base}/attachments/{handle}` serve and release handles. Configuring allowed origins enables CORS preflight (`OPTIONS`) and `Access-Control-*` headers. See the [HTTP surface](/spec/surfaces/http/).
+
+## Cap'n Proto
+
+The Cap'n Proto surface serves the catalog of a target over binary Level 1 two-party Cap'n Proto RPC (`schemas/acidcat.capnp`) over TCP (TLS 1.3 for remote hosts), Unix domain sockets, or WebSocket binary framing (`acidcat.capnp.v1`). Every call uses a 1-RTT pipelined `ActiveCall` capability (`startCall` -> `wait` and `cancel`) so `finishAfterCancel: true` delivers its final outcome cleanly. Events push occurrences into a client-supplied `EventSink` with a bounded slow-client ring buffer (`truncated: true` when occurrences drop), and attachments stream through `AttachmentWriter` and `AttachmentReader` capabilities. For typed schemas without JSON envelopes, `acid-cat generate --capnp` generates a catalog-specific `.capnp` schema with a deterministic `*.capnp.lock.json` ordinal and ID lockfile. See the [Cap'n Proto surface](/spec/surfaces/capnp/).
 
 ## WebMCP
 

@@ -250,6 +250,40 @@ fn through_http() {
 }
 
 #[test]
+fn through_capnp() {
+    let mut child = Command::new(fixture())
+        .arg("serve-capnp")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("start fixture serve-capnp");
+    let stdout = child.stdout.take().expect("capnp stdout");
+    let mut line = String::new();
+    BufReader::new(stdout)
+        .read_line(&mut line)
+        .expect("read capnp address");
+    let addr = line.trim().to_string();
+    let result = std::panic::catch_unwind(|| {
+        assert_conforms(
+            &[
+                "--capnp",
+                &addr,
+                "--capnp-mode",
+                "gate",
+                "--capnp-token",
+                "conform-token",
+            ],
+            15,
+        );
+    });
+    let _ = child.kill();
+    let _ = child.wait();
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+#[test]
 fn through_the_command_line() {
     let command = format!("{} cli", fixture().display());
     let blocking = format!("{} cli-blocking", fixture().display());

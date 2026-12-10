@@ -7,7 +7,8 @@ import { coreSuite } from "@acid-cat/core-suite";
 
 import { Effect, Exit, Layer, Option, Schedule, Scope } from "effect";
 
-import { Http, Mcp, Session } from "../src/index.ts";
+import { Http, Mcp, Remote, Session } from "../src/index.ts";
+import * as NodeCapnp from "../src/NodeCapnp.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import * as NodeWebhook from "../src/NodeWebhook.ts";
 import { fileMarker } from "./file-marker.ts";
@@ -116,6 +117,43 @@ describe("the Effect core passes acid-cat conform", { concurrency: 3 }, () => {
 
   test("through HTTP", { timeout: CONFORM_TIMEOUT }, async (t) => {
     assertConforms(await conform({ signal: t.signal, http: `${url}/api`, allowedOrigin: ALLOWED_ORIGIN }), 20);
+  });
+
+  test("through Cap'n Proto", { timeout: CONFORM_TIMEOUT }, async (t) => {
+    const sharedServices = Layer.fresh(fixtureLayer);
+    const gateLayer = Layer.unwrap(
+      Effect.gen(function* () {
+        const request = yield* Remote.IncomingRequest;
+        if (request.headers.get("authorization") !== "Bearer conform-token") {
+          return yield* Remote.refuse(401, "Invalid token.");
+        }
+        return sharedServices;
+      }),
+    );
+    const scope = Effect.runSync(Scope.make());
+    const capnpServer = await Effect.runPromise(
+      NodeCapnp.serve(fixture, gateLayer, {
+        target: "api",
+        mode: "gate",
+        services: "per-request",
+        attachments: { store: Session.memoryAttachmentStore() },
+        hostname: "127.0.0.1",
+        port: 0,
+      }).pipe(Scope.provide(scope)),
+    );
+    try {
+      assertConforms(
+        await conform({
+          signal: t.signal,
+          capnp: capnpServer.address,
+          capnpMode: "gate",
+          capnpToken: "conform-token",
+        }),
+        15,
+      );
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
   });
 
   test("with per-request services through HTTP and MCP", { timeout: CONFORM_TIMEOUT }, async (t) => {

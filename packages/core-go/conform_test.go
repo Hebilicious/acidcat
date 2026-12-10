@@ -255,6 +255,28 @@ func TestConformHTTP(t *testing.T) {
 	}, 5)
 }
 
+func TestConformCapnp(t *testing.T) {
+	cmd := exec.Command(fixtureBinaryPath, "serve-capnp")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("stdout pipe: %v", err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start fixture serve-capnp: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatalf("read capnp address: %v", err)
+	}
+	addr := strings.TrimSpace(line)
+	assertConforms(t, []string{"--capnp", addr, "--capnp-mode", "gate", "--capnp-token", "conform-token"}, 15)
+}
+
 func TestConformCLI(t *testing.T) {
 	command := fixtureBinaryPath + " cli"
 	blocking := fixtureBinaryPath + " cli-blocking"

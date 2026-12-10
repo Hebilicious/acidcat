@@ -8,7 +8,7 @@ These packages work with an implementation in any language.
 
 | Package | Directory | Registry name | Use |
 | --- | --- | --- | --- |
-| Command line | [`cli/`](cli) | npm `@acid-cat/cli` | Check and format catalogs, print the catalog of a target, generate the declarations of a catalog for core-effect, core-ts, core-rust or core-go with `acid-cat generate`, and test implementations with `acid-cat conform` |
+| Command line | [`cli/`](cli) | npm `@acid-cat/cli` | Check and format catalogs, print the catalog of a target, generate declarations for core-effect, core-ts, core-rust, core-go or Cap'n Proto (`--capnp`) with `acid-cat generate`, and test implementations with `acid-cat conform` |
 | Catalog library for TypeScript | [`catalog/typescript/`](catalog/typescript) | npm `@acid-cat/catalog` | Write a catalog in TypeScript |
 | Catalog library for Python | [`catalog/python/`](catalog/python) | PyPI `acid-cat-catalog` | Write a catalog in Python |
 | Catalog library for Go | [`catalog/go/`](catalog/go) | Go `github.com/Hebilicious/acidcat/packages/catalog/go` | Write a catalog in Go |
@@ -28,7 +28,7 @@ The cores in this repository also take the rules they share from the formal mode
 | Core for TypeScript | [`core-ts/`](core-ts) | npm `@acid-cat/core-ts` | Serve capabilities in plain TypeScript, with no Effect dependency: capabilities return promises, inputs use Standard Schema |
 | MCP handshake | [`mcp-handshake/`](mcp-handshake) | npm `@acid-cat/mcp-handshake` | Serve MCP clients of earlier revisions, which open the session with `initialize`, from an MCP server through HTTP. Both TypeScript cores re-export it. The Rust and Go cores serve the handshake themselves |
 | Shared TypeScript code | [`shared-ts/`](shared-ts) | None: private | The run-time code that the TypeScript packages share, in plain TypeScript: both cores, and the reader of request bodies of `@acid-cat/mcp-handshake`. The build of each of these packages bundles it, so it is not published |
-| Contributor multi-core harness | [`core-suite/`](core-suite) | None: private | Internal contributor test harness for language surfaces (`--language`), forwarded CLI, blocking CLI interrupts, per-request context, broken-fixture self-tests, and four-core generated-code conformance |
+| Contributor multi-core harness | [`core-suite/`](core-suite) | None: private | Internal contributor test harness for language surfaces (`--language`), forwarded CLI, blocking CLI interrupts, per-request context, broken-fixture self-tests, cross-language Cap'n Proto interop, and four-core generated-code conformance |
 
 `@acid-cat/spec-ts` holds only data and pure functions. Runtime code, such as servers and I/O, goes in the cores and in `@acid-cat/mcp-handshake`, which works in front of either core.
 
@@ -38,7 +38,7 @@ When a test of a TypeScript package starts a program as a process, it starts the
 
 ### Two TypeScript cores
 
-Each core is complete in its own style, and neither wraps the other. Both serve the TypeScript surface and the four protocol surfaces (MCP, HTTP, CLI and WebMCP), take the fixed details from `@acid-cat/spec-ts`, write an application's catalog from its code, pass every check of `acid-cat conform`, and pass the internal contributor harness [`@acid-cat/core-suite`](core-suite/README.md) (including `--language`). The [Rust core](#reference-implementation-in-rust) and the [Go core](#reference-implementation-in-go) have the same features, except WebMCP, which runs in a web page. They serve the [Rust surface](../spec/surfaces/rust.md) and the [Go surface](../spec/surfaces/go.md) in place of the TypeScript surface, and pass `core-suite --language` through their fixture adapters. All three language surfaces map the [programmatic surface](../spec/surfaces/programmatic.md).
+Each core is complete in its own style, and neither wraps the other. Both serve the TypeScript surface and the five protocol surfaces (MCP, HTTP, Cap'n Proto, CLI and WebMCP), take the fixed details from `@acid-cat/spec-ts`, write an application's catalog from its code, pass every check of `acid-cat conform`, and pass the internal contributor harness [`@acid-cat/core-suite`](core-suite/README.md) (including `--language`). The [Rust core](#reference-implementation-in-rust) and the [Go core](#reference-implementation-in-go) have the same features, except WebMCP, which runs in a web page. They serve the [Rust surface](../spec/surfaces/rust.md) and the [Go surface](../spec/surfaces/go.md) in place of the TypeScript surface, and pass `core-suite --language` through their fixture adapters. All three language surfaces map the [programmatic surface](../spec/surfaces/programmatic.md).
 
 | | `@acid-cat/core-effect` | `@acid-cat/core-ts` |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ Each command of the command line of a core comes from the catalog. A server, or 
 
 | Package | Directory | Registry name | Use |
 | --- | --- | --- | --- |
-| Core for Rust | [`core-rust/`](core-rust) | crates.io `acid-cat-core` | Serve capabilities and events in Rust, on Tokio (default `native` feature) through the Rust, MCP, HTTP and CLI surfaces, or on `wasm32-unknown-unknown` (`default-features = false`) with `Application`, `Session`, and transport-agnostic HTTP and WebSocket framing |
+| Core for Rust | [`core-rust/`](core-rust) | crates.io `acid-cat-core` | Serve capabilities and events in Rust, on Tokio (default `native` feature) through the Rust, MCP, HTTP, Cap'n Proto and CLI surfaces, or on `wasm32-unknown-unknown` (`default-features = false`) with `Application`, `Session`, and transport-agnostic HTTP and WebSocket framing |
 
 `acid-cat-core` does not use the TypeScript packages. It follows the specification, and its tests run `acid-cat conform` against the conformance fixture, which [`examples/fixture/main.rs`](core-rust/examples/fixture/main.rs) serves. It writes an application's catalog from its code with `acid-cat-catalog`. It has no WebMCP surface, because WebMCP runs in a web page. Rust code in the same process opens a `Session`, which serves the [Rust surface](../spec/surfaces/rust.md).
 
@@ -68,7 +68,7 @@ Each command of the command line of a core comes from the catalog. A server, or 
 
 | Package | Directory | Registry name | Use |
 | --- | --- | --- | --- |
-| Core for Go | [`core-go/`](core-go) | Go `github.com/Hebilicious/acidcat/packages/core-go` | Serve capabilities and events in Go through the Go surface, the MCP surface (HTTP and stdio, with push, poll and webhook delivery), the HTTP surface and the CLI surface |
+| Core for Go | [`core-go/`](core-go) | Go `github.com/Hebilicious/acidcat/packages/core-go` | Serve capabilities and events in Go through the Go surface, the MCP surface (HTTP and stdio, with push, poll and webhook delivery), the HTTP surface, the Cap'n Proto surface (`capnpapi`, pure Go) and the CLI surface |
 
 `core-go` does not use the TypeScript packages. It follows the specification, and its tests run `acid-cat conform` against the conformance fixture, which [`cmd/fixture/main.go`](core-go/cmd/fixture/main.go) serves. It writes an application's catalog from its code with `packages/catalog/go`. It has no WebMCP surface, because WebMCP runs in a web page. Go code in the same process opens a `Session`, which serves the [Go surface](../spec/surfaces/go.md).
 

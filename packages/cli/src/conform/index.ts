@@ -1,5 +1,6 @@
 import { Checks, DEADLINE, fixture, orStop } from "./check.ts";
 import type { Check } from "./check.ts";
+import { checkCapnp } from "./capnp.ts";
 import { checkCli } from "./cli.ts";
 import { checkHttp } from "./http.ts";
 import { checkMcp, httpChannel } from "./mcp.ts";
@@ -49,6 +50,12 @@ export interface ConformOptions {
   readonly mcpHeartbeatMs?: number | undefined;
   /** The base URL of the HTTP API, before `/capabilities`. */
   readonly http?: string | undefined;
+  /** The address of the Cap'n Proto surface (`capnp://host:port`, `unix:///path`, or `ws://host:port/path`). */
+  readonly capnp?: string | undefined;
+  /** Cap'n Proto bootstrap mode (`direct` or `gate`). Defaults to `direct`. */
+  readonly capnpMode?: "gate" | "direct" | undefined;
+  /** Bearer token sent to `Gate.authenticate` when `capnpMode` is `gate`. */
+  readonly capnpToken?: string | undefined;
   /** The command that starts the command line, for example `["node", "fixture-cli.ts"]`. */
   readonly cli?: readonly string[] | undefined;
   /**
@@ -95,7 +102,6 @@ export interface ConformOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
-/** Run all checks for the surfaces that the options give. */
 export async function conform(options: ConformOptions): Promise<readonly Check[]> {
   const maximumBytes = options.maximumBytes ?? 1_048_576;
   const deadline = options.deadline ?? DEADLINE;
@@ -147,6 +153,18 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
   if (options.http !== undefined) {
     results.push(...(await checkHttp(options.http, { maximumBytes, deadline, signal, allowedOrigin: options.allowedOrigin })).results);
     results.push(...(await checkProperties("http", httpInvoke(options.http), deadline, signal)).results);
+    signal?.throwIfAborted();
+  }
+  if (options.capnp !== undefined) {
+    results.push(
+      ...(await checkCapnp({
+        address: options.capnp,
+        mode: options.capnpMode,
+        bearerToken: options.capnpToken,
+        deadline,
+        signal,
+      })).results,
+    );
     signal?.throwIfAborted();
   }
   if (options.cli !== undefined) {

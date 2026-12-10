@@ -50,7 +50,7 @@ def aircon_catalog() -> Catalog:
         },
     )
     catalog.target("mcp", description="Agents, through an MCP server.", surfaces=["mcp"], options={"mcp": {"skills": ["aircon"]}})
-    catalog.target("api", description="Home-automation systems and scripts.", surfaces=["http"])
+    catalog.target("api", description="Home-automation systems and scripts.", surfaces=["http", "capnp"])
 
     mode = catalog.type("Mode", {"enum": ["cool", "heat", "dry", "fan", "auto"]})
     fan_speed = catalog.type("FanSpeed", {"enum": ["auto", "low", "medium", "high"]})

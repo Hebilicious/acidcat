@@ -596,6 +596,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 'catalog:'
         version: 2.4.0
+      capnp-es:
+        specifier: 'catalog:'
+        version: 0.0.17(typescript@7.0.2)
       effect:
         specifier: 'catalog:'
         version: 4.2.1

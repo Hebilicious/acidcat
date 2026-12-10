@@ -1,6 +1,6 @@
 ---
 title: Serve with the Effect core
-description: Write capabilities as Effect programs with @acid-cat/core-effect, and serve them through the TypeScript, MCP, HTTP, CLI and WebMCP surfaces.
+description: Write capabilities as Effect programs with @acid-cat/core-effect, and serve them through the TypeScript, MCP, HTTP, Cap'n Proto, CLI and WebMCP surfaces.
 sidebar:
   order: 23
   label: Effect core
@@ -274,6 +274,10 @@ export function forwardedTo(provider: Provider.Shape): App.App<never> {
 ```
 
 On external calls and subscriptions, the client gets the outcome and occurrences of the server without change: the value, the failure, or the call failure with its kind and its message. On typed calls (`session.execute`, `session.call`, `session.outcome`, `Handles.open`) and typed subscriptions (`session.follow`, `session.event`), the session accepts the generated declarations that were forwarded, encodes decoded inputs, and decodes remote values, failures and payloads with their Effect Schemas. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-effect/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
+
+## Serve Cap'n Proto
+
+`@acid-cat/core-effect` exports `Capnp` (`Capnp.serve`, `Capnp.serveGate`, `Capnp.client`) and `@acid-cat/core-effect/NodeCapnp` provides scoped `NodeCapnp.serve`, `NodeCapnp.serveGate`, and `NodeCapnp.connect` for the binary [Cap'n Proto surface](/spec/surfaces/capnp/) over TCP, TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`).
 
 ## Read more
 

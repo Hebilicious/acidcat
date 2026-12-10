@@ -1079,7 +1079,7 @@ func Application[C any]() *acidcat.App[C] {
 		TargetWith(
 			"api",
 			acidcat.Target{
-				Surfaces:    []string{"http"},
+				Surfaces:    []string{"http", "capnp"},
 				Description: "Home-automation systems and scripts.",
 			},
 		).
