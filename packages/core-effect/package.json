@@ -34,11 +34,13 @@
     "./Mcp": "./src/Mcp.ts",
     "./Skill": "./src/Skill.ts",
     "./Http": "./src/Http.ts",
+    "./Capnp": "./src/Capnp.ts",
     "./Remote": "./src/Remote.ts",
     "./Provider": "./src/Provider.ts",
     "./Cli": "./src/Cli.ts",
     "./WebMcp": "./src/WebMcp.ts",
     "./NodeServer": "./src/NodeServer.ts",
+    "./NodeCapnp": "./src/NodeCapnp.ts",
     "./NodeWebhook": "./src/NodeWebhook.ts",
     "./node": "./src/node.ts"
   },
@@ -81,6 +83,10 @@
         "types": "./dist/Http.d.ts",
         "default": "./dist/Http.js"
       },
+      "./Capnp": {
+        "types": "./dist/Capnp.d.ts",
+        "default": "./dist/Capnp.js"
+      },
       "./Remote": {
         "types": "./dist/Remote.d.ts",
         "default": "./dist/Remote.js"
@@ -101,6 +107,10 @@
         "types": "./dist/NodeServer.d.ts",
         "default": "./dist/NodeServer.js"
       },
+      "./NodeCapnp": {
+        "types": "./dist/NodeCapnp.d.ts",
+        "default": "./dist/NodeCapnp.js"
+      },
       "./NodeWebhook": {
         "types": "./dist/NodeWebhook.d.ts",
         "default": "./dist/NodeWebhook.js"
@@ -115,6 +125,7 @@
     "@acid-cat/catalog": "workspace:*",
     "@acid-cat/mcp-handshake": "workspace:*",
     "@acid-cat/spec-ts": "workspace:*",
+    "capnp-es": "catalog:",
     "ws": "catalog:",
     "yaml": "catalog:"
   },

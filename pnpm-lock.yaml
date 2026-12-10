@@ -233,6 +233,9 @@ catalogs:
     axe-core:
       specifier: 4.14.0
       version: 4.14.0
+    capnp-es:
+      specifier: 0.0.17
+      version: 0.0.17
     capnweb:
       specifier: 0.12.0
       version: 0.12.0
@@ -636,6 +639,9 @@ importers:
       '@acid-cat/spec-ts':
         specifier: workspace:*
         version: link:../spec-ts
+      capnp-es:
+        specifier: 'catalog:'
+        version: 0.0.17(typescript@7.0.2)
       ws:
         specifier: 'catalog:'
         version: 8.22.2
@@ -731,6 +737,9 @@ importers:
       '@acid-cat/spec-ts':
         specifier: workspace:*
         version: link:../spec-ts
+      capnp-es:
+        specifier: 'catalog:'
+        version: 0.0.17(typescript@7.0.2)
       ws:
         specifier: 'catalog:'
         version: 8.22.2
@@ -796,6 +805,9 @@ importers:
       '@acid-cat/spec-ts':
         specifier: workspace:*
         version: link:../spec-ts
+      capnp-es:
+        specifier: 'catalog:'
+        version: 0.0.17(typescript@7.0.2)
       ws:
         specifier: 'catalog:'
         version: 8.22.2
@@ -5603,6 +5615,15 @@ packages:
 
   caniuse-lite@1.0.30001827:
     resolution: {integrity: sha512-YWEDr46gSO81M8w6uPbaIy4++IXsirx2asUqvllNiD4BPf75ibxclUjWEqp8ObCenRv+UM2n5Y8xuRPT8V8FrQ==}
+
+  capnp-es@0.0.17:
+    resolution: {integrity: sha512-uIm/Aju0TNUkL51aBbhPl/2fWsSMiqDjnTnPYyx6oCAQReGCRDl7kZPDNZFer2WhOwR9+B/72olbxUV1GgoKbw==}
+    hasBin: true
+    peerDependencies:
+      typescript: ^5.7.3 || ^6.0.0
+    peerDependenciesMeta:
+      typescript:
+        optional: true
 
   capnweb@0.12.0:
     resolution: {integrity: sha512-jgZ/LMtMVTi+RVlooIslH78Gg23XbDTdvcLghWx3oz17D6u5GuJARt+uhZk/wcTo+f81eeabfnow4d3zLBj+JQ==}
@@ -14698,6 +14719,10 @@ snapshots:
       caniuse-lite: 1.0.30001827
 
   caniuse-lite@1.0.30001827: {}
+
+  capnp-es@0.0.17(typescript@7.0.2):
+    optionalDependencies:
+      typescript: 7.0.2
 
   capnweb@0.12.0: {}
 

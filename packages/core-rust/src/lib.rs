@@ -41,6 +41,10 @@ pub use skill::Skill;
 pub use subscription::{Occurrence, Occurrences};
 
 #[cfg(feature = "native")]
+pub mod capnp;
+#[cfg(feature = "native")]
+pub(crate) use capnp::acidcat_capnp;
+#[cfg(feature = "native")]
 pub mod cli;
 pub mod http;
 #[cfg(feature = "native")]

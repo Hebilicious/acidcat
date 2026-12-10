@@ -1,0 +1,363 @@
+package capnpapi
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	capnp "capnproto.org/go/capnp/v3"
+	"capnproto.org/go/capnp/v3/rpc"
+	"capnproto.org/go/capnp/v3/rpc/transport"
+	"github.com/coder/websocket"
+
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
+)
+
+type Limits struct {
+	MaxMessageBytes     int
+	TraversalLimitWords int
+	NestingLimit        int
+}
+
+func (l Limits) resolved() Limits {
+	out := l
+	if out.MaxMessageBytes <= 0 {
+		out.MaxMessageBytes = facts.CapnpMaxMessageBytesDefault
+	}
+	if out.TraversalLimitWords <= 0 {
+		out.TraversalLimitWords = facts.CapnpTraversalLimitWordsDefault
+	}
+	if out.NestingLimit <= 0 {
+		out.NestingLimit = facts.CapnpNestingLimitDefault
+	}
+	return out
+}
+
+type streamCodec struct {
+	rwc    io.ReadWriteCloser
+	bw     *bufio.Writer
+	enc    *capnp.Encoder
+	dec    *capnp.Decoder
+	limits Limits
+	wmu    sync.Mutex
+}
+
+func newStreamTransport(rwc io.ReadWriteCloser, limits Limits) rpc.Transport {
+	res := limits.resolved()
+	bw := bufio.NewWriter(rwc)
+	dec := capnp.NewDecoder(bufio.NewReader(rwc))
+	dec.MaxMessageSize = uint64(res.MaxMessageBytes)
+	return transport.New(&streamCodec{
+		rwc:    rwc,
+		bw:     bw,
+		enc:    capnp.NewEncoder(bw),
+		dec:    dec,
+		limits: res,
+	})
+}
+
+func (c *streamCodec) Encode(msg *capnp.Message) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	if err := c.enc.Encode(msg); err != nil {
+		return err
+	}
+	return c.bw.Flush()
+}
+
+func (c *streamCodec) Decode() (*capnp.Message, error) {
+	msg, err := c.dec.Decode()
+	if err != nil {
+		return nil, err
+	}
+	msg.ResetReadLimit(uint64(c.limits.TraversalLimitWords) * 8)
+	return msg, nil
+}
+
+func (c *streamCodec) Close() error {
+	return c.rwc.Close()
+}
+
+type wsCodec struct {
+	ws     *websocket.Conn
+	limits Limits
+	wmu    sync.Mutex
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+func newWebSocketTransport(ws *websocket.Conn, limits Limits) rpc.Transport {
+	res := limits.resolved()
+	ws.SetReadLimit(int64(res.MaxMessageBytes))
+	ctx, cancel := context.WithCancel(context.Background())
+	return transport.New(&wsCodec{
+		ws:     ws,
+		limits: res,
+		ctx:    ctx,
+		cancel: cancel,
+	})
+}
+
+func (c *wsCodec) Encode(msg *capnp.Message) error {
+	data, err := msg.Marshal()
+	if err != nil {
+		return err
+	}
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	return c.ws.Write(c.ctx, websocket.MessageBinary, data)
+}
+
+func (c *wsCodec) Decode() (*capnp.Message, error) {
+	typ, data, err := c.ws.Read(c.ctx)
+	if err != nil {
+		return nil, err
+	}
+	if typ != websocket.MessageBinary {
+		_ = c.ws.Close(websocket.StatusCode(facts.CapnpWSCloseUnsupportedData), "text frames are not allowed")
+		return nil, errors.New("text frames are not allowed on Cap'n Proto WebSocket")
+	}
+	if len(data) > c.limits.MaxMessageBytes {
+		_ = c.ws.Close(websocket.StatusCode(facts.CapnpWSCloseMessageTooBig), "message exceeds limit")
+		return nil, fmt.Errorf("Cap'n Proto message exceeds %d bytes", c.limits.MaxMessageBytes)
+	}
+	msg, err := capnp.Unmarshal(data)
+	if err != nil {
+		_ = c.ws.Close(websocket.StatusCode(facts.CapnpWSCloseProtocolError), "malformed Cap'n Proto frame")
+		return nil, err
+	}
+	msg.ResetReadLimit(uint64(c.limits.TraversalLimitWords) * 8)
+	return msg, nil
+}
+
+func (c *wsCodec) Close() error {
+	c.cancel()
+	return c.ws.Close(websocket.StatusCode(facts.CapnpWSCloseNormal), "")
+}
+
+type ServeOptions struct {
+	Address        string
+	UnixPath       string
+	TLSConfig      *tls.Config
+	WebSocket      bool
+	WebSocketPath  string
+	AllowedOrigins func(origin string, r *http.Request) bool
+}
+
+type Served struct {
+	Address  string
+	Port     int
+	UnixPath string
+	URL      string
+	closeFn  func(context.Context) error
+}
+
+func (s *Served) Close(ctx context.Context) error {
+	if s == nil || s.closeFn == nil {
+		return nil
+	}
+	return s.closeFn(ctx)
+}
+
+func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
+	var ln net.Listener
+	var err error
+	unixPath := opts.UnixPath
+	if unixPath != "" {
+		ln, err = net.Listen("unix", unixPath)
+	} else {
+		addr := opts.Address
+		if addr == "" {
+			addr = "127.0.0.1:0"
+		}
+		ln, err = net.Listen("tcp", addr)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var tlsCfg *tls.Config
+	if opts.TLSConfig != nil {
+		tlsCfg = opts.TLSConfig.Clone()
+		if tlsCfg.MinVersion == 0 {
+			tlsCfg.MinVersion = tls.VersionTLS13
+		}
+	}
+
+	if opts.WebSocket {
+		wsPath := opts.WebSocketPath
+		if wsPath == "" {
+			wsPath = "/capnp"
+		}
+		mux := http.NewServeMux()
+		mux.HandleFunc(wsPath, func(w http.ResponseWriter, r *http.Request) {
+			if origin := r.Header.Get("Origin"); origin != "" && opts.AllowedOrigins != nil && !opts.AllowedOrigins(origin, r) {
+				w.Header().Set("Cache-Control", "no-store")
+				http.Error(w, "Forbidden", http.StatusForbidden)
+				return
+			}
+			ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+				Subprotocols:       []string{facts.CapnpWSSubprotocol},
+				InsecureSkipVerify: true,
+			})
+			if err != nil {
+				return
+			}
+			handler.serveTransport(newWebSocketTransport(ws, handler.options.Limits))
+		})
+		httpSrv := &http.Server{Handler: mux}
+		if tlsCfg != nil {
+			ln = tls.NewListener(ln, tlsCfg)
+		}
+		go func() {
+			_ = httpSrv.Serve(ln)
+		}()
+
+		port := 0
+		if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
+			port = tcpAddr.Port
+		}
+		scheme := "ws"
+		if tlsCfg != nil {
+			scheme = "wss"
+		}
+		url := ""
+		if unixPath == "" {
+			url = fmt.Sprintf("%s://%s%s", scheme, ln.Addr().String(), wsPath)
+		}
+		return &Served{
+			Address:  ln.Addr().String(),
+			Port:     port,
+			UnixPath: unixPath,
+			URL:      url,
+			closeFn: func(ctx context.Context) error {
+				handler.CloseGracefully(ctx)
+				err := httpSrv.Shutdown(ctx)
+				if unixPath != "" {
+					_ = os.Remove(unixPath)
+				}
+				return err
+			},
+		}, nil
+	}
+
+	if tlsCfg != nil {
+		ln = tls.NewListener(ln, tlsCfg)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if tc, ok := conn.(*net.TCPConn); ok {
+				_ = tc.SetNoDelay(true)
+			}
+			go handler.serveTransport(newStreamTransport(conn, handler.options.Limits))
+		}
+	}()
+
+	port := 0
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
+		port = tcpAddr.Port
+	}
+	return &Served{
+		Address:  ln.Addr().String(),
+		Port:     port,
+		UnixPath: unixPath,
+		closeFn: func(ctx context.Context) error {
+			_ = ln.Close()
+			handler.CloseGracefully(ctx)
+			done := make(chan struct{})
+			go func() {
+				wg.Wait()
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+			if unixPath != "" {
+				_ = os.Remove(unixPath)
+			}
+			return nil
+		},
+	}, nil
+}
+
+type DialOptions struct {
+	Address      string
+	UnixPath     string
+	TLSConfig    *tls.Config
+	WebSocketURL string
+	Mode         Mode
+	BearerToken  string
+	Metadata     []Header
+	Limits       Limits
+	ChunkBytes   int
+}
+
+func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
+	if opts.WebSocketURL != "" {
+		var httpClient *http.Client
+		if opts.TLSConfig != nil {
+			httpClient = &http.Client{
+				Transport: &http.Transport{TLSClientConfig: opts.TLSConfig},
+			}
+		}
+		ws, _, err := websocket.Dial(ctx, opts.WebSocketURL, &websocket.DialOptions{
+			Subprotocols: []string{facts.CapnpWSSubprotocol},
+			HTTPClient:   httpClient,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return NewClient(newWebSocketTransport(ws, opts.Limits), opts), nil
+	}
+
+	var conn net.Conn
+	var err error
+	dialer := &net.Dialer{}
+	if opts.UnixPath != "" {
+		conn, err = dialer.DialContext(ctx, "unix", opts.UnixPath)
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", opts.Address)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetNoDelay(true)
+	}
+	if opts.TLSConfig != nil {
+		tlsCfg := opts.TLSConfig.Clone()
+		if tlsCfg.MinVersion == 0 {
+			tlsCfg.MinVersion = tls.VersionTLS13
+		}
+		if tlsCfg.ServerName == "" && !tlsCfg.InsecureSkipVerify && opts.Address != "" {
+			if host, _, splitErr := net.SplitHostPort(opts.Address); splitErr == nil {
+				tlsCfg.ServerName = host
+			}
+		}
+		tlsConn := tls.Client(conn, tlsCfg)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		conn = tlsConn
+	}
+	return NewClient(newStreamTransport(conn, opts.Limits), opts), nil
+}
