@@ -125,16 +125,19 @@
     "@acid-cat/catalog": "workspace:*",
     "@acid-cat/mcp-handshake": "workspace:*",
     "@acid-cat/spec-ts": "workspace:*",
-    "capnp-es": "catalog:",
     "ws": "catalog:",
     "yaml": "catalog:"
   },
   "peerDependencies": {
     "@effect/platform-node": "catalog:peers",
+    "capnp-es": "catalog:peers",
     "effect": "catalog:peers"
   },
   "peerDependenciesMeta": {
     "@effect/platform-node": {
+      "optional": true
+    },
+    "capnp-es": {
       "optional": true
     }
   },
@@ -146,6 +149,7 @@
     "@effect/platform-node": "catalog:",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
+    "capnp-es": "catalog:",
     "effect": "catalog:",
     "esbuild": "catalog:",
     "playwright": "catalog:",

@@ -7,7 +7,8 @@ import { coreSuite } from "@acid-cat/core-suite";
 
 import { httpHandler, mcpHandler, mcpHandshake, memoryAttachmentStore, refuse } from "../src/index.ts";
 import type { McpHandler } from "../src/index.ts";
-import { serve, serveCapnp, webhookDelivery } from "../src/node.ts";
+import { serve, webhookDelivery } from "../src/node.ts";
+import { serveCapnp } from "../src/node-capnp.ts";
 import type { Served } from "../src/node.ts";
 import { fileMarker } from "./file-marker.ts";
 import { CONTEXT_CALLER, CONTEXT_TOKEN, contextFixture, Holds, options, POLL, POLL_LEASE_MS, principalOf, requestContextOptions, Watchers, WEBHOOK_LIMITS } from "./fixture.ts";

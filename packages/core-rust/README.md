@@ -1,6 +1,6 @@
 # acid-cat-core
 
-`acid-cat-core` is the AcidCat core for Rust, published on crates.io. It serves your application's capabilities and events through the [MCP](../../spec/surfaces/mcp.md), [HTTP](../../spec/surfaces/http.md), [Cap'n Proto](../../spec/surfaces/capnp.md) (`capnp` module under the `native` feature) and [CLI](../../spec/surfaces/cli.md) surfaces, and to Rust code in the same process through the [Rust surface](../../spec/surfaces/rust.md). You declare everything in code, and the core writes the catalog from it. The core passes every `acid-cat conform` check for these four surfaces.
+`acid-cat-core` is the AcidCat core for Rust, published on crates.io. It serves your application's capabilities and events through the [MCP](../../spec/surfaces/mcp.md), [HTTP](../../spec/surfaces/http.md), [Cap'n Proto](../../spec/surfaces/capnp.md) (`capnp` module under the `capnp` feature, enabled by default; disable with `default-features = false, features = ["native"]`) and [CLI](../../spec/surfaces/cli.md) surfaces, and to Rust code in the same process through the [Rust surface](../../spec/surfaces/rust.md). You declare everything in code, and the core writes the catalog from it. The core passes every `acid-cat conform` check for these four surfaces.
 
 ```sh
 cargo add acid-cat-core

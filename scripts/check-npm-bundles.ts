@@ -7,8 +7,10 @@ import { isJsonObject, npmPackages, objectMember, parseObject, root, stringMembe
 const NODE_ONLY_PACKAGES: ReadonlySet<string> = new Set(["ws"]);
 const SKILL_PACKAGES: ReadonlySet<string> = new Set(["yaml"]);
 const SKILL_ENTRIES: ReadonlySet<string> = new Set(["./skills", "./Skill"]);
+const CAPNP_PACKAGES: ReadonlySet<string> = new Set(["capnp-es"]);
+const CAPNP_ENTRIES: ReadonlySet<string> = new Set(["./capnp", "./Capnp"]);
 
-const isNodeEntry = (entry: string) => entry === "./node" || /^\.\/Node[A-Z]/.test(entry);
+const isNodeEntry = (entry: string) => entry === "./node" || entry.startsWith("./node-") || /^\.\/Node[A-Z]/.test(entry);
 
 const packageOf = (input: string): string | undefined => input.match(/node_modules\/((?:@[^/]+\/)?[^/]+)\/(?!.*node_modules\/)/)?.[1];
 
@@ -24,6 +26,7 @@ async function problemsOf(directory: string, entry: string, file: string): Promi
     return [...packages].flatMap((name) => {
       if (NODE_ONLY_PACKAGES.has(name)) return [`bundles ${name}, which runs only in Node.js`];
       if (SKILL_PACKAGES.has(name) && !SKILL_ENTRIES.has(entry)) return [`bundles ${name}, which only the Node.js entries and the skill entries (${[...SKILL_ENTRIES].join(", ")}) may bundle`];
+      if (CAPNP_PACKAGES.has(name) && !CAPNP_ENTRIES.has(entry)) return [`bundles ${name}, which only the Node.js entries and the Cap'n Proto entries (${[...CAPNP_ENTRIES].join(", ")}) may bundle`];
       return [];
     });
   } catch (error) {

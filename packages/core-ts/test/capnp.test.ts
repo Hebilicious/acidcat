@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { defineApp, defineCapability, ok } from "../src/index.ts";
 import type { ToJsonSchema } from "../src/index.ts";
-import { connectCapnp, serveCapnp } from "../src/node.ts";
+import { connectCapnp, serveCapnp } from "../src/node-capnp.ts";
 
 const toJsonSchema: ToJsonSchema = (schema) => {
   if (!(schema instanceof z.ZodType)) throw new Error("Only Zod schemas.");

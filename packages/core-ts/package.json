@@ -25,7 +25,9 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./capnp": "./src/capnp.ts",
     "./node": "./src/node.ts",
+    "./node-capnp": "./src/node-capnp.ts",
     "./skills": "./src/skills.ts"
   },
   "publishConfig": {
@@ -35,9 +37,17 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
+      "./capnp": {
+        "types": "./dist/capnp.d.ts",
+        "default": "./dist/capnp.js"
+      },
       "./node": {
         "types": "./dist/node.d.ts",
         "default": "./dist/node.js"
+      },
+      "./node-capnp": {
+        "types": "./dist/node-capnp.d.ts",
+        "default": "./dist/node-capnp.js"
       },
       "./skills": {
         "types": "./dist/skills.d.ts",
@@ -49,9 +59,16 @@
     "@acid-cat/catalog": "workspace:*",
     "@acid-cat/mcp-handshake": "workspace:*",
     "@acid-cat/spec-ts": "workspace:*",
-    "capnp-es": "catalog:",
     "ws": "catalog:",
     "yaml": "catalog:"
+  },
+  "peerDependencies": {
+    "capnp-es": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "capnp-es": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@acid-cat/capnp-ts": "workspace:*",
@@ -60,6 +77,7 @@
     "@acid-cat/shared-ts": "workspace:*",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
+    "capnp-es": "catalog:",
     "esbuild": "catalog:",
     "graphql": "catalog:",
     "playwright": "catalog:",

@@ -505,6 +505,9 @@ importers:
       '@pothos/core':
         specifier: 'catalog:'
         version: 4.17.0(graphql@17.1.0)
+      capnp-es:
+        specifier: 'catalog:'
+        version: 0.0.17(typescript@7.0.2)
       capnweb:
         specifier: 'catalog:'
         version: 0.12.0
@@ -664,9 +667,6 @@ importers:
       '@acid-cat/spec-ts':
         specifier: workspace:*
         version: link:../spec-ts
-      capnp-es:
-        specifier: 'catalog:'
-        version: 0.0.17(typescript@7.0.2)
       ws:
         specifier: 'catalog:'
         version: 8.22.2
@@ -695,6 +695,9 @@ importers:
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.2
+      capnp-es:
+        specifier: 'catalog:'
+        version: 0.0.17(typescript@7.0.2)
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -765,9 +768,6 @@ importers:
       '@acid-cat/spec-ts':
         specifier: workspace:*
         version: link:../spec-ts
-      capnp-es:
-        specifier: 'catalog:'
-        version: 0.0.17(typescript@7.0.2)
       ws:
         specifier: 'catalog:'
         version: 8.22.2
@@ -793,6 +793,9 @@ importers:
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.2
+      capnp-es:
+        specifier: 'catalog:'
+        version: 0.0.17(typescript@7.0.2)
       esbuild:
         specifier: 'catalog:'
         version: 0.28.2

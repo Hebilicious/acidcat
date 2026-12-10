@@ -1,6 +1,6 @@
 # @acid-cat/core-ts
 
-`@acid-cat/core-ts` is an AcidCat core in plain TypeScript. You define capabilities and events once, and the package serves them through the TypeScript, HTTP, Cap'n Proto (`serveCapnp` / `connectCapnp` / `capnpClient`), MCP, CLI and WebMCP surfaces. It is one implementation of the [AcidCat specification](../../spec/README.md).
+`@acid-cat/core-ts` is an AcidCat core in plain TypeScript. You define capabilities and events once, and the package serves them through the TypeScript, HTTP, Cap'n Proto (opt-in `@acid-cat/core-ts/capnp` and `@acid-cat/core-ts/node-capnp` with optional peer `capnp-es`), MCP, CLI and WebMCP surfaces. It is one implementation of the [AcidCat specification](../../spec/README.md).
 
 Use it if you want AcidCat without Effect. A capability is an async function, and an event is an async iterable. Validate inputs with any [Standard Schema](https://standardschema.dev) library, such as Zod, Valibot or ArkType. The application writes its own catalog from its code.
 

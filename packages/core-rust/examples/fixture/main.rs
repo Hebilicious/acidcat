@@ -259,6 +259,7 @@ async fn main() {
             println!("{}", served.url());
             std::future::pending::<()>().await;
         }
+        #[cfg(feature = "capnp")]
         Some("serve-capnp") => {
             use acid_cat_core::capnp::{
                 AttachmentsOptions, AuthRefusal, AuthRequest, CapnpMode, ServeOptions, Server,
@@ -329,6 +330,7 @@ async fn main() {
             }
             std::future::pending::<()>().await;
         }
+        #[cfg(feature = "capnp")]
         Some("capnp-probe") => {
             use acid_cat_core::capnp::{CapnpMode, DialOptions, dial};
             use acid_cat_core::{Outcome, SubscribeOptions, bytes_stream, read_all_bytes};

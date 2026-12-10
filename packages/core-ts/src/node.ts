@@ -4,8 +4,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { connectCapnpTransportNode, serveCapnpNode } from "@acid-cat/shared-ts/capnp/node-transport";
-import type { NodeCapnpConnectOptions, NodeCapnpServed, NodeCapnpServeOptions } from "@acid-cat/shared-ts/capnp/node-transport";
 import { skillOf } from "@acid-cat/shared-ts/skill";
 import type { Skill } from "@acid-cat/shared-ts/skills";
 import { nodeServer, outgoingHeaders, portInUse, requestOf, router, servedAddress } from "@acid-cat/shared-ts/node-server";
@@ -14,26 +12,10 @@ import { attachNodeWebSockets, unixSocketWebSocket } from "@acid-cat/shared-ts/n
 import { ok } from "@acid-cat/spec-ts";
 import type { CallFailure, Result } from "@acid-cat/spec-ts";
 
-import { CapnpClient, capnpServerOptions } from "./capnp.ts";
-import type { CapnpClientOptions, CapnpOptions } from "./capnp.ts";
-import type { App } from "./app.ts";
-
 export { unixSocketWebSocket };
-export type { CustomListener, NodeCapnpConnectOptions, NodeCapnpServed, NodeCapnpServeOptions, TlsOptions };
+export type { CustomListener, TlsOptions };
 export { webhookDelivery } from "./webhook.ts";
 export type { WebhookOptions } from "./webhook.ts";
-
-export function serveCapnp<Context>(
-  app: App<Context>,
-  options: CapnpOptions<Context> & NodeCapnpServeOptions,
-): Promise<NodeCapnpServed> {
-  return serveCapnpNode(capnpServerOptions(app, options), options);
-}
-
-export async function connectCapnp(options: NodeCapnpConnectOptions & CapnpClientOptions): Promise<CapnpClient> {
-  const transport = await connectCapnpTransportNode(options);
-  return new CapnpClient(transport, options);
-}
 
 /**
  * The skill in a directory, for the `skills` of an application: each file below the directory, by its path from the

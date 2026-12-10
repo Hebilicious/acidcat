@@ -94,6 +94,7 @@ catalogs:
     vue: 3.5.45
   peers:
     "@effect/platform-node": ^4.0.0
+    capnp-es: ">=0.0.17"
     effect: ^4.0.0
     playwright: ^1.64.0
 
