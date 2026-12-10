@@ -45,8 +45,8 @@ export class StreamFrameDecoder extends RawStreamFrameDecoder {
 }
 
 /** Browser and WHATWG WebSocket binary transport adapter for `acidcat.capnp.v1`. */
-export function webSocketCapnpTransport(socket: BinaryWebSocketLike, limits?: CapnpLimits): CapnpConnectionTransport {
-  return createRawWebSocketTransport(socket, resolveCapnpLimits(limits), CAPNP_WS_CLOSE_CODES);
+export function webSocketCapnpTransport(socket: BinaryWebSocketLike, limits?: CapnpLimits, packed = false): CapnpConnectionTransport {
+  return createRawWebSocketTransport(socket, resolveCapnpLimits(limits), CAPNP_WS_CLOSE_CODES, packed);
 }
 
 export function memoryCapnpTransportPair(limits?: CapnpLimits): readonly [CapnpConnectionTransport, CapnpConnectionTransport] {

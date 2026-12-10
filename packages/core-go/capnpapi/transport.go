@@ -2,6 +2,7 @@ package capnpapi
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -50,15 +51,24 @@ type streamCodec struct {
 	wmu    sync.Mutex
 }
 
-func newStreamTransport(rwc io.ReadWriteCloser, limits Limits) rpc.Transport {
+func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed bool) rpc.Transport {
 	res := limits.resolved()
 	bw := bufio.NewWriter(rwc)
-	dec := capnp.NewDecoder(bufio.NewReader(rwc))
+	br := bufio.NewReader(rwc)
+	var enc *capnp.Encoder
+	var dec *capnp.Decoder
+	if packed {
+		enc = capnp.NewPackedEncoder(bw)
+		dec = capnp.NewPackedDecoder(br)
+	} else {
+		enc = capnp.NewEncoder(bw)
+		dec = capnp.NewDecoder(br)
+	}
 	dec.MaxMessageSize = uint64(res.MaxMessageBytes)
 	return transport.New(&streamCodec{
 		rwc:    rwc,
 		bw:     bw,
-		enc:    capnp.NewEncoder(bw),
+		enc:    enc,
 		dec:    dec,
 		limits: res,
 	})
@@ -89,25 +99,33 @@ func (c *streamCodec) Close() error {
 type wsCodec struct {
 	ws     *websocket.Conn
 	limits Limits
+	packed bool
 	wmu    sync.Mutex
 	ctx    context.Context
 	cancel context.CancelFunc
 }
 
-func newWebSocketTransport(ws *websocket.Conn, limits Limits) rpc.Transport {
+func newWebSocketTransport(ws *websocket.Conn, limits Limits, packed bool) rpc.Transport {
 	res := limits.resolved()
 	ws.SetReadLimit(int64(res.MaxMessageBytes))
 	ctx, cancel := context.WithCancel(context.Background())
 	return transport.New(&wsCodec{
 		ws:     ws,
 		limits: res,
+		packed: packed,
 		ctx:    ctx,
 		cancel: cancel,
 	})
 }
 
 func (c *wsCodec) Encode(msg *capnp.Message) error {
-	data, err := msg.Marshal()
+	var data []byte
+	var err error
+	if c.packed {
+		data, err = msg.MarshalPacked()
+	} else {
+		data, err = msg.Marshal()
+	}
 	if err != nil {
 		return err
 	}
@@ -129,7 +147,14 @@ func (c *wsCodec) Decode() (*capnp.Message, error) {
 		_ = c.ws.Close(websocket.StatusCode(facts.CapnpWSCloseMessageTooBig), "message exceeds limit")
 		return nil, fmt.Errorf("Cap'n Proto message exceeds %d bytes", c.limits.MaxMessageBytes)
 	}
-	msg, err := capnp.Unmarshal(data)
+	var msg *capnp.Message
+	if c.packed {
+		dec := capnp.NewPackedDecoder(bytes.NewReader(data))
+		dec.MaxMessageSize = uint64(c.limits.MaxMessageBytes)
+		msg, err = dec.Decode()
+	} else {
+		msg, err = capnp.Unmarshal(data)
+	}
 	if err != nil {
 		_ = c.ws.Close(websocket.StatusCode(facts.CapnpWSCloseProtocolError), "malformed Cap'n Proto frame")
 		return nil, err
@@ -150,6 +175,7 @@ type ServeOptions struct {
 	WebSocket      bool
 	WebSocketPath  string
 	AllowedOrigins func(origin string, r *http.Request) bool
+	Packed         bool
 }
 
 type Served struct {
@@ -211,7 +237,7 @@ func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
 			if err != nil {
 				return
 			}
-			handler.serveTransport(newWebSocketTransport(ws, handler.options.Limits))
+			handler.serveTransport(newWebSocketTransport(ws, handler.options.Limits, opts.Packed))
 		})
 		httpSrv := &http.Server{Handler: mux}
 		if tlsCfg != nil {
@@ -265,7 +291,7 @@ func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
 			if tc, ok := conn.(*net.TCPConn); ok {
 				_ = tc.SetNoDelay(true)
 			}
-			go handler.serveTransport(newStreamTransport(conn, handler.options.Limits))
+			go handler.serveTransport(newStreamTransport(conn, handler.options.Limits, opts.Packed))
 		}
 	}()
 
@@ -308,6 +334,7 @@ type DialOptions struct {
 	Metadata     []Header
 	Limits       Limits
 	ChunkBytes   int
+	Packed       bool
 }
 
 func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
@@ -325,7 +352,7 @@ func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		return NewClient(newWebSocketTransport(ws, opts.Limits), opts), nil
+		return NewClient(newWebSocketTransport(ws, opts.Limits, opts.Packed), opts), nil
 	}
 
 	var conn net.Conn
@@ -359,5 +386,5 @@ func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
 		}
 		conn = tlsConn
 	}
-	return NewClient(newStreamTransport(conn, opts.Limits), opts), nil
+	return NewClient(newStreamTransport(conn, opts.Limits, opts.Packed), opts), nil
 }

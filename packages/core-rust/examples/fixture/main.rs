@@ -267,6 +267,7 @@ async fn main() {
             };
             let mut unix_path: Option<std::path::PathBuf> = None;
             let mut ws_mode = false;
+            let mut packed = false;
             let mut idx = 1;
             while idx < args.len() {
                 if args[idx] == "--unix" && idx + 1 < args.len() {
@@ -274,6 +275,9 @@ async fn main() {
                     idx += 2;
                 } else if args[idx] == "--ws" {
                     ws_mode = true;
+                    idx += 1;
+                } else if args[idx] == "--packed" {
+                    packed = true;
                     idx += 1;
                 } else {
                     idx += 1;
@@ -316,6 +320,7 @@ async fn main() {
                 ServeOptions {
                     unix_path: unix_path.clone(),
                     websocket: ws_mode,
+                    packed,
                     ..Default::default()
                 },
             )
@@ -341,9 +346,11 @@ async fn main() {
                 _ => CapnpMode::Direct,
             };
             let token = args.get(3).cloned().unwrap_or_default();
+            let packed = args.iter().any(|arg| arg == "--packed");
             let mut opts = DialOptions {
                 mode,
                 bearer_token: token,
+                packed,
                 ..Default::default()
             };
             if endpoint.starts_with("ws://") || endpoint.starts_with("wss://") {

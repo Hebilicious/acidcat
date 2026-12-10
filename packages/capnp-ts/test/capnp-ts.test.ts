@@ -8,7 +8,7 @@ import {
   Return_Which,
 } from "capnp-es/capnp/rpc";
 
-import { decodeCapnpMessage, encodeCapnpFrame, memoryCapnpTransportPair, StreamFrameDecoder } from "../src/framing.ts";
+import { decodeCapnpMessage, encodeCapnpFrame, memoryCapnpTransportPair, packCapnpFrame, PackedStreamFrameDecoder, StreamFrameDecoder, unpackCapnpFrame } from "../src/framing.ts";
 import {
   initStructAtPtr,
   readRootStruct,
@@ -24,6 +24,32 @@ test("StreamFrameDecoder rejects frames exceeding maxMessageBytes before allocat
   view.setUint32(0, 0, true);
   view.setUint32(4, 100, true);
   assert.throws(() => decoder.push(header), /exceeds 64 bytes/u);
+});
+
+test("PackedStreamFrameDecoder round-trips byte-by-byte chunks and rejects oversized packed frames before allocation", () => {
+  const msg = new Message();
+  const root = initStructAtPtr(msg.initRoot(RpcMessage), new ObjectSize(64, 1));
+  utils.setText(0, "packed-stream-roundtrip-payload", root);
+  const unpacked = encodeCapnpFrame(msg);
+  const packed = packCapnpFrame(unpacked);
+  assert.ok(packed.byteLength < unpacked.byteLength, "packed frame should shrink zero-heavy message");
+  assert.deepEqual(unpackCapnpFrame(packed), unpacked);
+
+  const decoder = new PackedStreamFrameDecoder();
+  const combined = new Uint8Array(packed.byteLength * 2);
+  combined.set(packed, 0);
+  combined.set(packed, packed.byteLength);
+  const decoded: Uint8Array[] = [];
+  for (let i = 0; i < combined.byteLength; i++) {
+    decoded.push(...decoder.push(combined.subarray(i, i + 1)));
+  }
+  assert.equal(decoded.length, 2);
+  assert.deepEqual(decoded[0], unpacked);
+  assert.deepEqual(decoded[1], unpacked);
+
+  const bomb = new Uint8Array([0x10, 100, 0x00, 200]);
+  const bounded = new PackedStreamFrameDecoder(64);
+  assert.throws(() => bounded.push(bomb), /exceeds 64 bytes/u);
 });
 
 test("RpcConnection supports 1-RTT promise pipelining and releases exported capabilities cleanly", async () => {

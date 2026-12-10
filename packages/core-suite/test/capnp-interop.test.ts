@@ -64,15 +64,15 @@ async function startFixtureServer(bin: string, args: readonly string[]): Promise
   };
 }
 
-async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", token: string): Promise<void> {
+async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", token: string, packed = false): Promise<void> {
   const connectOpts = endpoint.startsWith("ws://") || endpoint.startsWith("wss://")
-    ? { websocketUrl: endpoint }
+    ? { websocketUrl: endpoint, packed }
     : endpoint.startsWith("unix://")
-      ? { unixPath: endpoint.slice("unix://".length) }
+      ? { unixPath: endpoint.slice("unix://".length), packed }
       : (() => {
           const bare = endpoint.replace(/^capnp:\/\//u, "");
           const idx = bare.lastIndexOf(":");
-          return { host: bare.slice(0, idx), port: Number(bare.slice(idx + 1)) };
+          return { host: bare.slice(0, idx), port: Number(bare.slice(idx + 1)), packed };
         })();
 
   const transport = await connectCapnpTransportNode(connectOpts);
@@ -108,6 +108,15 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
       attachments: { store: memoryAttachmentStore() },
       hostname: "127.0.0.1",
       port: 0,
+    });
+    const tsTcpPacked = await serveCapnp(tsFixture, {
+      ...tsFixtureOptions(),
+      target: "api",
+      mode: "direct",
+      attachments: { store: memoryAttachmentStore() },
+      hostname: "127.0.0.1",
+      port: 0,
+      packed: true,
     });
     const tsWs = await serveCapnp(tsFixture, {
       ...tsFixtureOptions(),
@@ -149,47 +158,73 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
         port: 0,
       }).pipe(Scope.provide(effectScope)),
     );
+    const effectTcpPacked = await Effect.runPromise(
+      NodeCapnp.serve(effectFixture, sharedEffectLayer, {
+        target: "api",
+        mode: "direct",
+        attachments: { store: CoreEffect.Session.memoryAttachmentStore() },
+        hostname: "127.0.0.1",
+        port: 0,
+        packed: true,
+      }).pipe(Scope.provide(effectScope)),
+    );
 
     const goTcp = await startFixtureServer(goBin, ["serve-capnp"]);
+    const goTcpPacked = await startFixtureServer(goBin, ["serve-capnp", "--packed"]);
     const goWs = await startFixtureServer(goBin, ["serve-capnp", "--ws"]);
+    const goWsPacked = await startFixtureServer(goBin, ["serve-capnp", "--ws", "--packed"]);
     const goUnix = await startFixtureServer(goBin, ["serve-capnp", "--unix", join(workDir, "go.sock")]);
 
     const rustTcp = await startFixtureServer(rustBin, ["serve-capnp"]);
+    const rustTcpPacked = await startFixtureServer(rustBin, ["serve-capnp", "--packed"]);
     const rustWs = await startFixtureServer(rustBin, ["serve-capnp", "--ws"]);
+    const rustWsPacked = await startFixtureServer(rustBin, ["serve-capnp", "--ws", "--packed"]);
     const rustUnix = await startFixtureServer(rustBin, ["serve-capnp", "--unix", join(workDir, "rust.sock")]);
 
     try {
-      const targets: ReadonlyArray<{ readonly label: string; readonly endpoint: string; readonly mode: "gate" | "direct"; readonly token: string }> = [
+      const targets: ReadonlyArray<{ readonly label: string; readonly endpoint: string; readonly mode: "gate" | "direct"; readonly token: string; readonly packed?: boolean }> = [
         { label: "core-ts TCP+Gate", endpoint: tsTcp.address, mode: "gate", token: "conform-token" },
+        { label: "core-ts TCP+Direct+Packed", endpoint: tsTcpPacked.address, mode: "direct", token: "", packed: true },
         { label: "core-ts WS+Direct", endpoint: tsWs.url ?? "", mode: "direct", token: "" },
         { label: "core-ts Unix+Direct", endpoint: `unix://${tsUnixPath}`, mode: "direct", token: "" },
         { label: "core-effect TCP+Gate", endpoint: effectTcp.address, mode: "gate", token: "conform-token" },
+        { label: "core-effect TCP+Direct+Packed", endpoint: effectTcpPacked.address, mode: "direct", token: "", packed: true },
         { label: "core-go TCP+Gate", endpoint: goTcp.endpoint, mode: "gate", token: "conform-token" },
+        { label: "core-go TCP+Gate+Packed", endpoint: goTcpPacked.endpoint, mode: "gate", token: "conform-token", packed: true },
         { label: "core-go WS+Direct", endpoint: goWs.endpoint, mode: "direct", token: "" },
+        { label: "core-go WS+Direct+Packed", endpoint: goWsPacked.endpoint, mode: "direct", token: "", packed: true },
         { label: "core-go Unix+Direct", endpoint: goUnix.endpoint, mode: "direct", token: "" },
         { label: "core-rust TCP+Gate", endpoint: rustTcp.endpoint, mode: "gate", token: "conform-token" },
+        { label: "core-rust TCP+Gate+Packed", endpoint: rustTcpPacked.endpoint, mode: "gate", token: "conform-token", packed: true },
         { label: "core-rust WS+Direct", endpoint: rustWs.endpoint, mode: "direct", token: "" },
+        { label: "core-rust WS+Direct+Packed", endpoint: rustWsPacked.endpoint, mode: "direct", token: "", packed: true },
         { label: "core-rust Unix+Direct", endpoint: rustUnix.endpoint, mode: "direct", token: "" },
       ];
 
       for (const target of targets) {
-        await probeWithTsClient(target.endpoint, target.mode, target.token);
-        const goOut = await runBinary(goBin, ["capnp-probe", target.endpoint, target.mode, target.token]);
+        const extra = target.packed === true ? ["--packed"] : [];
+        await probeWithTsClient(target.endpoint, target.mode, target.token, target.packed === true);
+        const goOut = await runBinary(goBin, ["capnp-probe", target.endpoint, target.mode, target.token, ...extra]);
         assert.equal(goOut, "OK", `Go client failed against ${target.label}`);
-        const rustOut = await runBinary(rustBin, ["capnp-probe", target.endpoint, target.mode, target.token]);
+        const rustOut = await runBinary(rustBin, ["capnp-probe", target.endpoint, target.mode, target.token, ...extra]);
         assert.equal(rustOut, "OK", `Rust client failed against ${target.label}`);
       }
     } finally {
       await Promise.all([
         tsTcp.close(),
+        tsTcpPacked.close(),
         tsWs.close(),
         tsUnix.close(),
         Effect.runPromise(Scope.close(effectScope, Exit.void)),
         goTcp.stop(),
+        goTcpPacked.stop(),
         goWs.stop(),
+        goWsPacked.stop(),
         goUnix.stop(),
         rustTcp.stop(),
+        rustTcpPacked.stop(),
         rustWs.stop(),
+        rustWsPacked.stop(),
         rustUnix.stop(),
       ]);
     }

@@ -571,3 +571,5 @@ With `default-features = false`, the crate exposes `App`, `Application`, `Sessio
 `moon run core-rust:test` runs the tests. It needs `pnpm install` at the repository root, and `openssl`. The tests run `acid-cat conform` against the fixture through every protocol surface, including poll and webhook delivery, the skills of the MCP surface, and a command line that forwards each capability and event to a server. `moon run core-rust:wasm` checks the `wasm32-unknown-unknown` build and runs the portable tests with `--no-default-features`.
 
 The heartbeats, poll leases and webhook timers (lifetimes, retries and the wait for each answer) use the clock of Tokio. A test pauses it with `#[tokio::test(start_paused = true)]` and moves it with `tokio::time::advance`, or lets Tokio move it to the next timer when every task waits.
+
+Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
