@@ -29,6 +29,54 @@ pub(crate) type BoxedWrite = Pin<Box<dyn AsyncWrite + Send>>;
 
 pub type OriginFilter = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
+pub fn tls_server_config_tls13(
+    cert_pem: impl AsRef<[u8]>,
+    key_pem: impl AsRef<[u8]>,
+) -> io::Result<Arc<rustls::ServerConfig>> {
+    let mut cert_reader = io::Cursor::new(cert_pem.as_ref());
+    let certs: Vec<_> = rustls_pemfile::certs(&mut cert_reader)
+        .collect::<Result<_, _>>()
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+    if certs.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "no PEM certificates found",
+        ));
+    }
+    let mut key_reader = io::Cursor::new(key_pem.as_ref());
+    let key = rustls_pemfile::private_key(&mut key_reader)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no PEM private key found"))?;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+    Ok(Arc::new(config))
+}
+
+pub fn tls_client_config_tls13(extra_roots_pem: &[&[u8]]) -> io::Result<Arc<rustls::ClientConfig>> {
+    let mut roots = rustls::RootCertStore::empty();
+    for pem in extra_roots_pem {
+        let mut reader = io::Cursor::new(*pem);
+        for cert in rustls_pemfile::certs(&mut reader) {
+            let cert = cert.map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+            roots
+                .add(cert)
+                .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+        }
+    }
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
 pub struct ServeOptions {
     pub address: String,
     pub unix_path: Option<PathBuf>,

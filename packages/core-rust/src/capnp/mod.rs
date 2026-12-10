@@ -15,7 +15,10 @@ use crate::facts_generated::capnp_facts;
 
 pub use client::{ActiveCall, Client, Subscription};
 pub use server::Server;
-pub use transport::{DialOptions, ServeOptions, Served, dial, serve};
+pub use transport::{
+    DialOptions, ServeOptions, Served, dial, serve, tls_client_config_tls13,
+    tls_server_config_tls13,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CapnpMode {
