@@ -37,13 +37,13 @@ tasks:
   self-test:
     deps: ["test-programs"]
     description: "Run broken-fixture self-tests for acid-cat conform and core-suite, plus core-suite CLI flag validation."
-    command: "node"
-    args: ["--test", "test/conform-self.test.ts"]
+    script: 'node --test --test-concurrency=1 ${SELF_TEST_SHARD:+--test-shard="$SELF_TEST_SHARD"} test/conform-self-call-cancellation.test.ts test/conform-self-event-cancellation.test.ts test/conform-self-cli.test.ts test/conform-self-isolated.test.ts'
     inputs:
+      - "$SELF_TEST_SHARD"
       - "src/**/*.ts"
       - "test/broken-fixture*.ts"
       - "test/bundled-program.ts"
-      - "test/conform-self.test.ts"
+      - "test/conform-self*.ts"
       - "/model/lifecycle/*.tla"
       - "/packages/cli/src/**/*.ts"
       - "/packages/cli/conformance/*.acidcat.json"

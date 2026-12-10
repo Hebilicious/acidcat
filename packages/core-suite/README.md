@@ -41,7 +41,7 @@ const checks = await coreSuite({
 | Task | What it runs |
 | --- | --- |
 | `moon run core-suite:test-programs` | Bundles `src/main.ts` and `test/broken-fixture-program.ts` into `.out/programs/` |
-| `moon run core-suite:self-test` | Runs `test/conform-self.test.ts` (broken-fixture self-tests and `core-suite` flag validation) |
+| `moon run core-suite:self-test` | Runs `test/conform-self-*.test.ts` (broken-fixture self-tests and `core-suite` flag validation) |
 | `moon run core-suite:generate-conform` | Runs `test/generate-conform.test.ts` (four-core generated code through `acid-cat conform`) |
 | `moon run core-suite:test` | Runs both `self-test` and `generate-conform` |
 | `moon run core-suite:typecheck` | Type-checks `src/` and `test/` |
