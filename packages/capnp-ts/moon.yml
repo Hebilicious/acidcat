@@ -12,7 +12,7 @@ tasks:
   test:
     description: "Test Cap'n Proto framing limits and Level 1 two-party RPC."
     command: "node"
-    args: ["--test", "test/"]
+    args: ["--test", "--test-timeout=15000", "test/"]
     inputs: ["src/**/*.ts", "test/**/*.ts"]
 
   typecheck:
