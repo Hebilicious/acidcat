@@ -10,18 +10,20 @@ toolchains:
 
 tasks:
   generate:
-    description: "Write the declarations and types of each core from the catalog."
-    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs && acid-cat generate catalog/aircon.acidcat.json --core go --out core-go/catalog/catalog_generated.go"
+    description: "Write the declarations and types of each core and Cap'n Proto from the catalog."
+    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs && acid-cat generate catalog/aircon.acidcat.json --core go --out core-go/catalog/catalog_generated.go && acid-cat generate catalog/aircon.acidcat.json --capnp --out catalog/aircon.capnp"
     deps: ["acid-cat:render-catalogs"]
     options:
       runInCI: false
       cache: false
 
   check-generated:
-    description: "Check that the declarations of each core match the catalog."
-    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs --check && acid-cat generate catalog/aircon.acidcat.json --core go --out core-go/catalog/catalog_generated.go --check"
+    description: "Check that the declarations of each core and Cap'n Proto match the catalog."
+    script: "acid-cat generate catalog/aircon.acidcat.json --core effect --out core-effect/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts --check && acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs --check && acid-cat generate catalog/aircon.acidcat.json --core go --out core-go/catalog/catalog_generated.go --check && acid-cat generate catalog/aircon.acidcat.json --capnp --out catalog/aircon.capnp --check"
     inputs:
       - "catalog/aircon.acidcat.json"
+      - "catalog/aircon.capnp"
+      - "catalog/aircon.capnp.lock.json"
       - "core-effect/catalog.generated.ts"
       - "core-ts/catalog.generated.ts"
       - "core-rust/src/catalog.generated.rs"

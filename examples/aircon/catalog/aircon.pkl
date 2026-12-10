@@ -41,7 +41,7 @@ targets {
   }
   ["api"] {
     description = "Home-automation systems and scripts."
-    surfaces { "http" }
+    surfaces { "http"; "capnp" }
   }
 }
 

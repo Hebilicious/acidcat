@@ -89,10 +89,31 @@ tasks:
       - "/packages/core-rust/Cargo.toml"
       - "/packages/core-rust/Cargo.lock"
 
+  capnp-interop:
+    description: "Run cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients against core-ts, core-effect, core-go, and core-rust over TCP, Unix, and WebSocket."
+    command: "node"
+    args: ["--test", "test/capnp-interop.test.ts"]
+    inputs:
+      - "test/capnp-interop.test.ts"
+      - "/schemas/acidcat.capnp"
+      - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/shared-ts/src/**/*.ts"
+      - "/packages/core-ts/src/**/*.ts"
+      - "/packages/core-ts/test/fixture*.ts"
+      - "/packages/core-effect/src/**/*.ts"
+      - "/packages/core-effect/test/fixture*.ts"
+      - "/packages/core-go/**/*.go"
+      - "/packages/core-go/go.mod"
+      - "/packages/core-go/go.sum"
+      - "/packages/core-rust/src/**/*.rs"
+      - "/packages/core-rust/examples/fixture/main.rs"
+      - "/packages/core-rust/Cargo.toml"
+      - "/packages/core-rust/Cargo.lock"
+
   test:
-    description: "Run all core-suite self-tests and generated-code conformance tests."
+    description: "Run all core-suite self-tests, Cap'n Proto interop matrix, and generated-code conformance tests."
     command: "noop"
-    deps: ["self-test", "generate-conform"]
+    deps: ["self-test", "capnp-interop", "generate-conform"]
 
   typecheck:
     description: "Type-check the sources and tests."

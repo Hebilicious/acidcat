@@ -480,7 +480,8 @@ export const application = {
   "targets": {
     "api": {
       "surfaces": [
-        "http"
+        "http",
+        "capnp"
       ],
       "description": "Home-automation systems and scripts."
     },

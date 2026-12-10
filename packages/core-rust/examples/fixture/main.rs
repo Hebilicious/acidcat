@@ -58,7 +58,7 @@ fn context_fixture() -> Arc<Application<RequestContext>> {
     App::new()
         .title("AcidCat per-request context fixture")
         .target("mcp", ["mcp"])
-        .target("api", ["http"])
+        .target("api", ["http", "capnp"])
         .capability(
             acid_cat_core::Capability::<RequestContext>::new(
                 "fixture.context",
@@ -258,6 +258,138 @@ async fn main() {
                 .expect("the server starts");
             println!("{}", served.url());
             std::future::pending::<()>().await;
+        }
+        Some("serve-capnp") => {
+            use acid_cat_core::capnp::{
+                AttachmentsOptions, AuthRefusal, AuthRequest, CapnpMode, ServeOptions, Server,
+                ServerOptions, serve,
+            };
+            let mut unix_path: Option<std::path::PathBuf> = None;
+            let mut ws_mode = false;
+            let mut idx = 1;
+            while idx < args.len() {
+                if args[idx] == "--unix" && idx + 1 < args.len() {
+                    unix_path = Some(std::path::PathBuf::from(&args[idx + 1]));
+                    idx += 2;
+                } else if args[idx] == "--ws" {
+                    ws_mode = true;
+                    idx += 1;
+                } else {
+                    idx += 1;
+                }
+            }
+            let mode = if unix_path.is_some() || ws_mode {
+                CapnpMode::Direct
+            } else {
+                CapnpMode::Gate
+            };
+            let ctx = context.clone();
+            let capnp_srv = Server::new(
+                app.clone(),
+                ServerOptions {
+                    target: "api".to_string(),
+                    mode,
+                    context: Some(context.clone()),
+                    authenticate: Some(Arc::new(move |req: AuthRequest| {
+                        let c = ctx.clone();
+                        Box::pin(async move {
+                            if req.bearer_token != "conform-token" {
+                                Err(AuthRefusal {
+                                    status: 401,
+                                    message: "Invalid token.".to_string(),
+                                })
+                            } else {
+                                Ok(c)
+                            }
+                        })
+                    })),
+                    attachments: Some(AttachmentsOptions {
+                        store: Some(Arc::new(MemoryAttachmentStore::new())),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            );
+            let served = serve(
+                capnp_srv,
+                ServeOptions {
+                    unix_path: unix_path.clone(),
+                    websocket: ws_mode,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("the capnp server starts");
+            if let Some(ref p) = unix_path {
+                println!("unix://{}", p.display());
+            } else if let Some(ref url) = served.url {
+                println!("{url}");
+            } else {
+                println!("capnp://{}", served.address);
+            }
+            std::future::pending::<()>().await;
+        }
+        Some("capnp-probe") => {
+            use acid_cat_core::capnp::{CapnpMode, DialOptions, dial};
+            use acid_cat_core::{Outcome, SubscribeOptions, bytes_stream, read_all_bytes};
+            use tokio_util::sync::CancellationToken;
+            let endpoint = args.get(1).cloned().expect("endpoint");
+            let mode = match args.get(2).map(String::as_str) {
+                Some("gate") => CapnpMode::Gate,
+                _ => CapnpMode::Direct,
+            };
+            let token = args.get(3).cloned().unwrap_or_default();
+            let mut opts = DialOptions {
+                mode,
+                bearer_token: token,
+                ..Default::default()
+            };
+            if endpoint.starts_with("ws://") || endpoint.starts_with("wss://") {
+                opts.websocket_url = Some(endpoint.clone());
+            } else if let Some(p) = endpoint.strip_prefix("unix://") {
+                opts.unix_path = Some(std::path::PathBuf::from(p));
+            } else {
+                opts.address = Some(endpoint.trim_start_matches("capnp://").to_string());
+            }
+            let client = dial(opts).await.expect("dial");
+            let cancel = CancellationToken::new();
+            let out = client
+                .invoke("fixture.echo", json!({"text": "from-rust"}), &cancel)
+                .await;
+            assert_eq!(out, Outcome::Value(json!({"text": "from-rust"})));
+            let mut sub = client
+                .subscribe(
+                    "fixture.ticks",
+                    json!({"count": 3}),
+                    SubscribeOptions::default(),
+                )
+                .await
+                .expect("subscribe");
+            let mut count = 0;
+            while let Some(item) = sub.next().await {
+                item.expect("occ");
+                count += 1;
+            }
+            assert_eq!(count, 3);
+            let payload = b"rust-client-interop-attachment-payload".to_vec();
+            let meta = client
+                .register_attachment(
+                    "probe.txt",
+                    "text/plain",
+                    None,
+                    bytes_stream(payload.clone()),
+                )
+                .await
+                .expect("register");
+            let opened = client.open_attachment(&meta.handle).await.expect("open");
+            let got = read_all_bytes(opened.body).await.expect("read");
+            assert_eq!(got.as_ref(), payload.as_slice());
+            client
+                .release_attachment(&meta.handle)
+                .await
+                .expect("release");
+            client.close().await;
+            println!("OK");
         }
         Some("serve-stop") => {
             use acid_cat_core::http::{HttpOptions, HttpSurface};

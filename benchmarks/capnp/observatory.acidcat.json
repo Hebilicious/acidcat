@@ -1,0 +1,478 @@
+{
+  "acidcat": "0.1",
+  "title": "Observatory benchmark catalog",
+  "targets": {
+    "api": {
+      "surfaces": [
+        "http",
+        "capnp"
+      ]
+    }
+  },
+  "$defs": {
+    "AlignmentMode": {
+      "enum": [
+        "altAz",
+        "polar",
+        "germanPolar"
+      ],
+      "type": "string"
+    },
+    "DeviceState": {
+      "enum": [
+        "disconnected",
+        "connected",
+        "ready",
+        "faulted"
+      ],
+      "type": "string"
+    },
+    "EquatorialCoordinate": {
+      "additionalProperties": false,
+      "properties": {
+        "declination": {
+          "type": "number"
+        },
+        "rightAscension": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "declination",
+        "rightAscension"
+      ],
+      "type": "object"
+    },
+    "Filter": {
+      "enum": [
+        "L",
+        "R",
+        "G",
+        "B",
+        "Ha",
+        "Hb",
+        "SII",
+        "OIII"
+      ],
+      "type": "string"
+    },
+    "GeographicCoordinate": {
+      "additionalProperties": false,
+      "properties": {
+        "elevation": {
+          "type": "number"
+        },
+        "latitude": {
+          "type": "number"
+        },
+        "longitude": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "elevation",
+        "latitude",
+        "longitude"
+      ],
+      "type": "object"
+    },
+    "HorizontalCoordinate": {
+      "additionalProperties": false,
+      "properties": {
+        "altitude": {
+          "type": "number"
+        },
+        "azimuth": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "altitude",
+        "azimuth"
+      ],
+      "type": "object"
+    },
+    "MountCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "supportsAxisRate": {
+          "type": "boolean"
+        },
+        "supportsEquatorialCoordinate": {
+          "type": "boolean"
+        },
+        "supportsGuideRate": {
+          "type": "boolean"
+        },
+        "supportsHoming": {
+          "type": "boolean"
+        },
+        "supportsHorizontalCoordinate": {
+          "type": "boolean"
+        },
+        "supportsLimits": {
+          "type": "boolean"
+        },
+        "supportsParking": {
+          "type": "boolean"
+        },
+        "supportsPierSide": {
+          "type": "boolean"
+        },
+        "supportsPointingModel": {
+          "type": "boolean"
+        },
+        "supportsPulseGuiding": {
+          "type": "boolean"
+        },
+        "supportsSlewByEquatorial": {
+          "type": "boolean"
+        },
+        "supportsSlewByHorizontal": {
+          "type": "boolean"
+        },
+        "supportsSlewToEquatorial": {
+          "type": "boolean"
+        },
+        "supportsSlewToHorizontal": {
+          "type": "boolean"
+        },
+        "supportsSyncToEquatorial": {
+          "type": "boolean"
+        },
+        "supportsSyncToHorizontal": {
+          "type": "boolean"
+        },
+        "supportsTrackingRates": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "supportsAxisRate",
+        "supportsEquatorialCoordinate",
+        "supportsGuideRate",
+        "supportsHoming",
+        "supportsHorizontalCoordinate",
+        "supportsLimits",
+        "supportsParking",
+        "supportsPierSide",
+        "supportsPointingModel",
+        "supportsPulseGuiding",
+        "supportsSlewByEquatorial",
+        "supportsSlewByHorizontal",
+        "supportsSlewToEquatorial",
+        "supportsSlewToHorizontal",
+        "supportsSyncToEquatorial",
+        "supportsSyncToHorizontal",
+        "supportsTrackingRates"
+      ],
+      "type": "object"
+    },
+    "MountLimits": {
+      "additionalProperties": false,
+      "properties": {
+        "maximumAltitude": {
+          "type": "number"
+        },
+        "minimumAltitude": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "maximumAltitude",
+        "minimumAltitude"
+      ],
+      "type": "object"
+    },
+    "MountStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "alignmentMode": {
+          "$ref": "#/$defs/AlignmentMode"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/MountCapabilities"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "equatorial": {
+          "$ref": "#/$defs/EquatorialCoordinate"
+        },
+        "geographic": {
+          "$ref": "#/$defs/GeographicCoordinate"
+        },
+        "horizontal": {
+          "$ref": "#/$defs/HorizontalCoordinate"
+        },
+        "limits": {
+          "$ref": "#/$defs/MountLimits"
+        },
+        "parked": {
+          "type": "boolean"
+        },
+        "pierSide": {
+          "$ref": "#/$defs/PierSide"
+        },
+        "slewing": {
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/DeviceState"
+        },
+        "timestamp": {
+          "type": "integer"
+        },
+        "tracking": {
+          "type": "boolean"
+        },
+        "trackingRate": {
+          "$ref": "#/$defs/TrackingRate"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "alignmentMode",
+        "capabilities",
+        "connected",
+        "equatorial",
+        "geographic",
+        "horizontal",
+        "limits",
+        "parked",
+        "pierSide",
+        "slewing",
+        "state",
+        "timestamp",
+        "tracking",
+        "trackingRate",
+        "uid"
+      ],
+      "type": "object"
+    },
+    "Observation": {
+      "additionalProperties": false,
+      "properties": {
+        "dec": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "ra": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "dec",
+        "name",
+        "ra"
+      ],
+      "type": "object"
+    },
+    "PierSide": {
+      "enum": [
+        "east",
+        "west"
+      ],
+      "type": "string"
+    },
+    "Priority": {
+      "enum": [
+        "critical",
+        "high",
+        "normal",
+        "low"
+      ],
+      "type": "string"
+    },
+    "Step": {
+      "additionalProperties": false,
+      "properties": {
+        "completedAt": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "onAttempt": {
+          "type": "integer"
+        },
+        "parentUid": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/StepStatus"
+        },
+        "uid": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "createdAt",
+        "name",
+        "onAttempt",
+        "parentUid",
+        "status",
+        "uid",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "StepStatus": {
+      "enum": [
+        "pending",
+        "inProgress",
+        "cancelled",
+        "completed",
+        "failed"
+      ],
+      "type": "string"
+    },
+    "Task": {
+      "additionalProperties": false,
+      "properties": {
+        "duration": {
+          "type": "integer"
+        },
+        "executeAt": {
+          "type": "integer"
+        },
+        "filter": {
+          "$ref": "#/$defs/Filter"
+        },
+        "name": {
+          "type": "string"
+        },
+        "observation": {
+          "$ref": "#/$defs/Observation"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "duration",
+        "executeAt",
+        "filter",
+        "name",
+        "observation",
+        "uid"
+      ],
+      "type": "object"
+    },
+    "Topic": {
+      "enum": [
+        "default"
+      ],
+      "type": "string"
+    },
+    "TrackingRate": {
+      "enum": [
+        "sidereal",
+        "solar",
+        "lunar",
+        "king"
+      ],
+      "type": "string"
+    }
+  },
+  "capabilities": {
+    "mount.status.get": {
+      "description": "Read the current status snapshot of a telescope mount.",
+      "audience": [
+        "api"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "$ref": "#/$defs/MountStatus"
+      }
+    },
+    "task.enqueue": {
+      "description": "Enqueue an observation task on a topic with a priority.",
+      "audience": [
+        "api"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "priority": {
+            "$ref": "#/$defs/Priority"
+          },
+          "task": {
+            "$ref": "#/$defs/Task"
+          },
+          "topic": {
+            "$ref": "#/$defs/Topic"
+          }
+        },
+        "required": [
+          "priority",
+          "task",
+          "topic"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "events": {
+    "step.changed": {
+      "description": "A step changed status or metadata.",
+      "audience": [
+        "api"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "parentUid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "parentUid"
+        ],
+        "type": "object"
+      },
+      "payload": {
+        "$ref": "#/$defs/Step"
+      }
+    }
+  }
+}

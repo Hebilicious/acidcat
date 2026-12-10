@@ -249,6 +249,9 @@ const conformCommand = Command.make(
       Flag.optional,
     ),
     http: url("http", "The base URL of the HTTP API, before /capabilities"),
+    capnp: url("capnp", "The address of the Cap'n Proto surface (capnp://host:port, unix:///path, or ws://host:port/path)"),
+    capnpMode: url("capnp-mode", "Cap'n Proto bootstrap mode: direct or gate (default: direct)"),
+    capnpToken: url("capnp-token", "Bearer token for Gate.authenticate when --capnp-mode=gate"),
     cli: url("cli", "The command that starts the command line, for example \"node fixture-cli.ts\""),
     webmcp: url("webmcp", "The URL of a web page that serves the app target. It runs in Chromium, through Playwright"),
     stopServer: url(
@@ -316,6 +319,11 @@ const conformCommand = Command.make(
             maxSubscriptions: optionalInt(options.webhookMaxSubscriptions),
           }
         : undefined;
+    const capnpModeRaw = value(options.capnpMode);
+    if (capnpModeRaw !== undefined && capnpModeRaw !== "gate" && capnpModeRaw !== "direct") {
+      yield* Console.error(`Invalid --capnp-mode value "${capnpModeRaw}": expected "direct" or "gate".`);
+      return yield* fail;
+    }
     const results = yield* Effect.promise(async () => {
       const { conform } = await import("./conform/index.ts");
       return conform({
@@ -326,6 +334,9 @@ const conformCommand = Command.make(
         mcpStdioTextOnly: words(options.mcpStdioTextOnly),
         mcpHeartbeatMs: optionalInt(options.mcpHeartbeatMs),
         http: value(options.http),
+        capnp: value(options.capnp),
+        capnpMode: capnpModeRaw,
+        capnpToken: value(options.capnpToken),
         cli: words(options.cli),
         webmcp: value(options.webmcp),
         serverStop: words(options.stopServer),
@@ -338,7 +349,7 @@ const conformCommand = Command.make(
       });
     });
     if (results.length === 0) {
-      yield* Console.error("Give at least one surface: --mcp, --mcp-stdio, --mcp-text-only, --mcp-stdio-text-only, --http, --cli, --webmcp or --stop-server.");
+      yield* Console.error("Give at least one surface: --mcp, --mcp-stdio, --mcp-text-only, --mcp-stdio-text-only, --http, --capnp, --cli, --webmcp or --stop-server.");
       return yield* fail;
     }
     const failed = results.filter((result) => !result.passed).length;

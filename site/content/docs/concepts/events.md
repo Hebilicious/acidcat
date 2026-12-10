@@ -122,10 +122,11 @@ A problem in the source of the event is not a call failure. Put it in the payloa
 | CLI | `watch <id>` writes one line of JSON for each occurrence. In the air conditioner, the alias `follow` does the same |
 | MCP | The MCP events extension: push, poll and webhook delivery |
 | HTTP | `POST {base}/events/{id}` gives a stream of server-sent events; `GET {base}/events` with `Upgrade: websocket` multiplexes subscriptions on one WebSocket connection |
+| Cap'n Proto | `Session.subscribe` pushes occurrences to a client `EventSink` capability with a bounded slow-client ring buffer |
 | TypeScript | An event handle gives an async iterable |
 | WebMCP | None. The page follows events through the TypeScript surface |
 
 ## Read more
 
 - [Events](/spec/events/) in the specification: subscribing, ending, slow clients and resuming.
-- The events section of each surface: [CLI](/spec/surfaces/cli/#events), [MCP](/spec/surfaces/mcp/#events), [HTTP](/spec/surfaces/http/#events), [programmatic](/spec/surfaces/programmatic/#event-handles), [TypeScript](/spec/surfaces/typescript/#event-handles), [Rust](/spec/surfaces/rust/#event-handles), [Go](/spec/surfaces/go/#event-handles).
+- The events section of each surface: [CLI](/spec/surfaces/cli/#events), [MCP](/spec/surfaces/mcp/#events), [HTTP](/spec/surfaces/http/#events), [Cap'n Proto](/spec/surfaces/capnp/#events), [programmatic](/spec/surfaces/programmatic/#event-handles), [TypeScript](/spec/surfaces/typescript/#event-handles), [Rust](/spec/surfaces/rust/#event-handles), [Go](/spec/surfaces/go/#event-handles).

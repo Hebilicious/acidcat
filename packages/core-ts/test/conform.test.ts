@@ -5,9 +5,9 @@ import { conform } from "@acid-cat/cli";
 import type { Check } from "@acid-cat/cli";
 import { coreSuite } from "@acid-cat/core-suite";
 
-import { httpHandler, mcpHandler, mcpHandshake, memoryAttachmentStore } from "../src/index.ts";
+import { httpHandler, mcpHandler, mcpHandshake, memoryAttachmentStore, refuse } from "../src/index.ts";
 import type { McpHandler } from "../src/index.ts";
-import { serve, webhookDelivery } from "../src/node.ts";
+import { serve, serveCapnp, webhookDelivery } from "../src/node.ts";
 import type { Served } from "../src/node.ts";
 import { fileMarker } from "./file-marker.ts";
 import { CONTEXT_CALLER, CONTEXT_TOKEN, contextFixture, Holds, options, POLL, POLL_LEASE_MS, principalOf, requestContextOptions, Watchers, WEBHOOK_LIMITS } from "./fixture.ts";
@@ -15,10 +15,7 @@ import { fixture } from "./fixture-skills.ts";
 import { testCertificate, testSigningKey } from "./webhook-receiver.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
-/** The `--test-timeout` of the `test` task in moon.yml. */
 const TASK_TEST_TIMEOUT_MS = 60_000;
-
-/** The test timeout of the conformance tests. A busy computer can take more than the timeout of the task. */
 const timeout = 2 * TASK_TEST_TIMEOUT_MS;
 
 function assertConforms(results: readonly Check[], minimum: number) {
@@ -107,6 +104,35 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
 
   test("through HTTP", { timeout }, async (t) => {
     assertConforms(await conform({ signal: t.signal, http: `${url}/api`, allowedOrigin: ALLOWED_ORIGIN }), 20);
+  });
+
+  test("through Cap'n Proto", { timeout }, async (t) => {
+    const capnpCtx = options();
+    const capnpServer = await serveCapnp(fixture, {
+      toJsonSchema: capnpCtx.toJsonSchema,
+      target: "api",
+      mode: "gate",
+      createContext: (request) =>
+        request.headers.get("authorization") === "Bearer conform-token"
+          ? capnpCtx.context
+          : refuse(401, "Invalid token."),
+      attachments: { store: memoryAttachmentStore() },
+      hostname: "127.0.0.1",
+      port: 0,
+    });
+    try {
+      assertConforms(
+        await conform({
+          signal: t.signal,
+          capnp: capnpServer.address,
+          capnpMode: "gate",
+          capnpToken: "conform-token",
+        }),
+        15,
+      );
+    } finally {
+      await capnpServer.close();
+    }
   });
 
   test("with per-request contexts through HTTP and MCP", { timeout }, async (t) => {

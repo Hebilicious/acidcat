@@ -311,7 +311,7 @@ export const fixture = defineApp<Context>({
         },
       },
     },
-    api: { surfaces: ["http"] },
+    api: { surfaces: ["http", "capnp"] },
   },
   capabilities: [
     capability({
@@ -612,7 +612,7 @@ export const contextFixture: App<RequestContext> = defineApp<RequestContext>({
   title: "AcidCat per-request context fixture",
   targets: {
     mcp: { surfaces: ["mcp"] },
-    api: { surfaces: ["http"] },
+    api: { surfaces: ["http", "capnp"] },
   },
   capabilities: [
     contextCapability({

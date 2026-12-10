@@ -13,7 +13,7 @@ The repository has these cores. Each core has the same features, in its own styl
 
 <EcosystemTable of="cores" />
 
-Each TypeScript core serves the CLI, MCP, HTTP, WebMCP and TypeScript surfaces. No core wraps another core. The Rust core serves the CLI, MCP, HTTP and Rust surfaces, and the Go core serves the CLI, MCP, HTTP and Go surfaces. Neither has a WebMCP surface, because WebMCP runs in a web page.
+Each TypeScript core serves the CLI, MCP, HTTP, Cap'n Proto, WebMCP and TypeScript surfaces. No core wraps another core. The Rust core serves the CLI, MCP, HTTP, Cap'n Proto and Rust surfaces, and the Go core serves the CLI, MCP, HTTP, Cap'n Proto and Go surfaces. Neither has a WebMCP surface, because WebMCP runs in a web page.
 
 ## Compare the TypeScript cores
 

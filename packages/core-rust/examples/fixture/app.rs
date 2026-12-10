@@ -676,7 +676,7 @@ pub fn fixture_forwarded_to(
                 ..Target::default()
             },
         )
-        .target("api", ["http"])
+        .target("api", ["http", "capnp"])
         .on_defect(|_, _| {})
         .capability_forwarded_when_given(
             &provider,

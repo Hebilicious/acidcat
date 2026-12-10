@@ -1,6 +1,6 @@
 # github.com/Hebilicious/acidcat/packages/core-go
 
-The Go core for AcidCat. Declare capabilities and events once in Go, write the catalog from code or generate declarations from a catalog file, and serve the [Go surface](../../spec/surfaces/go.md), the [MCP surface](../../spec/surfaces/mcp.md) (HTTP and stdio, with push, poll, webhook delivery, skills, headers and Server Card), the [HTTP surface](../../spec/surfaces/http.md) (JSON, server-sent events and multiplexed WebSockets) and the [CLI surface](../../spec/surfaces/cli.md).
+The Go core for AcidCat. Declare capabilities and events once in Go, write the catalog from code or generate declarations from a catalog file, and serve the [Go surface](../../spec/surfaces/go.md), the [MCP surface](../../spec/surfaces/mcp.md) (HTTP and stdio, with push, poll, webhook delivery, skills, headers and Server Card), the [HTTP surface](../../spec/surfaces/http.md) (JSON, server-sent events and multiplexed WebSockets), the [Cap'n Proto surface](../../spec/surfaces/capnp.md) (`capnpapi`, pure Go over TCP+TLS 1.3, Unix sockets and WebSocket binary framing) and the [CLI surface](../../spec/surfaces/cli.md).
 
 `core-go` has no WebMCP surface, because WebMCP runs in a web page.
 

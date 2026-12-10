@@ -12,6 +12,7 @@ import (
 	"time"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/cli"
 	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
 	"github.com/Hebilicious/acidcat/packages/core-go/remote"
@@ -256,5 +257,54 @@ func TestCLIAliasesAndHumanOutput(t *testing.T) {
 	code, offText := runCLI(offline, []string{"aircon", "status", "get"}, true)
 	if code != 1 || offText != humanConstant(t, "OFFLINE") {
 		t.Fatalf("terminal offline: code=%d text=%q", code, offText)
+	}
+}
+
+func TestAirconCapnpSurface(t *testing.T) {
+	app, _ := buildAircon()
+	unit := newUnit(false)
+	srv := capnpapi.NewServer(app, capnpapi.ServerOptions[*Unit]{
+		Target:  "api",
+		Mode:    capnpapi.ModeDirect,
+		Context: unit,
+	})
+	served, err := capnpapi.Serve(srv, capnpapi.ServeOptions{Address: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatalf("serve capnp: %v", err)
+	}
+	defer served.Close(context.Background())
+
+	client, err := capnpapi.Dial(context.Background(), capnpapi.DialOptions{
+		Address: served.Address,
+		Mode:    capnpapi.ModeDirect,
+	})
+	if err != nil {
+		t.Fatalf("dial capnp: %v", err)
+	}
+	defer client.Close(context.Background())
+
+	initial := client.Invoke(context.Background(), "aircon.status.get", map[string]any{})
+	if initial.Kind != acidcat.OutcomeValue || initial.Value.(map[string]any)["power"] != false {
+		t.Fatalf("expected initial power=false, got %+v", initial)
+	}
+
+	sub, cf := client.Subscribe(context.Background(), "aircon.status.changed", map[string]any{}, acidcat.SubscribeOptions{})
+	if cf != nil {
+		t.Fatalf("subscribe status.changed: %v", cf)
+	}
+	defer sub.Cancel(context.Background())
+
+	setOut := client.Invoke(context.Background(), "aircon.power.set", map[string]any{"on": true})
+	if setOut.Kind != acidcat.OutcomeValue {
+		t.Fatalf("power.set failed: %+v", setOut)
+	}
+	occ, ok := sub.Next(context.Background())
+	if !ok || occ.Data.(map[string]any)["power"] != true {
+		t.Fatalf("expected power=true occurrence, got ok=%v occ=%+v", ok, occ)
+	}
+
+	st, cf := client.StateValue(context.Background(), "aircon.status.get")
+	if cf != nil || st.(map[string]any)["power"] != true {
+		t.Fatalf("expected state power=true, got %+v (%v)", st, cf)
 	}
 }

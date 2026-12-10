@@ -332,7 +332,7 @@ export const fixture = App.make({
         },
       },
     },
-    api: { surfaces: ["http"] },
+    api: { surfaces: ["http", "capnp"] },
   },
   capabilities: [
     echo,
@@ -602,7 +602,7 @@ export const contextFixture = App.make({
   title: "AcidCat per-request context fixture",
   targets: {
     mcp: { surfaces: ["mcp"] },
-    api: { surfaces: ["http"] },
+    api: { surfaces: ["http", "capnp"] },
   },
   capabilities: [
     Capability.make({

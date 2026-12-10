@@ -1,12 +1,12 @@
 ---
 title: Serve with the Go core
-description: Write capabilities and events in Go with core-go, and serve them through the Go, MCP, HTTP and CLI surfaces.
+description: Write capabilities and events in Go with core-go, and serve them through the Go, MCP, HTTP, Cap'n Proto and CLI surfaces.
 sidebar:
   order: 25
   label: Go core
 ---
 
-`github.com/Hebilicious/acidcat/packages/core-go` is the core for Go. It serves capabilities and events through the Go, MCP, HTTP and CLI surfaces, and passes every `acid-cat conform` check for these surfaces. You declare everything in code, and the core writes the catalog from it.
+`github.com/Hebilicious/acidcat/packages/core-go` is the core for Go. It serves capabilities and events through the Go, MCP, HTTP, Cap'n Proto and CLI surfaces, and passes every `acid-cat conform` check for these surfaces. You declare everything in code, and the core writes the catalog from it.
 
 ```sh
 go get github.com/Hebilicious/acidcat/packages/core-go
@@ -225,6 +225,10 @@ Run the air conditioner on the Go core from `examples/aircon`:
 go -C core-go run . -- aircon fan set --speed high
 go -C core-go run . -- --off
 ```
+
+## Serve Cap'n Proto
+
+Package `github.com/Hebilicious/acidcat/packages/core-go/capnpapi` serves and dials the binary [Cap'n Proto surface](/spec/surfaces/capnp/) in pure Go (`capnpapi.Serve`, `capnpapi.ServeGate`, `capnpapi.Dial`) over TCP, TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`).
 
 ## Read more
 

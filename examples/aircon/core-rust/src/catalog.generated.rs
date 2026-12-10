@@ -870,7 +870,7 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
         .target_with(
             "api",
             acid_cat_core::Target {
-                surfaces: vec!["http".into()],
+                surfaces: vec!["http".into(), "capnp".into()],
                 description: Some("Home-automation systems and scripts.".into()),
                 options: None,
             },

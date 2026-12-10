@@ -23,6 +23,7 @@ import (
 	"time"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/cli"
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
@@ -721,7 +722,7 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 				},
 			},
 		}).
-		Target("api", "http").
+		Target("api", "http", "capnp").
 		Type("Note", noteSchema).
 		OnDefect(func(string, acidcat.Defect) {}).
 		Capability(wrapCap(provider,
@@ -1099,7 +1100,7 @@ func buildContextFixture() *acidcat.Application[*requestContext] {
 	built, err := acidcat.NewApp[*requestContext]().
 		Title("AcidCat per-request context fixture").
 		Target("mcp", "mcp").
-		Target("api", "http").
+		Target("api", "http", "capnp").
 		Capability(
 			acidcat.NewCapability[*requestContext, acidcat.NoInput, contextOutput, acidcat.NoFailure](
 				"fixture.context", "Return the caller, target, and per-request context counts.",
@@ -1292,6 +1293,114 @@ func main() {
 		}
 		fmt.Println(served.URL())
 		select {}
+
+	case "serve-capnp":
+		unixPath := ""
+		wsMode := false
+		for i := 2; i < len(os.Args); i++ {
+			if os.Args[i] == "--unix" && i+1 < len(os.Args) {
+				unixPath = os.Args[i+1]
+				i++
+			} else if os.Args[i] == "--ws" {
+				wsMode = true
+			}
+		}
+		mode := capnpapi.ModeGate
+		if unixPath != "" || wsMode {
+			mode = capnpapi.ModeDirect
+		}
+		capnpSrv := capnpapi.NewServer(app, capnpapi.ServerOptions[*Fixture]{
+			Target:  "api",
+			Mode:    mode,
+			Context: appCtx,
+			Authenticate: func(_ context.Context, req capnpapi.AuthRequest) (*Fixture, *capnpapi.AuthRefusal, error) {
+				if req.BearerToken != "conform-token" {
+					return nil, &capnpapi.AuthRefusal{Status: http.StatusUnauthorized, Message: "Invalid token."}, nil
+				}
+				return appCtx, nil, nil
+			},
+			Attachments: &capnpapi.AttachmentsOptions{
+				Store: acidcat.NewMemoryAttachmentStore(),
+			},
+		})
+		capnpServed, err := capnpapi.Serve(capnpSrv, capnpapi.ServeOptions{
+			Address:   "127.0.0.1:0",
+			UnixPath:  unixPath,
+			WebSocket: wsMode,
+		})
+		if err != nil {
+			panic(err)
+		}
+		if unixPath != "" {
+			fmt.Printf("unix://%s\n", unixPath)
+		} else if wsMode {
+			fmt.Println(capnpServed.URL)
+		} else {
+			fmt.Printf("capnp://%s\n", capnpServed.Address)
+		}
+		select {}
+
+	case "capnp-probe":
+		if len(os.Args) < 3 {
+			panic("usage: fixture capnp-probe <endpoint> [mode] [token]")
+		}
+		endpoint := os.Args[2]
+		mode := capnpapi.ModeDirect
+		token := ""
+		if len(os.Args) >= 4 && os.Args[3] == "gate" {
+			mode = capnpapi.ModeGate
+		}
+		if len(os.Args) >= 5 {
+			token = os.Args[4]
+		}
+		dialOpts := capnpapi.DialOptions{Mode: mode, BearerToken: token}
+		if strings.HasPrefix(endpoint, "ws://") || strings.HasPrefix(endpoint, "wss://") {
+			dialOpts.WebSocketURL = endpoint
+		} else if strings.HasPrefix(endpoint, "unix://") {
+			dialOpts.UnixPath = strings.TrimPrefix(endpoint, "unix://")
+		} else {
+			dialOpts.Address = strings.TrimPrefix(endpoint, "capnp://")
+		}
+		client, err := capnpapi.Dial(context.Background(), dialOpts)
+		if err != nil {
+			panic(fmt.Errorf("dial %s: %w", endpoint, err))
+		}
+		defer client.Close(context.Background())
+		out := client.Invoke(context.Background(), "fixture.echo", map[string]any{"text": "from-go"})
+		if out.Kind != acidcat.OutcomeValue || out.Value.(map[string]any)["text"] != "from-go" {
+			panic(fmt.Sprintf("echo failed: %+v", out))
+		}
+		sub, cf := client.Subscribe(context.Background(), "fixture.ticks", map[string]any{"count": 3}, acidcat.SubscribeOptions{})
+		if cf != nil {
+			panic(fmt.Sprintf("subscribe failed: %+v", cf))
+		}
+		count := 0
+		for {
+			_, ok := sub.Next(context.Background())
+			if !ok {
+				break
+			}
+			count++
+		}
+		if count != 3 {
+			panic(fmt.Sprintf("expected 3 ticks, got %d", count))
+		}
+		payload := []byte("go-client-interop-attachment-payload")
+		meta, cf := client.RegisterAttachment(context.Background(), "probe.txt", "text/plain", "", strings.NewReader(string(payload)))
+		if cf != nil {
+			panic(fmt.Sprintf("register attachment failed: %+v", cf))
+		}
+		att, cf := client.OpenAttachment(context.Background(), meta.Handle)
+		if cf != nil {
+			panic(fmt.Sprintf("open attachment failed: %+v", cf))
+		}
+		gotBytes, err := io.ReadAll(att.Body)
+		_ = att.Body.Close()
+		if err != nil || string(gotBytes) != string(payload) {
+			panic(fmt.Sprintf("attachment mismatch: %q err=%v", string(gotBytes), err))
+		}
+		_ = client.ReleaseAttachment(context.Background(), meta.Handle)
+		fmt.Println("OK")
 
 	case "serve-stop":
 		httpOpts := httpapi.DefaultOptions()

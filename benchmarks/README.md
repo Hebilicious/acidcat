@@ -1,6 +1,8 @@
 # Benchmarks
 
-This project measures what a reader sees on a documentation site. It compares vaporpress with VitePress, Astro Starlight and Nuxt Docus, in two suites:
+- **[Cap'n Proto surface benchmarks](capnp/README.md)**: compares Protobuf + Connect-RPC, AcidCat HTTP/JSON, and AcidCat Cap'n Proto (Layer 1 and Layer 2) on representative Observatory payloads (`MountStatus`, `EnqueueTaskRequest`, and `Step` event streams).
+
+This project also measures what a reader sees on a documentation site. It compares vaporpress with VitePress, Astro Starlight and Nuxt Docus, in two suites:
 
 - **fixture**: the same small docs site in each framework. It shows the defaults of each framework.
 - **site**: the homepage and two docs pages of the AcidCat site, in its three builds: vaporpress (`moon run site:build`), VitePress (commit `c2eb27d3`, the last build of the site with VitePress), and Astro Starlight (commit `fe26e301`). No Nuxt build of the AcidCat site exists.

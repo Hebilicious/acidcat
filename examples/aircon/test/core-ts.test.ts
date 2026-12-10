@@ -15,7 +15,7 @@ import * as catalog from "../core-ts/catalog.generated.ts";
 import type { Status } from "../core-ts/catalog.generated.ts";
 import { CallFailureError, createSession, httpClient, httpHandler, mcpHandler, renderCatalog, runCli } from "@acid-cat/core-ts";
 import type { HandleOf, Result } from "@acid-cat/core-ts";
-import { serve } from "@acid-cat/core-ts/node";
+import { connectCapnp, serve, serveCapnp } from "@acid-cat/core-ts/node";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { endsWith, run } from "./run.ts";
@@ -288,4 +288,40 @@ test("aircon serve streams capability availability and state over HTTP", async (
 
 test("aircon serve enforces per-capability auth (401/403) and rate-limit (429) without blocking public endpoints", async (context) => {
   await assertMixedVisibilityAuthAndRateLimit(context, [process.execPath, program]);
+});
+
+test("aircon serves the api target over Cap'n Proto with state and status.changed events", async () => {
+  const unit = new Unit();
+  const served = await serveCapnp(aircon, {
+    target: "api",
+    mode: "direct",
+    context: { unit },
+    hostname: "127.0.0.1",
+    port: 0,
+  });
+  try {
+    const client = await connectCapnp({ host: "127.0.0.1", port: served.port ?? 0, mode: "direct" });
+    try {
+      const initial = await client.invoke("aircon.status.get", {});
+      assert.deepEqual(initial, { ok: true, value: OFF });
+
+      const sub = await client.subscribe("aircon.status.changed", {}, {});
+      assert.equal(sub.ok, true);
+      if (!sub.ok) return;
+      const iter = sub.stream[Symbol.asyncIterator]();
+      assert.deepEqual(await client.invoke("aircon.power.set", { on: true }), { ok: true, value: null });
+      const next = await iter.next();
+      assert.equal(next.done, false);
+      assert.deepEqual(next.value.data, { ...OFF, power: true });
+      await sub.cancel();
+
+      const state = await client.getState("aircon.status.get");
+      assert.equal(state.ok, true);
+      if (state.ok) assert.deepEqual(state.value, { ...OFF, power: true });
+    } finally {
+      await client.close();
+    }
+  } finally {
+    await served.close();
+  }
 });

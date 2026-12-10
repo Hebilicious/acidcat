@@ -11,10 +11,11 @@ The `acid-cat` command comes from the npm package `@acid-cat/cli`. It checks cat
 ```sh
 acid-cat check [--strict] [--output json] <catalog.json ...>
 acid-cat format [--write] <catalog.json ...>
-acid-cat generate <catalog.json> --core effect|ts|rust|go --out <file> [--target <name> ...] [--check]
+acid-cat generate <catalog.json> (--core effect|ts|rust|go|capnp | --capnp) --out <file> [--lock <file>] [--target <name> ...] [--check]
 acid-cat target <catalog.json> <target>
 acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] \
-  --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> --cli "<command>" --webmcp <url> \
+  --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> \
+  --capnp <endpoint> [--capnp-mode direct|gate] [--capnp-token <token>] --cli "<command>" --webmcp <url> \
   [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json] \
   [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] \
   [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>] \
@@ -75,13 +76,15 @@ acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 | `--core ts` | Write the module for `@acid-cat/core-ts`. The module holds the check of each schema as code |
 | `--core rust` | Write the module for `acid-cat-core`. Each schema is a Rust type with `serde`, or `serde_json::Value` when it has no Rust form. The core checks each value against the JSON Schema |
 | `--core go` | Write the package `catalog` for `core-go`. Each schema is a Go type with `encoding/json` tags, or `any` when it has no Go form. The core checks each value against the JSON Schema |
+| `--core capnp` / `--capnp` | Write a typed Layer 2 Cap'n Proto schema (`.capnp`) and deterministic ordinal/ID lockfile (`*.capnp.lock.json`) for the catalog |
+| `--lock <file>` | Override the lockfile path for `--capnp` (defaults to `<out>.lock.json` beside `--out`, with `.capnp` stripped when present) |
 | `--out <file>` | The file to write |
 | `--target <name>` | Keep only the capabilities, events, targets and transitively referenced `$defs` of these targets. Repeat the flag to include more than one target |
 | `--check` | Write nothing. The exit code is 0 when the file is up to date, and 1 when it is not |
 
 Each schema in the module carries the JSON Schema of the catalog (with only the `$defs` that it transitively references in TypeScript and Effect), so the catalog that the program writes equals the catalog file. Commit the module beside the program, and run the command with `--check` in CI. The [README of the command line](https://github.com/Hebilicious/acidcat/blob/main/packages/cli/README.md#generate) lists the keywords that each core checks.
 
-In code, `@acid-cat/cli` exports `generate(catalog, core, options?)`, `generateTs(catalog, options?)`, `generateEffect(catalog, options?)`, `generateRust(catalog, options?)`, `generateGo(catalog, options?)`, `GenerateError`, `GenerateCore`, and `GenerateOptions` for build plugins and scripts. Each function takes a parsed `Catalog` and an optional `{ targets }` filter and returns the generated module source as a string.
+In code, `@acid-cat/cli` exports `generate(catalog, core, options?)`, `generateTs(catalog, options?)`, `generateEffect(catalog, options?)`, `generateRust(catalog, options?)`, `generateGo(catalog, options?)`, `generateCapnp(catalog, options?)`, `GenerateError`, `GenerateCore`, `GenerateOptions`, `CapnpLockfile`, and `CapnpGenerateResult` for build plugins and scripts. Each function takes a parsed `Catalog` and an optional `{ targets }` filter and returns the generated module source (or `{ schema, lockfile }` for `generateCapnp`).
 
 ## target
 
@@ -104,6 +107,9 @@ Tests a running implementation of the [conformance fixture](/spec/conformance/#t
 | `--mcp-stdio "<command>"` | `mcpStdio` | Test the MCP surface through stdio. Each check starts the server as a process |
 | `--mcp-stdio-text-only "<command>"` | `mcpStdioTextOnly` | Test an MCP stdio server started with `textOnly` enabled |
 | `--http <url>` | `http` | Test the HTTP surface. The URL is the base URL, before `/capabilities` |
+| `--capnp <endpoint>` | `capnp` | Test the Cap'n Proto surface (`tcp://host:port`, `tls://host:port`, `unix:///path`, `ws://...`, or `wss://...`) |
+| `--capnp-mode <mode>` | `capnpMode` | Bootstrap mode for `--capnp`: `direct` (default) or `gate` |
+| `--capnp-token <token>` | `capnpToken` | Authentication credential sent to `Gate.authenticate` when `--capnp-mode gate` |
 | `--cli "<command>"` | `cli` | Test the CLI surface |
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |

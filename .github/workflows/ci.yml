@@ -134,7 +134,7 @@ jobs:
             packages/core-suite/test/rust-harness
           rust-shared-key: cli-generate
           go-cache: "true"
-      - run: moon run cli:test cli:typecheck core-suite:generate-conform
+      - run: moon run cli:test cli:typecheck core-suite:generate-conform core-suite:capnp-interop
 
   core-suite-self:
     name: Core-suite self-tests ${{ matrix.shard }}

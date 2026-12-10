@@ -1,6 +1,6 @@
 ---
 title: Serve with the TypeScript core
-description: Write capabilities and events with @acid-cat/core-ts, and serve them through the TypeScript, MCP, HTTP, CLI and WebMCP surfaces.
+description: Write capabilities and events with @acid-cat/core-ts, and serve them through the TypeScript, MCP, HTTP, Cap'n Proto, CLI and WebMCP surfaces.
 sidebar:
   order: 22
   label: TypeScript core
@@ -263,6 +263,10 @@ export function forwardedTo(provider: Provider): App<Context> {
 ```
 
 On external calls and subscriptions, the client gets the outcome and occurrences of the server without change: the value, the failure, or the call failure with its kind and its message. On typed calls (`session.handle` and `session.call`) and typed subscriptions (`session.eventHandle`), the session accepts the generated declarations that were forwarded and validates remote values, failures and payloads against their Standard Schemas. `list` shows the availability that the server gives. The [README of the core](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/README.md#forward-to-a-provider) tells the whole model of providers and forwarding.
+
+## Serve Cap'n Proto
+
+`@acid-cat/core-ts` serves the binary [Cap'n Proto surface](/spec/surfaces/capnp/) over Level 1 two-party Cap'n Proto RPC (`capnpDirectHandler`, `capnpGateHandler`, and `capnpClient`), and `@acid-cat/core-ts/node` provides `serveCapnp` and `connectCapnp` over TCP, TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`).
 
 ## Read more
 

@@ -1,6 +1,6 @@
 # Air conditioner
 
-A simulated air conditioner, described once in a catalog and served to every surface: a command line, MCP servers, a web page with WebMCP tools, and four hand-written APIs. The unit lives in memory, so everything runs without hardware.
+A simulated air conditioner, described once in a catalog and served to every surface: a command line, MCP servers, HTTP and Cap'n Proto APIs, a web page with WebMCP tools, and four hand-written APIs. The unit lives in memory, so everything runs without hardware.
 
 The same application exists on all four cores, so you can compare them:
 
@@ -42,6 +42,7 @@ pnpm exec acid-cat generate catalog/aircon.acidcat.json --core effect --out core
 pnpm exec acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts
 pnpm exec acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs
 pnpm exec acid-cat generate catalog/aircon.acidcat.json --core go --out core-go/catalog/catalog_generated.go
+pnpm exec acid-cat generate catalog/aircon.acidcat.json --capnp --out catalog/aircon.capnp
 ```
 
 `moon run examples` runs the generator after it writes the catalog. `moon run verify` runs the generator with `--check`.
