@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.2](https://github.com/Hebilicious/acidcat/compare/@acid-cat/catalog@0.42.1...@acid-cat/catalog@0.42.2) (2026-12-10)
+
+
+### Miscellaneous Chores
+
+* **@acid-cat/catalog:** Synchronize npm versions
+
 ## [0.42.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/catalog@0.42.0...@acid-cat/catalog@0.42.1) (2026-12-10)
 
 
