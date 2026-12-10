@@ -97,6 +97,24 @@ pub(crate) mod http_ws_close_codes {
     pub const TOO_MANY_INITS: u16 = 4429;
 }
 
+#[allow(dead_code)]
+pub(crate) mod capnp_facts {
+    pub const WS_SUBPROTOCOL: &str = "acidcat.capnp.v1";
+    pub const MAX_MESSAGE_BYTES_DEFAULT: usize = 8388608;
+    pub const TRAVERSAL_LIMIT_WORDS_DEFAULT: usize = 8388608;
+    pub const NESTING_LIMIT_DEFAULT: usize = 64;
+    pub const ATTACHMENT_CHUNK_BYTES_DEFAULT: usize = 65536;
+    pub const EVENT_BUFFER_LIMIT_DEFAULT: usize = 256;
+    pub const AUTH_TIMEOUT_MS_DEFAULT: u64 = 5000;
+
+    pub mod ws_close_codes {
+        pub const NORMAL: u16 = 1000;
+        pub const PROTOCOL_ERROR: u16 = 1002;
+        pub const UNSUPPORTED_DATA: u16 = 1003;
+        pub const MESSAGE_TOO_BIG: u16 = 1009;
+    }
+}
+
 pub(crate) const MCP_PROTOCOL_VERSION: &str = "2026-07-28";
 pub(crate) const MCP_PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 pub(crate) const MCP_EVENTS_EXTENSION: &str = "io.modelcontextprotocol/events";

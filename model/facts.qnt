@@ -128,6 +128,27 @@ module facts {
 
   pure val HTTP_WS_PROTECTED_HEADER_PREFIX: str = "sec-websocket-"
 
+  pure val CAPNP_WS_SUBPROTOCOL: str = "acidcat.capnp.v1"
+
+  pure val CAPNP_MAX_MESSAGE_BYTES_DEFAULT: int = 8388608
+
+  pure val CAPNP_TRAVERSAL_LIMIT_WORDS_DEFAULT: int = 8388608
+
+  pure val CAPNP_NESTING_LIMIT_DEFAULT: int = 64
+
+  pure val CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT: int = 65536
+
+  pure val CAPNP_EVENT_BUFFER_LIMIT_DEFAULT: int = 256
+
+  pure val CAPNP_AUTH_TIMEOUT_MS_DEFAULT: int = 5000
+
+  pure val CAPNP_WS_CLOSE_CODES: List[(str, int)] = [
+    ("normal", 1000),
+    ("protocolError", 1002),
+    ("unsupportedData", 1003),
+    ("messageTooBig", 1009),
+  ]
+
   pure val MCP_PROTOCOL_VERSION: str = "2026-07-28"
 
   pure val MCP_PROTOCOL_VERSION_KEY: str = "io.modelcontextprotocol/protocolVersion"
@@ -331,6 +352,14 @@ module factsData {
     httpWsCloseCodes: List[(str, int)],
     httpWsProtectedHeaders: List[str],
     httpWsProtectedHeaderPrefix: str,
+    capnpWsSubprotocol: str,
+    capnpMaxMessageBytesDefault: int,
+    capnpTraversalLimitWordsDefault: int,
+    capnpNestingLimitDefault: int,
+    capnpAttachmentChunkBytesDefault: int,
+    capnpEventBufferLimitDefault: int,
+    capnpAuthTimeoutMsDefault: int,
+    capnpWsCloseCodes: List[(str, int)],
     mcpProtocolVersion: str,
     mcpProtocolVersionKey: str,
     mcpEventsExtension: str,
@@ -415,6 +444,14 @@ module factsData {
     httpWsCloseCodes: HTTP_WS_CLOSE_CODES,
     httpWsProtectedHeaders: HTTP_WS_PROTECTED_HEADERS,
     httpWsProtectedHeaderPrefix: HTTP_WS_PROTECTED_HEADER_PREFIX,
+    capnpWsSubprotocol: CAPNP_WS_SUBPROTOCOL,
+    capnpMaxMessageBytesDefault: CAPNP_MAX_MESSAGE_BYTES_DEFAULT,
+    capnpTraversalLimitWordsDefault: CAPNP_TRAVERSAL_LIMIT_WORDS_DEFAULT,
+    capnpNestingLimitDefault: CAPNP_NESTING_LIMIT_DEFAULT,
+    capnpAttachmentChunkBytesDefault: CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT,
+    capnpEventBufferLimitDefault: CAPNP_EVENT_BUFFER_LIMIT_DEFAULT,
+    capnpAuthTimeoutMsDefault: CAPNP_AUTH_TIMEOUT_MS_DEFAULT,
+    capnpWsCloseCodes: CAPNP_WS_CLOSE_CODES,
     mcpProtocolVersion: MCP_PROTOCOL_VERSION,
     mcpProtocolVersionKey: MCP_PROTOCOL_VERSION_KEY,
     mcpEventsExtension: MCP_EVENTS_EXTENSION,

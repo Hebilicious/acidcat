@@ -39,6 +39,7 @@
 /spec/extensions/pagination/
 /spec/invocation/
 /spec/surfaces/
+/spec/surfaces/capnp/
 /spec/surfaces/cli/
 /spec/surfaces/go/
 /spec/surfaces/http/

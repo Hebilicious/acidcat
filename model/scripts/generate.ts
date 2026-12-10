@@ -345,6 +345,14 @@ const httpWsCloseReasonMaxBytes = integer(field(facts, "httpWsCloseReasonMaxByte
 const httpWsCloseCodes = numbered(field(facts, "httpWsCloseCodes"));
 const httpWsProtectedHeaders = list(field(facts, "httpWsProtectedHeaders")).map(string);
 const httpWsProtectedHeaderPrefix = string(field(facts, "httpWsProtectedHeaderPrefix"));
+const capnpWsSubprotocol = string(field(facts, "capnpWsSubprotocol"));
+const capnpMaxMessageBytesDefault = integer(field(facts, "capnpMaxMessageBytesDefault"));
+const capnpTraversalLimitWordsDefault = integer(field(facts, "capnpTraversalLimitWordsDefault"));
+const capnpNestingLimitDefault = integer(field(facts, "capnpNestingLimitDefault"));
+const capnpAttachmentChunkBytesDefault = integer(field(facts, "capnpAttachmentChunkBytesDefault"));
+const capnpEventBufferLimitDefault = integer(field(facts, "capnpEventBufferLimitDefault"));
+const capnpAuthTimeoutMsDefault = integer(field(facts, "capnpAuthTimeoutMsDefault"));
+const capnpWsCloseCodes = numbered(field(facts, "capnpWsCloseCodes"));
 const mcpProtocolVersion = string(field(facts, "mcpProtocolVersion"));
 const mcpProtocolVersionKey = string(field(facts, "mcpProtocolVersionKey"));
 const mcpEventsExtension = string(field(facts, "mcpEventsExtension"));
@@ -797,6 +805,22 @@ const specFacts = [
   "",
   `export const HTTP_WS_PROTECTED_HEADER_PREFIX = ${JSON.stringify(httpWsProtectedHeaderPrefix)};`,
   "",
+  `export const CAPNP_WS_SUBPROTOCOL = ${JSON.stringify(capnpWsSubprotocol)};`,
+  "",
+  `export const CAPNP_MAX_MESSAGE_BYTES_DEFAULT = ${capnpMaxMessageBytesDefault};`,
+  "",
+  `export const CAPNP_TRAVERSAL_LIMIT_WORDS_DEFAULT = ${capnpTraversalLimitWordsDefault};`,
+  "",
+  `export const CAPNP_NESTING_LIMIT_DEFAULT = ${capnpNestingLimitDefault};`,
+  "",
+  `export const CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT = ${capnpAttachmentChunkBytesDefault};`,
+  "",
+  `export const CAPNP_EVENT_BUFFER_LIMIT_DEFAULT = ${capnpEventBufferLimitDefault};`,
+  "",
+  `export const CAPNP_AUTH_TIMEOUT_MS_DEFAULT = ${capnpAuthTimeoutMsDefault};`,
+  "",
+  typescriptRecord("CAPNP_WS_CLOSE_CODES", numbers(capnpWsCloseCodes)),
+  "",
   `export const MCP_PROTOCOL_VERSION = ${JSON.stringify(mcpProtocolVersion)};`,
   "",
   `export const MCP_PROTOCOL_VERSION_KEY = ${JSON.stringify(mcpProtocolVersionKey)};`,
@@ -1023,6 +1047,21 @@ const rustFacts = [
   ...httpWsCloseCodes.map(([name, code]) => `    pub const ${screaming(name)}: u16 = ${code};`),
   "}",
   "",
+  "#[allow(dead_code)]",
+  "pub(crate) mod capnp_facts {",
+  rustConst("WS_SUBPROTOCOL", "&str", rustString(capnpWsSubprotocol), "    ", "pub"),
+  rustConst("MAX_MESSAGE_BYTES_DEFAULT", "usize", String(capnpMaxMessageBytesDefault), "    ", "pub"),
+  rustConst("TRAVERSAL_LIMIT_WORDS_DEFAULT", "usize", String(capnpTraversalLimitWordsDefault), "    ", "pub"),
+  rustConst("NESTING_LIMIT_DEFAULT", "usize", String(capnpNestingLimitDefault), "    ", "pub"),
+  rustConst("ATTACHMENT_CHUNK_BYTES_DEFAULT", "usize", String(capnpAttachmentChunkBytesDefault), "    ", "pub"),
+  rustConst("EVENT_BUFFER_LIMIT_DEFAULT", "usize", String(capnpEventBufferLimitDefault), "    ", "pub"),
+  rustConst("AUTH_TIMEOUT_MS_DEFAULT", "u64", String(capnpAuthTimeoutMsDefault), "    ", "pub"),
+  "",
+  "    pub mod ws_close_codes {",
+  ...capnpWsCloseCodes.map(([name, code]) => `        pub const ${screaming(name)}: u16 = ${code};`),
+  "    }",
+  "}",
+  "",
   rustConst("MCP_PROTOCOL_VERSION", "&str", rustString(mcpProtocolVersion)),
   rustConst("MCP_PROTOCOL_VERSION_KEY", "&str", rustString(mcpProtocolVersionKey)),
   rustConst("MCP_EVENTS_EXTENSION", "&str", rustString(mcpEventsExtension)),
@@ -1212,6 +1251,13 @@ const goFacts = [
     ["HTTPWSRefusalCodeOffset", String(httpWsRefusalCodeOffset)],
     ["HTTPWSCloseReasonMaxBytes", String(httpWsCloseReasonMaxBytes)],
     ["HTTPWSProtectedHeaderPrefix", goString(httpWsProtectedHeaderPrefix)],
+    ["CapnpWSSubprotocol", goString(capnpWsSubprotocol)],
+    ["CapnpMaxMessageBytesDefault", String(capnpMaxMessageBytesDefault)],
+    ["CapnpTraversalLimitWordsDefault", String(capnpTraversalLimitWordsDefault)],
+    ["CapnpNestingLimitDefault", String(capnpNestingLimitDefault)],
+    ["CapnpAttachmentChunkBytesDefault", String(capnpAttachmentChunkBytesDefault)],
+    ["CapnpEventBufferLimitDefault", String(capnpEventBufferLimitDefault)],
+    ["CapnpAuthTimeoutMsDefault", String(capnpAuthTimeoutMsDefault)],
   ]),
   "",
   goList("HTTPWSProtectedHeaders", httpWsProtectedHeaders),
@@ -1219,6 +1265,8 @@ const goFacts = [
   goList("HTTPCapabilityUpdateTypes", httpCapabilityUpdateTypes),
   "",
   goConstBlock(httpWsCloseCodes.map(([name, code]) => [`HTTPWSClose${goExported(name)}`, String(code)] as const)),
+  "",
+  goConstBlock(capnpWsCloseCodes.map(([name, code]) => [`CapnpWSClose${goExported(name)}`, String(code)] as const)),
   "",
   goConstBlock([
     ["MCPProtocolVersion", goString(mcpProtocolVersion)],

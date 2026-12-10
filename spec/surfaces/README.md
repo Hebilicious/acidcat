@@ -29,11 +29,21 @@ A surface SHOULD serve [events](../events.md) if its protocol can send messages 
 
 A surface that does not serve events MUST say so.
 
-A surface serves the catalog of its target and nothing more. It has no list of capabilities of its own: it gets everything from the application's definitions, so a new capability or a new event needs no change to the surface. A surface does not read the catalog file at run time (see [Build time and run time](../catalog.md#build-time-and-run-time)).
+A surface serves the catalog of its target and nothing more. It has no list of capabilities of its own: it gets everything from the application's definitions, so a new capability or a new event needs no change to the surface. A surface does not read the catalog file at run time (see [Build time and run time](../catalog.md#build-time-and-run-time)). A protocol surface MAY use a two-tier design: a fixed generic protocol schema that works for every catalog, paired with optional build-time typed schema generation from the catalog (such as the [Cap'n Proto surface](capnp.md#two-tier-model)).
 
 ## Remote surfaces
 
-A remote surface serves clients through the network. Before it opens a session or reads the protocol, it MUST reject a request if:
+A remote surface serves clients through the network.
+
+### Shared rules
+
+- **Limits.** The deployment sets message and payload size limits. The surface MUST enforce limits as bytes arrive and MUST reject messages that exceed them before opening a session or dispatching a call.
+- **Pre-session refusal.** After transport screening, the deployment MAY refuse a request or connection before opening a session, for example when it does not know the caller. The refusal message MUST show no internal data. No capability runs, and no subscription starts.
+- **Graceful close.** When the deployment stops a server, the server MUST end each open subscription as complete, in the form of its surface, before it closes the connection. The client then sees the normal end of the stream, not a broken connection. The server SHOULD let each call in progress give its outcome to the client.
+
+### HTTP surfaces
+
+Before an HTTP remote surface opens a session or reads the protocol, it MUST reject a request if:
 
 - the surface does not accept its method;
 - its `Origin` header gives an origin that the deployment does not allow;
@@ -41,7 +51,7 @@ A remote surface serves clients through the network. Before it opens a session o
 - its body is longer than the limit of the deployment. Count the bytes as they arrive. Do not trust `Content-Length`;
 - its body is not valid UTF-8, for a text protocol.
 
-Each remote surface document gives its status codes, and tells whether the surface accepts requests that have no `Origin` header. The deployment sets the limits.
+Each HTTP surface document gives its status codes, and tells whether the surface accepts requests that have no `Origin` header.
 
 When a deployment allows one or more origins, a remote surface through HTTP answers Cross-Origin Resource Sharing (CORS) requests:
 
@@ -49,9 +59,16 @@ When a deployment allows one or more origins, a remote surface through HTTP answ
 - **Allowed headers.** On a preflight response, if the request has `Access-Control-Request-Headers`, the surface echoes its valid HTTP header name tokens (RFC 9110, section 5.6.2) in `Access-Control-Allow-Headers`. Otherwise, it uses the surface's default list.
 - **Actual responses.** For any non-preflight request whose `Origin` header is allowed (including errors, refusals, rejections, and streams), the response MUST include `Access-Control-Allow-Origin` set to that origin, `Access-Control-Expose-Headers`, and `Vary` containing `Origin`. For a request with no `Origin` header when the deployment allows one or more origins, the response MUST include `Vary` containing `Origin` and MUST NOT include `Access-Control-Allow-Origin`.
 
-After these checks, the deployment MAY refuse a request, for example when it does not know the caller. It refuses before it opens a session. The answer has a status that the deployment chooses, such as `401` or `403`, the media type `application/json`, and the body `{ "message" }`. The message shows no internal data. No capability runs, and no subscription starts.
+When an HTTP deployment refuses a request before opening a session, the answer has a status that the deployment chooses, such as `401` or `403`, the media type `application/json`, and the body `{ "message" }`.
 
-When the deployment stops a server, the server MUST end each subscription of an open request as complete, in the form of its surface, before it closes the connection. The client then sees the normal end of the stream, not a broken connection. The server SHOULD let each call in progress give its outcome to the client.
+### Binary stream surfaces
+
+A binary stream remote surface runs over a framed binary transport such as TCP with TLS 1.3 or a Unix domain socket, or optionally over WebSocket binary frames. Before it dispatches protocol messages, it MUST enforce:
+
+- **Message size limit.** Reject any frame or message that exceeds the deployment's byte limit before allocating the full buffer, and close the connection.
+- **Decoder resource limits.** Enforce structural decoding limits (such as Cap'n Proto word traversal limits and nesting depth limits) on every incoming message to prevent amplification attacks.
+- **Peer or bootstrap authentication.** Authenticate the caller through transport peer identity (such as TLS client certificates or Unix socket credentials) or through a bootstrap gate capability before opening a session.
+- **WebSocket origin screening.** HTTP `Origin` and CORS checks do not apply to raw TCP or Unix domain sockets. When a binary stream surface is carried over WebSocket upgrade, the HTTP upgrade request MUST apply the `Origin` rules above.
 
 ## Surfaces in this specification
 
@@ -64,6 +81,7 @@ When the deployment stops a server, the server MUST end each subscription of an 
 | [`mcp`](mcp.md) | Protocol | An MCP server through HTTP, or through standard input and output | The MCP events extension |
 | [`cli`](cli.md) | Protocol | A command line | `watch`, with one line of JSON for each occurrence |
 | [`http`](http.md) | Protocol | JSON through HTTP | Server-sent events and WebSockets |
+| [`capnp`](capnp.md) | Protocol | Cap'n Proto RPC over TLS 1.3, Unix sockets, or WebSocket binary frames | `EventSink` streams with bounded buffering |
 
 You can write other surfaces to the same rules, for example for Swift, Kotlin or gRPC. A language surface for another language maps the [programmatic surface](programmatic.md). Give a new surface a prefixed name, such as `acme:swift`.
 
