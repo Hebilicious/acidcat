@@ -35,6 +35,7 @@ hasher:
     - "packages/core-rust/target/**"
     - "packages/core-suite/test/rust-harness/target/**"
     - "packages/core-suite/test/rust-harness/src/catalog.rs"
+    - "examples/aircon/catalog/rust/target/**"
     - "examples/aircon/core-rust/target/**"
     - "explore/target/**"
     - "explore/.ephyra/**"

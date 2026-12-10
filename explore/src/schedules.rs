@@ -34,11 +34,45 @@ pub enum EventMode {
     WebSocket,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuardKind {
+    Unauthenticated,
+    Forbidden,
+    RateLimited,
+}
+
+impl GuardKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            GuardKind::Unauthenticated => "unauthenticated",
+            GuardKind::Forbidden => "forbidden",
+            GuardKind::RateLimited => "rate-limited",
+        }
+    }
+
+    fn input(self) -> Value {
+        match self {
+            GuardKind::RateLimited => json!({ "kind": self.as_str(), "retryAfterSeconds": 42 }),
+            _ => json!({ "kind": self.as_str() }),
+        }
+    }
+
+    fn rank(self) -> u64 {
+        match self {
+            GuardKind::Unauthenticated => 0,
+            GuardKind::Forbidden => 1,
+            GuardKind::RateLimited => 2,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScheduleAction {
     Echo { text: String },
     Refuse,
     Crash,
+    Guard { kind: GuardKind },
+    State,
     InvalidEcho,
     Hold { slot: u8 },
     Release { slot: u8 },
@@ -48,6 +82,7 @@ pub enum ScheduleAction {
     CancelSub { slot: u8 },
     Ticks { count: u8, mode: EventMode },
     Broken { mode: EventMode },
+    GuardedSub { kind: GuardKind, mode: EventMode },
     Close,
 }
 
@@ -61,7 +96,9 @@ pub fn action_size(action: &ScheduleAction) -> u64 {
         ScheduleAction::Refuse => 1,
         ScheduleAction::Crash => 2,
         ScheduleAction::InvalidEcho => 3,
+        ScheduleAction::State => 3,
         ScheduleAction::Close => 4,
+        ScheduleAction::Guard { kind } => 4 + kind.rank(),
         ScheduleAction::Echo { text } => 5 + text.len() as u64,
         ScheduleAction::Hold { slot }
         | ScheduleAction::Release { slot }
@@ -75,6 +112,9 @@ pub fn action_size(action: &ScheduleAction) -> u64 {
             7 + u64::from(*count) + u64::from(*mode == EventMode::WebSocket)
         }
         ScheduleAction::Broken { mode } => 7 + u64::from(*mode == EventMode::WebSocket),
+        ScheduleAction::GuardedSub { kind, mode } => {
+            7 + kind.rank() + u64::from(*mode == EventMode::WebSocket)
+        }
     }
 }
 
@@ -96,13 +136,24 @@ pub fn is_valid_schedule(schedule: &Schedule) -> bool {
             ScheduleAction::Ticks { count, .. } => *count <= 5,
             ScheduleAction::Refuse
             | ScheduleAction::Crash
+            | ScheduleAction::Guard { .. }
+            | ScheduleAction::State
             | ScheduleAction::InvalidEcho
             | ScheduleAction::Broken { .. }
+            | ScheduleAction::GuardedSub { .. }
             | ScheduleAction::Close => true,
         })
 }
 
 const TEXTS: &[&str] = &["alpha", "beta", "hello", "", "x-1", "café"];
+
+fn gen_guard_kind(g: &mut Source) -> GuardKind {
+    match g.int(0u8..=2) {
+        0 => GuardKind::Unauthenticated,
+        1 => GuardKind::Forbidden,
+        _ => GuardKind::RateLimited,
+    }
+}
 
 fn gen_mode(g: &mut Source) -> EventMode {
     if g.bool_with(0.45) {
@@ -114,37 +165,45 @@ fn gen_mode(g: &mut Source) -> EventMode {
 
 fn gen_action(g: &mut Source) -> ScheduleAction {
     match g.int(0u8..=99) {
-        0..=11 => ScheduleAction::Echo {
+        0..=7 => ScheduleAction::Echo {
             text: TEXTS[g.index(TEXTS.len())].to_owned(),
         },
-        12..=17 => ScheduleAction::Refuse,
-        18..=22 => ScheduleAction::Crash,
-        23..=29 => ScheduleAction::InvalidEcho,
-        30..=45 => ScheduleAction::Hold {
-            slot: g.int(0u8..=3),
+        8..=10 => ScheduleAction::Refuse,
+        11..=13 => ScheduleAction::Crash,
+        14..=17 => ScheduleAction::Guard {
+            kind: gen_guard_kind(g),
         },
-        46..=55 => ScheduleAction::Release {
-            slot: g.int(0u8..=3),
+        18..=20 => ScheduleAction::State,
+        21..=26 => ScheduleAction::InvalidEcho,
+        27..=44 => ScheduleAction::Hold {
+            slot: g.int(0u8..=2),
         },
-        56..=65 => ScheduleAction::CancelCall {
-            slot: g.int(0u8..=3),
+        45..=54 => ScheduleAction::Release {
+            slot: g.int(0u8..=2),
         },
-        66..=74 => ScheduleAction::Watch {
+        55..=66 => ScheduleAction::CancelCall {
+            slot: g.int(0u8..=2),
+        },
+        67..=74 => ScheduleAction::Watch {
             slot: g.int(0u8..=2),
             mode: gen_mode(g),
         },
-        75..=81 => ScheduleAction::Signal {
+        75..=80 => ScheduleAction::Signal {
             slot: g.int(0u8..=2),
             value: TEXTS[g.index(TEXTS.len())].to_owned(),
         },
-        82..=87 => ScheduleAction::CancelSub {
+        81..=86 => ScheduleAction::CancelSub {
             slot: g.int(0u8..=2),
         },
-        88..=93 => ScheduleAction::Ticks {
+        87..=90 => ScheduleAction::Ticks {
             count: g.int(0u8..=3),
             mode: gen_mode(g),
         },
-        94..=96 => ScheduleAction::Broken { mode: gen_mode(g) },
+        91..=93 => ScheduleAction::Broken { mode: gen_mode(g) },
+        94..=96 => ScheduleAction::GuardedSub {
+            kind: gen_guard_kind(g),
+            mode: gen_mode(g),
+        },
         _ => ScheduleAction::Close,
     }
 }
@@ -221,6 +280,25 @@ fn shrink_schedule(
                 simplified.push(ScheduleAction::Broken {
                     mode: EventMode::Sse,
                 });
+            }
+            ScheduleAction::Guard { kind } if *kind != GuardKind::Unauthenticated => {
+                simplified.push(ScheduleAction::Guard {
+                    kind: GuardKind::Unauthenticated,
+                });
+            }
+            ScheduleAction::GuardedSub { kind, mode } => {
+                if *mode == EventMode::WebSocket {
+                    simplified.push(ScheduleAction::GuardedSub {
+                        kind: *kind,
+                        mode: EventMode::Sse,
+                    });
+                }
+                if *kind != GuardKind::Unauthenticated {
+                    simplified.push(ScheduleAction::GuardedSub {
+                        kind: GuardKind::Unauthenticated,
+                        mode: *mode,
+                    });
+                }
             }
             _ => {}
         }
@@ -732,6 +810,141 @@ async fn run_ws_finite(
 }
 
 #[allow(clippy::too_many_arguments)]
+async fn run_guarded_sub(
+    client: &HttpClient,
+    transport: Transport,
+    mode: EventMode,
+    endpoint: &str,
+    kind: GuardKind,
+    sub_id: &str,
+    trace: &Trace,
+) -> Result<(), String> {
+    let input = kind.input();
+    let expected = kind.as_str();
+    match (transport, mode) {
+        (Transport::Http, EventMode::Sse) => {
+            trace.step("Subscribe", sub_id);
+            let url = format!("{endpoint}/events/fixture.guarded");
+            let resp = client
+                .request(json_post(&url, &input)?)
+                .await
+                .map_err(|err| format!("guarded sse request {url}: {err}"))?;
+            let status = resp.status().as_u16();
+            let bytes = resp
+                .into_body()
+                .collect()
+                .await
+                .map_err(|err| format!("read guarded error body: {err}"))?
+                .to_bytes();
+            let parsed: Value = serde_json::from_slice(&bytes)
+                .map_err(|err| format!("parse guarded error JSON: {err}"))?;
+            let got = outcome_name(&parsed);
+            trace.step_val("SubscriptionFails", sub_id, &got);
+            let expected_status = match kind {
+                GuardKind::Unauthenticated => 401,
+                GuardKind::Forbidden => 403,
+                GuardKind::RateLimited => 429,
+            };
+            if status != expected_status || got != expected {
+                return Err(format!(
+                    "fixture.guarded({expected}) HTTP SSE gave status={status} body={parsed}"
+                ));
+            }
+            Ok(())
+        }
+        (Transport::Http, EventMode::WebSocket) => {
+            let mut ws = connect_ws(endpoint).await?;
+            trace.step("Subscribe", sub_id);
+            ws_send_json(
+                &mut ws,
+                &json!({ "type": "subscribe", "id": sub_id, "event": "fixture.guarded", "input": input }),
+            )
+            .await?;
+            let mut failed_kind: Option<String> = None;
+            while let Some(msg) = ws.next().await {
+                let WsMessage::Text(text) = msg.map_err(|err| format!("ws read: {err}"))? else {
+                    continue;
+                };
+                let parsed: Value = serde_json::from_str(&text)
+                    .map_err(|err| format!("ws message parse: {err}: {text}"))?;
+                match parsed["type"].as_str() {
+                    Some("ping") => {
+                        let _ = ws_send_json(&mut ws, &json!({ "type": "pong" })).await;
+                    }
+                    Some("error") => {
+                        let got = outcome_name(&parsed["payload"]);
+                        trace.step_val("SubscriptionFails", sub_id, &got);
+                        failed_kind = Some(got);
+                        break;
+                    }
+                    other => {
+                        return Err(format!(
+                            "fixture.guarded({expected}) WS gave unexpected message {other:?}: {parsed}"
+                        ));
+                    }
+                }
+            }
+            let _ = ws.close(None).await;
+            if failed_kind.as_deref() != Some(expected) {
+                return Err(format!(
+                    "fixture.guarded({expected}) WS failed with {failed_kind:?}"
+                ));
+            }
+            Ok(())
+        }
+        (Transport::Mcp, _) => {
+            trace.step("Subscribe", sub_id);
+            let resp = client
+                .request(mcp_post(
+                    endpoint,
+                    "events/stream",
+                    "fixture.guarded",
+                    &input,
+                )?)
+                .await
+                .map_err(|err| format!("guarded mcp request: {err}"))?;
+            let mut err_obj: Option<Value> = None;
+            if !response_is_sse(&resp) {
+                let bytes = resp
+                    .into_body()
+                    .collect()
+                    .await
+                    .map_err(|err| format!("read guarded mcp body: {err}"))?
+                    .to_bytes();
+                let rpc: Value = serde_json::from_slice(&bytes)
+                    .map_err(|err| format!("parse guarded mcp JSON: {err}"))?;
+                err_obj = rpc.get("error").cloned();
+            } else {
+                read_sse_stream(resp, |_, data| {
+                    if let Ok(msg) = serde_json::from_str::<Value>(data)
+                        && let Some(err) = msg.get("error")
+                    {
+                        err_obj = Some(err.clone());
+                    }
+                })
+                .await?;
+            }
+            let err = err_obj.ok_or_else(|| {
+                format!("fixture.guarded({expected}) MCP returned no JSON-RPC error")
+            })?;
+            let got = err["data"]["kind"]
+                .as_str()
+                .unwrap_or("internal")
+                .to_owned();
+            trace.step_val("SubscriptionFails", sub_id, &got);
+            let expected_code = match kind {
+                GuardKind::Unauthenticated | GuardKind::Forbidden => -32024,
+                GuardKind::RateLimited => -32025,
+            };
+            if err["code"].as_i64() != Some(expected_code) || got != expected {
+                return Err(format!("fixture.guarded({expected}) MCP gave error={err}"));
+            }
+            Ok(())
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_finite_event(
     client: &HttpClient,
     transport: Transport,
@@ -978,6 +1191,55 @@ pub async fn run_schedule(
                     session_trace.step_val("CallEnds", &cid, &outcome_name(&outcome));
                     if outcome["kind"] != json!("internal") {
                         return Err(format!("fixture.crash returned {outcome}"));
+                    }
+                }
+                ScheduleAction::Guard { kind } => {
+                    call_seq += 1;
+                    let cid = format!("g{call_seq}");
+                    session_trace.step("Call", &cid);
+                    let outcome =
+                        invoke(&client, transport, endpoint, "fixture.guard", &kind.input())
+                            .await?;
+                    session_trace.step_val("CallEnds", &cid, &outcome_name(&outcome));
+                    if outcome["kind"] != json!(kind.as_str()) {
+                        return Err(format!(
+                            "fixture.guard({}) returned {outcome}",
+                            kind.as_str()
+                        ));
+                    }
+                    if *kind == GuardKind::RateLimited && outcome["retryAfterSeconds"] != json!(42)
+                    {
+                        return Err(format!(
+                            "fixture.guard(rate-limited) missing retryAfterSeconds=42: {outcome}"
+                        ));
+                    }
+                }
+                ScheduleAction::State => {
+                    if transport == Transport::Http {
+                        let url = format!("{endpoint}/capabilities/fixture.switch.set/state");
+                        let req = Request::builder()
+                            .method(Method::GET)
+                            .uri(&url)
+                            .body(Full::new(Bytes::new()))
+                            .map_err(|err| format!("build state request: {err}"))?;
+                        let resp = client
+                            .request(req)
+                            .await
+                            .map_err(|err| format!("state request {url}: {err}"))?;
+                        let status = resp.status().as_u16();
+                        let bytes = resp
+                            .into_body()
+                            .collect()
+                            .await
+                            .map_err(|err| format!("read state body: {err}"))?
+                            .to_bytes();
+                        let body: Value = serde_json::from_slice(&bytes)
+                            .map_err(|err| format!("parse state JSON: {err}"))?;
+                        if status != 200 || !body["on"].is_boolean() {
+                            return Err(format!(
+                                "GET /capabilities/fixture.switch.set/state gave status={status} body={body}"
+                            ));
+                        }
                     }
                 }
                 ScheduleAction::InvalidEcho => {
@@ -1237,6 +1499,12 @@ pub async fn run_schedule(
                             "fixture.broken payloads={payloads:?}, expected [{{n:1}}]"
                         ));
                     }
+                }
+                ScheduleAction::GuardedSub { kind, mode } => {
+                    sub_seq += 1;
+                    let sid = format!("u{sub_seq}");
+                    run_guarded_sub(&client, transport, *mode, endpoint, *kind, &sid, &session_trace)
+                        .await?;
                 }
                 ScheduleAction::Close => break,
             }

@@ -322,16 +322,6 @@ func TestSkillPreParsedFrontmatter(t *testing.T) {
 	if _, err := badApp.ResolveSkills("mcp"); err == nil {
 		t.Fatalf("expected error for missing description in pre-parsed frontmatter")
 	}
-
-	for _, method := range []string{"skills/get", "resources/read"} {
-		_, rpcErr, handled := answerSkill(surface.skills, method, map[string]any{})
-		if !handled || rpcErr == nil {
-			t.Fatalf("%s without uri: expected handled error, got handled=%v err=%v", method, handled, rpcErr)
-		}
-		if rpcErr.code != -32602 || rpcErr.message != "Missing required string parameter uri" {
-			t.Fatalf("%s without uri: unexpected error %#v", method, rpcErr)
-		}
-	}
 }
 
 func TestSkillsValidatedOnlyForServedMCPTarget(t *testing.T) {

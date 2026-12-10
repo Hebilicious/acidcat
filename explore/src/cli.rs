@@ -342,6 +342,10 @@ const SAMPLE_FILTERS: &[&str] = &[
     "parity=even",
     "parity=odd",
     "parity!=even",
+    "note=four",
+    "note=null",
+    "note!=null",
+    "note=four,null",
     "tags=three,five",
     "tags!=five",
     "n=2,4,6",
@@ -443,7 +447,7 @@ fn gen_flags_for_flags_cap(g: &mut Source, include_mode: bool) -> Vec<FlagArg> {
 }
 
 fn generate_capability_command(g: &mut Source) -> CliCommand {
-    match g.int(0u8..=15) {
+    match g.int(0u8..=16) {
         0 => CliCommand::cap(
             &["fixture", "echo"],
             maybe_single_flag(g, 0.85, "--text", SAMPLE_STRINGS, 0.35),
@@ -540,6 +544,24 @@ fn generate_capability_command(g: &mut Source) -> CliCommand {
         ),
         13 => CliCommand::cap(&["fixture", "starts"], vec![], false),
         14 => CliCommand::cap(&["fixture", "hold"], vec![], false),
+        15 => {
+            let mut flags = maybe_single_flag(
+                g,
+                0.9,
+                "--kind",
+                &["unauthenticated", "forbidden", "rate-limited", "invalid"],
+                0.3,
+            );
+            push_flag(
+                g,
+                &mut flags,
+                0.45,
+                "--retry-after-seconds",
+                &["0", "42", "-1", "abc"],
+                0.3,
+            );
+            CliCommand::cap(&["fixture", "guard"], flags, g.bool_with(0.1))
+        }
         _ => CliCommand::Capability {
             path: vec![
                 pick(g, &["fixture", "unknown"]),
@@ -710,6 +732,7 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
                     "fixture.echo",
                     "fixture.refuse",
                     "fixture.crash",
+                    "fixture.guard",
                     "fixture.flags",
                     "fixture.raw",
                     "fixture.document",
@@ -727,6 +750,9 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
                         "{\"text\":\"hi\"}",
                         "{\"text\":123}",
                         "{\"mode\":\"fast\"}",
+                        "{\"kind\":\"unauthenticated\"}",
+                        "{\"kind\":\"forbidden\"}",
+                        "{\"kind\":\"rate-limited\",\"retryAfterSeconds\":42}",
                         "{\"count\":5,\"where\":[{\"field\":\"parity\",\"op\":\"=\",\"values\":[\"even\"]}]}",
                         "{\"items\":[\"a\"]}",
                         "{\"items\":[]}",
@@ -742,6 +768,7 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
                 &[
                     "fixture.ticks",
                     "fixture.broken",
+                    "fixture.guarded",
                     "fixture.echoes",
                     "fixture.secret",
                     "fixture.nope",
@@ -757,6 +784,17 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
                 ));
                 push_flag(g, &mut flags, 0.4, "--cursor", &["0", "1", "5"], 0.0);
                 push_flag(g, &mut flags, 0.3, "--max-age-ms", &["100", "-5", "bad"], 0.0);
+            } else if id == "fixture.guarded" {
+                json_arg = Some(pick(
+                    g,
+                    &[
+                        "{\"kind\":\"unauthenticated\"}",
+                        "{\"kind\":\"forbidden\"}",
+                        "{\"kind\":\"rate-limited\",\"retryAfterSeconds\":42}",
+                        "{\"kind\":\"bad\"}",
+                        "{bad",
+                    ],
+                ));
             } else if id == "fixture.echoes" {
                 json_arg = Some(pick(g, &["{}", "{\"x\":1}", "{bad"]));
             }
@@ -1241,11 +1279,11 @@ pub fn assert_cli_agreement(
     let is_help = cmd.is_help_invocation();
 
     assert!(
-        matches!(reference.code, 0 | 1 | 2 | 3 | 4 | 5),
+        matches!(reference.code, 0..=8),
         "{reference_name} gave unexpected exit code {} for args {args:?}",
         reference.code
     );
-    if matches!(reference.code, 2 | 3 | 4 | 5) {
+    if matches!(reference.code, 2..=8) {
         assert_error_exit(reference_name, reference, is_event, &args);
     }
 
@@ -1256,7 +1294,7 @@ pub fn assert_cli_agreement(
             res.code, res.stdout, res.stderr, reference.code, reference.stdout, reference.stderr
         );
 
-        if matches!(res.code, 2 | 3 | 4 | 5) {
+        if matches!(res.code, 2..=8) {
             assert_error_exit(name, res, is_event, &args);
             if let (Some(ref_kind), Some(other_kind)) = (
                 call_failure_kind(&reference.stderr),

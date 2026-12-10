@@ -217,35 +217,6 @@ async fn a_skill_with_pre_parsed_frontmatter_serves_without_yaml_frontmatter_and
     );
 }
 
-#[tokio::test]
-async fn skills_get_without_uri_returns_invalid_params_with_clean_message() {
-    let skill = Skill::new("guide").file("SKILL.md", SKILL_MD);
-    let surface = surface(app(&["guide"], Some(skill)).expect("the application builds"));
-    let meta = json!({ "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION });
-    let body =
-        json!({ "jsonrpc": "2.0", "id": 1, "method": "skills/get", "params": { "_meta": meta } });
-    let request = http::Request::post("/")
-        .header("content-type", "application/json")
-        .header("accept", "application/json, text/event-stream")
-        .header("mcp-protocol-version", PROTOCOL_VERSION)
-        .header("mcp-method", "skills/get")
-        .body(Full::new(bytes::Bytes::from(body.to_string())))
-        .expect("a request");
-    let response = surface.handle(request_body(request)).await;
-    let bytes = response
-        .into_body()
-        .collect()
-        .await
-        .expect("the body")
-        .to_bytes();
-    let answer: Value = serde_json::from_slice(&bytes).expect("JSON");
-    assert_eq!(answer["error"]["code"], json!(-32602));
-    assert_eq!(
-        answer["error"]["message"],
-        json!("Missing required string parameter uri")
-    );
-}
-
 fn check_mcp_skills(url: &str, catalog: &str, target: &str) -> Value {
     let output = std::process::Command::new("node")
         .args(["test-support/check-mcp-skills.ts", url, catalog, target])

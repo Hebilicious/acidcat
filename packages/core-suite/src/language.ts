@@ -75,7 +75,13 @@ type LanguageOutcome = Outcome<unknown, unknown> | { readonly kind: "no-handle" 
 type SubscribeFailure = CallFailure | { readonly kind: "no-handle" };
 
 function isCallFailure(value: unknown): value is CallFailure {
-  return isObject(value) && !("ok" in value) && CALL_FAILURE_KINDS.some((kind) => kind === value.kind) && typeof value.message === "string";
+  return (
+    isObject(value) &&
+    !("ok" in value) &&
+    CALL_FAILURE_KINDS.some((kind) => kind === value.kind) &&
+    typeof value.message === "string" &&
+    (value.retryAfterSeconds === undefined || (typeof value.retryAfterSeconds === "number" && Number.isInteger(value.retryAfterSeconds) && value.retryAfterSeconds >= 0))
+  );
 }
 
 function isNoHandle(value: unknown): value is { readonly kind: "no-handle" } {
@@ -766,6 +772,17 @@ export async function checkLanguage(
         expectValue((await tracedCall(trace, adapter, session, "fixture.switch.set", { on: true }, signal)).outcome, "turn switch on");
         const on = await tracedCall(trace, adapter, session, "fixture.toggle", {}, signal);
         expectEqual(on.outcome, { ok: true, value: null }, "fixture.toggle while switch is on");
+
+        for (const [guardInput, expectedKind, expectedRetry] of [
+          [{ kind: "unauthenticated" }, "unauthenticated", undefined],
+          [{ kind: "forbidden" }, "forbidden", undefined],
+          [{ kind: "rate-limited", retryAfterSeconds: 42 }, "rate-limited", 42],
+        ] as const) {
+          const guarded = await tracedCall(trace, adapter, session, "fixture.guard", guardInput, signal);
+          const guardFailure = expectCallFailureKind(guarded.outcome, expectedKind, `fixture.guard (${expectedKind})`);
+          expect(guardFailure.message.length > 0, `fixture.guard (${expectedKind}) must include a message`);
+          if (expectedRetry !== undefined) expectEqual(guardFailure.retryAfterSeconds, expectedRetry, "retryAfterSeconds");
+        }
       } finally {
         const cleanup = AbortSignal.timeout(options.deadline);
         await adapter.call(session, "fixture.switch.set", { on: true }, cleanup).catch(() => undefined);
@@ -793,6 +810,10 @@ export async function checkLanguage(
           const crashed = await tracedCall(trace, adapter, session, "fixture.crash", {}, signal, { via: "external" });
           const crashFailure = expectCallFailureKind(crashed.outcome, "internal", "external fixture.crash");
           expectNoSecretLeak(crashFailure.message);
+
+          const rateLimited = await tracedCall(trace, adapter, session, "fixture.guard", { kind: "rate-limited", retryAfterSeconds: 42 }, signal, { via: "external" });
+          const rateFailure = expectCallFailureKind(rateLimited.outcome, "rate-limited", "external fixture.guard");
+          expectEqual(rateFailure.retryAfterSeconds, 42, "external retryAfterSeconds");
         } finally {
           await adapter.closeSession(session, AbortSignal.timeout(options.deadline)).catch(() => undefined);
           trace.closes();
@@ -1011,6 +1032,21 @@ export async function checkLanguage(
         const zeroAge = await tracedSubscribe(trace, adapter, session, "fixture.ticks", { count: 0 }, signal, { maxAgeMs: 0 });
         expect(zeroAge.result.started, `maxAgeMs=0 must be accepted, got ${JSON.stringify(zeroAge.result)}`);
         expectEqual(await tracedNext(zeroAge.watch, adapter, zeroAge.work, signal), { status: "done" }, "zero-count ticks with maxAgeMs=0 ends done");
+
+        for (const [guardInput, expectedKind, expectedRetry] of [
+          [{ kind: "unauthenticated" }, "unauthenticated", undefined],
+          [{ kind: "forbidden" }, "forbidden", undefined],
+          [{ kind: "rate-limited", retryAfterSeconds: 42 }, "rate-limited", 42],
+        ] as const) {
+          const guarded = await tracedSubscribe(trace, adapter, session, "fixture.guarded", guardInput, signal);
+          expect(guarded.result.started === false && guarded.result.failure !== undefined, `fixture.guarded (${expectedKind}) must fail`);
+          expectEqual(guarded.result.failure.kind, expectedKind, `fixture.guarded (${expectedKind}) kind`);
+          if (expectedRetry !== undefined && "retryAfterSeconds" in guarded.result.failure) {
+            expectEqual(guarded.result.failure.retryAfterSeconds, expectedRetry, "fixture.guarded retryAfterSeconds");
+          } else if (expectedRetry !== undefined) {
+            throw new Error(`fixture.guarded (${expectedKind}) missing retryAfterSeconds: ${JSON.stringify(guarded.result.failure)}`);
+          }
+        }
 
         if (caps.hasExternalHandle) {
           const extInvalid = await tracedSubscribe(trace, adapter, session, "fixture.ticks", { count: -1 }, signal, { via: "external" });

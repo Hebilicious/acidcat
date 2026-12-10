@@ -419,9 +419,12 @@ export async function checkWebMcp(rawDriver: WebMcpDriver, options: { readonly d
     expectEqual(memberOf(memberOf(call.resolved, "error"), "_tag"), "Refused", "_tag");
     await checkOutcomeSchema("fixture.refuse", call.resolved, "the failure outcome", signal);
   });
-  for (const [name, capability, input, kind] of [
-    ["a defect resolves with the call failure internal", "fixture.crash", {}, "internal"],
-    ["invalid input resolves with the call failure invalid-input", "fixture.echo", { text: 1 }, "invalid-input"],
+  for (const [name, capability, input, kind, retryAfterSeconds] of [
+    ["a defect resolves with the call failure internal", "fixture.crash", {}, "internal", undefined],
+    ["invalid input resolves with the call failure invalid-input", "fixture.echo", { text: 1 }, "invalid-input", undefined],
+    ["per-capability unauthenticated resolves with the call failure unauthenticated", "fixture.guard", { kind: "unauthenticated" }, "unauthenticated", undefined],
+    ["per-capability forbidden resolves with the call failure forbidden", "fixture.guard", { kind: "forbidden" }, "forbidden", undefined],
+    ["per-capability rate-limited resolves with the call failure rate-limited and retryAfterSeconds", "fixture.guard", { kind: "rate-limited", retryAfterSeconds: 42 }, "rate-limited", 42],
   ] as const) {
     await checks.run(name, `${RULE}#tools`, async (signal) => {
       const call = await driver.call(capability, input, { signal });
@@ -430,6 +433,7 @@ export async function checkWebMcp(rawDriver: WebMcpDriver, options: { readonly d
       const message = memberOf(call.resolved, "message");
       expect(typeof message === "string" && message.length > 0, `expected a non-empty message, got ${JSON.stringify(call.resolved)}`);
       expect(!("ok" in (isObject(call.resolved) ? call.resolved : {})), `a call failure must not have ok, got ${JSON.stringify(call.resolved)}`);
+      if (retryAfterSeconds !== undefined) expectEqual(memberOf(call.resolved, "retryAfterSeconds"), retryAfterSeconds, "retryAfterSeconds");
       await checkOutcomeSchema(capability, call.resolved, "the call failure", signal);
     });
   }

@@ -185,7 +185,7 @@ export async function checkMcp(url: string, options: McpCheckOptions): Promise<C
 
   await checkHeaders(checks, url);
   const card = await checkServerCard(checks, url, httpChannel(url));
-  await checkMcpAttachments(checks, httpChannel(url));
+  await checkMcpAttachments(checks, httpChannel(url, {}, requestTrace(sessions)));
   await checkEvents(checks, httpChannel(url, {}, requestTrace(sessions)), { transport: "http", poll: options.poll, webhook: options.webhook !== undefined, heartbeatMs: options.heartbeatMs, sessions });
   if (options.webhook !== undefined) await checkWebhook(checks, url, options.webhook, card === undefined ? [] : signingKeysOf(card));
   if (options.handshake) await checkHandshake(checks, url, options.deadline, sessions);
@@ -574,11 +574,15 @@ export function httpChannel(url: string, headers: Readonly<Record<string, string
   };
 }
 
-const SUBSCRIPTION_FAILURES: { readonly [code: number]: string } = {
-  [MCP_EVENT_ERRORS.notFound]: "unknown-capability",
-  [MCP_EVENT_ERRORS.invalidParams]: "invalid-input",
-  [MCP_EVENT_ERRORS.internal]: "internal",
-};
+function subscriptionFailure(error: unknown): string | undefined {
+  const code = Number(memberOf(error, "code"));
+  const dataKind = callFailureKind(memberOf(memberOf(error, "data"), "kind"));
+  if (code === MCP_EVENT_ERRORS.notFound) return "unknown-capability";
+  if (code === MCP_EVENT_ERRORS.invalidParams) return "invalid-input";
+  if (code === MCP_EVENT_ERRORS.forbidden || code === MCP_EVENT_ERRORS.resourceExhausted) return dataKind;
+  if (code === MCP_EVENT_ERRORS.internal) return dataKind ?? "internal";
+  return undefined;
+}
 
 function toolOutcome(message: Message): string | undefined {
   const error = memberOf(message, "error");
@@ -641,7 +645,7 @@ export class McpTrace {
     } else if (response) {
       const error = memberOf(message, "error");
       if (error === undefined) work.watch.ended(work.terminated ? "internal" : "complete");
-      else work.watch.failed(SUBSCRIPTION_FAILURES[Number(memberOf(error, "code"))]);
+      else work.watch.failed(subscriptionFailure(error));
     }
   }
 

@@ -32,9 +32,16 @@ export function runLanguageAdapter(config: LanguageAdapterConfig = {}): void {
     return typeof value === "object" && value !== null && !Array.isArray(value);
   }
 
-  function errorOutcome(error: unknown): { readonly outcome: { readonly kind: string; readonly message: string }; readonly errorName?: string } {
+  function errorOutcome(error: unknown): { readonly outcome: { readonly kind: string; readonly message: string; readonly retryAfterSeconds?: number }; readonly errorName?: string } {
     if (error instanceof CallFailureError) {
-      return { outcome: { kind: error.kind, message: error.message }, errorName: config.overrideErrorName ?? error.name };
+      return {
+        outcome: {
+          kind: error.kind,
+          message: error.message,
+          ...(error.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: error.retryAfterSeconds }),
+        },
+        errorName: config.overrideErrorName ?? error.name,
+      };
     }
     const message = error instanceof Error ? error.message : String(error);
     const name = config.overrideErrorName ?? (error instanceof Error ? error.name : undefined);

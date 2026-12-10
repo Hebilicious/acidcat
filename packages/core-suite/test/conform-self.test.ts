@@ -7,7 +7,7 @@ import type { Check } from "@acid-cat/cli";
 
 import { coreSuite } from "../src/index.ts";
 import { CONTEXT_CALLER, CONTEXT_TOKEN, WEBHOOK_LIMITS } from "../../core-ts/test/fixture.ts";
-import { startBrokenFixture } from "./broken-fixture.ts";
+import { ALLOWED_ORIGIN, startBrokenFixture } from "./broken-fixture.ts";
 import type { BrokenFixture } from "./broken-fixture.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
@@ -156,6 +156,7 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
     assertFailedChecks(results, [
       "http: stopping the server ends an open SSE subscription with event: complete",
       "http: stopping the server ends an open WebSocket subscription with complete and closes with 1000",
+      "http: stopping the server ends an open capability availability stream with event: complete",
       "mcp: stopping the server ends an open events/stream subscription with resultType: complete",
     ]);
   });
@@ -325,6 +326,60 @@ describe("acid-cat conform fails the expected checks of a broken implementation,
     ]);
     const lifecycle = failed.find((result) => result.name === "webhook subscriptions follow the webhook lifecycle model");
     assert.match(lifecycle?.detail ?? "", /everystate:/);
+  });
+
+  test("cors-missing-origin fails only the CORS checks on HTTP and MCP", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const http = await conform({ signal: t.signal, http: server.httpUrl("cors-missing-origin"), allowedOrigin: ALLOWED_ORIGIN });
+    const mcp = await conform({ signal: t.signal, mcp: server.mcpUrl("cors-missing-origin"), allowedOrigin: ALLOWED_ORIGIN });
+    assertFailedChecks([...http, ...mcp], [
+      "http: OPTIONS preflight from an allowed origin answers 204 and echoes Access-Control-Request-Headers",
+      "http: OPTIONS preflight from an allowed origin with no Access-Control-Request-Headers answers 204 with default headers",
+      "http: responses to an allowed origin echo Access-Control-Allow-Origin, Access-Control-Expose-Headers and Vary: Origin",
+      "mcp: OPTIONS preflight from an allowed origin answers 204 and echoes Access-Control-Request-Headers",
+      "mcp: OPTIONS preflight from an allowed origin with no Access-Control-Request-Headers answers 204 with default headers",
+      "mcp: responses to an allowed origin echo Access-Control-Allow-Origin, Access-Control-Expose-Headers and Vary: Origin",
+      "mcp: the card has the CORS and cache headers and an ETag, If-None-Match with the ETag gets 304 with the same headers and ETag, and OPTIONS gets 204 with no ETag",
+    ]);
+  });
+
+  test("webmcp-rejects-call-failure fails only the WebMCP call-failure checks", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({ signal: t.signal, webmcp: server.webmcp("webmcp-rejects-call-failure") });
+    assertFailedChecks(results, [
+      "webmcp: a defect resolves with the call failure internal",
+      "webmcp: input is validated before a capability starts",
+      "webmcp: invalid input resolves with the call failure invalid-input",
+      "webmcp: per-capability forbidden resolves with the call failure forbidden",
+      "webmcp: per-capability rate-limited resolves with the call failure rate-limited and retryAfterSeconds",
+      "webmcp: per-capability unauthenticated resolves with the call failure unauthenticated",
+    ]);
+  });
+
+  test("guard-drops-retry-after fails only the rate-limited retryAfterSeconds checks on HTTP, MCP and WebMCP", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const [http, mcp, webmcp] = await Promise.all([
+      conform({ signal: t.signal, http: server.httpUrl("guard-drops-retry-after") }),
+      conform({ signal: t.signal, mcp: server.mcpUrl("guard-drops-retry-after") }),
+      conform({ signal: t.signal, webmcp: server.webmcp("guard-drops-retry-after") }),
+    ]);
+    assertFailedChecks([...http, ...mcp, ...webmcp], [
+      "http: a rate-limited capability call with retryAfterSeconds sets Retry-After and includes retryAfterSeconds",
+      "http: a rate-limited subscription with retryAfterSeconds sets Retry-After and includes retryAfterSeconds",
+      "mcp: a failure before the first occurrence is a JSON-RPC error, and starts no lease",
+      "mcp: a rate-limited capability call with retryAfterSeconds includes retryAfterSeconds in the tool result",
+      "mcp: events/stream failing with rate-limited and retryAfterSeconds includes retryAfterSeconds in error.data",
+      "webmcp: per-capability rate-limited resolves with the call failure rate-limited and retryAfterSeconds",
+    ]);
+  });
+
+  test("skip-attachment-sha256 fails only the HTTP attachment SHA-256 integrity check", { timeout: TIMEOUT }, async (t) => {
+    const server = fixture();
+    const results = await conform({ signal: t.signal, http: server.httpUrl("skip-attachment-sha256") });
+    const failed = results.filter((result) => !result.passed);
+    assert.equal(failed.length, 1, formatFailures(failed));
+    assert.match(failed[0]?.name ?? "", /SHA-256|digest|attachment/i);
+    assert.deepEqual(results.filter((result) => result.warning === true), []);
   });
 
   test("core-suite CLI flag validation rejects invalid flag combinations and unknown flags", () => {

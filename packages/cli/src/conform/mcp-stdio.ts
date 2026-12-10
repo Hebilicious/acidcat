@@ -100,7 +100,7 @@ async function checkStdioSkills(command: readonly string[], options: { readonly 
   const controller = new AbortController();
   const server = startRaw(command, orStop(controller.signal, options.signal));
   try {
-    await checkSkills(checks, stdioChannel(server), fixture, "mcp");
+    await checkSkills(checks, stdioChannel(server), fixture, "mcp", "stdio");
   } finally {
     controller.abort();
   }

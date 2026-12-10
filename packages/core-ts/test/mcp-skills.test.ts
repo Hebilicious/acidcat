@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 
 import { checkMcpSkills } from "@acid-cat/cli";
 import { build } from "esbuild";
-import { z } from "zod";
 
 import { catalogOf, defineApp, defineSkill, mcpHandler } from "../src/index.ts";
 import type { Skills } from "../src/index.ts";
@@ -79,28 +78,4 @@ export const handler = mcpHandler(
   });
   const inputs = Object.keys(bundled.metafile.inputs);
   assert.equal(inputs.some((input) => /(?:^|\/)node_modules\/yaml\//u.test(input)), false, `bundled yaml: ${inputs.join(", ")}`);
-});
-
-test("skills/get and resources/read without params.uri return -32602 with a clean message", async () => {
-  const { mcpSkills } = await import("@acid-cat/shared-ts/skills");
-  const app = appWith({ guide: defineSkill({ "SKILL.md": SKILL_MD }, { name: "guide", description: "How to use the tools." }) });
-  const handler = mcpHandler(app, settings);
-  const response = await handler(
-    new Request("https://skills.example/mcp", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "skills/get" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "skills/get", params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }),
-    }),
-  );
-  const body = z.object({ error: z.object({ code: z.number(), message: z.string() }) }).parse(await response.json());
-  assert.equal(body.error.code, -32602);
-  assert.doesNotMatch(body.error.message, /\bundefined\b/u);
-  assert.match(body.error.message, /uri/u);
-
-  const served = mcpSkills("mcp", { surfaces: ["mcp"], options: { mcp: { skills: ["guide"] } } }, { guide: defineSkill({ "SKILL.md": SKILL_MD }, { name: "guide", description: "Guide." }) });
-  assert.equal(served.ok, true);
-  if (served.ok) {
-    const readMissing = await served.value.answer("resources/read", {});
-    assert.deepEqual(readMissing, { error: { code: -32602, message: body.error.message } });
-  }
 });

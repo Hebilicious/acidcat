@@ -26,7 +26,7 @@ tasks:
     script: "node --test --test-timeout=60000 'test/!(webmcp-browser).test.ts'"
     env:
       NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
-    inputs: ["src/**/*.ts", "test/**/*.ts", "!test/webmcp-browser.test.ts", "!test/fixture-page.ts", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/model/lifecycle/*.tla", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json", "/packages/cli/conformance/mcp-skills/**/*", "/packages/core-suite/src/**/*.ts"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "!test/webmcp-browser.test.ts", "!test/fixture-page.ts", "!test/fixture-page-forwarded.ts", "/test-support/**/*.ts", "/test-support/*.acidcat.json", "/model/lifecycle/*.tla", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/cli/src/**/*.ts", "/packages/cli/conformance/*.acidcat.json", "/packages/cli/conformance/mcp-skills/**/*", "/packages/core-suite/src/**/*.ts"]
 
   test-webmcp:
     deps: ["cli:browser"]
@@ -37,6 +37,9 @@ tasks:
       NODE_COMPILE_CACHE: "node_modules/.cache/node-compile-cache"
     inputs:
       - "src/app.ts"
+      - "src/context.ts"
+      - "src/http.ts"
+      - "src/http-client.ts"
       - "src/index.ts"
       - "src/provider.ts"
       - "src/session.ts"
@@ -45,13 +48,19 @@ tasks:
       - "src/webmcp.ts"
       - "test/fixture.ts"
       - "test/fixture-page.ts"
+      - "test/fixture-page-forwarded.ts"
       - "test/webmcp-browser.test.ts"
       - "/model/lifecycle/*.tla"
       - "/packages/catalog/typescript/src/**/*.ts"
       - "/packages/spec-ts/src/**/*.ts"
+      - "/packages/shared-ts/src/attachments.ts"
       - "/packages/shared-ts/src/catalog.ts"
       - "/packages/shared-ts/src/forward.ts"
       - "/packages/shared-ts/src/handles.ts"
+      - "/packages/shared-ts/src/http-attachments.ts"
+      - "/packages/shared-ts/src/http-client.ts"
+      - "/packages/shared-ts/src/http-ws.ts"
+      - "/packages/shared-ts/src/remote.ts"
       - "/packages/shared-ts/src/webmcp.ts"
       - "/packages/cli/src/index.ts"
       - "/packages/cli/src/json.ts"
