@@ -10,6 +10,11 @@ require (
 	golang.org/x/net v0.63.0
 )
 
-require golang.org/x/text v0.44.0 // indirect
+require (
+	capnproto.org/go/capnp/v3 v3.1.0-alpha.2 // indirect
+	github.com/colega/zeropool v0.0.0-20230505084239-6fb4a4f75381 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
+)
 
 replace github.com/Hebilicious/acidcat/packages/catalog/go => ../catalog/go

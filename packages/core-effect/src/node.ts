@@ -7,5 +7,6 @@
  */
 export * as NodeCli from "./NodeCli.ts";
 export * as NodeServer from "./NodeServer.ts";
+export * as NodeCapnp from "./NodeCapnp.ts";
 export * as NodeWebhook from "./NodeWebhook.ts";
 export * as NodeMcp from "./NodeMcp.ts";

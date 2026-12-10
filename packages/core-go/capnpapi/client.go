@@ -1,0 +1,865 @@
+package capnpapi
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"sync"
+
+	capnp "capnproto.org/go/capnp/v3"
+	"capnproto.org/go/capnp/v3/rpc"
+
+	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/proto"
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
+)
+
+type AuthStatus struct {
+	Refused bool
+	Refusal AuthRefusal
+}
+
+type Client struct {
+	conn       *rpc.Conn
+	bootstrap  capnp.Client
+	session    proto.Session
+	authDone   chan struct{}
+	authStatus AuthStatus
+	authErr    error
+	chunkBytes int
+
+	closeOnce sync.Once
+}
+
+func NewClient(tr rpc.Transport, opts DialOptions) *Client {
+	chunkBytes := opts.ChunkBytes
+	if chunkBytes <= 0 {
+		chunkBytes = facts.CapnpAttachmentChunkBytesDefault
+	}
+	conn := rpc.NewConn(tr, nil)
+	boot := conn.Bootstrap(context.Background())
+
+	c := &Client{
+		conn:       conn,
+		bootstrap:  boot,
+		authDone:   make(chan struct{}),
+		chunkBytes: chunkBytes,
+	}
+
+	mode := opts.Mode
+	if mode == "" {
+		mode = ModeGate
+	}
+	if mode == ModeDirect {
+		c.session = proto.Session(boot.AddRef())
+		close(c.authDone)
+		return c
+	}
+
+	gate := proto.Gate(boot.AddRef())
+	fut, rel := gate.Authenticate(context.Background(), func(p proto.Gate_authenticate_Params) error {
+		if err := p.SetBearerToken(opts.BearerToken); err != nil {
+			return err
+		}
+		if len(opts.Metadata) > 0 {
+			list, err := p.NewMetadata(int32(len(opts.Metadata)))
+			if err != nil {
+				return err
+			}
+			for i, h := range opts.Metadata {
+				_ = list.At(i).SetName(h.Name)
+				_ = list.At(i).SetValue(h.Value)
+			}
+		}
+		return nil
+	})
+	c.session = fut.Session().AddRef()
+
+	go func() {
+		defer close(c.authDone)
+		defer rel()
+		defer gate.Release()
+		res, err := fut.Struct()
+		if err != nil {
+			c.authErr = err
+			return
+		}
+		if res.Refused() {
+			ref, _ := res.Refusal()
+			msg, _ := ref.Message_()
+			c.authStatus = AuthStatus{
+				Refused: true,
+				Refusal: AuthRefusal{Status: ref.Status(), Message: msg},
+			}
+		}
+	}()
+	return c
+}
+
+func (c *Client) Authenticate(ctx context.Context) (AuthStatus, error) {
+	select {
+	case <-c.authDone:
+		return c.authStatus, c.authErr
+	case <-ctx.Done():
+		return AuthStatus{}, ctx.Err()
+	}
+}
+
+func (c *Client) Capabilities(ctx context.Context) ([]acidcat.CapabilityAvailability, *acidcat.CallFailure) {
+	fut, rel := c.session.ListCapabilities(ctx, nil)
+	defer rel()
+	res, err := fut.Struct()
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+	}
+	list, err := res.Capabilities()
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindInternal, err.Error())
+	}
+	out := make([]acidcat.CapabilityAvailability, 0, list.Len())
+	for i := 0; i < list.Len(); i++ {
+		item := list.At(i)
+		id, _ := item.Id()
+		avail, _ := item.Availability()
+		reason, _ := avail.Reason()
+		out = append(out, acidcat.CapabilityAvailability{
+			ID: id,
+			Availability: acidcat.Availability{
+				Available: avail.Available(),
+				Reason:    reason,
+			},
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) ListEvents(ctx context.Context) ([]string, *acidcat.CallFailure) {
+	fut, rel := c.session.ListEvents(ctx, nil)
+	defer rel()
+	res, err := fut.Struct()
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+	}
+	list, err := res.Events()
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindInternal, err.Error())
+	}
+	out := make([]string, 0, list.Len())
+	for i := 0; i < list.Len(); i++ {
+		id, _ := list.At(i).Id()
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+type ActiveCall struct {
+	call     proto.ActiveCall
+	waitFut  proto.ActiveCall_wait_Results_Future
+	waitRel  capnp.ReleaseFunc
+	startRel capnp.ReleaseFunc
+	relOnce  sync.Once
+}
+
+func (a *ActiveCall) release() {
+	a.relOnce.Do(func() {
+		a.waitRel()
+		a.call.Release()
+		a.startRel()
+	})
+}
+
+func (a *ActiveCall) Wait(ctx context.Context) acidcat.Outcome {
+	defer a.release()
+	res, err := a.waitFut.Struct()
+	if err != nil {
+		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+	}
+	out, err := res.Outcome()
+	if err != nil {
+		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+	}
+	switch out.Which() {
+	case proto.Outcome_Which_value:
+		raw, err := out.Value()
+		if err != nil {
+			return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+		}
+		var val any
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &val); err != nil {
+				return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+			}
+		}
+		return acidcat.ValueOutcome(val)
+	case proto.Outcome_Which_failure:
+		raw, err := out.Failure()
+		if err != nil {
+			return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+		}
+		var val any
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &val); err != nil {
+				return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+			}
+		}
+		return acidcat.FailureOutcome(val)
+	case proto.Outcome_Which_callFailure:
+		cf, err := out.CallFailure()
+		if err != nil {
+			return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+		}
+		return acidcat.CallFailureOutcome(readCallFailure(cf))
+	default:
+		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, "Unknown Outcome arm."))
+	}
+}
+
+func (a *ActiveCall) Cancel(ctx context.Context) error {
+	fut, rel := a.call.Cancel(ctx, nil)
+	defer rel()
+	_, err := fut.Struct()
+	return err
+}
+
+func (a *ActiveCall) Drop() {
+	a.release()
+}
+
+func (c *Client) StartCall(id string, input any) (*ActiveCall, error) {
+	var encoded []byte
+	var err error
+	if input != nil {
+		encoded, err = json.Marshal(input)
+		if err != nil {
+			return nil, err
+		}
+	}
+	startFut, startRel := c.session.StartCall(context.Background(), func(p proto.Session_startCall_Params) error {
+		if err := p.SetId(id); err != nil {
+			return err
+		}
+		return p.SetInput(encoded)
+	})
+	callCap := startFut.Call().AddRef()
+	waitFut, waitRel := callCap.Wait(context.Background(), nil)
+	return &ActiveCall{
+		call:     callCap,
+		waitFut:  waitFut,
+		waitRel:  waitRel,
+		startRel: startRel,
+	}, nil
+}
+
+func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outcome {
+	if ctx.Err() != nil {
+		return acidcat.CallFailureOutcome(acidcat.CancelledCallFailure())
+	}
+	active, err := c.StartCall(id, input)
+	if err != nil {
+		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error()))
+	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = active.Cancel(context.Background())
+	})
+	defer stop()
+	return active.Wait(context.Background())
+}
+
+type clientEventSink struct {
+	ch     chan acidcat.Occurrence
+	mu     sync.Mutex
+	closed bool
+	endErr error
+	doneCh chan struct{}
+}
+
+func (s *clientEventSink) Occurrence(_ context.Context, call proto.EventSink_occurrence) error {
+	occ, err := call.Args().Occurrence()
+	if err != nil {
+		return err
+	}
+	eventID, _ := occ.EventId()
+	name, _ := occ.Name()
+	ts, _ := occ.Timestamp()
+	raw, _ := occ.Data()
+	var data any
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &data)
+	}
+	cursor := ""
+	if occ.HasCursor() {
+		cursor, _ = occ.Cursor()
+	}
+	item := acidcat.Occurrence{
+		EventID:   eventID,
+		Name:      name,
+		Timestamp: ts,
+		Data:      data,
+		Cursor:    cursor,
+		Truncated: occ.Truncated(),
+	}
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if !closed {
+		s.ch <- item
+	}
+	return nil
+}
+
+func (s *clientEventSink) End(_ context.Context, call proto.EventSink_end) error {
+	res, err := call.Args().Result()
+	if err != nil {
+		return err
+	}
+	var endErr error
+	if res.Which() == proto.SubscriptionEnd_Which_callFailure {
+		cf, _ := res.CallFailure()
+		endErr = readCallFailure(cf)
+	}
+	s.finish(endErr)
+	return nil
+}
+
+func (s *clientEventSink) Shutdown() {
+	s.finish(nil)
+}
+
+func (s *clientEventSink) finish(err error) {
+	s.mu.Lock()
+	if !s.closed {
+		s.closed = true
+		s.endErr = err
+		close(s.ch)
+		close(s.doneCh)
+	}
+	s.mu.Unlock()
+}
+
+type Subscription struct {
+	sink   *clientEventSink
+	handle proto.SubscriptionHandle
+	once   sync.Once
+}
+
+func (s *Subscription) Next(ctx context.Context) (acidcat.Occurrence, bool) {
+	select {
+	case occ, ok := <-s.sink.ch:
+		return occ, ok
+	case <-ctx.Done():
+		return acidcat.Occurrence{}, false
+	}
+}
+
+func (s *Subscription) Err() error {
+	<-s.sink.doneCh
+	return s.sink.endErr
+}
+
+func (s *Subscription) Cancel(ctx context.Context) error {
+	var err error
+	s.once.Do(func() {
+		if s.handle.IsValid() {
+			fut, rel := s.handle.Cancel(ctx, nil)
+			_, err = fut.Struct()
+			rel()
+			s.handle.Release()
+		}
+		s.sink.finish(nil)
+	})
+	return err
+}
+
+func (c *Client) Subscribe(ctx context.Context, id string, input any, opts acidcat.SubscribeOptions) (*Subscription, *acidcat.CallFailure) {
+	var encoded []byte
+	var err error
+	if input != nil {
+		encoded, err = json.Marshal(input)
+		if err != nil {
+			return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error())
+		}
+	}
+	sink := &clientEventSink{
+		ch:     make(chan acidcat.Occurrence, 256),
+		doneCh: make(chan struct{}),
+	}
+	fut, rel := c.session.Subscribe(ctx, func(p proto.Session_subscribe_Params) error {
+		if err := p.SetId(id); err != nil {
+			return err
+		}
+		if err := p.SetInput(encoded); err != nil {
+			return err
+		}
+		if opts.Cursor != "" {
+			if err := p.SetCursor(opts.Cursor); err != nil {
+				return err
+			}
+		}
+		if opts.MaxAgeMs != nil {
+			p.SetHasMaxAgeMs(true)
+			p.SetMaxAgeMs(int64(*opts.MaxAgeMs))
+		}
+		return p.SetSink(proto.EventSink_ServerToClient(sink))
+	})
+	defer rel()
+	res, err := fut.Struct()
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+	}
+	sr, err := res.Result()
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindInternal, err.Error())
+	}
+	if sr.Which() == proto.SubscribeResult_Which_callFailure {
+		cf, _ := sr.CallFailure()
+		return nil, readCallFailure(cf)
+	}
+	handle := sr.Handle().AddRef()
+	return &Subscription{sink: sink, handle: handle}, nil
+}
+
+func (c *Client) StateValue(ctx context.Context, id string) (any, *acidcat.CallFailure) {
+	fut, rel := c.session.GetState(ctx, func(p proto.Session_getState_Params) error {
+		return p.SetId(id)
+	})
+	defer rel()
+	res, err := fut.Struct()
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+	}
+	sr, err := res.Result()
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindInternal, err.Error())
+	}
+	if sr.Which() == proto.StateResult_Which_callFailure {
+		cf, _ := sr.CallFailure()
+		return nil, readCallFailure(cf)
+	}
+	raw, err := sr.Value()
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindInternal, err.Error())
+	}
+	var val any
+	if err := json.Unmarshal(raw, &val); err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindInternal, err.Error())
+	}
+	return val, nil
+}
+
+func (c *Client) RegisterAttachment(ctx context.Context, name, mediaType, sha256 string, body io.Reader) (acidcat.AttachmentMeta, *acidcat.CallFailure) {
+	fut, rel := c.session.RegisterAttachment(ctx, func(p proto.Session_registerAttachment_Params) error {
+		_ = p.SetName(name)
+		_ = p.SetMediaType(mediaType)
+		if sha256 != "" {
+			_ = p.SetSha256(sha256)
+		}
+		return nil
+	})
+	res, err := fut.Struct()
+	if err != nil {
+		rel()
+		return acidcat.AttachmentMeta{}, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+	}
+	wr, err := res.Result()
+	if err != nil {
+		rel()
+		return acidcat.AttachmentMeta{}, acidcat.NewCallFailure(acidcat.KindInternal, err.Error())
+	}
+	if wr.Which() == proto.AttachmentWriteResult_Which_callFailure {
+		cf, _ := wr.CallFailure()
+		out := readCallFailure(cf)
+		rel()
+		return acidcat.AttachmentMeta{}, out
+	}
+	writer := wr.Writer().AddRef()
+	rel()
+	defer writer.Release()
+
+	buf := make([]byte, c.chunkBytes)
+	for {
+		n, readErr := body.Read(buf)
+		if n > 0 {
+			chunk := append([]byte(nil), buf[:n]...)
+			if err := writer.Write(ctx, func(p proto.AttachmentWriter_write_Params) error {
+				return p.SetChunk(chunk)
+			}); err != nil {
+				return acidcat.AttachmentMeta{}, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			_, abortRel := writer.Abort(context.Background(), nil)
+			abortRel()
+			return acidcat.AttachmentMeta{}, acidcat.NewCallFailure(acidcat.KindInternal, readErr.Error())
+		}
+	}
+	if err := writer.WaitStreaming(); err != nil {
+		return acidcat.AttachmentMeta{}, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+	}
+	finFut, finRel := writer.Finish(ctx, nil)
+	defer finRel()
+	finRes, err := finFut.Struct()
+	if err != nil {
+		return acidcat.AttachmentMeta{}, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+	}
+	mr, err := finRes.Result()
+	if err != nil {
+		return acidcat.AttachmentMeta{}, acidcat.NewCallFailure(acidcat.KindInternal, err.Error())
+	}
+	if mr.Which() == proto.AttachmentMetaResult_Which_callFailure {
+		cf, _ := mr.CallFailure()
+		return acidcat.AttachmentMeta{}, readCallFailure(cf)
+	}
+	m, _ := mr.Meta()
+	return readAttachmentMeta(m), nil
+}
+
+type capnpAttachmentReader struct {
+	att        proto.Attachment
+	chunkBytes uint32
+	pending    []byte
+	eof        bool
+	closed     bool
+}
+
+func (r *capnpAttachmentReader) Read(p []byte) (int, error) {
+	if len(r.pending) == 0 {
+		if r.eof {
+			return 0, io.EOF
+		}
+		fut, rel := r.att.Read(context.Background(), func(params proto.Attachment_read_Params) error {
+			params.SetMaxBytes(r.chunkBytes)
+			return nil
+		})
+		res, err := fut.Struct()
+		if err != nil {
+			rel()
+			return 0, err
+		}
+		chunk, err := res.Chunk()
+		done := res.Done()
+		if err != nil {
+			rel()
+			return 0, err
+		}
+		r.pending = append([]byte(nil), chunk...)
+		r.eof = done
+		rel()
+		if len(r.pending) == 0 && r.eof {
+			return 0, io.EOF
+		}
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
+}
+
+func (r *capnpAttachmentReader) Close() error {
+	if !r.closed {
+		r.closed = true
+		r.att.Release()
+	}
+	return nil
+}
+
+func (c *Client) OpenAttachment(ctx context.Context, handle string) (*acidcat.Attachment, *acidcat.CallFailure) {
+	fut, rel := c.session.OpenAttachment(ctx, func(p proto.Session_openAttachment_Params) error {
+		return p.SetHandle(handle)
+	})
+	res, err := fut.Struct()
+	if err != nil {
+		rel()
+		return nil, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+	}
+	or, err := res.Result()
+	if err != nil {
+		rel()
+		return nil, acidcat.NewCallFailure(acidcat.KindInternal, err.Error())
+	}
+	if or.Which() == proto.AttachmentOpenResult_Which_callFailure {
+		cf, _ := or.CallFailure()
+		out := readCallFailure(cf)
+		rel()
+		return nil, out
+	}
+	attCap := or.Attachment().AddRef()
+	rel()
+
+	metaFut, metaRel := attCap.Meta(ctx, nil)
+	metaRes, err := metaFut.Struct()
+	if err != nil {
+		metaRel()
+		attCap.Release()
+		return nil, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+	}
+	m, _ := metaRes.Meta()
+	meta := readAttachmentMeta(m)
+	metaRel()
+
+	return &acidcat.Attachment{
+		AttachmentMeta: meta,
+		Body: &capnpAttachmentReader{
+			att:        attCap,
+			chunkBytes: uint32(c.chunkBytes),
+		},
+	}, nil
+}
+
+func (c *Client) ReleaseAttachment(ctx context.Context, handle string) error {
+	fut, rel := c.session.ReleaseAttachment(ctx, func(p proto.Session_releaseAttachment_Params) error {
+		return p.SetHandle(handle)
+	})
+	defer rel()
+	_, err := fut.Struct()
+	return err
+}
+
+func (c *Client) Close(ctx context.Context) error {
+	var err error
+	c.closeOnce.Do(func() {
+		if c.session.IsValid() {
+			fut, rel := c.session.Close(ctx, nil)
+			_, _ = fut.Struct()
+			rel()
+			c.session.Release()
+		}
+		if c.bootstrap.IsValid() {
+			c.bootstrap.Release()
+		}
+		if c.conn != nil {
+			err = c.conn.Close()
+		}
+	})
+	return err
+}
+
+func (c *Client) Observe(ctx context.Context) (*acidcat.CapabilityUpdates, *acidcat.CallFailure) {
+	var cancelHandle func()
+	updates, push, end := acidcat.NewCapabilityUpdates(func() {
+		if cancelHandle != nil {
+			cancelHandle()
+		}
+	})
+	sink := &clientWatchSink{push: push, end: end}
+	fut, rel := c.session.WatchCapabilities(ctx, func(p proto.Session_watchCapabilities_Params) error {
+		return p.SetSink(proto.CapabilityWatchSink_ServerToClient(sink))
+	})
+	defer rel()
+	res, err := fut.Struct()
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+	}
+	sr, err := res.Result()
+	if err != nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindInternal, err.Error())
+	}
+	if sr.Which() == proto.SubscribeResult_Which_callFailure {
+		cf, _ := sr.CallFailure()
+		return nil, readCallFailure(cf)
+	}
+	handle := sr.Handle().AddRef()
+	var once sync.Once
+	cancelHandle = func() {
+		once.Do(func() {
+			if handle.IsValid() {
+				cfut, crel := handle.Cancel(context.Background(), nil)
+				_, _ = cfut.Struct()
+				crel()
+				handle.Release()
+			}
+		})
+	}
+	return updates, nil
+}
+
+type clientWatchSink struct {
+	push func(acidcat.CapabilityUpdate)
+	end  func(*acidcat.CallFailure)
+}
+
+func (s *clientWatchSink) Update(_ context.Context, call proto.CapabilityWatchSink_update) error {
+	up, err := call.Args().Update()
+	if err != nil {
+		return err
+	}
+	switch up.Which() {
+	case proto.CapabilityUpdate_Which_availability:
+		list, err := up.Availability()
+		if err != nil {
+			return err
+		}
+		caps := make([]acidcat.CapabilityAvailability, 0, list.Len())
+		for i := 0; i < list.Len(); i++ {
+			item := list.At(i)
+			id, _ := item.Id()
+			avail, _ := item.Availability()
+			reason, _ := avail.Reason()
+			caps = append(caps, acidcat.CapabilityAvailability{
+				ID: id,
+				Availability: acidcat.Availability{
+					Available: avail.Available(),
+					Reason:    reason,
+				},
+			})
+		}
+		s.push(acidcat.CapabilityUpdate{
+			Type:         facts.HTTPCapabilityUpdateTypes[0],
+			Capabilities: caps,
+		})
+	case proto.CapabilityUpdate_Which_state:
+		st, err := up.State()
+		if err != nil {
+			return err
+		}
+		id, _ := st.Id()
+		raw, _ := st.Value()
+		var val any
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &val)
+		}
+		s.push(acidcat.CapabilityUpdate{
+			Type:  facts.HTTPCapabilityUpdateTypes[1],
+			ID:    id,
+			Value: val,
+		})
+	}
+	return nil
+}
+
+func (s *clientWatchSink) End(_ context.Context, call proto.CapabilityWatchSink_end) error {
+	res, err := call.Args().Result()
+	if err != nil {
+		return err
+	}
+	var cf *acidcat.CallFailure
+	if res.Which() == proto.SubscriptionEnd_Which_callFailure {
+		rawCF, _ := res.CallFailure()
+		cf = readCallFailure(rawCF)
+	}
+	s.end(cf)
+	return nil
+}
+
+func (s *clientWatchSink) Shutdown() {
+	s.end(nil)
+}
+
+// Provider adapts a Cap'n Proto client to acidcat.ObservableProvider and acidcat.AttachmentProvider.
+func (c *Client) Provider() acidcat.ObservableProvider {
+	return &clientProvider{client: c}
+}
+
+type clientProvider struct {
+	client *Client
+}
+
+func (p *clientProvider) Capabilities(ctx context.Context) ([]acidcat.CapabilityAvailability, *acidcat.CallFailure) {
+	return p.client.Capabilities(ctx)
+}
+
+func (p *clientProvider) Invoke(ctx context.Context, id string, input any) acidcat.Outcome {
+	return p.client.Invoke(ctx, id, input)
+}
+
+func (p *clientProvider) Subscribe(ctx context.Context, id string, input any, opts acidcat.SubscribeOptions) (*acidcat.Occurrences, *acidcat.CallFailure) {
+	sub, cf := p.client.Subscribe(ctx, id, input, opts)
+	if cf != nil {
+		return nil, cf
+	}
+	subCtx, cancel := context.WithCancel(context.Background())
+	occs, push, end, markEnded := acidcat.NewOccurrencesFromForward(func() {
+		cancel()
+		_ = sub.Cancel(context.Background())
+	})
+	go func() {
+		defer markEnded()
+		for {
+			occ, ok := sub.Next(subCtx)
+			if !ok {
+				break
+			}
+			push(occ, facts.CapnpEventBufferLimitDefault)
+		}
+		if err := sub.Err(); err != nil {
+			if cfErr, ok := err.(*acidcat.CallFailure); ok {
+				end(cfErr)
+				return
+			}
+			end(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+			return
+		}
+		end(nil)
+	}()
+	return occs, nil
+}
+
+func (p *clientProvider) StateValue(ctx context.Context, id string) (any, *acidcat.CallFailure) {
+	return p.client.StateValue(ctx, id)
+}
+
+func (p *clientProvider) Observe(ctx context.Context) (*acidcat.CapabilityUpdates, *acidcat.CallFailure) {
+	return p.client.Observe(ctx)
+}
+
+func (p *clientProvider) AttachmentStore() acidcat.AttachmentStore {
+	return &clientAttachmentStore{client: p.client}
+}
+
+type clientAttachmentStore struct {
+	client *Client
+}
+
+func (s *clientAttachmentStore) Put(ctx context.Context, input acidcat.StorePutInput) (acidcat.AttachmentMeta, error) {
+	meta, cf := s.client.RegisterAttachment(ctx, input.Name, input.MediaType, input.ExpectedSHA256, input.Body)
+	if cf != nil {
+		return acidcat.AttachmentMeta{}, cf
+	}
+	return meta, nil
+}
+
+func (s *clientAttachmentStore) Get(ctx context.Context, handle, _ string) (*acidcat.Attachment, error) {
+	att, cf := s.client.OpenAttachment(ctx, handle)
+	if cf != nil {
+		return nil, cf
+	}
+	return att, nil
+}
+
+func (s *clientAttachmentStore) Head(ctx context.Context, handle, _ string) (*acidcat.AttachmentMeta, error) {
+	att, cf := s.client.OpenAttachment(ctx, handle)
+	if cf != nil {
+		return nil, cf
+	}
+	meta := att.AttachmentMeta
+	_ = att.Body.Close()
+	return &meta, nil
+}
+
+func (s *clientAttachmentStore) Keep(_ context.Context, _, _ string) (bool, error) {
+	return false, nil
+}
+
+func (s *clientAttachmentStore) Delete(ctx context.Context, handle, _ string, _ bool) error {
+	return s.client.ReleaseAttachment(ctx, handle)
+}
+
+func readAttachmentMeta(m proto.AttachmentMeta) acidcat.AttachmentMeta {
+	handle, _ := m.Handle()
+	name, _ := m.Name()
+	media, _ := m.MediaType()
+	out := acidcat.AttachmentMeta{
+		Handle:    handle,
+		Name:      name,
+		MediaType: media,
+		Size:      int64(m.Size()),
+	}
+	if m.HasEtag() {
+		out.ETag, _ = m.Etag()
+	}
+	if m.HasSha256() {
+		out.SHA256, _ = m.Sha256()
+	}
+	return out
+}

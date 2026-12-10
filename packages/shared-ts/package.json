@@ -6,10 +6,12 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    "./*": "./src/*.ts"
+    "./*": "./src/*.ts",
+    "./capnp/*": "./src/capnp/*.ts"
   },
   "dependencies": {
     "@acid-cat/spec-ts": "workspace:*",
+    "capnp-es": "catalog:",
     "ws": "catalog:",
     "yaml": "catalog:"
   },
