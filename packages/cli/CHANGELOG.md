@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.2](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.42.1...@acid-cat/cli@0.42.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **cli:** migrate generateEffect to Effect 4.2 Codegen.Module ([#429](https://github.com/Hebilicious/acidcat/issues/429)) ([56c0372](https://github.com/Hebilicious/acidcat/commit/56c03723d612915a98ee66a06545cc36409a44eb))
+
 ## [0.42.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.42.0...@acid-cat/cli@0.42.1) (2026-12-10)
 
 
