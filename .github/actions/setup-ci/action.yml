@@ -29,10 +29,32 @@ inputs:
     description: "Playwright browsers to install: none, chromium, or all."
     required: false
     default: "none"
+  save-pnpm-store:
+    description: Set to "true" on one job per run so concurrent jobs do not race to upload the same pnpm store.
+    required: false
+    default: "false"
 
 runs:
   using: composite
   steps:
+    - name: Configure fast APT mirrors
+      if: inputs.rust-workspaces != '' || inputs.playwright == 'all'
+      uses: ./.github/actions/setup-apt-mirrors
+
+    - name: Start installing lld linker in background
+      if: inputs.rust-workspaces != ''
+      shell: bash
+      run: |
+        if command -v ld.lld > /dev/null 2>&1; then
+          echo "0" > "$RUNNER_TEMP/lld-status"
+          exit 0
+        fi
+        (
+          set +e
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends lld
+          echo "$?" > "$RUNNER_TEMP/lld-status"
+        ) > "$RUNNER_TEMP/lld.log" 2>&1 < /dev/null &
+
     - name: Read moon version from .prototools
       id: moon-version
       shell: bash
@@ -45,6 +67,14 @@ runs:
         cache-version: ci-${{ inputs.cache-key }}
         moon-version: ${{ steps.moon-version.outputs.version }}
 
+    - name: Restore rustup toolchains
+      id: rustup-cache
+      if: contains(format(' {0} ', inputs.tools), ' rust ')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.rustup
+        key: rustup-v1-${{ runner.os }}-${{ runner.arch }}-wasm-${{ inputs.wasm }}-${{ hashFiles('.prototools') }}
+
     - name: Install requested proto tools
       shell: bash
       run: |
@@ -53,40 +83,102 @@ runs:
         done
 
     - name: Add wasm32 target
-      if: inputs.wasm == 'true'
+      if: inputs.wasm == 'true' && steps.rustup-cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
         rustup target add wasm32-unknown-unknown
         rustup target add --toolchain "$(proto run rust -- --version | cut -d' ' -f2)" wasm32-unknown-unknown
 
-    - name: Locate pnpm store
+    - name: Save rustup toolchains
+      if: >-
+        contains(format(' {0} ', inputs.tools), ' rust ') &&
+        steps.rustup-cache.outputs.cache-hit != 'true' &&
+        (github.event_name != 'pull_request' || github.base_ref == github.event.repository.default_branch)
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.rustup
+        key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
+
+    - name: Locate pnpm store and metadata cache
       id: pnpm-store
       shell: bash
-      run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      run: |
+        echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        metadata_dir="${pnpm_config_cache_dir:-$RUNNER_TEMP/pnpm-metadata}"
+        echo "pnpm_config_cache_dir=$metadata_dir" >> "$GITHUB_ENV"
+        echo "verified=$metadata_dir/lockfile-verified.jsonl" >> "$GITHUB_OUTPUT"
 
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - name: Restore pnpm store
+      id: pnpm-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.pnpm-store.outputs.path }}
-        key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-        restore-keys: pnpm-store-${{ runner.os }}-
+        key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Restore pnpm lockfile verification
+      id: pnpm-verified
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pnpm-store.outputs.verified }}
+        key: pnpm-verified-v1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
 
     - name: Install workspace dependencies
       shell: bash
       run: pnpm install --frozen-lockfile --prefer-offline
 
+    - name: Save pnpm lockfile verification
+      if: >-
+        inputs.save-pnpm-store == 'true' &&
+        steps.pnpm-verified.outputs.cache-hit != 'true' &&
+        (github.event_name != 'pull_request' || github.base_ref == github.event.repository.default_branch)
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pnpm-store.outputs.verified }}
+        key: ${{ steps.pnpm-verified.outputs.cache-primary-key }}
+
+    - name: Save pnpm store
+      if: >-
+        inputs.save-pnpm-store == 'true' &&
+        steps.pnpm-cache.outputs.cache-hit != 'true' &&
+        (github.event_name != 'pull_request' || github.base_ref == github.event.repository.default_branch)
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pnpm-store.outputs.path }}
+        key: ${{ steps.pnpm-cache.outputs.cache-primary-key }}
+
+    - name: Finish lld setup and configure Rust CI flags
+      if: inputs.rust-workspaces != ''
+      shell: bash
+      run: |
+        for _ in $(seq 120); do test -s "$RUNNER_TEMP/lld-status" && break; sleep 1; done
+        if ! test -s "$RUNNER_TEMP/lld-status"; then
+          if test -f "$RUNNER_TEMP/lld.log"; then cat "$RUNNER_TEMP/lld.log"; fi
+          echo "::error::lld install timed out"
+          exit 1
+        fi
+        status="$(cat "$RUNNER_TEMP/lld-status")"
+        if test "$status" -ne 0; then
+          if test -f "$RUNNER_TEMP/lld.log"; then cat "$RUNNER_TEMP/lld.log"; fi
+          exit "$status"
+        fi
+        echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+        echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+
     - if: inputs.rust-workspaces != ''
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ${{ inputs.rust-workspaces }}
-        shared-key: ${{ inputs.rust-shared-key }}
+        shared-key: ${{ inputs.rust-shared-key }}-lld
         cache-workspace-crates: true
+        save-if: ${{ github.event_name != 'pull_request' || github.base_ref == github.event.repository.default_branch }}
 
     - if: inputs.go-cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/go-build
-        key: go-build-${{ runner.os }}-${{ hashFiles('.prototools') }}-${{ hashFiles('packages/catalog/go/**', 'packages/core-go/**', 'examples/aircon/catalog/go/**', 'examples/aircon/core-go/**') }}
-        restore-keys: go-build-${{ runner.os }}-${{ hashFiles('.prototools') }}-
+        key: go-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.prototools') }}-${{ hashFiles('packages/catalog/go/**', 'packages/core-go/**', 'examples/aircon/catalog/go/**', 'examples/aircon/core-go/**') }}
+        restore-keys: go-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.prototools') }}-
 
     - id: playwright
       if: inputs.playwright != 'none'
@@ -98,18 +190,28 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium
 
     - if: inputs.playwright == 'chromium' && steps.browsers-chromium.outputs.cache-hit != 'true'
       shell: bash
       run: pnpm --dir packages/cli exec playwright install chromium
+
+    - name: Install missing Chromium system dependencies
+      if: inputs.playwright == 'chromium'
+      shell: bash
+      run: |
+        browser=$(find "$HOME/.cache/ms-playwright" -name chrome -type f -print -quit)
+        test -n "$browser"
+        if ldd "$browser" | grep '=> not found'; then
+          pnpm --dir packages/cli exec playwright install-deps chromium
+        fi
 
     - id: browsers-all
       if: inputs.playwright == 'all'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-firefox-webkit
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-firefox-webkit
 
     - if: inputs.playwright == 'all' && steps.browsers-all.outputs.cache-hit != 'true'
       shell: bash

@@ -9,12 +9,55 @@ on:
 permissions:
   contents: read
 
-# GitHub can start two runs for one commit. A cancelled run of a required check stays on the commit and blocks the merge of a stack.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      npm: ${{ steps.detect.outputs.npm }}
+      catalog_other: ${{ steps.detect.outputs.catalog_other }}
+      model: ${{ steps.detect.outputs.model }}
+      cli_generate: ${{ steps.detect.outputs.cli_generate }}
+      core_suite_self: ${{ steps.detect.outputs.core_suite_self }}
+      core_ts: ${{ steps.detect.outputs.core_ts }}
+      core_effect: ${{ steps.detect.outputs.core_effect }}
+      core_rust: ${{ steps.detect.outputs.core_rust }}
+      rust_packaging: ${{ steps.detect.outputs.rust_packaging }}
+      core_go: ${{ steps.detect.outputs.core_go }}
+      examples: ${{ steps.detect.outputs.examples }}
+      site: ${{ steps.detect.outputs.site }}
+      site_browsers: ${{ steps.detect.outputs.site_browsers }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /scripts/ci-changes.mjs
+          sparse-checkout-cone-mode: false
+
+      - id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -uo pipefail
+          decide() {
+            node scripts/ci-changes.mjs "$@" | tee -a "$GITHUB_OUTPUT"
+            exit "${PIPESTATUS[0]}"
+          }
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            decide --full
+          fi
+          if git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"; then
+            decide --paths "$RUNNER_TEMP/changed-paths"
+          else
+            echo "Could not diff HEAD^1..HEAD; running every job."
+            decide --full
+          fi
+
   checks:
     name: Checks & lint
     runs-on: ubuntu-latest
@@ -26,10 +69,13 @@ jobs:
         with:
           tools: "pkl rust go"
           cache-key: pkl-rust-go
+          save-pnpm-store: "true"
       - run: moon run check lint conflict-markers commit-message npm-packages go-modules typecheck ci-verify
 
   npm:
     name: TS libraries & npm packaging
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.npm != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,6 +88,8 @@ jobs:
 
   catalog-other:
     name: Pkl & Python catalogs
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.catalog_other != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +103,8 @@ jobs:
 
   model:
     name: Formal models
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.model != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,6 +117,8 @@ jobs:
 
   cli-generate:
     name: CLI & generated-code conformance
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli_generate != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,8 +136,14 @@ jobs:
       - run: moon run cli:test cli:typecheck core-suite:generate-conform
 
   core-suite-self:
-    name: Core-suite self-tests
+    name: Core-suite self-tests ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.core_suite_self != 'false' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,10 +151,16 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           cache-key: node
-      - run: moon run core-suite:self-test core-suite:typecheck
+      - env:
+          SELF_TEST_SHARD: ${{ matrix.shard }}/4
+        run: moon run core-suite:self-test
+      - if: matrix.shard == 1
+        run: moon run core-suite:typecheck
 
   core-ts:
     name: TypeScript core
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.core_ts != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,6 +174,8 @@ jobs:
 
   core-effect:
     name: Effect core
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.core_effect != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,6 +189,8 @@ jobs:
 
   core-rust:
     name: Rust core
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.core_rust != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,6 +206,8 @@ jobs:
 
   rust-packaging:
     name: Rust wasm & crates.io packaging
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust_packaging != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -156,6 +226,8 @@ jobs:
 
   core-go:
     name: Go core & min Go version
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.core_go != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,6 +255,8 @@ jobs:
 
   examples:
     name: Aircon example
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.examples != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -201,7 +275,32 @@ jobs:
       - run: moon run example-aircon:test example-aircon:test-webmcp example-aircon:check-generated example-aircon:typecheck
 
   site:
-    name: Site
+    name: Site ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.site != 'false' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-ci
+        with:
+          cache-key: node
+          playwright: chromium
+      - env:
+          SITE_TEST_SHARD: ${{ matrix.shard }}/2
+        run: moon run site:test
+      - if: matrix.shard == 1
+        run: moon run site:gpu-parity site:typecheck
+
+  site-browsers:
+    name: Site cross-browser
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.site_browsers != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -211,13 +310,14 @@ jobs:
         with:
           cache-key: node
           playwright: all
-      - run: moon run site:test site:gpu-parity site:typecheck
+      - run: moon run site:test-browsers
 
   verify:
     name: moon run verify
     runs-on: ubuntu-latest
     if: always()
     needs:
+      - changes
       - checks
       - npm
       - catalog-other
@@ -231,15 +331,19 @@ jobs:
       - core-go
       - examples
       - site
+      - site-browsers
     steps:
-      - name: Check that every CI job succeeded
+      - name: Check that every CI job succeeded or was skipped by changes
         env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          node -e '
-            const results = JSON.parse(process.env.RESULTS);
-            if (!Array.isArray(results) || results.length === 0 || results.some((r) => r !== "success")) {
-              console.error("One or more CI jobs did not succeed:", results);
-              process.exit(1);
-            }
-          '
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e '
+            .changes.result == "success"
+            and .checks.result == "success"
+            and (.changes.outputs as $gates
+              | all(to_entries[];
+                  .key == "changes" or .key == "checks"
+                  or .value.result == "success"
+                  or (.value.result == "skipped" and $gates[(.key | gsub("-"; "_"))] == "false")))
+          ' > /dev/null
