@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.42.0...@acid-cat/core-effect@0.42.1) (2026-12-10)
+
+
+### Miscellaneous Chores
+
+* **@acid-cat/core-effect:** Synchronize npm versions
+
 ## [0.42.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.41.0...@acid-cat/core-effect@0.42.0) (2026-12-09)
 
 
