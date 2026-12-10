@@ -181,16 +181,16 @@ export const Offline = app.withJsonSchema(
   { "$ref":"#/$defs/Offline", $defs: { "Offline": $def_Offline } },
 );
 
-export type Schedule = { readonly "days": ReadonlyArray<Day>, readonly "hours": ReadonlyArray<number> } & { readonly [x: string]: Schema.Json };
-export const Schedule = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "days": Schema.Array(Day), "hours": Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0).annotate({ "expected": "a value greater than or equal to 0" })).check(Schema.isLessThanOrEqualTo(23).annotate({ "expected": "a value less than or equal to 23" }))) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "identifier": "Schedule" }),
-  { "$ref":"#/$defs/Schedule", $defs: { "Day": $def_Day, "Schedule": $def_Schedule } },
-);
-
-export type Reading = { readonly "alerts": ReadonlyArray<Alert>, readonly "at": string, readonly "celsius": number, readonly "fan": FanSpeed, readonly "mode": Mode, readonly "note": string | null } & { readonly [x: string]: Schema.Json };
+export type Reading = { readonly "alerts": globalThis.ReadonlyArray<Alert>, readonly "at": string, readonly "celsius": number, readonly "fan": FanSpeed, readonly "mode": Mode, readonly "note": string | null } & { readonly [x: string]: Schema.Json };
 export const Reading = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "alerts": Schema.Array(Alert), "at": Schema.String.annotate({ "format": "date-time" }), "celsius": Schema.Finite, "fan": FanSpeed, "mode": Mode, "note": Schema.Union([Schema.String, Schema.Null]) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "identifier": "Reading" }),
   { "$ref":"#/$defs/Reading", $defs: { "Alert": $def_Alert, "FanSpeed": $def_FanSpeed, "Mode": $def_Mode, "Reading": $def_Reading } },
+);
+
+export type Schedule = { readonly "days": globalThis.ReadonlyArray<Day>, readonly "hours": globalThis.ReadonlyArray<number> } & { readonly [x: string]: Schema.Json };
+export const Schedule = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "days": Schema.Array(Day), "hours": Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0).annotate({ "expected": "a value greater than or equal to 0" })).check(Schema.isLessThanOrEqualTo(23).annotate({ "expected": "a value less than or equal to 23" }))) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]).annotate({ "identifier": "Schedule" }),
+  { "$ref":"#/$defs/Schedule", $defs: { "Day": $def_Day, "Schedule": $def_Schedule } },
 );
 
 export type Status = { readonly "fan": FanSpeed, readonly "mode": Mode, readonly "power": boolean, readonly "roomCelsius": number, readonly "targetCelsius": number } & { readonly [x: string]: Schema.Json };

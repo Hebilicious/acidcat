@@ -1,6 +1,6 @@
 import { isJsonObject, typesUsedBy, visitObjects } from "@acid-cat/spec-ts";
 import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
-import { Schema, SchemaRepresentation } from "effect";
+import { Codegen, Schema, SchemaRepresentation } from "effect";
 
 import { readSchemas } from "../catalog.ts";
 import { declarationsOf, scopeCatalog } from "./model.ts";
@@ -65,17 +65,46 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
     if (root.tag !== undefined) return tagged;
     return typeof schema.$ref === "string" ? { $ref: schema.$ref } : {};
   });
+  if (roots.length === 0) {
+    return {
+      finalized: { names: new Map<Codegen.Binding, string>(), declarations: [], imports: [] },
+      rootByBinding: new Map<Codegen.Binding, NamedSchema>(),
+      fallback,
+    };
+  }
   const [first = {}, ...rest] = schemas;
   const [head, ...tail] = readSchemas([first, ...rest], safeDefinitions, "apply");
-  const document = SchemaRepresentation.toCodeDocument(SchemaRepresentation.toRepresentations([head.ast, ...tail.map((schema) => schema.ast)]));
-  return { document, fallback };
+  const multiDocument = SchemaRepresentation.toRepresentations([head.ast, ...tail.map((schema) => schema.ast)]);
+  const namedSchemas: Record<string, SchemaRepresentation.Representation> = {};
+  for (const [index, root] of roots.entries()) {
+    const representation = multiDocument.representations[index];
+    if (representation === undefined) throw new Error(`Missing schema for ${root.name}.`);
+    namedSchemas[root.name] = representation;
+  }
+  const codeModule = new Codegen.Module(["$defs", "application", "declarations", "app", ...HELPERS.map(([name]) => name)]);
+  codeModule.provideImport({
+    module: "effect/Schema",
+    kind: "Namespace",
+    imported: "*",
+    local: "Schema",
+    typeOnly: false,
+    attributes: "",
+  });
+  const bindings = codeModule.addSchemas(namedSchemas, { references: multiDocument.references });
+  const rootByBinding = new Map<Codegen.Binding, NamedSchema>();
+  for (const root of roots) {
+    const binding = bindings.get(root.name);
+    if (binding === undefined) throw new Error(`Missing schema for ${root.name}.`);
+    rootByBinding.set(binding, root);
+  }
+  return { finalized: codeModule.finalize(), rootByBinding, fallback };
 }
 
 export function generateEffect(catalog: CatalogDocument, options?: GenerateOptions): string {
   const scoped = scopeCatalog(catalog, options);
   const model = declarationsOf(scoped, "effect", ["$defs", "application", "declarations", "app", "Schema", ...HELPERS.map(([name]) => name)]);
   const { definitions, schemas } = model;
-  const { document, fallback } = schemaCode(schemas, definitions);
+  const { finalized, rootByBinding, fallback } = schemaCode(schemas, definitions);
   const needsCheck = (root: NamedSchema) => fallback.has(root) || checkedByCode(root, definitions);
   const definitionNames = definitionNamesOf(model);
   const whereOf = placesOf(model);
@@ -99,30 +128,35 @@ export function generateEffect(catalog: CatalogDocument, options?: GenerateOptio
   ${carried(model, root.schema)},
 )`;
   }
-  const byDefinition = new Map(schemas.flatMap((root) => (root.definition === undefined ? [] : [[root.definition, root] as const])));
-  const references = [
-    ...Object.entries(document.references.recursives).map(([$ref, code]) => ({ $ref, code, recursive: true })),
-    ...document.references.nonRecursives.map((reference) => ({ ...reference, recursive: false })),
-  ];
-  for (const { $ref, code, recursive } of references) {
-    const root = byDefinition.get($ref);
-    const runtime = recursive ? `Schema.suspend((): Schema.Codec<${$ref}> => ${code.runtime})` : code.runtime;
-    const schema = root === undefined ? runtime : expression(root, runtime);
-    blocks.push(`export type ${$ref} = ${code.Type};\nexport const ${$ref} = ${schema};`);
-  }
-  for (const [index, root] of schemas.entries()) {
-    const code = document.codes[index];
-    if (code === undefined) throw new Error(`Missing schema for ${root.name}.`);
-    if (root.definition !== undefined) {
-      if (code.runtime !== root.name) throw new Error(`Effect names the type ${root.name} ${code.runtime}.`);
+  for (const { binding, fragments } of finalized.declarations) {
+    const name = finalized.names.get(binding);
+    const root = rootByBinding.get(binding);
+    if (name === undefined || fragments.length !== 2) {
+      blocks.push(fragments.join("\n"));
       continue;
     }
-    blocks.push(`export const ${root.name} = ${expression(root, code.runtime)};\nexport type ${root.name} = typeof ${root.name}.Type;`);
+    const [typeDecl, constDecl] = fragments;
+    const prefix = `export const ${name} = `;
+    if (typeDecl === undefined || constDecl === undefined || !constDecl.startsWith(prefix)) {
+      blocks.push(fragments.join("\n"));
+      continue;
+    }
+    if (root === undefined) {
+      blocks.push(`${typeDecl};\n${constDecl};`);
+      continue;
+    }
+    if (name !== root.name) throw new Error(`Effect names the type ${root.name} ${name}.`);
+    const runtime = constDecl.slice(prefix.length);
+    if (root.definition !== undefined) {
+      blocks.push(`${typeDecl};\nexport const ${root.name} = ${expression(root, runtime)};`);
+      continue;
+    }
+    blocks.push(`export const ${root.name} = ${expression(root, runtime)};\nexport type ${root.name} = typeof ${root.name}.Type;`);
   }
   for (const declaration of model.declarations) {
     blocks.push(declarationBlock(declaration, (failures) => `[${failures.map(([, name]) => name).join(", ")}]`));
   }
   blocks.push(declarationsBlock(model), applicationBlock(model));
-  const imports = schemas.length === 0 ? [] : ['import * as app from "@acid-cat/core-effect/App";', 'import { Schema } from "effect";'];
+  const imports = schemas.length === 0 ? [] : ['import * as app from "@acid-cat/core-effect/App";', 'import { Schema } from "effect";', ...finalized.imports];
   return sourceOf(imports, [helperCode(HELPERS, needed).code, ...blocks]);
 }
