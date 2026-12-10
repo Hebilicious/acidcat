@@ -24,6 +24,29 @@ use catalog::{
 use futures::stream;
 use tokio::sync::{mpsc, oneshot, watch};
 
+async fn hold(call: acid_cat_core::Call<State>, key: &str) {
+    let state = call.context_arc();
+    let id = state.next_id.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = oneshot::channel();
+    state.holds.lock().unwrap().push(HoldEntry {
+        id,
+        key: key.to_owned(),
+        release: Some(tx),
+    });
+    let cleanup_state = state.clone();
+    let _guard = DropGuard(Some(move || {
+        cleanup_state
+            .holds
+            .lock()
+            .unwrap()
+            .retain(|entry| entry.id != id);
+    }));
+    tokio::select! {
+        _ = rx => {}
+        _ = call.cancel_token().cancelled() => {}
+    }
+}
+
 struct HoldEntry {
     id: u64,
     key: String,
@@ -226,29 +249,18 @@ async fn main() {
         .capability(catalog::fixture_hidden::<State>().run(|(), _| async move { Ok(()) }))
         .capability(catalog::fixture_hold::<State>().run(
             |FixtureHoldInput { key, .. }, call| async move {
-                let state = call.context_arc();
-                let id = state.next_id.fetch_add(1, Ordering::Relaxed);
-                let (tx, rx) = oneshot::channel();
-                state.holds.lock().unwrap().push(HoldEntry {
-                    id,
-                    key: key.clone(),
-                    release: Some(tx),
-                });
-                let cleanup_state = state.clone();
-                let _guard = DropGuard(Some(move || {
-                    cleanup_state
-                        .holds
-                        .lock()
-                        .unwrap()
-                        .retain(|entry| entry.id != id);
-                }));
-                tokio::select! {
-                    _ = rx => {}
-                    _ = call.cancel_token().cancelled() => {}
-                }
+                hold(call, &key).await;
                 Ok(FixtureHoldOutput { key })
             },
         ))
+        .capability(
+            catalog::fixture_finish::<State>()
+                .finish_after_cancel()
+                .run(|catalog::FixtureFinishInput { key }, call| async move {
+                    hold(call, &key).await;
+                    Ok(catalog::FixtureFinishOutput { key })
+                }),
+        )
         .capability(catalog::fixture_note::<State>().run(|input, _| async move { Ok(input) }))
         .capability(
             catalog::fixture_pages::<State>().run(|input, _| async move { Ok(build_page(input)) }),

@@ -29,6 +29,7 @@ export interface CapnpConformOptions {
   readonly address: string;
   readonly mode?: "gate" | "direct" | undefined;
   readonly bearerToken?: string | undefined;
+  readonly bufferLimit?: number | undefined;
   readonly deadline: number;
   readonly signal?: AbortSignal | undefined;
 }
@@ -201,22 +202,33 @@ export async function checkCapnp(options: CapnpConformOptions): Promise<Checks> 
     });
   });
 
-  await checks.run("ActiveCall.cancel cancels an in-flight call and returns CallFailure(cancelled)", `${RULE}#invoking-capabilities`, async (signal) => {
+  async function cancelHeld(client: CapnpClient, id: string, key: string, signal: AbortSignal) {
+    const call = client.startCall(id, { key });
+    await until(
+      id + " entered in-flight state",
+      async (): Promise<readonly string[]> => {
+        const out = await client.invoke("fixture.held", {});
+        if (isCallFailure(out) || !out.ok || !isObject(out.value)) return [];
+        return isStringArray(out.value.keys) ? out.value.keys : [];
+      },
+      (keys) => keys.includes(key),
+      signal,
+    );
+    await call.cancel();
+    return call.wait();
+  }
+
+  await checks.run("ActiveCall.cancel cancels an in-flight call and returns CallFailure(cancelled)", `${RULE}#invocation-and-cancellation`, async (signal) => {
     await withClient(async (client) => {
-      const key = `capnp-hold-${randomUUID()}`;
-      const call = client.startCall("fixture.hold", { key });
-      await until(
-        "fixture.hold entered in-flight state",
-        async (): Promise<readonly string[]> => {
-          const out = await client.invoke("fixture.held", {});
-          if (isCallFailure(out) || !out.ok || !isObject(out.value)) return [];
-          return isStringArray(out.value.keys) ? out.value.keys : [];
-        },
-        (keys) => keys.includes(key),
-        signal,
-      );
-      await call.cancel();
-      expectCallFailure(await call.wait(), "cancelled", "cancelled hold");
+      expectCallFailure(await cancelHeld(client, "fixture.hold", randomUUID(), signal), "cancelled", "cancelled hold");
+    });
+  });
+
+  await checks.run("ActiveCall.cancel delivers clean final Value when finishAfterCancel is true", `${RULE}#invocation-and-cancellation`, async (signal) => {
+    await withClient(async (client) => {
+      const key = randomUUID();
+      const outcome = await cancelHeld(client, "fixture.finish", key, signal);
+      expectEqual(expectValue(outcome, "fixture.finish"), { key }, "clean final value after cancel");
     });
   });
 
@@ -340,6 +352,83 @@ export async function checkCapnp(options: CapnpConformOptions): Promise<Checks> 
       await subB.cancel();
     });
   });
+
+  if (options.bufferLimit !== undefined && options.bufferLimit > 0) {
+    const limit = options.bufferLimit;
+    await checks.run("bounded EventSink ring buffer drops oldest occurrences and sets truncated=true for slow clients", `${RULE}#events`, async (signal) => {
+      await withClient(async (client) => {
+        const key = `capnp-slow-${randomUUID()}`;
+        let releaseGate: (() => void) | undefined;
+        const gate = new Promise<void>((resolve) => {
+          releaseGate = resolve;
+        });
+        let resolveFirstReceived: (() => void) | undefined;
+        const firstReceived = new Promise<void>((resolve) => {
+          resolveFirstReceived = resolve;
+        });
+        let seen = 0;
+
+        const sub = await client.subscribe(
+          "fixture.watch",
+          { key },
+          {},
+          signal,
+          {
+            beforeAck: async () => {
+              seen += 1;
+              if (seen === 1) resolveFirstReceived?.();
+              await gate;
+            },
+          },
+        );
+        expect(sub.ok, "slow-client subscription started");
+        if (!sub.ok) return;
+
+        try {
+          await until(
+            "slow-client watch registered",
+            async (): Promise<readonly string[]> => {
+              const out = await client.invoke("fixture.watching", {});
+              if (isCallFailure(out) || !out.ok || !isObject(out.value)) return [];
+              return isStringArray(out.value.keys) ? out.value.keys : [];
+            },
+            (keys) => keys.includes(key),
+            signal,
+          );
+
+          const pad = "x".repeat(4096);
+          const total = Math.max(limit + 24, 28);
+          expectValue(await client.invoke("fixture.signal", { key, value: `0:${pad}` }), "signal 0");
+          await firstReceived;
+
+          for (let i = 1; i < total; i++) {
+            expectValue(await client.invoke("fixture.signal", { key, value: `${i}:${pad}` }), `signal ${i}`);
+          }
+          releaseGate?.();
+
+          const iter = sub.stream[Symbol.asyncIterator]();
+          const received: Occurrence[] = [];
+          const lastValue = `${total - 1}:${pad}`;
+          for (;;) {
+            const next = await iter.next();
+            if (next.done) break;
+            received.push(next.value);
+            if (isObject(next.value.data) && next.value.data.value === lastValue) break;
+          }
+          expect(received.length < total, `expected oldest occurrences to be dropped (got ${received.length} of ${total})`);
+          expect(received.some((occ) => occ.truncated === true), "expected at least one occurrence with truncated: true");
+          expectEqual(
+            received.slice(-limit).map((occ) => memberOf(occ.data, "value")),
+            Array.from({ length: limit }, (_, index) => `${total - limit + index}:${pad}`),
+            "the buffer retains the newest occurrences in order",
+          );
+        } finally {
+          releaseGate?.();
+          await sub.cancel();
+        }
+      });
+    });
+  }
 
   await checks.run("streaming attachments support upload, SHA-256 verification, inspect, download, and release", `${RULE}#attachments`, async () => {
     await withClient(async (client) => {

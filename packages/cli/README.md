@@ -7,7 +7,7 @@ acid-cat check [--strict] [--output json] <catalog.json ...>  # check catalogs
 acid-cat format [--write] <catalog.json ...>  # write catalogs in canonical form
 acid-cat generate <catalog.json> --core effect|ts|rust|go|capnp --out <file> [--target <name> ...] [--lock <file>] [--acidcat-import <path>] [--check]  # write declarations or a typed Cap'n Proto schema
 acid-cat target <catalog.json> <target>       # write the catalog of one target
-acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> [--capnp <address> [--capnp-mode direct|gate] [--capnp-token <token>]] --cli "<command>" --webmcp <url> [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json]  # test an implementation
+acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> [--capnp <address> [--capnp-mode direct|gate] [--capnp-token <token>] [--capnp-buffer-limit <n>]] --cli "<command>" --webmcp <url> [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json]  # test an implementation
   [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>]
   [--webhook-other-principal <name>] [--webhook-min-ttl-ms <ms>] [--webhook-max-ttl-ms <ms>] [--webhook-max-subscriptions <n>]
 ```

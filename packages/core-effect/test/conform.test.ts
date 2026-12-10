@@ -135,6 +135,7 @@ describe("the Effect core passes acid-cat conform", { concurrency: 3 }, () => {
       NodeCapnp.serve(fixture, gateLayer, {
         target: "api",
         mode: "gate",
+        bufferLimit: 4,
         services: "per-request",
         attachments: { store: Session.memoryAttachmentStore() },
         hostname: "127.0.0.1",
@@ -148,8 +149,9 @@ describe("the Effect core passes acid-cat conform", { concurrency: 3 }, () => {
           capnp: capnpServer.address,
           capnpMode: "gate",
           capnpToken: "conform-token",
+          capnpBufferLimit: 4,
         }),
-        15,
+        17,
       );
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));

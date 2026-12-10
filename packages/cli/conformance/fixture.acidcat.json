@@ -337,6 +337,34 @@
       },
       "readOnly": true
     },
+    "fixture.finish": {
+      "description": "Hold until cancelled or fixture.release releases the key, then return the key cleanly.",
+      "audience": [
+        "api"
+      ],
+      "input": {
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      }
+    },
     "fixture.flags": {
       "description": "Return the input. The input has one property for each kind of command-line flag.",
       "audience": [

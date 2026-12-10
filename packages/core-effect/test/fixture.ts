@@ -364,6 +364,15 @@ export const fixture = App.make({
       run: ({ key, marker }) => Holds.use((holds) => holds.hold(key, marker)).pipe(Effect.as({ key })),
     }),
     Capability.make({
+      id: "fixture.finish",
+      description: "Hold until cancelled or fixture.release releases the key, then return the key cleanly.",
+      audience: ["api"],
+      finishAfterCancel: true,
+      input: Key,
+      output: Key,
+      run: ({ key }) => Effect.raceFirst(Holds.use((holds) => holds.hold(key, undefined)), Session.cancelled).pipe(Effect.as({ key })),
+    }),
+    Capability.make({
       id: "fixture.held",
       description: "Return the keys of the calls to fixture.hold that hold now.",
       audience: everywhere,

@@ -56,6 +56,8 @@ export interface ConformOptions {
   readonly capnpMode?: "gate" | "direct" | undefined;
   /** Bearer token sent to `Gate.authenticate` when `capnpMode` is `gate`. */
   readonly capnpToken?: string | undefined;
+  /** Optional server ring-buffer limit to test slow-client `truncated: true` behavior on Cap'n Proto. */
+  readonly capnpBufferLimit?: number | undefined;
   /** The command that starts the command line, for example `["node", "fixture-cli.ts"]`. */
   readonly cli?: readonly string[] | undefined;
   /**
@@ -161,6 +163,7 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
         address: options.capnp,
         mode: options.capnpMode,
         bearerToken: options.capnpToken,
+        bufferLimit: options.capnpBufferLimit,
         deadline,
         signal,
       })).results,

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	capnp "capnproto.org/go/capnp/v3"
+	"capnproto.org/go/capnp/v3/flowcontrol"
 	"capnproto.org/go/capnp/v3/rpc"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
@@ -622,6 +623,8 @@ func (h *sessionHandler[C]) Subscribe(_ context.Context, call proto.Session_subs
 	hasMaxAge := args.HasMaxAgeMs()
 	maxAge := args.MaxAgeMs()
 	sink := args.Sink().AddRef()
+	sinkClient := capnp.Client(sink)
+	sinkClient.SetFlowLimiter(flowcontrol.NewFixedLimiter(64 * 1024))
 
 	failSub := func(cf *acidcat.CallFailure) error {
 		sink.Release()

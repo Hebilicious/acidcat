@@ -268,10 +268,14 @@ async fn main() {
             let mut unix_path: Option<std::path::PathBuf> = None;
             let mut ws_mode = false;
             let mut packed = false;
+            let mut buffer_limit: Option<usize> = None;
             let mut idx = 1;
             while idx < args.len() {
                 if args[idx] == "--unix" && idx + 1 < args.len() {
                     unix_path = Some(std::path::PathBuf::from(&args[idx + 1]));
+                    idx += 2;
+                } else if args[idx] == "--buffer-limit" && idx + 1 < args.len() {
+                    buffer_limit = Some(args[idx + 1].parse().expect("buffer-limit"));
                     idx += 2;
                 } else if args[idx] == "--ws" {
                     ws_mode = true;
@@ -289,32 +293,33 @@ async fn main() {
                 CapnpMode::Gate
             };
             let ctx = context.clone();
-            let capnp_srv = Server::new(
-                app.clone(),
-                ServerOptions {
-                    target: "api".to_string(),
-                    mode,
-                    context: Some(context.clone()),
-                    authenticate: Some(Arc::new(move |req: AuthRequest| {
-                        let c = ctx.clone();
-                        Box::pin(async move {
-                            if req.bearer_token != "conform-token" {
-                                Err(AuthRefusal {
-                                    status: 401,
-                                    message: "Invalid token.".to_string(),
-                                })
-                            } else {
-                                Ok(c)
-                            }
-                        })
-                    })),
-                    attachments: Some(AttachmentsOptions {
-                        store: Some(Arc::new(MemoryAttachmentStore::new())),
-                        ..Default::default()
-                    }),
+            let mut srv_opts = ServerOptions {
+                target: "api".to_string(),
+                mode,
+                context: Some(context.clone()),
+                authenticate: Some(Arc::new(move |req: AuthRequest| {
+                    let c = ctx.clone();
+                    Box::pin(async move {
+                        if req.bearer_token != "conform-token" {
+                            Err(AuthRefusal {
+                                status: 401,
+                                message: "Invalid token.".to_string(),
+                            })
+                        } else {
+                            Ok(c)
+                        }
+                    })
+                })),
+                attachments: Some(AttachmentsOptions {
+                    store: Some(Arc::new(MemoryAttachmentStore::new())),
                     ..Default::default()
-                },
-            );
+                }),
+                ..Default::default()
+            };
+            if let Some(limit) = buffer_limit {
+                srv_opts.buffer_limit = limit;
+            }
+            let capnp_srv = Server::new(app.clone(), srv_opts);
             let served = serve(
                 capnp_srv,
                 ServeOptions {
@@ -366,6 +371,31 @@ async fn main() {
                 .invoke("fixture.echo", json!({"text": "from-rust"}), &cancel)
                 .await;
             assert_eq!(out, Outcome::Value(json!({"text": "from-rust"})));
+            if mode == CapnpMode::Gate && !packed && endpoint.starts_with("capnp://") {
+                let input = json!({"key":"rust-client-finish"});
+                let mut call = client
+                    .start_call("fixture.finish", input.clone())
+                    .expect("start");
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    loop {
+                        let held = client.invoke("fixture.held", json!({}), &cancel).await;
+                        let Outcome::Value(keys) = held else {
+                            panic!("fixture.held failed")
+                        };
+                        if keys["keys"]
+                            .as_array()
+                            .expect("held keys")
+                            .contains(&input["key"])
+                        {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .expect("call started");
+                call.cancel();
+                assert_eq!(call.wait().await, Outcome::Value(input));
+            }
             let mut sub = client
                 .subscribe(
                     "fixture.ticks",

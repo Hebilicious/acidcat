@@ -51,6 +51,7 @@ For a language surface, "the form that the surface defines" is the form of its m
 | `fixture.refuse` | Returns the failure `Refused` |
 | `fixture.crash` | Fails with a defect |
 | `fixture.hold` | Holds until `fixture.release` releases its `key`, then returns `{ "key": <key> }`. With a `marker`, it writes a file at that path when it starts to hold, and deletes the file when it ends. The tests cancel it |
+| `fixture.finish` | Like `fixture.hold` without a marker. On cancellation it returns its key as a final value. |
 | `fixture.held` | Returns `{ "keys": [...] }`: the keys of the calls to `fixture.hold` that hold now. It is read-only |
 | `fixture.release` | Releases the calls to `fixture.hold` that hold a `key` |
 | `fixture.hidden` | Only the `app` target can use it |

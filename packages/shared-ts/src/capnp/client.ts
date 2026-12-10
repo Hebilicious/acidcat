@@ -297,6 +297,7 @@ export class CapnpClient implements AsyncDisposable {
     input: unknown = {},
     resume: Resume = {},
     signal?: AbortSignal,
+    hooks?: { readonly beforeAck?: ((occurrence: Occurrence) => Promise<void> | void) | undefined },
   ): Promise<
     | { readonly ok: true; readonly stream: AsyncIterable<Occurrence>; readonly cancel: () => Promise<void> }
     | { readonly ok: false; readonly failure: CallFailure }
@@ -310,7 +311,12 @@ export class CapnpClient implements AsyncDisposable {
         }
         if (methodId === EVENT_SINK_METHOD.occurrence) {
           const p = readRootStruct(params);
-          queue.push(readOccurrence(readChildStruct(p, 0)));
+          const occ = readOccurrence(readChildStruct(p, 0));
+          queue.push(occ);
+          const ack = hooks?.beforeAck?.(occ);
+          if (ack !== undefined) {
+            return Promise.resolve(ack).then(() => ({ build: (root) => { initStructAtPtr(root, SIZE.Empty); } }));
+          }
           return { build: (root) => { initStructAtPtr(root, SIZE.Empty); } };
         }
         if (methodId === EVENT_SINK_METHOD.end) {

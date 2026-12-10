@@ -253,7 +253,7 @@ fn through_http() {
 #[test]
 fn through_capnp() {
     let mut child = Command::new(fixture())
-        .arg("serve-capnp")
+        .args(["serve-capnp", "--buffer-limit", "4"])
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
@@ -273,8 +273,10 @@ fn through_capnp() {
                 "gate",
                 "--capnp-token",
                 "conform-token",
+                "--capnp-buffer-limit",
+                "4",
             ],
-            15,
+            17,
         );
     });
     let _ = child.kill();

@@ -252,6 +252,10 @@ const conformCommand = Command.make(
     capnp: url("capnp", "The address of the Cap'n Proto surface (capnp://host:port, unix:///path, or ws://host:port/path)"),
     capnpMode: url("capnp-mode", "Cap'n Proto bootstrap mode: direct or gate (default: direct)"),
     capnpToken: url("capnp-token", "Bearer token for Gate.authenticate when --capnp-mode=gate"),
+    capnpBufferLimit: Flag.Int("capnp-buffer-limit").pipe(
+      Flag.withDescription("Cap'n Proto server EventSink ring-buffer limit to test slow-client truncation"),
+      Flag.optional,
+    ),
     cli: url("cli", "The command that starts the command line, for example \"node fixture-cli.ts\""),
     webmcp: url("webmcp", "The URL of a web page that serves the app target. It runs in Chromium, through Playwright"),
     stopServer: url(
@@ -337,6 +341,7 @@ const conformCommand = Command.make(
         capnp: value(options.capnp),
         capnpMode: capnpModeRaw,
         capnpToken: value(options.capnpToken),
+        capnpBufferLimit: optionalInt(options.capnpBufferLimit),
         cli: words(options.cli),
         webmcp: value(options.webmcp),
         serverStop: words(options.stopServer),
