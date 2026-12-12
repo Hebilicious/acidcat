@@ -135,7 +135,8 @@ jobs:
           rust-shared-key: cli-generate
           go-cache: "true"
       - run: moon run cli:test cli:typecheck core-suite:generate-conform core-suite:capnp-interop
-      - run: moon run benchmarks:cores -- --capnp
+      - if: github.event_name != 'pull_request'
+        run: moon run benchmarks:cores -- --capnp
 
   core-suite-self:
     name: Core-suite self-tests ${{ matrix.shard }}

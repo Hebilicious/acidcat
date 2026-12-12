@@ -248,7 +248,7 @@ A simulated value is what Lighthouse computes for a slow phone (slow 4G, 4× CPU
 
 ## Run
 
-On GitHub: run the workflow **Benchmark** (`gh workflow run benchmark.yml`), or push a change to `benchmarks/`. A pull request that changes `benchmarks/` (except this README) or the workflow runs it too. Read the tables in the summary of the run, or download the artifact `summary`.
+Start the **Benchmark** workflow manually with `gh workflow run benchmark.yml`. Read the tables in the summary of the run, or download the artifact `summary`.
 
 On this machine, for a test of the probes, not for numbers to compare:
 
@@ -277,7 +277,7 @@ The framework app imports the framework as `framework`, an alias in [`apps/frame
 ## Core benchmarks
 
 Run `moon run benchmarks:cores` after `proto install` and `pnpm install`.
-CI checks the driver types and formatting. The CLI job runs the benchmark with `--capnp` when a core driver, generator or native manifest changes. It checks the results without a time limit on individual measurements.
+CI checks the driver types and formatting. The CLI job runs the benchmark with `--capnp` on pushes to `main` and during npm release verification. It checks the results without a time limit on individual measurements.
 The task prints JSON and Markdown and writes both to `benchmarks/.out/cores.{json,md}`.
 To compare two revisions, save the first report before you change revisions.
 
