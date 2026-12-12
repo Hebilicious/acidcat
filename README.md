@@ -251,6 +251,7 @@ moon run verify   # every check and test, as in CI
 | `moon run model:lifecycle` | Check the TLA+ [lifecycle models](model/README.md#lifecycle-models) (sessions, fixture holds, forwarding, poll leases and webhook subscriptions) with everystate |
 | `moon run explore:run` | Run the on-demand Ephyra explorer over CLI, concurrent schedules and catalog libraries ([`explore/`](explore/README.md)) |
 | `moon run site:dev` | Serve the [site](site/README.md) locally |
+| `moon run benchmarks:cores` | Compare generated code and runtime costs across [four cores](benchmarks/README.md#core-benchmarks) |
 | `gh workflow run benchmark.yml` | Benchmark vaporpress against VitePress, Astro Starlight and Nuxt Docus ([`benchmarks/`](benchmarks/README.md)) |
 
 Pull requests are squash-merged, with titles like `fix(catalog): reject duplicate ids`. Releases: see [Publishing](packages/README.md#publishing).

@@ -6,6 +6,13 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
+    "@acid-cat/catalog": "workspace:*",
+    "@acid-cat/cli": "workspace:*",
+    "@acid-cat/core-effect": "workspace:*",
+    "@acid-cat/core-ts": "workspace:*",
+    "@acid-cat/spec-ts": "workspace:*",
+    "effect": "catalog:",
+    "esbuild": "catalog:",
     "lighthouse": "catalog:",
     "playwright": "catalog:",
     "yaml": "catalog:"

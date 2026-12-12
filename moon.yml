@@ -40,6 +40,7 @@ tasks:
       - "packages/cli/src/**/*.ts"
 
   lint:
+    deps: ["benchmarks:core-sources"]
     description: "Lint every TypeScript file with type information, check that no code turns the type checks off, check that rustfmt formats every Rust crate, and check that gofmt formats every Go file."
     script: >-
       oxlint --deny-warnings . && node scripts/check-escapes.ts
@@ -48,8 +49,9 @@ tasks:
       && test -z "$(rustfmt --edition 2024 --check < packages/core-suite/test/rust-harness/src/main.rs)"
       && cargo fmt --check --manifest-path examples/aircon/catalog/rust/Cargo.toml
       && cargo fmt --check --manifest-path examples/aircon/core-rust/Cargo.toml
+      && rustfmt --edition 2024 --check < benchmarks/src/cores/main.rs
       && cargo fmt --check --manifest-path explore/Cargo.toml
-      && test -z "$(gofmt -l packages/catalog/go packages/core-go examples/aircon/catalog/go examples/aircon/core-go)"
+      && test -z "$(gofmt -l benchmarks/src/cores packages/catalog/go packages/core-go examples/aircon/catalog/go examples/aircon/core-go)"
     inputs:
       - "**/*.ts"
       - "**/tsconfig*.json"

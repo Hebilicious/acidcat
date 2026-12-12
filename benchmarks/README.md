@@ -273,3 +273,35 @@ Each job writes `results/<suite>-<job>/results.json`, with each sample, and the 
 `moon run benchmarks:test` tests the transform of the fixture for each framework, the static server, and the statistics and the tables of the results. It builds the vaporpress app, and checks its features in Chromium: the theme before the first paint and the switch, the mobile menu, the copy button, the search with its excerpts and its keys, the search that opens before the app hydrates, the table of contents, the previous and next pages, the keys of the tabs, and every rule of axe-core, which `axe.getRules()` lists (`test/framework-app.test.ts`). It does not measure.
 
 The framework app imports the framework as `framework`, an alias in [`apps/framework/package.json`](apps/framework/package.json). A new name of the framework changes that line, and the name of its Vite plugin in `apps/framework/vite.config.ts` when that name changes too.
+
+## Core benchmarks
+
+Run `moon run benchmarks:cores` after `proto install` and `pnpm install`.
+The task prints JSON and Markdown and writes both to `benchmarks/.out/cores.{json,md}`.
+To compare two revisions, save the first report before you change revisions.
+
+```sh
+moon run benchmarks:cores
+cp benchmarks/.out/cores.md .tmp/before.md
+# Switch to the revision to measure.
+moon run benchmarks:cores
+diff -u .tmp/before.md benchmarks/.out/cores.md
+```
+
+Use the same machine, pinned tools and Cargo job count (for example, `CARGO_BUILD_JOBS=2`). Run each revision several times with an idle machine and compare medians.
+The fixture and report order are fixed. Timing, heap and binary measurements can vary.
+
+The [seed bank](src/cores/fixture.ts) has 90 capabilities, including 12 lists with filters and six uploads.
+It has nested type references, two failure tags and 12 events.
+Each core serves one local list and declares the rest through forwarding.
+The task rejects a changed catalog, an incomplete MCP tool list or an unsuccessful call.
+
+- `loc`, `rawBytes` and `gzipBytes` measure generated source. For the TypeScript cores, `minBytes` and `minGzipBytes` measure the JavaScript that esbuild minifies without bundling dependencies.
+- `coldMs` and `heapKiB` are medians of seven fresh Node processes. Each imports the minified generated module bundled with its dependencies. Heap is the retained change after garbage collection. Process startup and server construction are outside this interval.
+- `renderMs` times one catalog render. Go returns a cached string. `renderBytes` counts canonical UTF-8 bytes. `toolsBytes` counts the complete MCP tools/list response.
+- `initMs` times application construction after module import. `firstCallMs` times the first validated invocation after session setup. For TypeScript and Effect, `startupMs` measures the full server import through the first validated call, before catalog rendering and session warmup.
+- `sessionUs` averages 100 session opens and closes. `whereUs` averages 100 calls on one session, including validation of a year filter and a handler that returns no data.
+- `requestsPerSecond` and `p99Ms` measure 200 sequential loopback POST requests to `/capabilities/plot0.list` after 20 warmups. Each request includes its response body.
+- `compileMs` measures Go build or Cargo debug build and link after dependency compilation. `binaryBytes` includes the server and debug information. The drivers reuse the air conditioner example's manifests and lock files.
+
+Use `moon run benchmarks:cores -- --capnp` with `capnp` on the path to include schema and codec binding bytes. This also measures the full CLI build, including process startup and the schema compiler.
