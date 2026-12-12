@@ -90,6 +90,7 @@ types {
 }
 
 local hour = new Dynamic { type = "integer"; minimum = 0; maximum = 23 }
+local listenPort = new Dynamic { type = "integer"; minimum = 0; maximum = 65535 }
 local attachmentHandle = new Dynamic { type = "string"; minLength = 1; maxLength = 128; format = "acidcat-attachment" }
 
 local everywhere = new Listing { "app"; "taskbar"; "cli"; "mcp"; "api" }
@@ -259,7 +260,8 @@ capabilities {
     input {
       type = "object"
       properties {
-        port { type = "integer"; minimum = 0; maximum = 65535 }
+        capnp = listenPort
+        port = listenPort
       }
     }
   }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/Hebilicious/acidcat/examples/aircon/core-go/catalog"
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/cli"
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
@@ -164,9 +165,10 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 					opts.Base = "/api"
 					opts.Attachments = &httpapi.AttachmentsOptions{Store: acidcat.NewMemoryAttachmentStore()}
 					var apiSurf *httpapi.Surface[*Unit]
-					if adminToken := os.Getenv("AIRCON_ADMIN_TOKEN"); adminToken != "" {
-						powerLimit, _ := strconv.Atoi(os.Getenv("AIRCON_POWER_LIMIT"))
-						baseUnit := call.Context()
+					adminToken := os.Getenv("AIRCON_ADMIN_TOKEN")
+					powerLimit, _ := strconv.Atoi(os.Getenv("AIRCON_POWER_LIMIT"))
+					baseUnit := call.Context()
+					if adminToken != "" {
 						apiSurf = httpapi.WithRequestContext(call.Application(), func(r *http.Request) (*Unit, *remote.Refusal) {
 							auth := r.Header.Get("Authorization")
 							role := ""
@@ -193,8 +195,27 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 					} else if in.Port != nil {
 						listen = remote.Listen{Address: fmt.Sprintf("0.0.0.0:%d", *in.Port)}
 					}
+					var rpc *capnpapi.Served
+					if in.Capnp != nil {
+						server := capnpapi.NewServer(call.Application(), capnpapi.ServerOptions[*Unit]{
+							Target:      "api",
+							Attachments: &capnpapi.AttachmentsOptions{Store: opts.Attachments.Store},
+							Authenticate: func(_ context.Context, auth capnpapi.AuthRequest) (*Unit, *capnpapi.AuthRefusal, error) {
+								return baseUnit.withRequest(adminToken, powerLimit, auth.BearerToken), nil, nil
+							},
+						})
+						var err error
+						rpc, err = capnpapi.Serve(server, capnpapi.ServeOptions{Address: fmt.Sprintf("127.0.0.1:%d", *in.Capnp)})
+						if err != nil {
+							return acidcat.NoOutput{}, err
+						}
+						defer rpc.Close(context.Background())
+					}
 					err := remote.ServeUntilCancelled(ctx, listen, routes, func(url string) {
 						fmt.Fprintf(os.Stderr, "%s/api\n", url)
+						if rpc != nil {
+							fmt.Fprintf(os.Stderr, "capnp://%s\n", rpc.Address)
+						}
 					})
 					if err != nil {
 						return acidcat.NoOutput{}, err

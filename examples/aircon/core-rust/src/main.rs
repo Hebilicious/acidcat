@@ -134,6 +134,7 @@ fn written(
 }
 
 fn serving(app: App<Unit>) -> App<Unit> {
+    use acid_cat_core::capnp;
     use acid_cat_core::http::{HttpAttachments, HttpOptions, HttpSurface};
     use acid_cat_core::mcp::{McpAttachments, McpStdioOptions, serve_stdio};
     use acid_cat_core::remote::{HeaderName, Listen, serve_until_cancelled};
@@ -144,20 +145,23 @@ fn serving(app: App<Unit>) -> App<Unit> {
         .capability(
             catalog::aircon_server_run::<Unit>()
                 .finish_after_cancel()
-                .run(|AirconServerRunInput { port }, call| async move {
+                .run(|AirconServerRunInput { capnp, port }, call| async move {
+                    let store = Arc::new(MemoryAttachmentStore::new());
                     let options = HttpOptions {
                         target: "api".into(),
                         base: "/api".into(),
-                        attachments: Some(HttpAttachments::new(Arc::new(
-                            MemoryAttachmentStore::new(),
-                        ))),
+                        attachments: Some(HttpAttachments::new(store.clone())),
                         ..HttpOptions::default()
                     };
-                    let api = if let Ok(admin_token) = std::env::var("AIRCON_ADMIN_TOKEN") {
-                        let power_limit = std::env::var("AIRCON_POWER_LIMIT")
-                            .ok()
-                            .and_then(|v| v.parse::<usize>().ok());
-                        let base_unit = call.context_arc();
+                    let admin_token = std::env::var("AIRCON_ADMIN_TOKEN").ok();
+                    let power_limit = std::env::var("AIRCON_POWER_LIMIT")
+                        .ok()
+                        .and_then(|v| v.parse::<usize>().ok());
+                    let base_unit = call.context_arc();
+                    let for_request =
+                        move |role| base_unit.for_request(admin_token.clone(), power_limit, role);
+                    let api = {
+                        let for_request = for_request.clone();
                         HttpSurface::with_request_context(
                             call.application(),
                             move |parts| {
@@ -167,16 +171,10 @@ fn serving(app: App<Unit>) -> App<Unit> {
                                     .and_then(|v| v.to_str().ok())
                                     .and_then(|v| v.strip_prefix("Bearer "))
                                     .map(str::to_owned);
-                                std::future::ready(Ok(base_unit.for_request(
-                                    Some(admin_token.clone()),
-                                    power_limit,
-                                    role,
-                                )))
+                                std::future::ready(Ok(for_request(role)))
                             },
                             options,
                         )
-                    } else {
-                        HttpSurface::new(call.application(), call.context_arc(), options)
                     }
                     .on_response(|parts, status, _ctx, headers| {
                         if let Some(id) = parts.headers.get("x-request-id") {
@@ -198,10 +196,47 @@ fn serving(app: App<Unit>) -> App<Unit> {
                         ),
                     };
                     let routes = vec![("/api".into(), Arc::new(api) as _)];
-                    serve_until_cancelled(listen, routes, call.cancel_token(), |url| {
-                        eprintln!("{url}/api")
-                    })
-                    .await
+                    let rpc = if let Some(port) = capnp {
+                        let server = capnp::Server::new(
+                            call.application(),
+                            capnp::ServerOptions {
+                                authenticate: Some(Arc::new(move |auth| {
+                                    let role = (!auth.bearer_token.is_empty())
+                                        .then_some(auth.bearer_token);
+                                    Box::pin(std::future::ready(Ok(Arc::new(for_request(role)))))
+                                })),
+                                attachments: Some(capnp::AttachmentsOptions {
+                                    store: Some(store),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            },
+                        );
+                        Some(
+                            capnp::serve(
+                                server,
+                                capnp::ServeOptions {
+                                    address: format!("127.0.0.1:{port}"),
+                                    ..Default::default()
+                                },
+                            )
+                            .await?,
+                        )
+                    } else {
+                        None
+                    };
+                    let result =
+                        serve_until_cancelled(listen, routes, call.cancel_token(), |url| {
+                            eprintln!("{url}/api");
+                            if let Some(rpc) = &rpc {
+                                eprintln!("capnp://{}", rpc.address);
+                            }
+                        })
+                        .await;
+                    if let Some(rpc) = rpc {
+                        rpc.close().await;
+                    }
+                    result
                 }),
         )
         .capability(catalog::aircon_mcp_serve::<Unit>().run(

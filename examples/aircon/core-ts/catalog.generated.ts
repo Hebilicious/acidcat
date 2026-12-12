@@ -809,23 +809,31 @@ function checkAirconScheduleSetInput(value: unknown, path: Path, issues: Issues)
 }
 export const AirconScheduleSetInput = standard(checkAirconScheduleSetInput, { "properties":{"days":{"items":{"$ref":"#/$defs/Day"},"type":"array"},"hours":{"items":{"maximum":23,"minimum":0,"type":"integer"},"type":"array"}},"required":["days"],"type":"object", $defs: { "Day": $def_Day } });
 
-export type AirconServerRunInput = { readonly "port"?: number };
+export type AirconServerRunInput = { readonly "capnp"?: number; readonly "port"?: number };
 function checkAirconServerRunInput(value: unknown, path: Path, issues: Issues): value is AirconServerRunInput {
   const count = issues.length;
   if (!isJsonObject(value)) report(issues, path, "must be an object");
   if (isJsonObject(value)) {
-    if (Object.hasOwn(value, "port")) {
-      const value1 = value["port"];
-      if (!Number.isInteger(value1)) report(issues, [...path, "port"], "must be an integer");
+    if (Object.hasOwn(value, "capnp")) {
+      const value1 = value["capnp"];
+      if (!Number.isInteger(value1)) report(issues, [...path, "capnp"], "must be an integer");
       if (typeof value1 === "number") {
-        if (value1 < 0) report(issues, [...path, "port"], "must be at least 0");
-        if (value1 > 65535) report(issues, [...path, "port"], "must be at most 65535");
+        if (value1 < 0) report(issues, [...path, "capnp"], "must be at least 0");
+        if (value1 > 65535) report(issues, [...path, "capnp"], "must be at most 65535");
+      }
+    }
+    if (Object.hasOwn(value, "port")) {
+      const value2 = value["port"];
+      if (!Number.isInteger(value2)) report(issues, [...path, "port"], "must be an integer");
+      if (typeof value2 === "number") {
+        if (value2 < 0) report(issues, [...path, "port"], "must be at least 0");
+        if (value2 > 65535) report(issues, [...path, "port"], "must be at most 65535");
       }
     }
   }
   return issues.length === count;
 }
-export const AirconServerRunInput = standard(checkAirconServerRunInput, {"properties":{"port":{"maximum":65535,"minimum":0,"type":"integer"}},"type":"object"});
+export const AirconServerRunInput = standard(checkAirconServerRunInput, {"properties":{"capnp":{"maximum":65535,"minimum":0,"type":"integer"},"port":{"maximum":65535,"minimum":0,"type":"integer"}},"type":"object"});
 
 export type AirconStatusExportInput = { readonly "path": string };
 function checkAirconStatusExportInput(value: unknown, path: Path, issues: Issues): value is AirconStatusExportInput {

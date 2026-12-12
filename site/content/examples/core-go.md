@@ -17,6 +17,8 @@ Build the program once with `(cd core-go && go build -o .out/aircon .)`. Then se
 
 <ExampleBlock section="Serve the unit" match="8083" />
 
+Add `--capnp 0` to `serve` to use [Cap'n Proto](/spec/surfaces/capnp/) alongside HTTP. Connect in Gate mode to the loopback address on the second line of standard error.
+
 Give `aircon mcp` to an MCP client, with the root of the repository as its working directory:
 
 <ExampleBlock section="MCP server through stdio" match="core-go/" />

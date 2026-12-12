@@ -50,6 +50,7 @@ func airconCatalog() *catalog.Catalog {
 	day := c.Type("Day", schema{"enum": []any{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}})
 	alert := c.Type("Alert", schema{"enum": []any{"filter", "frost"}})
 	hour := schema{"type": "integer", "minimum": 0, "maximum": 23}
+	listenPort := schema{"type": "integer", "minimum": 0, "maximum": 65535}
 	attachmentHandle := schema{"type": "string", "minLength": 1, "maxLength": 128, "format": "acidcat-attachment"}
 	status := c.Type("Status", schema{
 		"type":     "object",
@@ -219,7 +220,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.server.run", catalog.Capability{
 			Description: "Serve the unit to the command lines of other machines, until the program stops.",
 			Audience:    []string{"cli"},
-			Input:       schema{"type": "object", "properties": schema{"port": schema{"type": "integer", "minimum": 0, "maximum": 65535}}},
+			Input:       schema{"type": "object", "properties": schema{"capnp": listenPort, "port": listenPort}},
 		}).
 		Capability("aircon.mcp.serve", catalog.Capability{
 			Description: "Serve the unit to one agent through standard input and output.",

@@ -284,8 +284,8 @@ export const AirconScheduleSetInput = app.withJsonSchema(
 export type AirconScheduleSetInput = typeof AirconScheduleSetInput.Type;
 
 export const AirconServerRunInput = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "port": Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0).annotate({ "expected": "a value greater than or equal to 0" })).check(Schema.isLessThanOrEqualTo(65535).annotate({ "expected": "a value less than or equal to 65535" }))) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
-  {"properties":{"port":{"maximum":65535,"minimum":0,"type":"integer"}},"type":"object"},
+  Schema.StructWithRest(Schema.Struct({ "capnp": Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0).annotate({ "expected": "a value greater than or equal to 0" })).check(Schema.isLessThanOrEqualTo(65535).annotate({ "expected": "a value less than or equal to 65535" }))), "port": Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0).annotate({ "expected": "a value greater than or equal to 0" })).check(Schema.isLessThanOrEqualTo(65535).annotate({ "expected": "a value less than or equal to 65535" }))) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  {"properties":{"capnp":{"maximum":65535,"minimum":0,"type":"integer"},"port":{"maximum":65535,"minimum":0,"type":"integer"}},"type":"object"},
 );
 export type AirconServerRunInput = typeof AirconServerRunInput.Type;
 

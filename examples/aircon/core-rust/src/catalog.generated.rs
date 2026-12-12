@@ -186,6 +186,8 @@ pub struct AirconScheduleSetInput {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AirconServerRunInput {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub capnp: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<i64>,
 }
 
@@ -711,6 +713,11 @@ pub fn aircon_server_run<C>() -> acid_cat_core::Capability<C, AirconServerRunInp
         .audience(["cli"])
         .input_schema::<AirconServerRunInput>(serde_json::json!({
             "properties": {
+                "capnp": {
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                },
                 "port": {
                     "maximum": 65535,
                     "minimum": 0,

@@ -83,6 +83,7 @@ fn aircon_catalog() -> Catalog {
     );
     let alert = catalog.r#type("Alert", json!({ "enum": ["filter", "frost"] }));
     let hour = json!({ "type": "integer", "minimum": 0, "maximum": 23 });
+    let listen_port = json!({ "type": "integer", "minimum": 0, "maximum": 65535 });
     let attachment_handle = json!({ "type": "string", "minLength": 1, "maxLength": 128, "format": "acidcat-attachment" });
     let schedule = catalog.r#type(
         "Schedule",
@@ -283,7 +284,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.server.run", Capability {
             description: "Serve the unit to the command lines of other machines, until the program stops.".into(),
             audience: strings(&["cli"]),
-            input: Some(json!({ "type": "object", "properties": { "port": { "type": "integer", "minimum": 0, "maximum": 65535 } } })),
+            input: Some(json!({ "type": "object", "properties": { "capnp": listen_port, "port": listen_port } })),
             ..Capability::default()
         })
         .capability("aircon.mcp.serve", Capability {
