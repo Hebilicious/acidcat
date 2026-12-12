@@ -10,7 +10,7 @@ import SiteNav from "../src/app/SiteNav.vue";
 defineOptions({
   __page: {
     title: "AcidCat — Application Capability Identification Catalog",
-    description: "Describe what your application can do once. Serve it as a CLI, an MCP server, an HTTP API and typed client code.",
+    description: "Describe what your application can do once. Serve it as a CLI, an MCP server, an HTTP API, Cap'n Proto RPC and typed client code.",
     frontmatter: { layout: "home", titleTemplate: false },
     headings: [],
   },
@@ -84,7 +84,7 @@ onUnmounted(() => {
           <p class="eyebrow reveal">An open specification · 0.1 draft</p>
           <h1 id="hero-title" class="reveal">AcidCat</h1>
           <p class="hero-expansion reveal"><b>A</b>pplication <b>C</b>apability <b>Id</b>entification <b>Cat</b>alog</p>
-          <p class="hero-lede reveal">Describe what your application can do once. Serve it as a command line, an MCP server, an HTTP API and typed code.</p>
+          <p class="hero-lede reveal">Describe what your application can do once. Serve it as a command line, an MCP server, an HTTP API, Cap'n Proto RPC and typed code.</p>
           <div class="actions reveal">
             <a class="button button-acid" href="/docs/"><span class="button-face"><span class="button-text">Get started</span><i class="shine" aria-hidden="true"></i></span></a>
             <a class="button button-brass button-star" :href="repository" target="_blank" rel="noopener noreferrer"

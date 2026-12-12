@@ -1,6 +1,8 @@
-/** The five surfaces of Fig. 3 on the homepage: who uses each one, what it does, and an example. */
 export interface Surface {
   readonly id: string;
+  readonly label: string;
+  readonly kind: string;
+  readonly output: string;
   readonly name: string;
   readonly who: string;
   readonly text: string;
@@ -12,6 +14,9 @@ export interface Surface {
 export const surfaces: readonly Surface[] = [
   {
     id: "cli",
+    label: "CLI",
+    kind: "Command line",
+    output: "home aircon power set --on",
     name: "Command line",
     who: "People and scripts",
     text: "The words of the id become the command, and each input property becomes a flag. The catalog can give short aliases. In a pipe, the program writes each result as one line of JSON.",
@@ -21,6 +26,9 @@ export const surfaces: readonly Surface[] = [
   },
   {
     id: "mcp",
+    label: "MCP",
+    kind: "Tool for agents",
+    output: "aircon.power.set  destructiveHint",
     name: "MCP server",
     who: "AI agents",
     text: "tools/list gives one tool for each available capability. The name of the tool is the id. destructive and idempotent become hints, so an agent knows when to ask first.",
@@ -30,6 +38,9 @@ export const surfaces: readonly Surface[] = [
   },
   {
     id: "webmcp",
+    label: "WebMCP",
+    kind: "Tool in your web page",
+    output: "modelContext.registerTool",
     name: "WebMCP",
     who: "Agents in the browser",
     text: "The page registers a tool for each available capability with registerTool, including its hint annotations. A browser agent calls it with the session of the signed-in user.",
@@ -39,6 +50,9 @@ export const surfaces: readonly Surface[] = [
   },
   {
     id: "http",
+    label: "HTTP",
+    kind: "API endpoint",
+    output: "POST /capabilities/aircon.power.set",
     name: "HTTP API",
     who: "Other programs",
     text: "A POST to /capabilities/{id} with the input as the body gives the outcome. A POST to /events/{id} streams the occurrences as server-sent events.",
@@ -47,7 +61,22 @@ export const surfaces: readonly Surface[] = [
     spec: "spec/surfaces/http.md",
   },
   {
+    id: "capnp",
+    label: "Cap'n Proto",
+    kind: "Binary RPC",
+    output: 'startCall("aircon.power.set", input)',
+    name: "Cap'n Proto",
+    who: "RPC clients",
+    text: "A client calls a capability by id over a binary connection. It can send wait() before the server returns the call handle, so one round trip gives the outcome.",
+    language: "text",
+    code: 'call = session.startCall(\n  "aircon.power.set",\n  { on: true }\n)\noutcome = call.wait()',
+    spec: "spec/surfaces/capnp.md",
+  },
+  {
     id: "ts",
+    label: "Programmatic",
+    kind: "Access from code",
+    output: "execute({ on: true })",
     name: "Programmatic access",
     who: "Your own code",
     text: "A session gives a handle for each capability. execute returns a result: the value, or a failure with its tag. An AbortSignal cancels the call.",

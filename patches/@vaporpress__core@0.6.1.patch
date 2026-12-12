@@ -1,0 +1,44 @@
+diff --git a/src/client/links.ts b/src/client/links.ts
+index 45b8d56..fe1f7aa 100644
+--- a/src/client/links.ts
++++ b/src/client/links.ts
+@@ -1,6 +1,6 @@
+ import { nextTick } from "vue";
+ import type { Router } from "vue-router";
+-import { notFoundRoute } from "./router.ts";
++import { notFoundRoute, scrollToHash } from "./router.ts";
+ 
+ /** The path, query and hash of a link to a page of the site, or `undefined` when the browser must follow the link itself. */
+ export const pageHref = (router: Router, anchor: HTMLAnchorElement): string | undefined => {
+@@ -43,7 +43,7 @@ export const interceptLinks = (router: Router): void => {
+     const url = new URL(href, location.href);
+     const samePage = url.pathname === location.pathname && url.search === location.search;
+     if (samePage && url.hash === location.hash) {
+-      document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView();
++      scrollToHash(decodeURIComponent(url.hash));
+       focusHash(url.hash);
+       return;
+     }
+diff --git a/src/client/router.ts b/src/client/router.ts
+index 1c4188e..e866200 100644
+--- a/src/client/router.ts
++++ b/src/client/router.ts
+@@ -8,11 +8,16 @@ import type { SiteDefinition } from "./site.ts";
+ 
+ export const notFoundRoute = "vaporpress:not-found";
+ 
++export const scrollToHash = (hash: string): void => {
++  document.getElementById(hash.slice(1))?.scrollIntoView();
++};
++
+ const defaultScroll: RouterScrollBehavior = (to, from, savedPosition) => {
+   if (to.path === from.path && to.hash === from.hash) return false;
+   if (savedPosition !== null) return savedPosition;
+-  if (to.hash !== "") return { el: decodeURIComponent(to.hash), top: 0 };
+-  return { top: 0 };
++  if (to.hash === "") return { top: 0 };
++  scrollToHash(to.hash);
++  return false;
+ };
+ 
+ const findNotFound = (routes: readonly RouteRecordRaw[]): RouteRecordRaw | undefined => routes.find((route) => route.path === "/404");

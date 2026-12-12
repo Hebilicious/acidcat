@@ -27,6 +27,10 @@ test("the build writes the homepage and the docs", async () => {
   const home = await readFile(join(dist, "index.html"), "utf8");
   assert.match(home, /data-plate/);
   for (const surface of ["CLI", "MCP", "WebMCP", "HTTP", "TypeScript"]) assert.ok(home.includes(`>${surface}<`), surface);
+  const spec = await readFile(new URL("../../spec/surfaces/README.md", import.meta.url), "utf8");
+  const protocols = [...spec.matchAll(/^\| \[`(\w+)`\]\(.+?\) \| Protocol \|/gm)].map((match) => match[1]);
+  assert.ok(protocols.length > 0);
+  for (const id of protocols) assert.ok(home.includes(`href="/spec/surfaces/${id}/"`), `missing homepage panel for ${id}`);
   for (const panel of ["catalog-code", "sample", "console-code"]) {
     const code = [...home.matchAll(new RegExp(`<div [^>]*class="${panel}"[^>]*>(<pre class="shiki)?`, "g"))].map(([, pre]) => pre !== undefined);
     assert.ok(code.length > 0, `the homepage has a .${panel}`);
@@ -53,6 +57,8 @@ for (const viewport of [
     assert.deepEqual(errors, []);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("-webkit-tap-highlight-color")), "rgba(0, 0, 0, 0)", "a tap does not flash the color of the browser");
+    const overflow = await page.locator(".console-tabs button").evaluateAll((tabs) => tabs.filter((tab) => tab.scrollWidth > tab.clientWidth + 1).map((tab) => tab.textContent));
+    assert.deepEqual(overflow, [], "each package name fits inside its tab");
     const wide = await page.locator(".console-code").evaluateAll((blocks) => blocks.filter((block) => block.scrollWidth > block.clientWidth + 1).length);
     assert.equal(wide, 0, "the code of Fig. 4 wraps, with no sideways scroll");
     await page.locator("[data-plate] canvas").waitFor({ state: "detached", timeout: 10000 });
@@ -67,7 +73,7 @@ for (const viewport of [
       delete stage.dataset["engine"];
       return { width: box.width, height: box.height };
     });
-    const machine = viewport.width > 900 ? 624 / 1200 : 1170 / 500;
+    const machine = viewport.width > 900 ? 624 / 1200 : 1270 / 500;
     assert.ok(Math.abs(pending.height - pending.width * machine) < 1, `while Fig. 1 loads, its stage has the height of the machine: ${pending.height} for ${pending.width}`);
 
     const docs = page.locator('a.button-acid[href="/docs/"]').first();

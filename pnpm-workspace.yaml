@@ -117,5 +117,6 @@ minimumReleaseAgeExclude:
   - vaporpress@0.6.1
 
 patchedDependencies:
+  "@vaporpress/core@0.6.1": patches/@vaporpress__core@0.6.1.patch
   "@vue/runtime-vapor@3.6.0-rc.17": patches/@vue__runtime-vapor@3.6.0-rc.17.patch
   "@vue/server-renderer@3.6.0-rc.17": patches/@vue__server-renderer@3.6.0-rc.17.patch

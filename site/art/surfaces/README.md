@@ -21,3 +21,11 @@ for id in cli mcp webmcp http ts; do
     "site/src/assets/surfaces/$id.webp"
 done
 ```
+
+For the two ends of a Cap'n Proto connection, use a pair of the brass connectors.
+
+```sh
+magick site/art/surfaces/ts.png -trim +repage -resize 218x218 -background none \
+  \( +clone -rotate 180 \) -gravity center -append -resize 364x364 \
+  -extent 384x384 -quality 83 site/src/assets/surfaces/capnp.webp
+```

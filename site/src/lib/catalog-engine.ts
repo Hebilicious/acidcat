@@ -125,7 +125,7 @@ export async function buildMachine(host: HTMLElement, canvas: DrawableCanvas, gp
   await renderer.init();
   const screenTexture = () => gpu.kind === "webgpu" ? webgpuScreenTexture(gpu.device) : webgl2ScreenTexture(gpu.gl);
   const scene = new Scene();
-  const camera = tall ? new OrthographicCamera(-250, 250, 780, -390, 1, 2500) : new OrthographicCamera(-600, 600, 312, -312, 1, 2500);
+  const camera = tall ? new OrthographicCamera(-250, 250, 780, -490, 1, 2500) : new OrthographicCamera(-600, 600, 312, -312, 1, 2500);
   scene.fog = new FogExp2(0x111a19, .00015);
   const studio = new RoomEnvironment();
   const pmrem = new PMREMGenerator(renderer);
@@ -137,9 +137,10 @@ export async function buildMachine(host: HTMLElement, canvas: DrawableCanvas, gp
   const key = new DirectionalLight(0xffdfad, 2.1);
   key.position.set(-220, 500, 660);
   scene.add(key);
-  const { device, pipe, finish } = hardware(scene);
   const time = uniform(still ? 0 : performance.now() / 1000);
   const inputs = Array.from(host.querySelectorAll<HTMLElement>("[data-catalog-screen], [data-surface]"));
+  const outlets = inputs.slice(1).map((_, index) => 96 - index * 192 / (inputs.length - 2));
+  const { device, pipe, finish } = hardware(scene, outlets);
   const catalogWidth = tall ? 420 : 600;
   const catalogHeight = tall ? 420 : 436;
   const inlet = tall ? device(catalogWidth, catalogHeight, -14, 420, true, [0.08, 0, 0]) : device(catalogWidth, catalogHeight, -274, -40, true);
@@ -155,13 +156,13 @@ export async function buildMachine(host: HTMLElement, canvas: DrawableCanvas, gp
     const catalog = index === 0;
     const w = catalog ? catalogWidth : surfaceWidth;
     const h = catalog ? catalogHeight : 68;
-    const y = catalog ? 0 : (3 - index) * 108;
+    const y = catalog ? 0 : (inputs.length / 2 - index) * 102;
     const chassis = catalog ? inlet : tall ? device(w, h, 30, 80 - (index - 1) * 100, false, [0.06, 0.08, 0]) : device(w, h, 383, y, false);
     const excitation = uniform(0);
     if (!catalog) {
       const outlet = tall
         ? inlet.localToWorld(new Vector3(-catalogWidth / 2 + 30 + (index - 1) * 20, -catalogHeight / 2 - 24, -18))
-        : inlet.localToWorld(new Vector3(catalogWidth / 2 + 30, (3 - index) * 48, -18));
+        : inlet.localToWorld(new Vector3(catalogWidth / 2 + 30, outlets[index - 1], -18));
       const port = chassis.localToWorld(new Vector3(-w / 2 - 19, 0, -18));
       pipe(outlet, port, time, excitation, tall ? { out: new Vector3(-6, -70, 14), in: new Vector3(70, 0, 6) } : undefined);
     }

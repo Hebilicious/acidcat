@@ -127,6 +127,7 @@ onUnmounted(() => lifetime.abort());
     font-weight: var(--typography-weight-display-bold);
   }
   .tab-package {
+    overflow-wrap: anywhere;
     font-family: var(--font-family-mono);
     font-size: var(--typography_fluid-text-xs);
     color: var(--palette-acid-400);
