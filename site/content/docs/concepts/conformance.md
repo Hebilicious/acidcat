@@ -26,6 +26,7 @@ A catalog conforms when it matches the JSON Schema of catalogs and follows the r
 - no id is both a capability and an event;
 - each input and each payload is an object;
 - each `$ref` refers to a type in `$defs`;
+- each view selects a declared path with a compatible media type, and each preference names a view of that capability,
 - each alias of the command line follows the rules of the CLI surface.
 
 `check` reports two levels. An **error** is a broken rule. A **warning** is a broken recommendation, for example a catalog that is not in canonical form. The exit code is 1 with errors. With `--strict`, warnings also give the exit code 1.

@@ -102,6 +102,7 @@ A **capability** is one operation that a client can do. Each key of `capabilitie
 | `inputPropertyAudience` | No | The targets that can supply each restricted input property. See [Input property audience](#input-property-audience) |
 | `input` | No | The schema of the input. It MUST be an object: `"type": "object"`, or a `$ref` to a type that is an object. If there is no input schema, the input is an empty object. An input schema with `"properties": {}` takes no properties. An input schema with no `properties` member takes any object |
 | `output` | No | The schema of the value that a successful call returns. If there is no output schema, the value is `null` |
+| `views` | No | The [output views](#output-views) of the capability |
 | `failures` | No | The failures that the capability can return, by tag. See [Failures](#failures) |
 | `readOnly` | No | `true` if a call changes nothing that a client can see. This is a hint for clients. It does not change the behavior of a call |
 | `destructive` | No | `true` if a call can delete or overwrite something that a client can see. `false` if a call only adds things. This is a hint for clients. It does not change the behavior of a call |
@@ -129,6 +130,28 @@ A capability can limit an optional input property to some of its targets. For ex
 - Each list MUST contain distinct names from the capability's audience. An empty list hides the property from all targets. A property without a list keeps the audience of the capability.
 - The catalog of a target MUST omit `inputPropertyAudience` and each hidden property. For a reference to an input type with hidden properties, use a copy of the type at the input. Keep the description of the input. Do not change the shared type or other uses of it. Select the types for the target after this step.
 - A call that supplies a hidden property MUST give `invalid-input`, even if the value is `false`, `null` or the default, or the decoder accepts extra properties. Check the supplied keys before decoding. An absent property has the usual behavior of an omitted property. A schema default does not give a client permission to set it.
+
+## Output views
+
+A capability with an output schema MAY declare `views`. Each **output view** gives a name to part or all of the value of a successful call. The value MUST pass the output schema before selection. A view does not change the value that other surfaces receive.
+
+```json
+{
+  "views": {
+    "source": { "select": "/text", "contentMediaType": "text/plain" },
+    "paths": { "select": "/changed", "contentMediaType": "application/json" }
+  }
+}
+```
+
+The map MUST have at least one entry. Each name MUST match `^[a-z][a-z0-9-]*$`. Each entry has exactly two strings.
+
+- `select` is a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901). The empty string selects the whole value. Each token after a slash names a property or an array index. Decode `~1` as `/` and then `~0` as `~`. No other escape is valid.
+- `contentMediaType` is `application/json` for any selected schema, or `text/` followed by a [token](https://www.rfc-editor.org/rfc/rfc9110#section-5.6.2) for a string. A string schema has `type: "string"`, or no `type` and a nonempty `enum` of strings.
+
+Check the pointer against the output schema. Resolve a `$ref` at each step, including the selected schema. Each property MUST occur in `properties`. It can be optional. For an array, follow `items`. The index MUST be a decimal integer from 0 to 9007199254740991 with no leading zeroes. It MUST be less than `maxItems` if present. Reject a path with no selected schema.
+
+A target with the `cli` surface can set `options.cli.preferredViews`. Each key MUST be the id of a capability in the catalog of that target. Its value MUST be a nonempty array of distinct view names from that capability. The order gives the [CLI selection order](surfaces/cli.md#output-views).
 
 ## Events
 
@@ -234,8 +257,8 @@ The `acidcat` member is the version of this specification. It is not the version
 
 The **canonical form** is the one correct text for a catalog. All tools and catalog libraries write the same bytes for the same catalog. A committed catalog SHOULD be in canonical form. `acid-cat format` writes this form.
 
-- **Member order.** The catalog: `acidcat`, `title`, `description`, `targets`, `scopes`, `$defs`, `capabilities`, `events`. A target: `surfaces`, `description`, `options`. A capability: `description`, `audience`, `access`, `input`, `output`, `failures`, `readOnly`, `destructive`, `idempotent`, `state`, `inputPropertyAudience`. An event: `description`, `audience`, `access`, `input`, `payload`. Other members come after these members, in sorted order.
-- **Sorted keys.** Sort the keys of `targets`, `$defs`, `capabilities`, `events`, `inputPropertyAudience` and `failures`. Sort the keys of all objects in schemas and in `options`, at all levels. Sort by Unicode code point. Do not sort arrays.
+- **Member order.** The catalog: `acidcat`, `title`, `description`, `targets`, `scopes`, `$defs`, `capabilities`, `events`. A target: `surfaces`, `description`, `options`. A capability: `description`, `audience`, `access`, `input`, `output`, `views`, `failures`, `readOnly`, `destructive`, `idempotent`, `state`, `inputPropertyAudience`. An event: `description`, `audience`, `access`, `input`, `payload`. Other members come after these members, in sorted order.
+- **Sorted keys.** Sort the keys of `targets`, `$defs`, `capabilities`, `events`, `inputPropertyAudience`, `views`, each view and `failures`. Sort the keys of all objects in schemas and in `options`, at all levels. Sort by Unicode code point. Do not sort arrays.
 - **Values.** Write strings and numbers as `JSON.stringify` in ECMAScript writes them. For example: `16`, `0.5`, `1e-7`, `1e+21`. Escape only `"`, `\` and control characters.
 - **Layout.** Use UTF-8. Indent with two spaces. Put each member and each item on its own line. Write an empty object as `{}` and an empty array as `[]`. End the text with one line feed.
 

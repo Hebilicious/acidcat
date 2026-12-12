@@ -56,6 +56,8 @@ The CLI conformance checks keep standard input open for plain strings in `fmt a 
 
 The exit code is 1 with errors, and 0 otherwise. With `--strict`, warnings also give exit code 1.
 
+For [output views](../../spec/catalog.md#output-views), `check` resolves the selected schema and checks each target’s preferences. `generate` keeps the views and their order. The CLI checks in `conform` exercise the formatter with standard input, an explicit view and the complete JSON value.
+
 ## format
 
 `format` writes a catalog in [canonical form](../../spec/catalog.md#canonical-form). Use it for catalogs that no catalog library wrote: Pkl output, generated files, or files you edit by hand. `--write` changes the files in place.

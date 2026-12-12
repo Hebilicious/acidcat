@@ -1,4 +1,4 @@
-import { isJsonObject } from "@acid-cat/spec-ts";
+import { isJsonObject, isOutputViews } from "@acid-cat/spec-ts";
 import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
 import { declarationsOf, GenerateError, scopeCatalog, uniqueNames, words } from "./model.ts";
@@ -307,6 +307,13 @@ const metadataCalls = (id: string, metadata: JsonObject): string[] =>
     access: (value) => `.Access(${goLiteral(value, "\t\t")})`,
     inputPropertyAudience: (field, targets) => `.InputPropertyAudience(${[field, ...targets].map((name) => goString(name)).join(", ")})`,
     audience: (targets) => `.Audience(${targets.map((target) => goString(target)).join(", ")})`,
+    views: (value) => {
+      if (!isOutputViews(value)) throw new GenerateError(`${id}: invalid output views`);
+      const entries = Object.entries(value).map(([name, view]) =>
+        [goString(name), `{Select: ${goString(view.select)}, ContentMediaType: ${goString(view.contentMediaType)}}`] as const,
+      );
+      return `.Views(map[string]acidcat.OutputView{\n${formatKeyValueBlock(entries, "\t\t\t")}\n\t\t})`;
+    },
     readOnly: () => ".ReadOnly()",
     destructive: (value) => `.Destructive(${value})`,
     idempotent: (value) => `.Idempotent(${value})`,

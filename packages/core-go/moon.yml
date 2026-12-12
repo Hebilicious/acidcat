@@ -36,4 +36,5 @@ tasks:
       - "/test-support/http-refresh.json"
       - "/test-support/input-property-audience.json"
       - "/test-support/verdict.json"
+      - "/test-support/output-views.json"
     toolchains: ["system"]

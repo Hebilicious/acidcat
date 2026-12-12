@@ -9,6 +9,8 @@ tableOfContents: false
 
 The catalog lists the targets, the types, the capabilities and the events of the air conditioner. <FileLink file="catalog/aircon.pkl" /> is the source. Each other source writes the same bytes with the catalog library of its language, and the tests compare each output with <FileLink file="catalog/aircon.acidcat.json" />.
 
+Compare the [output views](/docs/concepts/surfaces/#output-views) of `aircon.status.get` and `aircon.status.report`. The first selects `/power`. The second selects the whole string with an empty pointer.
+
 <CatalogSources />
 
 Write the canonical JSON from the Pkl source, from the root of the repository:

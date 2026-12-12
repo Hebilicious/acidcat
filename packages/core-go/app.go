@@ -15,6 +15,7 @@ import (
 )
 
 type Target = catalog.Target
+type OutputView = catalog.OutputView
 
 type Call[C, F any] struct {
 	context     C
@@ -128,6 +129,7 @@ type CapabilityDefinition[C any] struct {
 	derived               derivedFlags
 	run                   erasedRun[C]
 	forward               func(C) Provider
+	views                 map[string]OutputView
 }
 
 func (d *CapabilityDefinition[C]) ID() string {
@@ -260,6 +262,11 @@ func (c *Capability[C, I, O, F]) OutputSchema(schema map[string]any) *Capability
 	c.def.output = DeepCopyMap(schema)
 	c.def.types.output = nil
 	c.def.derived.output = false
+	return c
+}
+
+func (c *Capability[C, I, O, F]) Views(views map[string]OutputView) *Capability[C, I, O, F] {
+	c.def.views = views
 	return c
 }
 
@@ -925,6 +932,7 @@ func (a *App[C]) Build() (*Application[C], error) {
 			Destructive:           c.destructive,
 			Idempotent:            c.idempotent,
 			State:                 c.stateSchema,
+			Views:                 c.views,
 		})
 	}
 	for _, e := range evs {

@@ -31,3 +31,7 @@ When the cores write the catalog, `catalogDocument` checks that each `inputPrope
 ## Cap’n Proto
 
 The client and server preserve a [negative verdict](../../spec/invocation.md#verdicts) in the result of `wait()` for generic and typed calls.
+
+## Output views
+
+Both TypeScript cores use `cli-views` to read `--view` and `--json` for commands with views, show the views in `list` and select a view of a validated result. The catalog writer checks the views and the preferred order for each target.

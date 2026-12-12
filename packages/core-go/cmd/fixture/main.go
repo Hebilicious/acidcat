@@ -25,6 +25,7 @@ import (
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/cli"
+	"github.com/Hebilicious/acidcat/packages/core-go/cmd/fixture/formatter"
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
 	"github.com/Hebilicious/acidcat/packages/core-go/remote"
@@ -286,6 +287,25 @@ type attachmentProduceOutput struct {
 
 type textPayload struct {
 	Text string `json:"text"`
+}
+
+type formatInput struct {
+	Text  string  `json:"text" acidcat:"contentMediaType=text/plain"`
+	Path  *string `json:"path,omitempty"`
+	Check bool    `json:"check,omitempty"`
+}
+
+type formatOutput struct {
+	Changed []string `json:"changed"`
+	Text    *string  `json:"text,omitempty"`
+}
+
+func format(_ context.Context, in formatInput, call *acidcat.Call[*Fixture, refusedFailure]) (formatOutput, error) {
+	changed, text, refused := formatter.Format(in.Text, in.Path, in.Check)
+	if refused {
+		return formatOutput{}, call.Fail(refusedFailure{Reason: "Refused."})
+	}
+	return formatOutput{Changed: changed, Text: text}, nil
 }
 
 type readingPayload struct {
@@ -728,13 +748,15 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 						"steps":         map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}, "arguments": []any{"steps"}},
 						"review":        map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}, "arguments": []any{"label"}},
 						"review record": map[string]any{"capability": "fixture.echo", "arguments": []any{"text"}},
+						"format":        map[string]any{"capability": "fixture.format", "arguments": []any{"text"}},
 						"fmt":           map[string]any{"capability": "fixture.repeat", "arguments": []any{"items"}},
 						"ticks-to":      map[string]any{"event": "fixture.ticks", "arguments": []any{"count"}},
 						"page":          map[string]any{"capability": "fixture.document", "arguments": []any{"text"}},
 						"read":          map[string]any{"capability": "fixture.read", "arguments": []any{"text"}},
 						"pages":         map[string]any{"capability": "fixture.pages"},
 					},
-					"default": "quick",
+					"preferredViews": map[string]any{"fixture.format": []string{"source", "quoted"}},
+					"default":        "quick",
 				},
 			},
 		}).
@@ -745,6 +767,7 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 			acidcat.NewCapability[*Fixture, checkInput, checkReport, acidcat.NoFailure](
 				"fixture.check", "Check a file and report the line of the finding.",
 			).Audience(everywhere...).InputPropertyAudience("strict", "cli").
+				Views(map[string]acidcat.OutputView{"line": {Select: "/line", ContentMediaType: "application/json"}}).
 				OutputSchema(map[string]any{
 					"type":     "object",
 					"required": []any{"passed", "path", "line"},
@@ -853,6 +876,16 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 				Run(func(_ context.Context, in textPayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (string, error) {
 					return in.Text, nil
 				}),
+		)).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, formatInput, formatOutput, refusedFailure](
+				"fixture.format", "Replace tabs with two spaces in source text.",
+			).Audience("cli", "mcp", "api").Views(map[string]acidcat.OutputView{
+				"source": {Select: "/text", ContentMediaType: "text/plain"},
+				"quoted": {Select: "/text", ContentMediaType: "application/json"},
+				"paths":  {Select: "/changed", ContentMediaType: "application/json"},
+				"first":  {Select: "/changed/0", ContentMediaType: "text/plain"},
+			}).Run(format),
 		)).
 		Capability(wrapCap(provider,
 			acidcat.NewCapability[*Fixture, readingPayload, readingPayload, acidcat.NoFailure](

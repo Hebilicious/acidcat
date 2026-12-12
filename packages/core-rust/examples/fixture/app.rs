@@ -13,6 +13,9 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
+#[path = "format.rs"]
+mod format;
+
 type Capability = acid_cat_core::Capability<Fixture>;
 type Event = acid_cat_core::Event<Fixture>;
 
@@ -320,6 +323,21 @@ struct Report {
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct Text {
     text: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FormatInput {
+    #[schemars(extend("contentMediaType" = "text/plain"))]
+    text: String,
+    path: Option<String>,
+    check: Option<bool>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct FormatOutput {
+    changed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -661,8 +679,10 @@ pub fn fixture_forwarded_to(
                 surfaces: vec!["cli".into()],
                 options: Some(json!({
                     "cli": {
+                        "preferredViews": { "fixture.format": ["source", "quoted"] },
                         "aliases": {
                             "check": { "capability": "fixture.check", "arguments": ["path"] },
+                            "format": { "capability": "fixture.format", "arguments": ["text"] },
                             "say": { "capability": "fixture.echo" },
                             "raw": { "capability": "fixture.raw" },
                             "release": { "capability": "fixture.release" },
@@ -701,6 +721,7 @@ pub fn fixture_forwarded_to(
             Capability::new("fixture.check", "Check a file and report the line of the finding.")
                 .audience(EVERYWHERE)
                 .input_property_audience("strict", ["cli"])
+                .views(json!({"line": {"select": "/line", "contentMediaType": "application/json"}}))
                 .input::<Check>()
                 .output::<Report>()
                 .check(|Check { path, strict }, _| async move {
@@ -848,6 +869,29 @@ pub fn fixture_forwarded_to(
                 json!({ "type": "string", "contentMediaType": "text/plain" }),
             )
             .run(|Text { text }, _| async move { Ok(text) }),
+        )
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new(
+                "fixture.format",
+                "Replace tabs with two spaces in source text.",
+            )
+            .audience(["cli", "mcp", "api"])
+            .input::<FormatInput>()
+            .output::<FormatOutput>()
+            .views(json!({
+                "source": { "select": "/text", "contentMediaType": "text/plain" },
+                "quoted": { "select": "/text", "contentMediaType": "application/json" },
+                "paths": { "select": "/changed", "contentMediaType": "application/json" },
+                "first": { "select": "/changed/0", "contentMediaType": "text/plain" }
+            }))
+            .failures::<Refusal>()
+            .run(|input, _| async move {
+                match format::format_source(input.text, input.path, input.check) {
+                    Ok((changed, text)) => Ok(FormatOutput { changed, text }),
+                    Err(reason) => fail(Refusal::Refused { reason: reason.into() }),
+                }
+            }),
         )
         .capability_forwarded_when_given(
             &provider,

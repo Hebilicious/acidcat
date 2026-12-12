@@ -31,6 +31,8 @@ In the air conditioner, MCP clients choose the days. The other targets of the sc
 
 <CatalogExample capability="aircon.schedule.set" />
 
+The CLI target can set `options.cli.preferredViews` for each capability. The order matters. For example, the air conditioner prefers the `source` view of `aircon.status.report`. See [Output views](/docs/concepts/surfaces/#output-views).
+
 ## The catalog of a target
 
 The catalog of a target is itself a catalog. It contains:

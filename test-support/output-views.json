@@ -1,0 +1,122 @@
+[
+  {
+    "request": "auto",
+    "first": true,
+    "second": true,
+    "selected": "first"
+  },
+  {
+    "request": "auto",
+    "first": true,
+    "second": false,
+    "selected": "first"
+  },
+  {
+    "request": "auto",
+    "first": false,
+    "second": true,
+    "selected": "second"
+  },
+  {
+    "request": "auto",
+    "first": false,
+    "second": false,
+    "selected": "full"
+  },
+  {
+    "request": "json",
+    "first": true,
+    "second": true,
+    "selected": "full"
+  },
+  {
+    "request": "json",
+    "first": true,
+    "second": false,
+    "selected": "full"
+  },
+  {
+    "request": "json",
+    "first": false,
+    "second": true,
+    "selected": "full"
+  },
+  {
+    "request": "json",
+    "first": false,
+    "second": false,
+    "selected": "full"
+  },
+  {
+    "request": "first",
+    "first": true,
+    "second": true,
+    "selected": "first"
+  },
+  {
+    "request": "first",
+    "first": true,
+    "second": false,
+    "selected": "first"
+  },
+  {
+    "request": "first",
+    "first": false,
+    "second": true,
+    "selected": "error"
+  },
+  {
+    "request": "first",
+    "first": false,
+    "second": false,
+    "selected": "error"
+  },
+  {
+    "request": "second",
+    "first": true,
+    "second": true,
+    "selected": "second"
+  },
+  {
+    "request": "second",
+    "first": true,
+    "second": false,
+    "selected": "error"
+  },
+  {
+    "request": "second",
+    "first": false,
+    "second": true,
+    "selected": "second"
+  },
+  {
+    "request": "second",
+    "first": false,
+    "second": false,
+    "selected": "error"
+  },
+  {
+    "request": "unknown",
+    "first": true,
+    "second": true,
+    "selected": "error"
+  },
+  {
+    "request": "unknown",
+    "first": true,
+    "second": false,
+    "selected": "error"
+  },
+  {
+    "request": "unknown",
+    "first": false,
+    "second": true,
+    "selected": "error"
+  },
+  {
+    "request": "unknown",
+    "first": false,
+    "second": false,
+    "selected": "error"
+  }
+]
