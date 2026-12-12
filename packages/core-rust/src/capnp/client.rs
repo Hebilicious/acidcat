@@ -1,3 +1,6 @@
+use std::cell::OnceCell;
+use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::bindings::{Bindings, Endpoint, Method};
@@ -33,6 +36,7 @@ enum ClientCmd {
         reply: oneshot::Sender<Result<Vec<String>, CallFailure>>,
     },
     StartCall {
+        allow_invoke: bool,
         id: String,
         input: Value,
         cancel_rx: oneshot::Receiver<()>,
@@ -316,6 +320,7 @@ impl Client {
                     let mut rpc_system = RpcSystem::new(Box::new(network), None);
                     let disconnector = rpc_system.get_disconnector();
 
+                    let cancellable = Rc::new(OnceCell::<HashSet<String>>::new());
                     let session: session::Client = if opts.mode == CapnpMode::Direct {
                         let s: session::Client =
                             rpc_system.bootstrap(rpc_twoparty_capnp::Side::Server);
@@ -343,6 +348,7 @@ impl Client {
                         let resp = req.send();
                         let promised_session = resp.pipeline.get_session();
                         let auth_tx_clone = auth_tx.clone();
+                        let cancellable = cancellable.clone();
                         tokio::task::spawn_local(async move {
                             match resp.promise.await {
                                 Ok(r) => match r.get() {
@@ -364,6 +370,12 @@ impl Client {
                                                 refusal,
                                             })));
                                         } else {
+                                            if let Ok(ids) = gr.get_cancellable_invokes() {
+                                                let ids = ids.iter().filter_map(|id| {
+                                                    id.ok()?.to_str().ok().map(str::to_owned)
+                                                });
+                                                let _ = cancellable.set(ids.collect());
+                                            }
                                             let _ = auth_tx_clone.send(Some(Ok(AuthStatus {
                                                 refused: false,
                                                 refusal: None,
@@ -472,6 +484,7 @@ impl Client {
                                 });
                             }
                             ClientCmd::StartCall {
+                                allow_invoke,
                                 id,
                                 input,
                                 cancel_rx,
@@ -479,9 +492,11 @@ impl Client {
                                 reply,
                             } => {
                                 let sess = session.clone();
-                                let bindings=opts.bindings.clone();
+                                let bindings = opts.bindings.clone();
+                                let single = allow_invoke
+                                    && cancellable.get().is_some_and(|ids| ids.contains(&id));
                                 tokio::task::spawn_local(async move {
-                                    let call=invoke_remote(&sess,bindings.as_ref(),&id,input,cancel_rx);
+                                    let call = invoke_remote(&sess, bindings.as_ref(), &id, input, cancel_rx, single);
                                     tokio::select!{
                                         _=drop_rx=>{},
                                         res=call=>{let _=reply.send(res.unwrap_or_else(Outcome::CallFailure));}
@@ -820,12 +835,17 @@ impl Client {
     }
 
     pub fn start_call(&self, id: &str, input: Value) -> Result<ActiveCall, CallFailure> {
+        self.start(id, input, false)
+    }
+
+    fn start(&self, id: &str, input: Value, allow_invoke: bool) -> Result<ActiveCall, CallFailure> {
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let (drop_tx, drop_rx) = oneshot::channel();
         let (reply_tx, reply_rx) = oneshot::channel();
         if self
             .cmd_tx
             .send(ClientCmd::StartCall {
+                allow_invoke,
                 id: id.to_string(),
                 input,
                 cancel_rx,
@@ -850,7 +870,7 @@ impl Client {
                 "The call was cancelled.",
             ));
         }
-        let mut active = match self.start_call(id, input) {
+        let mut active = match self.start(id, input, true) {
             Ok(a) => a,
             Err(cf) => return Outcome::CallFailure(cf),
         };
@@ -1027,13 +1047,38 @@ impl Client {
     }
 }
 
+fn typed_outcome(
+    b: &Bindings,
+    m: &Method,
+    response: &capnp::capability::Response<Owned>,
+) -> Result<Outcome, CallFailure> {
+    b.outcome(m, response.get().map_err(rpc_failure)?)
+        .map_err(|_| CallFailure::new(Kind::Internal, "Invalid typed outcome."))
+}
+
 async fn invoke_remote(
     sess: &session::Client,
     bindings: Option<&Bindings>,
     id: &str,
     input: Value,
     cancel_rx: oneshot::Receiver<()>,
+    single: bool,
 ) -> Result<Outcome, CallFailure> {
+    if single
+        && let Some(b) = bindings
+        && let Ok(m) = b.method(id, "invoke")
+    {
+        let mut req = sess
+            .client
+            .new_call::<Owned, Owned>(b.service.id, m.ordinal, None);
+        b.params(m, req.get(), &input)?;
+        let response = tokio::select! {
+            biased;
+            result = req.send().promise => result.map_err(rpc_failure)?,
+            _ = cancel_rx => return Err(CallFailure::cancelled()),
+        };
+        return typed_outcome(b, m, &response);
+    }
     let (resp, typed) = if let Some(b) = bindings {
         let m = b.method(id, "call")?;
         let mut req = sess
@@ -1070,8 +1115,7 @@ async fn invoke_remote(
             .promise
             .await
             .map_err(rpc_failure)?;
-        b.outcome(m, response.get().map_err(rpc_failure)?)
-            .map_err(|_| CallFailure::new(Kind::Internal, "Invalid typed outcome."))
+        typed_outcome(b, m, &response)
     } else {
         let r = call
             .wait_request()

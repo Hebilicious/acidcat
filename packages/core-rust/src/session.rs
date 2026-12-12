@@ -236,6 +236,14 @@ impl<C: Send + Sync + 'static> Session<C> {
         &self.inner.capability_ids
     }
 
+    #[cfg(feature = "capnp")]
+    pub(crate) fn can_drop_call(&self, id: &str) -> bool {
+        self.inner.capabilities.get(id).is_some_and(|served| {
+            let definition = &served.capability.definition;
+            matches!(definition.run, Dispatch::Local(_)) && !definition.finish_after_cancel
+        })
+    }
+
     /// The ids of the events in the target, in the order of the catalog.
     pub fn event_ids(&self) -> &[String] {
         &self.inner.event_ids

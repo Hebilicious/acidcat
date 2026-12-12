@@ -21,15 +21,16 @@ type AuthStatus struct {
 }
 
 type Client struct {
-	bindings   *Bindings
-	conn       *rpc.Conn
-	bootstrap  capnp.Client
-	session    proto.Session
-	authRel    capnp.ReleaseFunc
-	authDone   chan struct{}
-	authStatus AuthStatus
-	authErr    error
-	chunkBytes int
+	bindings           *Bindings
+	conn               *rpc.Conn
+	bootstrap          capnp.Client
+	session            proto.Session
+	authRel            capnp.ReleaseFunc
+	authDone           chan struct{}
+	cancellableInvokes map[string]bool
+	authStatus         AuthStatus
+	authErr            error
+	chunkBytes         int
 
 	closeOnce sync.Once
 }
@@ -95,6 +96,22 @@ func NewClient(tr rpc.Transport, opts DialOptions) *Client {
 			c.authStatus = AuthStatus{
 				Refused: true,
 				Refusal: AuthRefusal{Status: ref.Status(), Message: msg},
+			}
+			return
+		}
+		if c.bindings != nil {
+			ids, err := res.CancellableInvokes()
+			if err != nil {
+				return
+			}
+			c.cancellableInvokes = make(map[string]bool)
+			for i := range ids.Len() {
+				id, err := ids.At(i)
+				if err != nil {
+					c.cancellableInvokes = nil
+					return
+				}
+				c.cancellableInvokes[id] = true
 			}
 		}
 	}()
@@ -293,11 +310,20 @@ func (c *Client) InvokeInto(ctx context.Context, id string, input, dst any) acid
 	return out
 }
 
+func (c *Client) canDropResult(id string) bool {
+	select {
+	case <-c.authDone:
+		return c.cancellableInvokes[id]
+	default:
+		return false
+	}
+}
+
 func (c *Client) invoke(ctx context.Context, id string, input, dst any) acidcat.Outcome {
 	if ctx.Err() != nil {
 		return acidcat.CallFailureOutcome(acidcat.CancelledCallFailure())
 	}
-	if ctx.Done() == nil && c.bindings != nil {
+	if c.bindings != nil && (ctx.Done() == nil || c.canDropResult(id)) {
 		if m := c.bindings.find("invoke", id); m != nil {
 			return c.invokeTyped(ctx, m, input, dst)
 		}

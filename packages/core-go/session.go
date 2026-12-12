@@ -570,6 +570,11 @@ func (served *servedInSession[C]) hasHiddenInput(input any) bool {
 	return false
 }
 
+func (s *Session[C]) CanDropResult(id string) bool {
+	served := s.capabilities[id]
+	return served != nil && served.capability.definition.forward == nil && !served.capability.definition.finishAfterCancel
+}
+
 func (s *Session[C]) InputType(id string) reflect.Type {
 	served := s.capabilities[id]
 	if served == nil || len(served.hiddenFields) > 0 || served.capability.definition.forward != nil || served.capability.input == nil || served.capability.input.accept == nil {

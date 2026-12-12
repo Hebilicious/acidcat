@@ -181,7 +181,8 @@ interface Gate {
   authenticate @0 (bearerToken :Text, metadata :List(Header)) -> (
     session :Session,
     refused :Bool,
-    refusal :AuthRefusal
+    refusal :AuthRefusal,
+    cancellableInvokes :List(Text)
   );
 }
 

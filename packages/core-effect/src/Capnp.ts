@@ -294,7 +294,7 @@ export function serverOptions<R, E>(
 
   return {
     mode,
-    service: bindService(options),
+    service: bindService(options, app.capabilities),
     limits: options.limits,
     bufferLimit: options.bufferLimit ?? options.eventBuffer,
     authTimeoutMs: options.authTimeoutMs,

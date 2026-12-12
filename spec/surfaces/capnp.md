@@ -13,14 +13,18 @@ Every implementation of the `capnp` surface MUST implement Layer 1. An applicati
 
 ### Generated service
 
-A server with bindings for a target accepts the generated interface on the same capability as `Session`. This capability comes from `Gate.authenticate` or the direct bootstrap. The interface id selects the protocol. Both interfaces share one identity, scope cache and lifetime. A refused authentication gives neither interface. A client with a deadline uses the cancellable method and sends `cancel` when the deadline expires. It waits for the outcome, including the result of a capability with `finishAfterCancel`.
+A server with bindings for a target accepts the generated interface on the same capability as `Session`. This capability comes from `Gate.authenticate` or the direct bootstrap. The interface id selects the protocol. Both interfaces share one identity, scope cache and lifetime. A refused authentication gives neither interface.
 
-Each method identifies one capability, state read or event of the target. A cancellable call returns a capability with `wait` and `cancel`. An event method accepts a typed sink. The rules for validation, cancellation and slow clients apply to both layers. Typed methods carry the declared values in Cap'n Proto fields. A failure union arm identifies the failure tag.
+Each method identifies one capability, state read or event of the target. A call with a handle returns a capability with `wait` and `cancel`. An event method accepts a typed sink. The rules for validation, cancellation and slow clients apply to both layers. Typed methods carry the declared values in Cap'n Proto fields. A failure union arm identifies the failure tag.
 
 A generated service can add two methods without changing existing ordinals.
 
 - `invoke` takes the same input as the call and returns the same outcome as `wait` in one RPC. Use it when the caller does not need graceful cancellation. A hard drop cancels the operation. A caller that needs the final outcome after cancellation uses the call handle.
 - `batch` takes the same subscription parameters as the event method. It permits the server to send either `occurrence @0` or `occurrences @2 (items :List(…)) -> stream` on the typed sink. The server takes up to 32 queued occurrences without waiting for more. It preserves order, cursors and truncation flags. The ring limit counts occurrences. The server sends `end @1` after the last delivery. The original event method delivers one occurrence at a time.
+
+On successful authentication, Gate MAY return `cancellableInvokes`, a list of capability ids for this session. Each id MUST have a generated `invoke` method in the target. The server MUST omit forwarded capabilities and capabilities with `finishAfterCancel`. The list does not grant access. The server checks access and validates each call as usual.
+
+For a listed id, a client with a deadline or cancellation signal MAY use `invoke`. To cancel a pending `invoke`, it sends RPC `Finish` and reports `cancelled`. The server cancels the work. For other ids the client uses a call handle, sends `cancel` and waits for the final outcome. This includes calls before the authentication reply, direct sessions and peers that omit the list. A caller that explicitly requests a handle always gets one.
 
 The client selects these methods only if the bindings declare them. A generator can write codec bindings with the schema. The bindings map catalog ids to interface ids and method ordinals, and catalog properties to field offsets. Use the bindings for the same schema and target on both peers. Use Layer 1 for the Gate, listings, capability watches and attachment transfers.
 

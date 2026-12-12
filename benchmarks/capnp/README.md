@@ -82,42 +82,49 @@ A second check alternated which client ran first in 12 pairs of 500 ms persisten
 
 `BenchmarkGate` uses one warm TLS 1.3 connection per client on loopback. Gate checks the bearer once per session. Connect checks the same bearer in each HTTP/2 request. Neither peer compresses messages. Each call has a one-second deadline. Both servers require a nonempty sorter id and validate each shipment, its packaging and its destination. The clients compare the full warm-up response with the fixture before timing. Heap counts include both peers. They do not measure traffic.
 
-The Connect baseline uses the normal per-request bearer header. The Connect session control verifies the bearer on the first request and keeps the decision on that connection. This control uses a dedicated connection for one client. It measures the cost of sending and checking the bearer. Both Gate cases use a typed call handle. The original client returns a dynamic result. The optimized client calls `InvokeInto` with a Go struct.
+The Connect baseline uses the normal per-request bearer header. The Connect session control verifies the bearer on the first request and keeps the decision on that connection. This control uses a dedicated connection for one client. It measures the cost of sending and checking the bearer. The original Gate client returns a dynamic result. Both Go codec cases use `InvokeInto` with a Go struct. The first uses a call handle. In the second, Gate lists `shipment.list` in `cancellableInvokes`. The client uses one RPC and sends `Finish` if the deadline expires. The benchmark times successful calls. The interop tests cancel pending calls and check that the server stops the work.
 
-Run from the repository root with the [Gate commit](https://github.com/Hebilicious/acidcat/commit/7718d6e1e1183a2e5994d6bdb0069a296ab278dd) available locally. Build both test binaries before timing. Each round reverses or rotates the order.
+Run from the repository root with the [original Gate](https://github.com/Hebilicious/acidcat/commit/7718d6e1) and [Go codec](https://github.com/Hebilicious/acidcat/commit/caba12f4) commits available locally. Build all binaries before timing. Each pair of rounds reverses the order.
 
 ```sh
 mkdir -p .tmp
 work=$(mktemp -d "$PWD/.tmp/shipments.XXXXXX")
-git archive 7718d6e1e1183a2e5994d6bdb0069a296ab278dd benchmarks/capnp packages/core-go packages/catalog/go | tar -x -C "$work"
-go -C "$work/benchmarks/capnp" test -c -o "$work/old" .
-go -C benchmarks/capnp test -c -o "$work/new" .
+for b in 7718d6e1 caba12f4; do
+  mkdir -p "$work/$b"
+  git archive "$b" benchmarks/capnp packages/core-go packages/catalog/go | tar -x -C "$work/$b"
+  go -C "$work/$b/benchmarks/capnp" test -c -o "$work/$b.test" .
+done
+go -C benchmarks/capnp test -c -o "$work/new.test" .
 (
   cd benchmarks/capnp
-  for pair in old:AcidCat new:Connect new:AcidCat new:ConnectSession \
-              new:ConnectSession new:AcidCat new:Connect old:AcidCat \
-              new:Connect old:AcidCat new:ConnectSession new:AcidCat \
-              new:AcidCat new:ConnectSession old:AcidCat new:Connect; do
+  for pair in 7718d6e1:AcidCat new:Connect caba12f4:AcidCat new:ConnectSession new:AcidCat \
+              new:AcidCat new:ConnectSession caba12f4:AcidCat new:Connect 7718d6e1:AcidCat \
+              new:ConnectSession 7718d6e1:AcidCat new:AcidCat caba12f4:AcidCat new:Connect \
+              new:Connect caba12f4:AcidCat new:AcidCat 7718d6e1:AcidCat new:ConnectSession \
+              caba12f4:AcidCat new:AcidCat new:Connect new:ConnectSession 7718d6e1:AcidCat \
+              7718d6e1:AcidCat new:ConnectSession new:Connect new:AcidCat caba12f4:AcidCat; do
     echo "$pair"
-    "$work/${pair%:*}" -test.run '^$' -test.bench "^BenchmarkGate$/^${pair#*:}$" -test.benchmem -test.benchtime=1s
+    "$work/${pair%:*}.test" -test.run '^$' -test.bench "^BenchmarkGate$/^${pair#*:}$" -test.benchmem -test.benchtime=1s
   done
 )
 rm -rf "$work"
 ```
 
-Four runs on Linux amd64, Intel Core Ultra 9 185H. Each cell gives the observed range per call.
+Six runs on Linux amd64, Intel Core Ultra 9 185H. Each range covers all six per-run averages. The median is the middle of those averages.
 
-| Client | Records | µs | Heap bytes | Allocations |
-| --- | ---: | ---: | ---: | ---: |
-| Connect | 1 | 122.3–142.9 | 16782–16839 | 167 |
-| Connect session | 1 | 129.7–153.5 | 16757–16811 | 165 |
-| Original Gate | 1 | 151.0–181.3 | 26508–26721 | 454–455 |
-| Optimized Gate | 1 | 116.4–126.9 | 18244–18453 | 316–317 |
-| Connect | 64 | 195.1–229.4 | 46819–47329 | 494 |
-| Connect session | 64 | 207.0–260.8 | 46895–47406 | 492–493 |
-| Original Gate | 64 | 707.1–821.8 | 359779–361310 | 6846–6848 |
-| Optimized Gate | 64 | 184.9–208.9 | 33038–33964 | 515–517 |
+| Client | Records | µs | Median µs | Heap bytes | Allocations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Connect | 1 | 119.4–131.9 | 124.2 | 16794–16839 | 167 |
+| Connect session | 1 | 115.6–126.4 | 122.2 | 16741–16794 | 165 |
+| Original Gate | 1 | 138.3–171.3 | 141.7 | 26473–26833 | 454–458 |
+| Go codecs with handle | 1 | 92.9–118.0 | 100.7 | 18259–18511 | 316–317 |
+| Go codecs with single RPC | 1 | 51.7–62.6 | 54.6 | 8017–8176 | 130–131 |
+| Connect | 64 | 184.0–217.2 | 195.9 | 47054–47178 | 494 |
+| Connect session | 64 | 182.9–196.1 | 188.0 | 46776–47342 | 492 |
+| Original Gate | 64 | 664.0–717.3 | 700.7 | 359255–360668 | 6845–6847 |
+| Go codecs with handle | 64 | 159.4–188.5 | 163.9 | 33172–34154 | 515–517 |
+| Go codecs with single RPC | 64 | 128.2–160.2 | 141.1 | 23467–24286 | 328–329 |
 
-The optimized Gate latency range overlaps the Connect baseline at both sizes. The two Connect ranges overlap at each size. Checking the bearer once saves about two allocations per call in this control. These runs do not show a consistent latency advantage from that change.
+The single RPC took less time, used fewer heap bytes and made fewer allocations than both Connect cases in every round. Against the session control, median time fell by 55% for one record and 25% for 64 records. The two Connect latency ranges overlap at each size. The session control saved two allocations per call.
 
-For 64 records the optimized client and server use less heap space than Connect, but still allocate 21 to 23 more times per call than the baseline. For one record they use more heap space and almost twice as many allocations. The direct and non-cancellable measurements above do not measure this path.
+Calls that need a final result after cancellation still use a handle. The handle case made more allocations than Connect at both sizes. These measurements exclude connection setup, the Gate reply with the list of ids, concurrent calls and network delay beyond loopback.

@@ -271,6 +271,9 @@ func (c *Client) invokeTyped(ctx context.Context, m *boundMethod, input, dst any
 	defer release()
 	res, err := ans.Struct()
 	if err != nil {
+		if ctx.Err() != nil {
+			return acidcat.CallFailureOutcome(acidcat.CancelledCallFailure())
+		}
 		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error()))
 	}
 	return m.readOutcome(res, dst)

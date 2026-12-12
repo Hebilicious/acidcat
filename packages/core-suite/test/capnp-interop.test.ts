@@ -91,7 +91,12 @@ async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", toke
     }
   }
   const transport = await connectCapnpTransportNode(connectOpts);
-  const client = new CapnpClient(transport, { mode, bearerToken: token, bindings });
+  const api = bindings?.services.api;
+  const invokeOnly = api && mode === "gate" && bindings ? {
+    ...bindings,
+    services: { api: { ...api, methods: api.methods.filter((m) => m.id !== "fixture.hold" || m.kind !== "call") } },
+  } : bindings;
+  const client = new CapnpClient(transport, { mode, bearerToken: token, bindings: invokeOnly });
   try {
     const out = await client.invoke("fixture.echo", { text: "from-ts" });
     assert.ok(!isCallFailure(out) && out.ok, `TS client echo failed: ${JSON.stringify(out)}`);

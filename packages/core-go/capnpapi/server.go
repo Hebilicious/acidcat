@@ -269,6 +269,26 @@ func (g *gateHandler[C]) Authenticate(ctx context.Context, call proto.Gate_authe
 
 	sh := g.server.openSession(appCtx, &req)
 	res.SetRefused(false)
+	if b := g.server.options.Bindings; b != nil {
+		var ids []string
+		for i := range b.methods {
+			m := &b.methods[i]
+			if m.Kind == "invoke" && sh.session.CanDropResult(m.ID) {
+				ids = append(ids, m.ID)
+			}
+		}
+		list, err := res.NewCancellableInvokes(int32(len(ids)))
+		if err != nil {
+			sh.closeImmediate()
+			return err
+		}
+		for i, id := range ids {
+			if err := list.Set(i, id); err != nil {
+				sh.closeImmediate()
+				return err
+			}
+		}
+	}
 	if err := res.SetSession(sh.service(g.server.options.Bindings)); err != nil {
 		sh.closeImmediate()
 		return err
