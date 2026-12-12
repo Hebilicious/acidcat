@@ -5,7 +5,7 @@ import type { AttachmentStore, ClientAttachments } from "@acid-cat/shared-ts/att
 import { isServedFrom } from "@acid-cat/shared-ts/forward";
 import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/shared-ts/handles";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
-import { AVAILABLE, CallFailureError, callFailure, isCallFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, sameAvailability, unavailable } from "@acid-cat/spec-ts";
+import { AVAILABLE, CallFailureError, callFailure, inputPropertyAudienceFailure, isCallFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, sameAvailability, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, ListedCapability, Outcome, Result } from "@acid-cat/spec-ts";
 
 import { catalogOf } from "./app.ts";
@@ -472,7 +472,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     served.set(capability.id, { capability, availability: gated(capability, availability) });
   }
 
-  async function perform<T>(id: string, entry: Served<Context>, prepare: () => Promise<Prepared<Context, T>>, signal?: AbortSignal): Promise<T | CallFailure> {
+  async function perform<T>(id: string, entry: Served<Context>, input: unknown, prepare: () => Promise<Prepared<Context, T>>, signal?: AbortSignal): Promise<T | CallFailure> {
     if (lifetime.signal.aborted || signal?.aborted) return callFailure("cancelled", "The call was cancelled.");
     const denied = authorize(entry.capability.access, id);
     if (denied !== undefined) return denied;
@@ -492,6 +492,8 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     try {
       let prepared;
       try {
+        const refusal = inputPropertyAudienceFailure(entry.capability.inputPropertyAudience, options.target, input);
+        if (refusal !== undefined) return refusal;
         prepared = await prepare();
       } catch (cause) {
         onDefect(id, cause);
@@ -525,7 +527,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     const entry = served.get(id);
     if (entry === undefined) return callFailure("unknown-capability", `There is no capability ${id}.`);
     const { capability } = entry;
-    return perform(id, entry, async () => {
+    return perform(id, entry, input, async () => {
       const decoded = await capability.decode(input);
       if ("issues" in decoded) return decoded;
       return {
@@ -580,7 +582,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
       availability: entry.availability,
       ...(state === undefined ? {} : { snapshot: detached(state) }),
       execute: async (input, callOptions) => {
-        const outcome = await perform(capability.id, entry, () => Promise.resolve({ start: (callContext: Call<Context>) => run(input, callContext) }), callOptions?.signal);
+        const outcome = await perform(capability.id, entry, input, () => Promise.resolve({ start: (callContext: Call<Context>) => run(input, callContext) }), callOptions?.signal);
         if (isCallFailure(outcome)) throw new CallFailureError(outcome);
         return outcome;
       },
@@ -612,7 +614,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
         },
       };
     };
-    const outcome = await perform(capability.id, entry, prepare, signal);
+    const outcome = await perform(capability.id, entry, input, prepare, signal);
     if (isCallFailure(outcome)) throw new CallFailureError(outcome);
     return outcome;
   }

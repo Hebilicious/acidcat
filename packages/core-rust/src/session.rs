@@ -680,6 +680,19 @@ impl<C: Send + Sync + 'static> Session<C> {
         {
             return Outcome::CallFailure(CallFailure::new(Kind::Unavailable, reason));
         }
+        if capability
+            .definition
+            .input_property_audience
+            .iter()
+            .any(|(field, targets)| {
+                input.get(field).is_some() && !targets.iter().any(|name| name == self.target())
+            })
+        {
+            return Outcome::CallFailure(CallFailure::new(
+                Kind::InvalidInput,
+                "Unexpected input property.",
+            ));
+        }
         if let Some(validator) = capability.input.as_ref() {
             if let Some(issues) = validator.issues(&input) {
                 return Outcome::CallFailure(CallFailure::new(Kind::InvalidInput, issues));

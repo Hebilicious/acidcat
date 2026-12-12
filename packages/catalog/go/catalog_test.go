@@ -72,12 +72,13 @@ type invalidTarget struct {
 }
 
 type invalidCapability struct {
-	Description string                    `json:"description"`
-	Audience    []string                  `json:"audience"`
-	Input       catalog.Schema            `json:"input"`
-	Output      catalog.Schema            `json:"output"`
-	State       catalog.Schema            `json:"state"`
-	Failures    map[string]catalog.Schema `json:"failures"`
+	InputPropertyAudience map[string][]string       `json:"inputPropertyAudience"`
+	Description           string                    `json:"description"`
+	Audience              []string                  `json:"audience"`
+	Input                 catalog.Schema            `json:"input"`
+	Output                catalog.Schema            `json:"output"`
+	State                 catalog.Schema            `json:"state"`
+	Failures              map[string]catalog.Schema `json:"failures"`
 }
 
 type invalidEvent struct {
@@ -150,12 +151,13 @@ func TestReportsTheSharedInvalidCatalogCases(t *testing.T) {
 				for _, id := range slices.Sorted(maps.Keys(tc.Document.Capabilities)) {
 					cap := tc.Document.Capabilities[id]
 					c.Capability(id, catalog.Capability{
-						Description: cap.Description,
-						Audience:    cap.Audience,
-						Input:       cap.Input,
-						Output:      cap.Output,
-						State:       cap.State,
-						Failures:    cap.Failures,
+						Description:           cap.Description,
+						Audience:              cap.Audience,
+						InputPropertyAudience: cap.InputPropertyAudience,
+						Input:                 cap.Input,
+						Output:                cap.Output,
+						State:                 cap.State,
+						Failures:              cap.Failures,
 					})
 				}
 				for _, id := range slices.Sorted(maps.Keys(tc.Document.Events)) {

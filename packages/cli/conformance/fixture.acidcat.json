@@ -572,7 +572,8 @@
     "fixture.note": {
       "description": "Return the input. The input schema is a $ref with a description beside it.",
       "audience": [
-        "cli"
+        "cli",
+        "mcp"
       ],
       "input": {
         "$ref": "#/$defs/Note",
@@ -580,6 +581,11 @@
       },
       "output": {
         "$ref": "#/$defs/Note"
+      },
+      "inputPropertyAudience": {
+        "loud": [
+          "cli"
+        ]
       }
     },
     "fixture.pages": {

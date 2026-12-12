@@ -99,7 +99,6 @@ pub(crate) fn reference_name(schema: &Value) -> Option<&str> {
     schema.get("$ref")?.as_str()?.strip_prefix("#/$defs/")
 }
 
-#[cfg(feature = "native")]
 pub(crate) fn resolve<'a>(schema: &'a Value, types: &'a Map<String, Value>) -> &'a Value {
     reference_name(schema)
         .and_then(|name| types.get(name))
@@ -154,6 +153,39 @@ pub(crate) fn cli_input_schema(schema: &Value, types: &Map<String, Value>) -> Va
     bundle(resolve(schema, types), types)
 }
 
+pub(crate) fn without_properties(input: &Value, names: &[String]) -> Value {
+    let Some(properties) = input
+        .get("properties")
+        .and_then(Value::as_object)
+        .filter(|_| !names.is_empty())
+    else {
+        return input.clone();
+    };
+    let kept: Map<String, Value> = properties
+        .iter()
+        .filter(|(name, _)| !names.contains(name))
+        .map(|(name, property)| (name.clone(), property.clone()))
+        .collect();
+    let required: Vec<Value> = input
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|name| {
+            name.as_str()
+                .is_some_and(|name| !names.iter().any(|each| each == name))
+        })
+        .cloned()
+        .collect();
+    let mut schema = input.as_object().cloned().unwrap_or_default();
+    schema.remove("required");
+    schema.insert("properties".into(), Value::Object(kept));
+    if !required.is_empty() {
+        schema.insert("required".into(), Value::Array(required));
+    }
+    Value::Object(schema)
+}
+
 pub(crate) fn target_catalog(catalog: &Value, target: &str) -> Value {
     let empty = Map::new();
     let types = catalog
@@ -161,6 +193,11 @@ pub(crate) fn target_catalog(catalog: &Value, target: &str) -> Value {
         .and_then(Value::as_object)
         .unwrap_or(&empty);
     let mut used = Map::new();
+    let listed = |targets: &Value| {
+        targets
+            .as_array()
+            .is_some_and(|names| names.iter().any(|name| name == target))
+    };
     let mut filter = |member: &str, schemas: &dyn Fn(&Value) -> Vec<Value>| -> Map<String, Value> {
         let mut kept = Map::new();
         for (id, entry) in catalog
@@ -168,14 +205,33 @@ pub(crate) fn target_catalog(catalog: &Value, target: &str) -> Value {
             .and_then(Value::as_object)
             .unwrap_or(&empty)
         {
-            let audience = entry.get("audience").and_then(Value::as_array);
-            if !audience.is_some_and(|names| names.iter().any(|name| name == target)) {
+            if !listed(&entry["audience"]) {
                 continue;
             }
-            for schema in schemas(entry) {
+            let mut entry = entry.clone();
+            if let Some(Value::Object(fields)) = entry
+                .as_object_mut()
+                .and_then(|obj| obj.shift_remove("inputPropertyAudience"))
+            {
+                let hidden: Vec<_> = fields
+                    .into_iter()
+                    .filter(|(_, targets)| !listed(targets))
+                    .map(|(name, _)| name)
+                    .collect();
+                if !hidden.is_empty() {
+                    let input = &entry["input"];
+                    let mut projected = without_properties(resolve(input, types), &hidden);
+                    if let Some(description) =
+                        input.get("description").filter(|value| value.is_string())
+                    {
+                        projected["description"] = description.clone();
+                    }
+                    entry["input"] = projected;
+                }
+            }
+            for schema in schemas(&entry) {
                 used.extend(types_used_by(&schema, types));
             }
-            let mut entry = entry.clone();
             entry["audience"] = json!([target]);
             kept.insert(id.clone(), entry);
         }

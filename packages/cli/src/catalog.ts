@@ -1,5 +1,5 @@
 import { canonicalText } from "@acid-cat/catalog";
-import { accessScopes, isAccess, bundle, cliAliases, eventSchemasOf, mcpHeaderErrors, mcpOptionsErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
+import { accessScopes, inputPropertyAudienceErrors, isAccess, bundle, cliAliases, eventSchemasOf, mcpHeaderErrors, mcpOptionsErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument as Catalog, CatalogEvent } from "@acid-cat/spec-ts";
 import { Result, Schema, SchemaIssue, SchemaRepresentation } from "effect";
 import type { JsonSchema } from "effect";
@@ -20,7 +20,7 @@ export interface Report {
 const KNOWN_MEMBERS = {
   catalog: ["acidcat", "title", "description", "targets", "scopes", "$defs", "capabilities", "events"],
   target: ["surfaces", "description", "options"],
-  capability: ["description", "audience", "access", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state"],
+  capability: ["description", "audience", "access", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state", "inputPropertyAudience"],
   event: ["description", "audience", "access", "input", "payload"],
   cliOptions: ["aliases", "default"],
   mcpOptions: ["skills"],
@@ -40,6 +40,7 @@ const isCapability = (value: unknown): value is CatalogCapability =>
   typeof value.description === "string" &&
   optional(value, "access", isAccess) &&
   optional(value, "audience", isStringArray) &&
+  optional(value, "inputPropertyAudience", (fields) => isRecordOf(fields, isStringArray)) &&
   optional(value, "input", isObject) &&
   optional(value, "output", isObject) &&
   optional(value, "state", isObject) &&
@@ -113,6 +114,7 @@ function ruleErrors(catalog: Catalog): string[] {
   for (const id of Object.keys(catalog.events ?? {})) {
     if (Object.hasOwn(catalog.capabilities, id)) errors.push(`${id}: the id is both a capability and an event`);
   }
+  for (const [id, capability] of Object.entries(catalog.capabilities)) errors.push(...inputPropertyAudienceErrors(id, capability, types));
   for (const { id, entry, schemas } of entries) {
     for (const target of entry.audience ?? []) {
       if (!Object.hasOwn(catalog.targets, target)) errors.push(`${id}: the audience names ${target}, which is not a target`);

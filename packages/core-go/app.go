@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -106,25 +107,26 @@ type erasedRun[C any] func(ctx context.Context, input any, context C, target str
 type erasedSubscribe[C any] func(ctx context.Context, input any, sub *Subscription[C]) (eventSource, *CallFailure)
 
 type CapabilityDefinition[C any] struct {
-	access            any
-	id                string
-	description       string
-	audience          []string
-	readOnly          bool
-	destructive       *bool
-	idempotent        *bool
-	finishAfterCancel bool
-	input             map[string]any
-	output            map[string]any
-	failures          map[string]map[string]any
-	types             derivedTypeSlots
-	problems          []string
-	availability      func(C) *Watcher[Availability]
-	stateSchema       map[string]any
-	stateSource       func(C) stateSource
-	derived           derivedFlags
-	run               erasedRun[C]
-	forward           func(C) Provider
+	access                any
+	id                    string
+	description           string
+	audience              []string
+	inputPropertyAudience map[string][]string
+	readOnly              bool
+	destructive           *bool
+	idempotent            *bool
+	finishAfterCancel     bool
+	input                 map[string]any
+	output                map[string]any
+	failures              map[string]map[string]any
+	types                 derivedTypeSlots
+	problems              []string
+	availability          func(C) *Watcher[Availability]
+	stateSchema           map[string]any
+	stateSource           func(C) stateSource
+	derived               derivedFlags
+	run                   erasedRun[C]
+	forward               func(C) Provider
 }
 
 func (d *CapabilityDefinition[C]) ID() string {
@@ -210,6 +212,14 @@ func (c *Capability[C, I, O, F]) Access(access any) *Capability[C, I, O, F] {
 
 func (c *Capability[C, I, O, F]) Audience(targets ...string) *Capability[C, I, O, F] {
 	c.def.audience = append([]string{}, targets...)
+	return c
+}
+
+func (c *Capability[C, I, O, F]) InputPropertyAudience(field string, targets ...string) *Capability[C, I, O, F] {
+	if c.def.inputPropertyAudience == nil {
+		c.def.inputPropertyAudience = map[string][]string{}
+	}
+	c.def.inputPropertyAudience[field] = slices.Clone(targets)
 	return c
 }
 
@@ -702,10 +712,11 @@ func (e *BuildError) Error() string {
 }
 
 type servedCapability[C any] struct {
-	definition *CapabilityDefinition[C]
-	input      *Validator
-	output     *Validator
-	failures   map[string]*failureValidator
+	definition      *CapabilityDefinition[C]
+	inputProperties map[string]any
+	input           *Validator
+	output          *Validator
+	failures        map[string]*failureValidator
 }
 
 type servedEvent[C any] struct {
@@ -812,6 +823,7 @@ func (a *App[C]) Build() (*Application[C], error) {
 	for i, c := range a.capabilities {
 		copied := *c
 		copied.input = DeepCopyMap(c.input)
+		copied.inputPropertyAudience = maps.Clone(c.inputPropertyAudience)
 		copied.output = DeepCopyMap(c.output)
 		copied.stateSchema = DeepCopyMap(c.stateSchema)
 		copied.failures = make(map[string]map[string]any, len(c.failures))
@@ -900,16 +912,17 @@ func (a *App[C]) Build() (*Application[C], error) {
 			failures[tag] = s
 		}
 		doc.Capability(c.id, catalog.Capability{
-			Description: c.description,
-			Audience:    c.audience,
-			Access:      c.access,
-			Input:       c.input,
-			Output:      c.output,
-			Failures:    failures,
-			ReadOnly:    c.readOnly,
-			Destructive: c.destructive,
-			Idempotent:  c.idempotent,
-			State:       c.stateSchema,
+			Description:           c.description,
+			Audience:              c.audience,
+			InputPropertyAudience: c.inputPropertyAudience,
+			Access:                c.access,
+			Input:                 c.input,
+			Output:                c.output,
+			Failures:              failures,
+			ReadOnly:              c.readOnly,
+			Destructive:           c.destructive,
+			Idempotent:            c.idempotent,
+			State:                 c.stateSchema,
 		})
 	}
 	for _, e := range evs {
@@ -962,11 +975,13 @@ func (a *App[C]) Build() (*Application[C], error) {
 				}
 			}
 		}
+		properties, _ := Resolve(def.input, types)["properties"].(map[string]any)
 		servedCaps = append(servedCaps, &servedCapability[C]{
-			definition: def,
-			input:      inVal,
-			output:     outVal,
-			failures:   failVals,
+			inputProperties: properties,
+			definition:      def,
+			input:           inVal,
+			output:          outVal,
+			failures:        failVals,
 		})
 	}
 

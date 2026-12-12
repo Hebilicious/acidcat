@@ -30,7 +30,7 @@ scopes: Listing<String>(isDistinct)?
 /// Shared types, keyed by name, rendered as the catalog's `$defs`. Reference one with `module.ref("Name")`.
 types: Mapping<TypeName, Schema>
 
-capabilities: Mapping<Id, Capability>(audiencesAreDeclared(this))
+capabilities: Mapping<Id, Capability>(audiencesAreDeclared(this), validInputPropertyAudiences(this))
 
 events: Mapping<Id, Event>(audiencesAreDeclared(this), idsAreNotCapabilities(this))
 
@@ -212,6 +212,7 @@ class Capability {
 
   /// The schema of a value that clients can observe.
   state: Schema?
+  inputPropertyAudience: Mapping<String, Listing<TargetName>(isDistinct)>
 
   /// Members that this specification does not define, rendered with an `x-` prefix.
   extensions: Mapping<String, Any>
@@ -234,6 +235,18 @@ class Event {
   /// Members that this specification does not define, rendered with an `x-` prefix.
   extensions: Mapping<String, Any>
 }
+
+local function validInputPropertyAudiences(entries: Mapping<Id, Capability>): Boolean =
+  entries.toMap().values.every((entry) ->
+    entry.inputPropertyAudience.toMap().every((field, names) ->
+      let (schema = resolved(entry.input ?? new Dynamic {}))
+        let (properties = schema.getPropertyOrNull("properties"))
+          let (required = schema.getPropertyOrNull("required"))
+            properties is Dynamic && properties.toMap().containsKey(field)
+              && !(required is Dynamic && required.toList().contains(field))
+              && names.toList().every((name) -> entry.audience.toList().contains(name))
+    )
+  )
 
 local function audiencesAreDeclared(entries: Mapping<Id, Capability|Event>): Boolean =
   entries.toMap().values.every((entry) ->

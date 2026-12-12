@@ -305,6 +305,7 @@ function goTypes(
 const metadataCalls = (id: string, metadata: JsonObject): string[] =>
   collectMetadataCalls(id, "go", metadata, {
     access: (value) => `.Access(${goLiteral(value, "\t\t")})`,
+    inputPropertyAudience: (field, targets) => `.InputPropertyAudience(${[field, ...targets].map((name) => goString(name)).join(", ")})`,
     audience: (targets) => `.Audience(${targets.map((target) => goString(target)).join(", ")})`,
     readOnly: () => ".ReadOnly()",
     destructive: (value) => `.Destructive(${value})`,

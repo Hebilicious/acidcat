@@ -189,6 +189,13 @@ fn build_catalog_from_document(document: &serde_json::Value) -> Catalog {
                         .expect("a capability description")
                         .to_owned(),
                     audience: string_list(entry.get("audience")),
+                    input_property_audience: entry
+                        .get("inputPropertyAudience")
+                        .map(|fields| {
+                            serde_json::from_value(fields.clone())
+                                .expect("an input property audience")
+                        })
+                        .unwrap_or_default(),
                     access: entry.get("access").cloned(),
                     input: entry.get("input").cloned(),
                     output: entry.get("output").cloned(),

@@ -641,6 +641,7 @@ func AirconScheduleSet[C any]() *acidcat.Capability[C, AirconScheduleSetInput, S
 		Access("admin").
 		Destructive(true).
 		Idempotent(true).
+		InputPropertyAudience("hours", "app", "cli", "api").
 		Audience("app", "cli", "mcp", "api").
 		InputSchema(schema12()).
 		OutputSchema(schema13()).

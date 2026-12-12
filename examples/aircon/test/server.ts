@@ -192,6 +192,7 @@ export async function assertMixedVisibilityHttpSurface(send: (request: Request) 
   });
   assert.partialDeepStrictEqual(await client.invoke("aircon.schedule.set", { days: [] }), { ok: true });
   assert.deepEqual(attempts, [401, 200]);
+  assert.deepEqual(await client.invoke("aircon.schedule.set", { days: ["mon"], hours: [9] }), { ok: true, value: { days: ["mon"], hours: [9] } });
 
   const postPower = (token?: string) =>
     send(

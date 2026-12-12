@@ -409,6 +409,7 @@ export const airconScheduleSet = {
   "access": "admin",
   "destructive": true,
   "idempotent": true,
+  "inputPropertyAudience": {"hours":["app","cli","api"]},
   "audience": ["app","cli","mcp","api"],
   input: AirconScheduleSetInput,
   output: Schedule,

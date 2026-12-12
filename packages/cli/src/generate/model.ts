@@ -19,7 +19,12 @@ export function scopeCatalog(catalog: CatalogDocument, options?: GenerateOptions
   const capabilities = Object.fromEntries(
     Object.entries(catalog.capabilities)
       .filter(([, capability]) => (capability.audience ?? []).some((target) => selected.has(target)))
-      .map(([id, capability]) => [id, { ...capability, audience: (capability.audience ?? []).filter((target) => selected.has(target)) }]),
+      .map(([id, capability]) => {
+        const audience = (capability.audience ?? []).filter((target) => selected.has(target));
+        if (!capability.inputPropertyAudience) return [id, { ...capability, audience }];
+        const inputPropertyAudience = Object.fromEntries(Object.entries(capability.inputPropertyAudience).map(([field, names]) => [field, names.filter((name) => selected.has(name))]));
+        return [id, { ...capability, audience, inputPropertyAudience }];
+      }),
   );
   const events = Object.fromEntries(
     Object.entries(catalog.events ?? {})

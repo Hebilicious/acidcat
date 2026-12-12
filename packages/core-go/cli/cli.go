@@ -1265,7 +1265,7 @@ func aliasInputSchema(catalog map[string]any, alias *aliasEntry) map[string]any 
 		return nil
 	}
 	schema := acidcat.CLIInputSchema(rawIn, defsMap(catalog))
-	return aliasSchema(schema, alias.fixedInput)
+	return acidcat.WithoutProperties(schema, sortedKeys(alias.fixedInput))
 }
 
 func aliasFlagNames(catalog map[string]any, alias *aliasEntry) []string {
@@ -1375,41 +1375,6 @@ func noFlagsSchema() map[string]any {
 	}
 }
 
-func aliasSchema(input map[string]any, fixed map[string]any) map[string]any {
-	if len(fixed) == 0 {
-		return acidcat.DeepCopyMap(input)
-	}
-	return withoutProperties(input, sortedKeys(fixed))
-}
-
-func withoutProperties(input map[string]any, names []string) map[string]any {
-	props, ok := input["properties"].(map[string]any)
-	if !ok || len(names) == 0 {
-		return acidcat.DeepCopyMap(input)
-	}
-	kept := map[string]any{}
-	for k, v := range props {
-		if !slices.Contains(names, k) {
-			kept[k] = acidcat.DeepCopy(v)
-		}
-	}
-	var req []any
-	if reqArr, ok := input["required"].([]any); ok {
-		for _, r := range reqArr {
-			if s, ok := r.(string); ok && !slices.Contains(names, s) {
-				req = append(req, s)
-			}
-		}
-	}
-	schema := acidcat.DeepCopyMap(input)
-	delete(schema, "required")
-	schema["properties"] = kept
-	if len(req) > 0 {
-		schema["required"] = req
-	}
-	return schema
-}
-
 func aliasUsage(program string, alias *aliasEntry, input map[string]any) string {
 	words := []string{program, alias.name}
 	if input != nil {
@@ -1417,7 +1382,7 @@ func aliasUsage(program string, alias *aliasEntry, input map[string]any) string 
 			words = append(words, "'<json>'")
 		} else {
 			words = append(words, positionalUsage(input, alias.arguments)...)
-			words = append(words, cliFlags(withoutProperties(input, alias.arguments))...)
+			words = append(words, cliFlags(acidcat.WithoutProperties(input, alias.arguments))...)
 		}
 	}
 	if alias.kind == aliasEvent {

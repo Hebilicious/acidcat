@@ -40,9 +40,10 @@ import {
   isJsonObject,
   MISSING_CAPABILITY_MESSAGE,
   ownMember,
+  targetCatalog,
   unavailable,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogDocument, CliFilterField, CliPosition, CliStandardInput, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CliFilterField, CliPosition, CliStandardInput, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Console, Context, Effect, Exit, Logger, Option, Predicate, Schema, Scope, Stdio, Stream } from "effect";
 import { Argument, CliConfig, CliError, CliOutput, Command, CommandSpec, Flag, Primitive } from "effect/cli";
 import type { HelpDoc } from "effect/cli";
@@ -462,12 +463,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
   });
   const openProvider: Effect.Effect<Provider.Shape, never, R | Scope.Scope> = openSession;
-  const document = App.document(app);
-  const catalog: CatalogDocument = {
-    ...document,
-    capabilities: Object.fromEntries(Object.entries(document.capabilities).filter(([, c]) => (c.audience ?? []).includes(target))),
-    events: Object.fromEntries(Object.entries(document.events ?? {}).filter(([, e]) => (e.audience ?? []).includes(target))),
-  };
+  const catalog = targetCatalog(App.document(app), target);
   const types = catalog.$defs ?? {};
 
   const formats = new Map<string, App.Format>();
