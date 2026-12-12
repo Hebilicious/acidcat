@@ -5,16 +5,12 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, w
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { gzipSync } from "node:zlib";
-import { check, generate, isCatalog } from "@acid-cat/cli";
+import { generate } from "@acid-cat/cli";
 import { buildSync, transformSync } from "esbuild";
-import { fixture } from "./fixture.ts";
+import { canonical, catalog } from "./fixture.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
 const example = join(root, "examples/aircon");
-const canonical = fixture();
-const catalog: unknown = JSON.parse(canonical);
-assert(isCatalog(catalog));
-assert.deepEqual(check(catalog, canonical).errors, []);
 const input = JSON.stringify({ where: [{ field: "year", op: "=", values: [2026] }] });
 
 function object(text: string) {
@@ -67,7 +63,8 @@ async function run(cwd: string, command: string, args: string[]) {
       assert(typeof renderMs === "number" && typeof sessionUs === "number" && typeof whereUs === "number");
       const rendered = readFileSync(join(cwd, "rendered.json"), "utf8");
       assert(rendered === canonical, command + " changed the catalog");
-      return { initMs, firstCallMs, renderMs, renderBytes: Buffer.byteLength(rendered), sessionUs, whereUs, ...await requests(data.url) };
+      const startup = "startupMs" in data && typeof data.startupMs === "number" ? { startupMs: data.startupMs } : {};
+      return { ...startup, initMs, firstCallMs, renderMs, renderBytes: Buffer.byteLength(rendered), sessionUs, whereUs, ...await requests(data.url) };
     }
     throw new Error(command + " exited before serving");
   } finally {
@@ -77,28 +74,22 @@ async function run(cwd: string, command: string, args: string[]) {
   }
 }
 
-function copy(cwd: string, from: string, to = from) {
-  copyFileSync(join(import.meta.dirname, from.endsWith(".mjs") ? from + ".txt" : from), join(cwd, to));
-}
-
 async function javascript(cwd: string, core: string, source: string) {
-  writeFileSync(join(cwd, "generated.ts"), source);
-  copy(cwd, core + ".mjs", "adapter.mjs");
-  copy(cwd, "driver.mjs");
-  copy(cwd, "cold.mjs");
-  for (const [entry, output] of [["generated.ts", "bundle.mjs"], ["driver.mjs", "server.mjs"]] as const) {
+  const generated = resolve(".out/cores", core + ".ts");
+  assert.equal(readFileSync(generated, "utf8"), source);
+  for (const [entry, output] of [[generated, "bundle.mjs"], [join(import.meta.dirname, core + ".ts"), "server.mjs"]] as const) {
     buildSync({
-      absWorkingDir: cwd, entryPoints: [entry], outfile: output, nodePaths: [join(example, "node_modules")],
+      absWorkingDir: cwd, entryPoints: [entry], outfile: output,
       platform: "node", format: "esm", bundle: true, minify: true,
       banner: { js: 'import { createRequire } from "node:module";const require = createRequire(import.meta.url);' },
     });
   }
   const samples = Array.from({ length: 7 }, () =>
-    execFileSync(process.execPath, ["--expose-gc", "cold.mjs"], { cwd, encoding: "utf8" }).trim().split(" ").map(Number));
+    execFileSync(process.execPath, ["--expose-gc", join(import.meta.dirname, "cold.ts")], { cwd, encoding: "utf8" }).trim().split(" ").map(Number));
   const median = (index: number) => samples.map((row) => row[index] ?? NaN).sort((a, b) => a - b)[3];
   const min = transformSync(source, { loader: "ts", minify: true, format: "esm" }).code;
   return { minBytes: Buffer.byteLength(min), minGzipBytes: gzipSync(min).length,
-    coldMs: median(0), heapKiB: median(1), ...await run(cwd, process.execPath, ["server.mjs"]) };
+    coldMs: median(0), heapKiB: median(1), ...await run(cwd, process.execPath, [join(import.meta.dirname, "server.ts")]) };
 }
 
 async function native(cwd: string, core: string, source: string) {
@@ -113,12 +104,12 @@ async function native(cwd: string, core: string, source: string) {
   const cargo = ["build", "--locked", "--quiet"];
   if (go) {
     compile(["build", "github.com/Hebilicious/acidcat/packages/core-go/httpapi", "github.com/Hebilicious/acidcat/packages/core-go/mcp"]);
-    copy(cwd, "main.go.txt", "main.go");
+    copyFileSync(join(import.meta.dirname, "main.go"), join(cwd, "main.go"));
     writeFileSync(join(folder, "generated.go"), source);
   } else {
     writeFileSync(join(folder, "main.rs"), "fn main() {}");
     compile(cargo);
-    copy(folder, "main.rs.txt", "main.rs");
+    copyFileSync(join(import.meta.dirname, "main.rs"), join(folder, "main.rs"));
     writeFileSync(join(folder, "catalog.rs"), source);
   }
   const start = performance.now();

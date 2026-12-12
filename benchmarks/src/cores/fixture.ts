@@ -1,6 +1,8 @@
+import assert from "node:assert/strict";
+import { check, isCatalog } from "@acid-cat/cli";
 import { Catalog } from "@acid-cat/catalog";
 
-export function fixture() {
+function fixture() {
   const catalog = new Catalog({ title: "Seed bank" });
   catalog.target("api", { surfaces: ["http"] }).target("mcp", { surfaces: ["mcp"] });
   const audience = ["api", "mcp"];
@@ -40,3 +42,9 @@ export function fixture() {
   }
   return catalog.render();
 }
+
+export const canonical = fixture();
+const parsed: unknown = JSON.parse(canonical);
+assert(isCatalog(parsed));
+export const catalog = parsed;
+assert.deepEqual(check(catalog, canonical).errors, []);

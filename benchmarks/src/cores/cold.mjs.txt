@@ -1,8 +1,0 @@
-global.gc();
-const heap = process.memoryUsage().heapUsed;
-const start = performance.now();
-const catalog = await import("./bundle.mjs");
-const elapsed = performance.now() - start;
-global.gc();
-if (catalog.declarations.capabilities.length !== 90) throw new Error("Incomplete catalog");
-console.log(elapsed, (process.memoryUsage().heapUsed - heap) / 1024);

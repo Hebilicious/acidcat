@@ -288,7 +288,7 @@ moon run benchmarks:cores
 diff -u .tmp/before.md benchmarks/.out/cores.md
 ```
 
-Use the same machine and pinned tools. Run each revision several times with an idle machine and compare medians.
+Use the same machine, pinned tools and Cargo job count (for example, `CARGO_BUILD_JOBS=2`). Run each revision several times with an idle machine and compare medians.
 The fixture and report order are fixed. Timing, heap and binary measurements can vary.
 
 The [seed bank](src/cores/fixture.ts) has 90 capabilities, including 12 lists with filters and six uploads.
@@ -299,7 +299,7 @@ The task rejects a changed catalog, an incomplete MCP tool list or an unsuccessf
 - `loc`, `rawBytes` and `gzipBytes` measure generated source. For the TypeScript cores, `minBytes` and `minGzipBytes` measure the JavaScript that esbuild minifies without bundling dependencies.
 - `coldMs` and `heapKiB` are medians of seven fresh Node processes. Each imports the minified generated module bundled with its dependencies. Heap is the retained change after garbage collection. Process startup and server construction are outside this interval.
 - `renderMs` times one catalog render. Go returns a cached string. `renderBytes` counts canonical UTF-8 bytes. `toolsBytes` counts the complete MCP tools/list response.
-- `initMs` times application construction after module import. `firstCallMs` times the first validated invocation after session setup.
+- `initMs` times application construction after module import. `firstCallMs` times the first validated invocation after session setup. For TypeScript and Effect, `startupMs` measures the full server import through the first validated call, before catalog rendering and session warmup.
 - `sessionUs` averages 100 session opens and closes. `whereUs` averages 100 calls on one session, including validation of a year filter and a handler that returns no data.
 - `requestsPerSecond` and `p99Ms` measure 200 sequential loopback POST requests to `/capabilities/plot0.list` after 20 warmups. Each request includes its response body.
 - `compileMs` measures Go build or Cargo debug build and link after dependency compilation. `binaryBytes` includes the server and debug information. The drivers reuse the air conditioner example's manifests and lock files.

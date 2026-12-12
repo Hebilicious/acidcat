@@ -396,6 +396,27 @@ importers:
 
   benchmarks:
     dependencies:
+      '@acid-cat/catalog':
+        specifier: workspace:*
+        version: link:../packages/catalog/typescript
+      '@acid-cat/cli':
+        specifier: workspace:*
+        version: link:../packages/cli
+      '@acid-cat/core-effect':
+        specifier: workspace:*
+        version: link:../packages/core-effect
+      '@acid-cat/core-ts':
+        specifier: workspace:*
+        version: link:../packages/core-ts
+      '@acid-cat/spec-ts':
+        specifier: workspace:*
+        version: link:../packages/spec-ts
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+      esbuild:
+        specifier: 'catalog:'
+        version: 0.28.2
       lighthouse:
         specifier: 'catalog:'
         version: 13.8.0(supports-color@7.2.0)
