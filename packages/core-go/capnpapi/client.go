@@ -23,6 +23,7 @@ type Client struct {
 	conn       *rpc.Conn
 	bootstrap  capnp.Client
 	session    proto.Session
+	authRel    capnp.ReleaseFunc
 	authDone   chan struct{}
 	authStatus AuthStatus
 	authErr    error
@@ -74,10 +75,11 @@ func NewClient(tr rpc.Transport, opts DialOptions) *Client {
 		return nil
 	})
 	c.session = fut.Session().AddRef()
+	// Pipelined session calls can still read the authentication result after it resolves.
+	c.authRel = rel
 
 	go func() {
 		defer close(c.authDone)
-		defer rel()
 		defer gate.Release()
 		res, err := fut.Struct()
 		if err != nil {
@@ -630,6 +632,10 @@ func (c *Client) Close(ctx context.Context) error {
 		}
 		if c.conn != nil {
 			err = c.conn.Close()
+		}
+		if c.authRel != nil {
+			<-c.authDone
+			c.authRel()
 		}
 	})
 	return err
