@@ -1,6 +1,7 @@
 import { isJsonObject } from "@acid-cat/spec-ts";
 import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 
+import { catalogSchemas } from "../catalog.ts";
 import { declarationsOf, GenerateError, scopeCatalog, uniqueNames, words } from "./model.ts";
 import type { GenerateOptions } from "./model.ts";
 import {
@@ -15,6 +16,7 @@ import {
   nullableInner,
   objectShape,
   referencedName,
+  schemaExpressions,
   TAG,
   typeName,
   variantsOf,
@@ -150,6 +152,8 @@ function rustTypes(
     return VALUE;
   }
 
+  const filterTypes = new Map<string, string>();
+
   function filtersForm(schema: unknown, hint: string): string | undefined {
     const filters = filterSchemas(schema, [...KEYWORDS]);
     if (filters === undefined) return undefined;
@@ -162,6 +166,13 @@ function rustTypes(
       `    values: Vec<${formOf(values, name + variant)}>,`,
       "},",
     ]);
+    const key = lines.join("\n");
+    const previous = filterTypes.get(key);
+    if (previous !== undefined) {
+      blocks[slot] = `pub use self::${previous} as ${name};`;
+      return `Vec<${name}>`;
+    }
+    filterTypes.set(key, name);
     blocks[slot] = `${DERIVE}\n#[serde(tag = "field")]\n${braced(`pub enum ${name}`, lines, "")}`;
     return `Vec<${name}>`;
   }
@@ -237,11 +248,17 @@ export function generateRust(catalog: CatalogDocument, options?: GenerateOptions
   const functionName = uniqueNames(["application", "declarations"]);
   const blocks = [...types.blocks];
   const listed: string[] = [];
+  const uses = Map.groupBy(catalogSchemas(scoped), ([, , schema]) => JSON.stringify(schema));
+  const shared = schemaExpressions(functionName, (name, schema) => {
+    blocks.push(`fn ${name}() -> serde_json::Value {\n    ${jsonMacro(schema, "    ")}\n}`);
+  });
+  const schemaExpression = (schema: JsonObject, indent: string) =>
+    (uses.get(JSON.stringify(schema))?.length ?? 0) > 1 ? shared(schema) : jsonMacro(schema, indent);
   for (const declaration of declarations) {
     const { id, metadata, members } = declaration;
     const name = identifier(functionName(snakeCase(id)));
     const member = (key: string) => members.find(([each]) => each === key)?.[1];
-    const carried = (key: string) => jsonMacro(schemaOf.get(member(key) ?? "") ?? {}, "        ");
+    const carried = (key: string) => schemaExpression(schemaOf.get(member(key) ?? "") ?? {}, "        ");
     const { description, ...rest } = metadata;
     const head = (kind: string) => `acid_cat_core::${kind}::new(${rustString(id)}, ${rustString(String(description))})`;
     const calls = metadataCalls(id, rest);
@@ -253,7 +270,7 @@ export function generateRust(catalog: CatalogDocument, options?: GenerateOptions
       const failures = nameOf.get(id) ?? "acid_cat_core::NoFailure";
       if (member("output") !== undefined) calls.push(`.output_schema::<${output}>(${carried("output")})`);
       if (declaration.failures.length > 0) {
-        const pairs = declaration.failures.map(([tag, schemaName]) => `            (${rustString(tag)}, ${jsonMacro(schemaOf.get(schemaName), "            ")}),`);
+        const pairs = declaration.failures.map(([tag, schemaName]) => `            (${rustString(tag)}, ${schemaExpression(schemaOf.get(schemaName) ?? {}, "            ")}),`);
         calls.push(`.failure_schemas::<${failures}, &str>([\n${pairs.join("\n")}\n        ])`);
       }
       const returned = `acid_cat_core::Capability<C, ${input ?? "()"}, ${output}, ${failures}, ${fixed}>`;

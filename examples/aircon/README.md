@@ -44,7 +44,7 @@ With `AIRCON_ADMIN_TOKEN` set, the `admin` scope protects `aircon.schedule.set` 
 
 [`typescript.ts`](catalog/typescript.ts), [`python.py`](catalog/python.py), [`go/main.go`](catalog/go/main.go) and [`rust/src/main.rs`](catalog/rust/src/main.rs) write the same catalog with each catalog library. The tests compare each catalog library's output with the Pkl catalog byte for byte.
 
-The program of each core gets its declarations, types and CLI aliases from a generated file. No program reads the catalog file when it runs:
+The program of each core gets its declarations, types and CLI aliases from a generated file. The diagnostics upload input and capture output share one schema in TypeScript and Effect. No program reads the catalog file when it runs:
 
 - The Effect program uses [core-effect/catalog.generated.ts](core-effect/catalog.generated.ts). It adds its handlers, state, availability and layers in [core-effect/unit.ts](core-effect/unit.ts), which a web page can load, and the capabilities that need Node.js in [core-effect/aircon.ts](core-effect/aircon.ts).
 - The core-ts program uses [core-ts/catalog.generated.ts](core-ts/catalog.generated.ts). Its schemas check each value with code in that file, so the program has no schema library. It adds its handlers, state and availability in [core-ts/unit.ts](core-ts/unit.ts), which a web page can load, and the capabilities that need Node.js in [core-ts/aircon.ts](core-ts/aircon.ts).

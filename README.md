@@ -123,7 +123,8 @@ The catalog file (`*.acidcat.json`) is the contract and build input for each pro
 2. With one program in one language, handler types come from the core's declarations, as in the example above.
 3. Other programs generate their declarations and types from the catalog file at build time with `acid-cat generate`, and write only the handlers.
 4. The build fails when a program drifts from the catalog file: tests compare the rendered catalog byte for byte, and `acid-cat generate --check` catches stale generated files.
-5. No program reads the catalog file at run time.
+5. The [generators](packages/cli/README.md#generate) share repeated schemas and keep each declaration name.
+6. No program reads the catalog file at run time.
 
 In the [air conditioner example](examples/aircon/README.md#the-catalog), a Pkl module owns `catalog/aircon.acidcat.json`, and the core-ts, core-effect, core-rust and core-go programs generate their declarations from it:
 

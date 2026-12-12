@@ -7,7 +7,7 @@ import { declarationsOf, scopeCatalog } from "./model.ts";
 import type { GenerateOptions, NamedSchema } from "./model.ts";
 import {
   applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, declaresTag, definitionNamesOf,
-  definitionsBlock, helperCode, ownSchema, placesOf, sourceOf,
+  definitionsBlock, helperCode, ownSchema, placesOf, sharedSchemas, sourceOf,
 } from "./typescript.ts";
 import type { Helper } from "./typescript.ts";
 
@@ -103,7 +103,8 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
 export function generateEffect(catalog: CatalogDocument, options?: GenerateOptions): string {
   const scoped = scopeCatalog(catalog, options);
   const model = declarationsOf(scoped, "effect", ["$defs", "application", "declarations", "app", "Schema", ...HELPERS.map(([name]) => name)]);
-  const { definitions, schemas } = model;
+  const { definitions } = model;
+  const { schemas, aliases } = sharedSchemas(model);
   const { finalized, rootByBinding, fallback } = schemaCode(schemas, definitions);
   const needsCheck = (root: NamedSchema) => fallback.has(root) || checkedByCode(root, definitions);
   const definitionNames = definitionNamesOf(model);
@@ -153,6 +154,7 @@ export function generateEffect(catalog: CatalogDocument, options?: GenerateOptio
     }
     blocks.push(`export const ${root.name} = ${expression(root, runtime)};\nexport type ${root.name} = typeof ${root.name}.Type;`);
   }
+  blocks.push(...aliases);
   for (const declaration of model.declarations) {
     blocks.push(declarationBlock(declaration, (failures) => `[${failures.map(([, name]) => name).join(", ")}]`));
   }

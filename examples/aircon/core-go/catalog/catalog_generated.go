@@ -5,6 +5,7 @@ package catalog
 import (
 	"encoding/json"
 	"fmt"
+	"sync"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 )
@@ -486,55 +487,33 @@ func DecodeFailureOfflineOrWriteFailed(raw any) (FailureOfflineOrWriteFailed, er
 	}
 }
 
+func lazySchema(text string) func() map[string]any {
+	return sync.OnceValue(func() map[string]any {
+		var value map[string]any
+		if err := json.Unmarshal([]byte(text), &value); err != nil {
+			panic(err)
+		}
+		return value
+	})
+}
+
+var schema0 = lazySchema("{\"properties\":{\"file\":{\"format\":\"acidcat-attachment\",\"maxLength\":128,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"file\"],\"type\":\"object\"}")
+
+var schema1 = lazySchema("{\"properties\":{\"mediaType\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"sha256\":{\"type\":\"string\"},\"size\":{\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"name\",\"mediaType\",\"size\",\"sha256\"],\"type\":\"object\"}")
+
+var schema2 = lazySchema("{\"type\":\"object\"}")
+
+var schema3 = lazySchema("{\"$ref\":\"#/$defs/Offline\"}")
+
 func AirconDiagnosticsAttach[C any]() *acidcat.Capability[C, AirconDiagnosticsAttachInput, AirconDiagnosticsAttachOutput, FailureAttachmentUnavailableOrOffline] {
 	return acidcat.NewCapability[C, AirconDiagnosticsAttachInput, AirconDiagnosticsAttachOutput, FailureAttachmentUnavailableOrOffline]("aircon.diagnostics.attach", "Attach a binary diagnostic bundle to the unit and return its metadata.").
 		Access("public").
 		Audience("app", "cli", "mcp", "api").
-		InputSchema(map[string]any{
-			"properties": map[string]any{
-				"file": map[string]any{
-					"format":    "acidcat-attachment",
-					"maxLength": float64(128),
-					"minLength": float64(1),
-					"type":      "string",
-				},
-			},
-			"required": []any{
-				"file",
-			},
-			"type": "object",
-		}).
-		OutputSchema(map[string]any{
-			"properties": map[string]any{
-				"mediaType": map[string]any{
-					"type": "string",
-				},
-				"name": map[string]any{
-					"type": "string",
-				},
-				"sha256": map[string]any{
-					"type": "string",
-				},
-				"size": map[string]any{
-					"minimum": float64(0),
-					"type":    "integer",
-				},
-			},
-			"required": []any{
-				"name",
-				"mediaType",
-				"size",
-				"sha256",
-			},
-			"type": "object",
-		}).
+		InputSchema(schema0()).
+		OutputSchema(schema1()).
 		FailureSchemas(map[string]map[string]any{
-			"AttachmentUnavailable": map[string]any{
-				"type": "object",
-			},
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
+			"AttachmentUnavailable": schema2(),
+			"Offline":               schema3(),
 		})
 }
 
@@ -543,26 +522,13 @@ func AirconDiagnosticsCapture[C any]() *acidcat.Capability[C, acidcat.NoInput, A
 		Access("public").
 		ReadOnly().
 		Audience("app", "cli", "mcp", "api").
-		OutputSchema(map[string]any{
-			"properties": map[string]any{
-				"file": map[string]any{
-					"format":    "acidcat-attachment",
-					"maxLength": float64(128),
-					"minLength": float64(1),
-					"type":      "string",
-				},
-			},
-			"required": []any{
-				"file",
-			},
-			"type": "object",
-		}).
+		OutputSchema(schema0()).
 		FailureSchemas(map[string]map[string]any{
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
+			"Offline": schema3(),
 		})
 }
+
+var schema4 = lazySchema("{\"properties\":{\"speed\":{\"$ref\":\"#/$defs/FanSpeed\"}},\"required\":[\"speed\"],\"type\":\"object\"}")
 
 func AirconFanSet[C any]() *acidcat.Capability[C, AirconFanSetInput, acidcat.NoOutput, FailureOffline] {
 	return acidcat.NewCapability[C, AirconFanSetInput, acidcat.NoOutput, FailureOffline]("aircon.fan.set", "Set the fan speed.").
@@ -570,59 +536,36 @@ func AirconFanSet[C any]() *acidcat.Capability[C, AirconFanSetInput, acidcat.NoO
 		Destructive(true).
 		Idempotent(true).
 		Audience("app", "cli", "mcp", "api").
-		InputSchema(map[string]any{
-			"properties": map[string]any{
-				"speed": map[string]any{
-					"$ref": "#/$defs/FanSpeed",
-				},
-			},
-			"required": []any{
-				"speed",
-			},
-			"type": "object",
-		}).
+		InputSchema(schema4()).
 		FailureSchemas(map[string]map[string]any{
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
+			"Offline": schema3(),
 		})
 }
+
+var schema5 = lazySchema("{\"properties\":{\"version\":{\"type\":\"string\"}},\"required\":[\"version\"],\"type\":\"object\"}")
 
 func AirconFirmwareUpdate[C any]() *acidcat.Capability[C, acidcat.NoInput, acidcat.NoOutput, FailureOfflineOrUpToDate] {
 	return acidcat.NewCapability[C, acidcat.NoInput, acidcat.NoOutput, FailureOfflineOrUpToDate]("aircon.firmware.update", "Install the latest firmware. The unit restarts and is offline for about a minute.").
 		Access("public").
 		Audience("app").
 		FailureSchemas(map[string]map[string]any{
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
-			"UpToDate": map[string]any{
-				"properties": map[string]any{
-					"version": map[string]any{
-						"type": "string",
-					},
-				},
-				"required": []any{
-					"version",
-				},
-				"type": "object",
-			},
+			"Offline":  schema3(),
+			"UpToDate": schema5(),
 		})
 }
+
+var schema6 = lazySchema("{\"properties\":{\"textOnly\":{\"type\":\"boolean\"}},\"type\":\"object\"}")
 
 func AirconMcpServe[C any]() *acidcat.Capability[C, AirconMcpServeInput, acidcat.NoOutput, acidcat.NoFailure] {
 	return acidcat.NewCapability[C, AirconMcpServeInput, acidcat.NoOutput, acidcat.NoFailure]("aircon.mcp.serve", "Serve the unit to one agent through standard input and output.").
 		Access("public").
 		Audience("cli").
-		InputSchema(map[string]any{
-			"properties": map[string]any{
-				"textOnly": map[string]any{
-					"type": "boolean",
-				},
-			},
-			"type": "object",
-		})
+		InputSchema(schema6())
 }
+
+var schema7 = lazySchema("{\"properties\":{\"mode\":{\"$ref\":\"#/$defs/Mode\"}},\"required\":[\"mode\"],\"type\":\"object\"}")
+
+var schema8 = lazySchema("{\"description\":\"The unit must be on before its mode can change.\",\"type\":\"object\"}")
 
 func AirconModeSet[C any]() *acidcat.Capability[C, AirconModeSetInput, acidcat.NoOutput, FailureOfflineOrPoweredOff] {
 	return acidcat.NewCapability[C, AirconModeSetInput, acidcat.NoOutput, FailureOfflineOrPoweredOff]("aircon.mode.set", "Choose how the unit runs.").
@@ -630,27 +573,14 @@ func AirconModeSet[C any]() *acidcat.Capability[C, AirconModeSetInput, acidcat.N
 		Destructive(true).
 		Idempotent(true).
 		Audience("app", "cli", "mcp", "api").
-		InputSchema(map[string]any{
-			"properties": map[string]any{
-				"mode": map[string]any{
-					"$ref": "#/$defs/Mode",
-				},
-			},
-			"required": []any{
-				"mode",
-			},
-			"type": "object",
-		}).
+		InputSchema(schema7()).
 		FailureSchemas(map[string]map[string]any{
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
-			"PoweredOff": map[string]any{
-				"description": "The unit must be on before its mode can change.",
-				"type":        "object",
-			},
+			"Offline":    schema3(),
+			"PoweredOff": schema8(),
 		})
 }
+
+var schema9 = lazySchema("{\"properties\":{\"on\":{\"type\":\"boolean\",\"x-mcp-header\":\"On\"}},\"required\":[\"on\"],\"type\":\"object\"}")
 
 func AirconPowerSet[C any]() *acidcat.Capability[C, AirconPowerSetInput, acidcat.NoOutput, FailureOffline] {
 	return acidcat.NewCapability[C, AirconPowerSetInput, acidcat.NoOutput, FailureOffline]("aircon.power.set", "Turn the unit on or off.").
@@ -658,235 +588,28 @@ func AirconPowerSet[C any]() *acidcat.Capability[C, AirconPowerSetInput, acidcat
 		Destructive(true).
 		Idempotent(true).
 		Audience("app", "taskbar", "cli", "mcp", "api").
-		InputSchema(map[string]any{
-			"properties": map[string]any{
-				"on": map[string]any{
-					"type":         "boolean",
-					"x-mcp-header": "On",
-				},
-			},
-			"required": []any{
-				"on",
-			},
-			"type": "object",
-		}).
+		InputSchema(schema9()).
 		FailureSchemas(map[string]map[string]any{
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
+			"Offline": schema3(),
 		})
 }
+
+var schema10 = lazySchema("{\"properties\":{\"cursor\":{\"pattern\":\"^[0-9]+$\",\"type\":\"string\"},\"limit\":{\"maximum\":10,\"minimum\":1,\"type\":\"integer\"},\"where\":{\"description\":\"Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).\",\"items\":{\"anyOf\":[{\"properties\":{\"field\":{\"const\":\"alerts\"},\"op\":{\"enum\":[\"=\",\"!=\"]},\"values\":{\"items\":{\"$ref\":\"#/$defs/Alert\"},\"minItems\":1,\"type\":\"array\"}},\"required\":[\"field\",\"op\",\"values\"],\"type\":\"object\"},{\"properties\":{\"field\":{\"const\":\"at\"},\"op\":{\"enum\":[\"=\",\"!=\"]},\"values\":{\"items\":{\"format\":\"date-time\",\"type\":\"string\"},\"minItems\":1,\"type\":\"array\"}},\"required\":[\"field\",\"op\",\"values\"],\"type\":\"object\"},{\"properties\":{\"field\":{\"const\":\"celsius\"},\"op\":{\"enum\":[\"=\",\"!=\"]},\"values\":{\"items\":{\"type\":\"number\"},\"minItems\":1,\"type\":\"array\"}},\"required\":[\"field\",\"op\",\"values\"],\"type\":\"object\"},{\"properties\":{\"field\":{\"const\":\"fan\"},\"op\":{\"enum\":[\"=\",\"!=\"]},\"values\":{\"items\":{\"$ref\":\"#/$defs/FanSpeed\"},\"minItems\":1,\"type\":\"array\"}},\"required\":[\"field\",\"op\",\"values\"],\"type\":\"object\"},{\"properties\":{\"field\":{\"const\":\"mode\"},\"op\":{\"enum\":[\"=\",\"!=\"]},\"values\":{\"items\":{\"$ref\":\"#/$defs/Mode\"},\"minItems\":1,\"type\":\"array\"}},\"required\":[\"field\",\"op\",\"values\"],\"type\":\"object\"},{\"properties\":{\"field\":{\"const\":\"note\"},\"op\":{\"enum\":[\"=\",\"!=\"]},\"values\":{\"items\":{\"type\":[\"string\",\"null\"]},\"minItems\":1,\"type\":\"array\"}},\"required\":[\"field\",\"op\",\"values\"],\"type\":\"object\"}]},\"type\":\"array\"}},\"type\":\"object\"}")
+
+var schema11 = lazySchema("{\"properties\":{\"items\":{\"items\":{\"$ref\":\"#/$defs/Reading\"},\"maxItems\":10,\"type\":\"array\"},\"nextCursor\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"items\",\"nextCursor\"],\"type\":\"object\"}")
 
 func AirconReadingsList[C any]() *acidcat.Capability[C, AirconReadingsListInput, AirconReadingsListOutput, acidcat.NoFailure] {
 	return acidcat.NewCapability[C, AirconReadingsListInput, AirconReadingsListOutput, acidcat.NoFailure]("aircon.readings.list", "List the readings of the unit, one each hour of the last day, the oldest first.").
 		Access("public").
 		ReadOnly().
 		Audience("app", "cli", "mcp", "api").
-		InputSchema(map[string]any{
-			"properties": map[string]any{
-				"cursor": map[string]any{
-					"pattern": "^[0-9]+$",
-					"type":    "string",
-				},
-				"limit": map[string]any{
-					"maximum": float64(10),
-					"minimum": float64(1),
-					"type":    "integer",
-				},
-				"where": map[string]any{
-					"description": "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).",
-					"items": map[string]any{
-						"anyOf": []any{
-							map[string]any{
-								"properties": map[string]any{
-									"field": map[string]any{
-										"const": "alerts",
-									},
-									"op": map[string]any{
-										"enum": []any{
-											"=",
-											"!=",
-										},
-									},
-									"values": map[string]any{
-										"items": map[string]any{
-											"$ref": "#/$defs/Alert",
-										},
-										"minItems": float64(1),
-										"type":     "array",
-									},
-								},
-								"required": []any{
-									"field",
-									"op",
-									"values",
-								},
-								"type": "object",
-							},
-							map[string]any{
-								"properties": map[string]any{
-									"field": map[string]any{
-										"const": "at",
-									},
-									"op": map[string]any{
-										"enum": []any{
-											"=",
-											"!=",
-										},
-									},
-									"values": map[string]any{
-										"items": map[string]any{
-											"format": "date-time",
-											"type":   "string",
-										},
-										"minItems": float64(1),
-										"type":     "array",
-									},
-								},
-								"required": []any{
-									"field",
-									"op",
-									"values",
-								},
-								"type": "object",
-							},
-							map[string]any{
-								"properties": map[string]any{
-									"field": map[string]any{
-										"const": "celsius",
-									},
-									"op": map[string]any{
-										"enum": []any{
-											"=",
-											"!=",
-										},
-									},
-									"values": map[string]any{
-										"items": map[string]any{
-											"type": "number",
-										},
-										"minItems": float64(1),
-										"type":     "array",
-									},
-								},
-								"required": []any{
-									"field",
-									"op",
-									"values",
-								},
-								"type": "object",
-							},
-							map[string]any{
-								"properties": map[string]any{
-									"field": map[string]any{
-										"const": "fan",
-									},
-									"op": map[string]any{
-										"enum": []any{
-											"=",
-											"!=",
-										},
-									},
-									"values": map[string]any{
-										"items": map[string]any{
-											"$ref": "#/$defs/FanSpeed",
-										},
-										"minItems": float64(1),
-										"type":     "array",
-									},
-								},
-								"required": []any{
-									"field",
-									"op",
-									"values",
-								},
-								"type": "object",
-							},
-							map[string]any{
-								"properties": map[string]any{
-									"field": map[string]any{
-										"const": "mode",
-									},
-									"op": map[string]any{
-										"enum": []any{
-											"=",
-											"!=",
-										},
-									},
-									"values": map[string]any{
-										"items": map[string]any{
-											"$ref": "#/$defs/Mode",
-										},
-										"minItems": float64(1),
-										"type":     "array",
-									},
-								},
-								"required": []any{
-									"field",
-									"op",
-									"values",
-								},
-								"type": "object",
-							},
-							map[string]any{
-								"properties": map[string]any{
-									"field": map[string]any{
-										"const": "note",
-									},
-									"op": map[string]any{
-										"enum": []any{
-											"=",
-											"!=",
-										},
-									},
-									"values": map[string]any{
-										"items": map[string]any{
-											"type": []any{
-												"string",
-												"null",
-											},
-										},
-										"minItems": float64(1),
-										"type":     "array",
-									},
-								},
-								"required": []any{
-									"field",
-									"op",
-									"values",
-								},
-								"type": "object",
-							},
-						},
-					},
-					"type": "array",
-				},
-			},
-			"type": "object",
-		}).
-		OutputSchema(map[string]any{
-			"properties": map[string]any{
-				"items": map[string]any{
-					"items": map[string]any{
-						"$ref": "#/$defs/Reading",
-					},
-					"maxItems": float64(10),
-					"type":     "array",
-				},
-				"nextCursor": map[string]any{
-					"type": []any{
-						"string",
-						"null",
-					},
-				},
-			},
-			"required": []any{
-				"items",
-				"nextCursor",
-			},
-			"type": "object",
-		})
+		InputSchema(schema10()).
+		OutputSchema(schema11())
 }
+
+var schema12 = lazySchema("{\"properties\":{\"days\":{\"items\":{\"$ref\":\"#/$defs/Day\"},\"type\":\"array\"},\"hours\":{\"items\":{\"maximum\":23,\"minimum\":0,\"type\":\"integer\"},\"type\":\"array\"}},\"required\":[\"days\"],\"type\":\"object\"}")
+
+var schema13 = lazySchema("{\"$ref\":\"#/$defs/Schedule\"}")
 
 func AirconScheduleSet[C any]() *acidcat.Capability[C, AirconScheduleSetInput, Schedule, FailureOffline] {
 	return acidcat.NewCapability[C, AirconScheduleSetInput, Schedule, FailureOffline]("aircon.schedule.set", "Turn the unit on at each given hour, on each given day. The default hour is 7.").
@@ -894,83 +617,36 @@ func AirconScheduleSet[C any]() *acidcat.Capability[C, AirconScheduleSetInput, S
 		Destructive(true).
 		Idempotent(true).
 		Audience("app", "cli", "mcp", "api").
-		InputSchema(map[string]any{
-			"properties": map[string]any{
-				"days": map[string]any{
-					"items": map[string]any{
-						"$ref": "#/$defs/Day",
-					},
-					"type": "array",
-				},
-				"hours": map[string]any{
-					"items": map[string]any{
-						"maximum": float64(23),
-						"minimum": float64(0),
-						"type":    "integer",
-					},
-					"type": "array",
-				},
-			},
-			"required": []any{
-				"days",
-			},
-			"type": "object",
-		}).
-		OutputSchema(map[string]any{
-			"$ref": "#/$defs/Schedule",
-		}).
+		InputSchema(schema12()).
+		OutputSchema(schema13()).
 		FailureSchemas(map[string]map[string]any{
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
+			"Offline": schema3(),
 		})
 }
+
+var schema14 = lazySchema("{\"properties\":{\"capnp\":{\"maximum\":65535,\"minimum\":0,\"type\":\"integer\"},\"port\":{\"maximum\":65535,\"minimum\":0,\"type\":\"integer\"}},\"type\":\"object\"}")
 
 func AirconServerRun[C any]() *acidcat.Capability[C, AirconServerRunInput, acidcat.NoOutput, acidcat.NoFailure] {
 	return acidcat.NewCapability[C, AirconServerRunInput, acidcat.NoOutput, acidcat.NoFailure]("aircon.server.run", "Serve the unit to the command lines of other machines, until the program stops.").
 		Access("public").
 		Audience("cli").
-		InputSchema(map[string]any{
-			"properties": map[string]any{
-				"capnp": map[string]any{
-					"maximum": float64(65535),
-					"minimum": float64(0),
-					"type":    "integer",
-				},
-				"port": map[string]any{
-					"maximum": float64(65535),
-					"minimum": float64(0),
-					"type":    "integer",
-				},
-			},
-			"type": "object",
-		})
+		InputSchema(schema14())
 }
+
+var schema15 = lazySchema("{\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"}")
 
 func AirconStatusExport[C any]() *acidcat.Capability[C, AirconStatusExportInput, acidcat.NoOutput, FailureOfflineOrWriteFailed] {
 	return acidcat.NewCapability[C, AirconStatusExportInput, acidcat.NoOutput, FailureOfflineOrWriteFailed]("aircon.status.export", "Write the status to a JSON file. A cancelled call can still write the file.").
 		Access("public").
 		Audience("cli").
-		InputSchema(map[string]any{
-			"properties": map[string]any{
-				"path": map[string]any{
-					"type": "string",
-				},
-			},
-			"required": []any{
-				"path",
-			},
-			"type": "object",
-		}).
+		InputSchema(schema15()).
 		FailureSchemas(map[string]map[string]any{
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
-			"WriteFailed": map[string]any{
-				"type": "object",
-			},
+			"Offline":     schema3(),
+			"WriteFailed": schema2(),
 		})
 }
+
+var schema16 = lazySchema("{\"$ref\":\"#/$defs/Status\"}")
 
 func AirconStatusGet[C any](state func(C) *acidcat.Watcher[Status]) *acidcat.Capability[C, acidcat.NoInput, Status, FailureOffline] {
 	return acidcat.WithStateSource(airconStatusGetDeclared[C](), state)
@@ -981,34 +657,27 @@ func airconStatusGetDeclared[C any]() *acidcat.Capability[C, acidcat.NoInput, St
 		Access("public").
 		ReadOnly().
 		Audience("app", "taskbar", "cli", "mcp", "api").
-		OutputSchema(map[string]any{
-			"$ref": "#/$defs/Status",
-		}).
+		OutputSchema(schema16()).
 		FailureSchemas(map[string]map[string]any{
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
+			"Offline": schema3(),
 		}).
-		DeclaredState(map[string]any{
-			"$ref": "#/$defs/Status",
-		})
+		DeclaredState(schema16())
 }
+
+var schema17 = lazySchema("{\"contentMediaType\":\"text/plain\",\"type\":\"string\"}")
 
 func AirconStatusReport[C any]() *acidcat.Capability[C, acidcat.NoInput, AirconStatusReportOutput, FailureOffline] {
 	return acidcat.NewCapability[C, acidcat.NoInput, AirconStatusReportOutput, FailureOffline]("aircon.status.report", "Give the status as plain text, one setting on each line.").
 		Access("public").
 		ReadOnly().
 		Audience("cli", "api").
-		OutputSchema(map[string]any{
-			"contentMediaType": "text/plain",
-			"type":             "string",
-		}).
+		OutputSchema(schema17()).
 		FailureSchemas(map[string]map[string]any{
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
+			"Offline": schema3(),
 		})
 }
+
+var schema18 = lazySchema("{\"properties\":{\"status\":{\"$ref\":\"#/$defs/Status\"}},\"required\":[\"status\"],\"type\":\"object\"}")
 
 func AirconStatusRestore[C any]() *acidcat.Capability[C, AirconStatusRestoreInput, acidcat.NoOutput, FailureOffline] {
 	return acidcat.NewCapability[C, AirconStatusRestoreInput, acidcat.NoOutput, FailureOffline]("aircon.status.restore", "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.").
@@ -1016,23 +685,13 @@ func AirconStatusRestore[C any]() *acidcat.Capability[C, AirconStatusRestoreInpu
 		Destructive(true).
 		Idempotent(true).
 		Audience("cli", "api").
-		InputSchema(map[string]any{
-			"properties": map[string]any{
-				"status": map[string]any{
-					"$ref": "#/$defs/Status",
-				},
-			},
-			"required": []any{
-				"status",
-			},
-			"type": "object",
-		}).
+		InputSchema(schema18()).
 		FailureSchemas(map[string]map[string]any{
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
+			"Offline": schema3(),
 		})
 }
+
+var schema19 = lazySchema("{\"properties\":{\"celsius\":{\"maximum\":31,\"minimum\":16,\"type\":\"number\"}},\"required\":[\"celsius\"],\"type\":\"object\"}")
 
 func AirconTemperatureSet[C any]() *acidcat.Capability[C, AirconTemperatureSetInput, acidcat.NoOutput, FailureOffline] {
 	return acidcat.NewCapability[C, AirconTemperatureSetInput, acidcat.NoOutput, FailureOffline]("aircon.temperature.set", "Set the target temperature in degrees Celsius.").
@@ -1040,37 +699,20 @@ func AirconTemperatureSet[C any]() *acidcat.Capability[C, AirconTemperatureSetIn
 		Destructive(true).
 		Idempotent(true).
 		Audience("app", "cli", "mcp", "api").
-		InputSchema(map[string]any{
-			"properties": map[string]any{
-				"celsius": map[string]any{
-					"maximum": float64(31),
-					"minimum": float64(16),
-					"type":    "number",
-				},
-			},
-			"required": []any{
-				"celsius",
-			},
-			"type": "object",
-		}).
+		InputSchema(schema19()).
 		FailureSchemas(map[string]map[string]any{
-			"Offline": map[string]any{
-				"$ref": "#/$defs/Offline",
-			},
+			"Offline": schema3(),
 		})
 }
+
+var schema20 = lazySchema("{\"properties\":{},\"type\":\"object\"}")
 
 func AirconStatusChanged[C any]() *acidcat.Event[C, AirconStatusChangedInput, Status] {
 	return acidcat.NewEvent[C, AirconStatusChangedInput, Status]("aircon.status.changed", "The status of the unit changed.").
 		Access("admin").
 		Audience("app", "taskbar", "cli", "mcp", "api").
-		InputSchema(map[string]any{
-			"properties": map[string]any{},
-			"type":       "object",
-		}).
-		PayloadSchema(map[string]any{
-			"$ref": "#/$defs/Status",
-		})
+		InputSchema(schema20()).
+		PayloadSchema(schema16())
 }
 
 func Declarations[C any]() *acidcat.Declarations[C] {
@@ -1103,6 +745,26 @@ func (s Scopes[C]) Apply(app *acidcat.App[C]) *acidcat.App[C] {
 	return app
 }
 
+var schema21 = lazySchema("{\"cli\":{\"aliases\":{\"--off\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":false}},\"--on\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":true}},\"aircon power\":{\"capability\":\"aircon.power.set\"},\"export\":{\"arguments\":[\"path\"],\"capability\":\"aircon.status.export\"},\"export report\":{\"capability\":\"aircon.status.report\"},\"fan\":{\"capability\":\"aircon.fan.set\"},\"fan auto\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"auto\"}},\"fan high\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"high\"}},\"follow\":{\"event\":\"aircon.status.changed\"},\"mcp\":{\"capability\":\"aircon.mcp.serve\"},\"readings\":{\"capability\":\"aircon.readings.list\"},\"report\":{\"capability\":\"aircon.status.report\"},\"restore\":{\"capability\":\"aircon.status.restore\"},\"serve\":{\"capability\":\"aircon.server.run\"},\"status\":{\"capability\":\"aircon.status.get\"}},\"default\":\"status\"}}")
+
+var schema22 = lazySchema("{\"mcp\":{\"skills\":[\"aircon\"]}}")
+
+var schema23 = lazySchema("{\"enum\":[\"filter\",\"frost\"]}")
+
+var schema24 = lazySchema("{\"enum\":[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\",\"sat\",\"sun\"]}")
+
+var schema25 = lazySchema("{\"enum\":[\"auto\",\"low\",\"medium\",\"high\"]}")
+
+var schema26 = lazySchema("{\"enum\":[\"cool\",\"heat\",\"dry\",\"fan\",\"auto\"]}")
+
+var schema27 = lazySchema("{\"properties\":{\"since\":{\"format\":\"date-time\",\"type\":\"string\"}},\"type\":\"object\"}")
+
+var schema28 = lazySchema("{\"properties\":{\"alerts\":{\"items\":{\"$ref\":\"#/$defs/Alert\"},\"type\":\"array\"},\"at\":{\"format\":\"date-time\",\"type\":\"string\"},\"celsius\":{\"type\":\"number\"},\"fan\":{\"$ref\":\"#/$defs/FanSpeed\"},\"mode\":{\"$ref\":\"#/$defs/Mode\"},\"note\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"at\",\"celsius\",\"mode\",\"fan\",\"alerts\",\"note\"],\"type\":\"object\"}")
+
+var schema29 = lazySchema("{\"properties\":{\"days\":{\"items\":{\"$ref\":\"#/$defs/Day\"},\"type\":\"array\"},\"hours\":{\"items\":{\"maximum\":23,\"minimum\":0,\"type\":\"integer\"},\"type\":\"array\"}},\"required\":[\"days\",\"hours\"],\"type\":\"object\"}")
+
+var schema30 = lazySchema("{\"properties\":{\"fan\":{\"$ref\":\"#/$defs/FanSpeed\"},\"mode\":{\"$ref\":\"#/$defs/Mode\"},\"power\":{\"type\":\"boolean\"},\"roomCelsius\":{\"type\":\"number\"},\"targetCelsius\":{\"type\":\"number\"}},\"required\":[\"power\",\"mode\",\"fan\",\"targetCelsius\",\"roomCelsius\"],\"type\":\"object\"}")
+
 func Application[C any]() *acidcat.App[C] {
 	return acidcat.NewApp[C]().
 		Scopes("admin").
@@ -1126,73 +788,7 @@ func Application[C any]() *acidcat.App[C] {
 			"cli",
 			acidcat.Target{
 				Surfaces: []string{"cli"},
-				Options: map[string]any{
-					"cli": map[string]any{
-						"aliases": map[string]any{
-							"--off": map[string]any{
-								"capability": "aircon.power.set",
-								"input": map[string]any{
-									"on": false,
-								},
-							},
-							"--on": map[string]any{
-								"capability": "aircon.power.set",
-								"input": map[string]any{
-									"on": true,
-								},
-							},
-							"aircon power": map[string]any{
-								"capability": "aircon.power.set",
-							},
-							"export": map[string]any{
-								"arguments": []any{
-									"path",
-								},
-								"capability": "aircon.status.export",
-							},
-							"export report": map[string]any{
-								"capability": "aircon.status.report",
-							},
-							"fan": map[string]any{
-								"capability": "aircon.fan.set",
-							},
-							"fan auto": map[string]any{
-								"capability": "aircon.fan.set",
-								"input": map[string]any{
-									"speed": "auto",
-								},
-							},
-							"fan high": map[string]any{
-								"capability": "aircon.fan.set",
-								"input": map[string]any{
-									"speed": "high",
-								},
-							},
-							"follow": map[string]any{
-								"event": "aircon.status.changed",
-							},
-							"mcp": map[string]any{
-								"capability": "aircon.mcp.serve",
-							},
-							"readings": map[string]any{
-								"capability": "aircon.readings.list",
-							},
-							"report": map[string]any{
-								"capability": "aircon.status.report",
-							},
-							"restore": map[string]any{
-								"capability": "aircon.status.restore",
-							},
-							"serve": map[string]any{
-								"capability": "aircon.server.run",
-							},
-							"status": map[string]any{
-								"capability": "aircon.status.get",
-							},
-						},
-						"default": "status",
-					},
-				},
+				Options:  schema21(),
 			},
 		).
 		TargetWith(
@@ -1200,13 +796,7 @@ func Application[C any]() *acidcat.App[C] {
 			acidcat.Target{
 				Surfaces:    []string{"mcp"},
 				Description: "Agents, through an MCP server.",
-				Options: map[string]any{
-					"mcp": map[string]any{
-						"skills": []any{
-							"aircon",
-						},
-					},
-				},
+				Options:     schema22(),
 			},
 		).
 		TargetWith(
@@ -1216,135 +806,12 @@ func Application[C any]() *acidcat.App[C] {
 				Description: "A desktop taskbar widget showing the status and a power toggle.",
 			},
 		).
-		Type("Alert", map[string]any{
-			"enum": []any{
-				"filter",
-				"frost",
-			},
-		}).
-		Type("Day", map[string]any{
-			"enum": []any{
-				"mon",
-				"tue",
-				"wed",
-				"thu",
-				"fri",
-				"sat",
-				"sun",
-			},
-		}).
-		Type("FanSpeed", map[string]any{
-			"enum": []any{
-				"auto",
-				"low",
-				"medium",
-				"high",
-			},
-		}).
-		Type("Mode", map[string]any{
-			"enum": []any{
-				"cool",
-				"heat",
-				"dry",
-				"fan",
-				"auto",
-			},
-		}).
-		Type("Offline", map[string]any{
-			"properties": map[string]any{
-				"since": map[string]any{
-					"format": "date-time",
-					"type":   "string",
-				},
-			},
-			"type": "object",
-		}).
-		Type("Reading", map[string]any{
-			"properties": map[string]any{
-				"alerts": map[string]any{
-					"items": map[string]any{
-						"$ref": "#/$defs/Alert",
-					},
-					"type": "array",
-				},
-				"at": map[string]any{
-					"format": "date-time",
-					"type":   "string",
-				},
-				"celsius": map[string]any{
-					"type": "number",
-				},
-				"fan": map[string]any{
-					"$ref": "#/$defs/FanSpeed",
-				},
-				"mode": map[string]any{
-					"$ref": "#/$defs/Mode",
-				},
-				"note": map[string]any{
-					"type": []any{
-						"string",
-						"null",
-					},
-				},
-			},
-			"required": []any{
-				"at",
-				"celsius",
-				"mode",
-				"fan",
-				"alerts",
-				"note",
-			},
-			"type": "object",
-		}).
-		Type("Schedule", map[string]any{
-			"properties": map[string]any{
-				"days": map[string]any{
-					"items": map[string]any{
-						"$ref": "#/$defs/Day",
-					},
-					"type": "array",
-				},
-				"hours": map[string]any{
-					"items": map[string]any{
-						"maximum": float64(23),
-						"minimum": float64(0),
-						"type":    "integer",
-					},
-					"type": "array",
-				},
-			},
-			"required": []any{
-				"days",
-				"hours",
-			},
-			"type": "object",
-		}).
-		Type("Status", map[string]any{
-			"properties": map[string]any{
-				"fan": map[string]any{
-					"$ref": "#/$defs/FanSpeed",
-				},
-				"mode": map[string]any{
-					"$ref": "#/$defs/Mode",
-				},
-				"power": map[string]any{
-					"type": "boolean",
-				},
-				"roomCelsius": map[string]any{
-					"type": "number",
-				},
-				"targetCelsius": map[string]any{
-					"type": "number",
-				},
-			},
-			"required": []any{
-				"power",
-				"mode",
-				"fan",
-				"targetCelsius",
-				"roomCelsius",
-			},
-			"type": "object",
-		})
+		Type("Alert", schema23()).
+		Type("Day", schema24()).
+		Type("FanSpeed", schema25()).
+		Type("Mode", schema26()).
+		Type("Offline", schema27()).
+		Type("Reading", schema28()).
+		Type("Schedule", schema29()).
+		Type("Status", schema30())
 }

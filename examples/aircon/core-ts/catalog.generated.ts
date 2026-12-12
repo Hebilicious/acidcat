@@ -446,25 +446,6 @@ function checkFailureOffline(value: unknown, path: Path, issues: Issues): value 
 }
 export const FailureOffline = failure(checkFailureOffline, { "$ref":"#/$defs/Offline", $defs: { "Offline": $def_Offline } });
 
-export type AirconDiagnosticsCaptureOutput = { readonly "file": string };
-function checkAirconDiagnosticsCaptureOutput(value: unknown, path: Path, issues: Issues): value is AirconDiagnosticsCaptureOutput {
-  const count = issues.length;
-  if (!isJsonObject(value)) report(issues, path, "must be an object");
-  if (isJsonObject(value)) {
-    if (!Object.hasOwn(value, "file")) report(issues, path, "must have the property \"file\"");
-    if (Object.hasOwn(value, "file")) {
-      const value1 = value["file"];
-      if (!(typeof value1 === "string")) report(issues, [...path, "file"], "must be a string");
-      if (typeof value1 === "string") {
-        if (Array.from(value1).length < 1) report(issues, [...path, "file"], "must have at least 1 characters");
-        if (Array.from(value1).length > 128) report(issues, [...path, "file"], "must have at most 128 characters");
-      }
-    }
-  }
-  return issues.length === count;
-}
-export const AirconDiagnosticsCaptureOutput = standard(checkAirconDiagnosticsCaptureOutput, {"properties":{"file":{"format":"acidcat-attachment","maxLength":128,"minLength":1,"type":"string"}},"required":["file"],"type":"object"});
-
 export type AirconFanSetInput = { readonly "speed": FanSpeed };
 function checkAirconFanSetInput(value: unknown, path: Path, issues: Issues): value is AirconFanSetInput {
   const count = issues.length;
@@ -907,6 +888,9 @@ function checkAirconStatusChangedInput(value: unknown, path: Path, issues: Issue
   return issues.length === count;
 }
 export const AirconStatusChangedInput = standard(checkAirconStatusChangedInput, {"properties":{},"type":"object"});
+
+export type AirconDiagnosticsCaptureOutput = AirconDiagnosticsAttachInput;
+export const AirconDiagnosticsCaptureOutput = AirconDiagnosticsAttachInput;
 
 export const airconDiagnosticsAttach = {
   id: "aircon.diagnostics.attach",

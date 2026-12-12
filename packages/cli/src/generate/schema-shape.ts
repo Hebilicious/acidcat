@@ -174,3 +174,17 @@ export function collectMetadataCalls(id: string, core: string, metadata: JsonObj
   }
   return calls;
 }
+
+export function schemaExpressions(unique: (base: string) => string, emit: (name: string, schema: JsonObject) => void) {
+  const names = new Map<string, string>();
+  return (schema: JsonObject) => {
+    const key = JSON.stringify(schema);
+    let name = names.get(key);
+    if (name === undefined) {
+      name = unique(`schema${names.size}`);
+      names.set(key, name);
+      emit(name, schema);
+    }
+    return name + "()";
+  };
+}

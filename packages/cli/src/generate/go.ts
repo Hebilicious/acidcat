@@ -15,6 +15,7 @@ import {
   nullableInner,
   objectShape,
   referencedName,
+  schemaExpressions,
   TAG,
   typeName,
   variantsOf,
@@ -206,6 +207,8 @@ function goTypes(
     return "any";
   }
 
+  const filterTypes = new Map<string, string[]>();
+
   function filtersForm(schema: unknown, hint: string): string | undefined {
     const filters = filterSchemas(schema, [...KEYWORDS], (field) => goExported(field));
     if (filters === undefined) return undefined;
@@ -218,11 +221,19 @@ function goTypes(
     const parts: string[] = [];
     parts.push(`type ${ifaceName} interface {\n\t${marker}()\n}`);
 
-    const variantSpecs: { readonly structName: string; readonly field: string; readonly elemType: string }[] = [];
-    for (const [variant, field, values] of filters) {
+    const variantSpecs = filters.map(([variant, field, values]) => {
       const elemType = formOf(values, itemName + variant);
-      const structName = unique(`${itemName}${variant}`);
-      variantSpecs.push({ structName, field, elemType });
+      return { structName: unique(`${itemName}${variant}`), field, elemType };
+    });
+    const key = JSON.stringify(variantSpecs.map(({ field, elemType }) => [field, elemType]));
+    const names = [itemName, ifaceName, ...variantSpecs.map(({ structName }) => structName)];
+    const previous = filterTypes.get(key);
+    if (previous !== undefined) {
+      blocks[slot] = names.map((name, i) => `type ${name} = ${previous[i]}`).join("\n");
+      return `[]${itemName}`;
+    }
+    filterTypes.set(key, names);
+    for (const { structName, elemType } of variantSpecs) {
       parts.push(
         formatStruct(structName, [
           { name: "Op", type: "acidcat.FilterOp", tag: '`json:"op"`' },
@@ -423,12 +434,30 @@ export function generateGo(catalog: CatalogDocument, options?: GenerateOptions):
   const funcName = uniqueNames(["Application", "Declarations"]);
   const blocks = [...types.blocks];
   const declLines: string[] = [];
+  const lazy = unique("lazySchema");
+  const sync = unique("sync");
+  const schemaExpression = schemaExpressions(unique, (name, schema) => {
+    if (!imports.has("sync")) {
+      imports.add("encoding/json");
+      imports.add("sync");
+      blocks.push(`func ${lazy}(text string) func() map[string]any {
+\treturn ${sync}.OnceValue(func() map[string]any {
+\t\tvar value map[string]any
+\t\tif err := json.Unmarshal([]byte(text), &value); err != nil {
+\t\t\tpanic(err)
+\t\t}
+\t\treturn value
+\t})
+}`);
+    }
+    blocks.push(`var ${name} = ${lazy}(${goString(JSON.stringify(schema))})`);
+  });
 
   for (const declaration of declarations) {
     const { id, metadata, members } = declaration;
     const name = funcName(goExported(id, "Cap"));
     const member = (key: string) => members.find(([each]) => each === key)?.[1];
-    const carried = (key: string) => goLiteral(schemaOf.get(member(key) ?? "") ?? {}, "\t\t");
+    const carried = (key: string) => schemaExpression(schemaOf.get(member(key) ?? "") ?? {});
     const { description, ...rest } = metadata;
     const calls = metadataCalls(id, rest);
     const input = member("input");
@@ -441,7 +470,7 @@ export function generateGo(catalog: CatalogDocument, options?: GenerateOptions):
       if (member("output") !== undefined) calls.push(`.OutputSchema(${carried("output")})`);
       if (declaration.failures.length > 0) {
         const failurePairs = declaration.failures.map(([tag, schemaName]) =>
-          [goString(tag), goLiteral(schemaOf.get(schemaName), "\t\t\t")] as const,
+          [goString(tag), schemaExpression(schemaOf.get(schemaName) ?? {})] as const,
         );
         calls.push(`.FailureSchemas(map[string]map[string]any{\n${formatKeyValueBlock(failurePairs, "\t\t\t")}\n\t\t})`);
       }
@@ -504,20 +533,21 @@ export function generateGo(catalog: CatalogDocument, options?: GenerateOptions):
       targetPairs.push(["Description", goString(description)]);
     }
     if (options !== undefined) {
-      targetPairs.push(["Options", goLiteral(options, "\t\t\t\t")]);
+      if (!isJsonObject(options)) throw new GenerateError(`target ${target}: options must be an object`);
+      targetPairs.push(["Options", schemaExpression(options)]);
     }
     settings.push(
       `.TargetWith(\n\t\t\t${goString(target)},\n\t\t\tacidcat.Target{\n${formatKeyValueBlock(targetPairs, "\t\t\t\t")}\n\t\t\t},\n\t\t)`,
     );
   }
   for (const [name, schema] of Object.entries(definitions)) {
-    settings.push(`.Type(${goString(name)}, ${goLiteral(schema, "\t\t")})`);
+    settings.push(`.Type(${goString(name)}, ${schemaExpression(schema)})`);
   }
   blocks.push(`func Application[C any]() *acidcat.App[C] {\n${chain("acidcat.NewApp[C]()", settings)}\n}`);
 
   const stdImports = [...imports].sort();
   const importLines = [
-    ...stdImports.map((pkg) => `\t${goString(pkg)}`),
+    ...stdImports.map((pkg) => `\t${pkg === "sync" && sync !== pkg ? sync + " " : ""}${goString(pkg)}`),
     ...(stdImports.length > 0 ? [""] : []),
     `\tacidcat "github.com/Hebilicious/acidcat/packages/core-go"`,
   ];

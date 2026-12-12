@@ -1172,7 +1172,7 @@ export const badPrimary: ItemsPutInput = { primary: 42, byKey: {} };
 });
 
 test("generate gives each capability and event its own stable schema type name when schemas are identical", () => {
-  const uidSchema = { type: "object", properties: { uid: { type: "string" } }, required: ["uid"] };
+  const uidSchema = { "x-note": "A shared identifier.", type: "object", properties: { uid: { type: "string" } }, required: ["uid"] };
   const base: Catalog = {
     acidcat: "0.1",
     targets: { app: { surfaces: ["typescript", "rust", "go"] } },
@@ -1196,6 +1196,7 @@ test("generate gives each capability and event its own stable schema type name w
   for (const core of ["ts", "effect", "rust", "go"] as const) {
     const before = generateSource(base, core);
     const after = generateSource(withEarlier, core);
+    assert.equal(after.split("A shared identifier.").length - 1, 1, `${core} emits the shared wire schema once`);
     assert.match(before, /\bTaskEnqueueOutput\b/u, `${core} before`);
     assert.match(after, /\bFramePresignInput\b/u, `${core} after FramePresignInput`);
     assert.match(after, /\bTaskEnqueueOutput\b/u, `${core} after TaskEnqueueOutput`);

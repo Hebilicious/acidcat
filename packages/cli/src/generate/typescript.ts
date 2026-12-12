@@ -11,6 +11,23 @@ export function literal(value: unknown, indent?: number): string {
 
 const defBinding = (name: string) => `$def_${name}`;
 
+export function sharedSchemas(model: Declarations) {
+  const names = new Map<string, string>();
+  const aliases: string[] = [];
+  const schemas = model.schemas.filter(({ name, schema, definition, tag }) => {
+    if (definition !== undefined || tag !== undefined) return true;
+    const key = JSON.stringify(schema);
+    const previous = names.get(key);
+    if (previous === undefined) {
+      names.set(key, name);
+      return true;
+    }
+    aliases.push(`export type ${name} = ${previous};\nexport const ${name} = ${previous};`);
+    return false;
+  });
+  return { schemas, aliases };
+}
+
 export function definitionsBlock({ definitions }: Declarations): string | undefined {
   const entries = Object.entries(definitions);
   if (entries.length === 0) return undefined;
@@ -22,11 +39,12 @@ export function definitionsBlock({ definitions }: Declarations): string | undefi
 export function carried({ definitions }: Declarations, schema: JsonObject): string {
   const used = typesUsedBy(schema, definitions);
   if (used.size === 0) return literal(schema);
-  const entries = Object.keys(definitions)
+  const names = Object.keys(definitions);
+  const refs = used.size === names.length ? "$defs" : `$defs: { ${names
     .filter((name) => used.has(name))
-    .map((name) => `${literal(name)}: ${defBinding(name)}`);
+    .map((name) => `${literal(name)}: ${defBinding(name)}`).join(", ")} }`;
   const body = literal(schema).slice(1, -1);
-  return `{ ${body}${body.length > 0 ? ", " : ""}$defs: { ${entries.join(", ")} } }`;
+  return `{ ${body}${body.length > 0 ? ", " : ""}${refs} }`;
 }
 
 export function declarationBlock({ id, name, metadata, members, failures }: Declaration, failuresOf: (failures: Declaration["failures"]) => string): string {
