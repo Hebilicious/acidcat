@@ -30,3 +30,7 @@ The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, whi
 See [Serve with the Rust core](/docs/guides/serve-with-core-rust/).
 
 The Cap'n Proto tests also use the generated `ApiService` directly. Call `Bindings::parse(text, "api")`. Set `bindings: Some(bindings)` and `mode: CapnpMode::Direct` in the server and dial options.
+
+## Scopes and guards
+
+With `AIRCON_ADMIN_TOKEN` set, the `admin` scope protects `aircon.schedule.set` and `aircon.status.changed`. The power tool stays visible. Its guard checks the caller on each call and the handler limits power changes.

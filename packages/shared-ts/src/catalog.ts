@@ -49,11 +49,12 @@ interface Written {
 }
 
 export function catalogDocument(
-  app: { readonly title?: string | undefined; readonly description?: string | undefined; readonly targets: { readonly [name: string]: Target } },
+  app: { readonly scopes?: readonly string[] | undefined; readonly title?: string | undefined; readonly description?: string | undefined; readonly targets: { readonly [name: string]: Target } },
   { types, capabilities, events }: Written,
 ): CatalogDocument {
   return {
     acidcat: "0.1",
+    ...(app.scopes === undefined ? {} : { scopes: app.scopes }),
     ...(app.title === undefined ? {} : { title: app.title }),
     ...(app.description === undefined ? {} : { description: app.description }),
     targets: Object.fromEntries(

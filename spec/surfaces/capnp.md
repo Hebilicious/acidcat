@@ -24,6 +24,8 @@ A generator can write codec bindings with the schema. The bindings map catalog i
 
 ## Bootstrap and sessions
 
+Each Gate session has its own [scope cache](../invocation.md#access-checks), including an anonymous session. Direct sessions follow the same rules. Generic and typed calls and subscriptions use the session context. Closing the session discards its decisions.
+
 Each Cap'n Proto RPC connection opens at most one AcidCat [session](../invocation.md#sessions) for one target. A Layer 1 server exposes one of two bootstrap capabilities.
 
 - **`Gate` (token or metadata authentication).** The bootstrap capability is `Gate`. The client calls `Gate.authenticate(bearerToken, metadata)` to obtain a `Session` capability. Because `session` is a top-level capability field in the return struct, the client MAY pipeline `Session` calls onto the promised `session` in the same round trip.

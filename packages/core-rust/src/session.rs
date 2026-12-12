@@ -75,6 +75,7 @@ struct Served<C> {
 }
 
 struct Inner<C> {
+    scope_cache: crate::access::Cache,
     app: Arc<Application<C>>,
     target: Arc<str>,
     context: Arc<C>,
@@ -109,6 +110,13 @@ impl<C> Clone for Session<C> {
 }
 
 impl<C: Send + Sync + 'static> Session<C> {
+    fn authorize(&self, access: Option<&Value>, id: Option<&str>) -> Result<(), CallFailure> {
+        self.inner
+            .app
+            .auth
+            .check(&self.inner.context, &self.inner.scope_cache, access, id)
+    }
+
     pub fn open(app: &Arc<Application<C>>, target: &str, context: Arc<C>) -> Self {
         Self::with_buffer_limit(app, target, context, DEFAULT_BUFFER_LIMIT)
     }
@@ -194,6 +202,7 @@ impl<C: Send + Sync + 'static> Session<C> {
         let owner = owner.unwrap_or_else(|| format!("session:{}", uuid::Uuid::new_v4()));
         Session {
             inner: Arc::new(Inner {
+                scope_cache: app.auth.cache(),
                 catalog: app.target_catalog(target),
                 app: app.clone(),
                 target: Arc::from(target),
@@ -239,6 +248,9 @@ impl<C: Send + Sync + 'static> Session<C> {
     /// The availability of a capability now, or `None` when it is not in the target.
     pub fn availability(&self, id: &str) -> Option<Availability> {
         let served = self.inner.capabilities.get(id)?;
+        if let Err(failure) = self.authorize(served.capability.definition.access.as_ref(), None) {
+            return Some(Availability::unavailable(failure.message));
+        }
         Some(
             served
                 .availability
@@ -253,6 +265,8 @@ impl<C: Send + Sync + 'static> Session<C> {
     /// (spec/invocation.md#state).
     pub fn state(&self, id: &str) -> Option<StateWatch> {
         let served = self.inner.capabilities.get(id)?;
+        self.authorize(served.capability.definition.access.as_ref(), None)
+            .ok()?;
         if let Dispatch::Forward(_) = served.capability.definition.run {
             return None;
         }
@@ -278,6 +292,7 @@ impl<C: Send + Sync + 'static> Session<C> {
                 format!("There is no capability {id}."),
             ));
         };
+        self.authorize(served.capability.definition.access.as_ref(), None)?;
         match &served.capability.definition.run {
             Dispatch::Forward(provider) => {
                 if served.capability.definition.state.is_none() {
@@ -330,6 +345,12 @@ impl<C: Send + Sync + 'static> Session<C> {
             let Some(served) = self.inner.capabilities.get(id) else {
                 continue;
             };
+            if self
+                .authorize(served.capability.definition.access.as_ref(), None)
+                .is_err()
+            {
+                continue;
+            }
             match &served.capability.definition.run {
                 Dispatch::Local(_) => {
                     if let Some(rx) = served.availability.clone() {
@@ -593,6 +614,8 @@ impl<C: Send + Sync + 'static> Session<C> {
         let mut listed = Vec::new();
         for id in &self.inner.capability_ids {
             let forwarded = self.inner.capabilities.get(id).and_then(|served| {
+                self.authorize(served.capability.definition.access.as_ref(), None)
+                    .ok()?;
                 match &served.capability.definition.run {
                     Dispatch::Forward(provider) => Some(provider),
                     Dispatch::Local(_) => None,
@@ -649,6 +672,9 @@ impl<C: Send + Sync + 'static> Session<C> {
             ));
         };
         let capability = &served.capability;
+        if let Err(failure) = self.authorize(capability.definition.access.as_ref(), Some(id)) {
+            return Outcome::CallFailure(failure);
+        }
         if matches!(capability.definition.run, Dispatch::Local(_))
             && let Some(Availability::Unavailable { reason }) = self.availability(id)
         {
@@ -837,6 +863,7 @@ impl<C: Send + Sync + 'static> Session<C> {
                 format!("There is no event {id}."),
             ));
         };
+        self.authorize(event.definition.access.as_ref(), Some(id))?;
         let max_age_ms = match options.max_age_ms {
             Some(value) if !is_max_age_ms(value) => {
                 return Err(CallFailure::new(

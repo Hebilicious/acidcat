@@ -113,6 +113,9 @@
       "description": "A desktop taskbar widget showing the status and a power toggle."
     }
   },
+  "scopes": [
+    "admin"
+  ],
   "$defs": {
     "Alert": {
       "enum": [
@@ -255,6 +258,7 @@
         "mcp",
         "api"
       ],
+      "access": "public",
       "input": {
         "properties": {
           "file": {
@@ -310,6 +314,7 @@
         "mcp",
         "api"
       ],
+      "access": "public",
       "output": {
         "properties": {
           "file": {
@@ -339,6 +344,7 @@
         "mcp",
         "api"
       ],
+      "access": "public",
       "input": {
         "properties": {
           "speed": {
@@ -363,6 +369,7 @@
       "audience": [
         "app"
       ],
+      "access": "public",
       "failures": {
         "Offline": {
           "$ref": "#/$defs/Offline"
@@ -385,6 +392,7 @@
       "audience": [
         "cli"
       ],
+      "access": "public",
       "input": {
         "properties": {
           "textOnly": {
@@ -402,6 +410,7 @@
         "mcp",
         "api"
       ],
+      "access": "public",
       "input": {
         "properties": {
           "mode": {
@@ -434,6 +443,7 @@
         "mcp",
         "api"
       ],
+      "access": "public",
       "input": {
         "properties": {
           "on": {
@@ -462,6 +472,7 @@
         "mcp",
         "api"
       ],
+      "access": "public",
       "input": {
         "properties": {
           "cursor": {
@@ -676,6 +687,7 @@
         "mcp",
         "api"
       ],
+      "access": "admin",
       "input": {
         "properties": {
           "days": {
@@ -714,6 +726,7 @@
       "audience": [
         "cli"
       ],
+      "access": "public",
       "input": {
         "properties": {
           "capnp": {
@@ -735,6 +748,7 @@
       "audience": [
         "cli"
       ],
+      "access": "public",
       "input": {
         "properties": {
           "path": {
@@ -764,6 +778,7 @@
         "mcp",
         "api"
       ],
+      "access": "public",
       "output": {
         "$ref": "#/$defs/Status"
       },
@@ -783,6 +798,7 @@
         "cli",
         "api"
       ],
+      "access": "public",
       "output": {
         "contentMediaType": "text/plain",
         "type": "string"
@@ -800,6 +816,7 @@
         "cli",
         "api"
       ],
+      "access": "public",
       "input": {
         "properties": {
           "status": {
@@ -827,6 +844,7 @@
         "mcp",
         "api"
       ],
+      "access": "public",
       "input": {
         "properties": {
           "celsius": {
@@ -859,6 +877,7 @@
         "mcp",
         "api"
       ],
+      "access": "admin",
       "input": {
         "properties": {},
         "type": "object"

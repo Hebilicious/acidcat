@@ -289,8 +289,9 @@ async function modelState(file: string, main: string): Promise<unknown> {
   }
 }
 
-const [state, factsState, aliasState, filterState] = await Promise.all([
+const [state, accessState, factsState, aliasState, filterState] = await Promise.all([
   modelState("cli-output-cases.qnt", "cliOutputCases"),
+  modelState("access-cases.qnt", "accessCases"),
   modelState("facts.qnt", "factsData"),
   modelState("cli-alias-cases.qnt", "cliAliasCases"),
   modelState("cli-filter-cases.qnt", "cliFilterCases"),
@@ -330,6 +331,7 @@ const watchExitCodes = numbered(field(facts, "cliWatchExitCodes"));
 const httpStatuses = numbered(field(facts, "httpStatus"));
 const genericCommands = list(field(facts, "cliGenericCommands")).map(text);
 const keepaliveMs = integer(field(facts, "keepaliveMs"));
+const publicAccess = string(field(facts, "publicAccess"));
 const missingCapabilityMessage = string(field(facts, "missingCapabilityMessage"));
 const interruptGraceMs = integer(field(facts, "interruptGraceMs"));
 const sseMediaType = string(field(facts, "sseMediaType"));
@@ -776,6 +778,7 @@ const specFacts = [
   "",
   `export const KEEPALIVE_MS = ${keepaliveMs};`,
   "",
+  `export const PUBLIC_ACCESS = ${JSON.stringify(publicAccess)};`,
   `export const MISSING_CAPABILITY_MESSAGE = ${JSON.stringify(missingCapabilityMessage)};`,
   `export const INTERRUPT_GRACE_MS = ${interruptGraceMs};`,
   "",
@@ -1028,6 +1031,7 @@ const rustFacts = [
   rustList("GENERIC_COMMANDS", genericCommands),
   "",
   rustConst("KEEPALIVE_MS", "u64", String(keepaliveMs)),
+  rustConst("PUBLIC_ACCESS", "&str", rustString(publicAccess)),
   rustConst("MISSING_CAPABILITY_MESSAGE", "&str", rustString(missingCapabilityMessage)),
   rustConst("INTERRUPT_GRACE_MS", "u64", String(interruptGraceMs)),
   rustConst("SSE_MEDIA_TYPE", "&str", rustString(sseMediaType)),
@@ -1239,6 +1243,7 @@ const goFacts = [
   "",
   goConstBlock([
     ["KeepaliveMs", String(keepaliveMs)],
+    ["PublicAccess", goString(publicAccess)],
     ["MissingCapabilityMessage", goString(missingCapabilityMessage)],
     ["InterruptGraceMs", String(interruptGraceMs)],
     ["SSEMediaType", goString(sseMediaType)],
@@ -1349,7 +1354,17 @@ const tlaFacts = [
   "",
 ].join("\n");
 
+const accessCases = JSON.stringify({
+  access: { all: ["member", { any: ["editor", "owner"] }, "member"] },
+  cases: list(field(accessState, "cases")).map((each) => ({
+    member: string(field(each, "member")), editor: string(field(each, "editor")), owner: string(field(each, "owner")),
+    result: string(field(each, "result")), calls: integer(field(each, "calls")),
+  })),
+}, null, 2) + "\n";
+
 const outputs: readonly (readonly [string, string])[] = [
+  ["packages/shared-ts/test/fixtures/access-cases.json", accessCases],
+  ["packages/core-rust/tests/fixtures/access_cases.json", accessCases],
   ["packages/shared-ts/src/cli-output.generated.ts", typescript],
   ["packages/core-rust/src/cli/output_generated.rs", rust],
   ["packages/core-go/internal/facts/cli_output_generated.go", goOutput],

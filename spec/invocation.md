@@ -47,6 +47,14 @@ A provider can **forward** a capability or an event to a second provider, for ex
 - When the client cancels the call or the subscription, the first provider cancels the forwarded call or subscription.
 - A surface can show the availability that the second provider gives for a forwarded capability, or show the capability as available. If the second provider refuses a call as `unavailable`, the call fails as `unavailable`. When the second provider exposes live availability and state updates, the first provider can forward them to its sessions.
 
+## Access checks
+
+The session MUST check [access](catalog.md#access) before a call or subscription. It resolves each scope at first use and keeps the result, including denial, for this session only. A new HTTP request or a new connection session gets a new cache. Missing access in a catalog with scopes and missing resolvers deny access.
+
+Evaluate expressions in order. Stop `all` at the first failure. Stop `any` at the first success. If all alternatives fail, return an `unauthenticated` failure if present, otherwise the first failure. A denied capability is unavailable. The session MUST withhold its state.
+
+After access succeeds, run the guards for the id in order on each call or subscription. The first call failure stops the operation before the provider runs. Guards do not change availability. Use guards for checks that can change during a session, such as a rate limit.
+
 ## Availability
 
 In a session, each capability in the target is available or unavailable:
@@ -61,7 +69,7 @@ Availability can change at any time. A session MUST decide each call on the avai
 A **session** is one period in which one client calls the capabilities of one target, and follows its [events](events.md). Each surface decides when its sessions open and close. For example, the MCP surface through HTTP opens one session for each request, and the MCP surface through stdio opens one session for each process.
 
 - A session serves one client. A provider MUST NOT give the calls of two clients the same session. When a session closes, it cancels all its calls, and each client must keep its calls when a different client goes away.
-- An input MUST NOT contain identity data, credentials or tokens. The session holds the identity of its client.
+- An input MUST NOT contain identity data, credentials or tokens, except the credentials that a sign-in or refresh operation needs to issue credentials. The session holds the identity of its client.
 - A session is **open**, then **closing**, then **closed**. When a session starts to close, it accepts no new calls and cancels its work. A call after this time fails as `cancelled`. Its subscriptions end as [Events](events.md#sessions-and-concurrency) tells.
 - A provider MAY give sessions the services that it needs, for example authentication or storage. This specification does not define these services.
 - A provider SHOULD let the work of a capability and the provider of an event read the target of their session.

@@ -15,6 +15,7 @@ tasks:
       - "go.mod"
       - "go.sum"
       - "README.md"
+      - "/packages/shared-ts/test/fixtures/access-cases.json"
       - "/packages/shared-ts/test/fixtures/cli-output-cases.json"
       - "/packages/spec-ts/test/fixtures/cli-alias-cases.json"
       - "/packages/spec-ts/test/fixtures/cli-filter-cases.json"

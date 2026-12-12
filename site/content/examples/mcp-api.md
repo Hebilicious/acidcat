@@ -20,3 +20,7 @@ Follow `aircon.status.changed` through `events/stream`:
 <ExampleBlock section="Run an API" match="3000/mcp" />
 
 <CodeExplorer open="apis/mcp.ts" />
+
+## Access
+
+With `AIRCON_ADMIN_TOKEN` set, the `admin` scope protects `aircon.schedule.set` and `aircon.status.changed`. The power tool stays visible. Its guard checks the caller on each call and the handler limits power changes.

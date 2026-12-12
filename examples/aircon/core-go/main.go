@@ -153,8 +153,24 @@ func airconSkill() acidcat.Skill {
 	return skill
 }
 
+func requireAdmin(purpose string) acidcat.Guard[*Unit] {
+	return func(u *Unit) *acidcat.CallFailure {
+		if u.adminToken == "" {
+			return nil
+		}
+		if u.role == "" {
+			return acidcat.NewCallFailure(acidcat.KindUnauthenticated, "Authentication required"+purpose+".")
+		}
+		if u.role != u.adminToken {
+			return acidcat.NewCallFailure(acidcat.KindForbidden, "Admin token required"+purpose+".")
+		}
+		return nil
+	}
+}
+
 func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
-	return app.
+	scopes := catalog.Scopes[*Unit]{Admin: requireAdmin("")}
+	return scopes.Apply(app).Guard("aircon.power.set", requireAdmin(" to change power")).
 		Skill(airconSkill()).
 		Capability(
 			catalog.AirconServerRun[*Unit]().
@@ -311,7 +327,7 @@ func statusText(s catalog.Status, ui *cli.CLIUI) string {
 		ui.Bold(power), s.Mode, s.Fan, formatFloat(s.TargetCelsius), formatFloat(s.RoomCelsius))
 }
 
-func buildAircon() (*acidcat.Application[*Unit], *cli.CLIOutput) {
+func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 	statusGet := catalog.AirconStatusGet(func(u *Unit) *acidcat.Watcher[catalog.Status] {
 		return u.status.Subscribe()
 	}).Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (catalog.Status, error) {
@@ -478,12 +494,6 @@ func buildAircon() (*acidcat.Application[*Unit], *cli.CLIOutput) {
 			catalog.AirconPowerSet[*Unit]().Run(func(_ context.Context, in catalog.AirconPowerSetInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (acidcat.NoOutput, error) {
 				u := call.Context()
 				if u.adminToken != "" {
-					if u.role == "" {
-						return acidcat.NoOutput{}, call.FailCall(acidcat.KindUnauthenticated, "Authentication required to change power.")
-					}
-					if u.role != u.adminToken {
-						return acidcat.NoOutput{}, call.FailCall(acidcat.KindForbidden, "Admin token required to change power.")
-					}
 					if u.powerLimit > 0 && int(u.powerChanges.Add(1)) > u.powerLimit {
 						return acidcat.NoOutput{}, acidcat.NewCallFailure(acidcat.KindRateLimited, "Power change rate limit exceeded.").WithRetryAfterSeconds(60)
 					}
@@ -544,7 +554,11 @@ func buildAircon() (*acidcat.Application[*Unit], *cli.CLIOutput) {
 		).
 		Event(statusChanged)
 
-	built, err := addServing(app).Build()
+	return addServing(app), output
+}
+func buildAircon() (*acidcat.Application[*Unit], *cli.CLIOutput) {
+	app, output := airconApp()
+	built, err := app.Build()
 	if err != nil {
 		panic(fmt.Sprintf("the air conditioner does not conform: %v", err))
 	}

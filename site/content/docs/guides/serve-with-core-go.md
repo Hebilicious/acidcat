@@ -16,6 +16,12 @@ Each input, value, failure and payload is a Go type with `encoding/json` tags, o
 
 The Go core has no WebMCP surface, because WebMCP runs in a web page. Go code in the same process opens a session with `acidcat.OpenSession(app, target, ctx)`.
 
+## Scopes and guards
+
+Call `catalog.Scopes[C]{Admin: admin}.Apply(app)` for a catalog with an `admin` scope. Use `app.Guard(id, first, second)` to register checks. Each check takes the context and returns a `*acidcat.CallFailure` or `nil`.
+
+The session resolves a scope on first use and keeps the result until the session closes. A denied capability is unavailable and absent from MCP tool lists. Return `unauthenticated` for missing credentials (HTTP 401) and `forbidden` for insufficient permission (HTTP 403). Guards run in order on every call or subscription. A call failure stops the chain before the handler runs.
+
 ## A complete example
 
 This program serves one capability and one event as an MCP server through stdio:

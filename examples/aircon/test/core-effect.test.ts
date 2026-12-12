@@ -1,3 +1,4 @@
+import { assertMcpAccess, mcpCaller } from "./mcp-access.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -17,14 +18,14 @@ import { CallFailureError, unavailable } from "@acid-cat/spec-ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Console, Effect, Fiber, Layer, Stdio, Stream, SubscriptionRef } from "effect";
 
-import { aircon, Files, forwardedTo, statusChanged, Unit, unitLayer } from "../core-effect/aircon.ts";
+import { resolveScopes, aircon, requestAuthLayer, makeUnitLayer, Files, forwardedTo, statusChanged, Unit, unitLayer } from "../core-effect/aircon.ts";
 import * as catalog from "../core-effect/catalog.generated.ts";
 import { output } from "../core-effect/output.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { assertHelp } from "./help.ts";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { assertDashExport, endsWith, run } from "./run.ts";
-import { assertAttachments, assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { probeAccess, assertDeniedTypedSession, assertAttachments, assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import type { Run } from "./run.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -40,10 +41,11 @@ test("the MCP server serves the skill aircon, and passes the skill checks of aci
   const results = await Effect.runPromise(
     Effect.gen(function* () {
       const handler = yield* Effect.acquireRelease(
-        Effect.sync(() => Mcp.toWebHandler(aircon, Layer.fresh(unitLayer), { name: "aircon", version: "0.1.0" })),
+        Effect.sync(() => Mcp.toWebHandler(aircon, Layer.merge(makeUnitLayer({ adminToken: "admin-secret" }), requestAuthLayer), { services: "per-request", name: "aircon", version: "0.1.0" })),
         (handler) => Effect.promise(handler.dispose),
       );
       const { url } = yield* NodeServer.serve({ "/mcp": handler }, { port: 0 });
+      yield* Effect.promise(() => assertMcpAccess(mcpCaller(`${url}/mcp`)));
       return yield* Effect.promise(() => checkMcpSkills(`${url}/mcp`, App.document(aircon), "mcp", { signal: t.signal }));
     }).pipe(Effect.scoped),
   );
@@ -325,11 +327,13 @@ test("aircon serve enforces per-capability auth (401/403) and rate-limit (429) w
   await assertMixedVisibilityAuthAndRateLimit(context, [process.execPath, cliPath]);
 });
 
-for (const bindings of [undefined, airconBindings]) {
-  test(`aircon serves the api target over ${bindings ? "typed" : "generic"} Cap'n Proto with state and status.changed events`, async () => {
+for (const [bindings, denied] of [[undefined, false], [airconBindings, false], [airconBindings, true]] as const) {
+  test(`aircon serves the api target over ${bindings ? "typed" : "generic"}${denied ? " denied" : ""} Cap'n Proto with state and status.changed events`, async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
-        const served = yield* NodeCapnp.serve(aircon, Layer.fresh(unitLayer), {
+        const probe = probeAccess(resolveScopes.admin);
+        const app = { ...aircon, resolveScopes: probe.resolveScopes, guards: { ...aircon.guards, ...probe.guards } };
+        const served = yield* NodeCapnp.serve(app, denied ? makeUnitLayer({ adminToken: "admin" }) : Layer.fresh(unitLayer), {
           target: "api",
           bindings, mode: "direct",
           hostname: "127.0.0.1",
@@ -341,6 +345,11 @@ for (const bindings of [undefined, airconBindings]) {
           bindings, mode: "direct",
         });
         yield* Effect.promise(async () => {
+          probe.check(0);
+          if (denied) {
+            await assertDeniedTypedSession(client);
+            return probe.check(1);
+          }
           const initial = await client.invoke("aircon.status.get", {});
           assert.deepEqual(initial, { ok: true, value: OFF });
 

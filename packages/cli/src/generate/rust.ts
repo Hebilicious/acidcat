@@ -179,6 +179,7 @@ function rustTypes(
 
 const metadataCalls = (id: string, metadata: JsonObject): string[] =>
   collectMetadataCalls(id, "rust", metadata, {
+    access: (value) => `.access(${jsonMacro(value, "        ")})`,
     audience: (targets) => `.audience([${targets.map((target) => rustString(target)).join(", ")}])`,
     readOnly: () => ".read_only()",
     destructive: (value) => `.destructive(${value})`,
@@ -278,6 +279,21 @@ export function generateRust(catalog: CatalogDocument, options?: GenerateOptions
   blocks.push(`pub fn declarations<C>() -> acid_cat_core::Declarations<C> {\n${chain("acid_cat_core::Declarations::new()", listed)}\n}`);
 
   const settings: string[] = [];
+  if (scoped.scopes?.length === 0) settings.push(".scopes(std::iter::empty::<&str>())");
+  if (scoped.scopes !== undefined && scoped.scopes.length > 0) {
+    const field = uniqueNames([]);
+    const names = scoped.scopes.map((scope) => [scope, identifier(field(snakeCase(scope)))] as const);
+    const fields = names.map(([, name]) => `    pub ${name}: acid_cat_core::Guard<C>,`);
+    const calls = names.map(([scope, name]) => `            .scope(${rustString(scope)}, move |ctx| (self.${name})(ctx))`);
+    blocks.push(`pub struct Scopes<C> {\n${fields.join("\n")}\n}`);
+    blocks.push(`impl<C: Send + Sync + 'static> Scopes<C> {
+    pub fn apply(self, app: acid_cat_core::App<C>) -> acid_cat_core::App<C> {
+        app
+${calls.join("\n")}
+    }
+}`);
+    settings.push(`.scopes([${scoped.scopes.map(rustString).join(", ")}])`);
+  }
   if (typeof application.title === "string") settings.push(`.title(${rustString(application.title)})`);
   if (typeof application.description === "string") settings.push(`.description(${rustString(application.description)})`);
   for (const [target, value] of Object.entries(scoped.targets)) {

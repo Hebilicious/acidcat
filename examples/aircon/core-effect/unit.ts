@@ -99,16 +99,22 @@ export const statusRestore = Capability.make({
   run: ({ status: { power, mode, fan, targetCelsius } }) => change((state) => ({ ...state, power, mode, fan, targetCelsius })),
 });
 
+const requireAdmin = (purpose: string) => (services: Context.Context<Unit>) => {
+  const { adminToken } = Context.get(services, Unit);
+  if (adminToken === undefined) return undefined;
+  const role = Option.getOrUndefined(Context.getOption(services, RequestAuth))?.role;
+  if (role === undefined) return callFailure("unauthenticated", `Authentication required${purpose}.`);
+  return role === adminToken ? undefined : callFailure("forbidden", `Admin token required${purpose}.`);
+};
+
+export const resolveScopes: catalog.Scopes<Context.Context<Unit>> = { admin: requireAdmin("") };
+
 export const powerSet = Capability.make({
   ...catalog.airconPowerSet,
   run: ({ on }) =>
     Effect.gen(function* () {
       const unit = yield* Unit;
       if (unit.adminToken !== undefined) {
-        const auth = yield* Effect.serviceOption(RequestAuth);
-        const role = Option.isSome(auth) ? auth.value.role : undefined;
-        if (role === undefined) return yield* new Session.CallFailed(callFailure("unauthenticated", "Authentication required to change power."));
-        if (role !== unit.adminToken) return yield* new Session.CallFailed(callFailure("forbidden", "Admin token required to change power."));
         if (unit.powerLimit !== undefined) {
           const used = yield* Ref.get(unit.powerChanges);
           if (used >= unit.powerLimit) {
@@ -209,6 +215,8 @@ export const statusChanged = Event.make({
 
 export const unitApp: App.App<Unit> = App.make({
   ...catalog.application,
+  resolveScopes,
+  guards: { [powerSet.id]: [requireAdmin(" to change power")] },
   capabilities: [statusGet, statusReport, statusRestore, readingsList, diagnosticsAttach, diagnosticsCapture, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

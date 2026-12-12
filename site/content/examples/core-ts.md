@@ -30,3 +30,7 @@ The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, whi
 See [Serve with the TypeScript core](/docs/guides/serve-with-core-ts/).
 
 The Cap'n Proto tests also use the generated `ApiService` directly. Import the generated JSON and pass `{ bindings, mode: "direct", target: "api" }` to both `serveCapnp` and `connectCapnp`.
+
+## Scopes and guards
+
+With `AIRCON_ADMIN_TOKEN` set, the `admin` scope protects `aircon.schedule.set` and `aircon.status.changed`. The power tool stays visible. Its guard checks the caller on each call and the handler limits power changes.

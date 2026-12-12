@@ -27,6 +27,7 @@ type Capability struct {
 	Description string
 	// Audience lists the targets the capability is offered to. Empty means no target.
 	Audience []string
+	Access   any
 	// Input must describe an object. Nil means an empty object.
 	Input Schema
 	// Output describes a successful call's value. Nil means null.
@@ -50,6 +51,7 @@ type Event struct {
 	Description string
 	// Audience lists the targets the event is offered to. Empty means no target.
 	Audience []string
+	Access   any
 	// Input is the input schema of a subscription, for example a filter. It must describe an object. Nil means an
 	// empty object.
 	Input Schema
@@ -70,6 +72,7 @@ type named[T any] struct {
 }
 
 type Catalog struct {
+	scopes       []string
 	title        string
 	description  string
 	targets      []named[Target]
@@ -81,6 +84,11 @@ type Catalog struct {
 
 func New(title, description string) *Catalog {
 	return &Catalog{title: title, description: description}
+}
+
+func (c *Catalog) Scopes(names ...string) *Catalog {
+	c.scopes = append([]string{}, names...)
+	return c
 }
 
 func (c *Catalog) Target(name string, target Target) *Catalog {
@@ -390,6 +398,9 @@ func (c *Catalog) Render() (string, error) {
 		targets[t.name] = target
 	}
 	document["targets"] = targets
+	if c.scopes != nil {
+		document["scopes"] = c.scopes
+	}
 
 	if len(c.types) > 0 {
 		types := map[string]any{}
@@ -403,6 +414,9 @@ func (c *Catalog) Render() (string, error) {
 	for _, entry := range c.capabilities {
 		capability := entry.value
 		out := map[string]any{"description": capability.Description, "audience": orEmpty(capability.Audience)}
+		if capability.Access != nil {
+			out["access"] = capability.Access
+		}
 		for key, schema := range map[string]Schema{"input": capability.Input, "output": capability.Output, "state": capability.State} {
 			if schema != nil {
 				out[key] = schema
@@ -429,6 +443,9 @@ func (c *Catalog) Render() (string, error) {
 		for _, entry := range c.events {
 			event := entry.value
 			out := map[string]any{"description": event.Description, "audience": orEmpty(event.Audience)}
+			if event.Access != nil {
+				out["access"] = event.Access
+			}
 			for key, schema := range map[string]Schema{"input": event.Input, "payload": event.Payload} {
 				if schema != nil {
 					out[key] = schema

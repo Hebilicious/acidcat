@@ -15,6 +15,25 @@ import { connectCapnp } from "@acid-cat/core-ts/node-capnp";
 import { withId } from "../../../test-support/with-id.ts";
 import { runCommand } from "./run.ts";
 
+export function probeAccess<C>(admin: (context: C) => import("@acid-cat/spec-ts").CallFailure | undefined) {
+  let resolutions = 0;
+  let reached = 0;
+  const probe = () => { reached += 1; return undefined; };
+  return {
+    resolveScopes: { admin: (context: C) => { resolutions += 1; return admin(context); } },
+    guards: { "aircon.schedule.set": [probe], "aircon.status.changed": [probe] },
+    check: (expected: number) => {
+      assert.equal(resolutions, expected);
+      assert.equal(reached, 0);
+    },
+  };
+}
+
+export async function assertDeniedTypedSession(client: Awaited<ReturnType<typeof connectCapnp>>) {
+  assert.partialDeepStrictEqual(await client.invoke("aircon.schedule.set", { days: [] }), { kind: "unauthenticated" });
+  assert.partialDeepStrictEqual(await client.subscribe("aircon.status.changed"), { ok: false, failure: { kind: "unauthenticated" } });
+}
+
 export interface Serving {
   readonly url: string;
   readonly capnp?: string | undefined;
@@ -153,6 +172,13 @@ export async function assertMixedVisibilityHttpSurface(send: (request: Request) 
   assert.equal((await send(new Request(url))).status, 404);
   assert.equal((await send(new Request(url, { headers }))).status, 200);
 
+  const schedule = (token?: string) => send(new Request("http://localhost/api/capabilities/aircon.schedule.set", {
+    method: "POST", headers: { "Content-Type": "application/json", ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }) }, body: JSON.stringify({ days: [] }),
+  }));
+  assert.equal((await schedule()).status, 401);
+  assert.equal((await schedule("guest")).status, 403);
+  assert.equal((await schedule("admin-secret")).status, 200);
+
   const postPower = (token?: string) =>
     send(
       new Request("http://localhost/api/capabilities/aircon.power.set", {
@@ -195,7 +221,21 @@ export async function assertMixedVisibilityAuthAndRateLimit(context: TestContext
   assert.ok(server.capnp);
   const rpc = new URL(server.capnp);
   assert.equal(rpc.hostname, "127.0.0.1");
-  await using client = await connectCapnp({ host: rpc.hostname, port: Number(rpc.port), bearerToken: "admin-secret" });
+  const address = { host: rpc.hostname, port: Number(rpc.port) };
+  await using anonymous = await connectCapnp(address);
+  await using client = await connectCapnp({ ...address, bearerToken: "admin-secret" });
+  const schedule = "aircon.schedule.set";
+  const event = "aircon.status.changed";
+  const available = async (session: typeof client) => (await session.listCapabilities()).find(({ id }) => id === schedule)?.availability.available;
+  assert.equal(await available(anonymous), false);
+  assert.equal(await available(client), true);
+  assert.partialDeepStrictEqual(await anonymous.invoke(schedule, { days: [] }), { kind: "unauthenticated" });
+  assert.partialDeepStrictEqual(await anonymous.subscribe(event), { ok: false, failure: { kind: "unauthenticated" } });
+  assert.partialDeepStrictEqual(await client.invoke(schedule, { days: [] }), { ok: true });
+  const subscribed = await client.subscribe(event);
+  assert.ok(subscribed.ok);
+  await subscribed.cancel();
+  assert.equal(await available(anonymous), false);
   assert.partialDeepStrictEqual(await client.invoke("aircon.status.get", {}), { ok: true, value: { power: true } });
   assert.partialDeepStrictEqual(await client.invoke("aircon.power.set", { on: false }), { kind: "rate-limited" });
   assert.equal(await server.interrupt(), 0);

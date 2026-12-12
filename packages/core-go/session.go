@@ -54,6 +54,7 @@ type servedInSession[C any] struct {
 }
 
 type Session[C any] struct {
+	scopeCache    sync.Map
 	app           *Application[C]
 	target        string
 	context       C
@@ -160,6 +161,9 @@ func (s *Session[C]) Availability(id string) (Availability, bool) {
 	if !ok {
 		return Availability{}, false
 	}
+	if denied := s.checkAccess(served.capability.definition.access); denied != nil {
+		return Unavailable(denied.Message), true
+	}
 	if served.availability == nil {
 		return Available(), true
 	}
@@ -174,7 +178,7 @@ func (s *Session[C]) State(id string) *StateWatch {
 	if served.capability.definition.forward != nil {
 		return nil
 	}
-	if served.capability.definition.stateSource == nil {
+	if served.capability.definition.stateSource == nil || s.checkAccess(served.capability.definition.access) != nil {
 		return nil
 	}
 	return &StateWatch{source: served.capability.definition.stateSource(s.context), closing: s.closing}
@@ -190,6 +194,9 @@ func (s *Session[C]) StateValue(ctx context.Context, id string) (any, *CallFailu
 	served, ok := s.capabilities[id]
 	if !ok {
 		return nil, NewCallFailure(KindUnknownCapability, fmt.Sprintf("There is no capability %s.", id))
+	}
+	if denied := s.checkAccess(served.capability.definition.access); denied != nil {
+		return nil, denied
 	}
 	if served.capability.definition.forward != nil {
 		if served.capability.definition.stateSchema == nil && served.capability.definition.stateSource == nil {
@@ -245,6 +252,9 @@ func (s *Session[C]) Observe(ctx context.Context) (*CapabilityUpdates, *CallFail
 
 	for _, id := range s.capabilityIDs {
 		served := s.capabilities[id]
+		if s.checkAccess(served.capability.definition.access) != nil {
+			continue
+		}
 		if served.capability.definition.forward == nil {
 			if served.availability != nil {
 				availWatchers = append(availWatchers, served.availability.watch.Subscribe())
@@ -492,7 +502,7 @@ func (s *Session[C]) Capabilities(ctx context.Context) ([]CapabilityAvailability
 
 	for _, id := range s.capabilityIDs {
 		served := s.capabilities[id]
-		if served.capability.definition.forward == nil {
+		if served.capability.definition.forward == nil || s.checkAccess(served.capability.definition.access) != nil {
 			avail, _ := s.Availability(id)
 			listed = append(listed, CapabilityAvailability{ID: id, Availability: avail})
 			continue
@@ -558,6 +568,9 @@ func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 	served, ok := s.capabilities[id]
 	if !ok {
 		return CallFailureOutcome(NewCallFailure(KindUnknownCapability, fmt.Sprintf("There is no capability %s.", id)))
+	}
+	if denied := s.authorize(id, served.capability.definition.access); denied != nil {
+		return CallFailureOutcome(denied)
 	}
 	if served.capability.definition.forward == nil {
 		if avail, ok := s.Availability(id); ok && !avail.Available {
@@ -725,6 +738,9 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 	ev, ok := s.events[id]
 	if !ok {
 		return eventSource{}, nil, NewCallFailure(KindUnknownCapability, fmt.Sprintf("There is no event %s.", id))
+	}
+	if denied := s.authorize(id, ev.definition.access); denied != nil {
+		return eventSource{}, nil, denied
 	}
 	var maxAgeMs *uint64
 	if options.MaxAgeMs != nil {

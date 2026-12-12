@@ -44,7 +44,12 @@ export function declarationsBlock({ declarations }: Declarations): string {
   return `export const declarations = {\n${members.join("\n")}\n} as const;`;
 }
 
-export const applicationBlock = ({ application }: Declarations): string => `export const application = ${literal(application, 2)} as const;`;
+export const applicationBlock = ({ application }: Declarations): string => {
+  const declaration = `export const application = ${literal(application, 2)} as const;`;
+  return application.scopes === undefined ? declaration : `${declaration}
+
+export type Scopes<Context> = { readonly [Name in typeof application.scopes[number]]: (context: Context) => import("@acid-cat/spec-ts").CallFailure | undefined };`;
+};
 
 export const sourceOf = (imports: readonly string[], blocks: readonly (string | undefined)[]): string =>
   [...(imports.length > 0 ? [imports.join("\n")] : []), ...blocks.filter((block) => block !== undefined)].join("\n\n") + "\n";

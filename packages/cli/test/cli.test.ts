@@ -12,6 +12,20 @@ import { check, targetCatalog, type Catalog } from "../src/catalog.ts";
 import { isObject, isStringArray } from "../src/json.ts";
 import { bundledProgram } from "./bundled-program.ts";
 
+test("strict catalog checks require explicit access and declared scopes at every depth", (t) => {
+  const file = join(tempDir(t, "cli-scopes-"), "scopes.acidcat.json");
+  const catalog = {
+    acidcat: "0.1", targets: {}, scopes: ["user"],
+    capabilities: { "test.get": { description: "Get a value." } },
+    events: { "test.changed": { description: "The value changed.", access: { all: ["user", { any: ["missing", "public"] }] } } },
+  };
+  writeFileSync(file, canonicalText(catalog));
+  assert.deepEqual(check(catalog).warnings, ["test.get: missing access", "test.changed: unknown scope missing"]);
+  assert.equal(runCli("check", "--strict", file).status, 1);
+  writeFileSync(file, canonicalText({ ...catalog, scopes: ["user", "missing"], capabilities: { "test.get": { description: "Get a value.", access: "public" } } }));
+  assert.equal(runCli("check", "--strict", file).status, 0);
+});
+
 interface CheckCase {
   readonly name: string;
   readonly document: unknown;

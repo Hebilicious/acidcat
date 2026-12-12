@@ -2,6 +2,7 @@ import { Catalog, type Schema } from "@acid-cat/catalog";
 
 export function airconCatalog(): Catalog {
   const catalog = new Catalog({
+    scopes: ["admin"],
     title: "Living-room air conditioner",
     description: "Control and monitor one split-unit air conditioner on the home network.",
   });
@@ -96,6 +97,7 @@ export function airconCatalog(): Catalog {
     .capability("aircon.status.get", {
       description: "Read the unit's power, mode, fan speed, target temperature and room temperature.",
       audience: everywhere,
+      access: "public",
       output: status,
       failures: { Offline: offline },
       readOnly: true,
@@ -104,11 +106,13 @@ export function airconCatalog(): Catalog {
     .capability("aircon.power.set", {
       description: "Turn the unit on or off.",
       audience: everywhere,
+      access: "public",
       ...setting("on", { type: "boolean", "x-mcp-header": "On" }),
     })
     .capability("aircon.mode.set", {
       description: "Choose how the unit runs.",
       audience: controls,
+      access: "public",
       ...setting("mode", mode),
       failures: {
         Offline: offline,
@@ -118,16 +122,19 @@ export function airconCatalog(): Catalog {
     .capability("aircon.temperature.set", {
       description: "Set the target temperature in degrees Celsius.",
       audience: controls,
+      access: "public",
       ...setting("celsius", { type: "number", minimum: 16, maximum: 31 }),
     })
     .capability("aircon.fan.set", {
       description: "Set the fan speed.",
       audience: controls,
+      access: "public",
       ...setting("speed", fanSpeed),
     })
     .capability("aircon.schedule.set", {
       description: "Turn the unit on at each given hour, on each given day. The default hour is 7.",
       audience: controls,
+      access: "admin",
       input: {
         type: "object",
         required: ["days"],
@@ -141,12 +148,14 @@ export function airconCatalog(): Catalog {
     .capability("aircon.status.export", {
       description: "Write the status to a JSON file. A cancelled call can still write the file.",
       audience: ["cli"],
+      access: "public",
       input: { type: "object", required: ["path"], properties: { path: { type: "string" } } },
       failures: { Offline: offline, WriteFailed: { type: "object" } },
     })
     .capability("aircon.status.report", {
       description: "Give the status as plain text, one setting on each line.",
       audience: ["cli", "api"],
+      access: "public",
       readOnly: true,
       output: { type: "string", contentMediaType: "text/plain" },
       failures: { Offline: offline },
@@ -154,11 +163,13 @@ export function airconCatalog(): Catalog {
     .capability("aircon.status.restore", {
       description: "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
       audience: ["cli", "api"],
+      access: "public",
       ...setting("status", status),
     })
     .capability("aircon.readings.list", {
       description: "List the readings of the unit, one each hour of the last day, the oldest first.",
       audience: controls,
+      access: "public",
       readOnly: true,
       input: {
         type: "object",
@@ -177,6 +188,7 @@ export function airconCatalog(): Catalog {
     .capability("aircon.diagnostics.attach", {
       description: "Attach a binary diagnostic bundle to the unit and return its metadata.",
       audience: controls,
+      access: "public",
       input: { type: "object", required: ["file"], properties: { file: attachmentHandle } },
       output: {
         type: "object",
@@ -193,6 +205,7 @@ export function airconCatalog(): Catalog {
     .capability("aircon.diagnostics.capture", {
       description: "Capture a diagnostic snapshot as a retained attachment and return its handle.",
       audience: controls,
+      access: "public",
       readOnly: true,
       output: { type: "object", required: ["file"], properties: { file: attachmentHandle } },
       failures: { Offline: offline },
@@ -200,21 +213,25 @@ export function airconCatalog(): Catalog {
     .capability("aircon.server.run", {
       description: "Serve the unit to the command lines of other machines, until the program stops.",
       audience: ["cli"],
+      access: "public",
       input: { type: "object", properties: { capnp: listenPort, port: listenPort } },
     })
     .capability("aircon.mcp.serve", {
       description: "Serve the unit to one agent through standard input and output.",
       audience: ["cli"],
+      access: "public",
       input: { type: "object", properties: { textOnly: { type: "boolean" } } },
     })
     .capability("aircon.firmware.update", {
       description: "Install the latest firmware. The unit restarts and is offline for about a minute.",
       audience: ["app"],
+      access: "public",
       failures: { Offline: offline, UpToDate: { type: "object", required: ["version"], properties: { version: { type: "string" } } } },
     })
     .event("aircon.status.changed", {
       description: "The status of the unit changed.",
       audience: everywhere,
+      access: "admin",
       input: { type: "object", properties: {} },
       payload: status,
     });

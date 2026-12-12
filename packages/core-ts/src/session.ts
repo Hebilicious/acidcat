@@ -1,3 +1,4 @@
+import { authorization } from "@acid-cat/shared-ts/access";
 import { createSessionAttachmentRegistry, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { isServedFrom } from "@acid-cat/shared-ts/forward";
@@ -112,7 +113,7 @@ export interface Handle<Input = never, Value = unknown, Failure = unknown, State
   readonly audience: readonly string[];
   readonly availability: Observable<Availability>;
   /** The state of the capability, if it has one. Each value is a copy. */
-  readonly snapshot?: Observable<State>;
+  readonly snapshot?: Observable<State> | undefined;
   /** A call with an input that is already valid. A call failure rejects with a `CallFailureError`. */
   execute(input: Input, options?: { readonly signal?: AbortSignal | undefined }): Promise<Result<Value, Failure>>;
   /** A call with an input that is not trusted. A call failure rejects with a `CallFailureError`. */
@@ -444,6 +445,15 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     return observer;
   };
 
+  const authorize = authorization(app, options.context);
+  const gated = (capability: AnyCapability<Context>, source: Observable<Availability>): Observable<Availability> => {
+    if (app.scopes === undefined && capability.access === undefined) return source;
+    const getSnapshot = () => {
+      const failure = authorize(capability.access);
+      return failure === undefined ? source.getSnapshot() : unavailable(failure.message);
+    };
+    return { getSnapshot, subscribe: (listen) => source.subscribe(() => listen(getSnapshot())) };
+  };
   const served = new Map<string, Served<Context>>();
   for (const capability of app.capabilities) {
     if (!capability.audience.includes(options.target)) continue;
@@ -452,15 +462,17 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
       const observer = observerFor(capability.forwardedTo(options.context));
       observer?.register(capability.id, capability.state !== undefined);
       const availability = observer?.availability(capability.id) ?? always;
-      served.set(capability.id, { capability, availability, forwardedObserver: observer });
+      served.set(capability.id, { capability, availability: gated(capability, availability), forwardedObserver: observer });
       continue;
     }
     const availability = capability.availability?.(options.context) ?? always;
-    served.set(capability.id, { capability, availability });
+    served.set(capability.id, { capability, availability: gated(capability, availability) });
   }
 
   async function perform<T>(id: string, entry: Served<Context>, prepare: () => Promise<Prepared<Context, T>>, signal?: AbortSignal): Promise<T | CallFailure> {
     if (lifetime.signal.aborted || signal?.aborted) return callFailure("cancelled", "The call was cancelled.");
+    const denied = authorize(entry.capability.access, id);
+    if (denied !== undefined) return denied;
     if (entry.capability.forwardedTo === undefined) {
       const availability = entry.availability.getSnapshot();
       if (!availability.available) return callFailure("unavailable", availability.reason);
@@ -543,7 +555,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     const entry = served.get(capability.id);
     if (entry === undefined || !isServedFrom(entry.capability, capability)) return capabilityOutsideTarget(capability);
     const forwardedTo = entry.capability.forwardedTo;
-    const state =
+    const state = capability.state === undefined || authorize(entry.capability.access) !== undefined ? undefined :
       forwardedTo === undefined
         ? capability.state?.source?.(options.context)
         : capability.state !== undefined && entry.forwardedObserver !== undefined
@@ -613,7 +625,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
       description: capability.description,
       audience: [options.target],
       availability,
-      ...(state === undefined ? {} : { snapshot: detached(state) }),
+      get snapshot() { return state === undefined || authorize(capability.access) !== undefined ? undefined : detached(state); },
       execute: invokeExternal,
       invokeExternal,
     });
@@ -636,6 +648,8 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     const { signal } = subscribeOptions;
     const cancelled = () => lifetime.signal.aborted || signal?.aborted === true;
     if (cancelled()) return callFailure("cancelled", "The subscription was cancelled.");
+    const denied = authorize(servedEvents.get(id)?.access, id);
+    if (denied !== undefined) return denied;
     if (!isMaxAgeMs(subscribeOptions.maxAgeMs)) return callFailure("invalid-input", INVALID_MAX_AGE);
     let prepared;
     try {
@@ -751,7 +765,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     const asked = new Map<Provider, Promise<ReadonlyMap<string, Availability> | CallFailure>>();
     const listed = new Map<string, Availability>();
     for (const [id, { capability, availability }] of served) {
-      if (capability.forwardedTo === undefined) {
+      if (capability.forwardedTo === undefined || authorize(capability.access) !== undefined) {
         listed.set(id, availability.getSnapshot());
         continue;
       }
@@ -772,6 +786,8 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     if (lifetime.signal.aborted || stateOptions.signal?.aborted === true) return callFailure("cancelled", "The call was cancelled.");
     const entry = served.get(id);
     if (entry === undefined) return callFailure("unknown-capability", `There is no capability ${id}.`);
+    const denied = authorize(entry.capability.access);
+    if (denied !== undefined) return denied;
     if (entry.capability.forwardedTo !== undefined) {
       if (entry.capability.state === undefined) return callFailure("unknown-capability", `There is no state for capability ${id}.`);
       const provider = entry.capability.forwardedTo(options.context);

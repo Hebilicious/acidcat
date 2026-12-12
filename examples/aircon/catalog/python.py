@@ -10,6 +10,7 @@ from acid_cat_catalog import Catalog, Schema
 
 def aircon_catalog() -> Catalog:
     catalog = Catalog(
+        scopes=["admin"],
         title="Living-room air conditioner",
         description="Control and monitor one split-unit air conditioner on the home network.",
     )
@@ -112,6 +113,7 @@ def aircon_catalog() -> Catalog:
         "aircon.status.get",
         description="Read the unit's power, mode, fan speed, target temperature and room temperature.",
         audience=everywhere,
+        access="public",
         output=status,
         failures={"Offline": offline},
         read_only=True,
@@ -121,6 +123,7 @@ def aircon_catalog() -> Catalog:
         "aircon.power.set",
         description="Turn the unit on or off.",
         audience=everywhere,
+        access="public",
         input=setting("on", {"type": "boolean", "x-mcp-header": "On"}),
         failures={"Offline": offline},
         destructive=True,
@@ -130,6 +133,7 @@ def aircon_catalog() -> Catalog:
         "aircon.mode.set",
         description="Choose how the unit runs.",
         audience=controls,
+        access="public",
         input=setting("mode", mode),
         failures={
             "Offline": offline,
@@ -142,6 +146,7 @@ def aircon_catalog() -> Catalog:
         "aircon.temperature.set",
         description="Set the target temperature in degrees Celsius.",
         audience=controls,
+        access="public",
         input=setting("celsius", {"type": "number", "minimum": 16, "maximum": 31}),
         failures={"Offline": offline},
         destructive=True,
@@ -151,6 +156,7 @@ def aircon_catalog() -> Catalog:
         "aircon.fan.set",
         description="Set the fan speed.",
         audience=controls,
+        access="public",
         input=setting("speed", fan_speed),
         failures={"Offline": offline},
         destructive=True,
@@ -160,6 +166,7 @@ def aircon_catalog() -> Catalog:
         "aircon.schedule.set",
         description="Turn the unit on at each given hour, on each given day. The default hour is 7.",
         audience=controls,
+        access="admin",
         input={
             "type": "object",
             "required": ["days"],
@@ -174,6 +181,7 @@ def aircon_catalog() -> Catalog:
         "aircon.status.export",
         description="Write the status to a JSON file. A cancelled call can still write the file.",
         audience=["cli"],
+        access="public",
         input={"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}},
         failures={"Offline": offline, "WriteFailed": {"type": "object"}},
     )
@@ -181,6 +189,7 @@ def aircon_catalog() -> Catalog:
         "aircon.status.report",
         description="Give the status as plain text, one setting on each line.",
         audience=["cli", "api"],
+        access="public",
         read_only=True,
         output={"type": "string", "contentMediaType": "text/plain"},
         failures={"Offline": offline},
@@ -189,6 +198,7 @@ def aircon_catalog() -> Catalog:
         "aircon.status.restore",
         description="Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
         audience=["cli", "api"],
+        access="public",
         input=setting("status", status),
         failures={"Offline": offline},
         destructive=True,
@@ -198,6 +208,7 @@ def aircon_catalog() -> Catalog:
         "aircon.readings.list",
         description="List the readings of the unit, one each hour of the last day, the oldest first.",
         audience=controls,
+        access="public",
         read_only=True,
         input={
             "type": "object",
@@ -217,6 +228,7 @@ def aircon_catalog() -> Catalog:
         "aircon.diagnostics.attach",
         description="Attach a binary diagnostic bundle to the unit and return its metadata.",
         audience=controls,
+        access="public",
         input={"type": "object", "required": ["file"], "properties": {"file": attachment_handle}},
         output={
             "type": "object",
@@ -234,6 +246,7 @@ def aircon_catalog() -> Catalog:
         "aircon.diagnostics.capture",
         description="Capture a diagnostic snapshot as a retained attachment and return its handle.",
         audience=controls,
+        access="public",
         read_only=True,
         output={"type": "object", "required": ["file"], "properties": {"file": attachment_handle}},
         failures={"Offline": offline},
@@ -242,24 +255,28 @@ def aircon_catalog() -> Catalog:
         "aircon.server.run",
         description="Serve the unit to the command lines of other machines, until the program stops.",
         audience=["cli"],
+        access="public",
         input={"type": "object", "properties": {"capnp": listen_port, "port": listen_port}},
     )
     catalog.capability(
         "aircon.mcp.serve",
         description="Serve the unit to one agent through standard input and output.",
         audience=["cli"],
+        access="public",
         input={"type": "object", "properties": {"textOnly": {"type": "boolean"}}},
     )
     catalog.capability(
         "aircon.firmware.update",
         description="Install the latest firmware. The unit restarts and is offline for about a minute.",
         audience=["app"],
+        access="public",
         failures={"Offline": offline, "UpToDate": {"type": "object", "required": ["version"], "properties": {"version": {"type": "string"}}}},
     )
     catalog.event(
         "aircon.status.changed",
         description="The status of the unit changed.",
         audience=everywhere,
+        access="admin",
         input={"type": "object", "properties": {}},
         payload=status,
     )

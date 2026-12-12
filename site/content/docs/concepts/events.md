@@ -9,6 +9,10 @@ An **event** is a kind of thing that happens in the application, and that client
 
 Use an event when clients must know about a change as it happens. Use a capability for a call that gives one result.
 
+## Access
+
+An event uses the same access expressions as a capability. The session checks access and runs the guards before it opens the source.
+
 ## Declare an event
 
 <CatalogExample event="aircon.status.changed" />

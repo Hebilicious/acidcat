@@ -13,3 +13,7 @@ The `build` task of each of these packages bundles the modules that it imports i
 The package is in the npm group of `linked-versions` in [`release-please-config.json`](../../release-please-config.json), so that a change to it alone releases the packages that bundle it. release-please gives it a version and a GitHub release, but no workflow publishes it.
 
 `moon run npm-install` installs the packed npm packages into a new project, and fails when an installed file names this package, or when a file cannot be imported or type-checked there.
+
+## Access
+
+The two TypeScript cores use `authorization` to evaluate access and run guards. Each session owns its cache.

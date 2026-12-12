@@ -328,6 +328,7 @@ export type AirconStatusChangedInput = typeof AirconStatusChangedInput.Type;
 export const airconDiagnosticsAttach = {
   id: "aircon.diagnostics.attach",
   "description": "Attach a binary diagnostic bundle to the unit and return its metadata.",
+  "access": "public",
   "audience": ["app","cli","mcp","api"],
   input: AirconDiagnosticsAttachInput,
   output: AirconDiagnosticsAttachOutput,
@@ -337,6 +338,7 @@ export const airconDiagnosticsAttach = {
 export const airconDiagnosticsCapture = {
   id: "aircon.diagnostics.capture",
   "description": "Capture a diagnostic snapshot as a retained attachment and return its handle.",
+  "access": "public",
   "readOnly": true,
   "audience": ["app","cli","mcp","api"],
   output: AirconDiagnosticsCaptureOutput,
@@ -346,6 +348,7 @@ export const airconDiagnosticsCapture = {
 export const airconFanSet = {
   id: "aircon.fan.set",
   "description": "Set the fan speed.",
+  "access": "public",
   "destructive": true,
   "idempotent": true,
   "audience": ["app","cli","mcp","api"],
@@ -356,6 +359,7 @@ export const airconFanSet = {
 export const airconFirmwareUpdate = {
   id: "aircon.firmware.update",
   "description": "Install the latest firmware. The unit restarts and is offline for about a minute.",
+  "access": "public",
   "audience": ["app"],
   failures: [FailureOffline, FailureUpToDate],
 } as const;
@@ -363,6 +367,7 @@ export const airconFirmwareUpdate = {
 export const airconMcpServe = {
   id: "aircon.mcp.serve",
   "description": "Serve the unit to one agent through standard input and output.",
+  "access": "public",
   "audience": ["cli"],
   input: AirconMcpServeInput,
 } as const;
@@ -370,6 +375,7 @@ export const airconMcpServe = {
 export const airconModeSet = {
   id: "aircon.mode.set",
   "description": "Choose how the unit runs.",
+  "access": "public",
   "destructive": true,
   "idempotent": true,
   "audience": ["app","cli","mcp","api"],
@@ -380,6 +386,7 @@ export const airconModeSet = {
 export const airconPowerSet = {
   id: "aircon.power.set",
   "description": "Turn the unit on or off.",
+  "access": "public",
   "destructive": true,
   "idempotent": true,
   "audience": ["app","taskbar","cli","mcp","api"],
@@ -390,6 +397,7 @@ export const airconPowerSet = {
 export const airconReadingsList = {
   id: "aircon.readings.list",
   "description": "List the readings of the unit, one each hour of the last day, the oldest first.",
+  "access": "public",
   "readOnly": true,
   "audience": ["app","cli","mcp","api"],
   input: AirconReadingsListInput,
@@ -399,6 +407,7 @@ export const airconReadingsList = {
 export const airconScheduleSet = {
   id: "aircon.schedule.set",
   "description": "Turn the unit on at each given hour, on each given day. The default hour is 7.",
+  "access": "admin",
   "destructive": true,
   "idempotent": true,
   "audience": ["app","cli","mcp","api"],
@@ -410,6 +419,7 @@ export const airconScheduleSet = {
 export const airconServerRun = {
   id: "aircon.server.run",
   "description": "Serve the unit to the command lines of other machines, until the program stops.",
+  "access": "public",
   "audience": ["cli"],
   input: AirconServerRunInput,
 } as const;
@@ -417,6 +427,7 @@ export const airconServerRun = {
 export const airconStatusExport = {
   id: "aircon.status.export",
   "description": "Write the status to a JSON file. A cancelled call can still write the file.",
+  "access": "public",
   "audience": ["cli"],
   input: AirconStatusExportInput,
   failures: [FailureOffline, FailureWriteFailed],
@@ -425,6 +436,7 @@ export const airconStatusExport = {
 export const airconStatusGet = {
   id: "aircon.status.get",
   "description": "Read the unit's power, mode, fan speed, target temperature and room temperature.",
+  "access": "public",
   "readOnly": true,
   "audience": ["app","taskbar","cli","mcp","api"],
   output: Status,
@@ -435,6 +447,7 @@ export const airconStatusGet = {
 export const airconStatusReport = {
   id: "aircon.status.report",
   "description": "Give the status as plain text, one setting on each line.",
+  "access": "public",
   "readOnly": true,
   "audience": ["cli","api"],
   output: AirconStatusReportOutput,
@@ -444,6 +457,7 @@ export const airconStatusReport = {
 export const airconStatusRestore = {
   id: "aircon.status.restore",
   "description": "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
+  "access": "public",
   "destructive": true,
   "idempotent": true,
   "audience": ["cli","api"],
@@ -454,6 +468,7 @@ export const airconStatusRestore = {
 export const airconTemperatureSet = {
   id: "aircon.temperature.set",
   "description": "Set the target temperature in degrees Celsius.",
+  "access": "public",
   "destructive": true,
   "idempotent": true,
   "audience": ["app","cli","mcp","api"],
@@ -464,6 +479,7 @@ export const airconTemperatureSet = {
 export const airconStatusChanged = {
   id: "aircon.status.changed",
   "description": "The status of the unit changed.",
+  "access": "admin",
   "audience": ["app","taskbar","cli","mcp","api"],
   input: AirconStatusChangedInput,
   payload: Status,
@@ -587,5 +603,10 @@ export const application = {
       ],
       "description": "A desktop taskbar widget showing the status and a power toggle."
     }
-  }
+  },
+  "scopes": [
+    "admin"
+  ]
 } as const;
+
+export type Scopes<Context> = { readonly [Name in typeof application.scopes[number]]: (context: Context) => import("@acid-cat/spec-ts").CallFailure | undefined };

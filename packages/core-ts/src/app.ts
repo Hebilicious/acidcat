@@ -1,3 +1,5 @@
+import type { Authorization } from "@acid-cat/shared-ts/access";
+import type { Access } from "@acid-cat/spec-ts";
 import { canonicalText } from "@acid-cat/catalog";
 import type { CallAttachments } from "@acid-cat/shared-ts/attachments";
 import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/shared-ts/catalog";
@@ -48,6 +50,7 @@ export interface CapabilityParts<Context, Value, Failures, State, Id extends str
   readonly description: string;
   /** The targets that can use the capability. With no audience, no target can use it. */
   readonly audience: readonly string[];
+  readonly access?: Access | undefined;
   readonly readOnly?: boolean | undefined;
   /** `true` when a call can delete or overwrite something that a client can see, `false` when a call only adds. */
   readonly destructive?: boolean | undefined;
@@ -104,6 +107,7 @@ export interface AnyCapability<Context = never> {
   readonly id: string;
   readonly description: string;
   readonly audience: readonly string[];
+  readonly access?: Access | undefined;
   readonly readOnly?: boolean | undefined;
   readonly destructive?: boolean | undefined;
   readonly idempotent?: boolean | undefined;
@@ -213,6 +217,7 @@ export interface EventParts<Payload, Id extends string> {
   readonly description: string;
   /** The targets that can use the event. With no audience, no target can use it. */
   readonly audience: readonly string[];
+  readonly access?: Access | undefined;
   /** The schema of the `data` of each occurrence: an object schema. With no payload schema, the data is an empty object. */
   readonly payload?: StandardSchemaV1<unknown, Payload> | undefined;
 }
@@ -249,6 +254,7 @@ export interface AnyEventDefinition<Context = never> {
   readonly id: string;
   readonly description: string;
   readonly audience: readonly string[];
+  readonly access?: Access | undefined;
   readonly input?: StandardSchemaV1 | undefined;
   readonly payload?: StandardSchemaV1 | undefined;
   /** The provider of a forwarded event. The payload schema does not check its occurrences. */
@@ -336,7 +342,7 @@ export interface Target {
   readonly cli?: { readonly aliases: { readonly [name: string]: CliAlias } } | undefined;
 }
 
-export interface App<Context = unknown> {
+export interface App<Context = unknown> extends Authorization<Context> {
   readonly title?: string | undefined;
   readonly description?: string | undefined;
   readonly targets: { readonly [name: string]: Target };
@@ -445,6 +451,7 @@ function write(app: App<never>, toJsonSchema: ToJsonSchema | undefined): Catalog
     capabilities[capability.id] = {
       description: capability.description,
       audience: capability.audience,
+      ...(capability.access === undefined ? {} : { access: capability.access }),
       ...(capability.input === undefined ? {} : { input: objectInput(toJson(capability.input, "input", capability.id), types) }),
       ...(capability.output === undefined ? {} : { output: toJson(capability.output, "output", capability.id) }),
       ...(Object.keys(failures).length === 0 ? {} : { failures }),
@@ -461,6 +468,7 @@ function write(app: App<never>, toJsonSchema: ToJsonSchema | undefined): Catalog
     events[event.id] = {
       description: event.description,
       audience: event.audience,
+      ...(event.access === undefined ? {} : { access: event.access }),
       ...(event.input === undefined ? {} : { input: objectInput(toJson(event.input, "input", event.id), types) }),
       ...(event.payload === undefined ? {} : { payload: objectInput(toJson(event.payload, "output", event.id), types) }),
     };

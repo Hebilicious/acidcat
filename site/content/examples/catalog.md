@@ -20,3 +20,7 @@ moon run examples
 <CodeExplorer open="catalog/aircon.pkl" />
 
 See [Write a catalog](/docs/guides/write-a-catalog/) for each part of a catalog.
+
+## Access
+
+Declare `scopes` in the catalog. Set `access` on each capability and event to `"public"`, a scope name or a nested `all` or `any` expression. Run `acid-cat check --strict` to find missing access and unknown scopes.

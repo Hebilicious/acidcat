@@ -12,6 +12,12 @@ sidebar:
 
 The package needs Node.js 24 or later. Start with the [Quick start](/docs/quick-start/) if you have not used it before.
 
+## Scopes and guards
+
+Pass the generated `Scopes<Context>` as `resolveScopes` to `defineApp`. Set `guards` to a map from id to an array of checks. A check returns a `CallFailure` or `undefined`.
+
+The session resolves a scope on first use and keeps the result until the session closes. A denied capability is unavailable and absent from MCP tool lists. Return `unauthenticated` for missing credentials (HTTP 401) and `forbidden` for insufficient permission (HTTP 403). Guards run in order on every call or subscription. A call failure stops the chain before the handler runs.
+
 ## Write capabilities with a context
 
 A capability often needs a service from outside, such as the connection to the unit. Give its type one time with `capabilitiesFor<Context>()`, and give the same type to `defineApp<Context>`:

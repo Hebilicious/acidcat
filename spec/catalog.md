@@ -62,10 +62,19 @@ A source is better than JSON by hand because the JSON document is long, and it h
 | `acidcat` | Yes | The version of this specification: `"0.1"` |
 | `title` | No | A name for people |
 | `description` | No | What the application does |
+| `scopes` | No | Distinct scope names. See [Access](#access) |
 | `targets` | Yes | The targets, by name. See [Targets](#targets) |
 | `$defs` | No | The shared types, by name. See [Types](#types) |
 | `capabilities` | Yes | The capabilities, by id. See [Capabilities](#capabilities) |
 | `events` | No | The events, by id. See [Events](#events) |
+
+## Access
+
+A catalog can declare `scopes`, a list of distinct names. Each name has one or more ASCII letters, digits or characters from `._:-`. The name `public` is reserved.
+
+When a catalog declares `scopes`, give every capability and event an `access` expression. Use `"public"` for an operation that needs no scope. Use a declared name for one permission. Use `{"all": ["member", {"any": ["editor", "owner"]}]}` to require membership and either of two other permissions. Each list MUST have at least one expression. Without `scopes`, omitted access is public.
+
+`acid-cat check --strict` rejects missing access in a catalog with scopes and references to undeclared scopes. The [session](invocation.md#access-checks) enforces access.
 
 ## Targets
 
@@ -88,6 +97,7 @@ A **capability** is one operation that a client can do. Each key of `capabilitie
 | Member | Required | Value |
 | --- | --- | --- |
 | `description` | Yes | What the capability does. Write it for people and for agents |
+| `access` | No | The [access](#access) expression for this operation |
 | `audience` | No | The targets that can use the capability. Each entry MUST be a key of `targets`. If there is no audience, no target can use the capability |
 | `input` | No | The schema of the input. It MUST be an object: `"type": "object"`, or a `$ref` to a type that is an object. If there is no input schema, the input is an empty object. An input schema with `"properties": {}` takes no properties. An input schema with no `properties` member takes any object |
 | `output` | No | The schema of the value that a successful call returns. If there is no output schema, the value is `null` |
@@ -104,6 +114,7 @@ An **event** is a kind of thing that happens in the application, and that client
 | Member | Required | Value |
 | --- | --- | --- |
 | `description` | Yes | What happens, and when the provider sends an occurrence. Write it for people and for agents |
+| `access` | No | The [access](#access) expression for this operation |
 | `audience` | No | The targets that can use the event. Each entry MUST be a key of `targets`. If there is no audience, no target can use the event |
 | `input` | No | The schema of the input of a subscription, for example a filter. The rules for the input of a capability apply |
 | `payload` | No | The schema of the `data` of each occurrence. It MUST be an object: `"type": "object"`, or a `$ref` to a type that is an object. If there is no payload schema, the data is an empty object |
@@ -200,7 +211,7 @@ The `acidcat` member is the version of this specification. It is not the version
 
 The **canonical form** is the one correct text for a catalog. All tools and catalog libraries write the same bytes for the same catalog. A committed catalog SHOULD be in canonical form. `acid-cat format` writes this form.
 
-- **Member order.** The catalog: `acidcat`, `title`, `description`, `targets`, `$defs`, `capabilities`, `events`. A target: `surfaces`, `description`, `options`. A capability: `description`, `audience`, `input`, `output`, `failures`, `readOnly`, `destructive`, `idempotent`, `state`. An event: `description`, `audience`, `input`, `payload`. Other members come after these members, in sorted order.
+- **Member order.** The catalog: `acidcat`, `title`, `description`, `targets`, `scopes`, `$defs`, `capabilities`, `events`. A target: `surfaces`, `description`, `options`. A capability: `description`, `audience`, `access`, `input`, `output`, `failures`, `readOnly`, `destructive`, `idempotent`, `state`. An event: `description`, `audience`, `access`, `input`, `payload`. Other members come after these members, in sorted order.
 - **Sorted keys.** Sort the keys of `targets`, `$defs`, `capabilities`, `events` and `failures`. Sort the keys of all objects in schemas and in `options`, at all levels. Sort by Unicode code point. Do not sort arrays.
 - **Values.** Write strings and numbers as `JSON.stringify` in ECMAScript writes them. For example: `16`, `0.5`, `1e-7`, `1e+21`. Escape only `"`, `\` and control characters.
 - **Layout.** Use UTF-8. Indent with two spaces. Put each member and each item on its own line. Write an empty object as `{}` and an empty array as `[]`. End the text with one line feed.

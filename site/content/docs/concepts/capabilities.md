@@ -7,6 +7,10 @@ sidebar:
 
 A **capability** is one operation that a client can do, for example `aircon.power.set`. One call to a capability is an **invocation**: an id and an input go in, and one outcome comes out.
 
+## Access
+
+The session resolves a scope on first use and keeps the result until the session closes. A denied capability is unavailable and absent from MCP tool lists. Return `unauthenticated` for missing credentials (HTTP 401) and `forbidden` for insufficient permission (HTTP 403). Guards run in order on every call or subscription. A call failure stops the chain before the handler runs.
+
 ## Anatomy of a capability
 
 This is `aircon.mode.set` from the air conditioner, in each source and in the JSON that each source writes:

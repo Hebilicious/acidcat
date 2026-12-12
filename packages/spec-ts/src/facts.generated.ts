@@ -40,6 +40,7 @@ export const CLI_RESUME_FLAGS = ["cursor", "max-age-ms"] as const;
 
 export const KEEPALIVE_MS = 15000;
 
+export const PUBLIC_ACCESS = "public";
 export const MISSING_CAPABILITY_MESSAGE = "The server does not serve this capability.";
 export const INTERRUPT_GRACE_MS = 1000;
 

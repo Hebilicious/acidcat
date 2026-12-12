@@ -37,6 +37,8 @@ Every document uses these terms with these meanings.
 | **Catalog** | The JSON document that lists an application's capabilities, events and targets. See [Catalog](catalog.md) |
 | **Capability** | One operation that a client can do, for example `aircon.power.set` |
 | **Event** | A kind of thing that happens in the application and that clients can follow, for example `aircon.status.changed`. See [Events](events.md) |
+| **Scope** | A named permission that the application checks with the context of a session |
+| **Guard** | A check that can stop a call or subscription before the provider starts |
 | **Id** | The name of a capability or an event: segments with dots between them. Each surface makes its names from the id, for example a command or a tool name |
 | **Namespace** | The first segment of an id |
 | **Failure** | A result that says why a capability did not do the operation, for example `Offline` |

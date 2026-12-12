@@ -15,7 +15,7 @@ func airconCatalog() *catalog.Catalog {
 		"Control and monitor one split-unit air conditioner on the home network.",
 	)
 
-	c.
+	c.Scopes("admin").
 		Target("app", catalog.Target{
 			Description: "The phone, desktop and web apps that people use.",
 			Surfaces:    []string{"typescript", "rust", "go", "webmcp", "acme:swift", "acme:kotlin"},
@@ -100,6 +100,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.status.get", catalog.Capability{
 			Description: "Read the unit's power, mode, fan speed, target temperature and room temperature.",
 			Audience:    everywhere,
+			Access:      "public",
 			Output:      status,
 			Failures:    offlineOnly,
 			ReadOnly:    true,
@@ -108,6 +109,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.power.set", catalog.Capability{
 			Description: "Turn the unit on or off.",
 			Audience:    everywhere,
+			Access:      "public",
 			Input:       setting("on", schema{"type": "boolean", "x-mcp-header": "On"}),
 			Failures:    offlineOnly,
 			Destructive: new(true),
@@ -116,6 +118,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.mode.set", catalog.Capability{
 			Description: "Choose how the unit runs.",
 			Audience:    controls,
+			Access:      "public",
 			Input:       setting("mode", mode),
 			Failures: map[string]schema{
 				"Offline":    offline,
@@ -127,6 +130,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.temperature.set", catalog.Capability{
 			Description: "Set the target temperature in degrees Celsius.",
 			Audience:    controls,
+			Access:      "public",
 			Input:       setting("celsius", schema{"type": "number", "minimum": 16, "maximum": 31}),
 			Failures:    offlineOnly,
 			Destructive: new(true),
@@ -135,6 +139,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.fan.set", catalog.Capability{
 			Description: "Set the fan speed.",
 			Audience:    controls,
+			Access:      "public",
 			Input:       setting("speed", fanSpeed),
 			Failures:    offlineOnly,
 			Destructive: new(true),
@@ -143,6 +148,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.schedule.set", catalog.Capability{
 			Description: "Turn the unit on at each given hour, on each given day. The default hour is 7.",
 			Audience:    controls,
+			Access:      "admin",
 			Input: schema{
 				"type":     "object",
 				"required": []any{"days"},
@@ -159,12 +165,14 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.status.export", catalog.Capability{
 			Description: "Write the status to a JSON file. A cancelled call can still write the file.",
 			Audience:    []string{"cli"},
+			Access:      "public",
 			Input:       schema{"type": "object", "required": []any{"path"}, "properties": schema{"path": schema{"type": "string"}}},
 			Failures:    map[string]schema{"Offline": offline, "WriteFailed": {"type": "object"}},
 		}).
 		Capability("aircon.status.report", catalog.Capability{
 			Description: "Give the status as plain text, one setting on each line.",
 			Audience:    []string{"cli", "api"},
+			Access:      "public",
 			ReadOnly:    true,
 			Output:      schema{"type": "string", "contentMediaType": "text/plain"},
 			Failures:    map[string]schema{"Offline": offline},
@@ -172,6 +180,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.status.restore", catalog.Capability{
 			Description: "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.",
 			Audience:    []string{"cli", "api"},
+			Access:      "public",
 			Input:       setting("status", status),
 			Failures:    offlineOnly,
 			Destructive: new(true),
@@ -180,6 +189,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.readings.list", catalog.Capability{
 			Description: "List the readings of the unit, one each hour of the last day, the oldest first.",
 			Audience:    controls,
+			Access:      "public",
 			ReadOnly:    true,
 			Input: schema{"type": "object", "properties": schema{
 				"limit":  schema{"type": "integer", "minimum": 1, "maximum": 10},
@@ -198,6 +208,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.diagnostics.attach", catalog.Capability{
 			Description: "Attach a binary diagnostic bundle to the unit and return its metadata.",
 			Audience:    controls,
+			Access:      "public",
 			Input:       schema{"type": "object", "required": []any{"file"}, "properties": schema{"file": attachmentHandle}},
 			Output: schema{
 				"type":     "object",
@@ -214,6 +225,7 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.diagnostics.capture", catalog.Capability{
 			Description: "Capture a diagnostic snapshot as a retained attachment and return its handle.",
 			Audience:    controls,
+			Access:      "public",
 			ReadOnly:    true,
 			Output:      schema{"type": "object", "required": []any{"file"}, "properties": schema{"file": attachmentHandle}},
 			Failures:    offlineOnly,
@@ -221,16 +233,19 @@ func airconCatalog() *catalog.Catalog {
 		Capability("aircon.server.run", catalog.Capability{
 			Description: "Serve the unit to the command lines of other machines, until the program stops.",
 			Audience:    []string{"cli"},
+			Access:      "public",
 			Input:       schema{"type": "object", "properties": schema{"capnp": listenPort, "port": listenPort}},
 		}).
 		Capability("aircon.mcp.serve", catalog.Capability{
 			Description: "Serve the unit to one agent through standard input and output.",
 			Audience:    []string{"cli"},
+			Access:      "public",
 			Input:       schema{"type": "object", "properties": schema{"textOnly": schema{"type": "boolean"}}},
 		}).
 		Capability("aircon.firmware.update", catalog.Capability{
 			Description: "Install the latest firmware. The unit restarts and is offline for about a minute.",
 			Audience:    []string{"app"},
+			Access:      "public",
 			Failures: map[string]schema{
 				"Offline":  offline,
 				"UpToDate": {"type": "object", "required": []any{"version"}, "properties": schema{"version": schema{"type": "string"}}},
@@ -239,6 +254,7 @@ func airconCatalog() *catalog.Catalog {
 		Event("aircon.status.changed", catalog.Event{
 			Description: "The status of the unit changed.",
 			Audience:    everywhere,
+			Access:      "admin",
 			Input:       schema{"type": "object", "properties": schema{}},
 			Payload:     status,
 		})

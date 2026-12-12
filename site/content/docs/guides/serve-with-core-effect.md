@@ -16,6 +16,12 @@ sidebar:
 
 `effect` (version 4) and `@effect/platform-node` are peer dependencies, so the application and the core share one Effect.
 
+## Scopes and guards
+
+Give `App.make` the generated `Scopes<Context.Context<Services>>` as `resolveScopes`. Set `guards` to a map from id to an array of checks. Each check reads the session services and returns a `CallFailure` or `undefined`.
+
+The session resolves a scope on first use and keeps the result until the session closes. A denied capability is unavailable and absent from MCP tool lists. Return `unauthenticated` for missing credentials (HTTP 401) and `forbidden` for insufficient permission (HTTP 403). Guards run in order on every call or subscription. A call failure stops the chain before the handler runs.
+
 ## A first command line
 
 ```ts title="greeter.ts"

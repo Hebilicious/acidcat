@@ -13,6 +13,10 @@ The **catalog** is the contract of an application. It is one JSON document that 
 
 Each application has one catalog. Every surface comes from it.
 
+## Access
+
+Declare `scopes` in the catalog. Set `access` on each capability and event to `"public"`, a scope name or a nested `all` or `any` expression. Run `acid-cat check --strict` to find missing access and unknown scopes.
+
 ## The top of a catalog
 
 A catalog starts with the members that describe the catalog itself. This is the start of the catalog of the air conditioner, in each source and in the JSON that each source writes:

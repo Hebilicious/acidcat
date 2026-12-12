@@ -59,6 +59,14 @@
       "additionalProperties": {
         "$ref": "#/$defs/event"
       }
+    },
+    "scopes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(?!public$)[A-Za-z0-9._:-]+$"
+      }
     }
   },
   "$defs": {
@@ -243,6 +251,9 @@
         },
         "state": {
           "$ref": "#/$defs/schema"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
         }
       }
     },
@@ -269,8 +280,51 @@
         },
         "payload": {
           "$ref": "#/$defs/objectSchema"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
         }
       }
+    },
+    "access": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "all"
+          ],
+          "properties": {
+            "all": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/access"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "any"
+          ],
+          "properties": {
+            "any": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/access"
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

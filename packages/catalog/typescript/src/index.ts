@@ -14,11 +14,14 @@ export interface TargetOptions {
   readonly options?: Schema;
 }
 
+export type Access = string | { readonly all: readonly Access[] } | { readonly any: readonly Access[] };
+
 export interface CapabilityOptions {
   /** What the capability does for its caller, written for people and agents. */
   readonly description: string;
   /** The targets the capability is offered to. Empty means no target. */
   readonly audience?: readonly string[];
+  readonly access?: Access;
   /** The input schema. It must describe an object. Absent means an empty object. */
   readonly input?: SchemaSource;
   /** The schema of a successful call's value. Absent means `null`. */
@@ -40,6 +43,7 @@ export interface EventOptions {
   readonly description: string;
   /** The targets the event is offered to. Empty means no target. */
   readonly audience?: readonly string[];
+  readonly access?: Access;
   /** The input schema of a subscription, for example a filter. It must describe an object. Absent means an empty object. */
   readonly input?: SchemaSource;
   /** The schema of the data of each occurrence. It must describe an object. Absent means an empty object. */
@@ -54,6 +58,7 @@ const FILTERABLE_TYPES = new Set(["string", "integer", "number", "boolean"]);
 const WHERE_DESCRIPTION = "Each filter keeps the items whose field is or contains one of the values (op =), or none of the values (op !=).";
 
 export class Catalog {
+  readonly #scopes: readonly string[] | undefined;
   readonly #title: string | undefined;
   readonly #description: string | undefined;
   readonly #targets = new Map<string, TargetOptions>();
@@ -62,7 +67,8 @@ export class Catalog {
   readonly #capabilities = new Map<string, CapabilityOptions>();
   readonly #events = new Map<string, EventOptions>();
 
-  constructor(options: { readonly title?: string; readonly description?: string } = {}) {
+  constructor(options: { readonly scopes?: readonly string[]; readonly title?: string; readonly description?: string } = {}) {
+    this.#scopes = options.scopes;
     this.#title = options.title;
     this.#description = options.description;
   }
@@ -250,6 +256,7 @@ export class Catalog {
     return compact({
       acidcat: "0.1",
       title: this.#title,
+      scopes: this.#scopes,
       description: this.#description,
       targets: Object.fromEntries(
         [...this.#targets].map(([name, target]) => [
@@ -263,6 +270,7 @@ export class Catalog {
           id,
           compact({
             description: capability.description,
+            access: capability.access,
             audience: capability.audience ?? [],
             input: capability.input,
             output: capability.output,
@@ -280,7 +288,7 @@ export class Catalog {
           : Object.fromEntries(
               [...this.#events].map(([id, event]) => [
                 id,
-                compact({ description: event.description, audience: event.audience ?? [], input: event.input, payload: event.payload }),
+                compact({ description: event.description, access: event.access, audience: event.audience ?? [], input: event.input, payload: event.payload }),
               ]),
             ),
     });

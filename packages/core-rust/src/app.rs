@@ -257,6 +257,7 @@ pub struct Capability<C, I = (), O = (), F = NoFailure, X = NoInput> {
     id: String,
     description: String,
     audience: Vec<String>,
+    access: Option<Value>,
     read_only: bool,
     destructive: Option<bool>,
     idempotent: Option<bool>,
@@ -279,6 +280,7 @@ impl<C> Capability<C> {
             id: id.into(),
             description: description.into(),
             audience: Vec::new(),
+            access: None,
             read_only: false,
             destructive: None,
             idempotent: None,
@@ -303,6 +305,7 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
             id: self.id,
             description: self.description,
             audience: self.audience,
+            access: self.access,
             read_only: self.read_only,
             destructive: self.destructive,
             idempotent: self.idempotent,
@@ -330,6 +333,11 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
             }
             self.types.insert(name, schema);
         }
+    }
+
+    pub fn access(mut self, access: impl Into<Value>) -> Self {
+        self.access = Some(access.into());
+        self
     }
 
     /// The targets that can use the capability.
@@ -538,6 +546,7 @@ where
             id: self.id,
             description: self.description,
             audience: self.audience,
+            access: self.access,
             read_only: self.read_only,
             destructive: self.destructive,
             idempotent: self.idempotent,
@@ -589,6 +598,7 @@ pub struct CapabilityDefinition<C, X = NoInput, O = (), F = NoFailure> {
     pub(crate) id: String,
     pub(crate) description: String,
     pub(crate) audience: Vec<String>,
+    pub(crate) access: Option<Value>,
     pub(crate) read_only: bool,
     pub(crate) destructive: Option<bool>,
     pub(crate) idempotent: Option<bool>,
@@ -625,6 +635,7 @@ impl<C, X, O, F> CapabilityDefinition<C, X, O, F> {
             id: self.id,
             description: self.description,
             audience: self.audience,
+            access: self.access,
             read_only: self.read_only,
             destructive: self.destructive,
             idempotent: self.idempotent,
@@ -650,6 +661,7 @@ pub struct Event<C, I = (), P = NoPayload, X = NoInput> {
     id: String,
     description: String,
     audience: Vec<String>,
+    access: Option<Value>,
     input: Option<Value>,
     payload: Option<Value>,
     types: Map<String, Value>,
@@ -665,6 +677,7 @@ impl<C> Event<C> {
             id: id.into(),
             description: description.into(),
             audience: Vec::new(),
+            access: None,
             input: None,
             payload: None,
             types: Map::new(),
@@ -682,6 +695,7 @@ impl<C, I, P, X> Event<C, I, P, X> {
             id: self.id,
             description: self.description,
             audience: self.audience,
+            access: self.access,
             input: self.input,
             payload: self.payload,
             types: self.types,
@@ -702,6 +716,11 @@ impl<C, I, P, X> Event<C, I, P, X> {
             }
             self.types.insert(name, schema);
         }
+    }
+
+    pub fn access(mut self, access: impl Into<Value>) -> Self {
+        self.access = Some(access.into());
+        self
     }
 
     /// The targets that can follow the event.
@@ -806,6 +825,7 @@ where
             id: self.id,
             description: self.description,
             audience: self.audience,
+            access: self.access,
             input: self.input,
             payload: self.payload,
             types: self.types,
@@ -859,6 +879,7 @@ pub struct EventDefinition<C, X = NoInput, P = NoPayload> {
     pub(crate) id: String,
     pub(crate) description: String,
     pub(crate) audience: Vec<String>,
+    pub(crate) access: Option<Value>,
     pub(crate) input: Option<Value>,
     pub(crate) payload: Option<Value>,
     types: Map<String, Value>,
@@ -889,6 +910,7 @@ impl<C, X, P> EventDefinition<C, X, P> {
             id: self.id,
             description: self.description,
             audience: self.audience,
+            access: self.access,
             input: self.input,
             payload: self.payload,
             types: self.types,
@@ -950,6 +972,7 @@ impl<C> Declarations<C> {
 
 /// An application that is being declared. Finish it with [`App::build`].
 pub struct App<C> {
+    auth: crate::access::Authorization<C>,
     title: Option<String>,
     description: Option<String>,
     targets: Vec<(String, Target)>,
@@ -971,6 +994,7 @@ impl<C: Send + Sync + 'static> Default for App<C> {
 impl<C: Send + Sync + 'static> App<C> {
     pub fn new() -> Self {
         App {
+            auth: crate::access::Authorization::new(),
             title: None,
             description: None,
             targets: Vec::new(),
@@ -982,6 +1006,33 @@ impl<C: Send + Sync + 'static> App<C> {
             skills: Vec::new(),
             on_defect: None,
         }
+    }
+
+    pub fn scopes(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.auth.names = Some(names.into_iter().map(Into::into).collect());
+        self
+    }
+
+    pub fn scope(
+        mut self,
+        name: impl Into<String>,
+        resolve: impl Fn(&C) -> Result<(), CallFailure> + Send + Sync + 'static,
+    ) -> Self {
+        self.auth.scopes.insert(name.into(), Arc::new(resolve));
+        self
+    }
+
+    pub fn guard(
+        mut self,
+        id: impl Into<String>,
+        guard: impl Fn(&C) -> Result<(), CallFailure> + Send + Sync + 'static,
+    ) -> Self {
+        self.auth
+            .guards
+            .entry(id.into())
+            .or_default()
+            .push(Arc::new(guard));
+        self
     }
 
     pub fn title(mut self, title: impl Into<String>) -> Self {
@@ -1151,6 +1202,9 @@ impl<C: Send + Sync + 'static> App<C> {
 
         let mut document =
             catalog::Catalog::new(self.title.as_deref(), self.description.as_deref());
+        if let Some(names) = &self.auth.names {
+            document.scopes(names.clone());
+        }
         for (name, target) in &self.targets {
             document.target(name, target.clone());
         }
@@ -1163,6 +1217,7 @@ impl<C: Send + Sync + 'static> App<C> {
                 catalog::Capability {
                     description: capability.description.clone(),
                     audience: capability.audience.clone(),
+                    access: capability.access.clone(),
                     input: capability.input.clone(),
                     output: capability.output.clone(),
                     failures: capability.failures.clone(),
@@ -1179,6 +1234,7 @@ impl<C: Send + Sync + 'static> App<C> {
                 catalog::Event {
                     description: event.description.clone(),
                     audience: event.audience.clone(),
+                    access: event.access.clone(),
                     input: event.input.clone(),
                     payload: event.payload.clone(),
                 },
@@ -1268,6 +1324,7 @@ impl<C: Send + Sync + 'static> App<C> {
             })
         });
         Ok(Arc::new(Application {
+            auth: self.auth,
             catalog: json,
             target_catalogs,
             capabilities,
@@ -1283,6 +1340,7 @@ impl<C: Send + Sync + 'static> App<C> {
 
 /// An application, checked and ready to serve. Sessions and surfaces serve it.
 pub struct Application<C> {
+    pub(crate) auth: crate::access::Authorization<C>,
     catalog: Value,
     target_catalogs: HashMap<String, Arc<Value>>,
     pub(crate) capabilities: Vec<Arc<ServedCapability<C>>>,

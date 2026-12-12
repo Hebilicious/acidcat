@@ -1,6 +1,6 @@
 import type { AttachmentStore, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/shared-ts/handles";
-import { AVAILABLE, CallFailureError, callFailure } from "@acid-cat/spec-ts";
+import { AVAILABLE, CallFailureError, callFailure, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, Occurrence, Outcome, Result } from "@acid-cat/spec-ts";
 import { Cause, Context, Effect, Exit, Fiber, FiberSet, Layer, Option, Pull, Schema, Scope, Stream } from "effect";
 
@@ -181,12 +181,13 @@ export const make = <R>(app: App.App<R>, session: Session.Session): Effect.Effec
       const id = capability.id;
 
       const availabilityRef = refs.availability(id);
-      const availability =
+      const denied = refs.denied(id);
+      const availability = denied !== undefined ? constant(unavailable(denied.message)) :
         availabilityRef === undefined ? constant(AVAILABLE) : observe(readable(availabilityRef), (value) => value, follow, refs.availabilityLifecycle(id));
 
       const stateRef = refs.state(id);
       const forwardedState = refs.forwardedState(id);
-      const snapshot =
+      const snapshot = denied !== undefined ? undefined :
         stateRef !== undefined && capability.state !== undefined
           ? detached(observe(stateRef, synchronousEncoder(id, capability.state.schema, stateRef.get()), follow))
           : forwardedState !== undefined

@@ -1,4 +1,4 @@
-import type { Availability, Outcome } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, Outcome } from "@acid-cat/spec-ts";
 import type { Effect, Option, SubscriptionRef } from "effect";
 
 import type { Readable } from "../Capability.ts";
@@ -9,6 +9,7 @@ export interface ObservedLifecycle {
 }
 
 export interface ServedRefs {
+  readonly denied: (id: string) => CallFailure | undefined;
   readonly availability: (id: string) => SubscriptionRef.SubscriptionRef<Availability> | undefined;
   readonly availabilityLifecycle: (id: string) => ObservedLifecycle | undefined;
   readonly state: (id: string) => Readable<unknown> | undefined;

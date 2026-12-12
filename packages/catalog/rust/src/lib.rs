@@ -40,6 +40,7 @@ pub struct Capability {
     pub description: String,
     /// The targets the capability is offered to. Empty means no target.
     pub audience: Vec<String>,
+    pub access: Option<Value>,
     /// The input schema. It must describe an object. `None` means an empty object.
     pub input: Option<Schema>,
     /// The schema of a successful call's value. `None` means `null`.
@@ -64,6 +65,7 @@ pub struct Event {
     pub description: String,
     /// The targets the event is offered to. Empty means no target.
     pub audience: Vec<String>,
+    pub access: Option<Value>,
     /// The input schema of a subscription, for example a filter. It must describe an object. `None` means an empty
     /// object.
     pub input: Option<Schema>,
@@ -73,6 +75,7 @@ pub struct Event {
 
 #[derive(Debug, Default)]
 pub struct Catalog {
+    scopes: Option<Vec<String>>,
     title: Option<String>,
     description: Option<String>,
     targets: Vec<(String, Target)>,
@@ -89,6 +92,11 @@ impl Catalog {
             description: description.map(str::to_owned),
             ..Self::default()
         }
+    }
+
+    pub fn scopes(&mut self, names: impl IntoIterator<Item = impl Into<String>>) -> &mut Self {
+        self.scopes = Some(names.into_iter().map(Into::into).collect());
+        self
     }
 
     pub fn target(&mut self, name: &str, target: Target) -> &mut Self {
@@ -399,6 +407,9 @@ impl Catalog {
             targets.insert(name.clone(), Value::Object(out));
         }
         document.insert("targets".into(), Value::Object(targets));
+        if let Some(scopes) = &self.scopes {
+            document.insert("scopes".into(), json!(scopes));
+        }
 
         if !self.types.is_empty() {
             let types = self
@@ -414,6 +425,7 @@ impl Catalog {
             let mut out = Map::new();
             out.insert("description".into(), json!(capability.description));
             out.insert("audience".into(), json!(capability.audience));
+            insert_some(&mut out, "access", capability.access.clone());
             insert_some(&mut out, "input", capability.input.clone());
             insert_some(&mut out, "output", capability.output.clone());
             if !capability.failures.is_empty() {
@@ -444,6 +456,7 @@ impl Catalog {
                 let mut out = Map::new();
                 out.insert("description".into(), json!(event.description));
                 out.insert("audience".into(), json!(event.audience));
+                insert_some(&mut out, "access", event.access.clone());
                 insert_some(&mut out, "input", event.input.clone());
                 insert_some(&mut out, "payload", event.payload.clone());
                 events.insert(id.clone(), Value::Object(out));

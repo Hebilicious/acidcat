@@ -305,3 +305,49 @@ func TestClosedFailureSchemasWithAndWithoutDeclaredTag(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessModel(t *testing.T) {
+	data, err := os.ReadFile("../shared-ts/test/fixtures/access-cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Access any
+		Cases  []struct {
+			Member, Editor, Owner, Result string
+			Calls                         int
+		}
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range fixture.Cases {
+		calls := 0
+		resolve := func(value string) Guard[struct{}] {
+			return func(struct{}) *CallFailure {
+				calls++
+				if value == "allow" {
+					return nil
+				}
+				return NewCallFailure(Kind(value), value)
+			}
+		}
+		app := NewApp[struct{}]().Scopes("member", "editor", "owner").Scope("member", resolve(item.Member)).Scope("editor", resolve(item.Editor)).Scope("owner", resolve(item.Owner)).
+			Guard("change", func(struct{}) *CallFailure { return nil }, func(struct{}) *CallFailure { return NewCallFailure(KindRateLimited, "Slow down.") }, func(struct{}) *CallFailure { t.Fatal("guard after denial"); return nil })
+		s := Session[struct{}]{app: &Application[struct{}]{auth: app.auth}}
+		got := "allow"
+		if failure := s.checkAccess(fixture.Access); failure != nil {
+			got = string(failure.Kind)
+		}
+		if got != item.Result {
+			t.Fatalf("%+v: got %s", item, got)
+		}
+		expected := Kind(item.Result)
+		if got == "allow" {
+			expected = KindRateLimited
+		}
+		if failure := s.authorize("change", fixture.Access); failure == nil || failure.Kind != expected || calls != item.Calls {
+			t.Fatalf("%+v: failure %v, calls %d", item, failure, calls)
+		}
+	}
+}

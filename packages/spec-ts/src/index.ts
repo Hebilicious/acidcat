@@ -1,4 +1,5 @@
 import {
+  PUBLIC_ACCESS,
   ALIAS_MESSAGES,
   ATTACHMENT_DEFAULT_MEDIA_TYPE,
   ATTACHMENT_DEFAULT_NAME,
@@ -123,6 +124,7 @@ export {
   MCP_SKILLS_EXTENSION,
   MCP_SUBSCRIPTION_ID,
   MCP_UNKNOWN_TOOL,
+  PUBLIC_ACCESS,
   MISSING_CAPABILITY_MESSAGE,
   SSE_MEDIA_TYPE,
 } from "./facts.generated.ts";
@@ -2125,9 +2127,27 @@ export function mcpToolAnnotations(capability: CatalogCapability): McpToolAnnota
 
 export type JsonObject = { readonly [key: string]: unknown };
 
+export type Access = string | { readonly all: readonly Access[] } | { readonly any: readonly Access[] };
+
+export function isAccess(value: unknown): value is Access {
+  if (typeof value === "string") return value.length > 0;
+  if (!isJsonObject(value) || Object.keys(value).length !== 1) return false;
+  const items = value.all ?? value.any;
+  return Array.isArray(items) && items.length > 0 && items.every(isAccess);
+}
+
+export function* accessScopes(access: Access): Generator<string> {
+  if (typeof access === "string") {
+    if (access !== PUBLIC_ACCESS) yield access;
+    return;
+  }
+  for (const child of "all" in access ? access.all : access.any) yield* accessScopes(child);
+}
+
 export interface CatalogCapability extends JsonObject {
   readonly description: string;
   readonly audience?: readonly string[];
+  readonly access?: Access;
   readonly input?: JsonObject;
   readonly output?: JsonObject;
   readonly failures?: { readonly [tag: string]: JsonObject };
@@ -2140,11 +2160,13 @@ export interface CatalogCapability extends JsonObject {
 export interface CatalogEvent extends JsonObject {
   readonly description: string;
   readonly audience?: readonly string[];
+  readonly access?: Access;
   readonly input?: JsonObject;
   readonly payload?: JsonObject;
 }
 
 export interface CatalogDocument extends JsonObject {
+  readonly scopes?: readonly string[];
   readonly acidcat: string;
   readonly title?: string;
   readonly description?: string;
