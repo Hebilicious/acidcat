@@ -1205,7 +1205,7 @@ test("generate gives each capability and event its own stable schema type name w
     $defs: { Status: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] } },
     capabilities: {
       "status.get": { description: "Read status.", audience: ["app"], output: { $ref: "#/$defs/Status" } },
-      "task.enqueue": { description: "Enqueue a task.", audience: ["app"], output: uidSchema },
+      "shipment.route": { description: "Route a shipment.", audience: ["app"], output: uidSchema },
     },
     events: {
       "audit.logged": { description: "An audit entry was logged.", audience: ["app"], payload: uidSchema },
@@ -1214,9 +1214,9 @@ test("generate gives each capability and event its own stable schema type name w
   const withEarlier: Catalog = {
     ...base,
     capabilities: {
-      "frame.presign": { description: "Presign a frame upload.", audience: ["app"], input: uidSchema },
+      "label.print": { description: "Print a shipping label.", audience: ["app"], input: uidSchema },
       ...base.capabilities,
-      "task.repeat": { description: "Enqueue a task.", audience: ["app"], output: uidSchema },
+      "shipment.send": { description: "Route a shipment.", audience: ["app"], output: uidSchema },
     },
   };
 
@@ -1224,24 +1224,24 @@ test("generate gives each capability and event its own stable schema type name w
     const before = generateSource(base, core);
     const after = generateSource(withEarlier, core);
     assert.equal(after.split("A shared identifier.").length - 1, 1, `${core} emits the shared wire schema once`);
-    assert.match(before, /\bTaskEnqueueOutput\b/u, `${core} before`);
-    assert.match(after, /\bFramePresignInput\b/u, `${core} after FramePresignInput`);
-    assert.match(after, /\bTaskEnqueueOutput\b/u, `${core} after TaskEnqueueOutput`);
+    assert.match(before, /\bShipmentRouteOutput\b/u, `${core} before`);
+    assert.match(after, /\bLabelPrintInput\b/u, `${core} after LabelPrintInput`);
+    assert.match(after, /\bShipmentRouteOutput\b/u, `${core} after ShipmentRouteOutput`);
     assert.match(after, /\bAuditLoggedPayload\b/u, `${core} after AuditLoggedPayload`);
     if (core === "ts" || core === "effect") {
-      assert.match(after, /taskRepeat = \{ \.\.\.taskEnqueue, id: "task\.repeat" \}/u, core);
-      assert.match(after, /taskEnqueue = \{\n[\s\S]*?output: TaskEnqueueOutput,/u, core);
-      assert.match(after, /framePresign = \{\n[\s\S]*?input: FramePresignInput,/u, core);
+      assert.match(after, /shipmentRoute = \{\n[\s\S]*?output: ShipmentRouteOutput,/u, core);
+      assert.match(after, /shipmentSend = \{ \.\.\.shipmentRoute, id: "shipment\.send" \}/u, core);
+      assert.match(after, /labelPrint = \{\n[\s\S]*?input: LabelPrintInput,/u, core);
       assert.match(after, /auditLogged = \{\n[\s\S]*?payload: AuditLoggedPayload,/u, core);
       assert.match(after, /statusGet = \{\n[\s\S]*?output: Status,/u, core);
     } else if (core === "go") {
-      assert.match(after, /func TaskEnqueue\[C any\]\(\) \*acidcat\.Capability\[C, acidcat\.NoInput, TaskEnqueueOutput, acidcat\.NoFailure\]/u);
-      assert.match(after, /func FramePresign\[C any\]\(\) \*acidcat\.Capability\[C, FramePresignInput, acidcat\.NoOutput, acidcat\.NoFailure\]/u);
+      assert.match(after, /func ShipmentRoute\[C any\]\(\) \*acidcat\.Capability\[C, acidcat\.NoInput, ShipmentRouteOutput, acidcat\.NoFailure\]/u);
+      assert.match(after, /func LabelPrint\[C any\]\(\) \*acidcat\.Capability\[C, LabelPrintInput, acidcat\.NoOutput, acidcat\.NoFailure\]/u);
       assert.match(after, /func AuditLogged\[C any\]\(\) \*acidcat\.Event\[C, acidcat\.NoInput, AuditLoggedPayload\]/u);
       assert.match(after, /func StatusGet\[C any\]\(\) \*acidcat\.Capability\[C, acidcat\.NoInput, Status, acidcat\.NoFailure\]/u);
     } else {
-      assert.match(after, /pub fn task_enqueue<C>\(\) -> acid_cat_core::Capability<C, \(\), TaskEnqueueOutput,/u);
-      assert.match(after, /pub fn frame_presign<C>\(\) -> acid_cat_core::Capability<C, FramePresignInput, \(\),/u);
+      assert.match(after, /pub fn shipment_route<C>\(\) -> acid_cat_core::Capability<C, \(\), ShipmentRouteOutput,/u);
+      assert.match(after, /pub fn label_print<C>\(\) -> acid_cat_core::Capability<C, LabelPrintInput, \(\),/u);
       assert.match(after, /pub fn audit_logged<C>\(\) -> acid_cat_core::Event<C, \(\), AuditLoggedPayload,/u);
       assert.match(after, /pub fn status_get<C>\(\) -> acid_cat_core::Capability<C, \(\), Status,/u);
     }

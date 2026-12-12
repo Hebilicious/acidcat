@@ -1,0 +1,478 @@
+{
+  "acidcat": "0.1",
+  "title": "Parcel benchmark catalog",
+  "targets": {
+    "api": {
+      "surfaces": [
+        "http",
+        "capnp"
+      ]
+    }
+  },
+  "$defs": {
+    "BeltMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "loadKg": {
+          "type": "number"
+        },
+        "speedMps": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "loadKg",
+        "speedMps"
+      ],
+      "type": "object"
+    },
+    "Destination": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "xKm": {
+          "type": "number"
+        },
+        "yKm": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "yKm",
+        "name",
+        "xKm"
+      ],
+      "type": "object"
+    },
+    "FeedSide": {
+      "enum": [
+        "left",
+        "right"
+      ],
+      "type": "string"
+    },
+    "Network": {
+      "enum": [
+        "domestic"
+      ],
+      "type": "string"
+    },
+    "Packaging": {
+      "enum": [
+        "bag",
+        "tube",
+        "pallet",
+        "crate",
+        "carton",
+        "pouch",
+        "envelope",
+        "case"
+      ],
+      "type": "string"
+    },
+    "ParcelSize": {
+      "additionalProperties": false,
+      "properties": {
+        "heightCm": {
+          "type": "number"
+        },
+        "lengthCm": {
+          "type": "number"
+        },
+        "widthCm": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "heightCm",
+        "lengthCm",
+        "widthCm"
+      ],
+      "type": "object"
+    },
+    "ScaleMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "grossKg": {
+          "type": "number"
+        },
+        "tareKg": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "tareKg",
+        "grossKg"
+      ],
+      "type": "object"
+    },
+    "ServiceClass": {
+      "enum": [
+        "express",
+        "economy",
+        "freight",
+        "returns"
+      ],
+      "type": "string"
+    },
+    "Shipment": {
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "$ref": "#/$defs/Destination"
+        },
+        "distanceKm": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "packaging": {
+          "$ref": "#/$defs/Packaging"
+        },
+        "pickupAt": {
+          "type": "integer"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "distanceKm",
+        "pickupAt",
+        "packaging",
+        "name",
+        "destination",
+        "uid"
+      ],
+      "type": "object"
+    },
+    "SortMode": {
+      "enum": [
+        "zone",
+        "carrier",
+        "postalCode"
+      ],
+      "type": "string"
+    },
+    "SorterCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "supportsAutoFeed": {
+          "type": "boolean"
+        },
+        "supportsBagging": {
+          "type": "boolean"
+        },
+        "supportsBarcodeScan": {
+          "type": "boolean"
+        },
+        "supportsBatchSort": {
+          "type": "boolean"
+        },
+        "supportsBinAlerts": {
+          "type": "boolean"
+        },
+        "supportsBulkMail": {
+          "type": "boolean"
+        },
+        "supportsColdChain": {
+          "type": "boolean"
+        },
+        "supportsCustoms": {
+          "type": "boolean"
+        },
+        "supportsDamageScan": {
+          "type": "boolean"
+        },
+        "supportsDimensionScan": {
+          "type": "boolean"
+        },
+        "supportsDoubleFeedCheck": {
+          "type": "boolean"
+        },
+        "supportsFragileGoods": {
+          "type": "boolean"
+        },
+        "supportsHeavyGoods": {
+          "type": "boolean"
+        },
+        "supportsLabelPrint": {
+          "type": "boolean"
+        },
+        "supportsManualSort": {
+          "type": "boolean"
+        },
+        "supportsRejectLane": {
+          "type": "boolean"
+        },
+        "supportsWeightRange": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "supportsAutoFeed",
+        "supportsBatchSort",
+        "supportsBarcodeScan",
+        "supportsBinAlerts",
+        "supportsBulkMail",
+        "supportsWeightRange",
+        "supportsLabelPrint",
+        "supportsBagging",
+        "supportsRejectLane",
+        "supportsManualSort",
+        "supportsColdChain",
+        "supportsCustoms",
+        "supportsDamageScan",
+        "supportsDimensionScan",
+        "supportsDoubleFeedCheck",
+        "supportsFragileGoods",
+        "supportsHeavyGoods"
+      ],
+      "type": "object"
+    },
+    "SorterState": {
+      "enum": [
+        "offline",
+        "online",
+        "sorting",
+        "jammed"
+      ],
+      "type": "string"
+    },
+    "SorterStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "belt": {
+          "$ref": "#/$defs/BeltMetrics"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/SorterCapabilities"
+        },
+        "diverting": {
+          "type": "boolean"
+        },
+        "feedSide": {
+          "$ref": "#/$defs/FeedSide"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "scale": {
+          "$ref": "#/$defs/ScaleMetrics"
+        },
+        "scanning": {
+          "type": "boolean"
+        },
+        "serviceClass": {
+          "$ref": "#/$defs/ServiceClass"
+        },
+        "size": {
+          "$ref": "#/$defs/ParcelSize"
+        },
+        "sortMode": {
+          "$ref": "#/$defs/SortMode"
+        },
+        "state": {
+          "$ref": "#/$defs/SorterState"
+        },
+        "timestamp": {
+          "type": "integer"
+        },
+        "uid": {
+          "type": "string"
+        },
+        "weightRange": {
+          "$ref": "#/$defs/SorterWeightRange"
+        }
+      },
+      "required": [
+        "sortMode",
+        "capabilities",
+        "online",
+        "belt",
+        "size",
+        "scale",
+        "weightRange",
+        "paused",
+        "feedSide",
+        "diverting",
+        "state",
+        "timestamp",
+        "scanning",
+        "serviceClass",
+        "uid"
+      ],
+      "type": "object"
+    },
+    "SorterWeightRange": {
+      "additionalProperties": false,
+      "properties": {
+        "maximumKg": {
+          "type": "number"
+        },
+        "minimumKg": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "maximumKg",
+        "minimumKg"
+      ],
+      "type": "object"
+    },
+    "TrackingUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "deliveredAt": {
+          "type": "integer"
+        },
+        "departedAt": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "reportedAt": {
+          "type": "integer"
+        },
+        "scanNumber": {
+          "type": "integer"
+        },
+        "scannedAt": {
+          "type": "integer"
+        },
+        "shipmentUid": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/TrackingUpdateStatus"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scannedAt",
+        "name",
+        "scanNumber",
+        "shipmentUid",
+        "status",
+        "uid",
+        "reportedAt"
+      ],
+      "type": "object"
+    },
+    "TrackingUpdateStatus": {
+      "enum": [
+        "registered",
+        "inTransit",
+        "returned",
+        "delivered",
+        "lost"
+      ],
+      "type": "string"
+    },
+    "Urgency": {
+      "enum": [
+        "overnight",
+        "rush",
+        "standard",
+        "deferred"
+      ],
+      "type": "string"
+    }
+  },
+  "capabilities": {
+    "shipment.route": {
+      "description": "Route a shipment to its destination.",
+      "audience": [
+        "api"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "network": {
+            "$ref": "#/$defs/Network"
+          },
+          "shipment": {
+            "$ref": "#/$defs/Shipment"
+          },
+          "urgency": {
+            "$ref": "#/$defs/Urgency"
+          }
+        },
+        "required": [
+          "urgency",
+          "shipment",
+          "network"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "type": "object"
+      }
+    },
+    "sorter.status.get": {
+      "description": "Read the status of a parcel sorter.",
+      "audience": [
+        "api"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "$ref": "#/$defs/SorterStatus"
+      }
+    }
+  },
+  "events": {
+    "tracking.updated": {
+      "description": "A tracking update arrives when a shipment is scanned.",
+      "audience": [
+        "api"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "shipmentUid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipmentUid"
+        ],
+        "type": "object"
+      },
+      "payload": {
+        "$ref": "#/$defs/TrackingUpdate"
+      }
+    }
+  }
+}

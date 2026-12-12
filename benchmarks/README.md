@@ -1,6 +1,6 @@
 # Benchmarks
 
-- **[Cap'n Proto surface benchmarks](capnp/README.md)**: compares Protobuf + Connect-RPC, AcidCat HTTP/JSON, and AcidCat Cap'n Proto (Layer 1 and Layer 2) on representative Observatory payloads (`MountStatus`, `EnqueueTaskRequest`, and `Step` event streams).
+- **[Cap'n Proto surface benchmarks](capnp/README.md)**: compares Protobuf + Connect-RPC, AcidCat HTTP/JSON, and AcidCat Cap'n Proto (Layer 1 and Layer 2) on synthetic sorter status, shipment routing and tracking updates.
 
 This project also measures what a reader sees on a documentation site. It compares vaporpress with VitePress, Astro Starlight and Nuxt Docus, in two suites:
 

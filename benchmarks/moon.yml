@@ -88,10 +88,10 @@ tasks:
     inputs: ["src/**/*", "test/**/*", "fixture/**/*", "apps/framework/dist/**/*"]
 
   capnp-test:
-    description: "Verify the Cap'n Proto vs Protobuf/Connect-RPC vs HTTP/JSON Observatory benchmark suite builds and passes wire-size and pipelining checks."
+    description: "Verify the Cap'n Proto vs Protobuf/Connect-RPC vs HTTP/JSON parcel benchmark suite builds and passes wire-size and pipelining checks."
     command: "go"
     args: ["-C", "capnp", "test", "-run=TestWireSizes|TestPipeliningLatency", "."]
-    inputs: ["capnp/**/*.go", "capnp/go.mod", "capnp/go.sum", "capnp/observatory.acidcat.json", "capnp/observatory.capnp", "/packages/core-go/**/*.go"]
+    inputs: ["capnp/**/*.go", "capnp/go.mod", "capnp/go.sum", "capnp/parcel.acidcat.json", "capnp/parcel.capnp", "/packages/core-go/**/*.go"]
     options:
       shell: false
 
