@@ -439,6 +439,7 @@
         "additionalProperties": false,
         "properties": {
           "uid": {
+            "minLength": 1,
             "type": "string"
           }
         },

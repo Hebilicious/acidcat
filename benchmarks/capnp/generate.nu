@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 
 cd $env.FILE_PWD
-node ../../packages/cli/src/main.ts generate parcel.acidcat.json --capnp --out parcel.capnp
+node ../../packages/cli/src/main.ts generate parcel.acidcat.json --capnp --out parcel.capnp --bindings parcel.bindings.json
 
 mkdir ../../.tmp capnpgen
 let work = mktemp --directory --tmpdir-path ("../../.tmp" | path expand) parcel.XXXXXX
