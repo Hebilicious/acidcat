@@ -57,6 +57,7 @@ for (const viewport of [
     assert.deepEqual(errors, []);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("-webkit-tap-highlight-color")), "rgba(0, 0, 0, 0)", "a tap does not flash the color of the browser");
+    assert.equal(await page.locator('.console-tabs [data-value="core-go"] .tab-package').textContent(), "core-go");
     const overflow = await page.locator(".console-tabs button").evaluateAll((tabs) => tabs.filter((tab) => tab.scrollWidth > tab.clientWidth + 1).map((tab) => tab.textContent));
     assert.deepEqual(overflow, [], "each package name fits inside its tab");
     const wide = await page.locator(".console-code").evaluateAll((blocks) => blocks.filter((block) => block.scrollWidth > block.clientWidth + 1).length);

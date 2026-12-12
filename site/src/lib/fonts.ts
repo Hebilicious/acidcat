@@ -86,9 +86,10 @@ const source = (face: Face) => fileURLToPath(import.meta.resolve(`@fontsource/${
 export const writeFonts = async (directory: string): Promise<void> => {
   await mkdir(directory, { recursive: true });
   const text = coreText();
+  const options = { targetFormat: "woff2" as const, keepFeatures: ["calt", "liga", "clig", "kern", "ccmp", "locl", "mark", "mkmk", "rlig"] };
   await Promise.all(
     faces.map(async (face) => {
-      const core = await subsetFont(await readFile(source(face)), text, { targetFormat: "woff2" });
+      const core = await subsetFont(await readFile(source(face)), text, options);
       await writeFile(join(directory, fontFile(face, "core")), core);
       await copyFile(source(face), join(directory, fontFile(face, "rest")));
     }),

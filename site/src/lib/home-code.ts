@@ -41,7 +41,7 @@ export const readHomeCode = async (): Promise<HomeCode> => {
   const official = registry.map((core) => {
     const snippet = snippets.find((candidate) => candidate.id === core.id);
     if (snippet === undefined) throw new Error(`No README example for "${core.id}".`);
-    return { panel: { id: core.id, label: core.label, note: core.note, packageName: core.packageName, source: `${githubBlob}/${snippet.source}` }, code: snippet.code, language: snippet.language };
+    return { panel: { id: core.id, label: core.label, note: core.note, packageName: core.id === "core-go" ? core.id : core.packageName, source: `${githubBlob}/${snippet.source}` }, code: snippet.code, language: snippet.language };
   });
   const yours = {
     panel: { id: ownCore.id, label: ownCore.label, note: ownCore.note, packageName: "acid-cat conform", source: `${githubBlob}/${ownCore.source}` },
