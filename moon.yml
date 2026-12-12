@@ -39,8 +39,16 @@ tasks:
       - "packages/catalog/typescript/src/**/*.ts"
       - "packages/cli/src/**/*.ts"
 
-  lint:
+  source-coverage:
     deps: ["benchmarks:core-sources"]
+    command: "node"
+    args: ["scripts/check-source-coverage.ts"]
+    inputs: ["scripts/check-source-coverage.ts"]
+    options:
+      cache: false
+
+  lint:
+    deps: ["source-coverage"]
     description: "Lint every TypeScript file with type information, check that no code turns the type checks off, check that rustfmt formats every Rust crate, and check that gofmt formats every Go file."
     script: >-
       oxlint --deny-warnings . && node scripts/check-escapes.ts
@@ -53,7 +61,7 @@ tasks:
       && cargo fmt --check --manifest-path explore/Cargo.toml
       && test -z "$(gofmt -l benchmarks/src/cores packages/catalog/go packages/core-go examples/aircon/catalog/go examples/aircon/core-go)"
     inputs:
-      - "**/*.ts"
+      - "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue}"
       - "**/tsconfig*.json"
       - ".oxlintrc.json"
       - "scripts/check-escapes.ts"
@@ -121,14 +129,14 @@ tasks:
     description: "Type-check the scripts and the shared test support."
     command: "tsc"
     args: ["-p", "."]
-    inputs: ["scripts/**/*.ts", "scripts/**/*.d.mts", "test-support/**/*.ts", "tsconfig.json", "tsconfig.base.json"]
+    inputs: ["scripts/**/*.ts", "scripts/**/*.d.mts", "scripts/ci-changes.mjs", "test-support/**/*.ts", "tsconfig.json", "tsconfig.base.json"]
 
   ci-verify:
     description: "Check that the parallel jobs in .github/workflows/ci.yml cover every task of verify, test scripts/ci-changes.mjs, and validate the skip-aware verify aggregator."
-    script: "node --test scripts/ci-changes.test.ts && node scripts/check-ci-verify.ts"
-    inputs: ["moon.yml", "packages/core-suite/moon.yml", ".github/workflows/ci.yml", "scripts/check-ci-verify.ts", "scripts/ci-changes.mjs", "scripts/ci-changes.test.ts"]
+    script: "node --test scripts/ci-changes.test.ts scripts/check-source-coverage.test.ts && node scripts/check-ci-verify.ts"
+    inputs: ["moon.yml", "packages/core-suite/moon.yml", ".github/workflows/ci.yml", "scripts/check-ci-verify.ts", "scripts/ci-changes.mjs", "scripts/ci-changes.test.ts", "scripts/check-source-coverage.ts", "scripts/check-source-coverage.test.ts"]
 
   verify:
     description: "Every check: the catalogs, the lint, the conflict markers, the toolchain, every catalog library, and every core."
     command: "noop"
-    deps: ["check", "lint", "conflict-markers", "commit-message", "npm-packages", "npm-bundles", "npm-install", "go-modules", "typecheck", "ci-verify", "model:check", "model:lifecycle", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "capnp-ts:test", "capnp-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-suite:test", "core-suite:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:test-browsers", "site:gpu-parity", "site:typecheck"]
+    deps: ["check", "lint", "benchmarks:typecheck", "benchmarks:cores", "conflict-markers", "commit-message", "npm-packages", "npm-bundles", "npm-install", "go-modules", "typecheck", "ci-verify", "model:check", "model:lifecycle", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "capnp-ts:test", "capnp-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-suite:test", "core-suite:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:test-browsers", "site:gpu-parity", "site:typecheck"]

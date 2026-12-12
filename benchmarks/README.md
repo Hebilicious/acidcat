@@ -277,6 +277,7 @@ The framework app imports the framework as `framework`, an alias in [`apps/frame
 ## Core benchmarks
 
 Run `moon run benchmarks:cores` after `proto install` and `pnpm install`.
+CI checks the driver types and formatting. The CLI job runs the benchmark with `--capnp` when a core driver, generator or native manifest changes. It checks the results without a time limit on individual measurements.
 The task prints JSON and Markdown and writes both to `benchmarks/.out/cores.{json,md}`.
 To compare two revisions, save the first report before you change revisions.
 

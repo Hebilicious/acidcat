@@ -23,7 +23,6 @@ tasks:
     inputs: ["src/cores/**/*"]
     options:
       cache: false
-      runInCI: false
 
   prepare:
     description: "Write the pages of each app of the fixture from fixture/."
@@ -98,6 +97,8 @@ tasks:
 
   typecheck:
     deps: ["core-sources"]
+    options:
+      cache: false
     description: "Type-check the benchmark, its tests, and the TypeScript of the apps of the framework and of Starlight."
     script: "tsc -p . && tsc -p apps/framework && tsc -p apps/starlight"
     inputs: ["src/**/*.ts", "test/**/*.ts", "tsconfig.json", "apps/framework/src/**/*", "apps/framework/vite.config.ts", "apps/framework/tsconfig.json", "apps/starlight/src/*.ts", "apps/starlight/astro.config.ts", "apps/starlight/tsconfig.json", "/tsconfig.base.json"]

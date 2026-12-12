@@ -1,4 +1,6 @@
 {
   "extends": "./tsconfig.base.json",
+  "compilerOptions": { "allowJs": true, "checkJs": true },
+  "files": ["scripts/ci-changes.mjs"],
   "include": ["scripts", "test-support"]
 }

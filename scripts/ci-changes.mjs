@@ -35,7 +35,6 @@ const ALL_TS_DOWNSTREAM = [
 /** @type {readonly RegExp[]} */
 const INERT_RULES = [
   /^explore\//u,
-  /^benchmarks\//u,
   /^\.agents\//u,
   /^\.claude\//u,
   /^LICENSE$/u,
@@ -45,6 +44,9 @@ const INERT_RULES = [
 
 /** @type {readonly (readonly [RegExp, readonly string[]])[]} */
 const RULES = [
+  [/^benchmarks\//u, []],
+  [/^benchmarks\/(src\/cores\/|moon\.yml$|package\.json$|tsconfig\.json$)/u, ["cli_generate"]],
+  [/^examples\/aircon\/core-(go|rust)\/(go\.mod|go\.sum|Cargo\.toml|Cargo\.lock)$/u, ["cli_generate"]],
   [/^site\//u, ["site", "site_browsers"]],
   [/^spec\//u, ["site", "site_browsers"]],
   [/^skills\//u, ["site", "site_browsers"]],
