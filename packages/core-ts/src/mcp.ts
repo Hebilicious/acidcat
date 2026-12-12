@@ -1,3 +1,6 @@
+import { mcpOAuth, oauthCard } from "@acid-cat/shared-ts/mcp-oauth";
+import type { McpOAuth } from "@acid-cat/shared-ts/mcp-oauth";
+export type { McpOAuth } from "@acid-cat/shared-ts/mcp-oauth";
 import { DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { readMcpAttachmentResource } from "@acid-cat/shared-ts/mcp-attachments";
@@ -98,6 +101,7 @@ export interface McpSettings<Context = unknown> {
    * so does a version that is a range while the card is on. So does webhook delivery with signing keys or egress ranges
    * and the card off.
    */
+  readonly oauth?: McpOAuth | undefined;
   readonly serverCard?: McpServerCardSettings | false | undefined;
   /** When this signal aborts, active `events/stream` subscriptions end cleanly as complete (spec/surfaces/README.md#remote-surfaces). */
   readonly closing?: AbortSignal | undefined;
@@ -179,7 +183,8 @@ export function mcpHandler<Context>(
   const closeAll = async () => {
     await Promise.allSettled([leases.close(), options.webhooks?.close()]);
   };
-  const cardSettings = mcpServerCardSettings(options.serverCard, options.webhooks?.publishesOnServerCard === true);
+  const oauth = mcpOAuth(app, options);
+  const cardSettings = mcpServerCardSettings(oauthCard(options.serverCard, options.oauth), options.webhooks?.publishesOnServerCard === true);
   const identity =
     cardSettings === undefined ? undefined : mcpServerCardIdentity(cardSettings, { name: options.name, version: options.version, descriptions: [app.description, options.instructions, options.name] });
   const handleMcp = async (request: Request): Promise<Response> => {
@@ -279,12 +284,15 @@ export function mcpHandler<Context>(
     }
   };
   const handle = async (request: Request): Promise<Response> => {
+    const discovery = oauth?.discover(request);
+    if (discovery !== undefined) return discovery;
     const serverUrl = mcpServerUrlOfCardRequest(request);
     if (serverUrl !== undefined && identity !== undefined) return mcpServerCardResponse(request, mcpServerCard(identity, serverUrl, await options.webhooks?.cardInfo?.()));
     if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
     const preflight = corsPreflight("mcp", request, options.allowedOrigins);
     if (preflight !== undefined) return preflight;
-    return withCorsHeaders(request, options.allowedOrigins, await handleMcp(request));
+    const response = await handleMcp(request);
+    return withCorsHeaders(request, options.allowedOrigins, oauth?.challenge(request, response) ?? response);
   };
   return Object.assign(handle, { close: closeAll, [Symbol.asyncDispose]: closeAll });
 }

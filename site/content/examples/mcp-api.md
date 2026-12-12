@@ -21,6 +21,10 @@ Follow `aircon.status.changed` through `events/stream`:
 
 <CodeExplorer open="apis/mcp.ts" />
 
+## OAuth discovery
+
+Pass `oauth: { resource: "https://aircon.example.org/capabilities/mcp", authorizationServers: ["https://auth.example.org"] }` to `mcpApi`. The example routes public metadata to the capability surface. The `admin` scope comes from the catalog.
+
 ## Access
 
 With `AIRCON_ADMIN_TOKEN` set, the `admin` scope protects `aircon.schedule.set` and `aircon.status.changed`. The power tool stays visible. Its guard checks the caller on each call and the handler limits power changes.

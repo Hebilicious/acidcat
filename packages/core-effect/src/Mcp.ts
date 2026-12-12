@@ -1,3 +1,6 @@
+import { mcpOAuth, oauthCard } from "@acid-cat/shared-ts/mcp-oauth";
+import type { McpOAuth } from "@acid-cat/shared-ts/mcp-oauth";
+export type { McpOAuth } from "@acid-cat/shared-ts/mcp-oauth";
 import { DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { admitted, corsPreflight, jsonResponse, mcpRejection, withCorsHeaders } from "@acid-cat/shared-ts/remote";
@@ -121,6 +124,7 @@ export interface Options<R = never> {
    * starts, and so does a version that is a range while the card is on. So do webhook signing keys or egress ranges
    * with the card off.
    */
+  readonly oauth?: McpOAuth | undefined;
   readonly serverCard?: McpServerCardSettings | false | undefined;
   /** When this signal aborts, active `events/stream` subscriptions end cleanly as complete (spec/surfaces/README.md#remote-surfaces). */
   readonly closing?: AbortSignal | undefined;
@@ -183,7 +187,10 @@ export function toWebHandler<R, E, RO = never>(app: App.App<R>, layer: Layer.Lay
   const { answer, dispose: release } = answerWith(layer, options.services);
   const scope = Effect.runSync(Scope.make());
   const deliveries = Effect.runSync(makeDeliveries(options).pipe(Scope.provide(scope)));
+  const oauth = mcpOAuth(app, options);
   const handler = async (request: Request): Promise<Response> => {
+    const discovery = oauth?.discover(request);
+    if (discovery !== undefined) return discovery;
     const card = await Effect.runPromise(answerCard(request, identity, deliveries.webhooks));
     if (card !== undefined) return card;
     const preflight = corsPreflight("mcp", request, options.allowedOrigins);
@@ -193,7 +200,7 @@ export function toWebHandler<R, E, RO = never>(app: App.App<R>, layer: Layer.Lay
       admitted instanceof Response
         ? admitted
         : await answer(admitted.request, (requestScope, keep) => respond(app, admitted, options, requestScope, { ...deliveries, skills, keep, attachmentStore }));
-    return withCorsHeaders(request, options.allowedOrigins, response);
+    return withCorsHeaders(request, options.allowedOrigins, oauth?.challenge(request, response) ?? response);
   };
   const dispose = async () => {
     await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -239,6 +246,9 @@ export const makeHandle = <R, RO = never>(app: App.App<R>, options: Options<RO>)
   });
 
 const answerAdmitted = <R, RO>(app: App.App<R>, request: Request, options: Options<RO>, state: Served) => {
+  const oauth = mcpOAuth(app, options);
+  const discovery = oauth?.discover(request);
+  if (discovery !== undefined) return Effect.succeed(discovery);
   const preflight = corsPreflight("mcp", request, options.allowedOrigins);
   if (preflight !== undefined) return Effect.succeed(preflight);
   return Effect.flatMap(
@@ -247,11 +257,11 @@ const answerAdmitted = <R, RO>(app: App.App<R>, request: Request, options: Optio
       if (admitted instanceof Response) return Effect.succeed(admitted);
       return Effect.flatMap(Scope.make(), (scope) => respond(app, admitted, options, scope, state));
     },
-  ).pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, response)));
+  ).pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, oauth?.challenge(request, response) ?? response)));
 };
 
 const cardIdentity = <R, RO>(app: App.App<R>, options: Options<RO>): McpServerCardIdentity | undefined => {
-  const settings = mcpServerCardSettings(options.serverCard, publishesOnServerCard(options.webhooks));
+  const settings = mcpServerCardSettings(oauthCard(options.serverCard, options.oauth), publishesOnServerCard(options.webhooks));
   if (settings === undefined) return undefined;
   return mcpServerCardIdentity(settings, { name: options.name, version: options.version, descriptions: [app.description, options.instructions, options.name] });
 };
@@ -377,7 +387,7 @@ const answerEvents = <R, RO>(
 
 export type EventsOptions<R = never> = Pick<
   Options<R>,
-  "allowedOrigins" | "target" | "maximumBytes" | "services" | "heartbeatMs" | "eventBuffer" | "principal" | "poll" | "webhooks" | "serverCard" | "closing" | "onResponse"
+  "allowedOrigins" | "target" | "maximumBytes" | "services" | "heartbeatMs" | "eventBuffer" | "principal" | "poll" | "webhooks" | "oauth" | "serverCard" | "closing" | "onResponse"
 >;
 
 /**
@@ -428,7 +438,7 @@ export function withEvents<R, E, RO = never>(
   server: (request: Request) => Promise<Response>,
   options: EventsOptions<RO>,
 ): WebHandler {
-  const cardSettings = mcpServerCardSettings(options.serverCard, publishesOnServerCard(options.webhooks));
+  const cardSettings = mcpServerCardSettings(oauthCard(options.serverCard, options.oauth), publishesOnServerCard(options.webhooks));
   const target = options.target ?? "mcp";
   const hasEvents = targetCatalog(App.document(app), target).events !== undefined;
   const skills = skillsOf(app, target);
@@ -458,13 +468,17 @@ export function withEvents<R, E, RO = never>(
       }).pipe(Effect.flatMap(decorateResponse(options.onResponse, admitted.request)), closeUnlessStreaming(requestScope)),
     );
   };
+  const oauth = mcpOAuth(app, options);
   const handler = async (request: Request): Promise<Response> => {
+    const discovery = oauth?.discover(request);
+    if (discovery !== undefined) return discovery;
     const serverUrl = mcpServerUrlOfCardRequest(request);
     if (serverUrl !== undefined && cardSettings !== undefined) return cardOfServer(app, server, request, serverUrl, cardSettings, deliveries.webhooks);
     if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
     const preflight = corsPreflight("mcp", request, options.allowedOrigins);
     if (preflight !== undefined) return preflight;
-    return withCorsHeaders(request, options.allowedOrigins, await handleEventsRequest(request));
+    const response = await handleEventsRequest(request);
+    return withCorsHeaders(request, options.allowedOrigins, oauth?.challenge(request, response) ?? response);
   };
   const dispose = async () => {
     await Effect.runPromise(Scope.close(scope, Exit.void));

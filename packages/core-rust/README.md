@@ -8,6 +8,10 @@ cargo add acid-cat-core
 
 The core runs on [Tokio](https://tokio.rs) by default, and also builds for `wasm32-unknown-unknown` with `default-features = false` (see [Cargo features and WebAssembly](#cargo-features-and-webassembly)). Each input, value, failure and payload is a Rust type that derives `serde` and `schemars::JsonSchema`, and the core checks each one against that type's schema. A whole number with a zero fraction, such as `2.0`, decodes into an integer type such as `i64`, as JSON Schema counts it as an integer.
 
+## OAuth discovery
+
+Set `McpOptions.oauth` to `Some(OAuth { resource, authorization_servers })` on the MCP HTTP surface. Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-known/oauth-protected-resource` and that path followed by the resource path to the same MCP handler. Check credentials in the request context. The handler serves public metadata and adds a Bearer challenge to 401 responses. It gets scopes from catalog access.
+
 ## Scopes and guards
 
 Use `catalog::Scopes { admin: Arc::new(admin) }.apply(app)` for a catalog with an `admin` scope. Chain `.guard(id, check)` for each check. Each check takes a context reference and returns `Result<(), CallFailure>`.

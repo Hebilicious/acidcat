@@ -48,6 +48,7 @@ const mcp = Mcp.toWebHandler(fixture, Layer.fresh(fixtureLayer), {
 });
 const mcpLease = Mcp.toWebHandler(fixture, Layer.fresh(fixtureLayer), { name: "fixture", version: "0.0.0", path: "/mcp-lease", allowedOrigins: [], poll: { leaseMs: POLL_LEASE_MS } });
 const mcpTextOnly = Mcp.toWebHandler(fixture, Layer.fresh(fixtureLayer), { name: "fixture", version: "0.0.0", path: "/mcp-text-only", allowedOrigins: [], textOnly: true });
+const oauthMcp = Mcp.toWebHandler(contextFixture, requestContextFixtureLayer(), { name: "fixture", oauth: { resource: "https://mcp.example.org/oauth-mcp", authorizationServers: ["https://auth.example.org"] }, version: "0.0.0", path: "/oauth-mcp", allowedOrigins: [], services: "per-request" });
 const contextMcp = Mcp.toWebHandler(contextFixture, requestContextFixtureLayer(), { name: "fixture", version: "0.0.0", path: "/context-mcp", allowedOrigins: [], services: "per-request" });
 const server = Effect.runSync(Scope.make());
 let url = "";
@@ -59,6 +60,8 @@ before(async () => {
         "/mcp": Mcp.withHandshake(mcp),
         "/mcp-lease": mcpLease,
         "/mcp-text-only": mcpTextOnly,
+        "/oauth-mcp": oauthMcp,
+        "/.well-known/oauth-protected-resource": oauthMcp,
         "/context-mcp": contextMcp,
         "/context-api": Http.toWebHandler(contextFixture, requestContextFixtureLayer(), { allowedOrigins: [], base: "/context-api", services: "per-request" }),
         "/api": Http.toWebHandler(fixture, Layer.fresh(fixtureLayer), {
@@ -84,6 +87,7 @@ after(async () => {
   await mcp.dispose();
   await mcpLease.dispose();
   await mcpTextOnly.dispose();
+  await oauthMcp.dispose();
   await contextMcp.dispose();
 });
 
@@ -93,6 +97,7 @@ describe("the Effect core passes acid-cat conform", { concurrency: 3 }, () => {
       signal: t.signal,
       mcp: `${url}/mcp`,
       mcpHandshake: true,
+      mcpOAuth: `${url}/oauth-mcp`,
       mcpTextOnly: `${url}/mcp-text-only`,
       allowedOrigin: ALLOWED_ORIGIN,
       poll: POLL,

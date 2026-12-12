@@ -33,6 +33,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
   let mcp: McpHandler | undefined;
   let mcpLease: McpHandler | undefined;
   let mcpTextOnly: McpHandler | undefined;
+  let oauthMcp: McpHandler | undefined;
   let contextMcp: McpHandler | undefined;
   let served: Served | undefined;
   let url = "";
@@ -50,6 +51,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
     mcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [ALLOWED_ORIGIN], ...options(), poll: POLL, principal: principalOf, webhooks, attachments: { store: memoryAttachmentStore() } });
     mcpLease = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [ALLOWED_ORIGIN], ...options(), poll: { leaseMs: POLL_LEASE_MS } });
     mcpTextOnly = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...options(), textOnly: true });
+    oauthMcp = mcpHandler(contextFixture, { name: "fixture", oauth: { resource: "https://mcp.example.org/oauth-mcp", authorizationServers: ["https://auth.example.org"] }, version: "0.0.0", allowedOrigins: [], ...requestContextOptions() });
     contextMcp = mcpHandler(contextFixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...requestContextOptions() });
     const contextApi = httpHandler(contextFixture, { allowedOrigins: [], base: "/context-api", ...requestContextOptions() });
     const cli = httpHandler(fixture, { allowedOrigins: [], target: "cli", base: "/cli", ...options(new Holds(fileMarker), new Watchers(fileMarker, { keepAlive: false })), attachments: { store: memoryAttachmentStore() } });
@@ -58,6 +60,8 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
         "/mcp": mcpHandshake(mcp),
         "/mcp-lease": mcpLease,
         "/mcp-text-only": mcpTextOnly,
+        "/oauth-mcp": oauthMcp,
+        "/.well-known/oauth-protected-resource": oauthMcp,
         "/context-mcp": contextMcp,
         "/context-api": contextApi,
         "/api": httpHandler(fixture, { allowedOrigins: [ALLOWED_ORIGIN], base: "/api", ...options(), attachments }),
@@ -73,6 +77,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
     await mcp?.close();
     await mcpLease?.close();
     await mcpTextOnly?.close();
+    await oauthMcp?.close();
     await contextMcp?.close();
   });
 
@@ -81,6 +86,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
       signal: t.signal,
       mcp: `${url}/mcp`,
       mcpHandshake: true,
+      mcpOAuth: `${url}/oauth-mcp`,
       mcpTextOnly: `${url}/mcp-text-only`,
       allowedOrigin: ALLOWED_ORIGIN,
       poll: POLL,

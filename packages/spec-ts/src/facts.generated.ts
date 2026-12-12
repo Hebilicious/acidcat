@@ -163,6 +163,7 @@ export const MCP_HEARTBEAT_MIN_MS = 1000;
 
 export const MCP_HEARTBEAT_MAX_MS = 60000;
 
+export const MCP_OAUTH_PATH = "/.well-known/oauth-protected-resource";
 export const MCP_SERVER_CARD_PATH = "/server-card";
 
 export const MCP_SERVER_CARD_MEDIA_TYPE = "application/mcp-server-card+json";

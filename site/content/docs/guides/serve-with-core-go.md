@@ -16,6 +16,10 @@ Each input, value, failure and payload is a Go type with `encoding/json` tags, o
 
 The Go core has no WebMCP surface, because WebMCP runs in a web page. Go code in the same process opens a session with `acidcat.OpenSession(app, target, ctx)`.
 
+## OAuth discovery
+
+Set `Options.OAuth` to `&mcp.OAuth{Resource: resource, AuthorizationServers: issuers}` on the MCP HTTP surface. Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-known/oauth-protected-resource` and that path followed by the resource path to the same MCP handler. Check credentials in the request context. The handler serves public metadata and adds a Bearer challenge to 401 responses. It gets scopes from catalog access.
+
 ## Scopes and guards
 
 Call `catalog.Scopes[C]{Admin: admin}.Apply(app)` for a catalog with an `admin` scope. Use `app.Guard(id, first, second)` to register checks. Each check takes the context and returns a `*acidcat.CallFailure` or `nil`.

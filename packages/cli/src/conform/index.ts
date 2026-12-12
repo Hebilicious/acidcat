@@ -3,7 +3,7 @@ import type { Check } from "./check.ts";
 import { checkCapnp } from "./capnp.ts";
 import { checkCli } from "./cli.ts";
 import { checkHttp } from "./http.ts";
-import { checkMcp, httpChannel } from "./mcp.ts";
+import { checkMcp, checkMcpOAuth, httpChannel } from "./mcp.ts";
 import { checkMcpStdio } from "./mcp-stdio.ts";
 import { checkMcpSkills } from "./mcp-skills.ts";
 import { checkMcpStdioTextOnly, checkMcpTextOnly } from "./mcp-text-only.ts";
@@ -32,6 +32,7 @@ export type { WebhookSettings } from "./webhook.ts";
 export interface ConformOptions {
   /** The URL of the MCP server, for example `http://localhost:8787/mcp`. */
   readonly mcp?: string | undefined;
+  readonly mcpOAuth?: string | undefined;
   /**
    * Check the `initialize` handshake of revision 2025-11-25 through the MCP server too
    * (spec/surfaces/mcp.md#earlier-revisions-through-http). The default is `false`.
@@ -134,6 +135,7 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
     }
     signal?.throwIfAborted();
   }
+  if (options.mcpOAuth !== undefined) results.push(...(await checkMcpOAuth(options.mcpOAuth, deadline, signal)).results);
   if (options.mcpTextOnly !== undefined) {
     results.push(...(await checkMcpTextOnly(options.mcpTextOnly, { deadline, signal })).results);
     signal?.throwIfAborted();

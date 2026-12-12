@@ -8,6 +8,10 @@ Use it if you want AcidCat without Effect. A capability is an async function, an
 pnpm add @acid-cat/core-ts
 ```
 
+## OAuth discovery
+
+Set `oauth: { resource, authorizationServers }` on the MCP HTTP surface. Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-known/oauth-protected-resource` and that path followed by the resource path to the same MCP handler. Check credentials in the request context. The handler serves public metadata and adds a Bearer challenge to 401 responses. It gets scopes from catalog access.
+
 ## Scopes and guards
 
 Pass the generated `Scopes<Context>` as `resolveScopes` to `defineApp`. Set `guards` to a map from id to an array of checks. A check returns a `CallFailure` or `undefined`.

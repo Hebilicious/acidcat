@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::card::{Card, CardServer, ServerCard};
 use super::headers::header_mismatch;
+use super::oauth::{Discovery, OAuth};
 use super::poll::{PollLeases, PollOptions};
 use super::skills;
 use super::webhook::{WebhookOptions, Webhooks};
@@ -67,6 +68,7 @@ pub struct McpOptions {
     /// card with the default name and description. With `None`, the server serves no card, and a `GET` request to that
     /// URL gets 404.
     pub server_card: Option<ServerCard>,
+    pub oauth: Option<OAuth>,
     /// Serve attachment handles in tool calls and `attachment://` URIs via `resources/read`.
     pub attachments: Option<McpAttachments>,
 }
@@ -88,6 +90,7 @@ impl McpOptions {
             principal: None,
             webhooks: None,
             server_card: Some(ServerCard::default()),
+            oauth: None,
             attachments: None,
         }
     }
@@ -102,6 +105,7 @@ struct Inner<C> {
     leases: Arc<PollLeases>,
     webhooks: Option<Arc<Webhooks>>,
     card: Option<Card>,
+    oauth: Option<Discovery>,
 }
 
 /// The MCP server of an application through HTTP. Each request has its own session. [`McpSurface::close`] ends the
@@ -193,7 +197,21 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
         Self::with_contexts(app, Contexts::per_request(make), options)
     }
 
-    fn with_contexts(app: Arc<Application<C>>, context: Contexts<C>, options: McpOptions) -> Self {
+    fn with_contexts(
+        app: Arc<Application<C>>,
+        context: Contexts<C>,
+        mut options: McpOptions,
+    ) -> Self {
+        let oauth = options.oauth.as_ref().map(|config| {
+            if let Some(card) = options.server_card.as_mut() {
+                assert!(
+                    card.url.as_ref().is_none_or(|url| url == &config.resource),
+                    "the Server Card URL must match the OAuth resource"
+                );
+                card.url = Some(config.resource.clone());
+            }
+            Discovery::new(config, &app.target_catalog(&options.target))
+        });
         let skills = app
             .resolve_skills(&options.target)
             .unwrap_or_else(|error| panic!("{error}"));
@@ -233,6 +251,7 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                 leases,
                 webhooks,
                 card,
+                oauth,
             }),
             principal: None,
             on_response: None,
@@ -292,6 +311,14 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
 
     pub async fn handle(&self, request: Request<RequestBody>) -> Response<ResponseBody> {
         let options = &self.inner.options;
+        if let Some(response) = self
+            .inner
+            .oauth
+            .as_ref()
+            .and_then(|oauth| oauth.serve(&request))
+        {
+            return response;
+        }
         if Card::is_card_request(&request) {
             match &self.inner.card {
                 Some(card) => return card.respond(&request),
@@ -329,7 +356,18 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
         };
         let context = match self.inner.context.open(&parts).await {
             Ok(context) => context,
-            Err(refusal) => return refusal.response(),
+            Err(refusal) => {
+                let mut response = refusal.response();
+                if response.status() == 401 {
+                    if let Some(oauth) = &self.inner.oauth {
+                        response.headers_mut().insert(
+                            header::WWW_AUTHENTICATE,
+                            oauth.challenge(header_text(&parts.headers, "mcp-name")),
+                        );
+                    }
+                }
+                return response;
+            }
         };
         let mut response = self.handle_mcp_with_context(&parts, &body, &context).await;
         apply_response_hook(self.on_response.as_ref(), &parts, &context, &mut response);

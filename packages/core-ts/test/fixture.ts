@@ -625,6 +625,8 @@ const contextEvent = eventsFor<RequestContext>();
 
 export const contextFixture: App<RequestContext> = defineApp<RequestContext>({
   title: "AcidCat per-request context fixture",
+  scopes: ["context:read", "unused"],
+  resolveScopes: { "context:read": () => undefined, unused: () => undefined },
   targets: {
     mcp: { surfaces: ["mcp"] },
     api: { surfaces: ["http", "capnp"] },
@@ -632,6 +634,7 @@ export const contextFixture: App<RequestContext> = defineApp<RequestContext>({
   capabilities: [
     contextCapability({
       id: "fixture.context",
+      access: { all: ["public", "context:read"] },
       description: "Return the caller, target, and per-request context counts.",
       audience: ["mcp", "api"],
       readOnly: true,
@@ -648,6 +651,7 @@ export const contextFixture: App<RequestContext> = defineApp<RequestContext>({
   events: [
     contextEvent({
       id: "fixture.context.stream",
+      access: "public",
       description: "Give one occurrence with the caller and the target of the subscription, then end.",
       audience: ["mcp", "api"],
       payload: ContextPayload,

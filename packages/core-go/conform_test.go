@@ -210,6 +210,7 @@ func TestConformMCPOverHTTPWithHandshakePollAndWebhooks(t *testing.T) {
 		"--mcp-handshake",
 		"--allowed-origin", conformAllowedOrigin,
 		"--mcp-text-only", server.url + "/mcp-text-only",
+		"--mcp-oauth", server.url + "/oauth-mcp",
 		"--poll-buffer", conformPollBuffer,
 		"--poll-lease-mcp", server.url + "/mcp-lease",
 		"--poll-lease-ms", conformPollLeaseMs,

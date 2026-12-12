@@ -2,6 +2,10 @@
 
 The documents of the surfaces are at https://github.com/Hebilicious/acidcat/tree/main/spec/surfaces.
 
+## OAuth discovery
+
+Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-known/oauth-protected-resource` and that path followed by the resource path to the same MCP handler. Check credentials in the request context. The handler serves public metadata and adds a Bearer challenge to 401 responses. It gets scopes from catalog access.
+
 ## MCP through HTTP
 
 - One URL, `/mcp`. Revision `2026-07-28`: each request is its own session. The server keeps no state between requests, except poll leases and webhook subscriptions.

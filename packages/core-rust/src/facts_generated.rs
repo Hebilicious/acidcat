@@ -145,6 +145,7 @@ pub(crate) const MCP_SKILL_NOT_FOUND: &str = "No skill is served at {uri}";
 pub(crate) const MCP_MISSING_URI: &str = "Missing required string parameter uri";
 pub(crate) const MCP_HEARTBEAT_MIN_MS: u64 = 1000;
 pub(crate) const MCP_HEARTBEAT_MAX_MS: u64 = 60000;
+pub(crate) const MCP_OAUTH_PATH: &str = "/.well-known/oauth-protected-resource";
 pub(crate) const MCP_SERVER_CARD_PATH: &str = "/server-card";
 pub(crate) const MCP_SERVER_CARD_MEDIA_TYPE: &str = "application/mcp-server-card+json";
 pub(crate) const MCP_SERVER_CARD_SCHEMA: &str =

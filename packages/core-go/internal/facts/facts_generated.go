@@ -117,6 +117,7 @@ const (
 	MCPMissingURI                          = "Missing required string parameter uri"
 	MCPHeartbeatMinMs                      = 1000
 	MCPHeartbeatMaxMs                      = 60000
+	MCPOAuthPath                           = "/.well-known/oauth-protected-resource"
 	MCPServerCardPath                      = "/server-card"
 	MCPServerCardMediaType                 = "application/mcp-server-card+json"
 	MCPServerCardSchema                    = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json"

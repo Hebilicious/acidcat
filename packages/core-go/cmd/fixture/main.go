@@ -1111,12 +1111,13 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 func buildContextFixture() *acidcat.Application[*requestContext] {
 	built, err := acidcat.NewApp[*requestContext]().
 		Title("AcidCat per-request context fixture").
+		Scopes("context:read", "unused").Scope("context:read", func(*requestContext) *acidcat.CallFailure { return nil }).
 		Target("mcp", "mcp").
 		Target("api", "http", "capnp").
 		Capability(
 			acidcat.NewCapability[*requestContext, acidcat.NoInput, contextOutput, acidcat.NoFailure](
 				"fixture.context", "Return the caller, target, and per-request context counts.",
-			).Audience("mcp", "api").ReadOnly().
+			).Audience("mcp", "api").Access(map[string]any{"all": []any{"public", "context:read"}}).ReadOnly().
 				Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*requestContext, acidcat.NoFailure]) (contextOutput, error) {
 					ctx := call.Context()
 					return contextOutput{
@@ -1130,7 +1131,7 @@ func buildContextFixture() *acidcat.Application[*requestContext] {
 		Event(
 			acidcat.NewEvent[*requestContext, acidcat.NoInput, contextPayload](
 				"fixture.context.stream", "Give one occurrence with the caller and the target of the subscription, then end.",
-			).Audience("mcp", "api").Subscribe(func(_ context.Context, _ acidcat.NoInput, sub *acidcat.Subscription[*requestContext], emit func(acidcat.Emitted[contextPayload]) error) error {
+			).Audience("mcp", "api").Access("public").Subscribe(func(_ context.Context, _ acidcat.NoInput, sub *acidcat.Subscription[*requestContext], emit func(acidcat.Emitted[contextPayload]) error) error {
 				return emit(acidcat.Emit(contextPayload{
 					Caller: sub.Context().caller,
 					Target: sub.Target(),
@@ -1304,6 +1305,9 @@ func main() {
 		contextAPIOpts.Base = "/context-api"
 		contextAPISurf := httpapi.WithRequestContext(contextApp, requestContextFactory(), contextAPIOpts)
 
+		oauthOpts := mcp.NewOptions("fixture", "0.0.0")
+		oauthOpts.OAuth = &mcp.OAuth{Resource: "https://mcp.example.org/oauth-mcp", AuthorizationServers: []string{"https://auth.example.org"}}
+		oauthSurf := mcp.WithRequestContext(contextApp, requestContextFactory(), oauthOpts)
 		contextMCPSurf := mcp.WithRequestContext(contextApp, requestContextFactory(), mcp.NewOptions("fixture", "0.0.0"))
 
 		routes := []remote.Route{
@@ -1311,6 +1315,8 @@ func main() {
 			{Prefix: "/cli", Handler: cliSurf},
 			{Prefix: "/context-api", Handler: contextAPISurf},
 			{Prefix: "/context-mcp", Handler: contextMCPSurf},
+			{Prefix: "/oauth-mcp", Handler: oauthSurf},
+			{Prefix: "/.well-known/oauth-protected-resource", Handler: oauthSurf},
 			{Prefix: "/mcp", Handler: mcpSurf},
 			{Prefix: "/mcp-lease", Handler: mcpLeaseSurf},
 			{Prefix: "/mcp-text-only", Handler: mcpTextOnlySurf},

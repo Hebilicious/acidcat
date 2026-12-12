@@ -969,3 +969,42 @@ export async function checkEvents(checks: Checks, channel: Channel, options: Eve
     });
   }
 }
+
+export async function checkMcpOAuth(url: string, deadline: number, stop?: AbortSignal): Promise<Checks> {
+  const checks = new Checks("mcp", deadline, stop);
+  const rule = `${RULE}#oauth-discovery`;
+  const resource = "https://mcp.example.org/oauth-mcp";
+  const path = "/.well-known/oauth-protected-resource";
+  await checks.run("OAuth discovery is public at both well-known paths and agrees with the Server Card", rule, async (signal) => {
+    for (const suffix of ["", "/oauth-mcp"]) {
+      const metadata = new URL(path + suffix, url);
+      for (const method of ["OPTIONS", "GET"]) {
+        const response = await fetch(metadata, { method, headers: { Origin: FORBIDDEN_ORIGIN }, signal });
+        expectEqual(response.status, method === "GET" ? 200 : 204, method);
+        expectEqual(response.headers.get("Access-Control-Allow-Origin"), "*", "metadata CORS");
+        expectEqual(response.headers.get("Access-Control-Allow-Methods"), "GET", "metadata methods");
+        if (method === "GET") {
+          expectEqual(await readJson(response), { resource, authorization_servers: ["https://auth.example.org"], scopes_supported: ["context:read"] }, "protected resource metadata");
+        }
+      }
+    }
+    const remotes = memberOf(await readJson(await fetch(`${url}/server-card`, { signal })), "remotes");
+    expect(Array.isArray(remotes) && memberOf(remotes[0], "url") === resource, "the Server Card must give the OAuth resource URL");
+  });
+  await checks.run("a 401 advertises the resource metadata and only the requested tool's catalog scope", rule, async (signal) => {
+    for (const method of ["tools/list", "tools/call"]) {
+      const params = method === "tools/list" ? {} : { name: "fixture.context", arguments: {} };
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": EVENTS_REVISION, ...mcpRequestHeaders(method, params) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: META } }),
+        signal,
+      });
+      await response.body?.cancel();
+      expectEqual(response.status, 401, method);
+      const scope = method === "tools/call" ? ', scope="context:read"' : "";
+      expectEqual(response.headers.get("WWW-Authenticate"), `Bearer resource_metadata="https://mcp.example.org${path}/oauth-mcp"${scope}`, method);
+    }
+  });
+  return checks;
+}
