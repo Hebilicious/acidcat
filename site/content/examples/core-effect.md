@@ -13,6 +13,8 @@ Run it from `examples/aircon`:
 
 <ExampleBlock section="The command line" match="core-effect/" />
 
+Try `status --view power` for a JSON boolean and `report --json` for the report as a JSON string. With no flags, `report` writes the [preferred text view](/docs/concepts/surfaces/#output-views).
+
 Serve the unit with `aircon serve`, and control it from another process:
 
 <ExampleBlock section="Serve the unit" match="8081" />

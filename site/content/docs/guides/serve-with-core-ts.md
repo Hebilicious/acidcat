@@ -223,6 +223,8 @@ const handler = httpHandler(aircon, {
 
 ## The command line
 
+The generated declarations keep the catalog’s [output views](/docs/concepts/surfaces/#output-views). Return the complete value from the handler. The CLI selects a view after validation.
+
 `cliMain` builds the command line of the target of the `cli` target:
 
 ```sh

@@ -1,4 +1,4 @@
-import { inputPropertyAudienceErrors, isJsonObject, ownMember, targetCatalog } from "@acid-cat/spec-ts";
+import { inputPropertyAudienceErrors, isJsonObject, ownMember, targetCatalog, viewErrors } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument, CatalogEvent, JsonObject } from "@acid-cat/spec-ts";
 
 export function perCatalog<T>(cache: WeakMap<CatalogDocument, T>, catalog: CatalogDocument, make: (catalog: CatalogDocument) => T): T {
@@ -37,11 +37,16 @@ interface Alias {
   readonly isDefault: boolean;
 }
 
+export interface CliSettings<A> {
+  readonly aliases?: Readonly<Record<string, A>> | undefined;
+  readonly preferredViews?: Readonly<Record<string, readonly string[]>> | undefined;
+}
+
 interface Target {
   readonly surfaces: readonly string[];
   readonly description?: string | undefined;
   readonly options?: JsonObject | undefined;
-  readonly cli?: { readonly aliases: { readonly [name: string]: Alias } } | undefined;
+  readonly cli?: CliSettings<Alias> | undefined;
 }
 
 type Aliased = { readonly id: string } & ({ readonly run: unknown } | { readonly subscribe: unknown });
@@ -84,7 +89,7 @@ export function catalogDocument(
     const errors = inputPropertyAudienceErrors(id, capability, types);
     if (errors.length > 0) throw new Error(errors.join("\n"));
   }
-  return {
+  const catalog: CatalogDocument = {
     acidcat: "0.1",
     ...(app.scopes === undefined ? {} : { scopes: app.scopes }),
     ...(app.title === undefined ? {} : { title: app.title }),
@@ -103,19 +108,31 @@ export function catalogDocument(
     capabilities,
     ...(Object.keys(events).length === 0 ? {} : { events }),
   };
+  const errors = viewErrors(catalog);
+  if (errors.length > 0) throw new Error(errors.join("\n"));
+  return catalog;
 }
 
 function optionsOf(name: string, target: Target): { readonly options?: JsonObject } {
   if (target.cli === undefined) return target.options === undefined ? {} : { options: target.options };
-  if (target.options?.cli !== undefined) throw new Error(`Target ${name}: give the aliases in cli or in options.cli, not in both.`);
+  if (target.options?.cli !== undefined) throw new Error(`Target ${name}: give the command line settings in cli or in options.cli, not in both.`);
   const aliases: Record<string, JsonObject> = {};
   const defaults: string[] = [];
-  for (const [alias, { member, id, input, arguments: positional, isDefault }] of Object.entries(target.cli.aliases)) {
+  for (const [alias, { member, id, input, arguments: positional, isDefault }] of Object.entries(target.cli.aliases ?? {})) {
     aliases[alias] = { [member]: id, ...(input === undefined ? {} : { input }), ...(positional === undefined ? {} : { arguments: positional }) };
     if (isDefault) defaults.push(alias);
   }
   const [defaultAlias, ...others] = defaults;
   if (others.length > 0) throw new Error(`Target ${name}: the aliases ${defaults.join(", ")} are all default aliases. Give one at most.`);
   if (defaultAlias?.startsWith("--") === true) throw new Error(`Target ${name}: the default alias ${defaultAlias} is a flag alias. Make it a command alias.`);
-  return { options: { ...target.options, cli: { aliases, ...(defaultAlias === undefined ? {} : { default: defaultAlias }) } } };
+  return {
+    options: {
+      ...target.options,
+      cli: {
+        ...(target.cli.aliases === undefined ? {} : { aliases }),
+        ...(defaultAlias === undefined ? {} : { default: defaultAlias }),
+        ...(target.cli.preferredViews === undefined ? {} : { preferredViews: target.cli.preferredViews }),
+      },
+    },
+  };
 }

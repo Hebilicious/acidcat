@@ -69,6 +69,8 @@ tasks:
     inputs:
       - "test/generate-conform.test.ts"
       - "/test-support/check-report.ts"
+      - "/test-support/format.ts"
+      - "/packages/core-rust/examples/fixture/format.rs"
       - "test/rust-harness/Cargo.toml"
       - "test/rust-harness/Cargo.lock"
       - "test/rust-harness/src/main.rs"

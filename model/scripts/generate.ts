@@ -289,10 +289,11 @@ async function modelState(file: string, main: string): Promise<unknown> {
   }
 }
 
-const [state, verdictState, audienceState, accessState, refreshState, factsState, aliasState, filterState] = await Promise.all([
+const [state, verdictState, audienceState, viewsState, accessState, refreshState, factsState, aliasState, filterState] = await Promise.all([
   modelState("cli-output-cases.qnt", "cliOutputCases"),
   modelState("verdict.qnt", "verdict"),
   modelState("input-property-audience.qnt", "inputPropertyAudience"),
+  modelState("output-views.qnt", "outputViews"),
   modelState("access-cases.qnt", "accessCases"),
   modelState("http-refresh.qnt", "httpRefresh"),
   modelState("facts.qnt", "factsData"),
@@ -1383,6 +1384,9 @@ const accessCases = JSON.stringify({
 }, null, 2) + "\n";
 
 const outputs: readonly (readonly [string, string])[] = [
+  ["test-support/output-views.json", JSON.stringify(list(field(viewsState, "cases")).map((item) => ({
+    request: string(field(item, "request")), first: boolean(field(item, "first")), second: boolean(field(item, "second")), selected: string(field(item, "selected")),
+  })), null, 2) + "\n"],
   ["test-support/verdict.json", JSON.stringify(list(field(verdictState, "cases")).map((item) => ({
     negative: boolean(field(item, "negative")), exitCode: integer(field(item, "exitCode")), isError: boolean(field(item, "isError")),
   })), null, 2) + "\n"],

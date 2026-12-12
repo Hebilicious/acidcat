@@ -193,6 +193,7 @@ const metadataCalls = (id: string, metadata: JsonObject): string[] =>
     access: (value) => `.access(${jsonMacro(value, "        ")})`,
     inputPropertyAudience: (field, targets) => `.input_property_audience(${rustString(field)}, [${targets.map((name) => rustString(name)).join(", ")}])`,
     audience: (targets) => `.audience([${targets.map((target) => rustString(target)).join(", ")}])`,
+    views: (value) => `.views(${jsonMacro(value, "        ")})`,
     readOnly: () => ".read_only()",
     destructive: (value) => `.destructive(${value})`,
     idempotent: (value) => `.idempotent(${value})`,

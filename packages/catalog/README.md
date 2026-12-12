@@ -31,6 +31,8 @@ The [TypeScript library](typescript/README.md#standard-json-schema) also accepts
 
 The libraries check the [catalog rules](../../spec/conformance.md#catalog) that need no schema validator: the form of ids and names, audiences, inputs and payloads, ids that are both a capability and an event, references, and nested `$defs`. `acid-cat check` from [`@acid-cat/cli`](../cli/README.md) does the full check.
 
+Each library preserves the [output views](../../spec/catalog.md#output-views) of a capability and the order of the target’s `options.cli.preferredViews`. The Aircon catalogs select the power state and the complete report.
+
 ## How the libraries stay byte-identical
 
 Each library tests its example catalog, and all libraries share the test files in [`testdata/`](testdata).

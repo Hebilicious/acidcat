@@ -18,6 +18,7 @@ const COMMANDS: readonly (readonly string[])[] = [
   ["test", "--backend=typescript", "input-property-audience.qnt"],
   ["test", "--backend=typescript", "verdict.qnt"],
   ["test", "--backend=typescript", "http-refresh.qnt"],
+  ["test", "--backend=typescript", "output-views.qnt"],
   ["typecheck", "facts.qnt"],
 ];
 

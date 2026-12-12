@@ -19,7 +19,7 @@ export const surfaces: readonly Surface[] = [
     output: "home aircon power set --on",
     name: "Command line",
     who: "People and scripts",
-    text: "The words of the id become the command, and each input property becomes a flag. The catalog can give short aliases. In a pipe, the program writes each result as one line of JSON.",
+    text: "The words of the id become the command, and each input property becomes a flag. The catalog can give short aliases. Output views let a command write part of a result as text or JSON.",
     language: "shellscript",
     code: "$ home aircon power set --on\n$ home --on\n$ home list",
     spec: "spec/surfaces/cli.md",

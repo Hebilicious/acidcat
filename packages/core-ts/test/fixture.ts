@@ -1,4 +1,5 @@
 import { checkReport } from "../../../test-support/check-report.ts";
+import { formatReport, formatViews } from "../../../test-support/format.ts";
 import { z } from "zod";
 
 import { AVAILABLE, callFailure, capabilitiesFor, defineApp, defineCapability, eventsFor, fail, forwardCapability, forwardEvent, ok, refuse, unavailable, whereMatches } from "../src/index.ts";
@@ -212,6 +213,7 @@ export const toJsonSchema = (schema: unknown) => {
 export const readJson = async <S extends z.ZodType>(response: Response, schema: S): Promise<z.output<S>> => schema.parse(await response.json());
 
 const Text = z.object({ text: z.string() });
+const Refused = z.object({ _tag: z.literal("Refused"), reason: z.string() });
 const Reading = z.object({ text: z.string().meta({ contentMediaType: "text/plain" }), data: z.record(z.string(), z.unknown()).optional() });
 const Key = z.object({ key: z.string() });
 const Hold = z.object({ key: z.string(), marker: z.string().optional() });
@@ -285,8 +287,10 @@ export const fixture = defineApp<Context>({
       surfaces: ["cli"],
       options: {
         cli: {
+          preferredViews: { "fixture.format": ["source", "quoted"] },
           aliases: {
             check: { capability: "fixture.check", arguments: ["path"] },
+            format: { capability: "fixture.format", arguments: ["text"] },
             say: { capability: "fixture.echo" },
             "--hello": { capability: "fixture.echo", input: { text: "hello" } },
             quick: { capability: "fixture.flags", input: { mode: "fast" } },
@@ -324,6 +328,7 @@ export const fixture = defineApp<Context>({
       description: "Check a file and report the line of the finding.",
       audience: everywhere,
       inputPropertyAudience: { strict: ["cli"] },
+      views: { line: { select: "/line", contentMediaType: "application/json" } },
       input: z.object({ path: z.string(), strict: z.boolean().optional() }),
       output: z.object({ passed: z.boolean(), path: z.string(), line: z.number().int().min(1) }),
       run: (input) => {
@@ -347,7 +352,7 @@ export const fixture = defineApp<Context>({
       id: "fixture.refuse",
       description: "Always return the failure Refused.",
       audience: everywhere,
-      failures: { Refused: z.object({ _tag: z.literal("Refused"), reason: z.string() }) },
+      failures: { Refused },
       run: () => fail({ _tag: "Refused", reason: "No." }),
     }),
     defineCapability({
@@ -458,6 +463,16 @@ export const fixture = defineApp<Context>({
       input: z.record(z.string(), z.unknown()),
       output: z.record(z.string(), z.unknown()),
       run: (input) => ok(input),
+    }),
+    defineCapability({
+      id: "fixture.format",
+      description: "Replace tabs with two spaces in source text.",
+      audience: ["cli", "mcp", "api"],
+      input: z.object({ text: Reading.shape.text, path: z.string().optional(), check: z.boolean().optional() }),
+      output: z.object({ changed: z.array(z.string()), text: z.string().optional() }),
+      views: formatViews,
+      failures: { Refused },
+      run: (input) => input.path === "refuse" ? fail({ _tag: "Refused", reason: "Refused." }) : ok(formatReport(input)),
     }),
     defineCapability({
       id: "fixture.document",

@@ -202,6 +202,8 @@ Chain `.principal_from_context(|ctx| ctx.user_id.clone())` on the MCP surface an
 
 ## The command line
 
+The generated declarations keep the catalog’s [output views](/docs/concepts/surfaces/#output-views). Return the complete value from the handler. The CLI selects a view after validation.
+
 `cli_main` runs the command line and exits the process. `App::cli_aliases(target, CliAliases::new()...)` gives the aliases of a target:
 
 ```rust

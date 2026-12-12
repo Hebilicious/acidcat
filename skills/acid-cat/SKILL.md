@@ -73,6 +73,8 @@ A core in another language follows the specification and passes `acid-cat confor
 3. Write the JSON of the catalog again, and run `acid-cat check --strict <catalog>`. Run `acid-cat generate` again for each program that generates its declarations.
 4. Run the tests of the application, and `acid-cat conform` for each surface that the application serves.
 
+For a command that writes part of its result, declare [output views](references/surfaces.md#output-views). Keep the complete result in the handler.
+
 ## Add an event
 
 An **event** is a thing that happens in the application, that clients follow, for example `aircon.status.changed`. A client subscribes with an input, and gets an **occurrence** each time that the thing happens. Use an event when clients must know about a change as it happens. Use a capability for a call that gives one result.

@@ -1,5 +1,5 @@
 import * as Verdict from "./Verdict.ts";
-import type { Access, InputPropertyAudience } from "@acid-cat/spec-ts";
+import type { Access, InputPropertyAudience, OutputViews } from "@acid-cat/spec-ts";
 import { derivedFrom } from "@acid-cat/shared-ts/forward";
 import { normalizeCallFailure } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure } from "@acid-cat/spec-ts";
@@ -80,6 +80,7 @@ export interface Capability<
   readonly input?: Input | undefined;
   /** The value of a successful call. With no output schema, the value is `null`. */
   readonly output?: Output | undefined;
+  readonly views?: OutputViews | undefined;
   /** The failures, each a `Schema.TaggedStruct` with its own tag. */
   readonly failures?: readonly Failure[] | undefined;
   /**
@@ -125,6 +126,7 @@ export interface Any<R = unknown> {
   readonly finishAfterCancel?: boolean | undefined;
   readonly input?: AnySchema | undefined;
   readonly output?: AnySchema | undefined;
+  readonly views?: OutputViews | undefined;
   readonly failures?: readonly AnySchema[] | undefined;
   readonly state?: { readonly schema: AnySchema } | undefined;
   readonly availability?: Effect.Effect<SubscriptionRef.SubscriptionRef<Availability>, never, R> | undefined;
@@ -172,6 +174,7 @@ export interface Target<
   readonly access?: Access | undefined;
   readonly input?: Input | undefined;
   readonly output?: Output | undefined;
+  readonly views?: OutputViews | undefined;
   readonly failures?: readonly Failure[] | undefined;
   readonly state?: { readonly schema: State } | undefined;
   readonly forwardedTo?: Effect.Effect<Shape, never, R> | undefined;
@@ -190,6 +193,7 @@ export interface Declaration<Output extends AnySchema, Failure extends AnySchema
   readonly idempotent?: boolean | undefined;
   readonly finishAfterCancel?: boolean | undefined;
   readonly output?: Output | undefined;
+  readonly views?: OutputViews | undefined;
   readonly failures?: readonly Failure[] | undefined;
   readonly availability?: Effect.Effect<SubscriptionRef.SubscriptionRef<Availability>, never, RAvailability> | undefined;
   readonly state?:
@@ -273,6 +277,7 @@ export function make<
     finishAfterCancel: definition.finishAfterCancel,
     input: definition.input,
     output: definition.output,
+    views: definition.views,
     failures: definition.failures,
     state: definition.state,
     availability: definition.availability,

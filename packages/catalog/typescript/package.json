@@ -32,6 +32,9 @@
       }
     }
   },
+  "dependencies": {
+    "@acid-cat/spec-ts": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "catalog:",
     "tsdown": "catalog:",
