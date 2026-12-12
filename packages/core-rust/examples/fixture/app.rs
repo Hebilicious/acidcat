@@ -743,6 +743,25 @@ pub fn fixture_forwarded_to(
         .capability_forwarded_when_given(
             &provider,
             Capability::new(
+                "fixture.finish",
+                "Hold until cancelled or fixture.release releases the key, then return the key cleanly.",
+            )
+            .audience(["api"])
+            .finish_after_cancel()
+            .input::<Key>()
+            .output::<Key>()
+            .run(|Key { key }, call| async move {
+                let cancel = call.cancel_token().clone();
+                tokio::select! {
+                    _ = call.context().holds.hold(key.clone(), None, cancel.clone()) => {}
+                    _ = cancel.cancelled() => {}
+                }
+                Ok(Key { key })
+            }),
+        )
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new(
                 "fixture.held",
                 "Return the keys of the calls to fixture.hold that hold now.",
             )

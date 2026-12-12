@@ -361,6 +361,18 @@ export const fixture = defineApp<Context>({
       },
     }),
     capability({
+      id: "fixture.finish",
+      description: "Hold until cancelled or fixture.release releases the key, then return the key cleanly.",
+      audience: ["api"],
+      finishAfterCancel: true,
+      input: Key,
+      output: Key,
+      run: async ({ key }, { signal, context }) => {
+        await context.holds.hold(key, undefined, signal);
+        return ok({ key });
+      },
+    }),
+    capability({
       id: "fixture.held",
       description: "Return the keys of the calls to fixture.hold that hold now.",
       audience: everywhere,

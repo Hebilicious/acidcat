@@ -769,6 +769,15 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 			}),
 		)).
 		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, keyPayload, keyPayload, acidcat.NoFailure](
+				"fixture.finish",
+				"Hold until cancelled or fixture.release releases the key, then return the key cleanly.",
+			).Audience("api").FinishAfterCancel().Run(func(ctx context.Context, in keyPayload, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (keyPayload, error) {
+				call.Context().holds.hold(ctx, in.Key, nil)
+				return keyPayload{Key: in.Key}, nil
+			}),
+		)).
+		Capability(wrapCap(provider,
 			acidcat.NewCapability[*Fixture, acidcat.NoInput, keysOutput, acidcat.NoFailure](
 				"fixture.held", "Return the keys of the calls to fixture.hold that hold now.",
 			).Audience(everywhere...).ReadOnly().Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Fixture, acidcat.NoFailure]) (keysOutput, error) {
@@ -1298,9 +1307,17 @@ func main() {
 		unixPath := ""
 		wsMode := false
 		packed := false
+		bufferLimit := 0
 		for i := 2; i < len(os.Args); i++ {
 			if os.Args[i] == "--unix" && i+1 < len(os.Args) {
 				unixPath = os.Args[i+1]
+				i++
+			} else if os.Args[i] == "--buffer-limit" && i+1 < len(os.Args) {
+				n, err := strconv.Atoi(os.Args[i+1])
+				if err != nil {
+					panic(err)
+				}
+				bufferLimit = n
 				i++
 			} else if os.Args[i] == "--ws" {
 				wsMode = true
@@ -1313,9 +1330,10 @@ func main() {
 			mode = capnpapi.ModeDirect
 		}
 		capnpSrv := capnpapi.NewServer(app, capnpapi.ServerOptions[*Fixture]{
-			Target:  "api",
-			Mode:    mode,
-			Context: appCtx,
+			Target:      "api",
+			Mode:        mode,
+			Context:     appCtx,
+			BufferLimit: bufferLimit,
 			Authenticate: func(_ context.Context, req capnpapi.AuthRequest) (*Fixture, *capnpapi.AuthRefusal, error) {
 				if req.BearerToken != "conform-token" {
 					return nil, &capnpapi.AuthRefusal{Status: http.StatusUnauthorized, Message: "Invalid token."}, nil
@@ -1379,6 +1397,34 @@ func main() {
 		out := client.Invoke(context.Background(), "fixture.echo", map[string]any{"text": "from-go"})
 		if out.Kind != acidcat.OutcomeValue || out.Value.(map[string]any)["text"] != "from-go" {
 			panic(fmt.Sprintf("echo failed: %+v", out))
+		}
+		if mode == capnpapi.ModeGate && !packed && dialOpts.Address != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			key := "go-client-finish"
+			active, err := client.StartCall("fixture.finish", map[string]any{"key": key})
+			if err != nil {
+				panic(fmt.Errorf("start finish: %w", err))
+			}
+			for {
+				held := client.Invoke(ctx, "fixture.held", nil)
+				if held.Kind != acidcat.OutcomeValue {
+					panic(fmt.Sprintf("wait for finish: %+v", held))
+				}
+				if slices.Contains(held.Value.(map[string]any)["keys"].([]any), any(key)) {
+					break
+				}
+			}
+			if err := active.Cancel(ctx); err != nil {
+				panic(fmt.Errorf("cancel finish: %w", err))
+			}
+			final := active.Wait(ctx)
+			if final.Kind != acidcat.OutcomeValue {
+				panic(fmt.Sprintf("expected clean final value: %+v", final))
+			}
+			if value, ok := final.Value.(map[string]any); !ok || value["key"] != key {
+				panic(fmt.Sprintf("unexpected final value: %#v", final.Value))
+			}
 		}
 		sub, cf := client.Subscribe(context.Background(), "fixture.ticks", map[string]any{"count": 3}, acidcat.SubscribeOptions{})
 		if cf != nil {

@@ -71,7 +71,7 @@ The documents of the surfaces are at https://github.com/Hebilicious/acidcat/tree
 - Streaming slow clients: a bounded ring buffer (`BufferLimit`, default 256) sits in front of `EventSink.occurrence(...) -> stream`. When full, the server drops the oldest unread occurrence and sets `truncated = true` instead of stalling producers.
 - Transports: standard Cap'n Proto stream framing (unpacked by default, or packed when both peers enable it) over TCP+TLS 1.3 and Unix domain sockets, plus optional WebSocket binary framing (`acidcat.capnp.v1`; text frames close with `1003`, oversized frames close with `1009`). Enforces `maxMessageBytes` (8 MiB default), `traversalLimitWords` (8 MiB words), and `nestingLimit` (64).
 - Attachments: `Session.registerAttachment` streams chunks through `AttachmentWriter.write -> stream` with optional SHA-256 verification and `finish()`, `Session.openAttachment` returns an `Attachment` capability with `meta()` and chunked `read(maxBytes)`, and `Session.releaseAttachment` releases client handles.
-- Test with `acid-cat conform --capnp <capnp://host:port|unix:///path|ws://host:port/path> [--capnp-mode gate|direct] [--capnp-token <token>]`.
+- Test with `acid-cat conform --capnp <capnp://host:port|unix:///path|ws://host:port/path> [--capnp-mode gate|direct] [--capnp-token <token>] [--capnp-buffer-limit <n>]`.
 
 ## Command line
 

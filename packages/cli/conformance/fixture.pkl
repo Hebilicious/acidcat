@@ -183,6 +183,12 @@ capabilities {
     }
     output = key
   }
+  ["fixture.finish"] {
+    description = "Hold until cancelled or fixture.release releases the key, then return the key cleanly."
+    audience { "api" }
+    input = key
+    output = key
+  }
   ["fixture.held"] {
     description = "Return the keys of the calls to fixture.hold that hold now."
     audience = allTargets

@@ -26,12 +26,7 @@ type addOutput struct {
 	Sum float64 `json:"sum"`
 }
 
-type slowOutput struct {
-	Done string `json:"done"`
-}
-
-func TestCapnpFinishAfterCancelAndTLS13(t *testing.T) {
-	started := make(chan struct{}, 1)
+func TestCapnpTLS13(t *testing.T) {
 	app, err := acidcat.NewApp[struct{}]().
 		Title("Capnp Go Test").
 		Target("api", "capnp").
@@ -40,19 +35,6 @@ func TestCapnpFinishAfterCancelAndTLS13(t *testing.T) {
 				Audience("api").
 				Run(func(_ context.Context, in addInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (addOutput, error) {
 					return addOutput{Sum: in.A + in.B}, nil
-				}),
-		).
-		Capability(
-			acidcat.NewCapability[struct{}, acidcat.NoInput, slowOutput, acidcat.NoFailure]("work.finish", "Finish cleanly after cancel.").
-				Audience("api").
-				FinishAfterCancel().
-				Run(func(ctx context.Context, _ acidcat.NoInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (slowOutput, error) {
-					select {
-					case started <- struct{}{}:
-					default:
-					}
-					<-ctx.Done()
-					return slowOutput{Done: "clean-final"}, nil
 				}),
 		).
 		Build()
@@ -88,22 +70,6 @@ func TestCapnpFinishAfterCancelAndTLS13(t *testing.T) {
 	out := client.Invoke(context.Background(), "math.add", map[string]any{"a": 7, "b": 8})
 	if out.Kind != acidcat.OutcomeValue || out.Value.(map[string]any)["sum"] != float64(15) {
 		t.Fatalf("tls invoke failed: %+v", out)
-	}
-
-	acFinish, err := client.StartCall("work.finish", map[string]any{})
-	if err != nil {
-		t.Fatalf("start finish call: %v", err)
-	}
-	<-started
-	if err := acFinish.Cancel(context.Background()); err != nil {
-		t.Fatalf("cancel finish call: %v", err)
-	}
-	finishOutcome := acFinish.Wait(context.Background())
-	if finishOutcome.Kind != acidcat.OutcomeValue {
-		t.Fatalf("expected clean Value for finishAfterCancel: true, got %+v", finishOutcome)
-	}
-	if m, ok := finishOutcome.Value.(map[string]any); !ok || m["done"] != "clean-final" {
-		t.Fatalf("unexpected finish value: %#v", finishOutcome.Value)
 	}
 }
 

@@ -36,6 +36,7 @@ sidebar:
    | `fixture.refuse` | Returns the failure `Refused` |
    | `fixture.crash` | Fails with a defect |
    | `fixture.hold` | Holds until `fixture.release` releases its `key` |
+   | `fixture.finish` | Returns its key even if the client cancels the call |
    | `fixture.toggle` | Available only while the switch is on |
 
    Then serve each surface that your core has. The fixture of each core in the repository is a working example, for example [`packages/core-ts/test/fixture.ts`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-ts/test/fixture.ts), [`packages/core-rust/examples/fixture/main.rs`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/examples/fixture/main.rs) and [`packages/core-go/cmd/fixture/main.go`](https://github.com/Hebilicious/acidcat/blob/main/packages/core-go/cmd/fixture/main.go).
@@ -52,6 +53,7 @@ sidebar:
 
    - `--mcp` and `--http` take the URL of a running server. For HTTP, give the base URL, before `/capabilities`.
    - `--capnp` takes a Cap'n Proto endpoint (`tcp://`, `tls://`, `unix://`, `ws://`, or `wss://`), with optional `--capnp-mode gate` and `--capnp-token <token>`.
+   - Set `--capnp-buffer-limit` to the server buffer limit to test slow clients.
    - `--cli` and `--mcp-stdio` take a command. `conform` starts the program as a process.
    - `--webmcp` takes a page that serves the `app` target. `conform` opens it in Chromium with WebMCP enabled (`--enable-features=WebMCP`) and drives native `document.modelContext`.
 

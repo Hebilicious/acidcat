@@ -113,6 +113,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
       toJsonSchema: capnpCtx.toJsonSchema,
       target: "api",
       mode: "gate",
+      bufferLimit: 4,
       createContext: (request) =>
         request.headers.get("authorization") === "Bearer conform-token"
           ? capnpCtx.context
@@ -128,8 +129,9 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
           capnp: capnpServer.address,
           capnpMode: "gate",
           capnpToken: "conform-token",
+          capnpBufferLimit: 4,
         }),
-        15,
+        17,
       );
     } finally {
       await capnpServer.close();

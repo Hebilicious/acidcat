@@ -48,6 +48,7 @@ export interface Options {
   readonly mode?: "gate" | "direct" | undefined;
   readonly services?: "shared" | "per-request" | undefined;
   readonly limits?: CapnpLimits | undefined;
+  readonly bufferLimit?: number | undefined;
   readonly eventBuffer?: number | undefined;
   readonly authTimeoutMs?: number | undefined;
   readonly attachmentChunkBytes?: number | undefined;
@@ -289,7 +290,7 @@ export function serverOptions<R, E>(
   return {
     mode,
     limits: options.limits,
-    bufferLimit: options.eventBuffer,
+    bufferLimit: options.bufferLimit ?? options.eventBuffer,
     authTimeoutMs: options.authTimeoutMs,
     attachmentChunkBytes: options.attachmentChunkBytes,
     closing: options.closing,

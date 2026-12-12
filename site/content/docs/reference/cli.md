@@ -15,7 +15,7 @@ acid-cat generate <catalog.json> (--core effect|ts|rust|go|capnp | --capnp) --ou
 acid-cat target <catalog.json> <target>
 acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] \
   --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> \
-  --capnp <endpoint> [--capnp-mode direct|gate] [--capnp-token <token>] --cli "<command>" --webmcp <url> \
+  --capnp <endpoint> [--capnp-mode direct|gate] [--capnp-token <token>] [--capnp-buffer-limit <n>] --cli "<command>" --webmcp <url> \
   [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json] \
   [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] \
   [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>] \
@@ -110,6 +110,7 @@ Tests a running implementation of the [conformance fixture](/spec/conformance/#t
 | `--capnp <endpoint>` | `capnp` | Test the Cap'n Proto surface (`tcp://host:port`, `tls://host:port`, `unix:///path`, `ws://...`, or `wss://...`) |
 | `--capnp-mode <mode>` | `capnpMode` | Bootstrap mode for `--capnp`: `direct` (default) or `gate` |
 | `--capnp-token <token>` | `capnpToken` | Authentication credential sent to `Gate.authenticate` when `--capnp-mode gate` |
+| `--capnp-buffer-limit <n>` | `capnpBufferLimit` | Set this to the server buffer limit to check that a slow client gets the latest occurrence with a truncation indication |
 | `--cli "<command>"` | `cli` | Test the CLI surface |
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |

@@ -256,7 +256,7 @@ func TestConformHTTP(t *testing.T) {
 }
 
 func TestConformCapnp(t *testing.T) {
-	cmd := exec.Command(fixtureBinaryPath, "serve-capnp")
+	cmd := exec.Command(fixtureBinaryPath, "serve-capnp", "--buffer-limit", "4")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatalf("stdout pipe: %v", err)
@@ -274,7 +274,7 @@ func TestConformCapnp(t *testing.T) {
 		t.Fatalf("read capnp address: %v", err)
 	}
 	addr := strings.TrimSpace(line)
-	assertConforms(t, []string{"--capnp", addr, "--capnp-mode", "gate", "--capnp-token", "conform-token"}, 15)
+	assertConforms(t, []string{"--capnp", addr, "--capnp-mode", "gate", "--capnp-token", "conform-token", "--capnp-buffer-limit", "4"}, 17)
 }
 
 func TestConformCLI(t *testing.T) {

@@ -336,13 +336,14 @@ const app = defineApp<Context>({
     }),
     capability({ ...catalog.fixtureHeld, run: (_, { context }) => ok({ keys: context.holds.held() }) }),
     defineCapability({ ...catalog.fixtureHidden, run: () => ok(null) }),
-    capability({
-      ...catalog.fixtureHold,
+    ...[catalog.fixtureHold, catalog.fixtureFinish].map((definition) => capability({
+      ...definition,
+      finishAfterCancel: definition === catalog.fixtureFinish,
       run: async ({ key }, { context, signal }) => {
         await context.holds.hold(key, signal);
         return ok({ key });
       },
-    }),
+    })),
     defineCapability({ ...catalog.fixtureNote, run: (input) => ok(input) }),
     defineCapability({ ...catalog.fixturePages, run: (input) => ok(page(input)) }),
     defineCapability({ ...catalog.fixtureRaw, run: (input) => ok(input) }),
@@ -485,6 +486,15 @@ const served = await Effect.runPromise(
     const availability = yield* SubscriptionRef.make<Availability>(AVAILABLE);
     const switchState = yield* SubscriptionRef.make<catalog.FixtureSwitchSetState>({ on: true });
     const holding = new Set<{ readonly key: string; readonly released: Deferred.Deferred<void> }>();
+    const hold = (key: string) => Effect.acquireUseRelease(
+      Effect.map(Deferred.make<void>(), (released) => {
+        const entry = { key, released };
+        holding.add(entry);
+        return entry;
+      }),
+      (entry) => Deferred.await(entry.released),
+      (entry) => Effect.sync(() => holding.delete(entry)),
+    );
     const signals = yield* PubSub.unbounded<{ readonly key: string; readonly value: string }>();
     const watching = new Set<{ readonly key: string }>();
     const starts = { echo: 0, ticks: 0 };
@@ -544,18 +554,11 @@ const served = await Effect.runPromise(
           run: () => Effect.sync(() => ({ keys: [...holding].map((entry) => entry.key) })),
         }),
         Capability.make({ ...catalog.fixtureHidden, run: () => Effect.succeed(null) }),
+        Capability.make({ ...catalog.fixtureHold, run: ({ key }) => hold(key).pipe(Effect.as({ key })) }),
         Capability.make({
-          ...catalog.fixtureHold,
-          run: ({ key }) =>
-            Effect.acquireUseRelease(
-              Effect.map(Deferred.make<void>(), (released) => {
-                const entry = { key, released };
-                holding.add(entry);
-                return entry;
-              }),
-              (entry) => Deferred.await(entry.released),
-              (entry) => Effect.sync(() => holding.delete(entry)),
-            ).pipe(Effect.as({ key })),
+          ...catalog.fixtureFinish,
+          finishAfterCancel: true,
+          run: ({ key }) => Effect.raceFirst(hold(key), Session.cancelled).pipe(Effect.as({ key })),
         }),
         Capability.make({ ...catalog.fixtureNote, run: (input) => Effect.succeed(input) }),
         Capability.make({ ...catalog.fixturePages, run: (input) => Effect.succeed(page(input)) }),
@@ -821,6 +824,28 @@ func loadSkill(name string) acidcat.Skill {
 	return skill
 }
 
+func hold(ctx context.Context, key string, call *acidcat.Call[*state, acidcat.NoFailure]) {
+	s := call.Context()
+	entry := &holdEntry{id: s.nextID.Add(1), key: key, release: make(chan struct{})}
+	s.mu.Lock()
+	s.holds = append(s.holds, entry)
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		for i, cur := range s.holds {
+			if cur.id == entry.id {
+		s.holds = append(s.holds[:i], s.holds[i+1:]...)
+		break
+			}
+		}
+		s.mu.Unlock()
+	}()
+	select {
+	case <-entry.release:
+	case <-ctx.Done():
+	}
+}
+
 func main() {
 	app, err := catalog.Application[*state]().
 		Skill(loadSkill("fixture-guide")).
@@ -906,26 +931,12 @@ func main() {
 		Capability(catalog.FixtureHidden[*state]().Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[*state, acidcat.NoFailure]) (acidcat.NoOutput, error) {
 			return acidcat.NoOutput{}, nil
 		})).
+		Capability(catalog.FixtureFinish[*state]().FinishAfterCancel().Run(func(ctx context.Context, in catalog.FixtureFinishInput, call *acidcat.Call[*state, acidcat.NoFailure]) (catalog.FixtureFinishOutput, error) {
+			hold(ctx, in.Key, call)
+			return catalog.FixtureFinishOutput{Key: in.Key}, nil
+		})).
 		Capability(catalog.FixtureHold[*state]().Run(func(ctx context.Context, in catalog.FixtureHoldInput, call *acidcat.Call[*state, acidcat.NoFailure]) (catalog.FixtureHoldOutput, error) {
-			s := call.Context()
-			entry := &holdEntry{id: s.nextID.Add(1), key: in.Key, release: make(chan struct{})}
-			s.mu.Lock()
-			s.holds = append(s.holds, entry)
-			s.mu.Unlock()
-			defer func() {
-				s.mu.Lock()
-				for i, cur := range s.holds {
-					if cur.id == entry.id {
-						s.holds = append(s.holds[:i], s.holds[i+1:]...)
-						break
-					}
-				}
-				s.mu.Unlock()
-			}()
-			select {
-			case <-entry.release:
-			case <-ctx.Done():
-			}
+			hold(ctx, in.Key, call)
 			return catalog.FixtureHoldOutput{Key: in.Key}, nil
 		})).
 		Capability(catalog.FixtureNote[*state]().Run(func(_ context.Context, in catalog.FixtureNoteInput, _ *acidcat.Call[*state, acidcat.NoFailure]) (catalog.Note, error) {
