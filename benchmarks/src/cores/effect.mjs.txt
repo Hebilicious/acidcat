@@ -1,0 +1,21 @@
+import { App, Capability, Http, Mcp, Session } from "@acid-cat/core-effect";
+import { Effect, Exit, Layer, Scope } from "effect";
+import { application, declarations, plot0List } from "./generated.ts";
+
+const start = performance.now();
+const list = Capability.make({ ...plot0List, run: () => Effect.succeed(null) });
+const app = App.forwardRest(App.make({ ...application, capabilities: [list] }), declarations, Effect.succeed({}));
+export const initMs = performance.now() - start;
+export const render = () => App.render(app);
+export async function open() {
+  const scope = Effect.runSync(Scope.make());
+  const session = await Effect.runPromise(Session.make(app, { target: "api" }).pipe(Scope.provide(scope)));
+  return {
+    invoke: (id, input) => Effect.runPromise(session.invoke(id, input)),
+    dispose: () => Effect.runPromise(Scope.close(scope, Exit.void)),
+  };
+}
+export const routes = () => ({
+  "/mcp": Mcp.toWebHandler(app, Layer.empty, { name: "seed", version: "1", allowedOrigins: [] }),
+  "/": Http.toWebHandler(app, { allowedOrigins: [] }),
+});

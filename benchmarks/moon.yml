@@ -9,6 +9,14 @@ toolchains:
   default: ["javascript", "node", "pnpm"]
 
 tasks:
+  cores:
+    command: "node"
+    args: ["src/cores/run.ts"]
+    inputs: ["src/cores/**/*"]
+    options:
+      cache: false
+      runInCI: false
+
   prepare:
     description: "Write the pages of each app of the fixture from fixture/."
     command: "node"
