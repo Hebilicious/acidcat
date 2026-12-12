@@ -2,7 +2,7 @@ import type { Authorization } from "@acid-cat/shared-ts/access";
 import type { Access } from "@acid-cat/spec-ts";
 import { canonicalText } from "@acid-cat/catalog";
 import type { CallAttachments } from "@acid-cat/shared-ts/attachments";
-import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/shared-ts/catalog";
+import { aliasOf, catalogDocument, moveDefinitions, perCatalog } from "@acid-cat/shared-ts/catalog";
 import type { Skills } from "@acid-cat/shared-ts/skills";
 import { isJsonObject, objectInput } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CatalogCapability, CatalogDocument, CatalogEvent, Emitted, JsonObject, Result } from "@acid-cat/spec-ts";
@@ -477,5 +477,7 @@ function write(app: App<never>, toJsonSchema: ToJsonSchema | undefined): Catalog
   return catalogDocument(app, { types, capabilities, events });
 }
 
+const rendered = new WeakMap<CatalogDocument, string>();
+
 /** The catalog of an application, as text in canonical form. */
-export const renderCatalog = (app: App<never>, options: CatalogOptions = {}): string => canonicalText(catalogOf(app, options));
+export const renderCatalog = (app: App<never>, options: CatalogOptions = {}): string => perCatalog(rendered, catalogOf(app, options), canonicalText);

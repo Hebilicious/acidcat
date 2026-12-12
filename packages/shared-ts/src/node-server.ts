@@ -1,6 +1,4 @@
-import { createServer as createHttpServer } from "node:http";
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
 import type { Server as HttpsServer, ServerOptions as HttpsServerOptions } from "node:https";
 import type { Server as NetServer } from "node:net";
 
@@ -47,7 +45,9 @@ export function nodeServer(answer: (incoming: IncomingMessage, outgoing: ServerR
     outgoing.on("finish", closeIfIdle);
     answer(incoming, outgoing);
   };
-  const server: NodeHttpServer = tls === undefined ? createHttpServer({ keepAliveTimeout: 0 }, handle) : createHttpsServer({ ...tls, keepAliveTimeout: 0 }, handle);
+  const server: NodeHttpServer = tls === undefined
+    ? process.getBuiltinModule("node:http").createServer({ keepAliveTimeout: 0 }, handle)
+    : process.getBuiltinModule("node:https").createServer({ ...tls, keepAliveTimeout: 0 }, handle);
   return server;
 }
 

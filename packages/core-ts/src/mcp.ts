@@ -1,3 +1,4 @@
+import { toolCache } from "@acid-cat/shared-ts/catalog";
 import type { CorsOptions } from "@acid-cat/shared-ts/remote";
 import { mcpOAuth, oauthCard } from "@acid-cat/shared-ts/mcp-oauth";
 import type { McpOAuth } from "@acid-cat/shared-ts/mcp-oauth";
@@ -426,21 +427,31 @@ function inputSchemaOf(session: Session, message: JsonRpcRequest): JsonObject | 
 
 const toolInputSchema = (session: Session, input: JsonObject | undefined): JsonObject => bundle(input ?? { type: "object" }, session.catalog.$defs ?? {});
 
+function describeTool(session: Session, id: string, textOnly: boolean) {
+  const capability = session.catalog.capabilities[id];
+  if (capability === undefined) throw new Error(`The catalog of the session has no capability ${id}.`);
+  const output = textOnly || capability.output === undefined ? undefined : bundle(capability.output, session.catalog.$defs ?? {});
+  return {
+    name: id,
+    description: capability.description,
+    inputSchema: toolInputSchema(session, capability.input),
+    ...(output?.type === "object" ? { outputSchema: output } : {}),
+    annotations: mcpToolAnnotations(capability),
+  };
+}
+
+const descriptors = toolCache<ReturnType<typeof describeTool>>();
+
 export function listTools(session: Session, textOnly: boolean) {
-  const types = session.catalog.$defs ?? {};
+  const tools = descriptors(session.catalog, textOnly);
   return [...session.handles.values()]
     .filter((handle) => handle.availability.getSnapshot().available)
-    .map((handle) => {
-      const capability = session.catalog.capabilities[handle.id];
-      if (capability === undefined) throw new Error(`The catalog of the session has no capability ${handle.id}.`);
-      const output = capability.output === undefined ? undefined : bundle(capability.output, types);
-      return {
-        name: handle.id,
-        description: capability.description,
-        inputSchema: toolInputSchema(session, capability.input),
-        ...(!textOnly && output?.type === "object" ? { outputSchema: output } : {}),
-        annotations: mcpToolAnnotations(capability),
-      };
+    .map(({ id }) => {
+      const existing = tools.get(id);
+      if (existing !== undefined) return existing;
+      const tool = describeTool(session, id, textOnly);
+      tools.set(id, tool);
+      return tool;
     });
 }
 

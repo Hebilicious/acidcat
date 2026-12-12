@@ -456,6 +456,9 @@ export const wrongValue: RoomsCountInput = { where: [{ field: "mode", op: "=", v
 export const wrongOp: RoomsCountInput = { where: [{ field: "floor", op: ">=", values: [1] }] };
 `);
   }
+  const effect = readFileSync(join(folder, "effect.ts"), "utf8");
+  assert.equal(effect.split('Schema.Literals(["=", "!="])').length - 1, 1, "the three fields share the operator schema");
+  assert.equal(effect.split("Schema.Array(Schema.Int)").length - 1, 1, "floor and level share the integer values schema");
   const program = runInExample(readFileSync(join(folder, "ts.ts"), "utf8") + `
 import assert from "node:assert/strict";
 const validate = (field, value) => RoomsCountInput["~standard"].validate({ where: [{ field, op: "=", values: [value] }] });
@@ -465,6 +468,8 @@ for (const field of ["level", "floor"]) {
 }
 assert.ok("issues" in validate("mode", 2));
 assert.ok("issues" in validate("unknown", 2));
+assert.ok("issues" in RoomsCountInput["~standard"].validate({ where: [{ op: "=", values: [2] }] }));
+assert.ok("issues" in RoomsCountInput["~standard"].validate({ where: [{ field: "level", op: ">=", values: [2] }] }));
 `);
   assert.equal(program.status, 0, program.stderr);
   symlinkSync(fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url)), join(folder, "node_modules"));

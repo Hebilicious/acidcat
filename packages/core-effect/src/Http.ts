@@ -4,7 +4,7 @@ import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { handleAttachmentDelete, handleAttachmentRead, handleAttachmentUpload, matchAttachmentRoute, screenAttachmentRequest } from "@acid-cat/shared-ts/http-attachments";
 import { createHttpWebSocket, serveHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
-import { admitted, callFailureResponse, corsPreflight, jsonResponse, pathUnder, withCorsHeaders } from "@acid-cat/shared-ts/remote";
+import { admitted, callFailureResponse, catalogResponse, corsPreflight, jsonResponse, pathUnder, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import {
   callFailure,
   HTTP_CAPABILITIES_STREAM_PATH,
@@ -367,7 +367,7 @@ const respond = <R, RO>(
       return jsonResponse(200, Object.keys(session.catalog.events ?? {}).map((id) => ({ id })));
     }
     if (request.method === "GET" && path === "/catalog" && options.serveCatalog !== false) {
-      return jsonResponse(200, session.catalog);
+      return catalogResponse(session.catalog);
     }
     const route = request.method === "POST" && path !== undefined ? routeOf(path) : undefined;
     if (route === undefined) return jsonResponse(404, callFailure("unknown-capability", "There is no such route."));

@@ -48,8 +48,11 @@ test("a session and its handles open without writing JSON Schema, and the catalo
         assert.equal(counts.writes, 1);
         assert.equal(session.catalog, session.catalog);
 
+        const same = yield* Session.make(app, { target: "app" });
+        assert.equal(same.catalog, session.catalog);
         const other = yield* Session.make(app, { target: "api" });
         assert.deepEqual(Object.keys(other.catalog.capabilities), ["probe.echo"]);
+        assert.notEqual(other.catalog, session.catalog);
         assert.equal(counts.writes, 1);
       }),
     ),

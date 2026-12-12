@@ -1,6 +1,6 @@
 import type { Authorization } from "@acid-cat/shared-ts/access";
 import { canonicalText } from "@acid-cat/catalog";
-import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/shared-ts/catalog";
+import { aliasOf, catalogDocument, moveDefinitions, perCatalog } from "@acid-cat/shared-ts/catalog";
 import { undeclared } from "@acid-cat/shared-ts/forward";
 import type { Skills } from "@acid-cat/shared-ts/skills";
 import { isJsonObject, objectInput, REFERENCE } from "@acid-cat/spec-ts";
@@ -205,6 +205,7 @@ export function document(app: App<unknown>): CatalogDocument {
 function write(app: App<unknown>): CatalogDocument {
   const types: Record<string, JsonObject> = {};
 
+  const tags = new Map<Schema.Top, string>();
   const toJson = (schema: Schema.Top, where: string): JsonObject => moveDefinitions(jsonSchemaWithDefinitions(schema), types, where);
 
   const capabilities: Record<string, CatalogCapability> = {};
@@ -212,8 +213,9 @@ function write(app: App<unknown>): CatalogDocument {
     if (capability.id in capabilities) throw new Error(`The capability ${capability.id} is declared two times.`);
     const failures: Record<string, JsonObject> = {};
     for (const failure of capability.failures ?? []) {
-      const tag = failureTag(failure);
+      const tag = tags.get(failure) ?? failureTag(failure);
       if (tag === undefined) throw new Error(`${capability.id}: each failure must be a Schema.TaggedStruct.`);
+      tags.set(failure, tag);
       failures[tag] = toJson(failure, capability.id);
     }
     capabilities[capability.id] = {
@@ -258,8 +260,10 @@ function isObjectSchema(schema: JsonObject, types: { readonly [name: string]: Js
 
 const isJsonSchemaAnnotation = (key: string): boolean => key.startsWith("x-") || key === "format";
 
+const rendered = new WeakMap<CatalogDocument, string>();
+
 /** The catalog of an application, as text in canonical form. */
-export const render = (app: App<unknown>): string => canonicalText(document(app));
+export const render = (app: App<unknown>): string => perCatalog(rendered, document(app), canonicalText);
 
 function failureTag(failure: Schema.Top): string | undefined {
   for (const side of [failure, Schema.toType(failure)]) {

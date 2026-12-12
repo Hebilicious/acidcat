@@ -18,12 +18,19 @@ import {
   normalizeRetryAfterSeconds,
   screenRequest,
 } from "@acid-cat/spec-ts";
-import type { AllowedOrigins, CallFailure, Rejection } from "@acid-cat/spec-ts";
+import type { AllowedOrigins, CallFailure, CatalogDocument, Rejection } from "@acid-cat/spec-ts";
 
+import { perCatalog } from "./catalog.ts";
 import { readBounded } from "./request-body.ts";
 
-export const jsonResponse = (status: number, body: unknown): Response =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const jsonTextResponse = (status: number, text: string): Response =>
+  new Response(text, { status, headers: { "Content-Type": "application/json" } });
+
+export const jsonResponse = (status: number, body: unknown): Response => jsonTextResponse(status, JSON.stringify(body));
+
+const catalogText = new WeakMap<CatalogDocument, string>();
+
+export const catalogResponse = (catalog: CatalogDocument): Response => jsonTextResponse(200, perCatalog(catalogText, catalog, JSON.stringify));
 
 export function callFailureResponse(failure: CallFailure): Response {
   const headers: Record<string, string> = { "Content-Type": "application/json" };

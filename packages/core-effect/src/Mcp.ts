@@ -1,3 +1,4 @@
+import { sessionCatalog, toolCache } from "@acid-cat/shared-ts/catalog";
 import type { CorsOptions } from "@acid-cat/shared-ts/remote";
 import { mcpOAuth, oauthCard } from "@acid-cat/shared-ts/mcp-oauth";
 import type { McpOAuth } from "@acid-cat/shared-ts/mcp-oauth";
@@ -26,7 +27,6 @@ import {
   publishesOnServerCard,
   SSE_MEDIA_TYPE,
   sseMessage,
-  targetCatalog,
 } from "@acid-cat/spec-ts";
 import type { AllowedOrigins, JsonObject, McpServerCardIdentity, McpServerCardSettings, Outcome } from "@acid-cat/spec-ts";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberMap, Layer, Logger, Option, Queue, Schema, Scope, Semaphore, Sink, Stdio, Stream, SubscriptionRef } from "effect";
@@ -326,7 +326,10 @@ const respond = <R, RO>(app: App.App<R>, admitted: Admitted, options: Options<RO
       allowedOrigins: origin === null ? [] : [origin],
       ...(hasEvents ? { extensions: McpEvents.EXTENSIONS } : {}),
     });
-    const routes = Layer.effectDiscard(registerTools(session, request.signal, options.textOnly === true)).pipe(Layer.provideMerge(server));
+    const { message } = admitted;
+    const name = isJsonObject(message) && message.method === "tools/call" && isJsonObject(message.params) ? message.params.name : undefined;
+    const ids = typeof name === "string" && Object.hasOwn(session.catalog.capabilities, name) ? [name] : undefined;
+    const routes = Layer.effectDiscard(register(session, ids, request.signal, options.textOnly === true)).pipe(Layer.provideMerge(server));
     const answer = yield* HttpRouter.toHttpEffect(routes).pipe(Scope.provide(scope));
     // `toHandled` applies the pre-response handlers of `effect/ai`, which set the status 400 of a HeaderMismatch.
     let sent: HttpServerResponse.HttpServerResponse | undefined;
@@ -442,7 +445,7 @@ export function withEvents<R, E, RO = never>(
 ): WebHandler {
   const cardSettings = mcpServerCardSettings(oauthCard(options.serverCard, options.oauth), publishesOnServerCard(options.webhooks));
   const target = options.target ?? "mcp";
-  const hasEvents = targetCatalog(App.document(app), target).events !== undefined;
+  const hasEvents = sessionCatalog(App.document(app), target).events !== undefined;
   const skills = skillsOf(app, target);
   const { answer, dispose: release } = answerWith(layer, options.services);
   const scope = Effect.runSync(Scope.make());
@@ -563,12 +566,40 @@ const respondToEvents = <R>(
  * of the tools. With `textOnly`, the tools are text only, as with the option `textOnly`.
  */
 export const registerTools = (session: Session.Session, signal: AbortSignal = new AbortController().signal, textOnly = false) =>
+  register(session, undefined, signal, textOnly);
+
+const register = (session: Session.Session, ids: readonly string[] | undefined, signal: AbortSignal, textOnly: boolean) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
-    for (const id of Object.keys(session.catalog.capabilities)) {
+    for (const id of ids ?? Object.keys(session.catalog.capabilities)) {
       if (!(yield* session.availability(id)).available) continue;
       yield* server.addTool(yield* toolFor(session, id, textOnly, Context.empty(), cancelOnAbort(signal)));
     }
+  });
+
+const descriptors = toolCache<McpSchema.Tool>();
+
+const describeTool = (session: Session.Session, id: string, textOnly: boolean) =>
+  Effect.gen(function* () {
+    const tools = descriptors(session.catalog, textOnly);
+    const existing = tools.get(id);
+    if (existing !== undefined) return existing;
+    const capability = session.catalog.capabilities[id];
+    if (capability === undefined) return yield* Effect.die(new Error(`The catalog of the session has no capability ${id}.`));
+    const types = session.catalog.$defs ?? {};
+    const output = capability.output === undefined ? undefined : bundle(capability.output, types);
+    const hasOutputSchema = !textOnly && output?.type === "object";
+    const inputSchema = yield* decodeToolInput(bundle(capability.input ?? { type: "object" }, types));
+    const outputSchema = hasOutputSchema ? yield* decodeToolOutput(output) : undefined;
+    const tool = new McpSchema.Tool({
+      name: id,
+      description: capability.description,
+      inputSchema,
+      ...(outputSchema === undefined ? {} : { outputSchema }),
+      annotations: mcpToolAnnotations(capability),
+    });
+    tools.set(id, tool);
+    return tool;
   });
 
 const toolFor = (
@@ -579,21 +610,10 @@ const toolFor = (
   around: (call: Effect.Effect<Outcome<unknown, unknown>>) => Effect.Effect<Outcome<unknown, unknown>> = (call) => call,
 ) =>
   Effect.gen(function* () {
-    const capability = session.catalog.capabilities[id];
-    if (capability === undefined) return yield* Effect.die(new Error(`The catalog of the session has no capability ${id}.`));
-    const types = session.catalog.$defs ?? {};
-    const output = capability.output === undefined ? undefined : bundle(capability.output, types);
-    const hasOutputSchema = !textOnly && output?.type === "object";
-    const inputSchema = yield* decodeToolInput(bundle(capability.input ?? { type: "object" }, types));
-    const outputSchema = hasOutputSchema ? yield* decodeToolOutput(output) : undefined;
+    const tool = yield* describeTool(session, id, textOnly);
+    const hasOutputSchema = tool.outputSchema !== undefined;
     return {
-      tool: new McpSchema.Tool({
-        name: id,
-        description: capability.description,
-        inputSchema,
-        ...(outputSchema === undefined ? {} : { outputSchema }),
-        annotations: mcpToolAnnotations(capability),
-      }),
+      tool,
       annotations,
       handle: (payload: unknown) =>
         around(session.invoke(id, payload ?? {})).pipe(Effect.flatMap((outcome) => decodeToolResult(mcpToolResult(outcome, hasOutputSchema)))),
@@ -648,7 +668,7 @@ export const layerStdio = <R>(app: App.App<R>, options: StdioOptions) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const target = options.target ?? "mcp";
-      const hasEvents = targetCatalog(App.document(app), target).events !== undefined;
+      const hasEvents = sessionCatalog(App.document(app), target).events !== undefined;
       const skills = yield* Effect.sync(() => skillsOf(app, target));
       const attachmentStore = options.attachments === undefined ? undefined : (options.attachments.store ?? memoryAttachmentStore());
       const attachmentOwner = globalThis.crypto.randomUUID();

@@ -1,9 +1,10 @@
+import { sessionCatalog } from "@acid-cat/shared-ts/catalog";
 import { authorization } from "@acid-cat/shared-ts/access";
 import { createSessionAttachmentRegistry, DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore, CallAttachments, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { derivedFrom, isServedFrom } from "@acid-cat/shared-ts/forward";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
-import { AVAILABLE, callFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, occurrenceOf, sameAvailability, targetCatalog, unavailable } from "@acid-cat/spec-ts";
+import { AVAILABLE, callFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, occurrenceOf, sameAvailability, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, FiberSet, Option, Queue, Ref, Result, Schema, Scope, Stream, SubscriptionRef } from "effect";
 
@@ -321,17 +322,14 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       options.attachmentOwner ?? newEventId(),
       { releaseOnClose: options.releaseAttachmentsOnClose },
     );
-    let application: App.App | undefined;
+    let services: Context.Context<R> | undefined;
+    const sessionServices = () => services ??= context.pipe(
+      Context.add(Application, withServices(app, context)),
+      Context.add(Attachments, attachmentRegistry.call),
+      Context.add(Target, options.target),
+    );
     const inSession = <A, E>(effect: Effect.Effect<A, E, R>) =>
-      effect.pipe(
-        Effect.provideService(Target, options.target),
-        Effect.provideService(Attachments, attachmentRegistry.call),
-        Effect.provideServiceEffect(
-          Application,
-          Effect.sync(() => (application ??= withServices(app, context))),
-        ),
-        Effect.provideContext(context),
-      );
+      Effect.provideContext(effect, Exit.isExit(effect) ? context : sessionServices());
     const scope = yield* Effect.scope;
     const running = yield* FiberSet.make<unknown, unknown>();
     const closed = yield* Ref.make(false);
@@ -780,7 +778,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
     const session: Session<R> = {
       target: options.target,
       get catalog() {
-        return (catalog ??= targetCatalog(App.document(app), options.target));
+        return (catalog ??= sessionCatalog(App.document(app), options.target));
       },
       attachments: attachmentRegistry.client,
       availability: availabilityOf,
@@ -875,31 +873,37 @@ function withServices<R>(app: App.App<R>, services: Context.Context<R>): App.App
     );
     return Effect.updateContext(started, (current: Context.Context<Scope.Scope>) => Context.merge(services, current));
   };
+  let capabilities: App.App["capabilities"] | undefined;
+  let events: App.App["events"];
   return {
     ...app,
     resolveScopes: Object.fromEntries(Object.entries(app.resolveScopes ?? {}).map(([name, resolve]) => [name, (current: Context.Context<never>) => resolve(Context.merge(services, current))])),
     guards: Object.fromEntries(Object.entries(app.guards ?? {}).map(([id, guards]) => [id, guards.map((guard) => (current: Context.Context<never>) => guard(Context.merge(services, current), id))])),
-    capabilities: app.capabilities.map((declaration) => {
-      const { availability, forwardedTo, pipeline, ...capability } = declaration;
-      return derivedFrom(declaration, {
-        ...capability,
-        ...(availability === undefined ? {} : { availability: under(availability) }),
-        ...(forwardedTo === undefined ? {} : { forwardedTo: under(forwardedTo) }),
-        pipeline: {
-          invoke: (input) => under(pipeline.invoke(input)),
-          execute: (input) => under(pipeline.execute(input)),
-          state: pipeline.state === undefined ? undefined : under(pipeline.state),
-        },
+    get capabilities() {
+      return capabilities ??= app.capabilities.map((declaration) => {
+        const { availability, forwardedTo, pipeline, ...capability } = declaration;
+        return derivedFrom(declaration, {
+          ...capability,
+          ...(availability === undefined ? {} : { availability: under(availability) }),
+          ...(forwardedTo === undefined ? {} : { forwardedTo: under(forwardedTo) }),
+          pipeline: {
+            invoke: (input) => under(pipeline.invoke(input)),
+            execute: (input) => under(pipeline.execute(input)),
+            state: pipeline.state === undefined ? undefined : under(pipeline.state),
+          },
+        });
       });
-    }),
-    events: app.events?.map((declaration) => {
-      const { forwardedTo, pipeline, ...event } = declaration;
-      return derivedFrom(declaration, {
-        ...event,
-        ...(forwardedTo === undefined ? {} : { forwardedTo: under(forwardedTo) }),
-        pipeline: { prepare: (input) => Effect.map(pipeline.prepare(input), opened) },
+    },
+    get events() {
+      return events ??= app.events?.map((declaration) => {
+        const { forwardedTo, pipeline, ...event } = declaration;
+        return derivedFrom(declaration, {
+          ...event,
+          ...(forwardedTo === undefined ? {} : { forwardedTo: under(forwardedTo) }),
+          pipeline: { prepare: (input) => Effect.map(pipeline.prepare(input), opened) },
+        });
       });
-    }),
+    },
   };
 }
 

@@ -3,7 +3,7 @@ import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 import { Codegen, Schema, SchemaRepresentation } from "effect";
 
 import { readSchemas } from "../catalog.ts";
-import { declarationsOf, scopeCatalog } from "./model.ts";
+import { declarationsOf, scopeCatalog, uniqueNames } from "./model.ts";
 import type { GenerateOptions, NamedSchema } from "./model.ts";
 import {
   applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlocks, declarationsBlock, declaresTag, definitionNamesOf,
@@ -39,6 +39,36 @@ function checkedByCode(root: NamedSchema, definitions: NonNullable<CatalogDocume
   return found;
 }
 
+type Representation = SchemaRepresentation.Representation;
+
+function shareProperties(schemas: Record<string, Representation>, references: SchemaRepresentation.References) {
+  const names = uniqueNames([...Object.keys(schemas), ...Object.keys(references)]);
+  const shared = new Map<string, Representation>();
+  const refs = new Map<Representation, SchemaRepresentation.Reference>();
+  function visit(node: Representation): Representation {
+    if (node._tag === "Arrays") return { ...node, rest: node.rest.map(visit) };
+    if (node._tag === "Objects") {
+      const propertySignatures = node.propertySignatures.map((property) => ({ ...property, type: refs.get(property.type) ?? visit(property.type) }));
+      return { ...node, propertySignatures };
+    }
+    if (node._tag !== "Union") return node;
+    const fields = node.types.flatMap((member) => member._tag === "Objects" ? member.propertySignatures : []);
+    const candidates = fields.map(({ type }) => type).filter((type) => type._tag === "Arrays" || type._tag === "Union");
+    const key = (representation: Representation) => JSON.stringify(SchemaRepresentation.toJson({ representation, references: {} }));
+    for (const group of Map.groupBy(candidates, key).values()) {
+      const first = group[0];
+      if (first === undefined || group.length < 2) continue;
+      const $ref = names(`$member${shared.size}`);
+      shared.set($ref, first);
+      schemas[$ref] = { _tag: "Reference", $ref };
+      for (const type of group) refs.set(type, { _tag: "Reference", $ref });
+    }
+    return { ...node, types: node.types.map(visit) };
+  }
+  for (const [name, node] of Object.entries(schemas)) schemas[name] = visit(node);
+  return shared;
+}
+
 function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<CatalogDocument["$defs"]>) {
   const fallback = new Set<NamedSchema>();
   const safeDefinitions = { ...definitions };
@@ -67,6 +97,7 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
   });
   if (roots.length === 0) {
     return {
+      privateBindings: new Set<Codegen.Binding>(),
       finalized: { names: new Map<Codegen.Binding, string>(), declarations: [], imports: [] },
       rootByBinding: new Map<Codegen.Binding, NamedSchema>(),
       fallback,
@@ -90,14 +121,17 @@ function schemaCode(roots: readonly NamedSchema[], definitions: NonNullable<Cata
     typeOnly: false,
     attributes: "",
   });
-  const bindings = codeModule.addSchemas(namedSchemas, { references: multiDocument.references });
+  const shared = shareProperties(namedSchemas, multiDocument.references);
+  const bindings = codeModule.addSchemas(namedSchemas, { references: { ...multiDocument.references, ...Object.fromEntries(shared) } });
+  const privateBindings = new Set<Codegen.Binding>();
+  for (const [name, binding] of bindings) if (shared.has(name)) privateBindings.add(binding);
   const rootByBinding = new Map<Codegen.Binding, NamedSchema>();
   for (const root of roots) {
     const binding = bindings.get(root.name);
     if (binding === undefined) throw new Error(`Missing schema for ${root.name}.`);
     rootByBinding.set(binding, root);
   }
-  return { finalized: codeModule.finalize(), rootByBinding, fallback };
+  return { privateBindings, finalized: codeModule.finalize(), rootByBinding, fallback };
 }
 
 export function generateEffect(catalog: CatalogDocument, options?: GenerateOptions): string {
@@ -105,7 +139,7 @@ export function generateEffect(catalog: CatalogDocument, options?: GenerateOptio
   const model = declarationsOf(scoped, "effect", ["$defs", "application", "declarations", "app", "Schema", ...HELPERS.map(([name]) => name)]);
   const { definitions } = model;
   const { schemas, aliases } = sharedSchemas(model);
-  const { finalized, rootByBinding, fallback } = schemaCode(schemas, definitions);
+  const { privateBindings, finalized, rootByBinding, fallback } = schemaCode(schemas, definitions);
   const needsCheck = (root: NamedSchema) => fallback.has(root) || checkedByCode(root, definitions);
   const definitionNames = definitionNamesOf(model);
   const whereOf = placesOf(model);
@@ -140,6 +174,10 @@ export function generateEffect(catalog: CatalogDocument, options?: GenerateOptio
     const prefix = `export const ${name} = `;
     if (typeDecl === undefined || constDecl === undefined || !constDecl.startsWith(prefix)) {
       blocks.push(fragments.join("\n"));
+      continue;
+    }
+    if (privateBindings.has(binding)) {
+      blocks.push(`${constDecl.slice("export ".length)};`);
       continue;
     }
     if (root === undefined) {
