@@ -1,5 +1,5 @@
 import * as app from "@acid-cat/core-effect/App";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 
 const $def_Alert = {
   "enum": [
@@ -223,12 +223,6 @@ export const FailureOffline = app.withJsonSchema(
 );
 export type FailureOffline = typeof FailureOffline.Type;
 
-export const AirconDiagnosticsCaptureOutput = app.withJsonSchema(
-  Schema.StructWithRest(Schema.Struct({ "file": Schema.String.annotate({ "format": "acidcat-attachment" }).check(Schema.isMinLength(1).annotate({ "expected": "a value with a length of at least 1" })).check(Schema.isMaxCodePoints(128).annotate({ "expected": "a string with at most 128 code points" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
-  {"properties":{"file":{"format":"acidcat-attachment","maxLength":128,"minLength":1,"type":"string"}},"required":["file"],"type":"object"},
-);
-export type AirconDiagnosticsCaptureOutput = typeof AirconDiagnosticsCaptureOutput.Type;
-
 export const AirconFanSetInput = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "speed": FanSpeed }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
   { "properties":{"speed":{"$ref":"#/$defs/FanSpeed"}},"required":["speed"],"type":"object", $defs: { "FanSpeed": $def_FanSpeed } },
@@ -324,6 +318,9 @@ export const AirconStatusChangedInput = app.withJsonSchema(
   {"properties":{},"type":"object"},
 );
 export type AirconStatusChangedInput = typeof AirconStatusChangedInput.Type;
+
+export type AirconDiagnosticsCaptureOutput = AirconDiagnosticsAttachInput;
+export const AirconDiagnosticsCaptureOutput = AirconDiagnosticsAttachInput;
 
 export const airconDiagnosticsAttach = {
   id: "aircon.diagnostics.attach",

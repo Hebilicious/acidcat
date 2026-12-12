@@ -4,8 +4,8 @@ import type { CatalogDocument, JsonObject } from "@acid-cat/spec-ts";
 import { declarationsOf, GenerateError, scopeCatalog } from "./model.ts";
 import type { GenerateOptions } from "./model.ts";
 import {
-  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, declaresTag, definitionNamesOf,
-  definitionsBlock, helperCode, literal, ownSchema, placesOf, referencedType, sourceOf, typeNames,
+  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlocks, declarationsBlock, declaresTag, definitionNamesOf,
+  definitionsBlock, helperCode, literal, ownSchema, placesOf, sharedSchemas, referencedType, sourceOf, typeNames,
 } from "./typescript.ts";
 import type { Helper } from "./typescript.ts";
 
@@ -115,7 +115,8 @@ export function generateTs(catalog: CatalogDocument, options?: GenerateOptions):
   const typeOf = typeWriter(definitionNames, needed);
   const checkFunction = checkWriter(definitionNames, needed);
   const blocks = [definitionsBlock(model)];
-  for (const schema of model.schemas) {
+  const { schemas, aliases } = sharedSchemas(model);
+  for (const schema of schemas) {
     const own = ownSchema(model, schema);
     const where = whereOf(schema);
     const wrapper = schema.tag === undefined || declaresTag(own, model.definitions) ? "standard" : "failure";
@@ -125,9 +126,7 @@ export function generateTs(catalog: CatalogDocument, options?: GenerateOptions):
 ${check}
 export const ${schema.name} = ${wrapper}(${checkName(schema.name)}, ${carried(model, schema.schema)});`);
   }
-  for (const declaration of model.declarations) {
-    blocks.push(declarationBlock(declaration, (failures) => `{ ${failures.map(([tag, name]) => `${literal(tag)}: ${name}`).join(", ")} }`));
-  }
+  blocks.push(...declarationBlocks(model, aliases, (failures) => `{ ${failures.map(([tag, name]) => `${literal(tag)}: ${name}`).join(", ")} }`));
   blocks.push(declarationsBlock(model), applicationBlock(model));
   const { used, code } = helperCode(HELPERS, needed);
   return sourceOf(importsOf(used), [code, ...blocks]);

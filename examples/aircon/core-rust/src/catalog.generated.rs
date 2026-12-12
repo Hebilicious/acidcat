@@ -277,24 +277,40 @@ impl From<Offline> for FailureOfflineOrWriteFailed {
     }
 }
 
+fn schema0() -> serde_json::Value {
+    serde_json::json!({
+        "properties": {
+            "file": {
+                "format": "acidcat-attachment",
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+            }
+        },
+        "required": [
+            "file"
+        ],
+        "type": "object"
+    })
+}
+
+fn schema1() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object"
+    })
+}
+
+fn schema2() -> serde_json::Value {
+    serde_json::json!({
+        "$ref": "#/$defs/Offline"
+    })
+}
+
 pub fn aircon_diagnostics_attach<C>() -> acid_cat_core::Capability<C, AirconDiagnosticsAttachInput, AirconDiagnosticsAttachOutput, FailureAttachmentUnavailableOrOffline, AirconDiagnosticsAttachInput> {
     acid_cat_core::Capability::new("aircon.diagnostics.attach", "Attach a binary diagnostic bundle to the unit and return its metadata.")
         .access(serde_json::json!("public"))
         .audience(["app", "cli", "mcp", "api"])
-        .input_schema::<AirconDiagnosticsAttachInput>(serde_json::json!({
-            "properties": {
-                "file": {
-                    "format": "acidcat-attachment",
-                    "maxLength": 128,
-                    "minLength": 1,
-                    "type": "string"
-                }
-            },
-            "required": [
-                "file"
-            ],
-            "type": "object"
-        }))
+        .input_schema::<AirconDiagnosticsAttachInput>(schema0())
         .output_schema::<AirconDiagnosticsAttachOutput>(serde_json::json!({
             "properties": {
                 "mediaType": {
@@ -320,12 +336,8 @@ pub fn aircon_diagnostics_attach<C>() -> acid_cat_core::Capability<C, AirconDiag
             "type": "object"
         }))
         .failure_schemas::<FailureAttachmentUnavailableOrOffline, &str>([
-            ("AttachmentUnavailable", serde_json::json!({
-                "type": "object"
-            })),
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
+            ("AttachmentUnavailable", schema1()),
+            ("Offline", schema2()),
         ])
 }
 
@@ -334,24 +346,9 @@ pub fn aircon_diagnostics_capture<C>() -> acid_cat_core::Capability<C, (), Airco
         .access(serde_json::json!("public"))
         .read_only()
         .audience(["app", "cli", "mcp", "api"])
-        .output_schema::<AirconDiagnosticsCaptureOutput>(serde_json::json!({
-            "properties": {
-                "file": {
-                    "format": "acidcat-attachment",
-                    "maxLength": 128,
-                    "minLength": 1,
-                    "type": "string"
-                }
-            },
-            "required": [
-                "file"
-            ],
-            "type": "object"
-        }))
+        .output_schema::<AirconDiagnosticsCaptureOutput>(schema0())
         .failure_schemas::<FailureOffline, &str>([
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
+            ("Offline", schema2()),
         ])
 }
 
@@ -373,9 +370,7 @@ pub fn aircon_fan_set<C>() -> acid_cat_core::Capability<C, AirconFanSetInput, ()
             "type": "object"
         }))
         .failure_schemas::<FailureOffline, &str>([
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
+            ("Offline", schema2()),
         ])
 }
 
@@ -384,9 +379,7 @@ pub fn aircon_firmware_update<C>() -> acid_cat_core::Capability<C, (), (), Failu
         .access(serde_json::json!("public"))
         .audience(["app"])
         .failure_schemas::<FailureOfflineOrUpToDate, &str>([
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
+            ("Offline", schema2()),
             ("UpToDate", serde_json::json!({
                 "properties": {
                     "version": {
@@ -433,9 +426,7 @@ pub fn aircon_mode_set<C>() -> acid_cat_core::Capability<C, AirconModeSetInput, 
             "type": "object"
         }))
         .failure_schemas::<FailureOfflineOrPoweredOff, &str>([
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
+            ("Offline", schema2()),
             ("PoweredOff", serde_json::json!({
                 "description": "The unit must be on before its mode can change.",
                 "type": "object"
@@ -462,9 +453,7 @@ pub fn aircon_power_set<C>() -> acid_cat_core::Capability<C, AirconPowerSetInput
             "type": "object"
         }))
         .failure_schemas::<FailureOffline, &str>([
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
+            ("Offline", schema2()),
         ])
 }
 
@@ -711,9 +700,7 @@ pub fn aircon_schedule_set<C>() -> acid_cat_core::Capability<C, AirconScheduleSe
             "$ref": "#/$defs/Schedule"
         }))
         .failure_schemas::<FailureOffline, &str>([
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
+            ("Offline", schema2()),
         ])
 }
 
@@ -754,13 +741,15 @@ pub fn aircon_status_export<C>() -> acid_cat_core::Capability<C, AirconStatusExp
             "type": "object"
         }))
         .failure_schemas::<FailureOfflineOrWriteFailed, &str>([
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
-            ("WriteFailed", serde_json::json!({
-                "type": "object"
-            })),
+            ("Offline", schema2()),
+            ("WriteFailed", schema1()),
         ])
+}
+
+fn schema3() -> serde_json::Value {
+    serde_json::json!({
+        "$ref": "#/$defs/Status"
+    })
 }
 
 pub fn aircon_status_get<C>(
@@ -774,17 +763,11 @@ fn aircon_status_get_declared<C>() -> acid_cat_core::Capability<C, (), Status, F
         .access(serde_json::json!("public"))
         .read_only()
         .audience(["app", "taskbar", "cli", "mcp", "api"])
-        .output_schema::<Status>(serde_json::json!({
-            "$ref": "#/$defs/Status"
-        }))
+        .output_schema::<Status>(schema3())
         .failure_schemas::<FailureOffline, &str>([
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
+            ("Offline", schema2()),
         ])
-        .declared_state(serde_json::json!({
-            "$ref": "#/$defs/Status"
-        }))
+        .declared_state(schema3())
 }
 
 pub fn aircon_status_report<C>() -> acid_cat_core::Capability<C, (), AirconStatusReportOutput, FailureOffline, acid_cat_core::NoInput> {
@@ -797,9 +780,7 @@ pub fn aircon_status_report<C>() -> acid_cat_core::Capability<C, (), AirconStatu
             "type": "string"
         }))
         .failure_schemas::<FailureOffline, &str>([
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
+            ("Offline", schema2()),
         ])
 }
 
@@ -821,9 +802,7 @@ pub fn aircon_status_restore<C>() -> acid_cat_core::Capability<C, AirconStatusRe
             "type": "object"
         }))
         .failure_schemas::<FailureOffline, &str>([
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
+            ("Offline", schema2()),
         ])
 }
 
@@ -847,9 +826,7 @@ pub fn aircon_temperature_set<C>() -> acid_cat_core::Capability<C, AirconTempera
             "type": "object"
         }))
         .failure_schemas::<FailureOffline, &str>([
-            ("Offline", serde_json::json!({
-                "$ref": "#/$defs/Offline"
-            })),
+            ("Offline", schema2()),
         ])
 }
 
@@ -861,9 +838,7 @@ pub fn aircon_status_changed<C>() -> acid_cat_core::Event<C, AirconStatusChanged
             "properties": {},
             "type": "object"
         }))
-        .payload_schema::<Status>(serde_json::json!({
-            "$ref": "#/$defs/Status"
-        }))
+        .payload_schema::<Status>(schema3())
 }
 
 pub fn declarations<C>() -> acid_cat_core::Declarations<C> {

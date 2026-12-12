@@ -91,6 +91,8 @@ acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 | `--target <name>` | Keep only the capabilities, events, targets and transitively referenced `$defs` of these targets. Repeat the flag to include more than one target |
 | `--check` | Write nothing. The exit code is 0 when the file is up to date, and 1 when it is not |
 
+The four generators share repeated schemas. Each declaration keeps its name. Go decodes each embedded schema on first use.
+
 Each schema in the module carries the JSON Schema of the catalog (with only the `$defs` that it transitively references in TypeScript and Effect), so the catalog that the program writes equals the catalog file. Commit the module beside the program, and run the command with `--check` in CI. The [README of the command line](https://github.com/Hebilicious/acidcat/blob/main/packages/cli/README.md#generate) lists the keywords that each core checks.
 
 In code, `@acid-cat/cli` exports `generate(catalog, core, options?)`, `generateTs(catalog, options?)`, `generateEffect(catalog, options?)`, `generateRust(catalog, options?)`, `generateGo(catalog, options?)`, `generateCapnp(catalog, options?)`, `GenerateError`, `GenerateCore`, `GenerateOptions`, `CapnpLockfile`, and `CapnpGenerateResult` for build plugins and scripts. Each function takes a parsed `Catalog` and an optional `{ targets }` filter and returns the generated module source (or `{ schema, lockfile }` for `generateCapnp`).
