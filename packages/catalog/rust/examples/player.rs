@@ -114,6 +114,7 @@ pub fn player_catalog() -> Catalog {
             ..Capability::default()
         })
         .event("player.track.started", Event {
+            access: None,
             description: "The speaker started to play a track. The occurrence gives the track and the time it started.".into(),
             audience: strings(&["desktop", "assistant"]),
             input: Some(json!({ "type": "object", "properties": {} })),

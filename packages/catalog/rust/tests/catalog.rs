@@ -145,6 +145,9 @@ fn string_list(value: Option<&serde_json::Value>) -> Vec<String> {
 
 fn build_catalog_from_document(document: &serde_json::Value) -> Catalog {
     let mut catalog = Catalog::new(None, None);
+    if let Some(scopes) = document.get("scopes") {
+        catalog.scopes(string_list(Some(scopes)));
+    }
     if let Some(targets) = document
         .get("targets")
         .and_then(serde_json::Value::as_object)
@@ -186,6 +189,7 @@ fn build_catalog_from_document(document: &serde_json::Value) -> Catalog {
                         .expect("a capability description")
                         .to_owned(),
                     audience: string_list(entry.get("audience")),
+                    access: entry.get("access").cloned(),
                     input: entry.get("input").cloned(),
                     output: entry.get("output").cloned(),
                     state: entry.get("state").cloned(),
@@ -208,6 +212,7 @@ fn build_catalog_from_document(document: &serde_json::Value) -> Catalog {
                         .expect("an event description")
                         .to_owned(),
                     audience: string_list(entry.get("audience")),
+                    access: entry.get("access").cloned(),
                     input: entry.get("input").cloned(),
                     payload: entry.get("payload").cloned(),
                 },

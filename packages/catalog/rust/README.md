@@ -29,6 +29,7 @@ catalog.capability("player.track.play", Capability {
     ..Capability::default()
 });
 catalog.event("player.track.started", Event {
+    access: None,
     description: "The speaker started to play a track. The occurrence gives the track.".into(),
     audience: vec!["remote".into()],
     input: Some(json!({ "type": "object", "properties": {} })),

@@ -153,21 +153,24 @@ func airconSkill() acidcat.Skill {
 	return skill
 }
 
-func admin(u *Unit) *acidcat.CallFailure {
-	if u.adminToken == "" {
+func requireAdmin(purpose string) acidcat.Guard[*Unit] {
+	return func(u *Unit) *acidcat.CallFailure {
+		if u.adminToken == "" {
+			return nil
+		}
+		if u.role == "" {
+			return acidcat.NewCallFailure(acidcat.KindUnauthenticated, "Authentication required"+purpose+".")
+		}
+		if u.role != u.adminToken {
+			return acidcat.NewCallFailure(acidcat.KindForbidden, "Admin token required"+purpose+".")
+		}
 		return nil
 	}
-	if u.role == "" {
-		return acidcat.NewCallFailure(acidcat.KindUnauthenticated, "Authentication required.")
-	}
-	if u.role != u.adminToken {
-		return acidcat.NewCallFailure(acidcat.KindForbidden, "Admin token required.")
-	}
-	return nil
 }
+
 func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
-	scopes := catalog.Scopes[*Unit]{Admin: admin}
-	return scopes.Apply(app).Guard("aircon.power.set", scopes.Admin).
+	scopes := catalog.Scopes[*Unit]{Admin: requireAdmin("")}
+	return scopes.Apply(app).Guard("aircon.power.set", requireAdmin(" to change power")).
 		Skill(airconSkill()).
 		Capability(
 			catalog.AirconServerRun[*Unit]().

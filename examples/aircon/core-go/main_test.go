@@ -286,7 +286,7 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied bool) {
 	builder, _ := airconApp()
 	var resolutions, reached atomic.Int32
 	probe := func(*Unit) *acidcat.CallFailure { reached.Add(1); return nil }
-	app, err := builder.Scope("admin", func(u *Unit) *acidcat.CallFailure { resolutions.Add(1); return admin(u) }).Guard("aircon.schedule.set", probe).Guard("aircon.status.changed", probe).Build()
+	app, err := builder.Scope("admin", func(u *Unit) *acidcat.CallFailure { resolutions.Add(1); return requireAdmin("")(u) }).Guard("aircon.schedule.set", probe).Guard("aircon.status.changed", probe).Build()
 	if err != nil {
 		t.Fatal(err)
 	}

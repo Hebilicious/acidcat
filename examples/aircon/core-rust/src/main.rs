@@ -133,19 +133,22 @@ fn written(
     Ok(())
 }
 
-fn admin(unit: &Unit) -> Result<(), CallFailure> {
-    let Some(token) = &unit.admin_token else {
-        return Ok(());
-    };
-    match &unit.role {
-        None => Err(CallFailure::new(
-            Kind::Unauthenticated,
-            "Authentication required.",
-        )),
-        Some(role) if role != token => {
-            Err(CallFailure::new(Kind::Forbidden, "Admin token required."))
+fn require_admin(purpose: &'static str) -> impl Fn(&Unit) -> Result<(), CallFailure> {
+    move |unit| {
+        let Some(token) = &unit.admin_token else {
+            return Ok(());
+        };
+        match &unit.role {
+            None => Err(CallFailure::new(
+                Kind::Unauthenticated,
+                format!("Authentication required{purpose}."),
+            )),
+            Some(role) if role != token => Err(CallFailure::new(
+                Kind::Forbidden,
+                format!("Admin token required{purpose}."),
+            )),
+            _ => Ok(()),
         }
-        _ => Ok(()),
     }
 }
 
@@ -158,10 +161,10 @@ fn serving(app: App<Unit>) -> App<Unit> {
     let skill = Skill::read_dir("aircon", skill)
         .unwrap_or_else(|error| panic!("the files of the skill aircon can be read: {error}"));
     let app = catalog::Scopes {
-        admin: Arc::new(admin),
+        admin: Arc::new(require_admin("")),
     }
     .apply(app)
-    .guard("aircon.power.set", admin);
+    .guard("aircon.power.set", require_admin(" to change power"));
     app.skill(skill)
         .capability(
             catalog::aircon_server_run::<Unit>()
@@ -968,7 +971,7 @@ mod tests {
                 .0
                 .scope("admin", move |unit| {
                     count.fetch_add(1, Ordering::SeqCst);
-                    admin(unit)
+                    require_admin("")(unit)
                 })
                 .guard("aircon.schedule.set", probe.clone())
                 .guard("aircon.status.changed", probe)

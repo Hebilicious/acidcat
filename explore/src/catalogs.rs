@@ -857,6 +857,9 @@ pub fn build_catalog_rust(wire: &Value) -> Result<String, String> {
         wire.get("title").and_then(Value::as_str),
         wire.get("description").and_then(Value::as_str),
     );
+    if wire.get("scopes").is_some() {
+        catalog.scopes(json_str_list(wire, "scopes"));
+    }
     if let Some(targets) = wire.get("targets").and_then(Value::as_array) {
         for t in targets {
             catalog.target(
@@ -898,6 +901,7 @@ pub fn build_catalog_rust(wire: &Value) -> Result<String, String> {
                 Capability {
                     description: c["description"].as_str().unwrap_or("").to_owned(),
                     audience: json_str_list(c, "audience"),
+                    access: c.get("access").cloned(),
                     input: c.get("input").cloned(),
                     output: c.get("output").cloned(),
                     failures,
@@ -916,6 +920,7 @@ pub fn build_catalog_rust(wire: &Value) -> Result<String, String> {
                 Event {
                     description: e["description"].as_str().unwrap_or("").to_owned(),
                     audience: json_str_list(e, "audience"),
+                    access: e.get("access").cloned(),
                     input: e.get("input").cloned(),
                     payload: e.get("payload").cloned(),
                 },

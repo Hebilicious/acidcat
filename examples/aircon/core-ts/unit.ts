@@ -145,13 +145,13 @@ export const statusRestore = capability({
   run: ({ status: { power, mode, fan, targetCelsius } }, { context }) => change(context.unit, { power, mode, fan, targetCelsius }),
 });
 
-export const resolveScopes: catalog.Scopes<Context> = {
-  admin: ({ unit, role }) => {
-    if (unit.adminToken === undefined) return undefined;
-    if (role === undefined) return callFailure("unauthenticated", "Authentication required.");
-    return role === unit.adminToken ? undefined : callFailure("forbidden", "Admin token required.");
-  },
+const requireAdmin = (purpose: string) => ({ unit, role }: Context) => {
+  if (unit.adminToken === undefined) return undefined;
+  if (role === undefined) return callFailure("unauthenticated", `Authentication required${purpose}.`);
+  return role === unit.adminToken ? undefined : callFailure("forbidden", `Admin token required${purpose}.`);
 };
+
+export const resolveScopes: catalog.Scopes<Context> = { admin: requireAdmin("") };
 
 export const powerSet = capability({
   ...catalog.airconPowerSet,
@@ -234,7 +234,7 @@ export const statusChanged = event({
 export const unitApp: App<Context> = defineApp<Context>({
   ...catalog.application,
   resolveScopes,
-  guards: { [powerSet.id]: [resolveScopes.admin] },
+  guards: { [powerSet.id]: [requireAdmin(" to change power")] },
   capabilities: [statusGet, statusReport, statusRestore, readingsList, diagnosticsAttach, diagnosticsCapture, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });
