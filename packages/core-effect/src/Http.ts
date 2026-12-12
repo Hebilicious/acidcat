@@ -31,13 +31,13 @@ export type { HttpWebSocket, HttpWebSocketUpgrade } from "@acid-cat/shared-ts/ht
 export type { AllowedOrigins } from "@acid-cat/spec-ts";
 export type { ClientHeaders, ClientResponse, HttpClientWebSocket, HttpEventTransport, WebSocketFactory } from "./internal/httpClient.ts";
 
-export interface AttachmentsOptions {
+export interface AttachmentsOptions<R = never> {
   /** Pluggable streaming attachment store. Defaults to an in-memory store scoped to this handler. */
   readonly store?: AttachmentStore | undefined;
   /** Maximum upload size in bytes. Defaults to 100 MiB. */
   readonly maximumBytes?: number | undefined;
   /** Owner (principal) for attachment isolation. Defaults to a shared anonymous owner. */
-  readonly owner?: ((request: Request) => Effect.Effect<Option.Option<string>>) | undefined;
+  readonly owner?: ((request: Request) => Effect.Effect<Option.Option<string>, never, R>) | undefined;
 }
 
 export interface Options<R = never> {
@@ -80,7 +80,7 @@ export interface Options<R = never> {
   /** Decorate response headers after execution and before the per-request scope closes. */
   readonly onResponse?: ((response: ResponseDecoration) => Effect.Effect<void, never, R>) | undefined;
   /** Enable HTTP attachment routes (`/attachments`, `/attachments/{handle}`). */
-  readonly attachments?: AttachmentsOptions | undefined;
+  readonly attachments?: AttachmentsOptions<R> | undefined;
 }
 
 export interface WebHandler {
@@ -309,7 +309,7 @@ export const handle = <R, RO = never>(app: App.App<R>, request: Request, options
   ).pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, response)));
 };
 
-const ownerOf = <RO>(request: Request, options: Options<RO>): Effect.Effect<string> =>
+const ownerOf = <RO>(request: Request, options: Options<RO>): Effect.Effect<string, never, RO> =>
   options.attachments?.owner === undefined
     ? Effect.succeed(DEFAULT_ATTACHMENT_OWNER)
     : Effect.map(options.attachments.owner(request), (value) => Option.getOrElse(value, () => DEFAULT_ATTACHMENT_OWNER));

@@ -176,7 +176,12 @@ func addServing(app *acidcat.App[*Unit]) *acidcat.App[*Unit] {
 								role = strings.TrimPrefix(auth, "Bearer ")
 							}
 							return baseUnit.withRequest(adminToken, powerLimit, role), nil
-						}, opts)
+						}, opts).AttachmentOwnerFromContext(func(u *Unit) string {
+							if u.role == u.adminToken {
+								return "admin"
+							}
+							return ""
+						})
 					} else {
 						apiSurf = httpapi.NewSurface(call.Application(), call.Context(), opts)
 					}

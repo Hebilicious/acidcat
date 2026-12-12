@@ -117,6 +117,8 @@ console.log(server.url); // http://127.0.0.1:3000
 - `server.close()` ends each open subscription as complete, and answers each call in progress before it resolves.
 - `allowedOrigins` of `mcpHandler` and `httpHandler` accepts a list of origins or a predicate `(origin, request) => boolean`.
 - `closing` of `mcpHandler` and `httpHandler` takes an `AbortSignal` for embedded runtimes. When it aborts, active SSE, WebSocket, and `events/stream` subscriptions end as complete.
+
+Set `principal: (_, context) => context.userId` for MCP and `attachments.owner` to the same function for HTTP. Both callbacks receive the request and its resolved context. MCP resolves the principal at most once per request and uses it as the attachment owner.
 - `httpHandler` exposes `screenWebSocket(request)` and `webSocket(request, socket)` for hosts that manage WebSocket upgrades themselves: `screenWebSocket` checks method, `Origin`, path, upgrade headers, and the `acidcat.events.v1` subprotocol, and returns a `Response` on rejection or `{ subprotocol, maximumBytes }` on acceptance before `webSocket` serves the connection.
 
 ::: caution

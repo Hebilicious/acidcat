@@ -539,6 +539,8 @@ The command line follows events with `watch <id>` ([Follow an event](#follow-an-
 
 By default, a web handler builds `layer` once and all requests share it. With `services: "per-request"`, it builds the layer for each screened request and releases it after the response (or when a server-sent events stream ends). Use it when requests must not share objects (Cloudflare Workers) or a stateful service:
 
+Use `services: "per-request"` to authenticate once in the layer. Both MCP `principal` and HTTP `attachments.owner` can read the resulting service, for example with `() => Caller.use(caller => Effect.succeed(Option.some(caller.id)))`. MCP resolves the principal at most once per request and uses it as the attachment owner.
+
 ```ts
 const handler = Mcp.toWebHandler(app, makeLayer(env), { ...options, services: "per-request" });
 ```

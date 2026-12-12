@@ -30,22 +30,22 @@ import { idlePuller, textStream } from "./stream.ts";
 export type { HttpWebSocket, HttpWebSocketUpgrade } from "@acid-cat/shared-ts/http-ws";
 export type { AllowedOrigins } from "@acid-cat/spec-ts";
 
-export type HttpOptions<Context> = Omit<HttpSettings, "onResponse"> &
+export type HttpOptions<Context> = Omit<HttpSettings<Context>, "onResponse"> &
   ContextOption<Context> & {
     /** Decorate response headers after execution and before context disposal. */
     readonly onResponse?: ResponseHook<Context> | undefined;
   };
 
-export interface HttpAttachmentsOptions {
+export interface HttpAttachmentsOptions<Context = unknown> {
   /** Pluggable streaming attachment store. Defaults to an in-memory store scoped to this handler. */
   readonly store?: AttachmentStore | undefined;
   /** Maximum upload size in bytes. Defaults to 100 MiB. */
   readonly maximumBytes?: number | undefined;
   /** Owner (principal) for attachment isolation. Defaults to a shared anonymous owner. */
-  readonly owner?: ((request: Request) => string | undefined | Promise<string | undefined>) | undefined;
+  readonly owner?: ((request: Request, context: Context) => string | undefined | Promise<string | undefined>) | undefined;
 }
 
-export interface HttpSettings {
+export interface HttpSettings<Context = unknown> {
   /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
   readonly allowedOrigins?: AllowedOrigins | undefined;
   readonly toJsonSchema?: ToJsonSchema | undefined;
@@ -74,7 +74,7 @@ export interface HttpSettings {
   /** Decorate response headers after execution and before context disposal. */
   readonly onResponse?: ((response: Omit<ResponseDecoration<never>, "context">) => void | Promise<void>) | undefined;
   /** Enable HTTP attachment routes (`/attachments`, `/attachments/{handle}`). */
-  readonly attachments?: HttpAttachmentsOptions | undefined;
+  readonly attachments?: HttpAttachmentsOptions<Context> | undefined;
 }
 
 export interface HttpHandler {
@@ -123,7 +123,7 @@ export function httpHandler<Context>(
       const opened = await openContext<Context>(resolved, request);
       if ("refusal" in opened) return refusalResponse(opened.refusal);
       try {
-        const owner = (await resolved.attachments?.owner?.(request)) ?? DEFAULT_ATTACHMENT_OWNER;
+        const owner = (await resolved.attachments?.owner?.(request, opened.context)) ?? DEFAULT_ATTACHMENT_OWNER;
         if (attachmentRoute.kind === "upload") {
           return await handleAttachmentUpload(request, attachmentStore, owner, resolved.attachments?.maximumBytes);
         }
@@ -139,7 +139,7 @@ export function httpHandler<Context>(
 
     const opened = await openContext<Context>(resolved, request);
     if ("refusal" in opened) return refusalResponse(opened.refusal);
-    const attachmentOwner = attachmentStore === undefined ? undefined : ((await resolved.attachments?.owner?.(request)) ?? DEFAULT_ATTACHMENT_OWNER);
+    const attachmentOwner = attachmentStore === undefined ? undefined : ((await resolved.attachments?.owner?.(request, opened.context)) ?? DEFAULT_ATTACHMENT_OWNER);
     const session = createSession(app, {
       target: resolved.target ?? "api",
       context: opened.context,

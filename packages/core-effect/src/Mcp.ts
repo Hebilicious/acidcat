@@ -105,9 +105,9 @@ export interface Options<R = never> {
   /**
    * The identity of the client of a request: the principal. A poll lease belongs to the principal of the request that
    * started it. Webhook delivery needs a principal. With no function, or with `Option.none()`, the request has no
-   * principal. Check the credentials of the request here, for example a bearer token.
+   * principal. The effect can read the caller from the request layer.
    */
-  readonly principal?: ((request: Request) => Effect.Effect<Option.Option<string>>) | undefined;
+  readonly principal?: ((request: Request) => Effect.Effect<Option.Option<string>, never, R>) | undefined;
   readonly poll?: PollOptions | undefined;
   /**
    * The settings of webhook delivery (spec/surfaces/mcp.md#webhook). Webhook delivery is off when this member is
@@ -303,7 +303,7 @@ const respond = <R, RO>(app: App.App<R>, admitted: Admitted, options: Options<RO
     const hasEvents = session.catalog.events !== undefined;
     const request = admitted.request;
     const events = hasEvents ? eventsRequestOf(admitted) : undefined;
-    if (events !== undefined) return yield* answerEvents(app, session, events, request, options, scope, state);
+    if (events !== undefined) return yield* answerEvents(app, session, events, request, options, scope, state, principal, sessionOptions);
     const origin = request.headers.get("Origin");
     const server = McpServer.layerHttp({
       name: options.name,
@@ -359,12 +359,12 @@ const answerEvents = <R, RO>(
   options: EventsOptions<RO>,
   scope: Scope.Closeable,
   state: Deliveries & { readonly keep: Keep },
+  principal: Option.Option<string>,
+  sessionOptions: Session.Options,
 ) =>
   Effect.gen(function* () {
-    const sessionOptions = { target: options.target ?? "mcp", eventBuffer: options.eventBuffer };
     const context = yield* Effect.context<R>();
     const open: Opener<R> = (holder) => Effect.andThen(state.keep(holder), Session.make(app, sessionOptions).pipe(Scope.provide(holder), Effect.provideContext(context)));
-    const principal = options.principal === undefined ? Option.none() : yield* options.principal(request);
     const answerOptions: McpEvents.AnswerOptions<R> = {
       defaultHeartbeatMs: options.heartbeatMs ?? KEEPALIVE_MS,
       principal,
@@ -451,8 +451,10 @@ export function withEvents<R, E, RO = never>(
     }
     return answer(admitted.request, (requestScope, keep) =>
       Effect.gen(function* () {
-        const session = yield* Session.make(app, { target, eventBuffer: options.eventBuffer }).pipe(Scope.provide(requestScope));
-        return yield* answerEvents(app, session, events, admitted.request, options, requestScope, { ...deliveries, keep });
+        const principal = options.principal === undefined ? Option.none<string>() : yield* options.principal(admitted.request);
+        const sessionOptions = { target, eventBuffer: options.eventBuffer };
+        const session = yield* Session.make(app, sessionOptions).pipe(Scope.provide(requestScope));
+        return yield* answerEvents(app, session, events, admitted.request, options, requestScope, { ...deliveries, keep }, principal, sessionOptions);
       }).pipe(Effect.flatMap(decorateResponse(options.onResponse, admitted.request)), closeUnlessStreaming(requestScope)),
     );
   };
