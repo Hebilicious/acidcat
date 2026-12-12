@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.45.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/catalog@0.44.0...@acid-cat/catalog@0.45.0) (2026-12-12)
+
+
+### Features
+
+* **catalog:** accept Standard JSON Schema in TypeScript ([#455](https://github.com/Hebilicious/acidcat/issues/455)) ([fb9d0e0](https://github.com/Hebilicious/acidcat/commit/fb9d0e0267d6225c2cf34501d741361f6d5345f6))
+* **cores:** enforce catalog scopes and ordered guards on calls and subscriptions ([#464](https://github.com/Hebilicious/acidcat/issues/464)) ([ff2837b](https://github.com/Hebilicious/acidcat/commit/ff2837b5a5eabebc70bcda0346744803f4d31167))
+
+
+### Performance Improvements
+
+* **cores:** defer session handles and dispatch generated filters by field ([#482](https://github.com/Hebilicious/acidcat/issues/482)) ([9b43cd8](https://github.com/Hebilicious/acidcat/commit/9b43cd8c137a5f66b44696e83aed9fb42b0a0762))
+
 ## [0.44.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/catalog@0.43.0...@acid-cat/catalog@0.44.0) (2026-12-12)
 
 

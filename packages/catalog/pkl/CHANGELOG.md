@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.8.0...acid-cat-catalog@0.9.0) (2026-12-12)
+
+
+### Features
+
+* **cores:** enforce catalog scopes and ordered guards on calls and subscriptions ([#464](https://github.com/Hebilicious/acidcat/issues/464)) ([ff2837b](https://github.com/Hebilicious/acidcat/commit/ff2837b5a5eabebc70bcda0346744803f4d31167))
+
 ## [0.8.0](https://github.com/Hebilicious/acidcat/compare/acid-cat-catalog@0.7.0...acid-cat-catalog@0.8.0) (2026-12-08)
 
 
