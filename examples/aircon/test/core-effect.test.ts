@@ -177,6 +177,8 @@ test("the command line controls the unit of a server, and watch and follow write
   assert.partialDeepStrictEqual(JSON.parse(status.stdout), { power: true });
   assert.partialDeepStrictEqual(JSON.parse((await run(context, cliPath, "aircon", "status", "get")).stdout), { power: false });
   assert.equal((await finish(remote("--output", "human", "aircon", "status", "get"))).stdout, `${STATUS_ON}\n`);
+  const exported = await finish(remote("export", "report"));
+  assert.deepEqual([exported.code, exported.stdout], [0, REPORT_ON]);
   const report = await finish(remote("report"));
   assert.deepEqual([report.code, report.stdout], [0, REPORT_ON]);
 

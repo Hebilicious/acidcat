@@ -176,11 +176,6 @@ module cliAliases {
     properties.concat(if (alias.kind == EventAlias) RESUME_FLAGS.foldl([], (words, flag) => words.append(withoutDashes(flag))) else [])
   }
 
-  pure def argumentsInAGroupProblems(aliases: List[Alias]): List[AliasProblem] =
-    aliases.select(alias => alias.arguments != [] and not(startsWithDoubleDash(alias.name)) and not(isTwoWords(alias.name)) and
-      aliases.foldl(false, (found, other) => found or (isTwoWords(other.name) and leadingWord(other.name) == alias.name))
-    ).foldl([], (problems, alias) => problems.append(problem("groupArguments", alias.name, [])))
-
   pure def defaultProblems(capabilities: List[Entry], events: List[Entry], aliases: List[Alias], fallback: Alias): List[AliasProblem] = {
     val flags = flagsOf(capabilities, events, fallback)
     val positional = if (fallback.arguments == []) [] else [problem("defaultArguments", fallback.name, [])]
@@ -207,7 +202,7 @@ module cliAliases {
           | Rejected(found) => { ...state, problems: state.problems.append(found) }
           | Accepted(alias) => { ...state, aliases: state.aliases.append(alias) }
         })
-        val done = { problems: checked.problems.concat(argumentsInAGroupProblems(checked.aliases)), aliases: checked.aliases, default: NoDefaultAlias }
+        val done = { problems: checked.problems, aliases: checked.aliases, default: NoDefaultAlias }
         val badDefault = { ...done, problems: done.problems.append({ key: "badDefault", parts: [] }) }
         match settings.default {
           | NoDefault => done
@@ -349,7 +344,7 @@ module cliAliases {
       assert(aliasesOf(TEST_CAPABILITIES, [], declaredWith([(["p", "r", "o", "b", "e"], withArguments(READ, [PATH]))], NoDefault)).problems ==
         [problem("prefixDefaultArguments", ["p", "r", "o", "b", "e"], [])]),
       assert(aliasesOf(TEST_CAPABILITIES, [], declaredWith([(show, withArguments(READ, [PATH])), (["s", "h", "o", "w", " ", "x"], withArguments(READ, []))], NoDefault)).problems ==
-        [problem("groupArguments", show, [])]),
+        []),
       assert(aliasesOf(TEST_CAPABILITIES, [], declaredWith([(show, withArguments(READ, [PATH]))], DefaultName(show))).problems ==
         [problem("defaultArguments", show, []), { key: "defaultHasReservedFlag", parts: [("name", show), ("flag", ["-", "-", "h", "e", "l", "p"])] }]),
     }

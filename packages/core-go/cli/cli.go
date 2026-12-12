@@ -1353,7 +1353,7 @@ func aliasOfArgs(args []string, aliases []aliasEntry, paths [][]string) (*aliasE
 	}
 	isPrefix := len(under) > 0
 	isGroup := false
-	if twoWords == nil {
+	if twoWords == nil && len(matched.arguments) == 0 {
 		groupPrefix := first + " "
 		for _, other := range aliases {
 			if strings.HasPrefix(other.name, groupPrefix) {

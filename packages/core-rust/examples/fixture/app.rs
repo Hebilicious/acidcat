@@ -665,6 +665,8 @@ pub fn fixture_forwarded_to(
                             "shout hello": { "capability": "fixture.echo", "input": { "text": "HELLO" } },
                             "pick": { "capability": "fixture.flags", "arguments": ["mode", "label"] },
                             "steps": { "capability": "fixture.flags", "input": { "mode": "fast" }, "arguments": ["steps"] },
+                            "review": { "capability": "fixture.flags", "input": { "mode": "fast" }, "arguments": ["label"] },
+                            "review record": { "capability": "fixture.echo", "arguments": ["text"] },
                             "ticks-to": { "event": "fixture.ticks", "arguments": ["count"] },
                             "page": { "capability": "fixture.document", "arguments": ["text"] },
                             "read": { "capability": "fixture.read", "arguments": ["text"] },

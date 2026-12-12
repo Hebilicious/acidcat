@@ -852,6 +852,9 @@ mod tests {
             json!(false),
             "the default alias is status"
         );
+        let (code, report) = call(&["export", "report"]).await;
+        assert_eq!(code, 0);
+        assert!(!report.is_empty());
         assert_eq!(call(&["fan", "high"]).await.0, 0);
         assert_eq!(unit.status.borrow().fan, FanSpeed::High);
         assert_eq!(call(&["fan", "auto"]).await.0, 0);

@@ -396,25 +396,6 @@ func checkAliases(catalog map[string]any, target string) aliasesResult {
 		})
 	}
 
-	for _, alias := range result.aliases {
-		if !strings.HasPrefix(alias.name, "--") && !strings.Contains(alias.name, " ") && len(alias.arguments) > 0 {
-			prefix := alias.name + " "
-			grouped := false
-			for _, other := range result.aliases {
-				if strings.HasPrefix(other.name, prefix) {
-					grouped = true
-					break
-				}
-			}
-			if grouped {
-				result.errors = append(result.errors, template.Fill(facts.AliasMessageGroupArguments, map[string]string{
-					"where": place,
-					"name":  alias.name,
-				}))
-			}
-		}
-	}
-
 	rawDefault, hasDefault := settings["default"]
 	if !hasDefault {
 		return result

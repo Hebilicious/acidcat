@@ -213,7 +213,6 @@ const (
 	AliasMessageArgumentKind           = "{where}: the alias {name} has the argument {argument}, which must be a string, an integer, a number, an enum of strings, or an array of these"
 	AliasMessageRepeatedNotLast        = "{where}: the alias {name} has the repeated argument {argument}, which is not the last argument"
 	AliasMessageOptionalBeforeRequired = "{where}: the alias {name} has the optional argument {argument} before a required argument"
-	AliasMessageGroupArguments         = "{where}: the alias {name} has arguments, but its group has two-word aliases"
 	AliasMessageDefaultArguments       = "{where}: the default alias {name} takes no arguments"
 	AliasMessageBadDefault             = "{where}: options.cli.default must be the name of a command alias"
 	AliasMessageDefaultHasReservedFlag = "{where}: the default alias {name} has the flag {flag}, which is a flag of the command line"

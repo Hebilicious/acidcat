@@ -54,11 +54,10 @@ use crate::facts_generated::{
     ARGUMENTS_NOT_LIST_MESSAGE, BAD_DEFAULT_MESSAGE, BAD_NAME_MESSAGE, BAD_TARGET_MESSAGE,
     COMMAND_PATH_MESSAGE, DEFAULT_ARGUMENTS_MESSAGE, DEFAULT_HAS_RESERVED_FLAG_MESSAGE,
     FLAG_ALIAS_ARGUMENTS_MESSAGE, FLAG_OF_DEFAULT_MESSAGE, GENERIC_COMMANDS,
-    GROUP_ARGUMENTS_MESSAGE, INPUT_NOT_OBJECT_MESSAGE, INTERRUPT_GRACE_MS, NO_CLI_SURFACE_MESSAGE,
-    NO_PROPERTIES_MESSAGE, NOT_A_PROPERTY_MESSAGE, NOT_IN_TARGET_MESSAGE,
-    OPTIONAL_BEFORE_REQUIRED_MESSAGE, PREFIX_DEFAULT_ARGUMENTS_MESSAGE, REPEATED_NOT_LAST_MESSAGE,
-    RESERVED_FIRST_WORD_MESSAGE, RESERVED_NAME_MESSAGE, SETTINGS_NOT_OBJECT_MESSAGE,
-    UNKNOWN_MEMBER_MESSAGE,
+    INPUT_NOT_OBJECT_MESSAGE, INTERRUPT_GRACE_MS, NO_CLI_SURFACE_MESSAGE, NO_PROPERTIES_MESSAGE,
+    NOT_A_PROPERTY_MESSAGE, NOT_IN_TARGET_MESSAGE, OPTIONAL_BEFORE_REQUIRED_MESSAGE,
+    PREFIX_DEFAULT_ARGUMENTS_MESSAGE, REPEATED_NOT_LAST_MESSAGE, RESERVED_FIRST_WORD_MESSAGE,
+    RESERVED_NAME_MESSAGE, SETTINGS_NOT_OBJECT_MESSAGE, UNKNOWN_MEMBER_MESSAGE,
 };
 
 /// The default time after the first interrupt at which [`cli_main`] and [`run_cli_process`] exit with code 130.
@@ -1786,20 +1785,6 @@ fn cli_aliases(catalog: &Value, target: &str) -> Aliases {
             arguments,
         });
     }
-    for alias in &result.aliases {
-        let grouped = !alias.name.starts_with("--")
-            && !alias.name.contains(' ')
-            && result
-                .aliases
-                .iter()
-                .any(|other| other.name.starts_with(&format!("{} ", alias.name)));
-        if grouped && !alias.arguments.is_empty() {
-            result.errors.push(filled(
-                GROUP_ARGUMENTS_MESSAGE,
-                &[("where", &place), ("name", &alias.name)],
-            ));
-        }
-    }
 
     let Some(named) = settings.get("default") else {
         return result;
@@ -2023,7 +2008,8 @@ fn alias_of_args<'a>(
         return AliasOfArgs::None;
     }
     let prefix = !under.is_empty();
-    let group = two_words.is_none()
+    let group = alias.arguments.is_empty()
+        && two_words.is_none()
         && aliases
             .iter()
             .any(|other| other.name.starts_with(&format!("{first} ")));

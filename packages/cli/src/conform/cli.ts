@@ -51,11 +51,12 @@ const EVENT_USAGES: { readonly [id: string]: string } = {
 
 const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
   "fixture.document": ["page <text>"],
-  "fixture.echo": ["--hello", "say --text <string>", "shout hello"],
+  "fixture.echo": ["--hello", "review record <text>", "say --text <string>", "shout hello"],
   "fixture.flags": [
     "fixture [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
     "pick <fast|slow> [<label>] [--count <integer>] [--extra <json>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
     "quick [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
+    "review [<label>] [--count <integer>] [--extra <json>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
     "steps [<steps>...] [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--tags <string>...] [--verbose]",
   ],
   "fixture.held": ["held-keys"],
@@ -610,6 +611,8 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
       (
         [
           ["say", "fixture.echo", []],
+          ["review", "fixture.flags", []],
+          ["review record", "fixture.echo", []],
           ["notes add", "fixture.note", []],
           ["ticks", "fixture.ticks", []],
           ["pick", "fixture.flags", ["slow"]],
@@ -750,6 +753,14 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed,
     expectEqual(result.code, 5, "exit code");
     expectEqual(occurrencesIn(result.stdout, "fixture.broken").map((occurrence) => occurrence.data), [{ n: 1 }], "the data of the occurrences");
     expect(/"kind":"internal"/.test(result.stderr), `standard error must contain the call failure internal, got ${JSON.stringify(result.stderr)}`);
+  });
+  check("an exact two-word alias wins before the group takes positional values", ALIASES, async (signal) => {
+    expectOutput(await run(signal, "review", "record", "answers.json"), { text: "answers.json" });
+    expectOutput(await run(signal, "review"), { mode: "fast" });
+    expectOutput(await run(signal, "review", "kitchen"), { mode: "fast", label: "kitchen" });
+    expectOutput(await run(signal, "review", "--verbose", "kitchen"), { mode: "fast", verbose: true, label: "kitchen" });
+    expectOutput(await run(signal, "review", "./record"), { mode: "fast", label: "./record" });
+    expectOutput(await run(signal, "review", "--label", "record"), { mode: "fast", label: "record" });
   });
   check("an alias takes its positional arguments in order, with flags before, between and after them", POSITIONAL_ARGUMENTS, async (signal) => {
     expectOutput(await run(signal, "pick", "slow", "note"), { mode: "slow", label: "note" });

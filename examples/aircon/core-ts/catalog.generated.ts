@@ -1107,6 +1107,9 @@ export const application = {
               ],
               "capability": "aircon.status.export"
             },
+            "export report": {
+              "capability": "aircon.status.report"
+            },
             "fan": {
               "capability": "aircon.fan.set"
             },

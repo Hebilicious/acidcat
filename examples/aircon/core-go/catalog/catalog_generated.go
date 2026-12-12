@@ -1124,6 +1124,9 @@ func Application[C any]() *acidcat.App[C] {
 								},
 								"capability": "aircon.status.export",
 							},
+							"export report": map[string]any{
+								"capability": "aircon.status.report",
+							},
 							"fan": map[string]any{
 								"capability": "aircon.fan.set",
 							},

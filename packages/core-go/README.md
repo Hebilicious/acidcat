@@ -123,6 +123,8 @@ Open a session for one target with `session := acidcat.OpenSession(app, "app", c
 - Add aliases with `app.CLIAliases("cli", cli.NewCLIAliases().Alias(...).AliasWith(...).AliasArguments(...).AliasDefault(...))`.
 - Enable human output with `cli.NewCLIOutput().DefaultForm(cli.OutputDefaultAuto).Values(...).Switch(...).Formats(formats)`. Register formatters with `cli.FormatCapability`, `cli.FormatFailure` and `cli.FormatEvent`.
 
+In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`.
+
 ### HTTP (`packages/core-go/httpapi` and `packages/core-go/remote`)
 
 - `httpapi.NewSurface(app, ctx, options)` serves `/capabilities`, `/capabilities/stream` (live availability and state SSE), `/capabilities/{id}/state`, `/events`, `/catalog`, `POST /capabilities/{id}`, `POST /events/{id}` (server-sent events) and `GET /events` (multiplexed WebSockets with subprotocol `acidcat.events.v1`). When `options.AllowedOrigins` is set, both `httpapi.Surface` and `mcp.Surface` answer `OPTIONS` preflight requests from allowed origins with 204 and `Access-Control-*` / `Vary` headers before authentication, echo `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin` on responses for allowed origins, and reject disallowed origins with 403.

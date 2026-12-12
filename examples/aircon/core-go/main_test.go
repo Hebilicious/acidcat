@@ -227,6 +227,9 @@ func TestCLIAliasesAndHumanOutput(t *testing.T) {
 	if code != 0 || !strings.Contains(defaultOut, `"power":false`) {
 		t.Fatalf("default alias failed: code=%d out=%q", code, defaultOut)
 	}
+	if code, report := runCLI(unit, []string{"export", "report"}, false); code != 0 || report == "" {
+		t.Fatalf("export report failed: %d %q", code, report)
+	}
 	if code, _ := runCLI(unit, []string{"fan", "high"}, false); code != 0 || unit.status.Get().Fan != "high" {
 		t.Fatalf("fan high failed")
 	}
