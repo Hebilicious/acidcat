@@ -166,7 +166,7 @@ acid-cat generate aircon.acidcat.json --capnp --out aircon.capnp --bindings airc
 Read or embed the generated bindings. Call `bindings, err := capnpapi.ParseBindings(data, "api")` and check the error.
 Set `Bindings: bindings` and `Mode: capnpapi.ModeDirect` in both `ServerOptions` and `DialOptions`.
 Set the server target to `"api"`. The server exposes `ApiService` as the bootstrap capability.
-Use `Invoke`, `StartCall`, `Subscribe` and `StateValue` as in the [air conditioner test](../../examples/aircon/core-go/main_test.go).
+Use `Invoke`, `StartCall`, `Subscribe` and `StateValue` as in the [air conditioner test](../../examples/aircon/core-go/main_test.go). With generated bindings, `Invoke` uses one RPC when `ctx.Done()` is nil. A cancellable context or `StartCall` keeps the call handle. A subscription can receive up to 32 queued events per delivery.
 Use the generic protocol for Gate authentication, listing, watches and attachments.
 
 ### MCP (`packages/core-go/mcp`)

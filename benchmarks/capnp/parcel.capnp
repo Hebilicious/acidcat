@@ -257,10 +257,14 @@ struct TrackingUpdatedOccurrence @0xb30620bffb372e9f {
 interface TrackingUpdatedSink @0xef00931a6c6233c5 {
   occurrence @0 (occurrence :TrackingUpdatedOccurrence) -> stream;
   end @1 (result :AcidCatSubscriptionEnd) -> ();
+  occurrences @2 (items :List(TrackingUpdatedOccurrence)) -> stream;
 }
 
 interface ApiService @0xebb711549217f382 {
   shipmentRoute @0 (input :ShipmentRouteInput) -> (call :ShipmentRouteCall);
   sorterStatusGet @1 (input :SorterStatusGetInput) -> (call :SorterStatusGetCall);
   subscribeTrackingUpdated @2 (input :TrackingUpdatedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :TrackingUpdatedSink) -> (result :AcidCatSubscribeResult);
+  shipmentRouteInvoke @3 (input :ShipmentRouteInput) -> (outcome :ShipmentRouteOutcome);
+  sorterStatusGetInvoke @4 (input :SorterStatusGetInput) -> (outcome :SorterStatusGetOutcome);
+  subscribeTrackingUpdatedBatch @5 (input :TrackingUpdatedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :TrackingUpdatedSink) -> (result :AcidCatSubscribeResult);
 }

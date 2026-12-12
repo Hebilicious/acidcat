@@ -18,6 +18,8 @@ use crate::{CallFailure, Kind, Outcome};
 
 mod codec;
 
+pub(super) use crate::facts_generated::capnp_facts::MAX_BATCH_SIZE as MAX_BATCH;
+
 #[derive(Clone)]
 pub struct Bindings {
     pub(super) target: String,
@@ -167,7 +169,7 @@ impl Bindings {
         dst: any_pointer::Builder<'a>,
         input: &Value,
     ) -> std::result::Result<StructBuilder<'a>, CallFailure> {
-        let event = m.kind == "event";
+        let event = matches!(m.kind.as_str(), "event" | "batch");
         let mut p = init(
             dst,
             if event { 2 } else { 0 },
@@ -242,30 +244,51 @@ impl Bindings {
         })
     }
 
-    pub(super) fn write_occurrence(
+    pub(super) fn write_occurrences(
         &self,
         m: &Method,
         dst: any_pointer::Builder<'_>,
-        occ: &crate::Occurrence,
+        items: &[crate::Occurrence],
     ) -> Result<()> {
-        let mut data = occ.to_json();
-        data["truncated"] = Value::Bool(occ.truncated);
-        data["cursor"] = Value::String(occ.cursor.clone().unwrap_or_default());
-        self.codec
-            .write_pointer(&m.result, init(dst, 0, 1).get_pointer_field(0), &data)
+        let encode = |occ: &crate::Occurrence| {
+            let mut data = occ.to_json();
+            data["truncated"] = Value::Bool(occ.truncated);
+            data["cursor"] = Value::String(occ.cursor.clone().unwrap_or_default());
+            data
+        };
+        let p = init(dst, 0, 1).get_pointer_field(0);
+        if let [item] = items {
+            self.codec.write_pointer(&m.result, p, &encode(item))
+        } else {
+            self.codec.write_pointer(
+                &format!("List({})", m.result),
+                p,
+                &Value::Array(items.iter().map(encode).collect()),
+            )
+        }
     }
 
-    pub(super) fn occurrence(
+    pub(super) fn occurrences(
         &self,
         m: &Method,
         src: any_pointer::Reader<'_>,
-    ) -> Result<crate::Occurrence> {
-        let value = self
-            .codec
-            .read_pointer(&m.result, root(src)?.get_pointer_field(0))?;
-        let mut occ: crate::Occurrence = serde_json::from_value(value).map_err(|_| invalid())?;
-        occ.cursor = occ.cursor.filter(|s| !s.is_empty());
-        Ok(occ)
+        batch: bool,
+    ) -> Result<Vec<crate::Occurrence>> {
+        let p = root(src)?.get_pointer_field(0);
+        let values = if batch {
+            self.codec.read_struct_list(&m.result, p, 1..=MAX_BATCH)?
+        } else {
+            vec![self.codec.read_pointer(&m.result, p)?]
+        };
+        values
+            .into_iter()
+            .map(|value| {
+                let mut occ: crate::Occurrence =
+                    serde_json::from_value(value).map_err(|_| invalid())?;
+                occ.cursor = occ.cursor.filter(|s| !s.is_empty());
+                Ok(occ)
+            })
+            .collect()
     }
 }
 
@@ -331,7 +354,7 @@ impl Server for Dispatch {
         }
         DispatchCallResult::new(
             (self.handler)(method, params, results),
-            self.stream && method == 0,
+            self.stream && matches!(method, 0 | 2),
         )
     }
     fn as_ptr(&self) -> usize {

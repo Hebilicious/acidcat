@@ -85,11 +85,18 @@ async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", toke
     assert.ok(!isCallFailure(out) && out.ok, `TS client echo failed: ${JSON.stringify(out)}`);
     assert.deepEqual(out.value, { text: "from-ts" });
 
-    const sub = await client.subscribe("fixture.ticks", { count: 3 }, {});
+    const ticks = bindings ? { count: 100, gap: 33 } : { count: 3 };
+    const sub = await client.subscribe("fixture.ticks", ticks, {});
     assert.ok(sub.ok, "TS client subscribe failed");
     let count = 0;
-    for await (const _occ of sub.stream) count += 1;
-    assert.equal(count, 3);
+    for await (const occ of sub.stream) {
+      count += 1;
+      assert.deepEqual(occ.data, { n: count });
+      assert.equal(occ.cursor, String(count));
+      assert.equal(occ.eventId, String(count));
+      assert.equal(occ.truncated ?? false, count === ticks.gap);
+    }
+    assert.equal(count, ticks.count);
     if (bindings !== undefined) {
       assert.partialDeepStrictEqual(await client.invoke("fixture.refuse", {}), { ok: false, error: { _tag: "Refused" } });
       assert.partialDeepStrictEqual(await client.invoke("fixture.pages", { count: 25, limit: 0 }), { kind: "invalid-input" });

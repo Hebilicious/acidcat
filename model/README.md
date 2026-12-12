@@ -115,7 +115,7 @@ A message template has a named placeholder for each part, such as `The option {n
 | `HTTP_WS_INIT_TIMEOUT_MS` | Default timeout waiting for `connection_init` on an HTTP WebSocket | same | same |
 | `HTTP_WS_CLOSE_CODES` | WebSocket close codes of the HTTP surface | same | `http_ws_close_codes` |
 | `HTTP_WS_PROTECTED_HEADERS`, `HTTP_WS_PROTECTED_HEADER_PREFIX` | Headers that `connection_init.headers` cannot add or override | same | same |
-| `CAPNP_WS_SUBPROTOCOL`, `CAPNP_MAX_MESSAGE_BYTES_DEFAULT`, `CAPNP_TRAVERSAL_LIMIT_WORDS_DEFAULT`, `CAPNP_NESTING_LIMIT_DEFAULT`, `CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT`, `CAPNP_EVENT_BUFFER_LIMIT_DEFAULT`, `CAPNP_AUTH_TIMEOUT_MS_DEFAULT`, `CAPNP_WS_CLOSE_CODES` | Cap'n Proto WebSocket subprotocol, default message/traversal/nesting/chunk/buffer/auth limits and WebSocket close codes | same | `capnp_facts` |
+| `CAPNP_WS_SUBPROTOCOL`, `CAPNP_MAX_MESSAGE_BYTES_DEFAULT`, `CAPNP_TRAVERSAL_LIMIT_WORDS_DEFAULT`, `CAPNP_NESTING_LIMIT_DEFAULT`, `CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT`, `CAPNP_EVENT_BUFFER_LIMIT_DEFAULT`, `CAPNP_MAX_BATCH_SIZE`, `CAPNP_AUTH_TIMEOUT_MS_DEFAULT`, `CAPNP_WS_CLOSE_CODES` | Cap'n Proto WebSocket subprotocol, default message/traversal/nesting/chunk/buffer/auth limits and WebSocket close codes | same | `capnp_facts` |
 | `MCP_PROTOCOL_VERSION` | MCP revision | same | read by `mcp::PROTOCOL_VERSION` |
 | `MCP_PROTOCOL_VERSION_KEY` | Key of the revision in `_meta` | same | same |
 | `MCP_EVENTS_EXTENSION` | Name of the MCP events extension | same | same |

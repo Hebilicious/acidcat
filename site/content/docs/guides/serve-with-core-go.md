@@ -248,7 +248,7 @@ go -C core-go run . -- --off
 
 ## Serve Cap'n Proto
 
-For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeDirect` in the server and dial options.
+For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeDirect` in the server and dial options. With generated bindings, `Invoke` uses one RPC when `ctx.Done()` is nil. A cancellable context or `StartCall` keeps the call handle. A subscription can receive up to 32 queued events per delivery.
 
 Package `github.com/Hebilicious/acidcat/packages/core-go/capnpapi` serves and dials the binary [Cap'n Proto surface](/spec/surfaces/capnp/) in pure Go (`capnpapi.Serve`, `capnpapi.ServeGate`, `capnpapi.Dial`) over TCP, TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`).
 

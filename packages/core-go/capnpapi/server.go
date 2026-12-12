@@ -473,8 +473,8 @@ func (h *sessionHandler[C]) StartCall(_ context.Context, call proto.Session_star
 	return h.startCall(call, id, input, cf, nil)
 }
 
-func (h *sessionHandler[C]) startCall(call proto.Session_startCall, id string, input any, cf *acidcat.CallFailure, m *boundMethod) error {
-	callCtx, cancelFn := context.WithCancel(context.Background())
+func (h *sessionHandler[C]) beginCall(ctx context.Context, m *boundMethod) (*activeCallHandler, context.Context, bool) {
+	callCtx, cancelFn := context.WithCancel(ctx)
 	ac := &activeCallHandler{
 		typed:  m,
 		cancel: cancelFn,
@@ -491,29 +491,39 @@ func (h *sessionHandler[C]) startCall(call proto.Session_startCall, id string, i
 
 	if closing {
 		ac.outcome = acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindCancelled, "Session is closing."))
+		cancelFn()
 		close(ac.done)
-	} else {
-		go func() {
-			defer func() {
-				cancelFn()
-				close(ac.done)
-				h.mu.Lock()
-				delete(h.activeCalls, ac)
-				h.mu.Unlock()
-				h.closeWG.Done()
-			}()
+	}
+	return ac, callCtx, !closing
+}
 
-			if cf != nil {
-				ac.outcome = acidcat.CallFailureOutcome(cf)
-				return
-			}
-			ac.outcome = h.session.Invoke(callCtx, id, input)
+func (h *sessionHandler[C]) endCall(ac *activeCallHandler) {
+	ac.cancel()
+	close(ac.done)
+	h.mu.Lock()
+	delete(h.activeCalls, ac)
+	h.mu.Unlock()
+	h.closeWG.Done()
+}
+
+func (h *sessionHandler[C]) runCall(ctx context.Context, id string, input any, cf *acidcat.CallFailure) acidcat.Outcome {
+	if cf != nil {
+		return acidcat.CallFailureOutcome(cf)
+	}
+	return h.session.Invoke(ctx, id, input)
+}
+
+func (h *sessionHandler[C]) startCall(call proto.Session_startCall, id string, input any, cf *acidcat.CallFailure, m *boundMethod) error {
+	ac, callCtx, running := h.beginCall(context.Background(), m)
+	if running {
+		go func() {
+			defer h.endCall(ac)
+			ac.outcome = h.runCall(callCtx, id, input, cf)
 		}()
 	}
-
 	res, err := call.AllocResults()
 	if err != nil {
-		cancelFn()
+		ac.cancel()
 		return err
 	}
 	if m != nil {
@@ -547,7 +557,7 @@ type ringPump[T any] struct {
 	done       chan struct{}
 }
 
-func newRingPump[T any](limit int, sendItem func(T, bool) error, sendEnd func(*acidcat.CallFailure) error) *ringPump[T] {
+func newRingPump[T any](limit, batch int, sendItem func([]T, bool) error, sendEnd func(*acidcat.CallFailure) error) *ringPump[T] {
 	if limit < 1 {
 		limit = 1
 	}
@@ -568,12 +578,13 @@ func newRingPump[T any](limit int, sendItem func(T, bool) error, sendEnd func(*a
 				return
 			}
 			if len(p.items) > 0 {
-				item := p.items[0]
-				p.items = p.items[1:]
+				n := min(len(p.items), batch)
+				items := p.items[:n:n]
+				p.items = p.items[n:]
 				trunc := p.truncated
 				p.truncated = false
 				p.mu.Unlock()
-				if err := sendItem(item, trunc); err != nil {
+				if err := sendItem(items, trunc); err != nil {
 					return
 				}
 				continue
@@ -643,9 +654,17 @@ func (h *sessionHandler[C]) Subscribe(_ context.Context, call proto.Session_subs
 	return h.subscribe(call, id, input, cf, cursor, hasMaxAge, maxAge, sink, nil)
 }
 
+const eventWindow = 64 * 1024
+
+type eventLimiter struct{ flowcontrol.FlowLimiter }
+
+func (l eventLimiter) StartMessage(ctx context.Context, size uint64) (func(), error) {
+	return l.FlowLimiter.StartMessage(ctx, min(size, eventWindow))
+}
+
 func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, input any, cf *acidcat.CallFailure, cursor string, hasMaxAge bool, maxAge int64, sink proto.EventSink, m *boundMethod) error {
 	sinkClient := capnp.Client(sink)
-	sinkClient.SetFlowLimiter(flowcontrol.NewFixedLimiter(64 * 1024))
+	sinkClient.SetFlowLimiter(eventLimiter{flowcontrol.NewFixedLimiter(eventWindow)})
 
 	failSub := func(cf *acidcat.CallFailure) error {
 		sink.Release()
@@ -698,27 +717,26 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 		return failSub(startFail)
 	}
 
+	batch := 1
+	if m != nil && m.Kind == "batch" {
+		batch = facts.CapnpMaxBatchSize
+	}
 	pump := newRingPump[acidcat.Occurrence](
 		h.server.options.BufferLimit,
-		func(occ acidcat.Occurrence, wasTruncated bool) error {
+		batch, func(items []acidcat.Occurrence, wasTruncated bool) error {
+			occ := &items[0]
 			if wasTruncated {
 				occ.Truncated = true
 			}
 			if m != nil {
-				return sinkClient.SendStreamCall(context.Background(), capnp.Send{
-					Method: capnp.Method{InterfaceID: m.ifaceID, MethodID: 0}, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
-						obj := occ.ToJSON()
-						obj["cursor"] = occ.Cursor
-						obj["truncated"] = occ.Truncated
-						return m.writeField(s, field{Type: m.Result}, obj)
-					}})
+				return m.sendOccurrences(sinkClient, items, h.server.options.Limits.resolved().MaxMessageBytes)
 			}
 			return sink.Occurrence(context.Background(), func(p proto.EventSink_occurrence_Params) error {
 				o, err := p.NewOccurrence()
 				if err != nil {
 					return err
 				}
-				return writeOccurrence(o, occ)
+				return writeOccurrence(o, *occ, nil)
 			})
 		},
 		func(failure *acidcat.CallFailure) error {
@@ -914,7 +932,8 @@ func (h *sessionHandler[C]) WatchCapabilities(_ context.Context, call proto.Sess
 
 	pump := newRingPump[acidcat.CapabilityUpdate](
 		h.server.options.BufferLimit,
-		func(u acidcat.CapabilityUpdate, _ bool) error {
+		1, func(items []acidcat.CapabilityUpdate, _ bool) error {
+			u := items[0]
 			return sink.Update(context.Background(), func(p proto.CapabilityWatchSink_update_Params) error {
 				up, err := p.NewUpdate()
 				if err != nil {
@@ -1502,10 +1521,17 @@ func writeCapabilityInfo(dst proto.CapabilityInfo, item acidcat.CapabilityAvaila
 	}
 }
 
-func writeOccurrence(dst proto.Occurrence, occ acidcat.Occurrence) error {
+func writeOccurrence(dst proto.Occurrence, occ acidcat.Occurrence, m *boundMethod) error {
 	_ = dst.SetEventId(occ.EventID)
 	_ = dst.SetName(occ.Name)
 	_ = dst.SetTimestamp(occ.Timestamp)
+	if occ.Cursor != "" {
+		_ = dst.SetCursor(occ.Cursor)
+	}
+	dst.SetTruncated(occ.Truncated)
+	if m != nil {
+		return m.writeField(capnp.Struct(dst), m.data, occ.Data)
+	}
 	b, err := json.Marshal(occ.Data)
 	if err != nil {
 		return err
@@ -1513,10 +1539,6 @@ func writeOccurrence(dst proto.Occurrence, occ acidcat.Occurrence) error {
 	if err := dst.SetData(b); err != nil {
 		return err
 	}
-	if occ.Cursor != "" {
-		_ = dst.SetCursor(occ.Cursor)
-	}
-	dst.SetTruncated(occ.Truncated)
 	return nil
 }
 

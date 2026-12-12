@@ -267,4 +267,4 @@ With `default-features = false`, the crate exposes `App`, `Application`, `Sessio
 
 ## Serve Cap'n Proto
 
-For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Call `Bindings::parse(text, "api")`. Set `bindings: Some(bindings)` and `mode: CapnpMode::Direct` in the server and dial options.
+For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Call `Bindings::parse(text, "api")`. Set `bindings: Some(bindings)` and `mode: CapnpMode::Direct` in the server and dial options. The generated service accepts single RPCs and call handles. The Rust client keeps the handle for its cancellation token. A subscription can receive up to 32 queued events per delivery.

@@ -574,7 +574,7 @@ The default protocol serves any target through the [fixed schema](../../schemas/
 acid-cat generate aircon.acidcat.json --capnp --out aircon.capnp --bindings aircon.bindings.json
 ```
 
-Pass the generated JSON to each peer. For example, use `include_str!("aircon.bindings.json")` if the file is next to the Rust source. The target selects its service, such as `ApiService` for `api`. Use direct mode on a trusted connection. The typed service supports calls, cancellation, state reads and events. Use the fixed protocol for gate authentication, discovery, capability watches and attachments.
+Pass the generated JSON to each peer. For example, use `include_str!("aircon.bindings.json")` if the file is next to the Rust source. The target selects its service, such as `ApiService` for `api`. Use direct mode on a trusted connection. The typed service supports calls, cancellation, state reads and events. Use the fixed protocol for gate authentication, discovery, capability watches and attachments. The generated service accepts single RPCs and call handles. The Rust client keeps the handle for its cancellation token. A subscription can receive up to 32 queued events per delivery.
 
 ```rust
 use std::sync::Arc;

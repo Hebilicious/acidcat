@@ -158,8 +158,10 @@ impl ClientEventSink {
             handler: Box::new(move |method, params, _| {
                 let result = (|| {
                     match method {
-                        0 => {
-                            let _ = self.tx.send(Ok(b.occurrence(&m, params.get()?)?));
+                        0 | 2 if method == 0 || m.kind == "batch" => {
+                            for occ in b.occurrences(&m, params.get()?, method == 2)? {
+                                let _ = self.tx.send(Ok(occ));
+                            }
                         }
                         1 => {
                             self.finish(
@@ -1109,7 +1111,7 @@ async fn subscribe_remote(
     sink: ClientEventSink,
 ) -> Result<proto::subscription_handle::Client, CallFailure> {
     let resp = if let Some(b) = bindings {
-        let m = b.method(id, "event")?;
+        let m = b.method(id, "batch").or_else(|_| b.method(id, "event"))?;
         let mut req = sess
             .client
             .new_call::<Owned, session::subscribe_results::Owned>(b.service.id, m.ordinal, None);

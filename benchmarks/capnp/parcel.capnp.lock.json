@@ -5,18 +5,30 @@
     "ApiService": {
       "id": "0xebb711549217f382",
       "kind": "interface",
-      "nextOrdinal": 3,
+      "nextOrdinal": 6,
       "methods": {
         "shipmentRoute": {
           "ordinal": 0,
           "signature": "(input :ShipmentRouteInput) -> (call :ShipmentRouteCall)"
         },
+        "shipmentRouteInvoke": {
+          "ordinal": 3,
+          "signature": "(input :ShipmentRouteInput) -> (outcome :ShipmentRouteOutcome)"
+        },
         "sorterStatusGet": {
           "ordinal": 1,
           "signature": "(input :SorterStatusGetInput) -> (call :SorterStatusGetCall)"
         },
+        "sorterStatusGetInvoke": {
+          "ordinal": 4,
+          "signature": "(input :SorterStatusGetInput) -> (outcome :SorterStatusGetOutcome)"
+        },
         "subscribeTrackingUpdated": {
           "ordinal": 2,
+          "signature": "(input :TrackingUpdatedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :TrackingUpdatedSink) -> (result :AcidCatSubscribeResult)"
+        },
+        "subscribeTrackingUpdatedBatch": {
+          "ordinal": 5,
           "signature": "(input :TrackingUpdatedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :TrackingUpdatedSink) -> (result :AcidCatSubscribeResult)"
         }
       }
@@ -608,7 +620,7 @@
     "TrackingUpdatedSink": {
       "id": "0xef00931a6c6233c5",
       "kind": "interface",
-      "nextOrdinal": 2,
+      "nextOrdinal": 3,
       "methods": {
         "end": {
           "ordinal": 1,
@@ -617,6 +629,10 @@
         "occurrence": {
           "ordinal": 0,
           "signature": "(occurrence :TrackingUpdatedOccurrence) -> stream"
+        },
+        "occurrences": {
+          "ordinal": 2,
+          "signature": "(items :List(TrackingUpdatedOccurrence)) -> stream"
         }
       }
     },

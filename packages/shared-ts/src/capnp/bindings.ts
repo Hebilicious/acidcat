@@ -2,7 +2,7 @@ import {
   BoolList, CompositeList, Float64List, Int64List, List, ObjectSize, PointerList, Struct, TextList, Uint16List, utils,
 } from "capnp-es";
 import type { ListCtor, Pointer } from "capnp-es";
-import { callFailure, isCallFailure, isJsonObject, ok } from "@acid-cat/spec-ts";
+import { CAPNP_MAX_BATCH_SIZE, callFailure, isCallFailure, isJsonObject, ok } from "@acid-cat/spec-ts";
 import type { JsonObject, Occurrence, Outcome } from "@acid-cat/spec-ts";
 
 import {
@@ -269,6 +269,10 @@ function readStruct(bindings: CapnpBindings, source: Struct, layout: Layout): un
   return additional === undefined ? result : { ...additional, ...result };
 }
 
+function wireOccurrence(occurrence: Occurrence) {
+  return { ...occurrence, cursor: occurrence.cursor ?? "", truncated: occurrence.truncated ?? false };
+}
+
 export class BoundMethod {
   readonly bindings: CapnpBindings;
   readonly method: Method;
@@ -285,7 +289,7 @@ export class BoundMethod {
   }
 
   initParams(root: Pointer, input: unknown): Struct {
-    const event = this.method.kind === "event";
+    const event = this.method.kind === "event" || this.method.kind === "batch";
     const p = initStructAtPtr(root, new ObjectSize(event ? 16 : 0, this.cursor + (event ? 2 : 0)));
     if (this.method.input !== undefined) writeField(this.bindings, p, 0, this.method.input, input);
     else if (Object.keys(object(input)).length > 0) throw new TypeError("Expected empty input.");
@@ -335,8 +339,19 @@ export class BoundMethod {
   }
 
   writeOccurrence(parent: Struct, occurrence: Occurrence): void {
-    writeStruct(this.bindings, initChildStruct(parent, 0, size(this.result)), this.result, {
-      ...occurrence, cursor: occurrence.cursor ?? "", truncated: occurrence.truncated ?? false,
+    writeStruct(this.bindings, initChildStruct(parent, 0, size(this.result)), this.result, wireOccurrence(occurrence));
+  }
+
+  writeOccurrences(parent: Struct, items: readonly Occurrence[]): void {
+    writeField(this.bindings, parent, 0, `List(${this.method.result})`, items.map(wireOccurrence));
+  }
+
+  readOccurrences(parent: Struct): Occurrence[] {
+    const list = utils.getList(0, listClass(this.bindings, this.method.result), parent);
+    if (list.length === 0 || list.length > CAPNP_MAX_BATCH_SIZE) throw new RangeError("Invalid occurrence batch size.");
+    return list.map((item) => {
+      if (!(item instanceof Struct)) throw new TypeError("Invalid occurrence.");
+      return this.readOccurrence(item);
     });
   }
 
@@ -385,8 +400,8 @@ function isField(field: unknown): field is Field {
 function isMethod(method: unknown): method is Method {
   return isJsonObject(method) && typeof method.id === "string" && isOffset(method.ordinal) &&
     typeof method.result === "string" && (method.input === undefined || typeof method.input === "string") &&
-    (method.kind === "state" ? method.iface === undefined :
-      (method.kind === "call" || method.kind === "event") && typeof method.iface === "string");
+    (method.kind === "state" || method.kind === "invoke" ? method.iface === undefined :
+      (method.kind === "call" || method.kind === "event" || method.kind === "batch") && typeof method.iface === "string");
 }
 
 function isBindings(value: unknown): value is CapnpBindings {

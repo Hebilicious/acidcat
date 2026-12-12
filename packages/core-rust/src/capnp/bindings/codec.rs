@@ -273,6 +273,21 @@ impl Codec {
         }
         Ok(())
     }
+    pub(super) fn read_struct_list(
+        &self,
+        ty: &str,
+        p: PointerReader<'_>,
+        lengths: impl std::ops::RangeBounds<usize>,
+    ) -> Result<Vec<Value>> {
+        let list = struct_list::Reader::<Element>::get_from_pointer(&p, None)?;
+        if !lengths.contains(&(list.len() as usize)) {
+            return Err(invalid());
+        }
+        let layout = self.layout(ty)?;
+        list.iter()
+            .map(|item| self.read_struct(layout, item.0))
+            .collect()
+    }
     pub(super) fn read_pointer(&self, ty: &str, p: PointerReader<'_>) -> Result<Value> {
         if ty == "Text" {
             return Ok(p.get_text(None)?.to_str()?.into());
@@ -296,13 +311,7 @@ impl Codec {
             "Float64" => values!(f64, number),
             "Int64" => values!(i64, |x: i64| Ok(x.into())),
             _ if self.enums.contains_key(inner) => values!(u16, |i| self.enum_value(inner, i)),
-            _ if self.types.contains_key(inner) => {
-                let list = struct_list::Reader::<Element>::get_from_pointer(&p, None)?;
-                let l = self.layout(inner)?;
-                list.iter()
-                    .map(|item| self.read_struct(l, item.0))
-                    .collect::<Result<Vec<_>>>()?
-            }
+            _ if self.types.contains_key(inner) => self.read_struct_list(inner, p, ..)?,
             _ => {
                 let list = any_pointer_list::Reader::get_from_pointer(&p, None)?;
                 (0..list.len())

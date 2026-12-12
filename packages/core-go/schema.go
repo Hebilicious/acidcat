@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -612,9 +613,14 @@ func audienceContains(raw any, target string) bool {
 
 type Validator struct {
 	compiled *jsonschema.Schema
+	accept   func(any) bool
 }
 
 func NewValidator(schema map[string]any, types map[string]map[string]any) (*Validator, error) {
+	return buildValidator(schema, types, false)
+}
+
+func buildValidator(schema map[string]any, types map[string]map[string]any, result bool) (*Validator, error) {
 	bundled := DeepCopyMap(schema)
 	used := TypesUsedBy(schema, types)
 	if len(used) > 0 {
@@ -639,7 +645,89 @@ func NewValidator(schema map[string]any, types map[string]map[string]any) (*Vali
 	if err != nil {
 		return nil, err
 	}
-	return &Validator{compiled: compiled}, nil
+	if !result {
+		return &Validator{compiled: compiled}, nil
+	}
+	root, _ := normalized.(map[string]any)
+	defs, _ := root["$defs"].(map[string]any)
+	return &Validator{compiled: compiled, accept: resultCheck(root, defs, map[string]func(any) bool{})}, nil
+}
+
+func resultCheck(schema, defs map[string]any, refs map[string]func(any) bool) func(any) bool {
+	if name, ok := ReferenceName(schema); ok && len(schema) == 1 {
+		if !isTypeName(name) {
+			return nil
+		}
+		if check, seen := refs[name]; seen {
+			return check
+		}
+		refs[name] = nil
+		child, _ := defs[name].(map[string]any)
+		refs[name] = resultCheck(child, defs, refs)
+		return refs[name]
+	}
+	if len(schema) == 1 {
+		switch schema["type"] {
+		case "boolean":
+			return func(v any) bool { _, ok := v.(bool); return ok }
+		case "string":
+			return func(v any) bool { _, ok := v.(string); return ok }
+		case "number", "integer":
+			integer := schema["type"] == "integer"
+			return func(v any) bool {
+				x, ok := v.(float64)
+				return ok && !math.IsNaN(x) && !math.IsInf(x, 0) && (!integer || x == math.Trunc(x))
+			}
+		}
+	}
+	if schema["type"] != "object" {
+		return nil
+	}
+	for k := range schema {
+		switch k {
+		case "title", "type", "properties", "required", "$defs":
+		default:
+			return nil
+		}
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	required, _ := schema["required"].([]any)
+	for _, key := range required {
+		name, ok := key.(string)
+		if !ok || properties[name] == nil {
+			return nil
+		}
+	}
+	type property struct {
+		name     string
+		required bool
+		accept   func(any) bool
+	}
+	fields := make([]property, 0, len(properties))
+	for name, raw := range properties {
+		child, _ := raw.(map[string]any)
+		check := resultCheck(child, defs, refs)
+		if check == nil {
+			return nil
+		}
+		fields = append(fields, property{name, slices.Contains(required, any(name)), check})
+	}
+	return func(v any) bool {
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return false
+		}
+		for _, f := range fields {
+			x, present := obj[f.name]
+			if !present && !f.required {
+				continue
+			}
+			if !present || !f.accept(x) {
+				return false
+			}
+		}
+		return true
+	}
 }
 
 type failureValidator struct {
@@ -719,6 +807,9 @@ func normalizeSchemaValue(value any) (any, error) {
 
 func (v *Validator) Issues(value any) string {
 	if v == nil || v.compiled == nil {
+		return ""
+	}
+	if v.accept != nil && v.accept(value) {
 		return ""
 	}
 	err := v.compiled.Validate(value)

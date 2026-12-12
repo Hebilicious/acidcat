@@ -319,7 +319,7 @@ func (c *Capability[C, I, O, F]) Run(fn func(ctx context.Context, input I, call 
 	def := c.def
 	inType := reflect.TypeFor[I]()
 	hasNoInput := isNoInputType(inType)
-	hasNoOutput := isNoOutputType(reflect.TypeFor[O]())
+	encodeOutput := jsonConverter[O]()
 
 	def.run = func(ctx context.Context, rawInput any, appCtx C, target string, app *Application[C], attachments *CallAttachments) (Outcome, string, *Defect) {
 		var typedInput I
@@ -357,10 +357,7 @@ func (c *Capability[C, I, O, F]) Run(fn func(ctx context.Context, input I, call 
 			d = Defect{Err: err}
 			return Outcome{}, "", &d
 		}
-		if hasNoOutput {
-			return ValueOutcome(nil), "", nil
-		}
-		rawOut, mErr := toJSONValue(out)
+		rawOut, mErr := encodeOutput(out)
 		if mErr != nil {
 			d := Defect{Err: mErr}
 			return Outcome{}, "", &d
@@ -480,7 +477,7 @@ func (e *Event[C, I, P]) TrySubscribe(fn func(ctx context.Context, input I, sub 
 	def := e.def
 	inType := reflect.TypeFor[I]()
 	hasNoInput := isNoInputType(inType)
-	hasNoPayload := isNoPayloadType(reflect.TypeFor[P]())
+	encodePayload := jsonConverter[P]()
 
 	def.subscribe = func(ctx context.Context, rawInput any, sub *Subscription[C]) (eventSource, *CallFailure) {
 		var typedInput I
@@ -501,15 +498,9 @@ func (e *Event[C, I, P]) TrySubscribe(fn func(ctx context.Context, input I, sub 
 		return eventSource{
 			ready: func(runCtx context.Context, emit func(erasedEmitted) error) error {
 				return runner(runCtx, func(em Emitted[P]) error {
-					var raw any
-					if hasNoPayload {
-						raw = map[string]any{}
-					} else {
-						var mErr error
-						raw, mErr = toJSONValue(em.Data)
-						if mErr != nil {
-							return mErr
-						}
+					raw, mErr := encodePayload(em.Data)
+					if mErr != nil {
+						return mErr
 					}
 					return emit(erasedEmitted{
 						data:      raw,
@@ -937,11 +928,11 @@ func (a *App[C]) Build() (*Application[C], error) {
 		}
 	}
 
-	buildValidator := func(what string, schema map[string]any) *Validator {
+	validator := func(what string, schema map[string]any, result bool) *Validator {
 		if schema == nil {
 			return nil
 		}
-		v, err := NewValidator(schema, types)
+		v, err := buildValidator(schema, types, result)
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("%s is not a valid JSON Schema: %s", what, err.Error()))
 			return nil
@@ -951,11 +942,11 @@ func (a *App[C]) Build() (*Application[C], error) {
 
 	servedCaps := make([]*servedCapability[C], 0, len(caps))
 	for _, def := range caps {
-		inVal := buildValidator("the input schema of "+def.id, def.input)
-		outVal := buildValidator("the output schema of "+def.id, def.output)
+		inVal := validator("the input schema of "+def.id, def.input, false)
+		outVal := validator("the output schema of "+def.id, def.output, true)
 		failVals := make(map[string]*failureValidator, len(def.failures))
 		for tag, s := range def.failures {
-			if v := buildValidator(fmt.Sprintf("the failure %s of %s", tag, def.id), s); v != nil {
+			if v := validator(fmt.Sprintf("the failure %s of %s", tag, def.id), s, false); v != nil {
 				failVals[tag] = &failureValidator{
 					validator:   v,
 					declaresTag: schemaDeclaresTag(s, types),
@@ -972,8 +963,8 @@ func (a *App[C]) Build() (*Application[C], error) {
 
 	servedEvs := make([]*servedEvent[C], 0, len(evs))
 	for _, def := range evs {
-		inVal := buildValidator("the input schema of "+def.id, def.input)
-		payloadVal := buildValidator("the payload schema of "+def.id, def.payload)
+		inVal := validator("the input schema of "+def.id, def.input, false)
+		payloadVal := validator("the payload schema of "+def.id, def.payload, true)
 		servedEvs = append(servedEvs, &servedEvent[C]{
 			definition: def,
 			input:      inVal,

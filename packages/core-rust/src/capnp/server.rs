@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::bindings::{Bindings, Endpoint, Method, root};
+use super::bindings::{Bindings, Endpoint, MAX_BATCH, Method, root};
 use bytes::Bytes;
 use capnp::any_pointer::Owned;
 use capnp::capability::{Client as RpcClient, Promise, Rc as CapnpRc};
@@ -238,7 +238,7 @@ fn open_session_state<C: Send + Sync + 'static>(
         session: Arc::new(sess),
         closing: AtomicBool::new(false),
         closed: AtomicBool::new(false),
-        active_calls: Mutex::new(Vec::new()),
+        active_calls: CancellationToken::new(),
         active_subs: Mutex::new(Vec::new()),
     });
     inner.sessions.lock().unwrap().push(state.clone());
@@ -336,7 +336,7 @@ struct SessionState<C: Send + Sync + 'static> {
     session: Arc<Session<C>>,
     closing: AtomicBool,
     closed: AtomicBool,
-    active_calls: Mutex<Vec<CancellationToken>>,
+    active_calls: CancellationToken,
     active_subs: Mutex<Vec<Arc<Mutex<Option<ActiveSubEntry>>>>>,
 }
 
@@ -354,13 +354,7 @@ impl<C: Send + Sync + 'static> SessionState<C> {
                 (entry.stop_graceful)();
             }
         }
-        let calls: Vec<_> = {
-            let mut guard = self.active_calls.lock().unwrap();
-            std::mem::take(&mut *guard)
-        };
-        for c in calls {
-            c.cancel();
-        }
+        self.active_calls.cancel();
         self.finish_close().await;
     }
 
@@ -375,13 +369,7 @@ impl<C: Send + Sync + 'static> SessionState<C> {
                 (entry.cancel)();
             }
         }
-        let calls: Vec<_> = {
-            let mut guard = self.active_calls.lock().unwrap();
-            std::mem::take(&mut *guard)
-        };
-        for c in calls {
-            c.cancel();
-        }
+        self.active_calls.cancel();
         self.finish_close().await;
     }
 
@@ -533,6 +521,14 @@ impl<T> RingBuffer<T> {
         self.notify.notify_one();
     }
 
+    fn fill_batch(&self, batch: &mut Vec<T>) {
+        let mut q = self.inner.lock().unwrap();
+        if !q.truncated {
+            let count = q.items.len().min(MAX_BATCH - batch.len());
+            batch.extend(q.items.drain(..count));
+        }
+    }
+
     async fn next(&self) -> RingPop<T> {
         loop {
             let notified = self.notify.notified();
@@ -559,6 +555,33 @@ enum RingPop<T> {
     Item(T, bool),
     End(Option<CallFailure>),
     Cancelled,
+}
+
+async fn send_occurrences(
+    sink: &RpcClient,
+    bindings: &Bindings,
+    m: &Method,
+    mut items: &[Occurrence],
+    max_bytes: usize,
+) -> capnp::Result<()> {
+    while !items.is_empty() {
+        let mut count = items.len();
+        loop {
+            let ordinal = if count == 1 { 0 } else { 2 };
+            let mut req = sink.new_streaming_call::<Owned>(m.iface, ordinal, None);
+            bindings.write_occurrences(m, req.get(), &items[..count])?;
+            if count > 1
+                && req.get().target_size()?.word_count * 8 + 256 > max_bytes.min(64 * 1024) as u64
+            {
+                count /= 2;
+                continue;
+            }
+            req.send().await?;
+            items = &items[count..];
+            break;
+        }
+    }
+    Ok(())
 }
 
 struct AttachmentWriterServer {
@@ -815,6 +838,11 @@ impl<C: Send + Sync + 'static> SessionServer<C> {
                                 });
                             Ok(())
                         }
+                        "invoke" => {
+                            let call = server.start(m.id.clone(), b.input(m, p));
+                            let outcome = call.outcome().await;
+                            b.write_outcome(m, results.get(), &outcome)
+                        }
                         "state" => {
                             let outcome = match server.read_state(&m.id).await {
                                 Ok(v) => Outcome::Value(v),
@@ -822,7 +850,7 @@ impl<C: Send + Sync + 'static> SessionServer<C> {
                             };
                             b.write_outcome(m, results.get(), &outcome)
                         }
-                        "event" => {
+                        "event" | "batch" => {
                             let base = usize::from(m.input.is_some());
                             let cursor = p.get_pointer_field(base).get_text(None)?.to_str()?;
                             let sink = event_sink::Client {
@@ -852,7 +880,7 @@ impl<C: Send + Sync + 'static> SessionServer<C> {
         })
     }
     fn start(&self, id: String, input: Result<Value, CallFailure>) -> ActiveCallServer {
-        let cancel = CancellationToken::new();
+        let cancel = self.state.active_calls.child_token();
         let (outcome_tx, outcome_rx) = tokio::sync::watch::channel::<Option<Outcome>>(None);
         let done = Arc::new(AtomicBool::new(false));
 
@@ -863,7 +891,6 @@ impl<C: Send + Sync + 'static> SessionServer<C> {
                 "Session is closing.",
             ))));
         } else {
-            self.state.active_calls.lock().unwrap().push(cancel.clone());
             let sess = self.state.session.clone();
             let cancel_for_task = cancel.clone();
             let done_for_task = done.clone();
@@ -975,7 +1002,9 @@ impl<C: Send + Sync + 'static> SessionServer<C> {
 
         let handle_id = typed.as_ref().map(|(b, _)| b.handle);
         let ring_drain = ring.clone();
+        let max_bytes = self.state.inner.options.limits.max_message_bytes;
         tokio::task::spawn_local(async move {
+            let mut batch = Vec::new();
             loop {
                 match ring_drain.next().await {
                     RingPop::Item(mut occ, was_truncated) => {
@@ -983,11 +1012,12 @@ impl<C: Send + Sync + 'static> SessionServer<C> {
                             occ.truncated = true;
                         }
                         let sent = if let Some((bindings, m)) = &typed {
-                            let mut req = sink.client.new_streaming_call::<Owned>(m.iface, 0, None);
-                            match bindings.write_occurrence(m, req.get(), &occ) {
-                                Ok(()) => req.send().await,
-                                Err(e) => Err(e),
+                            batch.clear();
+                            batch.push(occ);
+                            if m.kind == "batch" {
+                                ring_drain.fill_batch(&mut batch);
                             }
+                            send_occurrences(&sink.client, bindings, m, &batch, max_bytes).await
                         } else {
                             let mut req = sink.occurrence_request();
                             write_occurrence(req.get().init_occurrence(), &occ);

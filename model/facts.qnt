@@ -140,6 +140,7 @@ module facts {
   pure val CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT: int = 65536
 
   pure val CAPNP_EVENT_BUFFER_LIMIT_DEFAULT: int = 256
+  pure val CAPNP_MAX_BATCH_SIZE: int = 32
 
   pure val CAPNP_AUTH_TIMEOUT_MS_DEFAULT: int = 5000
 
@@ -361,6 +362,7 @@ module factsData {
     capnpNestingLimitDefault: int,
     capnpAttachmentChunkBytesDefault: int,
     capnpEventBufferLimitDefault: int,
+    capnpMaxBatchSize: int,
     capnpAuthTimeoutMsDefault: int,
     capnpWsCloseCodes: List[(str, int)],
     mcpProtocolVersion: str,
@@ -456,6 +458,7 @@ module factsData {
     capnpNestingLimitDefault: CAPNP_NESTING_LIMIT_DEFAULT,
     capnpAttachmentChunkBytesDefault: CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT,
     capnpEventBufferLimitDefault: CAPNP_EVENT_BUFFER_LIMIT_DEFAULT,
+    capnpMaxBatchSize: CAPNP_MAX_BATCH_SIZE,
     capnpAuthTimeoutMsDefault: CAPNP_AUTH_TIMEOUT_MS_DEFAULT,
     capnpWsCloseCodes: CAPNP_WS_CLOSE_CODES,
     mcpProtocolVersion: MCP_PROTOCOL_VERSION,

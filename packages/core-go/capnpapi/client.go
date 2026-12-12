@@ -274,6 +274,11 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 	if ctx.Err() != nil {
 		return acidcat.CallFailureOutcome(acidcat.CancelledCallFailure())
 	}
+	if ctx.Done() == nil && c.bindings != nil {
+		if m := c.bindings.find("invoke", id); m != nil {
+			return c.invokeTyped(ctx, m, input)
+		}
+	}
 	active, err := c.StartCall(id, input)
 	if err != nil {
 		if cf, ok := err.(*acidcat.CallFailure); ok {
@@ -289,12 +294,11 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 }
 
 type clientEventSink struct {
-	typed  *boundMethod
-	ch     chan acidcat.Occurrence
-	mu     sync.Mutex
-	closed bool
-	endErr error
-	doneCh chan struct{}
+	typed   *boundMethod
+	ch      chan acidcat.Occurrence
+	endOnce sync.Once
+	endErr  error
+	doneCh  chan struct{}
 }
 
 func (s *clientEventSink) Occurrence(_ context.Context, call proto.EventSink_occurrence) error {
@@ -302,18 +306,19 @@ func (s *clientEventSink) Occurrence(_ context.Context, call proto.EventSink_occ
 	if err != nil {
 		return err
 	}
+	return s.deliver(occ)
+}
+
+func (s *clientEventSink) deliver(occ proto.Occurrence) error {
 	eventID, _ := occ.EventId()
 	name, _ := occ.Name()
 	ts, _ := occ.Timestamp()
 	var data any
+	var err error
 	if m := s.typed; m != nil {
-		for _, f := range m.types[m.Result].Fields {
-			if f.Name == "data" {
-				data, err = m.readField(capnp.Struct(occ), f)
-				if err != nil {
-					return err
-				}
-			}
+		data, err = m.readField(capnp.Struct(occ), m.data)
+		if err != nil {
+			return err
 		}
 	} else {
 		raw, _ := occ.Data()
@@ -333,11 +338,9 @@ func (s *clientEventSink) Occurrence(_ context.Context, call proto.EventSink_occ
 		Cursor:    cursor,
 		Truncated: occ.Truncated(),
 	}
-	s.mu.Lock()
-	closed := s.closed
-	s.mu.Unlock()
-	if !closed {
-		s.ch <- item
+	select {
+	case s.ch <- item:
+	case <-s.doneCh:
 	}
 	return nil
 }
@@ -361,14 +364,10 @@ func (s *clientEventSink) Shutdown() {
 }
 
 func (s *clientEventSink) finish(err error) {
-	s.mu.Lock()
-	if !s.closed {
-		s.closed = true
+	s.endOnce.Do(func() {
 		s.endErr = err
-		close(s.ch)
 		close(s.doneCh)
-	}
-	s.mu.Unlock()
+	})
 }
 
 type Subscription struct {
@@ -379,8 +378,15 @@ type Subscription struct {
 
 func (s *Subscription) Next(ctx context.Context) (acidcat.Occurrence, bool) {
 	select {
-	case occ, ok := <-s.sink.ch:
-		return occ, ok
+	case occ := <-s.sink.ch:
+		return occ, true
+	case <-s.sink.doneCh:
+		select {
+		case occ := <-s.sink.ch:
+			return occ, true
+		default:
+			return acidcat.Occurrence{}, false
+		}
 	case <-ctx.Done():
 		return acidcat.Occurrence{}, false
 	}

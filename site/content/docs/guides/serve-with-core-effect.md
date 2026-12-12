@@ -297,7 +297,7 @@ On external calls and subscriptions, the client gets the outcome and occurrences
 
 ## Serve Cap'n Proto
 
-For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Import the generated JSON and pass `{ bindings, mode: "direct", target: "api" }` to the server and client.
+For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Import the generated JSON and pass `{ bindings, mode: "direct", target: "api" }` to the server and client. The generated service can return an outcome in one RPC when the caller does not need graceful cancellation. A typed sink can receive up to 32 queued events in order.
 
 `@acid-cat/core-effect/Capnp` provides `serve`, `client`, and `provider`, and `@acid-cat/core-effect/NodeCapnp` provides scoped `serve` and `connect` for the binary [Cap'n Proto surface](/spec/surfaces/capnp/) over TCP, TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`). Both subpath entries use `capnp-es` as an optional peer dependency so applications that do not use Cap'n Proto pay zero bundle or install cost.
 

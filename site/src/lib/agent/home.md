@@ -4,7 +4,7 @@ AcidCat (Application Capability Identification Catalog) is an open specification
 - an MCP server, for agents;
 - WebMCP tools in a web page;
 - an HTTP API;
-- Cap'n Proto RPC;
+- Cap'n Proto RPC with typed calls and event batches;
 - typed calls from code.
 
 A **core** runs the capabilities and serves the surfaces. The official cores are in TypeScript (`@acid-cat/core-ts`), in Effect (`@acid-cat/core-effect`), in Rust (`acid-cat-core`) and in Go (`github.com/Hebilicious/acidcat/packages/core-go`). A catalog library writes the catalog in TypeScript, Python, Go, Rust or Pkl. `acid-cat check` checks a catalog, and `acid-cat conform` tests a core from outside.
