@@ -763,17 +763,42 @@ func startConnectServer(tb testing.TB, streamCount int, useH2C bool) (string, *h
 	return srv.URL, httpClient, srv.Close
 }
 
+func benchmarkConnections(b *testing.B, transport string, events int, setup func(*testing.B, bool) func()) {
+	for _, mode := range []string{"Fresh", "Persistent"} {
+		persistent := mode == "Persistent"
+		if persistent && transport == "HTTP" {
+			continue
+		}
+		b.Run(mode+"/"+transport, func(b *testing.B) {
+			run := setup(b, persistent)
+			run()
+			for b.Loop() {
+				run()
+			}
+			rate := float64(b.N) / b.Elapsed().Seconds()
+			if events == 0 {
+				b.ReportMetric(rate, "calls/s")
+			} else {
+				b.ReportMetric(rate*float64(events), "events/s")
+			}
+		})
+	}
+}
+
 func BenchmarkUnaryRPC_SorterStatus_ConnectRPC(b *testing.B) {
 	for _, transport := range []string{"HTTP1", "H2C"} {
-		b.Run(transport, func(b *testing.B) {
+		benchmarkConnections(b, transport, 0, func(b *testing.B, persistent bool) func() {
 			url, hc, stop := startConnectServer(b, 0, transport == "H2C")
 			b.Cleanup(stop)
+			b.Cleanup(hc.CloseIdleConnections)
 			client := connect.NewClient[parcelpb.GetSorterStatusRequest, parcelpb.SorterStatus](hc, url+"/parcel.v1.ParcelService/GetSorterStatus")
 			ctx := b.Context()
 			req := connect.NewRequest(&parcelpb.GetSorterStatusRequest{Uid: sampleSorterJSON.UID})
-			for b.Loop() {
+			return func() {
 				resp, err := client.CallUnary(ctx, req)
-				hc.CloseIdleConnections()
+				if !persistent {
+					hc.CloseIdleConnections()
+				}
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -781,7 +806,6 @@ func BenchmarkUnaryRPC_SorterStatus_ConnectRPC(b *testing.B) {
 					b.Fatal("wrong sorter")
 				}
 			}
-			b.ReportMetric(float64(b.N)/b.Elapsed().Seconds(), "calls/s")
 		})
 	}
 }
@@ -795,7 +819,7 @@ type parcelClient struct {
 	stream func(context.Context, func(acidcat.Occurrence))
 }
 
-func startParcelServer(tb testing.TB, transport string, app *acidcat.Application[struct{}]) parcelClient {
+func startParcelServer(tb testing.TB, transport string, app *acidcat.Application[struct{}], persistent bool) parcelClient {
 	tb.Helper()
 	input := map[string]any{"shipmentUid": sampleTrackingUpdateJSON.ShipmentUID}
 	if transport == "HTTP" {
@@ -849,15 +873,27 @@ func startParcelServer(tb testing.TB, transport string, app *acidcat.Application
 		}
 		return c
 	}
+	var shared *capnpapi.Client
+	if persistent {
+		shared = dial(tb.Context())
+		tb.Cleanup(func() { _ = shared.Close(context.Background()) })
+	}
+	acquire := func(ctx context.Context) (*capnpapi.Client, func()) {
+		if shared != nil {
+			return shared, func() {}
+		}
+		c := dial(ctx)
+		return c, func() { _ = c.Close(ctx) }
+	}
 	return parcelClient{
 		invoke: func(ctx context.Context, id string, input any) acidcat.Outcome {
-			c := dial(ctx)
-			defer c.Close(ctx)
+			c, release := acquire(ctx)
+			defer release()
 			return c.Invoke(ctx, id, input)
 		},
 		stream: func(ctx context.Context, receive func(acidcat.Occurrence)) {
-			c := dial(ctx)
-			defer c.Close(ctx)
+			c, release := acquire(ctx)
+			defer release()
 			sub, cf := c.Subscribe(ctx, "tracking.updated", input, acidcat.SubscribeOptions{})
 			if cf != nil {
 				tb.Fatal(cf)
@@ -909,7 +945,7 @@ func TestParcelDispatch(t *testing.T) {
 	for _, transport := range transports {
 		t.Run(transport, func(t *testing.T) {
 			var calls atomic.Int64
-			client := startParcelServer(t, transport, buildParcelApp(eventCount, &calls))
+			client := startParcelServer(t, transport, buildParcelApp(eventCount, &calls), transport != "HTTP")
 			ctx := t.Context()
 			bad := client.invoke(ctx, "sorter.status.get", map[string]any{"uid": ""})
 			if bad.Kind != acidcat.OutcomeCallFailure || bad.CallFailure.Kind != acidcat.KindInvalidInput || calls.Load() != 0 {
@@ -940,27 +976,29 @@ func TestParcelDispatch(t *testing.T) {
 
 func BenchmarkUnaryRPC_SorterStatus_AcidCat(b *testing.B) {
 	for _, transport := range transports {
-		b.Run(transport, func(b *testing.B) {
-			client := startParcelServer(b, transport, buildParcelApp(0, nil))
+		benchmarkConnections(b, transport, 0, func(b *testing.B, persistent bool) func() {
+			client := startParcelServer(b, transport, buildParcelApp(0, nil), persistent)
 			input := map[string]any{"uid": sampleSorterJSON.UID}
 			ctx := b.Context()
-			for b.Loop() {
+			return func() {
 				out := client.invoke(ctx, "sorter.status.get", input)
 				if out.Kind != acidcat.OutcomeValue {
 					b.Fatal(out.CallFailure)
 				}
+				if value, ok := out.Value.(map[string]any); !ok || value["uid"] != sampleSorterJSON.UID {
+					b.Fatal("wrong sorter")
+				}
 			}
-			b.ReportMetric(float64(b.N)/b.Elapsed().Seconds(), "calls/s")
 		})
 	}
 }
 
 func BenchmarkStream1000_AcidCat(b *testing.B) {
 	for _, transport := range transports {
-		b.Run(transport, func(b *testing.B) {
-			client := startParcelServer(b, transport, buildParcelApp(eventCount, nil))
+		benchmarkConnections(b, transport, eventCount, func(b *testing.B, persistent bool) func() {
+			client := startParcelServer(b, transport, buildParcelApp(eventCount, nil), persistent)
 			ctx := b.Context()
-			for b.Loop() {
+			return func() {
 				got := 0
 				client.stream(ctx, func(occ acidcat.Occurrence) {
 					if occ.Truncated {
@@ -972,41 +1010,42 @@ func BenchmarkStream1000_AcidCat(b *testing.B) {
 					b.Fatalf("got %d events, want %d", got, eventCount)
 				}
 			}
-			b.ReportMetric(float64(b.N)*eventCount/b.Elapsed().Seconds(), "events/s")
 		})
 	}
 }
 
 func BenchmarkStream1000_ConnectRPC_Protobuf_H2C(b *testing.B) {
-	url, hc, stop := startConnectServer(b, eventCount, true)
-	defer stop()
-	client := connect.NewClient[parcelpb.WatchTrackingRequest, parcelpb.TrackingUpdate](
-		hc, url+"/parcel.v1.ParcelService/WatchTracking",
-	)
-	ctx := context.Background()
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		stream, err := client.CallServerStream(ctx, connect.NewRequest(&parcelpb.WatchTrackingRequest{ShipmentUid: sampleTrackingUpdateJSON.ShipmentUID}))
-		if err != nil {
-			b.Fatal(err)
-		}
-		got := 0
-		for stream.Receive() {
-			if stream.Msg().GetScanNumber() == 1 {
-				got++
+	benchmarkConnections(b, "H2C", eventCount, func(b *testing.B, persistent bool) func() {
+		url, hc, stop := startConnectServer(b, eventCount, true)
+		b.Cleanup(stop)
+		b.Cleanup(hc.CloseIdleConnections)
+		client := connect.NewClient[parcelpb.WatchTrackingRequest, parcelpb.TrackingUpdate](
+			hc, url+"/parcel.v1.ParcelService/WatchTracking",
+		)
+		ctx := b.Context()
+		return func() {
+			stream, err := client.CallServerStream(ctx, connect.NewRequest(&parcelpb.WatchTrackingRequest{ShipmentUid: sampleTrackingUpdateJSON.ShipmentUID}))
+			if err != nil {
+				b.Fatal(err)
+			}
+			got := 0
+			for stream.Receive() {
+				if stream.Msg().GetScanNumber() == 1 {
+					got++
+				}
+			}
+			if err := stream.Err(); err != nil {
+				b.Fatal(err)
+			}
+			_ = stream.Close()
+			if !persistent {
+				hc.CloseIdleConnections()
+			}
+			if got != eventCount {
+				b.Fatalf("expected %d, got %d", eventCount, got)
 			}
 		}
-		if err := stream.Err(); err != nil {
-			b.Fatal(err)
-		}
-		_ = stream.Close()
-		hc.CloseIdleConnections()
-		if got != eventCount {
-			b.Fatalf("expected %d, got %d", eventCount, got)
-		}
-	}
-	b.ReportMetric(float64(b.N)*eventCount/b.Elapsed().Seconds(), "events/s")
+	})
 }
 
 func startLatencyProxy(tb testing.TB, targetAddr string, oneWay time.Duration) (string, func()) {
