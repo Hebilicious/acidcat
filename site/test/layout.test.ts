@@ -97,6 +97,33 @@ describe("the layout of the site", () => {
     await page.close();
   });
 
+  for (const hydrated of [false, true]) {
+    test(`keep the selected language tab in place ${hydrated ? "after" : "before"} hydration`, async () => {
+      assert.ok(site && browser);
+      const page = await openPage(browser, { viewport: { width: 1440, height: 1200 } });
+      if (!hydrated) await page.route(/\/assets\/[^/]+\.js$/, (route) => route.abort());
+      await page.goto(`${site.origin}/docs/concepts/catalog/`);
+      if (hydrated) await waitForHydration(page);
+      const groups = page.locator('.tabs[data-sync-key="catalog-language"]');
+      const list = groups.nth(1).getByRole("tablist");
+      await list.evaluate(async (element) => {
+        await document.fonts.ready;
+        element.scrollIntoView({ block: "center", behavior: "instant" });
+      });
+      const top = () => list.evaluate(async (element) => {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        return element.getBoundingClientRect().top;
+      });
+      for (const name of (await list.getByRole("tab").allTextContents()).reverse()) {
+        const before = await top();
+        await list.getByRole("tab", { name, exact: true }).click();
+        assert.equal(await groups.first().getByRole("tab", { selected: true }).textContent(), name);
+        assert.ok(Math.abs((await top()) - before) <= 1, `the tab bar moved on ${name}`);
+      }
+      await page.close();
+    });
+  }
+
   test("restore the tab that the reader chose by its label, switch the groups with the same sync key together, and keep the choice from page to page", async () => {
     assert.ok(site);
     const { page, problems } = await open(site.origin, "/docs/quick-start/");
