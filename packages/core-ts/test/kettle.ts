@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { AVAILABLE, capabilitiesFor, defineApp, fail, verdict, unavailable } from "../src/index.ts";
+import { AVAILABLE, capabilitiesFor, defineApp, fail, ok, unavailable } from "../src/index.ts";
 import type { Availability, Observable, ToJsonSchema } from "../src/index.ts";
 
 export const Drink = z.enum(["green-tea", "white-tea", "coffee", "baby-milk"]).meta({ id: "Drink" });
@@ -65,7 +65,7 @@ export const statusGet = capability({
   readOnly: true,
   output: KettleStatus,
   state: { schema: KettleStatus, source: (context) => context.kettle.observed },
-  run: (_, { context }) => verdict.positive(context.kettle.status),
+  run: (_, { context }) => ok(context.kettle.status),
 });
 
 export const fill = capability({
@@ -78,7 +78,7 @@ export const fill = capability({
     const total = context.kettle.status.litres + litres;
     if (total > CAPACITY) return fail({ _tag: "Overflow", capacity: CAPACITY });
     context.kettle.change({ litres: total });
-    return verdict.positive(null);
+    return ok(null);
   },
 });
 
@@ -91,7 +91,7 @@ export const boil = capability({
   run: (_, { context }) => {
     if (context.kettle.status.litres === 0) return fail({ _tag: "Empty" });
     context.kettle.change({ celsius: 100 });
-    return verdict.positive({ celsius: 100 });
+    return ok({ celsius: 100 });
   },
 });
 
@@ -104,7 +104,7 @@ export const warmSet = capability({
   run: ({ drink }, { context }) => {
     if (context.kettle.status.litres === 0) return fail({ _tag: "Empty" });
     context.kettle.change({ keepWarm: drink, celsius: WARM_CELSIUS[drink] });
-    return verdict.positive(null);
+    return ok(null);
   },
 });
 
@@ -113,7 +113,7 @@ export const descale = capability({
   description: "Remove the limescale. The water must be cool.",
   audience: ["app"],
   availability: (context) => context.kettle.cool,
-  run: () => verdict.positive(null),
+  run: () => ok(null),
 });
 
 export const kettle = defineApp<Context>({

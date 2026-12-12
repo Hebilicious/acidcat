@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 
 import { z } from "zod";
 
-import { cliMain, defineApp, defineCapability, verdict } from "../src/index.ts";
+import { cliMain, defineApp, defineCapability, ok } from "../src/index.ts";
 import { toJsonSchema } from "./fixture.ts";
 
 const serve = defineCapability({
@@ -22,7 +22,7 @@ const serve = defineCapability({
     if (stuck === true) return new Promise<never>(() => {});
     clearInterval(serving);
     await writeFile(`${marker}.closed`, "");
-    return verdict.positive({ closed: true });
+    return ok({ closed: true });
   },
 });
 

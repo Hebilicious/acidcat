@@ -9,9 +9,9 @@ pnpm add @acid-cat/spec-ts
 ```
 
 ```ts
-import { callFailure, fail, isCallFailure, verdict } from "@acid-cat/spec-ts";
+import { callFailure, fail, isCallFailure, ok } from "@acid-cat/spec-ts";
 
-const outcomes = [verdict.positive({ power: true }), fail({ _tag: "Offline" }), callFailure("unavailable", "The unit does not answer.")];
+const outcomes = [ok({ power: true }), fail({ _tag: "Offline" }), callFailure("unavailable", "The unit does not answer.")];
 
 for (const outcome of outcomes) {
   if (isCallFailure(outcome)) console.log(`call failure: ${outcome.kind}`);
@@ -36,12 +36,12 @@ Use `isAccess` to check the shape of an access expression. `accessScopes` visits
 
 | Export | Use |
 | --- | --- |
-| `verdict.positive`, `verdict.negative`, `fail`, `callFailure`, `isCallFailure` | Make and test [outcomes](../../spec/invocation.md#outcomes). `fail` takes the whole failure: `fail({ _tag: "Offline", since })` |
+| `ok`, `fail`, `callFailure`, `isCallFailure` | Make and test [outcomes](../../spec/invocation.md#outcomes). `fail` takes the whole failure: `fail({ _tag: "Offline", since })` |
 | `isJsonObject` | Tell whether a value is a JSON object: not `null` and not an array |
 | `CALL_FAILURE_KINDS`, `CallFailureError` | The call failure kinds, and the JavaScript error for one call failure |
 | `AVAILABLE`, `unavailable` | Make [availability](../../spec/invocation.md#availability) values |
 | `targetCatalog`, `bundle`, `webMcpOutputSchema` | A target's [catalog](../../spec/catalog.md#the-catalog-of-a-target), a schema together with its shared types, and a capability's bundled WebMCP `outputSchema` for its outcome envelope ([Tools](../../spec/surfaces/webmcp.md#tools)) |
-| `verdict.positive`, `verdict.negative`, `cliExitCode`, `mcpToolResult` | Return a validated report with a positive or [negative verdict](../../spec/invocation.md#verdicts). For a negative verdict, the CLI exits with code 1 and MCP sets `isError`. Both keep the report. |
+| `cliExitCode`, `mcpToolResult` | Use `ok(report, { verdict: "negative" })` for a [negative verdict](../../spec/invocation.md#verdicts). The CLI exits with code 1 and MCP sets `isError`. Both keep the report. |
 | `inputPropertyAudienceErrors`, `inputPropertyAudienceFailure` | Check the audiences of optional input properties and reject a call that supplies a hidden property. `targetCatalog` removes hidden properties from the input schema. |
 | `resolveType` | The type that a schema's `$ref` points to, whatever other keys the schema has |
 | `ownMember` | An object's member for a key, or `undefined`. Inherited names, such as `constructor`, are not members |

@@ -178,10 +178,10 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
 
   const program = runInExample(readFileSync(out, "utf-8") + `
 import assert from "node:assert/strict";
-import { createSession, defineApp, defineCapability, verdict } from "@acid-cat/core-ts";
+import { createSession, defineApp, defineCapability, ok } from "@acid-cat/core-ts";
 const cases = ${cases};
-const capability = defineCapability({ ...storeSave, run: () => verdict.positive(null) });
-const round = defineCapability({ ...storeRound, run: () => verdict.positive(null) });
+const capability = defineCapability({ ...storeSave, run: () => ok(null) });
+const round = defineCapability({ ...storeRound, run: () => ok(null) });
 await using session = createSession(defineApp({ ...application, capabilities: [capability, round] }), { target: "app", context: {} });
 assert.deepEqual(await session.invoke(storeRound.id, { price: 0.5 }), { ok: true, value: null });
 const fraction = await session.invoke(storeRound.id, { price: 0.3 });

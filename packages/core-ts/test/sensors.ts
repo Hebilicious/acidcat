@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { capabilitiesFor, defineApp, eventsFor, verdict } from "../src/index.ts";
+import { capabilitiesFor, defineApp, eventsFor, ok } from "../src/index.ts";
 import type { Emitted, ToJsonSchema } from "../src/index.ts";
 
 export const Reading = z.object({ room: z.string(), celsius: z.number() }).meta({ id: "Reading" });
@@ -173,7 +173,7 @@ export const read = capability({
   audience: ["app", "api", "cli", "mcp"],
   readOnly: true,
   output: Reading.nullable(),
-  run: (_, { context }) => verdict.positive(context.sensors.history.at(-1)?.data ?? null),
+  run: (_, { context }) => ok(context.sensors.history.at(-1)?.data ?? null),
 });
 
 export const sensorsApp = defineApp<Context>({

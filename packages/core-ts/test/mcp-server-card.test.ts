@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { isJsonObject } from "@acid-cat/spec-ts";
 
-import { defineApp, defineCapability, mcpHandler, mcpHandshake, verdict } from "../src/index.ts";
+import { defineApp, defineCapability, mcpHandler, mcpHandshake, ok } from "../src/index.ts";
 import type { McpSettings } from "../src/index.ts";
 import { webhookDelivery } from "../src/node.ts";
 import { options, toJsonSchema } from "./fixture.ts";
@@ -63,7 +63,7 @@ test("with no settings, the server serves a Server Card with the default name, a
   await handler.close();
   const app = defineApp({
     targets: { mcp: { surfaces: ["mcp"] } },
-    capabilities: [defineCapability({ id: "probe.run", description: "Run the probe.", audience: ["mcp"], run: () => verdict.positive(null) })],
+    capabilities: [defineCapability({ id: "probe.run", description: "Run the probe.", audience: ["mcp"], run: () => ok(null) })],
   });
   const noDescription = mcpHandler(app, { name: "probe server", version: "0.0.0", allowedOrigins: [], context: undefined, toJsonSchema });
   const fallback = await cardOf(await noDescription(new Request("http://localhost:3000/mcp/server-card")));

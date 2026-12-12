@@ -35,7 +35,7 @@ The session resolves a scope on first use and keeps the result until the session
 A capability often needs a service from outside, such as the connection to the unit. Give its type one time with `capabilitiesFor<Context>()`, and give the same type to `defineApp<Context>`:
 
 ```ts title="aircon.ts"
-import { capabilitiesFor, defineApp, fail, verdict } from "@acid-cat/core-ts";
+import { capabilitiesFor, defineApp, fail, ok } from "@acid-cat/core-ts";
 import { z } from "zod";
 
 const Offline = z.object({ _tag: z.literal("Offline") });
@@ -51,7 +51,7 @@ export const aircon = defineApp<{ unit: Unit }>({
       audience: ["cli", "mcp"],
       input: z.object({ on: z.boolean() }),
       failures: { Offline },
-      run: async ({ on }, { context, signal }) => ((await context.unit.setPower(on, signal)) ? verdict.positive(null) : fail({ _tag: "Offline" })),
+      run: async ({ on }, { context, signal }) => ((await context.unit.setPower(on, signal)) ? ok(null) : fail({ _tag: "Offline" })),
     }),
   ],
 });
@@ -59,7 +59,7 @@ export const aircon = defineApp<{ unit: Unit }>({
 
 - `run(input, { signal, context, target })` gets the decoded input, an `AbortSignal`, the context and the target of the session.
 - A cancellation aborts the signal, and the call ends as `cancelled`. With `finishAfterCancel: true`, the session waits for `run`, and the call ends with its outcome, for example the value of a server that closed its connections.
-- `run` returns `verdict.positive(value)`, `verdict.negative(report)` or `fail(failure)`. If `run` throws, the call fails as `internal`.
+- `run` returns `ok(value)`, `ok(report, { verdict: "negative" })` or `fail(failure)`. If `run` throws, the call fails as `internal`.
 - `run` can also return a call failure, for example `callFailure("unavailable", "The pump is starting.")`. Each surface gives the client that kind and that message.
 - The context comes from the `context` option of `cliMain`, `httpHandler` and the other entry points.
 - `availability` and `state` are optional. They give observables that the session reads.

@@ -2,15 +2,15 @@ import { test } from "node:test";
 
 import { z } from "zod";
 
-import { capabilitiesFor, createSession, defineApp, defineCapability, fail, forwardCapability, forwardRest, verdict } from "../src/index.ts";
+import { capabilitiesFor, createSession, defineApp, defineCapability, fail, forwardCapability, forwardRest, ok } from "../src/index.ts";
 import type { EmptyInput, FailuresOf, HandleOf, InputOf, OutputOf, Provider, Result, StateOf } from "../src/index.ts";
 
 type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
 test("defineCapability and capabilitiesFor keep the literal id", () => {
-  const find = defineCapability({ id: "probe.find", description: "Find a record.", audience: ["mcp"], run: () => verdict.positive(null) });
+  const find = defineCapability({ id: "probe.find", description: "Find a record.", audience: ["mcp"], run: () => ok(null) });
   const capability = capabilitiesFor<{ readonly store: Map<string, string> }>();
-  const save = capability({ id: "probe.save", description: "Save a record.", audience: ["mcp"], run: () => verdict.positive(null) });
+  const save = capability({ id: "probe.save", description: "Save a record.", audience: ["mcp"], run: () => ok(null) });
 
   const ids: readonly ["probe.find", "probe.save"] = [find.id, save.id];
   // @ts-expect-error The id is "probe.find".
@@ -27,7 +27,7 @@ test("run gets the type of its input from the input schema, and its result must 
     audience: ["mcp"],
     input: z.object({ litres: z.number() }),
     failures: { Overflow },
-    run: ({ litres }, { context }) => (litres > context.capacity ? fail({ _tag: "Overflow", capacity: context.capacity }) : verdict.positive(null)),
+    run: ({ litres }, { context }) => (litres > context.capacity ? fail({ _tag: "Overflow", capacity: context.capacity }) : ok(null)),
   });
   const empty = capability({
     id: "probe.empty",
@@ -35,7 +35,7 @@ test("run gets the type of its input from the input schema, and its result must 
     audience: ["mcp"],
     run: (input) => {
       const nothing: Record<string, never> = input;
-      return verdict.positive(nothing === input ? null : null);
+      return ok(nothing === input ? null : null);
     },
   });
 
@@ -45,11 +45,11 @@ test("run gets the type of its input from the input schema, and its result must 
     // @ts-expect-error The only failure is Overflow.
     capability({ id: "probe.b", description: "x", audience: [], failures: { Overflow }, run: () => fail({ _tag: "Empty" }) }),
     // @ts-expect-error With no output schema, the value is `null`.
-    capability({ id: "probe.c", description: "x", audience: [], run: () => verdict.positive(1) }),
+    capability({ id: "probe.c", description: "x", audience: [], run: () => ok(1) }),
     // @ts-expect-error The value must agree with the output schema.
-    capability({ id: "probe.d", description: "x", audience: [], output: z.object({ celsius: z.number() }), run: () => verdict.positive({ celsius: "hot" }) }),
+    capability({ id: "probe.d", description: "x", audience: [], output: z.object({ celsius: z.number() }), run: () => ok({ celsius: "hot" }) }),
     // @ts-expect-error `litres` is a number.
-    capability({ id: "probe.e", description: "x", audience: [], input: z.object({ litres: z.number() }), run: ({ litres }) => verdict.positive(litres === "one" ? null : null) }),
+    capability({ id: "probe.e", description: "x", audience: [], input: z.object({ litres: z.number() }), run: ({ litres }) => ok(litres === "one" ? null : null) }),
   ];
   const calls = (filling: HandleOf<typeof fill>, emptying: HandleOf<typeof empty>) => [
     filling.execute({ litres: 1 }),
@@ -85,7 +85,7 @@ test("InputOf, OutputOf, FailuresOf, StateOf and HandleOf handle declarations wi
   } as const;
   const provider: Provider = {
     capabilities: async () => new Map(),
-    invoke: async () => verdict.positive(null),
+    invoke: async () => ok(null),
     subscribe: async () => (async function* () {})(),
   };
   const forwardedFirmware = forwardCapability(firmwareUpdate, () => provider);

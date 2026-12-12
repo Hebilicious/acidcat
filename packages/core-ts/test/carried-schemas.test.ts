@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { z } from "zod";
 
-import { createSession, defineApp, defineCapability, defineEvent, verdict, renderCatalog, withJsonSchema } from "../src/index.ts";
+import { createSession, defineApp, defineCapability, defineEvent, ok, renderCatalog, withJsonSchema } from "../src/index.ts";
 import { carriedCatalog, carriedSchema } from "../../../test-support/carried-schemas.ts";
 
 const Mode = z.enum(["off", "heat", "cool"]);
@@ -25,7 +25,7 @@ const set = defineCapability({
     schema: withJsonSchema(Settings, carriedSchema("capabilities", "thermostat.settings.set", "state")),
     source: () => ({ getSnapshot: () => settings, subscribe: () => ({ unsubscribe: () => {} }) }),
   },
-  run: (input) => verdict.positive(input),
+  run: (input) => ok(input),
 });
 
 const reset = defineCapability({
@@ -35,7 +35,7 @@ const reset = defineCapability({
   destructive: true,
   output: withJsonSchema(Settings, carriedSchema("capabilities", "thermostat.settings.reset", "output")),
   failures: busy,
-  run: () => verdict.positive(settings),
+  run: () => ok(settings),
 });
 
 const changed = defineEvent({
@@ -71,6 +71,6 @@ test("an input that breaks a carried schema fails as invalid-input", async () =>
 
 test("a schema that gives no JSON Schema needs the option toJsonSchema", () => {
   const plain = { "~standard": { version: 1, vendor: "probe", validate: (value: unknown) => ({ value }) } } as const;
-  const app = defineApp({ targets: {}, capabilities: [defineCapability({ id: "probe.plain", description: "Do nothing.", audience: [], output: plain, run: () => verdict.positive(null) })] });
+  const app = defineApp({ targets: {}, capabilities: [defineCapability({ id: "probe.plain", description: "Do nothing.", audience: [], output: plain, run: () => ok(null) })] });
   assert.throws(() => renderCatalog(app), /probe\.plain: a schema does not give its own JSON Schema/);
 });

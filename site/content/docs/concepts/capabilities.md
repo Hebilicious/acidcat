@@ -54,11 +54,11 @@ A program can [forward](/spec/invocation/#forwarding) a capability to another pr
 
 ## Report a verdict
 
-A checker can complete and find a problem. Declare the report as the output. The handler decides the verdict. In TypeScript, import `verdict` from `@acid-cat/core-ts`. Both helpers return a value. Use `fail(error)` when the operation cannot complete for a declared reason.
+A checker can complete and find a problem. Declare the report as the output. The handler decides the verdict. In TypeScript, import `ok` from `@acid-cat/core-ts`. Add a negative verdict when the check finds a problem. Use `fail(error)` when the operation cannot complete for a declared reason.
 
 ```ts
 const report = { diagnostics }
-return diagnostics.length > 0 ? verdict.negative(report) : verdict.positive(report)
+return diagnostics.length > 0 ? ok(report, { verdict: "negative" }) : ok(report)
 ```
 
 The core validates the same report in both cases. A negative verdict makes the CLI write the report to standard output and exit with code 1. MCP returns the report with `isError: true`. An invalid report gives `internal`.

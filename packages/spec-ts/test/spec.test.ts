@@ -62,7 +62,7 @@ import {
   mcpToolResult,
   objectInput,
   occurrenceOf,
-  verdict,
+  ok,
   targetCatalog,
   webMcpOutputSchema,
   type CatalogDocument,
@@ -115,7 +115,7 @@ test("the help of a command, and the command list of a shared prefix, in the ord
 });
 
 test("a value of a tool with no output schema has no structured content", () => {
-  assert.deepEqual(mcpToolResult(verdict.positive(null), false), { content: [{ type: "text", text: "null" }] });
+  assert.deepEqual(mcpToolResult(ok(null), false), { content: [{ type: "text", text: "null" }] });
 });
 
 test("the model of diagnostic verdicts agrees with CLI and MCP", () => {
@@ -124,7 +124,7 @@ test("the model of diagnostic verdicts agrees with CLI and MCP", () => {
   for (const row of cases) {
     assert.ok(isJsonObject(row) && typeof row.negative === "boolean" && typeof row.exitCode === "number" && typeof row.isError === "boolean");
     const report = { diagnostics: ["unknown component"] };
-    const result = row.negative ? verdict.negative(report) : verdict.positive(report);
+    const result = row.negative ? ok(report, { verdict: "negative" }) : ok(report);
     assert.equal(cliExitCode(result), row.exitCode);
     assert.equal(mcpToolResult(result, false).isError === true, row.isError);
   }

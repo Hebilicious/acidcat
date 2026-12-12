@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { check } from "@acid-cat/cli";
 import { z } from "zod";
 
-import { CallFailureError, catalogOf, createSession, defineApp, defineCapability, verdict, renderCatalog, runCli } from "../src/index.ts";
+import { CallFailureError, catalogOf, createSession, defineApp, defineCapability, ok, renderCatalog, runCli } from "../src/index.ts";
 import type { Result } from "../src/index.ts";
 import { boil, fill, Kettle, kettle, statusGet, toJsonSchema, warmSet } from "./kettle.ts";
 import type { Status } from "./kettle.ts";
@@ -54,8 +54,8 @@ test("two different schemas with the same name stop the catalog", () => {
   const app = defineApp({
     targets: { mcp: { surfaces: ["mcp"] } },
     capabilities: [
-      defineCapability({ id: "probe.first", description: "Use the first choice.", audience: ["mcp"], input: z.object({ choice: First }), run: () => verdict.positive(null) }),
-      defineCapability({ id: "probe.second", description: "Use the second choice.", audience: ["mcp"], input: z.object({ choice: Second }), run: () => verdict.positive(null) }),
+      defineCapability({ id: "probe.first", description: "Use the first choice.", audience: ["mcp"], input: z.object({ choice: First }), run: () => ok(null) }),
+      defineCapability({ id: "probe.second", description: "Use the second choice.", audience: ["mcp"], input: z.object({ choice: Second }), run: () => ok(null) }),
     ],
   });
   assert.throws(() => catalogOf(app, { toJsonSchema }), /probe\.second: two different schemas have the name Choice/);
@@ -159,7 +159,7 @@ test("session.handle serves only the capability object of the application, and a
     audience: ["app"],
     run: (input) => {
       seen.push(input);
-      return verdict.positive(null);
+      return ok(null);
     },
   });
   const app = defineApp({ targets: { app: { surfaces: ["typescript"] } }, capabilities: [probe] });
@@ -169,7 +169,7 @@ test("session.handle serves only the capability object of the application, and a
   assert.deepEqual(await session.invoke("probe.empty", { extra: 1 }), { ok: true, value: null });
   assert.deepEqual(seen, [{}, {}]);
 
-  const copy = defineCapability({ id: "probe.empty", description: "Another capability with the same id.", audience: ["app"], run: () => verdict.positive(null) });
+  const copy = defineCapability({ id: "probe.empty", description: "Another capability with the same id.", audience: ["app"], run: () => ok(null) });
   const other = session.handle(copy);
   assert.equal(other.availability.getSnapshot().available, false);
   const error = await other.execute({}).catch((caught: unknown) => caught);
@@ -193,7 +193,7 @@ test("session.call checks an input that is not trusted with the schema of the ca
     assert.equal(error.kind, "invalid-input");
   }
 
-  const copy = defineCapability({ id: "kettle.boil", description: "Another capability with the same id.", audience: ["app"], run: () => verdict.positive(null) });
+  const copy = defineCapability({ id: "kettle.boil", description: "Another capability with the same id.", audience: ["app"], run: () => ok(null) });
   const outside = await session.call(copy, {}).catch((caught: unknown) => caught);
   assert.ok(outside instanceof CallFailureError);
   assert.equal(outside.kind, "unknown-capability");

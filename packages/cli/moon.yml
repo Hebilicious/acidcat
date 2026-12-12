@@ -13,7 +13,7 @@ tasks:
   build:
     description: "Build the package and its declarations into dist/ with tsdown, copy the lifecycle model into dist/lifecycle/, and check the packed package."
     script: "tsdown && node ../../scripts/copy-lifecycle-model.ts"
-    inputs: ["conformance/*.json", "/schemas/catalog.schema.json", "/scripts/copy-lifecycle-model.ts", "/model/lifecycle/*.tla"]
+    inputs: ["/packages/shared-ts/src/**/*.ts", "/packages/capnp-ts/src/**/*.ts", "conformance/*.json", "/schemas/catalog.schema.json", "/scripts/copy-lifecycle-model.ts", "/model/lifecycle/*.tla"]
 
   test-programs:
     description: "Bundle each TypeScript program that the tests start as a process into .out/programs/. A bundle starts in less time than its source modules."

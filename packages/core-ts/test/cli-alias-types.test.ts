@@ -1,17 +1,17 @@
 import { test } from "node:test";
 import { z } from "zod";
 
-import { cliAlias, cliAliasArguments, defineCapability, verdict } from "../src/index.ts";
+import { cliAlias, cliAliasArguments, defineCapability, ok } from "../src/index.ts";
 
 const power = defineCapability({
   id: "probe.power.set",
   description: "Turn the probe on or off.",
   audience: ["cli"],
   input: z.object({ on: z.boolean() }),
-  run: () => verdict.positive(null),
+  run: () => ok(null),
 });
 
-const status = defineCapability({ id: "probe.status", description: "Read the status of the probe.", audience: ["cli"], run: () => verdict.positive(null) });
+const status = defineCapability({ id: "probe.status", description: "Read the status of the probe.", audience: ["cli"], run: () => ok(null) });
 
 test("the fixed input of an alias has some properties of the input, with their types", () => {
   // @ts-expect-error The input of probe.power.set has no property onn.

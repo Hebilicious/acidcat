@@ -1,6 +1,6 @@
 import { test } from "node:test";
 
-import { createSession, defineApp, defineCapability, httpHandler, verdict } from "../src/index.ts";
+import { createSession, defineApp, defineCapability, httpHandler, ok } from "../src/index.ts";
 
 test("a capability that does not know the context of its application cannot give another context to it", () => {
   const serving = defineCapability({
@@ -12,7 +12,7 @@ test("a capability that does not know the context of its application cannot give
       application.use((served) => createSession(served, { target: "app", context: { name: 42 } }));
       // @ts-expect-error A surface of the application of the session gets the context of the session.
       httpHandler(application, { context: { name: 42 } });
-      return verdict.positive(null);
+      return ok(null);
     },
   });
   const named = defineApp<{ readonly name: string }>({ targets: { app: { surfaces: ["typescript"] } }, capabilities: [serving] });

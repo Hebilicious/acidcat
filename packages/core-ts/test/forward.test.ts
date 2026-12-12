@@ -22,7 +22,7 @@ import {
   lazyProvider,
   lazyProviderWith,
   mcpHandler,
-  verdict,
+  ok,
   runCli,
   runMcpStdio,
   unavailable,
@@ -233,7 +233,7 @@ function countedLazyProvider(connected: CallFailure | undefined) {
   const started = Promise.withResolvers<void>();
   const echoing: Provider = {
     capabilities: async () => new Map(),
-    invoke: async (_, input) => verdict.positive(input),
+    invoke: async (_, input) => ok(input),
     subscribe: async () => (async function* () {})(),
   };
   let connects = 0;
@@ -250,7 +250,7 @@ describe("a lazy provider", () => {
   test("connects one time, on the first call that reaches it, and a cancelled first call does not connect again", async () => {
     const { provider, connects, started, open } = countedLazyProvider(undefined);
     const text = z.object({ text: z.string() });
-    const echo = defineCapability({ id: "fixture.echo", description: "Answer here.", audience: ["cli"], input: text, output: text, run: verdict.positive });
+    const echo = defineCapability({ id: "fixture.echo", description: "Answer here.", audience: ["cli"], input: text, output: text, run: ok });
     const app = forwardRest(defineApp({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [echo] }), { capabilities: ["fixture.echo", "fixture.refuse"].map((each) => declared(fixtureCapability(each))) }, () => provider);
     assert.equal((await cli(app, ["--help"])).code, 0);
     assert.equal((await cli(app, ["fixture", "echo", "--text", "hi"])).code, 0);
@@ -264,7 +264,7 @@ describe("a lazy provider", () => {
 
     const concurrent = Promise.all([provider.invoke("fixture.echo", { text: "second" }), provider.invoke("fixture.echo", { text: "third" })]);
     open();
-    assert.deepEqual([...(await concurrent), await provider.invoke("fixture.echo", { text: "later" })], ["second", "third", "later"].map((text) => verdict.positive({ text })));
+    assert.deepEqual([...(await concurrent), await provider.invoke("fixture.echo", { text: "later" })], ["second", "third", "later"].map((text) => ok({ text })));
     assert.equal(connects(), 1);
   });
 
@@ -413,11 +413,11 @@ describe("typed calls, handles and event subscriptions on forwarded sessions", (
     const mismatchedProvider: Provider = {
       capabilities: async () => new Map(),
       invoke: async (id) => {
-        if (id === "probe.bad.output") return verdict.positive({ count: "not-a-number" });
-        if (id === "probe.bad.null") return verdict.positive({ unexpected: true });
+        if (id === "probe.bad.output") return ok({ count: "not-a-number" });
+        if (id === "probe.bad.null") return ok({ unexpected: true });
         if (id === "probe.bad.failure") return fail({ _tag: "Unknown" });
-        if (id === "probe.transformed") return verdict.positive({ at: "2026-01-02T03:04:05.000Z" });
-        return verdict.positive(null);
+        if (id === "probe.transformed") return ok({ at: "2026-01-02T03:04:05.000Z" });
+        return ok(null);
       },
       subscribe: async (id) =>
         (async function* () {
@@ -455,7 +455,7 @@ describe("typed calls, handles and event subscriptions on forwarded sessions", (
     if (decoded.ok) assert.ok(decoded.value.at instanceof Date);
 
     // External invoke passes remote outcomes unchanged per spec/invocation.md#forwarding.
-    assert.deepEqual(await session.invoke("probe.bad.output", {}), verdict.positive({ count: "not-a-number" }));
+    assert.deepEqual(await session.invoke("probe.bad.output", {}), ok({ count: "not-a-number" }));
 
     const badStream = await session.eventHandle(badEvent).subscribe({});
     assert.equal(await failureKind(badStream.next()), "internal");
@@ -498,7 +498,7 @@ function statefulApp() {
         },
         run: ({ on: next }) => {
           set(next);
-          return verdict.positive(undefined);
+          return ok(undefined);
         },
       }),
       defineCapability({
@@ -522,13 +522,13 @@ function statefulApp() {
             },
           }),
         },
-        run: () => verdict.positive({ ok: true }),
+        run: () => ok({ ok: true }),
       }),
       defineCapability({
         id: "switch.ping",
         description: "Stateless capability.",
         audience: ["api"],
-        run: () => verdict.positive({}),
+        run: () => ok({}),
       }),
     ],
   });

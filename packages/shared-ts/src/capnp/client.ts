@@ -6,7 +6,7 @@ import {
   callFailure,
   fail,
   isCallFailure,
-  verdict,
+  ok,
 } from "@acid-cat/spec-ts";
 import type { CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 
@@ -139,7 +139,7 @@ function fromWireOutcome(wire: ReturnType<typeof readOutcome>): Outcome<unknown,
   if (wire.tag === "callFailure") return wire.callFailure;
   const decoded = decodeJsonBytes(wire.bytes);
   if (!decoded.ok) return callFailure("internal", `Invalid JSON in outcome: ${decoded.reason}`);
-  if (wire.tag === "value") return verdict.positive(decoded.value);
+  if (wire.tag === "value") return ok(decoded.value);
   if (isTaggedFailure(decoded.value)) return fail(decoded.value);
   return { ok: false, error: decoded.value };
 }
@@ -272,7 +272,7 @@ export class CapnpClient implements AsyncDisposable {
           const r = readRootStruct(answer.content);
           const outcome = readChildStruct(r, 0);
           const result = bound ? bound.readOutcome(outcome) : fromWireOutcome(readOutcome(outcome));
-          return !isCallFailure(result) && result.ok && utils.getSize(r).dataByteLength > 0 && utils.getBit(0, r) ? verdict.negative(result.value) : result;
+          return !isCallFailure(result) && result.ok && utils.getSize(r).dataByteLength > 0 && utils.getBit(0, r) ? ok(result.value, { verdict: "negative" }) : result;
         } finally {
           answer.release();
           releaseCall();

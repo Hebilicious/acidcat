@@ -77,7 +77,7 @@ Choose one owner for the catalog file, and declare each capability one time. Whe
 <TabItem for="core-ts">
 
 ```ts title="aircon.ts"
-import { defineApp, defineCapability, fail, verdict } from "@acid-cat/core-ts";
+import { defineApp, defineCapability, fail, ok } from "@acid-cat/core-ts";
 import type { ToJsonSchema } from "@acid-cat/core-ts";
 import { z } from "zod";
 
@@ -94,7 +94,7 @@ export const powerSet = defineCapability({
   run: ({ on }) => {
     if (!unit.online) return fail({ _tag: "Offline" });
     unit.on = on;
-    return verdict.positive(null);
+    return ok(null);
   },
 });
 
@@ -115,7 +115,7 @@ export const toJsonSchema: ToJsonSchema = (schema) => {
 };
 ```
 
-- `run` returns `verdict.positive(value)`, `verdict.negative(report)` or `fail(failure)`. A failure is data, with its tag in `_tag`.
+- `run` returns `ok(value)`, `ok(report, { verdict: "negative" })` or `fail(failure)`. A failure is data, with its tag in `_tag`.
 - `toJsonSchema` gives the converter of Zod to the core. It is optional for a schema that gives its own JSON Schema through Standard JSON Schema, as a Zod schema does.
 
 Write the catalog from the application, and check it:

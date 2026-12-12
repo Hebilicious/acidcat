@@ -8,7 +8,7 @@ import type { Skill } from "@acid-cat/shared-ts/skills";
 import { nodeServer, outgoingHeaders, portInUse, requestOf, router, servedAddress } from "@acid-cat/shared-ts/node-server";
 import type { CustomListener, TlsOptions } from "@acid-cat/shared-ts/node-server";
 import { attachNodeWebSockets, unixSocketWebSocket } from "@acid-cat/shared-ts/node-ws";
-import { verdict } from "@acid-cat/spec-ts";
+import { ok } from "@acid-cat/spec-ts";
 import type { CallFailure, Result } from "@acid-cat/spec-ts";
 
 export { unixSocketWebSocket };
@@ -168,7 +168,7 @@ export async function serveUntilCancelled(
   } finally {
     await served.close();
   }
-  return verdict.positive(null);
+  return ok(null);
 }
 
 /**

@@ -31,7 +31,7 @@ The session resolves a scope on first use and keeps the result until the session
 A command line with one command:
 
 ```ts
-import { cliMain, defineApp, defineCapability, verdict } from "@acid-cat/core-ts";
+import { cliMain, defineApp, defineCapability, ok } from "@acid-cat/core-ts";
 import type { ToJsonSchema } from "@acid-cat/core-ts";
 import { z } from "zod";
 
@@ -45,7 +45,7 @@ const powerSet = defineCapability({
   output: z.object({ on: z.boolean() }),
   run: ({ on }) => {
     lamp.on = on;
-    return verdict.positive({ on });
+    return ok({ on });
   },
 });
 
@@ -75,7 +75,7 @@ To serve the same app over HTTP or MCP, add those surfaces to a target and pass 
 ## Write capabilities
 
 ```ts
-import { capabilitiesFor, defineApp, fail, verdict } from "@acid-cat/core-ts";
+import { capabilitiesFor, defineApp, fail, ok } from "@acid-cat/core-ts";
 import { z } from "zod";
 
 const Offline = z.object({ _tag: z.literal("Offline") });
@@ -91,7 +91,7 @@ export const aircon = defineApp<{ unit: Unit }>({
       audience: ["cli", "mcp"],
       input: z.object({ on: z.boolean() }),
       failures: { Offline },
-      run: async ({ on }, { context, signal }) => ((await context.unit.setPower(on, signal)) ? verdict.positive(null) : fail({ _tag: "Offline" })),
+      run: async ({ on }, { context, signal }) => ((await context.unit.setPower(on, signal)) ? ok(null) : fail({ _tag: "Offline" })),
     }),
   ],
 });
@@ -99,7 +99,7 @@ export const aircon = defineApp<{ unit: Unit }>({
 
 No type parameter is required: the types come from the schemas. The only one you may give is the context type, when capabilities need a service from outside, such as `unit` in the example above. `capabilitiesFor<Context>()` sets it once for all capabilities, and the same `Context` goes to `defineApp<Context>`. The context itself comes from the `context` option of `cliMain`, `httpHandler` and the other entry points.
 
-- For a checker, import `verdict` from `@acid-cat/core-ts`. Return `verdict.positive(report)` when the check passes and `verdict.negative(report)` when it finds a problem. Both use the declared output schema. A [negative verdict](../../spec/invocation.md#verdicts) keeps the report on standard output with exit code 1 and in the MCP result with `isError: true`.
+- For a checker, return `ok(report)` when the check passes and `ok(report, { verdict: "negative" })` when it finds a problem. Both use the declared output schema. A [negative verdict](../../spec/invocation.md#verdicts) keeps the report on standard output with exit code 1 and in the MCP result with `isError: true`.
 - With `input: z.object({ path: z.string(), strict: z.boolean().optional() })`, set `inputPropertyAudience: { strict: ["cli"] }` to offer `strict` only to the `cli` target. Every target of the capability can send `path`. Other targets omit `strict`. A call that supplies a hidden property fails with `invalid-input` before decoding.
 - `run(input, { signal, context, target })` gets the decoded input (`{}` without an input schema), an `AbortSignal`, the context, and the session's target.
 - When the call is cancelled, the signal aborts, and the call ends as `cancelled` at once. With `finishAfterCancel: true`, the session waits for `run` instead, and the call ends with the outcome of `run` ([Cancellation](../../spec/invocation.md#cancellation-and-concurrency)). This is also true when the session closes, or when the client goes away. Use it for work that runs until a client stops it, such as a server:
@@ -112,13 +112,13 @@ No type parameter is required: the types come from the schemas. The only one you
       const server = await context.startServer();
       if (!signal.aborted) await once(signal, "abort");
       await server.close();
-      return verdict.positive(null);
+      return ok(null);
     },
   });
   ```
 
   The signal can abort while the server starts. `once` does not see an abort that came before it, so check `signal.aborted` first. On Node.js, `serveUntilCancelled` does this work for a server, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows.
-- `run` returns `verdict.positive(value)`, `verdict.negative(report)` or `fail(failure)`. The types check the value against the output schema and the failure against `failures`. A failure schema describes the whole object, `_tag` included. If `run` throws, the call fails as `internal`.
+- `run` returns `ok(value)`, `ok(report, { verdict: "negative" })` or `fail(failure)`. The types check the value against the output schema and the failure against `failures`. A failure schema describes the whole object, `_tag` included. If `run` throws, the call fails as `internal`.
 - `run` can also return a call failure, `callFailure(kind, message)`, for example `callFailure("unavailable", "The pump is starting.")`. Each surface gives the client that kind and that message.
 - `readOnly`, `destructive` and `idempotent` are optional [hints](../../spec/catalog.md#capabilities).
 - `availability` is an optional function that returns an observable. The session reads it with `getSnapshot` when a call arrives, and subscribes only while something listens.
@@ -130,7 +130,7 @@ No type parameter is required: the types come from the schemas. The only one you
   run: ({ limit = 10, cursor = "0", where }) => {
     const matching = READINGS.filter((reading) => whereMatches(where, reading));
     const first = Number(cursor);
-    return verdict.positive({ items: matching.slice(first, first + limit), nextCursor: first + limit < matching.length ? String(first + limit) : null });
+    return ok({ items: matching.slice(first, first + limit), nextCursor: first + limit < matching.length ? String(first + limit) : null });
   },
   ```
 
@@ -216,7 +216,7 @@ acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 The generated module has a declaration for each capability and each event, with every member except the handler. Its schemas carry the JSON Schema of the file through `withJsonSchema`, and check each value with code in the module, so the program needs no schema library and no `toJsonSchema`. The module imports only `@acid-cat/core-ts` and `@acid-cat/spec-ts`. `declarations` lists all of them, for [`forwardRest`](#forward-to-a-provider). Spread each declaration, and add the handler, the state source and the availability:
 
 ```ts
-import { capabilitiesFor, defineApp, verdict } from "@acid-cat/core-ts";
+import { capabilitiesFor, defineApp, ok } from "@acid-cat/core-ts";
 import * as catalog from "./catalog.generated.ts";
 
 const capability = capabilitiesFor<Context>();
@@ -628,13 +628,13 @@ An application that does not forward the rest has no capability for each declara
 
 To connect on the first call, for example to start a server in the background, give `lazyProvider(connect)` to `forwardRest`. `connect` resolves to a provider or to a call failure, runs at most one time, and its call failure ends each call that needs the provider.
 
-To give each call its own call failure, use `lazyProviderWith(connect, refuse)`. `connect` resolves to a result: `verdict.positive(provider)`, or `{ ok: false, error }` with an error of the program. `refuse` makes the call failure of each call from that error and the call: a `ProviderCall`, which is `{ operation: "capabilities" | "observe" }`, `{ operation: "state", id }`, or `{ operation: "invoke" | "subscribe", id, input }`. `connect` still runs at most one time. For example, the refusal can tell an agent which tool to call instead:
+To give each call its own call failure, use `lazyProviderWith(connect, refuse)`. `connect` resolves to a result: `ok(provider)`, or `{ ok: false, error }` with an error of the program. `refuse` makes the call failure of each call from that error and the call: a `ProviderCall`, which is `{ operation: "capabilities" | "observe" }`, `{ operation: "state", id }`, or `{ operation: "invoke" | "subscribe", id, input }`. `connect` still runs at most one time. For example, the refusal can tell an agent which tool to call instead:
 
 ```ts
 const provider = lazyProviderWith(
   async () => {
     const started = await startServer();
-    return started.ok ? verdict.positive(httpClient(started.url)) : { ok: false, error: started.reason };
+    return started.ok ? ok(httpClient(started.url)) : { ok: false, error: started.reason };
   },
   (reason, call) => callFailure("unavailable", `Cannot reach the server: ${reason}.${call.operation === "invoke" ? ` Call the MCP tool \`${call.id}\` instead.` : ""}`),
 );

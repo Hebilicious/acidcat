@@ -145,7 +145,7 @@ const TS_SERVER = `import {
   fail,
   httpHandler,
   memoryAttachmentStore,
-  verdict,
+  ok,
   unavailable,
   whereMatches,
 } from "@acid-cat/core-ts";
@@ -300,7 +300,7 @@ const app = defineApp<Context>({
         if (attachment === undefined) return fail({ _tag: "AttachmentUnavailable" });
         const bytes = new Uint8Array(await new Response(attachment.body).arrayBuffer());
         if (keep === true) await attachments.keep(file);
-        return verdict.positive({ name: attachment.name, mediaType: attachment.mediaType, size: bytes.byteLength, sha256: attachment.sha256 ?? "" });
+        return ok({ name: attachment.name, mediaType: attachment.mediaType, size: bytes.byteLength, sha256: attachment.sha256 ?? "" });
       },
     }),
     defineCapability({
@@ -312,7 +312,7 @@ const app = defineApp<Context>({
           body: new TextEncoder().encode(text),
           signal,
         });
-        return verdict.positive({ file: meta.handle });
+        return ok({ file: meta.handle });
       },
     }),
     defineCapability({
@@ -321,35 +321,35 @@ const app = defineApp<Context>({
         throw new Error("secret internal detail");
       },
     }),
-    defineCapability({ ...catalog.fixtureCheck, run: (input) => { const result = checkReport(input); return result.negative ? verdict.negative(result.report) : verdict.positive(result.report); } }),
-    defineCapability({ ...catalog.fixtureDocument, run: ({ text }) => verdict.positive(text) }),
+    defineCapability({ ...catalog.fixtureCheck, run: (input) => { const result = checkReport(input); return result.negative ? ok(result.report, { verdict: "negative" }) : ok(result.report); } }),
+    defineCapability({ ...catalog.fixtureDocument, run: ({ text }) => ok(text) }),
     capability({
       ...catalog.fixtureEcho,
       run: (input, { context }) => {
         context.starts.echo += 1;
-        return verdict.positive(input);
+        return ok(input);
       },
     }),
-    defineCapability({ ...catalog.fixtureFlags, run: (input) => verdict.positive(input) }),
+    defineCapability({ ...catalog.fixtureFlags, run: (input) => ok(input) }),
     defineCapability({
       ...catalog.fixtureGuard,
       run: ({ kind, retryAfterSeconds }) =>
         callFailure(kind, \`Guard rejected with \${kind}.\`, retryAfterSeconds === undefined ? undefined : { retryAfterSeconds }),
     }),
-    capability({ ...catalog.fixtureHeld, run: (_, { context }) => verdict.positive({ keys: context.holds.held() }) }),
-    defineCapability({ ...catalog.fixtureHidden, run: () => verdict.positive(null) }),
+    capability({ ...catalog.fixtureHeld, run: (_, { context }) => ok({ keys: context.holds.held() }) }),
+    defineCapability({ ...catalog.fixtureHidden, run: () => ok(null) }),
     ...[catalog.fixtureHold, catalog.fixtureFinish].map((definition) => capability({
       ...definition,
       finishAfterCancel: definition === catalog.fixtureFinish,
       run: async ({ key }, { context, signal }) => {
         await context.holds.hold(key, signal);
-        return verdict.positive({ key });
+        return ok({ key });
       },
     })),
-    defineCapability({ ...catalog.fixtureNote, run: (input) => verdict.positive(input) }),
-    defineCapability({ ...catalog.fixturePages, run: (input) => verdict.positive(page(input)) }),
-    defineCapability({ ...catalog.fixtureRaw, run: (input) => verdict.positive(input) }),
-    defineCapability({ ...catalog.fixtureRead, run: (input) => verdict.positive(input) }),
+    defineCapability({ ...catalog.fixtureNote, run: (input) => ok(input) }),
+    defineCapability({ ...catalog.fixturePages, run: (input) => ok(page(input)) }),
+    defineCapability({ ...catalog.fixtureRaw, run: (input) => ok(input) }),
+    defineCapability({ ...catalog.fixtureRead, run: (input) => ok(input) }),
     defineCapability({
       ...catalog.fixtureRefuse,
       run: () => fail({ _tag: "Refused", reason: "Refused." }),
@@ -358,32 +358,32 @@ const app = defineApp<Context>({
       ...catalog.fixtureRelease,
       run: ({ key }, { context }) => {
         context.holds.release(key);
-        return verdict.positive(null);
+        return ok(null);
       },
     }),
-    defineCapability({ ...catalog.fixtureRepeat, run: (input) => verdict.positive(input) }),
+    defineCapability({ ...catalog.fixtureRepeat, run: (input) => ok(input) }),
     capability({
       ...catalog.fixtureSignal,
-      run: ({ key, value }, { context }) => verdict.positive({ delivered: context.watchers.signal(key, value) }),
+      run: ({ key, value }, { context }) => ok({ delivered: context.watchers.signal(key, value) }),
     }),
     capability({
       ...catalog.fixtureStarts,
-      run: (_, { context }) => verdict.positive({ echo: context.starts.echo, ticks: context.starts.ticks }),
+      run: (_, { context }) => ok({ echo: context.starts.echo, ticks: context.starts.ticks }),
     }),
     capability({
       ...catalog.fixtureSwitchSet,
       state: { schema: catalog.fixtureSwitchSet.state.schema, source: (context) => context.switch.state },
       run: ({ on }, { context }) => {
         context.switch.set(on);
-        return verdict.positive(null);
+        return ok(null);
       },
     }),
     capability({
       ...catalog.fixtureToggle,
       availability: (context) => context.switch,
-      run: () => verdict.positive(null),
+      run: () => ok(null),
     }),
-    capability({ ...catalog.fixtureWatching, run: (_, { context }) => verdict.positive({ keys: context.watchers.watching() }) }),
+    capability({ ...catalog.fixtureWatching, run: (_, { context }) => ok({ keys: context.watchers.watching() }) }),
   ],
   events: [
     defineEvent({

@@ -21,7 +21,7 @@ Declare `scopes` in the catalog. Set `access` on each capability and event to `"
 
 ```ts
 import { writeFile } from "node:fs/promises";
-import { capabilitiesFor, defineApp, fail, verdict, renderCatalog } from "@acid-cat/core-ts";
+import { capabilitiesFor, defineApp, fail, ok, renderCatalog } from "@acid-cat/core-ts";
 import { z } from "zod";
 
 const Offline = z.object({ _tag: z.literal("Offline") });
@@ -33,7 +33,7 @@ export const powerSet = capability({
   audience: ["cli", "mcp"],
   input: z.object({ on: z.boolean() }),
   failures: { Offline },
-  run: async ({ on }, { context, signal }) => ((await context.unit.setPower(on, signal)) ? verdict.positive(null) : fail({ _tag: "Offline" })),
+  run: async ({ on }, { context, signal }) => ((await context.unit.setPower(on, signal)) ? ok(null) : fail({ _tag: "Offline" })),
 });
 
 export const aircon = defineApp<{ unit: Unit }>({
@@ -46,7 +46,7 @@ await writeFile("acidcat.catalog.json", renderCatalog(aircon, { toJsonSchema }))
 ```
 
 - Surfaces: `httpHandler`, `mcpHandler`, `runMcpStdio`, `cliMain`, `installWebMcp`, and the opt-in [Cap'n Proto surface](https://github.com/Hebilicious/acidcat/blob/main/spec/surfaces/capnp.md) (`serveCapnpTransport`, `capnpClient`, `capnpProvider` from `@acid-cat/core-ts/capnp`, and `serveCapnp` / `connectCapnp` from `@acid-cat/core-ts/node-capnp`, with optional peer `capnp-es`).
-- `run` gets the decoded input, the `AbortSignal` of the call, the context, the target of the session, and `application`: the application of the session. `httpHandler(application, settings)`, `mcpHandler(application, settings)`, `runMcpStdio(application, settings)`, and `capnpDirectHandler(application, settings)` / `capnpGateHandler(application, settings)` serve the application of the session with the context of the session, for example to serve another target. `application.use((app, context) => …)` gives them to another function that takes an application, such as `createSession`. The handler returns `verdict.positive(value)`, `verdict.negative(report)`, `fail(failure)` or a call failure such as `callFailure("unavailable", "The pump is starting.")`, which each surface gives to the client with its kind and its message.
+- `run` gets the decoded input, the `AbortSignal` of the call, the context, the target of the session, and `application`: the application of the session. `httpHandler(application, settings)`, `mcpHandler(application, settings)`, `runMcpStdio(application, settings)`, and `capnpDirectHandler(application, settings)` / `capnpGateHandler(application, settings)` serve the application of the session with the context of the session, for example to serve another target. `application.use((app, context) => …)` gives them to another function that takes an application, such as `createSession`. It returns `ok(value)`, `ok(report, { verdict: "negative" })` or `fail(failure)`, or a call failure, `callFailure("unavailable", "The pump is starting.")`, which each surface gives to the client with its kind and its message.
 - A cancellation aborts the signal, and the call ends as `cancelled` at once. With `finishAfterCancel: true`, the session waits for `run`, and the call ends with its outcome. Use it for work that runs until a client stops it, such as a server. `serveUntilCancelled(handler, { port, signal, listening })` from `@acid-cat/core-ts/node` is that work: it tells a port in use as `unavailable` (`The port <port> is in use.`), calls `listening` with the server, waits for the signal, and closes the server.
 - `availability: (context) => observable` makes the capability available or not. `state: { schema, source }` gives a value that clients observe.
 - A capability with [filters](https://github.com/Hebilicious/acidcat/blob/main/spec/extensions/filters.md) gets `where` in its input. With generated declarations, its type is an array of a union with one member for each field, such as `{ field: "mode"; op: "=" | "!="; values: ReadonlyArray<Mode> }`. `whereMatches(where, item)` tells whether an item matches each filter: filter, then take the page, so a cursor is a position in the items that match. A provider that reads a database gives the filters to its query. `Filter` is the type of one filter.
