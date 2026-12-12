@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.30.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.29.0...crates-core/v0.30.0) (2026-12-12)
+
+
+### Features
+
+* **cores:** derive MCP principals and attachment owners from request context ([#456](https://github.com/Hebilicious/acidcat/issues/456)) ([d530584](https://github.com/Hebilicious/acidcat/commit/d530584467764bd019344ce4cefeace6d896c527))
+* **cores:** enforce catalog scopes and ordered guards on calls and subscriptions ([#464](https://github.com/Hebilicious/acidcat/issues/464)) ([ff2837b](https://github.com/Hebilicious/acidcat/commit/ff2837b5a5eabebc70bcda0346744803f4d31167))
+* **cors:** support browser credentials and explicit response headers ([#467](https://github.com/Hebilicious/acidcat/issues/467)) ([3cc79d1](https://github.com/Hebilicious/acidcat/commit/3cc79d104eaa602c55302d3fc0173c40ed96342a))
+* **http:** let clients refresh credentials and retry a capability once ([#468](https://github.com/Hebilicious/acidcat/issues/468)) ([e943cc3](https://github.com/Hebilicious/acidcat/commit/e943cc37b39c4471a6173b24ebac9b957711653a))
+* **mcp:** serve OAuth protected resource metadata and scope challenges ([#466](https://github.com/Hebilicious/acidcat/issues/466)) ([0c33d68](https://github.com/Hebilicious/acidcat/commit/0c33d68413ad94fee29c4b070be065b2cdd6ef4e))
+
 ## [0.29.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.28.0...crates-core/v0.29.0) (2026-12-12)
 
 

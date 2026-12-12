@@ -11,7 +11,7 @@ Set `scopes { "admin" }` and use `access = "admin"` for protected operations. Se
 <!-- x-release-please-start-version -->
 
 ```pkl
-amends "package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog@0.8.0#/Catalog.pkl"
+amends "package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog@0.9.0#/Catalog.pkl"
 
 targets {
   ["panel"] { surfaces { "typescript" } }
