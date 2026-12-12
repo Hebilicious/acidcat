@@ -42,6 +42,31 @@ A two-word alias such as `export report` takes precedence over the positional pa
 
 A positional `-` has the same meaning as `--name=-`. A document input reads standard input. A plain string or a repeated path keeps the literal `-`.
 
+### Output views
+
+A formatter can return changed paths and the formatted text in one result. An editor needs the text with its exact line endings. A script can use the paths. Declare both views on the capability.
+
+```json
+{
+  "views": {
+    "source": { "select": "/text", "contentMediaType": "text/plain" },
+    "paths": { "select": "/changed", "contentMediaType": "application/json" }
+  }
+}
+```
+
+Set `"preferredViews": {"fixture.format": ["source"]}` in the target’s `options.cli` to prefer text. The [conformance fixture](/spec/conformance/) also declares a JSON view of the text. Run its `format` alias with a tab on standard input.
+
+```sh
+printf 'a\tb\n' | fixture format -
+printf 'a\tb\n' | fixture format - --view paths
+printf 'a\tb\n' | fixture format - --json
+```
+
+The first command writes `a`, two spaces, `b` and one line feed. The second writes `["-"]`. The third writes the full object with `changed` and `text`.
+
+The CLI uses the first available preference. Empty text is available. File and check reports omit `text`, so the CLI writes the full JSON report. An explicit `--view source` then fails with exit code 3. Run `fixture list` to discover the [views and preferences](/spec/surfaces/cli/#output-views). HTTP and MCP always keep the full result.
+
 ## MCP
 
 The MCP surface serves the catalog of a target as a Model Context Protocol server, through HTTP or through stdio. Each available capability is a tool with the id as its name. The tool gives the hints of the capability as `readOnlyHint`, `destructiveHint` and `idempotentHint`. A failure is a tool result with `isError: true`. Events use the MCP events extension, with push, poll and webhook delivery. A target can also serve **skills**, the instructions for agents that go with its tools, through the MCP Skills extension: the catalog names them in `options.mcp.skills`, and the application gives their files. Through HTTP, configuring allowed origins enables CORS preflight (`OPTIONS`) and `Access-Control-*` headers. When attachments are enabled, `resources/read` serves `attachment://<handle>` URIs. See the [MCP surface](/spec/surfaces/mcp/).

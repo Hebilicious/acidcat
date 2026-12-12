@@ -41,7 +41,7 @@ func airconCatalog() *catalog.Catalog {
 				"export report": schema{"capability": "aircon.status.report"},
 				"restore":       schema{"capability": "aircon.status.restore"},
 				"readings":      schema{"capability": "aircon.readings.list"},
-			}, "default": "status"},
+			}, "default": "status", "preferredViews": schema{"aircon.status.report": []string{"source"}}},
 		}}).
 		Target("mcp", catalog.Target{Description: "Agents, through an MCP server.", Surfaces: []string{"mcp"}, Options: schema{"mcp": schema{"skills": []string{"aircon"}}}}).
 		Target("api", catalog.Target{Description: "Home-automation systems and scripts.", Surfaces: []string{"http", "capnp"}})
@@ -102,6 +102,7 @@ func airconCatalog() *catalog.Catalog {
 			Audience:    everywhere,
 			Access:      "public",
 			Output:      status,
+			Views:       map[string]catalog.OutputView{"power": {Select: "/power", ContentMediaType: "application/json"}},
 			Failures:    offlineOnly,
 			ReadOnly:    true,
 			State:       status,
@@ -175,6 +176,7 @@ func airconCatalog() *catalog.Catalog {
 			Access:      "public",
 			ReadOnly:    true,
 			Output:      schema{"type": "string", "contentMediaType": "text/plain"},
+			Views:       map[string]catalog.OutputView{"source": {Select: "", ContentMediaType: "text/plain"}},
 			Failures:    map[string]schema{"Offline": offline},
 		}).
 		Capability("aircon.status.restore", catalog.Capability{

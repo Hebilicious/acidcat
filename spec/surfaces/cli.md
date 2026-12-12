@@ -25,7 +25,7 @@ A protocol surface that serves the catalog of a target as a command line. The co
   A required repeated flag MUST occur at least once. If an optional repeated flag does not occur, the input does not have the property. An `array` with other items, or with no `items` schema, takes JSON text.
 
 - **First `--`.** A program MUST ignore a first argument `--`: `aircon -- status` is `aircon status`. Package runners, such as `pnpm` and `npx`, pass this `--` to the program. A `--` after the first argument is an argument.
-- **Generic commands.** `call <id> [input]` calls a capability with its input as JSON text. The default input is `{}`. Use `call` when the input schema has no top-level `properties` member. `list` writes a JSON array: one item for each capability of the target, then one item for each event of the target. A capability has `kind: "capability"`, `id`, `description`, `available` and `usage`. A capability with a [document output](#documents) also has `mediaType`: the media type of its documents. A capability with one or more [aliases](#aliases) also has `aliases`: the usage of each alias, in code point order of the names of the aliases. An event has `kind: "event"`, `id`, `description` and `usage`, and `aliases` in the same way.
+- **Generic commands.** `call <id> [input]` calls a capability with its input as JSON text. The default input is `{}`. Use `call` when the input schema has no top-level `properties` member. `list` writes a JSON array: one item for each capability of the target, then one item for each event of the target. A capability has `kind: "capability"`, `id`, `description`, `available` and `usage`. For [output views](#output-views), include the capability’s `views` map and its ordered `preferredViews` array for this target when present. A capability with a [document output](#documents) also has `mediaType`: the media type of its documents. A capability with one or more [aliases](#aliases) also has `aliases`: the usage of each alias, in code point order of the names of the aliases. An event has `kind: "event"`, `id`, `description` and `usage`, and `aliases` in the same way.
 - **Usage.** The `usage` of a capability is one line of text that tells how to call it. Each part has one space before it:
 
   1. The name of the program.
@@ -221,9 +221,22 @@ A **positional argument** is a property of the input that an alias takes as a va
 
 A call failure before the subscription starts has the exit code of the table in [Outcomes](#outcomes), and goes to standard error. An interrupt is always the end Cancelled, also before the first occurrence and before the subscription starts: nothing goes to standard error.
 
+## Output views
+
+A capability with [views](../catalog.md#output-views) accepts `--view NAME` or `--json` on its command, its aliases and `call`. The same rules apply to a forwarded call. Select from the complete validated value of one call. Do not call the handler again or test whether the output is a terminal to select a view.
+
+1. With `--json`, write the whole value as JSON, even for a document output.
+2. With `--view NAME`, use only that view. Reject an unknown name, a missing name, repeated `--view` or the two flags together. If the selected path is absent, reject the selection. Each rejection is `invalid-input` (exit 3) with nothing on standard output.
+3. With neither flag, try the target’s `preferredViews` for this capability in order. Use the first path present in the value. An empty string, `false`, zero and JSON `null` are present. If every path is absent, write the whole value as JSON.
+4. With no preference and neither flag, use the ordinary [outcome rules](#outcomes). These rules also apply to commands without views.
+
+For `application/json`, write the selected value as JSON. For a text view, write the exact string to standard output. Preserve all line feeds and add none. An empty string writes zero bytes. A successful selection exits with code 0.
+
+With `--view` or automatic selection from a preference list, write a declared failure as JSON to standard error and exit with code 1. Leave standard output empty. Call failures keep their usual stream and exit code. With `--json`, failures follow the ordinary rules.
+
 ## Outcomes
 
-The output is JSON, except the value of a [document output](#documents). A result goes to standard output. A call failure goes to standard error as `{ "kind", "message" }`.
+Outside [output views](#output-views), the output is JSON, except the value of a [document output](#documents). A result goes to standard output. A call failure goes to standard error as `{ "kind", "message" }`.
 
 A core MAY also write a form of the output for a person. That form, and the way to choose it, are a concern of the core. The flags that choose the form are flags that the application adds. When standard output is not a terminal, the output MUST be JSON, unless the user asks for another form or the result is the value of a document output. The exit code and the stream of each outcome are the same in each form.
 

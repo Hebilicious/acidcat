@@ -2148,7 +2148,133 @@ export function* accessScopes(access: Access): Generator<string> {
   for (const child of "all" in access ? access.all : access.any) yield* accessScopes(child);
 }
 
+export type OutputViews = Readonly<Record<string, { readonly select: string; readonly contentMediaType: string }>>;
+export type ViewRequest = "json" | { readonly name: string } | undefined;
+export type ViewSelection = { readonly kind: "text"; readonly text: string } | { readonly kind: "json"; readonly value: unknown } | { readonly kind: "error"; readonly message: string };
+
+export const isOutputViews = (value: unknown): value is OutputViews =>
+  isJsonObject(value) && Object.values(value).every((view) =>
+    isJsonObject(view) && typeof view.select === "string" && typeof view.contentMediaType === "string" && Object.keys(view).length === 2,
+  );
+
+const pointerTokens = (pointer: string): readonly string[] | undefined => {
+  if (pointer === "") return [];
+  if (!pointer.startsWith("/") || /~(?![01])/u.test(pointer)) return undefined;
+  return pointer.slice(1).split("/").map((token) => token.replaceAll("~1", "/").replaceAll("~0", "~"));
+};
+
+const arrayIndex = (token: string): boolean => /^(0|[1-9][0-9]*)$/u.test(token) && Number.isSafeInteger(Number(token));
+
+function selectedSchema(output: JsonObject | undefined, path: readonly string[], types: Readonly<Record<string, JsonObject>>): JsonObject | undefined {
+  let schema = output;
+  for (let depth = 0; schema !== undefined; depth++) {
+    const seen = new Set<JsonObject>();
+    while (schema.$ref !== undefined) {
+      if (seen.has(schema)) return undefined;
+      seen.add(schema);
+      schema = resolveType(schema, types);
+    }
+    const token = path[depth];
+    if (token === undefined) return schema;
+    if (schema.type === "array") {
+      if (!arrayIndex(token) || (typeof schema.maxItems === "number" && Number(token) >= schema.maxItems)) return undefined;
+      schema = isJsonObject(schema.items) ? schema.items : undefined;
+    } else {
+      const property: unknown = isJsonObject(schema.properties) ? ownMember(schema.properties, token) : undefined;
+      schema = isJsonObject(property) ? property : undefined;
+    }
+  }
+  return undefined;
+}
+
+type ViewCatalog = {
+  readonly targets: Readonly<Record<string, { readonly surfaces: readonly string[]; readonly options?: unknown }>>;
+  readonly capabilities: Readonly<Record<string, { readonly output?: JsonObject; readonly views?: OutputViews; readonly audience?: readonly string[] }>>;
+  readonly $defs?: Readonly<Record<string, JsonObject>>;
+};
+
+function preferences(target: ViewCatalog["targets"][string] | undefined): unknown {
+  const cli = isJsonObject(target?.options) ? target.options.cli : undefined;
+  return isJsonObject(cli) ? cli.preferredViews : undefined;
+}
+
+const viewNames = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((name) => typeof name === "string");
+
+export function preferredViews(catalog: ViewCatalog, target: string, id: string): readonly string[] | undefined {
+  const prefs = preferences(ownMember(catalog.targets, target));
+  const names = isJsonObject(prefs) ? ownMember(prefs, id) : undefined;
+  return viewNames(names) ? names : undefined;
+}
+
+export function viewErrors(catalog: ViewCatalog): string[] {
+  const errors: string[] = [];
+  for (const [id, capability] of Object.entries(catalog.capabilities)) {
+    const views = capability.views;
+    if (views === undefined) continue;
+    if (!isOutputViews(views) || Object.keys(views).length === 0) {
+      errors.push(`${id} has invalid views`);
+      continue;
+    }
+    for (const [name, view] of Object.entries(views)) {
+      const where = `${id} view ${name}`;
+      const path = pointerTokens(view.select);
+      if (!/^[a-z][a-z0-9-]*$/u.test(name)) errors.push(`${where} is invalid`);
+      if (path === undefined) {
+        errors.push(`${where} has an invalid pointer`);
+        continue;
+      }
+      const schema = selectedSchema(capability.output, path, catalog.$defs ?? {});
+      if (schema === undefined) {
+        errors.push(`${where} selects an unknown path`);
+        continue;
+      }
+      const strings = schema.type === "string" || (schema.type === undefined && Array.isArray(schema.enum) && schema.enum.length > 0 && schema.enum.every((v) => typeof v === "string"));
+      if (view.contentMediaType !== "application/json" && (!strings || !/^text\/[A-Za-z0-9!#$%&'*+.^_`|~-]+$/u.test(view.contentMediaType))) {
+        errors.push(`${where} has an incompatible media type`);
+      }
+    }
+  }
+  for (const [target, entry] of Object.entries(catalog.targets)) {
+    const prefs = preferences(entry);
+    if (prefs === undefined) continue;
+    if (!isJsonObject(prefs)) {
+      errors.push(`target ${target} has invalid preferredViews`);
+      continue;
+    }
+    for (const [id, names] of Object.entries(prefs)) {
+      const capability = ownMember(catalog.capabilities, id);
+      if (!entry.surfaces.includes("cli") || !capability?.audience?.includes(target) || !viewNames(names) || !names.length ||
+        new Set(names).size !== names.length || names.some((name) => !Object.hasOwn(capability.views ?? {}, name))) {
+        errors.push(`target ${target} has invalid preferredViews for ${id}`);
+      }
+    }
+  }
+  return errors;
+}
+
+export function selectView(value: unknown, views: OutputViews, preferred: readonly string[] | undefined, request: ViewRequest): ViewSelection {
+  if (request === "json") return { kind: "json", value };
+  for (const name of request === undefined ? preferred ?? [] : [request.name]) {
+    const view = ownMember(views, name);
+    if (view === undefined) return { kind: "error", message: `Unknown output view: ${name}.` };
+    const tokens = pointerTokens(view.select);
+    if (tokens === undefined) return { kind: "error", message: `Invalid pointer for view ${name}.` };
+    let selected = value;
+    for (const token of tokens) {
+      if (Array.isArray(selected) && arrayIndex(token)) selected = selected[Number(token)];
+      else if (isJsonObject(selected)) selected = ownMember(selected, token);
+      else selected = undefined;
+    }
+    if (selected === undefined) continue;
+    if (view.contentMediaType === "application/json") return { kind: "json", value: selected };
+    if (typeof selected === "string") return { kind: "text", text: selected };
+    return { kind: "error", message: `Expected text for view ${name}.` };
+  }
+  return request === undefined ? { kind: "json", value } : { kind: "error", message: `Output view ${request.name} is unavailable.` };
+}
+
 export interface CatalogCapability extends JsonObject {
+  readonly views?: OutputViews;
   readonly description: string;
   readonly audience?: readonly string[];
   readonly access?: Access;

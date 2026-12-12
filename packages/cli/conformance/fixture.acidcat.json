@@ -52,6 +52,12 @@
               ],
               "capability": "fixture.repeat"
             },
+            "format": {
+              "arguments": [
+                "text"
+              ],
+              "capability": "fixture.format"
+            },
             "held-keys": {
               "capability": "fixture.held"
             },
@@ -147,7 +153,13 @@
               "event": "fixture.ticks"
             }
           },
-          "default": "quick"
+          "default": "quick",
+          "preferredViews": {
+            "fixture.format": [
+              "source",
+              "quoted"
+            ]
+          }
         }
       }
     },
@@ -474,6 +486,85 @@
           "mode"
         ],
         "type": "object"
+      }
+    },
+    "fixture.format": {
+      "description": "Replace tabs with two spaces in source text.",
+      "audience": [
+        "cli",
+        "mcp",
+        "api"
+      ],
+      "input": {
+        "properties": {
+          "check": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "text": {
+            "contentMediaType": "text/plain",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "changed"
+        ],
+        "type": "object"
+      },
+      "views": {
+        "first": {
+          "contentMediaType": "text/plain",
+          "select": "/changed/0"
+        },
+        "paths": {
+          "contentMediaType": "application/json",
+          "select": "/changed"
+        },
+        "quoted": {
+          "contentMediaType": "application/json",
+          "select": "/text"
+        },
+        "source": {
+          "contentMediaType": "text/plain",
+          "select": "/text"
+        }
+      },
+      "failures": {
+        "Refused": {
+          "properties": {
+            "_tag": {
+              "const": "Refused",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "reason"
+          ],
+          "type": "object"
+        }
       }
     },
     "fixture.guard": {

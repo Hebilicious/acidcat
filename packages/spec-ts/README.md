@@ -58,6 +58,10 @@ Use `isAccess` to check the shape of an access expression. `accessScopes` visits
 
 The remaining exports give each [surface](../../spec/surfaces/README.md)'s names, flags, exit codes and tool shapes.
 
+### Output views
+
+`viewErrors` checks paths, media types and target preferences. `preferredViews` reads the order for a target and capability. `selectView` selects text or JSON from a validated value or reports a selection error.
+
 ### Aliases
 
 - A command alias has one or two words. Its name can be a shared prefix, but not a command's path.

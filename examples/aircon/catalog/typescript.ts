@@ -20,6 +20,7 @@ export function airconCatalog(): Catalog {
       surfaces: ["cli"],
       options: {
         cli: {
+          preferredViews: { "aircon.status.report": ["source"] },
           aliases: {
             status: { capability: "aircon.status.get" },
             "--on": { capability: "aircon.power.set", input: { on: true } },
@@ -99,6 +100,7 @@ export function airconCatalog(): Catalog {
       audience: everywhere,
       access: "public",
       output: status,
+      views: { power: { select: "/power", contentMediaType: "application/json" } },
       failures: { Offline: offline },
       readOnly: true,
       state: status,
@@ -158,6 +160,7 @@ export function airconCatalog(): Catalog {
       access: "public",
       readOnly: true,
       output: { type: "string", contentMediaType: "text/plain" },
+      views: { source: { select: "", contentMediaType: "text/plain" } },
       failures: { Offline: offline },
     })
     .capability("aircon.status.restore", {

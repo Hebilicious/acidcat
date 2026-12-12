@@ -89,7 +89,12 @@
               "capability": "aircon.status.get"
             }
           },
-          "default": "status"
+          "default": "status",
+          "preferredViews": {
+            "aircon.status.report": [
+              "source"
+            ]
+          }
         }
       }
     },
@@ -782,6 +787,12 @@
       "output": {
         "$ref": "#/$defs/Status"
       },
+      "views": {
+        "power": {
+          "contentMediaType": "application/json",
+          "select": "/power"
+        }
+      },
       "failures": {
         "Offline": {
           "$ref": "#/$defs/Offline"
@@ -802,6 +813,12 @@
       "output": {
         "contentMediaType": "text/plain",
         "type": "string"
+      },
+      "views": {
+        "source": {
+          "contentMediaType": "text/plain",
+          "select": ""
+        }
       },
       "failures": {
         "Offline": {

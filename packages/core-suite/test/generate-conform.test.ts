@@ -152,6 +152,7 @@ const TS_SERVER = `import {
 import type { Availability, Observable } from "@acid-cat/core-ts";
 import { serve } from "@acid-cat/core-ts/node";
 import * as catalog from "./declarations.ts";
+import { formatReport } from "../../test-support/format.ts";
 
 class Switch implements Observable<Availability> {
   #on = true;
@@ -347,6 +348,10 @@ const app = defineApp<Context>({
     defineCapability({ ...catalog.fixtureNote, run: (input) => ok(input) }),
     defineCapability({ ...catalog.fixturePages, run: (input) => ok(page(input)) }),
     defineCapability({ ...catalog.fixtureRaw, run: (input) => ok(input) }),
+    defineCapability({
+      ...catalog.fixtureFormat,
+      run: (input) => input.path === "refuse" ? fail({ _tag: "Refused", reason: "Refused." }) : ok(formatReport(input)),
+    }),
     defineCapability({ ...catalog.fixtureRead, run: (input) => ok(input) }),
     defineCapability({
       ...catalog.fixtureRefuse,
@@ -458,6 +463,7 @@ import { AVAILABLE, callFailure, unavailable, whereMatches } from "@acid-cat/spe
 import type { Availability } from "@acid-cat/spec-ts";
 import { Deferred, Effect, Exit, Layer, PubSub, Scope, Stream, SubscriptionRef } from "effect";
 import * as catalog from "./declarations.ts";
+import { formatReport } from "../../test-support/format.ts";
 
 const after = (cursor: string | undefined): number => {
   const position = Number(cursor);
@@ -563,6 +569,10 @@ const served = await Effect.runPromise(
         Capability.make({ ...catalog.fixtureNote, run: (input) => Effect.succeed(input) }),
         Capability.make({ ...catalog.fixturePages, run: (input) => Effect.succeed(page(input)) }),
         Capability.make({ ...catalog.fixtureRaw, run: (input) => Effect.succeed(input) }),
+        Capability.make({
+          ...catalog.fixtureFormat,
+          run: (input) => input.path === "refuse" ? Effect.fail({ _tag: "Refused" as const, reason: "Refused." }) : Effect.succeed(formatReport(input)),
+        }),
         Capability.make({ ...catalog.fixtureRead, run: (input) => Effect.succeed(input) }),
         Capability.make({
           ...catalog.fixtureRefuse,
@@ -695,6 +705,7 @@ import (
 	"sync/atomic"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/cmd/fixture/formatter"
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/remote"
 	"generated/catalog"
@@ -950,6 +961,13 @@ func main() {
 		})).
 		Capability(catalog.FixtureRead[*state]().Run(func(_ context.Context, in catalog.FixtureReadInput, _ *acidcat.Call[*state, acidcat.NoFailure]) (catalog.FixtureReadOutput, error) {
 			return catalog.FixtureReadOutput{Data: in.Data, Text: in.Text}, nil
+		})).
+		Capability(catalog.FixtureFormat[*state]().Run(func(_ context.Context, in catalog.FixtureFormatInput, call *acidcat.Call[*state, catalog.FailureRefused]) (catalog.FixtureFormatOutput, error) {
+			changed, text, refused := formatter.Format(in.Text, in.Path, in.Check != nil && *in.Check)
+			if refused {
+				return catalog.FixtureFormatOutput{}, call.Fail(catalog.Refused{Reason: "Refused."})
+			}
+			return catalog.FixtureFormatOutput{Changed: changed, Text: text}, nil
 		})).
 		Capability(catalog.FixtureRefuse[*state]().Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*state, catalog.FailureRefused]) (acidcat.NoOutput, error) {
 			return acidcat.NoOutput{}, call.Fail(catalog.Refused{Reason: "Refused."})

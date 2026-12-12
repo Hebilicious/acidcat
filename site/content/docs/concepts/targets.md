@@ -23,6 +23,8 @@ The air conditioner has five targets: `app`, `taskbar`, `cli`, `mcp` and `api`. 
 - A target can use more than one surface. A web page can use `typescript` and `webmcp`.
 - A surface that the specification does not define has a prefix, such as `acme:swift`.
 
+The CLI target can set `options.cli.preferredViews` for each capability. The order matters. For example, the air conditioner prefers the `source` view of `aircon.status.report`. See [Output views](/docs/concepts/surfaces/#output-views).
+
 ## The catalog of a target
 
 The catalog of a target is itself a catalog. It contains:

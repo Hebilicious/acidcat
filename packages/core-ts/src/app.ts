@@ -1,7 +1,8 @@
 import type { Authorization } from "@acid-cat/shared-ts/access";
-import type { Access } from "@acid-cat/spec-ts";
+import type { Access, OutputViews } from "@acid-cat/spec-ts";
 import { canonicalText } from "@acid-cat/catalog";
 import type { CallAttachments } from "@acid-cat/shared-ts/attachments";
+import type { CliSettings } from "@acid-cat/shared-ts/catalog";
 import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/shared-ts/catalog";
 import type { Skills } from "@acid-cat/shared-ts/skills";
 import { isJsonObject, objectInput } from "@acid-cat/spec-ts";
@@ -58,6 +59,7 @@ export interface CapabilityParts<Context, Value, Failures, State, Id extends str
   readonly idempotent?: boolean | undefined;
   /** The value of a successful call. With no output schema, the value is `null`. */
   readonly output?: StandardSchemaV1<unknown, Value> | undefined;
+  readonly views?: OutputViews | undefined;
   readonly failures?: FailureSchemas<Failures> | undefined;
   readonly state?: { readonly schema: StandardSchemaV1<unknown, State>; readonly source: (context: Context) => Observable<NoInfer<State>> } | undefined;
   /** The availability of the capability. With none, the capability is always available. */
@@ -113,6 +115,7 @@ export interface AnyCapability<Context = never> {
   readonly idempotent?: boolean | undefined;
   readonly input?: StandardSchemaV1 | undefined;
   readonly output?: StandardSchemaV1 | undefined;
+  readonly views?: OutputViews | undefined;
   readonly failures?: { readonly [tag: string]: StandardSchemaV1 } | undefined;
   /** With no source, the capability has the state schema in the catalog, and no state in a session. */
   readonly state?: { readonly schema: StandardSchemaV1; readonly source?: ((context: Context) => Observable<unknown>) | undefined } | undefined;
@@ -338,8 +341,7 @@ export interface Target {
   readonly surfaces: readonly string[];
   readonly description?: string | undefined;
   readonly options?: JsonObject | undefined;
-  /** The aliases of the command line. The catalog writes them in `options.cli`. */
-  readonly cli?: { readonly aliases: { readonly [name: string]: CliAlias } } | undefined;
+  readonly cli?: CliSettings<CliAlias> | undefined;
 }
 
 export interface App<Context = unknown> extends Authorization<Context> {
@@ -454,6 +456,7 @@ function write(app: App<never>, toJsonSchema: ToJsonSchema | undefined): Catalog
       ...(capability.access === undefined ? {} : { access: capability.access }),
       ...(capability.input === undefined ? {} : { input: objectInput(toJson(capability.input, "input", capability.id), types) }),
       ...(capability.output === undefined ? {} : { output: toJson(capability.output, "output", capability.id) }),
+      ...(capability.views === undefined ? {} : { views: capability.views }),
       ...(Object.keys(failures).length === 0 ? {} : { failures }),
       ...(capability.readOnly === true ? { readOnly: true } : {}),
       ...(capability.destructive === undefined ? {} : { destructive: capability.destructive }),

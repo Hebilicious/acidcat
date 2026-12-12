@@ -1,3 +1,6 @@
+import type { ViewRequest } from "@acid-cat/spec-ts";
+import { viewArguments } from "./cli-views.ts";
+import type { ViewCommands } from "./cli-views.ts";
 import {
   AGENT_VARIABLES,
   AND_WORD,
@@ -122,12 +125,24 @@ export function outputChoice(flags: readonly OutputFlag[], args: readonly string
   return { form, args: rest };
 }
 
-export type OutputRun = { readonly form: Form; readonly args: readonly string[]; readonly exitCode?: undefined } | { readonly exitCode: number; readonly error: string };
+export type OutputRun = { readonly view?: ViewRequest; readonly form: Form; readonly args: readonly string[]; readonly exitCode?: undefined } | { readonly exitCode: number; readonly error: string };
 
-export function outputRun(flags: readonly OutputFlag[], args: readonly string[], fallback: "auto" | "json" | undefined, auto: () => Form): OutputRun {
+export function outputRun(
+  flags: readonly OutputFlag[],
+  args: readonly string[],
+  fallback: "auto" | "json" | undefined,
+  auto: () => Form,
+  commands?: ViewCommands,
+): OutputRun {
   const chosen = outputChoice(flags, args);
   if (chosen.error !== undefined) return { exitCode: INVALID_INPUT_EXIT_CODE, error: chosen.error };
-  return { form: chosen.form ?? (fallback === "auto" ? auto() : "json"), args: chosen.args };
+  const form = chosen.form ?? (fallback === "auto" ? auto() : "json");
+  if (commands === undefined) return { form, args: chosen.args };
+  const raw = programArguments(args);
+  const stop = raw.indexOf("--");
+  const selected = viewArguments(chosen.args, commands, raw.slice(0, stop === -1 ? undefined : stop).includes("--json"));
+  if (selected.error !== undefined) return { exitCode: INVALID_INPUT_EXIT_CODE, error: JSON.stringify({ kind: "invalid-input", message: selected.error }) };
+  return { ...selected, form: selected.view === "json" ? "json" : form };
 }
 
 const style =

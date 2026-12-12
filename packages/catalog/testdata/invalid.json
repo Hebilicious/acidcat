@@ -1143,6 +1143,344 @@
       "checkErrors": [
         "[\"capabilities\"][\"shop.item.get\"][\"output\"]: Expected schema"
       ]
+    },
+    {
+      "name": "output-view-bad-escape",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "file.format": {
+            "description": "Format a file.",
+            "audience": [
+              "cli"
+            ],
+            "output": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "views": {
+              "source": {
+                "select": "/a~2",
+                "contentMediaType": "text/plain"
+              }
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "file.format view source has an invalid pointer"
+      ],
+      "checkErrors": [
+        "file.format view source has an invalid pointer"
+      ]
+    },
+    {
+      "name": "output-view-missing-slash",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "file.format": {
+            "description": "Format a file.",
+            "audience": [
+              "cli"
+            ],
+            "output": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "views": {
+              "source": {
+                "select": "text",
+                "contentMediaType": "text/plain"
+              }
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "file.format view source has an invalid pointer"
+      ],
+      "checkErrors": [
+        "file.format view source has an invalid pointer"
+      ]
+    },
+    {
+      "name": "output-view-unknown",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "file.format": {
+            "description": "Format a file.",
+            "audience": [
+              "cli"
+            ],
+            "output": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "views": {
+              "source": {
+                "select": "/missing",
+                "contentMediaType": "text/plain"
+              }
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "file.format view source selects an unknown path"
+      ],
+      "checkErrors": [
+        "file.format view source selects an unknown path"
+      ]
+    },
+    {
+      "name": "output-view-array-index",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "file.format": {
+            "description": "Format a file.",
+            "audience": [
+              "cli"
+            ],
+            "output": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "views": {
+              "source": {
+                "select": "/items/01",
+                "contentMediaType": "application/json"
+              }
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "file.format view source selects an unknown path"
+      ],
+      "checkErrors": [
+        "file.format view source selects an unknown path"
+      ]
+    },
+    {
+      "name": "output-view-media",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "file.format": {
+            "description": "Format a file.",
+            "audience": [
+              "cli"
+            ],
+            "output": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "views": {
+              "source": {
+                "select": "/items",
+                "contentMediaType": "text/plain"
+              }
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "file.format view source has an incompatible media type"
+      ],
+      "checkErrors": [
+        "file.format view source has an incompatible media type"
+      ]
+    },
+    {
+      "name": "output-view-unsupported",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          }
+        },
+        "capabilities": {
+          "file.format": {
+            "description": "Format a file.",
+            "audience": [
+              "cli"
+            ],
+            "output": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "views": {
+              "source": {
+                "select": "/text",
+                "contentMediaType": "application/xml"
+              }
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "file.format view source has an incompatible media type"
+      ],
+      "checkErrors": [
+        "file.format view source has an incompatible media type"
+      ]
+    },
+    {
+      "name": "output-view-preference",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ],
+            "options": {
+              "cli": {
+                "preferredViews": {
+                  "file.format": [
+                    "missing"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "file.format": {
+            "description": "Format a file.",
+            "audience": [
+              "cli"
+            ],
+            "output": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "views": {
+              "source": {
+                "select": "/text",
+                "contentMediaType": "text/plain"
+              }
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "target cli has invalid preferredViews for file.format"
+      ],
+      "checkErrors": [
+        "target cli has invalid preferredViews for file.format"
+      ]
     }
   ]
 }

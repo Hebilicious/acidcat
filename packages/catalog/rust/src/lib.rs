@@ -1,6 +1,7 @@
 //! Write an AcidCat catalog in Rust, and render it to the JSON document the toolchain checks.
 
 mod canonical;
+mod views;
 
 pub use canonical::{canonical_json, canonical_text};
 
@@ -45,6 +46,7 @@ pub struct Capability {
     pub input: Option<Schema>,
     /// The schema of a successful call's value. `None` means `null`.
     pub output: Option<Schema>,
+    pub views: Option<Value>,
     /// The failures, keyed by tag, in the order they are written.
     pub failures: Vec<(String, Schema)>,
     /// `true` when a call changes nothing anyone can observe. A hint for clients.
@@ -258,6 +260,7 @@ impl Catalog {
             if !NAME.is_match(name) {
                 problems.push(format!("the target name {name} is malformed"));
             }
+            self.check_preferences(name, target, &mut problems);
             if target.surfaces.is_empty() {
                 problems.push(format!("the target {name} has no surfaces"));
             }
@@ -305,6 +308,7 @@ impl Catalog {
                 &capability.audience,
                 capability.input.as_ref(),
             ));
+            self.check_views(id, capability, &mut problems);
             let schemas = [&capability.input, &capability.output, &capability.state];
             let failures = capability.failures.iter().map(|(_, schema)| schema);
             for schema in schemas.into_iter().flatten().chain(failures) {
@@ -428,6 +432,7 @@ impl Catalog {
             insert_some(&mut out, "access", capability.access.clone());
             insert_some(&mut out, "input", capability.input.clone());
             insert_some(&mut out, "output", capability.output.clone());
+            insert_some(&mut out, "views", capability.views.clone());
             if !capability.failures.is_empty() {
                 let failures = capability
                     .failures

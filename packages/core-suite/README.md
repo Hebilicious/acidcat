@@ -12,6 +12,8 @@ External implementers use [`acid-cat conform`](../cli/README.md#conform) from `@
 - **Cross-language Cap'n Proto interop (`moon run core-suite:capnp-interop`):** builds the native fixtures before the timed test, then runs Go, Rust, and TypeScript Cap'n Proto clients against all four cores' Cap'n Proto servers over TCP+Gate, Unix sockets, and WebSocket binary framing. Each client also calls the generated API service on each core over direct TCP. The typed checks cover calls, events, validation, declared failures, state reads and cancellation.
 - **Generated-code conformance (`moon run core-suite:generate-conform`):** runs `acid-cat generate` on `fixture.acidcat.json` for all four cores (`ts`, `effect`, `rust`, `go`), builds each server, and runs `acid-cat conform --http` against it.
 
+The generated fixtures serve `fixture.format`. They return formatted text and changed paths together so the HTTP checks can verify that [CLI views](../../spec/surfaces/cli.md#output-views) leave the result intact.
+
 ## Usage
 
 From the repository root:

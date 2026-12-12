@@ -3,6 +3,8 @@ import { nodeReadAttachmentFile, registerCliAttachment } from "@acid-cat/shared-
 import type { CliAttachmentFile } from "@acid-cat/shared-ts/cli-attachments";
 import { checkCommandPaths, takenFlags } from "@acid-cat/shared-ts/cli-commands";
 import { filled, outputErrors, outputFlagHelp, outputRun, programArguments, ui } from "@acid-cat/shared-ts/cli-output";
+import type { ViewCommands } from "@acid-cat/shared-ts/cli-views";
+import { viewCommands, viewMetadata, viewResult } from "@acid-cat/shared-ts/cli-views";
 import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/shared-ts/cli-output.generated";
 import {
   callFailureJson,
@@ -42,7 +44,7 @@ import {
   ownMember,
   unavailable,
 } from "@acid-cat/spec-ts";
-import type { Availability, CallFailure, CatalogDocument, CliFilterField, CliPosition, CliStandardInput, JsonObject, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
+import type { Availability, CallFailure, CatalogDocument, CliFilterField, CliPosition, CliStandardInput, JsonObject, Occurrence, Outcome, Resume, ViewRequest } from "@acid-cat/spec-ts";
 import { Console, Context, Effect, Exit, Logger, Option, Predicate, Schema, Scope, Stdio, Stream } from "effect";
 import { Argument, CliConfig, CliError, CliOutput, Command, CommandSpec, Flag, Primitive } from "effect/cli";
 import type { HelpDoc } from "effect/cli";
@@ -125,6 +127,7 @@ export const Terminal = Context.Reference<Terminal>("@acid-cat/core-effect/Cli/T
 });
 
 interface Presentation {
+  readonly view?: ViewRequest;
   readonly form: Form;
   readonly ui: Ui;
 }
@@ -145,6 +148,8 @@ const writeJson = (value: unknown) =>
     const { stdoutIsTerminal } = yield* Terminal;
     yield* Console.log(stdoutIsTerminal ? JSON.stringify(value, null, 2) : JSON.stringify(value));
   });
+
+const ViewedCommands = Context.Reference<ViewCommands | undefined>("@acid-cat/core-effect/Cli/ViewCommands", { defaultValue: () => undefined });
 
 const OutputSettings = Context.Reference<Output | undefined>("@acid-cat/core-effect/Cli/Output", { defaultValue: () => undefined });
 
@@ -276,6 +281,7 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
     return isHelp(args) ? args.filter((arg) => arg !== "--") : withFlagValuesJoined(args, found.valueFlags);
   };
   const settings = Context.get(command.annotations, OutputSettings);
+  const views = Context.get(command.annotations, ViewedCommands);
   const claimed = new Set(settings?.flags?.flatMap(({ names }) => names) ?? []);
   const sharedPrefixes = Context.get(command.annotations, SharedPrefixes);
   const isSharedPrefix = (commandPath: readonly string[]) => sharedPrefixes.has(pathKey(commandPath.slice(1)));
@@ -321,19 +327,19 @@ export const runCommand = <Name extends string, Input, ContextInput, E, R>(
   });
   const program = Effect.gen(function* () {
     const args = yield* (yield* Stdio.Stdio).args;
-    if (settings === undefined) return yield* dispatch(programArguments(args));
+    if (settings === undefined && views === undefined) return yield* dispatch(programArguments(args));
     const { builtIns } = yield* CliConfig.CliConfig;
-    const clashes = outputErrors(settings.flags ?? [], flagsOfCommandLine(command, builtIns));
+    const clashes = outputErrors(settings?.flags ?? [], flagsOfCommandLine(command, builtIns));
     if (clashes.length > 0) return yield* Effect.die(new Error(clashes.join("\n")));
     const terminal = yield* Terminal;
-    const chosen = outputRun(settings.flags ?? [], args, settings.default, () => formOf(terminal.stdoutIsTerminal, terminal.environment));
+    const chosen = outputRun(settings?.flags ?? [], args, settings?.default, () => formOf(terminal.stdoutIsTerminal, terminal.environment), views);
     if (chosen.exitCode !== undefined) {
       yield* Console.error(chosen.error);
       process.exitCode = chosen.exitCode;
       return;
     }
     const { form } = chosen;
-    const presentation: Presentation = { form, ui: ui(hasColor(form, terminal.stdoutIsTerminal, terminal.environment)) };
+    const presentation: Presentation = { form, view: chosen.view, ui: ui(hasColor(form, terminal.stdoutIsTerminal, terminal.environment)) };
     return yield* Effect.provideService(dispatch(chosen.args), Presentation, presentation);
   });
   const withDocumentOutput = Effect.flatMap(Effect.service(Stdio.Stdio), (stdio) =>
@@ -492,10 +498,19 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
       else yield* writeText(humanFailure(formats.get(id), outcome.error, ui));
     });
 
-  const print = (id: string, outcome: Outcome<unknown, unknown>) =>
+  const print = (id: string, outcome: Outcome<unknown, unknown>, keep = false) =>
     Effect.gen(function* () {
-      yield* write(id, outcome);
-      process.exitCode = cliExitCode(outcome);
+      const selected = viewResult(catalog, target, id, (yield* Presentation).view, outcome);
+      let code = cliExitCode(outcome);
+      if (selected === undefined) yield* write(id, outcome);
+      else if (selected.kind === "error") {
+        yield* writeCallFailure({ kind: "invalid-input", message: selected.message });
+        code = CLI_EXIT_CODES["invalid-input"];
+      } else if (selected.kind === "failure") yield* Console.error(JSON.stringify(selected.error));
+      else if (selected.kind === "text") yield* writeDocument(selected.text);
+      else yield* writeJson(selected.value);
+      process.exitCode = code;
+      if (keep) (yield* KeepWrittenExitCode)(code);
     });
 
   // Effect ends an interrupted fiber as interrupted. The session gives the outcome of a call after an interrupt, so the
@@ -563,20 +578,16 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
           return yield* invokePages(session, id, Object.fromEntries(entries));
         }),
       );
-      const printAndKeepTheExitCode = (outcome: Outcome<unknown, unknown>) =>
-        Effect.andThen(print(id, outcome), Effect.flatMap(KeepWrittenExitCode, (keep) => Effect.sync(() => keep(cliExitCode(outcome)))));
       return keepTheOutcomeOfASessionAfterAnInterrupt(
         Effect.flatMap(Effect.result(invokeWithBindings), (settled) =>
-          settled._tag === "Failure" ? invalidInput(settled.failure) : printAndKeepTheExitCode(settled.success),
+          settled._tag === "Failure" ? invalidInput(settled.failure) : print(id, settled.success, true),
         ),
       );
     });
 
   const invoke = (id: string, input: unknown) => {
     const called = Effect.scoped(Effect.flatMap(openProvider, (provider) => invokePages(provider, id, input)));
-    const printAndKeepTheExitCode = (outcome: Outcome<unknown, unknown>) =>
-      Effect.andThen(print(id, outcome), Effect.flatMap(KeepWrittenExitCode, (keep) => Effect.sync(() => keep(cliExitCode(outcome)))));
-    return keepTheOutcomeOfASessionAfterAnInterrupt(Effect.flatMap(called, printAndKeepTheExitCode));
+    return keepTheOutcomeOfASessionAfterAnInterrupt(Effect.flatMap(called, (outcome) => print(id, outcome, true)));
   };
 
   const flagsOf = (input: JsonObject | undefined) => flagsOfBundled(cliInputSchema(input ?? { type: "object" }, types));
@@ -670,6 +681,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
             ...availability.success[index],
             usage: usageOf(id, capability.input),
             ...(result.kind === "document" ? { mediaType: result.mediaType } : {}),
+            ...viewMetadata(catalog, target, id),
             ...(aliases.length > 0 ? { aliases } : {}),
           });
         }
@@ -755,7 +767,8 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     Command.withSubcommands(watchers.map(({ watcher }) => watcher)),
   );
 
-  const { aliases, default: defaultAlias, errors: aliasErrors } = cliAliases(catalog, target);
+  const declared = cliAliases(catalog, target);
+  const { aliases, default: defaultAlias, errors: aliasErrors } = declared;
   if (aliasErrors.length > 0) throw new Error(aliasErrors.join("\n"));
   const aliasCommands = aliases.map((alias) => {
     const described = alias.kind === "event" ? catalog.events?.[alias.id] : catalog.capabilities[alias.id];
@@ -807,6 +820,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
       [...leaves, ...watchers].map(({ path, valueFlags }) => ({ path, valueFlags })),
     ),
     Command.annotate(OutputSettings, options.output),
+    Command.annotate(ViewedCommands, viewCommands(catalog, declared)),
   );
 }
 

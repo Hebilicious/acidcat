@@ -16,6 +16,7 @@ const COMMANDS: readonly (readonly string[])[] = [
   ["typecheck", "cli-filter-cases.qnt"],
   ["test", "--backend=typescript", "access-cases.qnt"],
   ["test", "--backend=typescript", "http-refresh.qnt"],
+  ["test", "--backend=typescript", "output-views.qnt"],
   ["typecheck", "facts.qnt"],
 ];
 

@@ -17,6 +17,7 @@ targets {
   ["cli"] {
     surfaces { "cli" }
     cli {
+      preferredViews { ["aircon.status.report"] { "source" } }
       aliases {
         ["status"] { capability = "aircon.status.get" }
         ["--on"] { capability = "aircon.power.set"; input { on = true } }
@@ -120,6 +121,7 @@ capabilities {
     access = "public"
     readOnly = true
     output = module.ref("Status")
+    views { ["power"] { select = "/power"; contentMediaType = "application/json" } }
     state = module.ref("Status")
     failures { ["Offline"] = module.ref("Offline") }
   }
@@ -180,6 +182,7 @@ capabilities {
   }
 
   ["aircon.status.report"] {
+    views { ["source"] { select = ""; contentMediaType = "text/plain" } }
     description = "Give the status as plain text, one setting on each line."
     audience { "cli"; "api" }
     access = "public"

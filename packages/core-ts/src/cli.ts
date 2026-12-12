@@ -48,6 +48,7 @@ import { checkCommandPaths, takenFlags } from "@acid-cat/shared-ts/cli-commands"
 export type { CliAttachmentFile } from "@acid-cat/shared-ts/cli-attachments";
 import { autoForm, filled, outputErrors, outputFlagHelp, outputRun, ui as cliUi } from "@acid-cat/shared-ts/cli-output";
 import type { OutputRun } from "@acid-cat/shared-ts/cli-output";
+import { viewCommands, viewMetadata, viewResult } from "@acid-cat/shared-ts/cli-views";
 import { MESSAGES, PROGRAM_FLAGS } from "@acid-cat/shared-ts/cli-output.generated";
 
 import { cliFormatErrors, cliLayout, cliListText } from "./cli-human.ts";
@@ -183,7 +184,8 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const taken = CLI_RESUME_FLAGS.find((flag) => isJsonObject(properties) && flag in properties);
     if (taken !== undefined) throw new Error(filled(MESSAGES.resumeProperty, { id, flag: taken }));
   }
-  const { aliases, default: defaultAlias, errors: aliasErrors } = cliAliases(catalog, target);
+  const declared = cliAliases(catalog, target);
+  const { aliases, default: defaultAlias, errors: aliasErrors } = declared;
   if (aliasErrors.length > 0) throw new Error(aliasErrors.join("\n"));
   const usageOf = (id: string): string => {
     const input = capabilityIn(catalog, id).input;
@@ -199,7 +201,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   const outputFlags = options.output?.flags ?? [];
   const flagErrors = outputErrors(outputFlags, takenFlags(catalog, aliases));
   if (flagErrors.length > 0) throw new Error(flagErrors.join("\n"));
-  const chosen: OutputRun = outputRun(outputFlags, argv, options.output?.default, () => io.output ?? "json");
+  const chosen: OutputRun = outputRun(outputFlags, argv, options.output?.default, () => io.output ?? "json", viewCommands(catalog, declared));
   const args = chosen.exitCode === undefined ? chosen.args : [];
   const output: CliForm = chosen.exitCode === undefined ? chosen.form : "json";
   const formatOf = (id: string): CliFormat | undefined => formats.find((format) => format.id === id);
@@ -233,6 +235,17 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
   const outputKind = (id: string | undefined) => cliOutputKind(id === undefined ? undefined : ownMember(catalog.capabilities, id)?.output, types);
   const writeDocument = io.write ?? io.stdout;
   const print = async (outcome: Outcome<unknown, unknown>, id?: string): Promise<number> => {
+    const selected = id === undefined || chosen.exitCode !== undefined ? undefined : viewResult(catalog, target, id, chosen.view, outcome);
+    if (selected !== undefined) {
+      if (selected.kind === "error") {
+        printFailure({ kind: "invalid-input", message: selected.message });
+        return CLI_EXIT_CODES["invalid-input"];
+      }
+      if (selected.kind === "failure") io.stderr(jsonText(selected.error));
+      else if (selected.kind === "text") writeDocument(selected.text);
+      else io.stdout(jsonText(selected.value));
+      return cliExitCode(outcome);
+    }
     const written = cliWritten(outcome, outputKind(id));
     if (written === "nothing") return cliExitCode(outcome);
     if (written === "document" && !isCallFailure(outcome) && outcome.ok && typeof outcome.value === "string") writeDocument(outcome.value);
@@ -437,6 +450,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
               ...listedAvailability(availability, id),
               usage: usageOf(id),
               ...(result.kind === "document" ? { mediaType: result.mediaType } : {}),
+              ...viewMetadata(catalog, target, id),
               ...(usages.length > 0 ? { aliases: usages } : {}),
             };
           }),

@@ -349,6 +349,13 @@ export async function assertTheFirstForwardedCallChecksTheServer(context: TestCo
   assert.deepEqual(proxy.requests, []);
   assert.equal((await aircon("aircon", "power", "set", "--on")).code, 0);
   assert.deepEqual(proxy.requests, ["GET /api/capabilities", "POST /api/capabilities/aircon.power.set"]);
+  const power = await aircon("status", "--view", "power");
+  assert.deepEqual([power.code, JSON.parse(power.stdout)], [0, true]);
+  assert.equal(proxy.requests.filter((request) => request === "POST /api/capabilities/aircon.status.get").length, 1);
+  const report = await aircon("report");
+  const json = await aircon("report", "--json");
+  assert.equal(report.code, 0);
+  assert.deepEqual([json.code, JSON.parse(json.stdout)], [0, report.stdout]);
 }
 
 const MODES = ["cool", "heat", "dry", "fan", "auto"];

@@ -34,6 +34,7 @@ mod interrupts;
 mod output;
 mod output_generated;
 mod pages;
+mod views;
 
 use filters::{WHERE, filter_list, filters, input_filter_fields};
 pub(crate) use output::filled;
@@ -46,6 +47,7 @@ pub use human::{CliFormats, CliUi, OutputForm, output_form};
 use human::{Formatted, aligned, output_color};
 pub use output::{CliOutput, OutputDefault, OutputKind, Written, output_kind, written};
 pub use pages::{PageStep, Pages, after_page, first_page, pages};
+use views::{Projection, View};
 
 pub use crate::facts_generated::exit;
 use crate::facts_generated::{
@@ -701,6 +703,10 @@ pub async fn run_cli<C: Send + Sync + 'static>(
             .collect()
     };
     let result: Result<i32, UsageError> = async {
+        let explicit_json = output::program_arguments(args)
+            .iter()
+            .take_while(|word| *word != "--")
+            .any(|word| word == "--json");
         let (form, args) = match &options.output {
             None => (OutputForm::Json, output::program_arguments(args).to_vec()),
             Some(output) => output
@@ -710,6 +716,8 @@ pub async fn run_cli<C: Send + Sync + 'static>(
         let printer = Printer {
             form,
             catalog: &catalog,
+            preferred_views: &catalog["targets"][&options.target]["options"]["cli"]["preferredViews"],
+            explicit_json,
             formats,
             ui: CliUi::new(options.color.unwrap_or(false)),
             pretty: options.pretty.unwrap_or(false),
@@ -808,6 +816,12 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     if let OutputKind::Document(media_type) = printer.output_kind(id) {
                         item.insert("mediaType".into(), json!(media_type));
                     }
+                    if let Some(views) = entry.get("views") {
+                        item.insert("views".into(), views.clone());
+                        if let Some(names) = printer.preferred_views.get(id) {
+                            item.insert("preferredViews".into(), names.clone());
+                        }
+                    }
                     let usages = alias_usages(AliasKind::Capability, id);
                     if !usages.is_empty() {
                         item.insert("aliases".into(), json!(usages));
@@ -864,7 +878,8 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     );
                     return Ok(printer.call_failure(io, &failure));
                 }
-                let text = json_text(args.get(2), io)?;
+                let (view, inputs) = printer.view_args(id, &args[2..])?;
+                let text = json_text(inputs.first(), io)?;
                 let Ok(input) = serde_json::from_str::<Value>(&text) else {
                     // Text that is not JSON is invalid input, but cancelled and unavailable come first.
                     let failure = if io.cancel.is_cancelled() {
@@ -875,7 +890,7 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     return Ok(printer.call_failure(io, &failure));
                 };
                 let outcome = invoke_pages(provider, &catalog, id, input, &io.cancel).await;
-                Ok(printer.outcome(io, id, &outcome))
+                Ok(printer.outcome(io, id, &outcome, view))
             }
             Some("watch") => {
                 watch(
@@ -958,10 +973,11 @@ pub async fn run_cli<C: Send + Sync + 'static>(
                     (io.stdout)(&help(&usage_of(id), description_of(&entry), Some(&schema)));
                     return Ok(exit::VALUE);
                 }
-                let input = parse_flags(flags, &schema, io, &session, Some(id)).await?;
+                let (view, flags) = printer.view_args(id, flags)?;
+                let input = parse_flags(&flags, &schema, io, &session, Some(id)).await?;
                 let outcome =
                     invoke_pages(provider, &catalog, id, Value::Object(input), &io.cancel).await;
-                Ok(printer.outcome(io, id, &outcome))
+                Ok(printer.outcome(io, id, &outcome, view))
             }
         }
     }
@@ -1102,7 +1118,8 @@ async fn run_alias<C: Send + Sync + 'static>(
     }
     let schema = schema.unwrap_or_else(no_flags);
     let is_event = alias.kind == AliasKind::Event;
-    let args = flags_and_values(alias.kind, &alias.arguments, &schema, args)?;
+    let (view, inputs) = printer.view_args(&alias.id, args)?;
+    let args = flags_and_values(alias.kind, &alias.arguments, &schema, &inputs)?;
     let Resume {
         flags: args,
         cursor,
@@ -1145,7 +1162,7 @@ async fn run_alias<C: Send + Sync + 'static>(
     match alias.kind {
         AliasKind::Capability => {
             let outcome = invoke_pages(provider, catalog, &alias.id, input, &io.cancel).await;
-            Ok(printer.outcome(io, &alias.id, &outcome))
+            Ok(printer.outcome(io, &alias.id, &outcome, view))
         }
         AliasKind::Event => {
             Ok(follow(provider, printer, &alias.id, input, cursor, max_age_ms, io).await)
@@ -1245,6 +1262,8 @@ async fn follow(
 struct Printer<'a> {
     form: OutputForm,
     catalog: &'a Value,
+    preferred_views: &'a Value,
+    explicit_json: bool,
     formats: &'a CliFormats,
     ui: CliUi,
     pretty: bool,
@@ -1272,7 +1291,29 @@ impl Printer<'_> {
         output_kind(self.catalog["capabilities"][id].get("output"), types)
     }
 
-    fn outcome(&self, io: &mut CliIo, id: &str, outcome: &Outcome) -> i32 {
+    fn outcome(&self, io: &mut CliIo, id: &str, outcome: &Outcome, view: View<'_>) -> i32 {
+        match outcome {
+            Outcome::Value(value) => match view.project(value) {
+                Ok(Some(projection)) => {
+                    match projection {
+                        Projection::Text(text) => (io.write)(text),
+                        Projection::Json(value) => (io.stdout)(&self.json(value)),
+                    }
+                    return exit::VALUE;
+                }
+                Ok(None) => {}
+                Err(failure) => return self.call_failure(io, &failure),
+            },
+            Outcome::Failure(error) if !matches!(view, View::Standard) => {
+                if matches!(view, View::Json) {
+                    (io.stdout)(&self.json(error));
+                } else {
+                    (io.stderr)(&self.json(error));
+                }
+                return exit::FAILURE;
+            }
+            _ => {}
+        }
         match (written(outcome, &self.output_kind(id)), outcome) {
             (Written::Nothing, _) => return exit::VALUE,
             (Written::Document, Outcome::Value(Value::String(text))) => {

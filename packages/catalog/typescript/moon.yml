@@ -14,10 +14,10 @@ tasks:
     description: "Rebuild the example catalogs and the shared test catalogs, byte for byte."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*.ts", "examples/**/*.ts", "test/**/*.ts", "examples/**/*.acidcat.json", "/packages/catalog/testdata/**/*"]
+    inputs: ["/packages/spec-ts/src/**/*.ts", "src/**/*.ts", "examples/**/*.ts", "test/**/*.ts", "examples/**/*.acidcat.json", "/packages/catalog/testdata/**/*"]
 
   typecheck:
     description: "Type-check the sources, tests and examples."
     command: "tsc"
     args: ["-p", "."]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "examples/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]
+    inputs: ["/packages/spec-ts/src/**/*.ts", "src/**/*.ts", "test/**/*.ts", "examples/**/*.ts", "tsconfig.json", "/tsconfig.base.json"]

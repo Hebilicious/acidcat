@@ -9,7 +9,7 @@ const isObject = (value: unknown): value is JsonObject => value !== null && type
 
 const CATALOG_ORDER = ["acidcat", "title", "description", "targets", "scopes", "$defs", "capabilities", "events"];
 const TARGET_ORDER = ["surfaces", "description", "options"];
-const CAPABILITY_ORDER = ["description", "audience", "access", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state"];
+const CAPABILITY_ORDER = ["description", "audience", "access", "input", "output", "views", "failures", "readOnly", "destructive", "idempotent", "state"];
 const EVENT_ORDER = ["description", "audience", "access", "input", "payload"];
 
 export function canonicalText(catalog: unknown): string {

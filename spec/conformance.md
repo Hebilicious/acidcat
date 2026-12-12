@@ -65,6 +65,7 @@ For a language surface, "the form that the surface defines" is the form of its m
 | `fixture.raw` | Returns its input. The input schema has no top-level `properties` member. Only the `cli` target can use it |
 | `fixture.note` | Returns its input. The input schema is a `$ref` to the type `Note`, with a `description` beside it. Only the `cli` target can use it |
 | `fixture.document` | Returns the `text` of its input. Its output schema is a [document output](surfaces/cli.md#documents) with the media type `text/plain`. It is read-only. Only the `cli` target can use it |
+| `fixture.format` | Replaces tabs in `text` with two spaces. Returns `changed` with the path (default `-`) if the text changed, or an empty array. Includes formatted `text` only when `path` is absent and `check` is false or absent. Path `refuse` gives `Refused`. The CLI prefers `source` then `quoted` for `/text`. The views `paths` and `first` select `/changed` and `/changed/0`. HTTP and MCP return the full value. |
 | `fixture.read` | Returns its input. Its `text` is a [document input](surfaces/cli.md#standard-input) with the media type `text/plain`, and its `data` is an object. It is read-only. Only the `cli` target can use it |
 | `fixture.pages` | Returns the page of the items `{ "n": 1, "note": null, "parity": "odd", "tags": [] }` to `{ "n": <count>, "note": ..., "parity": ..., "tags": [...] }` that match the [filters](extensions/filters.md) of `where`, after the cursor: with a cursor `c`, the page starts after `n = c`. `note` is `"four"` when `n` is a multiple of 4 and `null` otherwise. `parity` is `"even"` or `"odd"`. `tags` holds `"three"` when `n` is a multiple of 3 and `"five"` when `n` is a multiple of 5, in that order. A page has `limit` items, from 1 to 10, and 10 when the input has no `limit`. Its `nextCursor` is `String(n)` of its last item, or `null` on the last page. `where` has the schema that the catalog libraries write for the item schema. `count` is an integer from 0 to 100 with `x-mcp-header` `"Count"`. It is a [page output](surfaces/cli.md#pages). It is read-only. The `app` target cannot use it |
 | `fixture.repeat` | Returns its input. Its required `items` property is an array of strings. Only the `cli` target can use it |
@@ -82,7 +83,7 @@ For a language surface, "the form that the surface defines" is the form of its m
 | `fixture.echoes` | Gives one occurrence whose data is its input, then is complete. The input schema has no top-level `properties` member. Only the `cli` target can use it |
 | `fixture.secret` | Only the `app` target can use it. It never gives an occurrence |
 
-The `cli` target has twenty-four [aliases](surfaces/cli.md#aliases). Its default alias is `quick`. The group `notes` has a one-word alias and two two-word aliases. The group `shout` has only a two-word alias. The alias `fixture` is the prefix default of the shared prefix `fixture`. The aliases `fmt`, `review`, `review record`, `pick`, `steps`, `ticks-to`, `page` and `read` take [positional arguments](surfaces/cli.md#positional-arguments):
+The `cli` target has twenty-five [aliases](surfaces/cli.md#aliases). Its default alias is `quick`. The group `notes` has a one-word alias and two two-word aliases. The group `shout` has only a two-word alias. The alias `fixture` is the prefix default of the shared prefix `fixture`. The aliases `fmt`, `review`, `review record`, `pick`, `steps`, `ticks-to`, `page`, `format` and `read` take [positional arguments](surfaces/cli.md#positional-arguments):
 
 | Alias | Capability | Fixed input | Positional arguments |
 | --- | --- | --- | --- |
@@ -108,6 +109,7 @@ The `cli` target has twenty-four [aliases](surfaces/cli.md#aliases). Its default
 | `steps` | `fixture.flags` | `{ "mode": "fast" }` | `steps`, a repeated argument |
 | `ticks-to` | The event `fixture.ticks` | None | `count` |
 | `page` | `fixture.document` | None | `text` |
+| `format` | `fixture.format` | None | `text` |
 | `read` | `fixture.read` | None | `text` |
 | `pages` | `fixture.pages` | None | None |
 

@@ -2,6 +2,10 @@
 
 The AcidCat catalog module for [Pkl](https://pkl-lang.org), published as the Pkl package `package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog`. The module checks the catalog rules while you write. Render the catalog to JSON with `pkl eval`, then put it in [canonical form](../../../spec/catalog.md#canonical-form) with `acid-cat format --write`.
 
+## Output views
+
+Use `views { ["power"] { select = "/power"; contentMediaType = "application/json" } }` on a capability whose output has a `power` property. Put the ordered names in `options.cli.preferredViews` for the capability id to select a view by default. Run `acid-cat check` to check the [paths and media types](../../../spec/catalog.md#output-views).
+
 ## Access
 
 Set `scopes { "admin" }` and use `access = "admin"` for protected operations. See [Access](../../../spec/catalog.md#access) for the expression rules.

@@ -121,6 +121,15 @@
       "description": "The settings of the CLI surface. See spec/surfaces/cli.md#aliases.",
       "type": "object",
       "properties": {
+        "preferredViews": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
         "aliases": {
           "type": "object",
           "propertyNames": {
@@ -229,6 +238,20 @@
         },
         "output": {
           "$ref": "#/$defs/schema"
+        },
+        "views": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["select", "contentMediaType"],
+            "properties": {
+              "select": { "type": "string" },
+              "contentMediaType": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
         },
         "failures": {
           "type": "object",

@@ -362,6 +362,12 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
     expectEqual(textOf(result), { text: "hello" }, "text content");
   });
 
+  await checks.run("output views keep the entire tool result", `${RULE}#tools`, async (signal) => {
+    const result = await call(signal, "fixture.format", { text: "\t" });
+    const report = { changed: ["-"], text: "  " };
+    expectEqual(result.structuredContent, report, "structuredContent");
+    expectEqual(textOf(result), report, "text content");
+  });
   await checks.run("a page output answers one page with its next cursor", "spec/extensions/pagination.md", async (signal) => {
     const result = await call(signal, "fixture.pages", { count: 25 });
     expectEqual(result.structuredContent, { items: pageItems(1, 10), nextCursor: "10" }, "structuredContent");

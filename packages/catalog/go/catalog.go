@@ -32,6 +32,7 @@ type Capability struct {
 	Input Schema
 	// Output describes a successful call's value. Nil means null.
 	Output Schema
+	Views  map[string]OutputView
 	// Failures are keyed by tag.
 	Failures map[string]Schema
 	// ReadOnly is true when a call changes nothing anyone can observe. A hint for clients.
@@ -286,6 +287,7 @@ func (c *Catalog) Event(id string, event Event) *Catalog {
 func (c *Catalog) Validate() []string {
 	problems := append([]string{}, c.duplicates...)
 	for _, t := range c.targets {
+		problems = append(problems, c.preferenceProblems(t)...)
 		if !namePattern.MatchString(t.name) {
 			problems = append(problems, fmt.Sprintf("the target name %s is malformed", t.name))
 		}
@@ -316,6 +318,7 @@ func (c *Catalog) Validate() []string {
 	for _, entry := range c.capabilities {
 		id, capability := entry.name, entry.value
 		problems = append(problems, c.entryProblems(id, capability.Description, capability.Audience, capability.Input)...)
+		problems = append(problems, c.viewProblems(id, capability)...)
 		schemas := []Schema{capability.Input, capability.Output, capability.State}
 		for _, tag := range sortedKeys(capability.Failures) {
 			schemas = append(schemas, capability.Failures[tag])
@@ -421,6 +424,13 @@ func (c *Catalog) Render() (string, error) {
 			if schema != nil {
 				out[key] = schema
 			}
+		}
+		if capability.Views != nil {
+			views := map[string]any{}
+			for name, view := range capability.Views {
+				views[name] = Schema{"select": view.Select, "contentMediaType": view.ContentMediaType}
+			}
+			out["views"] = views
 		}
 		if len(capability.Failures) > 0 {
 			out["failures"] = capability.Failures

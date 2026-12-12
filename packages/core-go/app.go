@@ -13,6 +13,7 @@ import (
 )
 
 type Target = catalog.Target
+type OutputView = catalog.OutputView
 
 type Call[C, F any] struct {
 	context     C
@@ -116,6 +117,7 @@ type CapabilityDefinition[C any] struct {
 	finishAfterCancel bool
 	input             map[string]any
 	output            map[string]any
+	views             map[string]OutputView
 	failures          map[string]map[string]any
 	types             derivedTypeSlots
 	problems          []string
@@ -249,6 +251,11 @@ func (c *Capability[C, I, O, F]) OutputSchema(schema map[string]any) *Capability
 	c.def.output = DeepCopyMap(schema)
 	c.def.types.output = nil
 	c.def.derived.output = false
+	return c
+}
+
+func (c *Capability[C, I, O, F]) Views(views map[string]OutputView) *Capability[C, I, O, F] {
+	c.def.views = views
 	return c
 }
 
@@ -905,6 +912,7 @@ func (a *App[C]) Build() (*Application[C], error) {
 			Access:      c.access,
 			Input:       c.input,
 			Output:      c.output,
+			Views:       c.views,
 			Failures:    failures,
 			ReadOnly:    c.readOnly,
 			Destructive: c.destructive,

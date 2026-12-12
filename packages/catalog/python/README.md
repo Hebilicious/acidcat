@@ -2,6 +2,10 @@
 
 The AcidCat catalog library for Python, published on PyPI as `acid-cat-catalog`. Build a catalog in code and write it in [canonical form](../../../spec/catalog.md#canonical-form). The library uses only the standard library. Use it at build time to write `acidcat.catalog.json`.
 
+## Output views
+
+Use `views={"power": {"select": "/power", "contentMediaType": "application/json"}}` on a capability whose output has a `power` property. Put the ordered names in `options.cli.preferredViews` for the capability id to select a view by default. Run `acid-cat check` to check the [paths and media types](../../../spec/catalog.md#output-views).
+
 ## Access
 
 Pass `scopes` to the catalog constructor and `access` to each capability and event. See [Access](../../../spec/catalog.md#access) for the expression rules.

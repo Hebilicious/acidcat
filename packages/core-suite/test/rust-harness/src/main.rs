@@ -1,4 +1,6 @@
 mod catalog;
+#[path = "../../../../core-rust/examples/fixture/format.rs"]
+mod format;
 
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -260,6 +262,16 @@ async fn main() {
                     hold(call, &key).await;
                     Ok(catalog::FixtureFinishOutput { key })
                 }),
+        )
+        .capability(
+            catalog::fixture_format::<State>().run(|input, _| async move {
+                match format::format_source(input.text, input.path, input.check) {
+                    Ok((changed, text)) => Ok(catalog::FixtureFormatOutput { changed, text }),
+                    Err(reason) => fail(FailureRefused::Refused {
+                        reason: reason.into(),
+                    }),
+                }
+            }),
         )
         .capability(catalog::fixture_note::<State>().run(|input, _| async move { Ok(input) }))
         .capability(

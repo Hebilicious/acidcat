@@ -192,6 +192,7 @@ const metadataCalls = (id: string, metadata: JsonObject): string[] =>
   collectMetadataCalls(id, "rust", metadata, {
     access: (value) => `.access(${jsonMacro(value, "        ")})`,
     audience: (targets) => `.audience([${targets.map((target) => rustString(target)).join(", ")}])`,
+    views: (value) => `.views(${jsonMacro(value, "        ")})`,
     readOnly: () => ".read_only()",
     destructive: (value) => `.destructive(${value})`,
     idempotent: (value) => `.idempotent(${value})`,

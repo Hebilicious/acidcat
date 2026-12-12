@@ -16,7 +16,9 @@ targets {
   ["cli"] {
     surfaces { "cli" }
     cli {
+      preferredViews { ["fixture.format"] { "source"; "quoted" } }
       aliases {
+        ["format"] { capability = "fixture.format"; arguments { "text" } }
         ["say"] { capability = "fixture.echo" }
         ["--hello"] { capability = "fixture.echo"; input { text = "hello" } }
         ["quick"] { capability = "fixture.flags"; input { mode = "fast" } }
@@ -248,6 +250,34 @@ capabilities {
     audience { "cli" }
     input { type = "object" }
     output { type = "object" }
+  }
+  ["fixture.format"] {
+    description = "Replace tabs with two spaces in source text."
+    audience { "cli"; "mcp"; "api" }
+    input {
+      type = "object"
+      required { "text" }
+      properties {
+        text { type = "string"; contentMediaType = "text/plain" }
+        path { type = "string" }
+        check { type = "boolean" }
+      }
+    }
+    output {
+      type = "object"
+      required { "changed" }
+      properties {
+        changed { type = "array"; items { type = "string" } }
+        text { type = "string" }
+      }
+    }
+    views {
+      ["source"] { select = "/text"; contentMediaType = "text/plain" }
+      ["quoted"] { select = "/text"; contentMediaType = "application/json" }
+      ["paths"] { select = "/changed"; contentMediaType = "application/json" }
+      ["first"] { select = "/changed/0"; contentMediaType = "text/plain" }
+    }
+    failures = module.capabilities["fixture.refuse"].failures
   }
   ["fixture.document"] {
     description = "Return the input text as a plain-text document."

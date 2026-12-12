@@ -14,12 +14,13 @@ const CATALOG_ORDER: [&str; 8] = [
     "events",
 ];
 const TARGET_ORDER: [&str; 3] = ["surfaces", "description", "options"];
-const CAPABILITY_ORDER: [&str; 10] = [
+const CAPABILITY_ORDER: [&str; 11] = [
     "description",
     "audience",
     "access",
     "input",
     "output",
+    "views",
     "failures",
     "readOnly",
     "destructive",
