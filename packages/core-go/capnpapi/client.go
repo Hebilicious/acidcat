@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"reflect"
 	"sync"
 
 	capnp "capnproto.org/go/capnp/v3"
@@ -174,13 +175,17 @@ func (a *ActiveCall) release() {
 }
 
 func (a *ActiveCall) Wait(ctx context.Context) acidcat.Outcome {
+	return a.waitInto(nil)
+}
+
+func (a *ActiveCall) waitInto(dst any) acidcat.Outcome {
 	defer a.release()
 	res, err := a.waitFut.Struct()
 	if err != nil {
 		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
 	}
 	if a.typed != nil {
-		return a.typed.readOutcome(capnp.Struct(res))
+		return a.typed.readOutcome(capnp.Struct(res), dst)
 	}
 	out, err := res.Outcome()
 	if err != nil {
@@ -268,12 +273,33 @@ func (c *Client) StartCall(id string, input any) (*ActiveCall, error) {
 }
 
 func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outcome {
+	return c.invoke(ctx, id, input, nil)
+}
+
+func (c *Client) InvokeInto(ctx context.Context, id string, input, dst any) acidcat.Outcome {
+	if v := reflect.ValueOf(dst); v.Kind() != reflect.Pointer || v.IsNil() {
+		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInvalidInput, "Expected an output pointer."))
+	}
+	out := c.invoke(ctx, id, input, dst)
+	if out.Kind == acidcat.OutcomeValue && out.Value != dst {
+		target := reflect.ValueOf(dst).Elem()
+		decoded := reflect.New(target.Type())
+		if err := acidcat.Decode(out.Value, decoded.Interface()); err != nil {
+			return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+		}
+		target.Set(decoded.Elem())
+		out.Value = dst
+	}
+	return out
+}
+
+func (c *Client) invoke(ctx context.Context, id string, input, dst any) acidcat.Outcome {
 	if ctx.Err() != nil {
 		return acidcat.CallFailureOutcome(acidcat.CancelledCallFailure())
 	}
 	if ctx.Done() == nil && c.bindings != nil {
 		if m := c.bindings.find("invoke", id); m != nil {
-			return c.invokeTyped(ctx, m, input)
+			return c.invokeTyped(ctx, m, input, dst)
 		}
 	}
 	active, err := c.StartCall(id, input)
@@ -287,7 +313,7 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 		_ = active.Cancel(context.Background())
 	})
 	defer stop()
-	return active.Wait(context.Background())
+	return active.waitInto(dst)
 }
 
 type clientEventSink struct {

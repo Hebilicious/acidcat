@@ -4,13 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,11 +44,22 @@ func shipments(n int) (shipmentList, *parcelpb.ShipmentList) {
 	return list, pb
 }
 
-func connectShipments(tb testing.TB, list *parcelpb.ShipmentList) (*httptest.Server, func(context.Context) *parcelpb.ShipmentList) {
+type parcelAuthKey struct{}
+
+func connectShipments(tb testing.TB, list *parcelpb.ShipmentList, session bool) (*httptest.Server, func(context.Context) *parcelpb.ShipmentList) {
 	const route = "/parcel.v1.ParcelService/ListShipments"
 	handler := connect.NewUnaryHandler(route, func(ctx context.Context, req *connect.Request[parcelpb.GetSorterStatusRequest]) (*connect.Response[parcelpb.ShipmentList], error) {
-		if req.Header().Get("Authorization") != "Bearer "+parcelToken {
-			return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid bearer"))
+		var authenticated *atomic.Bool
+		if session {
+			authenticated = ctx.Value(parcelAuthKey{}).(*atomic.Bool)
+		}
+		if !session || !authenticated.Load() {
+			if req.Header().Get("Authorization") != "Bearer "+parcelToken {
+				return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid bearer"))
+			}
+			if session {
+				authenticated.Store(true)
+			}
 		}
 		if req.Msg.Uid == "" {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("empty uid"))
@@ -64,14 +76,23 @@ func connectShipments(tb testing.TB, list *parcelpb.ShipmentList) (*httptest.Ser
 		return connect.NewResponse(list), nil
 	})
 	s := httptest.NewUnstartedServer(handler)
+	if session {
+		s.Config.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
+			return context.WithValue(ctx, parcelAuthKey{}, new(atomic.Bool))
+		}
+	}
 	s.EnableHTTP2 = true
 	s.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	s.StartTLS()
 	tb.Cleanup(s.Close)
 	client := connect.NewClient[parcelpb.GetSorterStatusRequest, parcelpb.ShipmentList](s.Client(), s.URL+route, connect.WithAcceptCompression("gzip", nil, nil))
+	first := true
 	return s, func(ctx context.Context) *parcelpb.ShipmentList {
 		req := connect.NewRequest(&parcelpb.GetSorterStatusRequest{Uid: "hub"})
-		req.Header().Set("Authorization", "Bearer "+parcelToken)
+		if first || !session {
+			req.Header().Set("Authorization", "Bearer "+parcelToken)
+			first = false
+		}
 		res, err := client.CallUnary(ctx, req)
 		if err != nil {
 			tb.Fatal(err)
@@ -89,10 +110,14 @@ func gateShipments(tb testing.TB, cert *httptest.Server, list shipmentList) *cap
 	if err != nil {
 		tb.Fatal(err)
 	}
-	app, err := acidcat.NewApp[struct{}]().Title("Parcel").Target("api", "capnp").Capability(
+	appBuilder := acidcat.NewApp[struct{}]().Title("Parcel").Target("api", "capnp").Capability(
 		acidcat.NewCapability[struct{}, sorterStatusGetInput, shipmentList, acidcat.NoFailure]("shipment.list", "List shipments for a sorter.").Audience("api").Run(func(ctx context.Context, _ sorterStatusGetInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (shipmentList, error) {
 			return list, ctx.Err()
-		})).Build()
+		}))
+	appBuilder.Capability(acidcat.NewCapability[struct{}, shipmentRouteInput, sorterStatusGetInput, acidcat.NoFailure]("shipment.route", "Route a shipment to its destination.").Audience("api").Run(func(_ context.Context, in shipmentRouteInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (sorterStatusGetInput, error) {
+		return sorterStatusGetInput{UID: fmt.Sprint(in.Shipment.DistanceKm)}, nil
+	}))
+	app, err := appBuilder.Build()
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -122,29 +147,28 @@ func gateShipments(tb testing.TB, cert *httptest.Server, list shipmentList) *cap
 
 func BenchmarkGate(b *testing.B) {
 	for _, n := range []int{1, 64} {
-		for _, name := range []string{"Connect", "AcidCat"} {
+		for _, name := range []string{"Connect", "ConnectSession", "AcidCat"} {
 			b.Run(fmt.Sprintf("%s/%d", name, n), func(b *testing.B) {
 				list, pb := shipments(n)
-				server, call := connectShipments(b, pb)
+				server, call := connectShipments(b, pb, name == "ConnectSession")
 				var run func(context.Context)
-				if name == "Connect" {
+				if name != "AcidCat" {
 					if !proto.Equal(call(b.Context()), pb) {
 						b.Fatal("wrong Connect response")
 					}
 					run = func(ctx context.Context) { call(ctx) }
 				} else {
 					client := gateShipments(b, server, list)
-					invoke := func(ctx context.Context) any {
-						out := client.Invoke(ctx, "shipment.list", sorterStatusGetInput{UID: "hub"})
+					invoke := func(ctx context.Context) shipmentList {
+						var result shipmentList
+						out := client.InvokeInto(ctx, "shipment.list", sorterStatusGetInput{UID: "hub"}, &result)
 						if out.Kind != acidcat.OutcomeValue {
 							b.Fatal(out.CallFailure)
 						}
-						return out.Value
+						return result
 					}
-					raw, err := json.Marshal(invoke(b.Context()))
-					var got shipmentList
-					if err != nil || json.Unmarshal(raw, &got) != nil || !reflect.DeepEqual(got, list) {
-						b.Fatalf("wrong typed response: %s", raw)
+					if got := invoke(b.Context()); !reflect.DeepEqual(got, list) {
+						b.Fatalf("wrong typed response: %+v", got)
 					}
 					run = func(ctx context.Context) { invoke(ctx) }
 				}
@@ -155,6 +179,40 @@ func BenchmarkGate(b *testing.B) {
 					cancel()
 				}
 			})
+		}
+	}
+}
+
+func TestGateRecords(t *testing.T) {
+	list, pb := shipments(64)
+	server, _ := connectShipments(t, pb, false)
+	list.Items[63].DistanceKm = 1<<54 + 1
+	client := gateShipments(t, server, list)
+	route := sampleShipmentJSON
+	route.Shipment.DistanceKm = 1<<54 + 1
+	var routed sorterStatusGetInput
+	if out := client.InvokeInto(t.Context(), "shipment.route", route, &routed); out.Kind != acidcat.OutcomeValue || routed.UID != fmt.Sprint(route.Shipment.DistanceKm) {
+		t.Fatalf("lost nested input: %+v %+v", out, routed)
+	}
+	route.Shipment.Packaging = "invalid"
+	if out := client.Invoke(t.Context(), "shipment.route", route); out.CallFailure == nil || out.CallFailure.Kind != acidcat.KindInvalidInput {
+		t.Fatalf("invalid nested enum: %+v", out)
+	}
+	var got shipmentList
+	invoke := func(uid string) acidcat.Outcome {
+		return client.InvokeInto(t.Context(), "shipment.list", sorterStatusGetInput{UID: uid}, &got)
+	}
+	if out := invoke("hub"); out.Kind != acidcat.OutcomeValue || out.Value != &got || !reflect.DeepEqual(got, list) {
+		t.Fatalf("lost typed values: %+v", out)
+	}
+	if out := invoke(""); out.CallFailure == nil || out.CallFailure.Kind != acidcat.KindInvalidInput {
+		t.Fatalf("invalid input: %+v", out)
+	}
+	for _, bad := range []shipmentList{{}, {Items: []shipmentJSON{{Packaging: "invalid"}}}} {
+		invalid := gateShipments(t, server, bad)
+		out := invalid.InvokeInto(context.Background(), "shipment.list", sorterStatusGetInput{UID: "hub"}, &got)
+		if out.CallFailure == nil || out.CallFailure.Kind != acidcat.KindInternal || !reflect.DeepEqual(got, list) {
+			t.Fatalf("invalid output: %+v", out)
 		}
 	}
 }

@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/record"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -663,7 +665,7 @@ func audienceContains(raw any, target string) bool {
 
 type Validator struct {
 	compiled *jsonschema.Schema
-	accept   func(any) bool
+	accept   resultTest
 }
 
 func NewValidator(schema map[string]any, types map[string]map[string]any) (*Validator, error) {
@@ -700,11 +702,13 @@ func buildValidator(schema map[string]any, types map[string]map[string]any, resu
 	}
 	root, _ := normalized.(map[string]any)
 	defs, _ := root["$defs"].(map[string]any)
-	return &Validator{compiled: compiled, accept: resultCheck(root, defs, map[string]func(any) bool{})}, nil
+	return &Validator{compiled: compiled, accept: resultCheck(root, defs, map[string]resultTest{})}, nil
 }
 
-func resultCheck(schema, defs map[string]any, refs map[string]func(any) bool) func(any) bool {
-	if name, ok := ReferenceName(schema); ok && len(schema) == 1 {
+type resultTest func(reflect.Value) bool
+
+func resultCheck(schema, defs map[string]any, refs map[string]resultTest) resultTest {
+	if name, ok := ReferenceName(schema); ok && (len(schema) == 1 || len(schema) == 2 && schema["$defs"] != nil) {
 		if !isTypeName(name) {
 			return nil
 		}
@@ -716,25 +720,93 @@ func resultCheck(schema, defs map[string]any, refs map[string]func(any) bool) fu
 		refs[name] = resultCheck(child, defs, refs)
 		return refs[name]
 	}
+	if schema["type"] == "array" {
+		for k := range schema {
+			switch k {
+			case "type", "items", "$defs", "minItems", "maxItems":
+			default:
+				return nil
+			}
+		}
+		items, _ := schema["items"].(map[string]any)
+		check := resultCheck(items, defs, refs)
+		if check == nil {
+			return nil
+		}
+		minLen, maxLen := 0, math.MaxInt
+		for k, dst := range map[string]*int{"minItems": &minLen, "maxItems": &maxLen} {
+			if raw, ok := schema[k]; ok {
+				n, err := strconv.Atoi(fmt.Sprint(raw))
+				if err != nil {
+					return nil
+				}
+				*dst = n
+			}
+		}
+		return func(v reflect.Value) bool {
+			if v.Kind() != reflect.Slice || v.IsNil() || v.Len() < minLen || v.Len() > maxLen {
+				return false
+			}
+			for i := range v.Len() {
+				x := v.Index(i)
+				if x.Kind() == reflect.Interface {
+					x = x.Elem()
+				}
+				if !check(x) {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	if schema["type"] == "string" && len(schema) == 2 {
+		if raw, ok := schema["minLength"]; ok {
+			n, err := strconv.Atoi(fmt.Sprint(raw))
+			if err != nil {
+				return nil
+			}
+			return func(v reflect.Value) bool {
+				return v.Kind() == reflect.String && utf8.ValidString(v.String()) && utf8.RuneCountInString(v.String()) >= n
+			}
+		}
+		if enum, ok := schema["enum"].([]any); ok {
+			return func(v reflect.Value) bool {
+				return v.Kind() == reflect.String && slices.Contains(enum, any(v.String()))
+			}
+		}
+	}
 	if len(schema) == 1 {
 		switch schema["type"] {
 		case "boolean":
-			return func(v any) bool { _, ok := v.(bool); return ok }
+			return func(v reflect.Value) bool { return v.Kind() == reflect.Bool }
 		case "string":
-			return func(v any) bool { _, ok := v.(string); return ok }
+			return func(v reflect.Value) bool { return v.Kind() == reflect.String && utf8.ValidString(v.String()) }
 		case "number", "integer":
 			integer := schema["type"] == "integer"
-			return func(v any) bool {
-				x, ok := v.(float64)
-				return ok && !math.IsNaN(x) && !math.IsInf(x, 0) && (!integer || x == math.Trunc(x))
+			return func(v reflect.Value) bool {
+				if v.Kind() >= reflect.Int && v.Kind() <= reflect.Int64 {
+					return true
+				}
+				if v.Kind() != reflect.Float64 {
+					return false
+				}
+				x := v.Float()
+				return !math.IsNaN(x) && !math.IsInf(x, 0) && (!integer || x == math.Trunc(x))
 			}
 		}
 	}
 	if schema["type"] != "object" {
 		return nil
 	}
+	closed := false
 	for k := range schema {
 		switch k {
+		case "additionalProperties":
+			allow, ok := schema[k].(bool)
+			if !ok {
+				return nil
+			}
+			closed = !allow
 		case "title", "type", "properties", "required", "$defs":
 		default:
 			return nil
@@ -751,7 +823,7 @@ func resultCheck(schema, defs map[string]any, refs map[string]func(any) bool) fu
 	type property struct {
 		name     string
 		required bool
-		accept   func(any) bool
+		accept   resultTest
 	}
 	fields := make([]property, 0, len(properties))
 	for name, raw := range properties {
@@ -762,21 +834,47 @@ func resultCheck(schema, defs map[string]any, refs map[string]func(any) bool) fu
 		}
 		fields = append(fields, property{name, slices.Contains(required, any(name)), check})
 	}
-	return func(v any) bool {
-		obj, ok := v.(map[string]any)
-		if !ok {
+	return func(v reflect.Value) bool {
+		var index map[string]int
+		var obj map[string]any
+		switch v.Kind() {
+		case reflect.Struct:
+			index = record.Fields(v.Type())
+			if index == nil {
+				return false
+			}
+		case reflect.Map:
+			obj, _ = v.Interface().(map[string]any)
+			if obj == nil {
+				return false
+			}
+		default:
 			return false
 		}
+		count := 0
 		for _, f := range fields {
-			x, present := obj[f.name]
+			var x reflect.Value
+			var present bool
+			if index != nil {
+				var i int
+				i, present = index[f.name]
+				if present {
+					x = v.Field(i)
+				}
+			} else {
+				var raw any
+				raw, present = obj[f.name]
+				x = reflect.ValueOf(raw)
+			}
 			if !present && !f.required {
 				continue
 			}
 			if !present || !f.accept(x) {
 				return false
 			}
+			count++
 		}
-		return true
+		return !closed || count == len(index)+len(obj)
 	}
 }
 
@@ -859,9 +957,13 @@ func (v *Validator) Issues(value any) string {
 	if v == nil || v.compiled == nil {
 		return ""
 	}
-	if v.accept != nil && v.accept(value) {
+	if v.accept != nil && v.accept(reflect.ValueOf(value)) {
 		return ""
 	}
+	return v.validate(value)
+}
+
+func (v *Validator) validate(value any) string {
 	err := v.compiled.Validate(value)
 	if err == nil {
 		return ""

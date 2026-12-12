@@ -250,7 +250,7 @@ go -C core-go run . -- --off
 
 ## Serve Cap'n Proto
 
-Set `BearerToken` on the client for Gate authentication. For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeGate` in the server and dial options. With generated bindings, `Invoke` uses one RPC when `ctx.Done()` is nil. A cancellable context or `StartCall` keeps the call handle. A subscription can receive up to 32 queued events per delivery.
+Set `BearerToken` on the client for Gate authentication. For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeGate` in the server and dial options. With generated bindings, `Invoke` uses one RPC when `ctx.Done()` is nil. A cancellable context or `StartCall` keeps the call handle. Use `client.InvokeInto(ctx, id, input, &result)` for a Go result. The bindings decode matching structs and slices of records directly. A subscription can receive up to 32 queued events per delivery.
 
 Package `github.com/Hebilicious/acidcat/packages/core-go/capnpapi` serves and dials the binary [Cap'n Proto surface](/spec/surfaces/capnp/) in pure Go (`capnpapi.Serve`, `capnpapi.ServeGate`, `capnpapi.Dial`) over TCP, TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`).
 

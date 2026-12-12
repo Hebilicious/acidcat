@@ -82,21 +82,42 @@ A second check alternated which client ran first in 12 pairs of 500 ms persisten
 
 `BenchmarkGate` uses one warm TLS 1.3 connection per client on loopback. Gate checks the bearer once per session. Connect checks the same bearer in each HTTP/2 request. Neither peer compresses messages. Each call has a one-second deadline. Both servers require a nonempty sorter id and validate each shipment, its packaging and its destination. The clients compare the full warm-up response with the fixture before timing. Heap counts include both peers. They do not measure traffic.
 
-Run from the repository root. Reverse the order on alternate rounds.
+The Connect baseline uses the normal per-request bearer header. The Connect session control verifies the bearer on the first request and keeps the decision on that connection. This control uses a dedicated connection for one client. It measures the cost of sending and checking the bearer. Both Gate cases use a typed call handle. The original client returns a dynamic result. The optimized client calls `InvokeInto` with a Go struct.
+
+Run from the repository root with the [Gate commit](https://github.com/Hebilicious/acidcat/commit/7718d6e1e1183a2e5994d6bdb0069a296ab278dd) available locally. Build both test binaries before timing. Each round reverses or rotates the order.
 
 ```sh
-for name in Connect AcidCat AcidCat Connect Connect AcidCat AcidCat Connect; do
-  go -C benchmarks/capnp test -run '^$' -bench "^BenchmarkGate$/$name" -benchmem -benchtime=1s -count=1 .
-done
+mkdir -p .tmp
+work=$(mktemp -d "$PWD/.tmp/shipments.XXXXXX")
+git archive 7718d6e1e1183a2e5994d6bdb0069a296ab278dd benchmarks/capnp packages/core-go packages/catalog/go | tar -x -C "$work"
+go -C "$work/benchmarks/capnp" test -c -o "$work/old" .
+go -C benchmarks/capnp test -c -o "$work/new" .
+(
+  cd benchmarks/capnp
+  for pair in old:AcidCat new:Connect new:AcidCat new:ConnectSession \
+              new:ConnectSession new:AcidCat new:Connect old:AcidCat \
+              new:Connect old:AcidCat new:ConnectSession new:AcidCat \
+              new:AcidCat new:ConnectSession old:AcidCat new:Connect; do
+    echo "$pair"
+    "$work/${pair%:*}" -test.run '^$' -test.bench "^BenchmarkGate$/^${pair#*:}$" -test.benchmem -test.benchtime=1s
+  done
+)
+rm -rf "$work"
 ```
 
 Four runs on Linux amd64, Intel Core Ultra 9 185H. Each cell gives the observed range per call.
 
 | Client | Records | µs | Heap bytes | Allocations |
 | --- | ---: | ---: | ---: | ---: |
-| Connect | 1 | 165.1–250.6 | 16888–17006 | 167–168 |
-| Gate | 1 | 195.2–258.7 | 26653–26863 | 455–456 |
-| Connect | 64 | 259.3–298.4 | 47174–47582 | 494–495 |
-| Gate | 64 | 913.2–1019.8 | 360797–363782 | 6846–6850 |
+| Connect | 1 | 122.3–142.9 | 16782–16839 | 167 |
+| Connect session | 1 | 129.7–153.5 | 16757–16811 | 165 |
+| Original Gate | 1 | 151.0–181.3 | 26508–26721 | 454–455 |
+| Optimized Gate | 1 | 116.4–126.9 | 18244–18453 | 316–317 |
+| Connect | 64 | 195.1–229.4 | 46819–47329 | 494 |
+| Connect session | 64 | 207.0–260.8 | 46895–47406 | 492–493 |
+| Original Gate | 64 | 707.1–821.8 | 359779–361310 | 6846–6848 |
+| Optimized Gate | 64 | 184.9–208.9 | 33038–33964 | 515–517 |
 
-The one-record latency ranges overlap. Gate allocates more at both sizes and takes more than three times as long for 64 records. The direct and non-cancellable measurements above do not measure this path.
+The optimized Gate latency range overlaps the Connect baseline at both sizes. The two Connect ranges overlap at each size. Checking the bearer once saves about two allocations per call in this control. These runs do not show a consistent latency advantage from that change.
+
+For 64 records the optimized client and server use less heap space than Connect, but still allocate 21 to 23 more times per call than the baseline. For one record they use more heap space and almost twice as many allocations. The direct and non-cancellable measurements above do not measure this path.

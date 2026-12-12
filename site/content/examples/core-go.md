@@ -31,7 +31,7 @@ The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, whi
 
 See [Serve with the Go core](/docs/guides/serve-with-core-go/).
 
-The Cap'n Proto tests also use the generated `ApiService` through Gate. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeGate` in the server and dial options.
+The Cap'n Proto tests also use the generated `ApiService` through Gate. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeGate` in the server and dial options. The test calls `InvokeInto` to read the full status into `catalog.Status`.
 
 ## HTTP client credential refresh
 
