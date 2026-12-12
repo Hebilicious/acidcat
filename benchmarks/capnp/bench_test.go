@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"capnproto.org/go/capnp/v3"
-	"capnproto.org/go/capnp/v3/rpc"
 	"connectrpc.com/connect"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 	"google.golang.org/protobuf/proto"
+	"os"
+	"strconv"
+	"sync/atomic"
 
 	"github.com/Hebilicious/acidcat/benchmarks/capnp/capnpgen"
 	parcelpb "github.com/Hebilicious/acidcat/benchmarks/capnp/proto"
@@ -88,7 +90,7 @@ type sorterStatusJSON struct {
 }
 
 type sorterStatusGetInput struct {
-	UID string `json:"uid"`
+	UID string `json:"uid" acidcat:"minLength=1"`
 }
 
 type destinationJSON struct {
@@ -663,7 +665,7 @@ func BenchmarkSerialize_TrackingUpdate_CapnpL2_Unpacked(b *testing.B) {
 	}
 }
 
-func buildParcelApp(streamCount int) *acidcat.Application[struct{}] {
+func buildParcelApp(streamCount int, calls *atomic.Int64) *acidcat.Application[struct{}] {
 	app, err := acidcat.NewApp[struct{}]().
 		Title("Parcel benchmark").
 		Target("api", "http", "capnp").
@@ -677,8 +679,13 @@ func buildParcelApp(streamCount int) *acidcat.Application[struct{}] {
 		Capability(
 			acidcat.NewCapability[struct{}, sorterStatusGetInput, sorterStatusJSON, acidcat.NoFailure](
 				"sorter.status.get", "Read the status of a parcel sorter.",
-			).Audience("api").Run(func(_ context.Context, _ sorterStatusGetInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (sorterStatusJSON, error) {
-				return sampleSorterJSON, nil
+			).Audience("api").Run(func(_ context.Context, in sorterStatusGetInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (sorterStatusJSON, error) {
+				if calls != nil {
+					calls.Add(1)
+				}
+				status := sampleSorterJSON
+				status.UID = in.UID
+				return status, nil
 			}),
 		).
 		Event(
@@ -756,283 +763,222 @@ func startConnectServer(tb testing.TB, streamCount int, useH2C bool) (string, *h
 	return srv.URL, httpClient, srv.Close
 }
 
-type typedSorterCallServer struct{}
-
-func (typedSorterCallServer) Wait(_ context.Context, call capnpgen.SorterStatusGetCall_wait) error {
-	res, err := call.AllocResults()
-	if err != nil {
-		return err
-	}
-	out, err := res.NewOutcome()
-	if err != nil {
-		return err
-	}
-	ms, err := out.NewValue()
-	if err != nil {
-		return err
-	}
-	return populateSorterStatusCapnp(ms)
-}
-
-func (typedSorterCallServer) Cancel(_ context.Context, _ capnpgen.SorterStatusGetCall_cancel) error {
-	return nil
-}
-
-type typedSubHandle struct{}
-
-func (typedSubHandle) Cancel(_ context.Context, _ capnpgen.AcidCatSubscriptionHandle_cancel) error {
-	return nil
-}
-
-type typedApiServer struct {
-	streamCount int
-}
-
-func (typedApiServer) SorterStatusGet(_ context.Context, call capnpgen.ApiService_sorterStatusGet) error {
-	res, err := call.AllocResults()
-	if err != nil {
-		return err
-	}
-	return res.SetCall(capnpgen.SorterStatusGetCall_ServerToClient(typedSorterCallServer{}))
-}
-
-func (typedApiServer) ShipmentRoute(_ context.Context, _ capnpgen.ApiService_shipmentRoute) error {
-	return nil
-}
-
-func (s typedApiServer) SubscribeTrackingUpdated(_ context.Context, call capnpgen.ApiService_subscribeTrackingUpdated) error {
-	sink := call.Args().Sink().AddRef()
-	res, err := call.AllocResults()
-	if err != nil {
-		sink.Release()
-		return err
-	}
-	sr, err := res.NewResult()
-	if err != nil {
-		sink.Release()
-		return err
-	}
-	if err := sr.SetHandle(capnpgen.AcidCatSubscriptionHandle_ServerToClient(typedSubHandle{})); err != nil {
-		sink.Release()
-		return err
-	}
-	go func() {
-		defer sink.Release()
-		bg := context.Background()
-		for i := range s.streamCount {
-			err := sink.Occurrence(bg, func(p capnpgen.TrackingUpdatedSink_occurrence_Params) error {
-				occ, err := p.NewOccurrence()
+func BenchmarkUnaryRPC_SorterStatus_ConnectRPC(b *testing.B) {
+	for _, transport := range []string{"HTTP1", "H2C"} {
+		b.Run(transport, func(b *testing.B) {
+			url, hc, stop := startConnectServer(b, 0, transport == "H2C")
+			b.Cleanup(stop)
+			client := connect.NewClient[parcelpb.GetSorterStatusRequest, parcelpb.SorterStatus](hc, url+"/parcel.v1.ParcelService/GetSorterStatus")
+			ctx := b.Context()
+			req := connect.NewRequest(&parcelpb.GetSorterStatusRequest{Uid: sampleSorterJSON.UID})
+			for b.Loop() {
+				resp, err := client.CallUnary(ctx, req)
+				hc.CloseIdleConnections()
 				if err != nil {
-					return err
+					b.Fatal(err)
 				}
-				if err := occ.SetEventId(fmt.Sprintf("%d", i+1)); err != nil {
-					return err
+				if resp.Msg.GetUid() != sampleSorterJSON.UID {
+					b.Fatal("wrong sorter")
 				}
-				if err := occ.SetName("tracking.updated"); err != nil {
-					return err
-				}
-				st, err := occ.NewData()
-				if err != nil {
-					return err
-				}
-				return populateTrackingUpdateCapnp(st)
-			})
-			if err != nil {
-				return
 			}
-		}
-		_ = sink.WaitStreaming()
-		f, rel := sink.End(bg, func(p capnpgen.TrackingUpdatedSink_end_Params) error {
-			end, err := p.NewResult()
-			if err != nil {
-				return err
-			}
-			end.SetComplete()
-			return nil
+			b.ReportMetric(float64(b.N)/b.Elapsed().Seconds(), "calls/s")
 		})
-		_, _ = f.Struct()
-		rel()
-	}()
-	return nil
+	}
 }
 
-func startTypedCapnpServer(tb testing.TB, streamCount int) (capnpgen.ApiService, func()) {
+const eventCount = 1000
+
+var transports = []string{"HTTP", "CapnpGeneric", "CapnpTyped"}
+
+type parcelClient struct {
+	invoke func(context.Context, string, any) acidcat.Outcome
+	stream func(context.Context, func(acidcat.Occurrence))
+}
+
+func startParcelServer(tb testing.TB, transport string, app *acidcat.Application[struct{}]) parcelClient {
 	tb.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		tb.Fatal(err)
-	}
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			srv := capnpgen.ApiService_ServerToClient(typedApiServer{streamCount: streamCount})
-			conn := rpc.NewConn(rpc.NewStreamTransport(c), &rpc.Options{
-				BootstrapClient: capnp.Client(srv),
-			})
-			go func() {
-				<-conn.Done()
-			}()
-		}
-	}()
-	dialConn, err := net.Dial("tcp", ln.Addr().String())
-	if err != nil {
-		_ = ln.Close()
-		tb.Fatal(err)
-	}
-	rpcConn := rpc.NewConn(rpc.NewStreamTransport(dialConn), nil)
-	client := capnpgen.ApiService(rpcConn.Bootstrap(context.Background()))
-	return client, func() {
-		client.Release()
-		_ = rpcConn.Close()
-		_ = ln.Close()
-	}
-}
-
-func BenchmarkUnaryRPC_SorterStatus_ConnectRPC_HTTP1(b *testing.B) {
-	url, hc, stop := startConnectServer(b, 0, false)
-	defer stop()
-	client := connect.NewClient[parcelpb.GetSorterStatusRequest, parcelpb.SorterStatus](
-		hc, url+"/parcel.v1.ParcelService/GetSorterStatus",
-	)
-	ctx := context.Background()
-	req := connect.NewRequest(&parcelpb.GetSorterStatusRequest{Uid: "sorter-hub-007"})
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		resp, err := client.CallUnary(ctx, req)
-		if err != nil || resp.Msg.GetUid() == "" {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkUnaryRPC_SorterStatus_ConnectRPC_H2C(b *testing.B) {
-	url, hc, stop := startConnectServer(b, 0, true)
-	defer stop()
-	client := connect.NewClient[parcelpb.GetSorterStatusRequest, parcelpb.SorterStatus](
-		hc, url+"/parcel.v1.ParcelService/GetSorterStatus",
-	)
-	ctx := context.Background()
-	req := connect.NewRequest(&parcelpb.GetSorterStatusRequest{Uid: "sorter-hub-007"})
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		resp, err := client.CallUnary(ctx, req)
-		if err != nil || resp.Msg.GetUid() == "" {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkUnaryRPC_SorterStatus_AcidCat_HTTP_JSON(b *testing.B) {
-	app := buildParcelApp(0)
-	surf := httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api"})
-	srv := httptest.NewServer(surf)
-	defer srv.Close()
-	client, err := httpapi.NewClient(srv.URL)
-	if err != nil {
-		b.Fatal(err)
-	}
-	ctx := context.Background()
-	in := map[string]any{"uid": "sorter-hub-007"}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		out := client.Invoke(ctx, "sorter.status.get", in)
-		if out.Kind != acidcat.OutcomeValue {
-			b.Fatalf("unexpected outcome: %+v", out)
-		}
-	}
-}
-
-func BenchmarkUnaryRPC_SorterStatus_AcidCat_Capnp_Layer1(b *testing.B) {
-	app := buildParcelApp(0)
-	srv := capnpapi.NewServer(app, capnpapi.ServerOptions[struct{}]{
-		Target:  "api",
-		Context: struct{}{},
-	})
-	served, err := capnpapi.Serve(srv, capnpapi.ServeOptions{Address: "127.0.0.1:0"})
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer func() { _ = served.Close(context.Background()) }()
-	client, err := capnpapi.Dial(context.Background(), capnpapi.DialOptions{Address: served.Address})
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer func() { _ = client.Close(context.Background()) }()
-	ctx := context.Background()
-	in := map[string]any{"uid": "sorter-hub-007"}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		out := client.Invoke(ctx, "sorter.status.get", in)
-		if out.Kind != acidcat.OutcomeValue {
-			b.Fatalf("unexpected outcome: %+v", out)
-		}
-	}
-}
-
-func BenchmarkUnaryRPC_SorterStatus_AcidCat_Capnp_Layer2_Typed(b *testing.B) {
-	client, stop := startTypedCapnpServer(b, 0)
-	defer stop()
-	ctx := context.Background()
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		callFut, relCall := client.SorterStatusGet(ctx, func(p capnpgen.ApiService_sorterStatusGet_Params) error {
-			in, err := p.NewInput()
-			if err != nil {
-				return err
-			}
-			return in.SetUid("sorter-hub-007")
-		})
-		waitFut, relWait := callFut.Call().Wait(ctx, nil)
-		res, err := waitFut.Struct()
+	input := map[string]any{"shipmentUid": sampleTrackingUpdateJSON.ShipmentUID}
+	if transport == "HTTP" {
+		srv := httptest.NewServer(httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api", BufferLimit: eventCount}))
+		srv.Config.SetKeepAlivesEnabled(false)
+		tb.Cleanup(srv.Close)
+		client, err := httpapi.NewClient(srv.URL)
 		if err != nil {
-			b.Fatal(err)
+			tb.Fatal(err)
 		}
-		out, err := res.Outcome()
-		if err != nil || out.Which() != capnpgen.SorterStatusGetOutcome_Which_value {
-			b.Fatal(err)
+		return parcelClient{client.Invoke, func(ctx context.Context, receive func(acidcat.Occurrence)) {
+			sub, cf := client.Events(httpapi.EventTransportWebSocket).Subscribe(ctx, "tracking.updated", input, acidcat.SubscribeOptions{})
+			if cf != nil {
+				tb.Fatal(cf)
+			}
+			for {
+				occ, ok, err := sub.Next(ctx)
+				if err != nil {
+					tb.Fatal(err)
+				}
+				if !ok {
+					return
+				}
+				receive(occ)
+			}
+		}}
+	}
+	var bindings *capnpapi.Bindings
+	if transport == "CapnpTyped" {
+		data, err := os.ReadFile("parcel.bindings.json")
+		if err != nil {
+			tb.Fatal(err)
 		}
-		relWait()
-		relCall()
+		bindings, err = capnpapi.ParseBindings(data, "api")
+		if err != nil {
+			tb.Fatal(err)
+		}
 	}
-}
-
-type typedTrackingUpdateSink struct {
-	count int
-	done  chan struct{}
-	once  sync.Once
-}
-
-func (s *typedTrackingUpdateSink) Occurrence(_ context.Context, call capnpgen.TrackingUpdatedSink_occurrence) error {
-	occ, err := call.Args().Occurrence()
+	server := capnpapi.NewServer(app, capnpapi.ServerOptions[struct{}]{
+		Target: "api", Mode: capnpapi.ModeDirect, Bindings: bindings, BufferLimit: eventCount,
+	})
+	served, err := capnpapi.Serve(server, capnpapi.ServeOptions{Address: "127.0.0.1:0"})
 	if err != nil {
-		return err
+		tb.Fatal(err)
 	}
-	st, err := occ.Data()
-	if err != nil {
-		return err
+	tb.Cleanup(func() { _ = served.Close(context.Background()) })
+	dial := func(ctx context.Context) *capnpapi.Client {
+		c, err := capnpapi.Dial(ctx, capnpapi.DialOptions{Address: served.Address, Mode: capnpapi.ModeDirect, Bindings: bindings})
+		if err != nil {
+			tb.Fatal(err)
+		}
+		return c
 	}
-	if st.ScanNumber() == 1 {
-		s.count++
+	return parcelClient{
+		invoke: func(ctx context.Context, id string, input any) acidcat.Outcome {
+			c := dial(ctx)
+			defer c.Close(ctx)
+			return c.Invoke(ctx, id, input)
+		},
+		stream: func(ctx context.Context, receive func(acidcat.Occurrence)) {
+			c := dial(ctx)
+			defer c.Close(ctx)
+			sub, cf := c.Subscribe(ctx, "tracking.updated", input, acidcat.SubscribeOptions{})
+			if cf != nil {
+				tb.Fatal(cf)
+			}
+			defer sub.Cancel(ctx)
+			for {
+				occ, ok := sub.Next(ctx)
+				if !ok {
+					break
+				}
+				receive(occ)
+			}
+			if err := sub.Err(); err != nil {
+				tb.Fatal(err)
+			}
+		},
 	}
-	return nil
 }
 
-func (s *typedTrackingUpdateSink) End(_ context.Context, _ capnpgen.TrackingUpdatedSink_end) error {
-	s.once.Do(func() { close(s.done) })
-	return nil
+func payload(t *testing.T, want any) []byte {
+	t.Helper()
+	expected, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value any
+	if err := json.Unmarshal(expected, &value); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return canonical
+}
+
+func checkPayload(t *testing.T, got any, want []byte) {
+	t.Helper()
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw, want) {
+		t.Fatalf("got %s, want %s", raw, want)
+	}
+}
+
+func TestParcelDispatch(t *testing.T) {
+	for _, transport := range transports {
+		t.Run(transport, func(t *testing.T) {
+			var calls atomic.Int64
+			client := startParcelServer(t, transport, buildParcelApp(eventCount, &calls))
+			ctx := t.Context()
+			bad := client.invoke(ctx, "sorter.status.get", map[string]any{"uid": ""})
+			if bad.Kind != acidcat.OutcomeCallFailure || bad.CallFailure.Kind != acidcat.KindInvalidInput || calls.Load() != 0 {
+				t.Fatalf("invalid request: %+v, calls %d", bad, calls.Load())
+			}
+			want := sampleSorterJSON
+			want.UID = "sorter-test-42"
+			out := client.invoke(ctx, "sorter.status.get", map[string]any{"uid": want.UID})
+			if out.Kind != acidcat.OutcomeValue || calls.Load() != 1 {
+				t.Fatalf("valid request: %+v, calls %d", out, calls.Load())
+			}
+			checkPayload(t, out.Value, payload(t, want))
+			update := payload(t, sampleTrackingUpdateJSON)
+			count := 0
+			client.stream(ctx, func(occ acidcat.Occurrence) {
+				count++
+				if occ.Name != "tracking.updated" || occ.Truncated || occ.Cursor != strconv.Itoa(count) {
+					t.Fatalf("event %d: %+v", count, occ)
+				}
+				checkPayload(t, occ.Data, update)
+			})
+			if count != eventCount {
+				t.Fatalf("got %d events, want %d", count, eventCount)
+			}
+		})
+	}
+}
+
+func BenchmarkUnaryRPC_SorterStatus_AcidCat(b *testing.B) {
+	for _, transport := range transports {
+		b.Run(transport, func(b *testing.B) {
+			client := startParcelServer(b, transport, buildParcelApp(0, nil))
+			input := map[string]any{"uid": sampleSorterJSON.UID}
+			ctx := b.Context()
+			for b.Loop() {
+				out := client.invoke(ctx, "sorter.status.get", input)
+				if out.Kind != acidcat.OutcomeValue {
+					b.Fatal(out.CallFailure)
+				}
+			}
+			b.ReportMetric(float64(b.N)/b.Elapsed().Seconds(), "calls/s")
+		})
+	}
+}
+
+func BenchmarkStream1000_AcidCat(b *testing.B) {
+	for _, transport := range transports {
+		b.Run(transport, func(b *testing.B) {
+			client := startParcelServer(b, transport, buildParcelApp(eventCount, nil))
+			ctx := b.Context()
+			for b.Loop() {
+				got := 0
+				client.stream(ctx, func(occ acidcat.Occurrence) {
+					if occ.Truncated {
+						b.Fatal("truncated stream")
+					}
+					got++
+				})
+				if got != eventCount {
+					b.Fatalf("got %d events, want %d", got, eventCount)
+				}
+			}
+			b.ReportMetric(float64(b.N)*eventCount/b.Elapsed().Seconds(), "events/s")
+		})
+	}
 }
 
 func BenchmarkStream1000_ConnectRPC_Protobuf_H2C(b *testing.B) {
-	const N = 1000
-	url, hc, stop := startConnectServer(b, N, true)
+	url, hc, stop := startConnectServer(b, eventCount, true)
 	defer stop()
 	client := connect.NewClient[parcelpb.WatchTrackingRequest, parcelpb.TrackingUpdate](
 		hc, url+"/parcel.v1.ParcelService/WatchTracking",
@@ -1041,7 +987,7 @@ func BenchmarkStream1000_ConnectRPC_Protobuf_H2C(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		stream, err := client.CallServerStream(ctx, connect.NewRequest(&parcelpb.WatchTrackingRequest{ShipmentUid: "shipment-2028-0407-NORTH-00000000926"}))
+		stream, err := client.CallServerStream(ctx, connect.NewRequest(&parcelpb.WatchTrackingRequest{ShipmentUid: sampleTrackingUpdateJSON.ShipmentUID}))
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -1055,127 +1001,12 @@ func BenchmarkStream1000_ConnectRPC_Protobuf_H2C(b *testing.B) {
 			b.Fatal(err)
 		}
 		_ = stream.Close()
-		if got != N {
-			b.Fatalf("expected %d, got %d", N, got)
+		hc.CloseIdleConnections()
+		if got != eventCount {
+			b.Fatalf("expected %d, got %d", eventCount, got)
 		}
 	}
-}
-
-func BenchmarkStream1000_AcidCat_HTTP_WebSocket_JSON(b *testing.B) {
-	const N = 1000
-	app := buildParcelApp(N)
-	surf := httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api"})
-	srv := httptest.NewServer(surf)
-	defer srv.Close()
-	client, err := httpapi.NewClient(srv.URL)
-	if err != nil {
-		b.Fatal(err)
-	}
-	client = client.Events(httpapi.EventTransportWebSocket)
-	ctx := context.Background()
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		occs, cf := client.Subscribe(ctx, "tracking.updated", map[string]any{"shipmentUid": "shipment-2028-0407-NORTH-00000000926"}, acidcat.SubscribeOptions{})
-		if cf != nil {
-			b.Fatalf("subscribe failed: %+v", cf)
-		}
-		got := 0
-		for {
-			_, ok, err := occs.Next(ctx)
-			if err != nil {
-				b.Fatal(err)
-			}
-			if !ok {
-				break
-			}
-			got++
-		}
-		if got != N {
-			b.Fatalf("expected %d, got %d", N, got)
-		}
-	}
-}
-
-func BenchmarkStream1000_AcidCat_Capnp_Layer1_EventSink(b *testing.B) {
-	const N = 1000
-	app := buildParcelApp(N)
-	srv := capnpapi.NewServer(app, capnpapi.ServerOptions[struct{}]{
-		Target:      "api",
-		Context:     struct{}{},
-		BufferLimit: 2048,
-	})
-	served, err := capnpapi.Serve(srv, capnpapi.ServeOptions{Address: "127.0.0.1:0"})
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer func() { _ = served.Close(context.Background()) }()
-	client, err := capnpapi.Dial(context.Background(), capnpapi.DialOptions{Address: served.Address})
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer func() { _ = client.Close(context.Background()) }()
-	ctx := context.Background()
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		sub, cf := client.Subscribe(ctx, "tracking.updated", map[string]any{"shipmentUid": "shipment-2028-0407-NORTH-00000000926"}, acidcat.SubscribeOptions{})
-		if cf != nil {
-			b.Fatalf("subscribe failed: %+v", cf)
-		}
-		got := 0
-		for {
-			_, ok := sub.Next(ctx)
-			if !ok {
-				break
-			}
-			got++
-		}
-		if err := sub.Err(); err != nil {
-			b.Fatal(err)
-		}
-		if got != N {
-			b.Fatalf("expected %d, got %d", N, got)
-		}
-	}
-}
-
-func BenchmarkStream1000_AcidCat_Capnp_Layer2_TypedSink(b *testing.B) {
-	const N = 1000
-	client, stop := startTypedCapnpServer(b, N)
-	defer stop()
-	ctx := context.Background()
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		sinkImpl := &typedTrackingUpdateSink{done: make(chan struct{})}
-		sink := capnpgen.TrackingUpdatedSink_ServerToClient(sinkImpl)
-		f, rel := client.SubscribeTrackingUpdated(ctx, func(p capnpgen.ApiService_subscribeTrackingUpdated_Params) error {
-			in, err := p.NewInput()
-			if err != nil {
-				return err
-			}
-			if err := in.SetShipmentUid("shipment-2028-0407-NORTH-00000000926"); err != nil {
-				return err
-			}
-			return p.SetSink(sink)
-		})
-		res, err := f.Struct()
-		if err != nil {
-			rel()
-			b.Fatal(err)
-		}
-		sr, err := res.Result()
-		if err != nil || sr.Which() != capnpgen.AcidCatSubscribeResult_Which_handle {
-			rel()
-			b.Fatal(err)
-		}
-		<-sinkImpl.done
-		rel()
-		if sinkImpl.count != N {
-			b.Fatalf("expected %d, got %d", N, sinkImpl.count)
-		}
-	}
+	b.ReportMetric(float64(b.N)*eventCount/b.Elapsed().Seconds(), "events/s")
 }
 
 func startLatencyProxy(tb testing.TB, targetAddr string, oneWay time.Duration) (string, func()) {
@@ -1285,7 +1116,7 @@ func TestPipeliningLatency(t *testing.T) {
 		connectTotal += time.Since(start)
 	}
 
-	app := buildParcelApp(0)
+	app := buildParcelApp(0, nil)
 	httpSurf := httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api"})
 	httpSrv := httptest.NewServer(httpSurf)
 	defer httpSrv.Close()

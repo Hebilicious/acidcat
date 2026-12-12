@@ -1,0 +1,719 @@
+{
+  "services": {
+    "api": {
+      "id": "0xebb711549217f382",
+      "methods": [
+        {
+          "name": "shipmentRoute",
+          "id": "shipment.route",
+          "kind": "call",
+          "input": "ShipmentRouteInput",
+          "result": "ShipmentRouteOutcome",
+          "iface": "0xf576f6052c26c4c6",
+          "ordinal": 0
+        },
+        {
+          "name": "sorterStatusGet",
+          "id": "sorter.status.get",
+          "kind": "call",
+          "input": "SorterStatusGetInput",
+          "result": "SorterStatusGetOutcome",
+          "iface": "0xa7a3e77b121def6d",
+          "ordinal": 1
+        },
+        {
+          "name": "subscribeTrackingUpdated",
+          "id": "tracking.updated",
+          "kind": "event",
+          "input": "TrackingUpdatedInput",
+          "result": "TrackingUpdatedOccurrence",
+          "iface": "0xef00931a6c6233c5",
+          "ordinal": 2
+        }
+      ]
+    }
+  },
+  "handle": "0x9f8cd7b3d634c9af",
+  "types": {
+    "AcidCatJsonValue": {
+      "words": 2,
+      "pointers": 1,
+      "mode": "json",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "isNull",
+          "type": "Void",
+          "key": "isNull",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "boolean",
+          "type": "Bool",
+          "key": "boolean",
+          "offset": 16,
+          "arm": 1
+        },
+        {
+          "name": "number",
+          "type": "Float64",
+          "key": "number",
+          "offset": 1,
+          "arm": 2
+        },
+        {
+          "name": "text",
+          "type": "Text",
+          "key": "text",
+          "offset": 0,
+          "arm": 3
+        },
+        {
+          "name": "array",
+          "type": "List(AcidCatJsonValue)",
+          "key": "array",
+          "offset": 0,
+          "arm": 4
+        },
+        {
+          "name": "object",
+          "type": "List(AcidCatJsonEntry)",
+          "key": "object",
+          "offset": 0,
+          "arm": 5
+        }
+      ]
+    },
+    "AcidCatJsonEntry": {
+      "words": 0,
+      "pointers": 2,
+      "fields": [
+        {
+          "name": "key",
+          "type": "Text",
+          "key": "key",
+          "offset": 0
+        },
+        {
+          "name": "value",
+          "type": "AcidCatJsonValue",
+          "key": "value",
+          "offset": 1
+        }
+      ]
+    },
+    "BeltMetrics": {
+      "words": 2,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "loadKg",
+          "type": "Float64",
+          "key": "loadKg",
+          "offset": 0
+        },
+        {
+          "name": "speedMps",
+          "type": "Float64",
+          "key": "speedMps",
+          "offset": 1
+        }
+      ]
+    },
+    "Destination": {
+      "words": 2,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "name",
+          "type": "Text",
+          "key": "name",
+          "offset": 0
+        },
+        {
+          "name": "xKm",
+          "type": "Float64",
+          "key": "xKm",
+          "offset": 0
+        },
+        {
+          "name": "yKm",
+          "type": "Float64",
+          "key": "yKm",
+          "offset": 1
+        }
+      ]
+    },
+    "ParcelSize": {
+      "words": 3,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "heightCm",
+          "type": "Float64",
+          "key": "heightCm",
+          "offset": 0
+        },
+        {
+          "name": "lengthCm",
+          "type": "Float64",
+          "key": "lengthCm",
+          "offset": 1
+        },
+        {
+          "name": "widthCm",
+          "type": "Float64",
+          "key": "widthCm",
+          "offset": 2
+        }
+      ]
+    },
+    "ScaleMetrics": {
+      "words": 2,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "grossKg",
+          "type": "Float64",
+          "key": "grossKg",
+          "offset": 0
+        },
+        {
+          "name": "tareKg",
+          "type": "Float64",
+          "key": "tareKg",
+          "offset": 1
+        }
+      ]
+    },
+    "Shipment": {
+      "words": 3,
+      "pointers": 3,
+      "fields": [
+        {
+          "name": "destination",
+          "type": "Destination",
+          "key": "destination",
+          "offset": 0
+        },
+        {
+          "name": "distanceKm",
+          "type": "Int64",
+          "key": "distanceKm",
+          "offset": 0
+        },
+        {
+          "name": "name",
+          "type": "Text",
+          "key": "name",
+          "offset": 1
+        },
+        {
+          "name": "packaging",
+          "type": "Packaging",
+          "key": "packaging",
+          "offset": 4
+        },
+        {
+          "name": "pickupAt",
+          "type": "Int64",
+          "key": "pickupAt",
+          "offset": 2
+        },
+        {
+          "name": "uid",
+          "type": "Text",
+          "key": "uid",
+          "offset": 2
+        }
+      ]
+    },
+    "SorterCapabilities": {
+      "words": 1,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "supportsAutoFeed",
+          "type": "Bool",
+          "key": "supportsAutoFeed",
+          "offset": 0
+        },
+        {
+          "name": "supportsBagging",
+          "type": "Bool",
+          "key": "supportsBagging",
+          "offset": 1
+        },
+        {
+          "name": "supportsBarcodeScan",
+          "type": "Bool",
+          "key": "supportsBarcodeScan",
+          "offset": 2
+        },
+        {
+          "name": "supportsBatchSort",
+          "type": "Bool",
+          "key": "supportsBatchSort",
+          "offset": 3
+        },
+        {
+          "name": "supportsBinAlerts",
+          "type": "Bool",
+          "key": "supportsBinAlerts",
+          "offset": 4
+        },
+        {
+          "name": "supportsBulkMail",
+          "type": "Bool",
+          "key": "supportsBulkMail",
+          "offset": 5
+        },
+        {
+          "name": "supportsColdChain",
+          "type": "Bool",
+          "key": "supportsColdChain",
+          "offset": 6
+        },
+        {
+          "name": "supportsCustoms",
+          "type": "Bool",
+          "key": "supportsCustoms",
+          "offset": 7
+        },
+        {
+          "name": "supportsDamageScan",
+          "type": "Bool",
+          "key": "supportsDamageScan",
+          "offset": 8
+        },
+        {
+          "name": "supportsDimensionScan",
+          "type": "Bool",
+          "key": "supportsDimensionScan",
+          "offset": 9
+        },
+        {
+          "name": "supportsDoubleFeedCheck",
+          "type": "Bool",
+          "key": "supportsDoubleFeedCheck",
+          "offset": 10
+        },
+        {
+          "name": "supportsFragileGoods",
+          "type": "Bool",
+          "key": "supportsFragileGoods",
+          "offset": 11
+        },
+        {
+          "name": "supportsHeavyGoods",
+          "type": "Bool",
+          "key": "supportsHeavyGoods",
+          "offset": 12
+        },
+        {
+          "name": "supportsLabelPrint",
+          "type": "Bool",
+          "key": "supportsLabelPrint",
+          "offset": 13
+        },
+        {
+          "name": "supportsManualSort",
+          "type": "Bool",
+          "key": "supportsManualSort",
+          "offset": 14
+        },
+        {
+          "name": "supportsRejectLane",
+          "type": "Bool",
+          "key": "supportsRejectLane",
+          "offset": 15
+        },
+        {
+          "name": "supportsWeightRange",
+          "type": "Bool",
+          "key": "supportsWeightRange",
+          "offset": 16
+        }
+      ]
+    },
+    "SorterStatus": {
+      "words": 3,
+      "pointers": 6,
+      "fields": [
+        {
+          "name": "belt",
+          "type": "BeltMetrics",
+          "key": "belt",
+          "offset": 0
+        },
+        {
+          "name": "capabilities",
+          "type": "SorterCapabilities",
+          "key": "capabilities",
+          "offset": 1
+        },
+        {
+          "name": "diverting",
+          "type": "Bool",
+          "key": "diverting",
+          "offset": 0
+        },
+        {
+          "name": "feedSide",
+          "type": "FeedSide",
+          "key": "feedSide",
+          "offset": 1
+        },
+        {
+          "name": "online",
+          "type": "Bool",
+          "key": "online",
+          "offset": 1
+        },
+        {
+          "name": "paused",
+          "type": "Bool",
+          "key": "paused",
+          "offset": 2
+        },
+        {
+          "name": "scale",
+          "type": "ScaleMetrics",
+          "key": "scale",
+          "offset": 2
+        },
+        {
+          "name": "scanning",
+          "type": "Bool",
+          "key": "scanning",
+          "offset": 3
+        },
+        {
+          "name": "serviceClass",
+          "type": "ServiceClass",
+          "key": "serviceClass",
+          "offset": 2
+        },
+        {
+          "name": "size",
+          "type": "ParcelSize",
+          "key": "size",
+          "offset": 3
+        },
+        {
+          "name": "sortMode",
+          "type": "SortMode",
+          "key": "sortMode",
+          "offset": 3
+        },
+        {
+          "name": "state",
+          "type": "SorterState",
+          "key": "state",
+          "offset": 4
+        },
+        {
+          "name": "timestamp",
+          "type": "Int64",
+          "key": "timestamp",
+          "offset": 2
+        },
+        {
+          "name": "uid",
+          "type": "Text",
+          "key": "uid",
+          "offset": 4
+        },
+        {
+          "name": "weightRange",
+          "type": "SorterWeightRange",
+          "key": "weightRange",
+          "offset": 5
+        }
+      ]
+    },
+    "SorterWeightRange": {
+      "words": 2,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "maximumKg",
+          "type": "Float64",
+          "key": "maximumKg",
+          "offset": 0
+        },
+        {
+          "name": "minimumKg",
+          "type": "Float64",
+          "key": "minimumKg",
+          "offset": 1
+        }
+      ]
+    },
+    "TrackingUpdate": {
+      "words": 6,
+      "pointers": 4,
+      "fields": [
+        {
+          "name": "deliveredAt",
+          "type": "Int64",
+          "key": "deliveredAt",
+          "presence": 64,
+          "optional": true,
+          "offset": 0
+        },
+        {
+          "name": "departedAt",
+          "type": "Int64",
+          "key": "departedAt",
+          "presence": 65,
+          "optional": true,
+          "offset": 2
+        },
+        {
+          "name": "error",
+          "type": "Text",
+          "key": "error",
+          "optional": true,
+          "offset": 0
+        },
+        {
+          "name": "name",
+          "type": "Text",
+          "key": "name",
+          "offset": 1
+        },
+        {
+          "name": "reportedAt",
+          "type": "Int64",
+          "key": "reportedAt",
+          "offset": 3
+        },
+        {
+          "name": "scanNumber",
+          "type": "Int64",
+          "key": "scanNumber",
+          "offset": 4
+        },
+        {
+          "name": "scannedAt",
+          "type": "Int64",
+          "key": "scannedAt",
+          "offset": 5
+        },
+        {
+          "name": "shipmentUid",
+          "type": "Text",
+          "key": "shipmentUid",
+          "offset": 2
+        },
+        {
+          "name": "status",
+          "type": "TrackingUpdateStatus",
+          "key": "status",
+          "offset": 5
+        },
+        {
+          "name": "uid",
+          "type": "Text",
+          "key": "uid",
+          "offset": 3
+        }
+      ]
+    },
+    "ShipmentRouteInput": {
+      "words": 1,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "network",
+          "type": "Network",
+          "key": "network",
+          "offset": 0
+        },
+        {
+          "name": "shipment",
+          "type": "Shipment",
+          "key": "shipment",
+          "offset": 0
+        },
+        {
+          "name": "urgency",
+          "type": "Urgency",
+          "key": "urgency",
+          "offset": 1
+        }
+      ]
+    },
+    "ShipmentRouteOutput": {
+      "words": 0,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "uid",
+          "type": "Text",
+          "key": "uid",
+          "offset": 0
+        }
+      ]
+    },
+    "ShipmentRouteOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "ShipmentRouteOutput",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "SorterStatusGetInput": {
+      "words": 0,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "uid",
+          "type": "Text",
+          "key": "uid",
+          "offset": 0
+        }
+      ]
+    },
+    "SorterStatusGetOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "SorterStatus",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "TrackingUpdatedInput": {
+      "words": 0,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "shipmentUid",
+          "type": "Text",
+          "key": "shipmentUid",
+          "offset": 0
+        }
+      ]
+    },
+    "TrackingUpdatedOccurrence": {
+      "words": 1,
+      "pointers": 5,
+      "fields": [
+        {
+          "name": "eventId",
+          "type": "Text",
+          "key": "eventId",
+          "offset": 0
+        },
+        {
+          "name": "name",
+          "type": "Text",
+          "key": "name",
+          "offset": 1
+        },
+        {
+          "name": "timestamp",
+          "type": "Text",
+          "key": "timestamp",
+          "offset": 2
+        },
+        {
+          "name": "data",
+          "type": "TrackingUpdate",
+          "key": "data",
+          "offset": 3
+        },
+        {
+          "name": "cursor",
+          "type": "Text",
+          "key": "cursor",
+          "offset": 4
+        },
+        {
+          "name": "truncated",
+          "type": "Bool",
+          "key": "truncated",
+          "offset": 0
+        }
+      ]
+    }
+  },
+  "enums": {
+    "FeedSide": [
+      "left",
+      "right"
+    ],
+    "Network": [
+      "domestic"
+    ],
+    "Packaging": [
+      "bag",
+      "tube",
+      "pallet",
+      "crate",
+      "carton",
+      "pouch",
+      "envelope",
+      "case"
+    ],
+    "ServiceClass": [
+      "express",
+      "economy",
+      "freight",
+      "returns"
+    ],
+    "SortMode": [
+      "zone",
+      "carrier",
+      "postalCode"
+    ],
+    "SorterState": [
+      "offline",
+      "online",
+      "sorting",
+      "jammed"
+    ],
+    "TrackingUpdateStatus": [
+      "registered",
+      "inTransit",
+      "returned",
+      "delivered",
+      "lost"
+    ],
+    "Urgency": [
+      "overnight",
+      "rush",
+      "standard",
+      "deferred"
+    ]
+  }
+}
