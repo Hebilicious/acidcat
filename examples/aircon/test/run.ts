@@ -1,4 +1,13 @@
-import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+export async function assertDashExport(t: Stoppable, folder: string, command: string, ...args: string[]): Promise<void> {
+  await promisify(execFile)(command, [...args, "export", "-"], { cwd: folder, ...endsWith(t) });
+  assert.partialDeepStrictEqual(JSON.parse(await readFile(join(folder, "-"), "utf-8")), { power: false });
+}
 
 export interface Run {
   readonly code: number | null;

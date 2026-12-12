@@ -934,7 +934,7 @@ export function cliValueFlags(command: Pick<CliAlias, "kind">, input: JsonObject
  * The arguments after the name of an alias or the id of an event, with each positional value, and each flag in
  * `valueFlags` with its value, in the flag form `--name=value` (spec/surfaces/cli.md#positional-arguments). A flag in
  * `valueFlags` with no `=` takes the next argument as its value, also when that argument starts with `-`. Each other
- * argument that starts with `-` is a flag. The positional values fill, in order, the positions whose properties are not
+ * argument that starts with `-` is a flag, except `-` itself. The positional values fill, in order, the positions whose properties are not
  * given as flags. A repeated last position takes each remaining value. A positional value with no position stays as it
  * is, so the reading of the flags finds the first argument that is not valid, in order. The result is the last argument
  * if it is a flag with no value, or else the arguments.
@@ -949,7 +949,7 @@ export function cliReadArguments(
     const arg = args[index];
     return roles[index] === "flag" && arg !== undefined && !arg.includes("=") && valueFlags.includes(arg);
   };
-  for (const [index, arg] of args.entries()) roles.push(takesValue(index - 1) ? "value of a flag" : arg.startsWith("-") ? "flag" : "positional");
+  for (const [index, arg] of args.entries()) roles.push(takesValue(index - 1) ? "value of a flag" : arg !== "-" && arg.startsWith("-") ? "flag" : "positional");
   const last = args.at(-1);
   if (last !== undefined && takesValue(args.length - 1)) return { missingValue: last };
   const given = args.filter((arg, index) => roles[index] === "flag" && arg.startsWith("--")).map((arg) => arg.slice(2).split("=", 1)[0]);

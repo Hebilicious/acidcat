@@ -21,7 +21,7 @@ import { serve } from "@acid-cat/core-ts/node";
 import { connectCapnp, serveCapnp } from "@acid-cat/core-ts/node-capnp";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
-import { endsWith, run } from "./run.ts";
+import { assertDashExport, endsWith, run } from "./run.ts";
 import { assertAttachments, assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
 import { writtenText } from "./catalog-file.ts";
@@ -239,6 +239,7 @@ test("aircon.status.export writes a file through the command line, and through i
   assert.partialDeepStrictEqual(JSON.parse(await readFile(file, "utf-8")), { power: false });
   assert.equal((await run(context, program, "export", aliased)).code, 0);
   assert.partialDeepStrictEqual(JSON.parse(await readFile(aliased, "utf-8")), { power: false });
+  await assertDashExport(context, folder, process.execPath, program);
 });
 
 test("the command line writes the command list of a shared prefix", async (t) => {

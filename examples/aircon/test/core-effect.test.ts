@@ -23,7 +23,7 @@ import { output } from "../core-effect/output.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { assertHelp } from "./help.ts";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
-import { endsWith, run } from "./run.ts";
+import { assertDashExport, endsWith, run } from "./run.ts";
 import { assertAttachments, assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import type { Run } from "./run.ts";
 import { writtenText } from "./catalog-file.ts";
@@ -222,6 +222,7 @@ test("aircon.status.export writes a file through the command line, and through i
   assert.partialDeepStrictEqual(JSON.parse(await readFile(file, "utf-8")), { power: false });
   assert.equal((await run(context, cliPath, "export", aliased)).code, 0);
   assert.partialDeepStrictEqual(JSON.parse(await readFile(aliased, "utf-8")), { power: false });
+  await assertDashExport(context, folder, process.execPath, cliPath);
 });
 
 const offline = Layer.effectDiscard(Effect.flatMap(Effect.service(Unit), (unit) => SubscriptionRef.set(unit.connection, unavailable("The unit is offline."))));

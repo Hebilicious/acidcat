@@ -46,6 +46,12 @@
                 "mode": "slow"
               }
             },
+            "fmt": {
+              "arguments": [
+                "items"
+              ],
+              "capability": "fixture.repeat"
+            },
             "held-keys": {
               "capability": "fixture.held"
             },

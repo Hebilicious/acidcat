@@ -304,6 +304,7 @@ export const fixture = defineApp<Context>({
             steps: { capability: "fixture.flags", input: { mode: "fast" }, arguments: ["steps"] },
             "review": { capability: "fixture.flags", input: { mode: "fast" }, arguments: ["label"] },
             "review record": { capability: "fixture.echo", arguments: ["text"] },
+            "fmt": { capability: "fixture.repeat", arguments: ["items"] },
             "ticks-to": { event: "fixture.ticks", arguments: ["count"] },
             page: { capability: "fixture.document", arguments: ["text"] },
             read: { capability: "fixture.read", arguments: ["text"] },

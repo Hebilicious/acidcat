@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { assertHelp } from "./help.ts";
 import type { Run } from "./run.ts";
-import { endsWith } from "./run.ts";
+import { assertDashExport, endsWith } from "./run.ts";
 import type { Stoppable } from "./run.ts";
 import {
   assertAttachments,
@@ -123,6 +123,7 @@ export function testCompiledCliCore(name: string, aircon: string): void {
     assert.partialDeepStrictEqual(JSON.parse(await readFile(file, "utf-8")), { power: false });
     assert.equal((await run(context, "export", aliased)).code, 0);
     assert.partialDeepStrictEqual(JSON.parse(await readFile(aliased, "utf-8")), { power: false });
+    await assertDashExport(context, folder, aircon);
   });
 
   test(`the ${name} command line writes the command list of a shared prefix`, async (t) => {

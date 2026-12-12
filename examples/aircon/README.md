@@ -142,7 +142,7 @@ The `cli` target defines fifteen [aliases](../../spec/surfaces/cli.md#aliases) i
 | `readings` | `aircon.readings.list`, which writes the readings of every page. |
 | `export` | `aircon.status.export` with the path as a [positional argument](../../spec/surfaces/cli.md#positional-arguments): `aircon export status.json` is `aircon aircon status export --path status.json`. |
 
-Use `export ./report` or `export --path report` to write a file named `report`. A mistyped subcommand can be a path.
+Use `export ./report` or `export --path report` to write a file named `report`. A mistyped subcommand can be a path. The command `export -` writes a file named `-`, as `export --path=-` does. The path is a plain string.
 
 ```sh
 node core-ts/cli.ts --on

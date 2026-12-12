@@ -65,6 +65,7 @@ const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
   "fixture.raw": ["notes '<json>'", "raw '<json>'"],
   "fixture.read": ["read <text> [--data <json>]"],
   "fixture.release": ["release --key <string>"],
+  "fixture.repeat": ["fmt <items>..."],
 };
 
 const EVENT_ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
@@ -520,13 +521,22 @@ function checkStandardInput(check: Define, command: readonly string[], sessions:
     expectSame(joined, inline, "--extra=-");
   });
   check("the value - of a document flag is the text of standard input, as it is", STANDARD_INPUT, async (signal) => {
-    const reads = ['a "q" \\ \né', "x\n", ""].flatMap((text) => [["fixture", "read", "--text", "-"], ["read", "--text=-"]].map((args) => ({ text, args })));
+    const reads = ['a "q" \\ \né', "x\n", ""].flatMap((text) => [["fixture", "read", "--text", "-"], ["read", "--text=-"], ["read", "-"]].map((args) => ({ text, args })));
     for (const { text, args, result } of await Promise.all(reads.map(async ({ text, args }) => ({ text, args, result: await run(signal, bytes(text), ...args) })))) {
       expectOutput(result, { text }, `${args.join(" ")} with ${JSON.stringify(text)}`);
     }
   });
   check("the value - of a plain string flag is the text -, and the program does not read standard input", STANDARD_INPUT, async (signal) => {
     for (const stdin of ["empty", "open"] as const) expectOutput(await run(signal, stdin, "fixture", "echo", "--text", "-"), { text: "-" }, `fixture echo --text - with standard input ${stdin}`);
+  });
+  check("a positional - stays literal for strings and repeated strings with standard input open", STANDARD_INPUT, async (signal) => {
+    for (const [args, expected] of [
+      [["review", "record", "-"], { text: "-" }],
+      [["fmt", "-"], { items: ["-"] }],
+      [["fmt", "a", "-", "b"], { items: ["a", "-", "b"] }],
+    ] as const) {
+      expectOutput(await run(signal, "open", ...args), expected, args.join(" "));
+    }
   });
   check("a command with no value - does not wait for standard input", STANDARD_INPUT, async (signal) => {
     expectOutput(await run(signal, "open", "fixture", "echo", "--text", "hi"), { text: "hi" }, "fixture echo --text hi with standard input open");
@@ -611,6 +621,7 @@ function checkHelp(check: Define, command: readonly string[], listed: Listed): v
       (
         [
           ["say", "fixture.echo", []],
+          ["fmt", "fixture.repeat", ["-"]],
           ["review", "fixture.flags", []],
           ["review record", "fixture.echo", []],
           ["notes add", "fixture.note", []],
@@ -820,7 +831,9 @@ function checkAliases(check: Define, command: readonly string[], listed: Listed,
     ["a positional value with no positional argument to fill has exit code 3", ["pick", "slow", "note", "more"]],
     ["a positional value that is not valid for its property has exit code 3", ["pick", "medium"]],
     ["a value of a repeated argument that is not valid for its items has exit code 3", ["steps", "1", "x"]],
-    ["an argument that starts with - is a flag, not a positional value, so it has exit code 3", ["pick", "-x"]],
+    ["a short flag remains a flag and has exit code 3", ["pick", "-x"]],
+    ["a second -- does not fill a positional argument", ["fmt", "--"]],
+    ["a lone dash without a positional slot has exit code 3", ["say", "--text", "hi", "-"]],
   ] as const) {
     check(name, POSITIONAL_ARGUMENTS, async (signal) => {
       await expectUsageError(run(signal, ...args), 3);

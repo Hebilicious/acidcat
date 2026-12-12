@@ -549,7 +549,7 @@ func readArguments(args []string, positions []position, valueFlags []string) arg
 	for i, arg := range args {
 		if i > 0 && takesValue(args[i-1], roles[i-1]) {
 			roles[i] = roleFlagValue
-		} else if strings.HasPrefix(arg, "-") {
+		} else if arg != "-" && strings.HasPrefix(arg, "-") {
 			roles[i] = roleFlag
 		} else {
 			roles[i] = rolePositional
