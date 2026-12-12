@@ -249,6 +249,7 @@ fn through_http() {
     );
 }
 
+#[cfg(feature = "capnp")]
 #[test]
 fn through_capnp() {
     let mut child = Command::new(fixture())

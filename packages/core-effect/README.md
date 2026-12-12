@@ -1,6 +1,6 @@
 # @acid-cat/core-effect
 
-An AcidCat core for [Effect](https://effect.website) users. You declare capabilities and events in TypeScript, the package writes the catalog from them, and serves them through every surface: TypeScript handles, MCP, HTTP, Cap'n Proto (`Capnp` / `NodeCapnp`), CLI and WebMCP.
+An AcidCat core for [Effect](https://effect.website) users. You declare capabilities and events in TypeScript, the package writes the catalog from them, and serves them through every surface: TypeScript handles, MCP, HTTP, Cap'n Proto (opt-in `@acid-cat/core-effect/Capnp` and `@acid-cat/core-effect/NodeCapnp` with optional peer `capnp-es`), CLI and WebMCP.
 
 A capability is an Effect program with Effect Schema types, an event is a `Stream`, a session is a scope, services are layers, and a cancellation interrupts a fiber. Without Effect, use [`@acid-cat/core-ts`](../core-ts). This package is one implementation of the [specification](../../spec/README.md); every core has the same features and passes `acid-cat conform`.
 

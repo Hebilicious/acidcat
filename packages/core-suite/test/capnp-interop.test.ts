@@ -19,7 +19,7 @@ import * as NodeCapnp from "../../core-effect/src/NodeCapnp.ts";
 import { fixture as effectFixture } from "../../core-effect/test/fixture-skills.ts";
 import { fixtureLayer as effectFixtureLayer } from "../../core-effect/test/fixture.ts";
 import { memoryAttachmentStore, refuse } from "../../core-ts/src/index.ts";
-import { serveCapnp } from "../../core-ts/src/node.ts";
+import { serveCapnp } from "../../core-ts/src/node-capnp.ts";
 import { options as tsFixtureOptions } from "../../core-ts/test/fixture.ts";
 import { fixture as tsFixture } from "../../core-ts/test/fixture-skills.ts";
 

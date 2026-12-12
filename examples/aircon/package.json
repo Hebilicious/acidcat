@@ -16,6 +16,7 @@
     "@acid-cat/spec-ts": "workspace:*",
     "@elysiajs/node": "catalog:",
     "@pothos/core": "catalog:",
+    "capnp-es": "catalog:",
     "capnweb": "catalog:",
     "effect": "catalog:",
     "elysia": "catalog:",

@@ -64,7 +64,7 @@ const files = {
   "package.json": {
     type: "module",
     private: true,
-    dependencies: { ...tarballs, "@types/node": installedVersion(".", "@types/node"), effect: lockedVersions.effect, "@effect/platform-node": lockedVersions["@effect/platform-node"] },
+    dependencies: { ...tarballs, "@types/node": installedVersion(".", "@types/node"), "capnp-es": lockedVersions["capnp-es"], effect: lockedVersions.effect, "@effect/platform-node": lockedVersions["@effect/platform-node"] },
   },
   "pnpm-workspace.yaml": { overrides: { ...tarballs, ...lockedVersions } },
   "tsconfig.json": {

@@ -13,11 +13,10 @@ categories = ["network-programming", "command-line-interface"]
 include = ["src/**/*.rs", "Cargo.toml", "README.md", "LICENSE"]
 
 [features]
-default = ["native"]
+default = ["native", "capnp"]
+capnp = ["native", "dep:capnp", "dep:capnp-rpc"]
 native = [
     "dep:base64",
-    "dep:capnp",
-    "dep:capnp-rpc",
     "dep:ed25519-dalek",
     "dep:errno",
     "dep:hmac",
@@ -104,7 +103,7 @@ required-features = ["native"]
 
 [[test]]
 name = "capnp"
-required-features = ["native"]
+required-features = ["capnp"]
 
 [[test]]
 name = "cli_output_cases"

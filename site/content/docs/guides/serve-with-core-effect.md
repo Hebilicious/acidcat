@@ -277,7 +277,7 @@ On external calls and subscriptions, the client gets the outcome and occurrences
 
 ## Serve Cap'n Proto
 
-`@acid-cat/core-effect` exports `Capnp` (`Capnp.serve`, `Capnp.serveGate`, `Capnp.client`) and `@acid-cat/core-effect/NodeCapnp` provides scoped `NodeCapnp.serve`, `NodeCapnp.serveGate`, and `NodeCapnp.connect` for the binary [Cap'n Proto surface](/spec/surfaces/capnp/) over TCP, TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`).
+`@acid-cat/core-effect/Capnp` provides `serve`, `client`, and `provider`, and `@acid-cat/core-effect/NodeCapnp` provides scoped `serve` and `connect` for the binary [Cap'n Proto surface](/spec/surfaces/capnp/) over TCP, TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`). Both subpath entries use `capnp-es` as an optional peer dependency so applications that do not use Cap'n Proto pay zero bundle or install cost.
 
 ## Read more
 

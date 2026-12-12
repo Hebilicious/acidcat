@@ -34,8 +34,8 @@ tasks:
     toolchains: ["system"]
 
   wasm:
-    description: "Check that acid-cat-core builds for wasm32-unknown-unknown with default features disabled, and run the portable tests with default features disabled."
-    script: "cargo check --locked --target wasm32-unknown-unknown --no-default-features && cargo test --locked --no-default-features"
+    description: "Check that acid-cat-core builds for wasm32-unknown-unknown with default features disabled, builds natively without the optional capnp feature, and runs the portable tests with default features disabled."
+    script: "cargo check --locked --target wasm32-unknown-unknown --no-default-features && cargo check --locked --no-default-features --features native && cargo test --locked --no-default-features"
     inputs:
       - "src/**/*"
       - "tests/carried_schemas.rs"

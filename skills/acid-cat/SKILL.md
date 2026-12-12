@@ -88,7 +88,7 @@ Each target of the catalog lists its surfaces. Each surface serves the **catalog
 | `mcp` through HTTP | An MCP server at `/mcp` | `mcpHandler` | `Mcp.toWebHandler` | `mcp::McpSurface` | `mcp.NewSurface` |
 | `mcp` through stdio | A local MCP server that a client starts | `mcpStdioMain` | `NodeMcp.main` | `mcp::serve_stdio` | `mcp.ServeStdio` |
 | `http` | JSON at `POST /capabilities/<id>` and `GET /capabilities/<id>/state`, live availability and state SSE at `GET /capabilities/stream`, event SSE at `POST /events/<id>`, WebSockets at `GET /events` | `httpHandler` | `Http.toWebHandler` | `http::HttpSurface` | `httpapi.NewSurface` |
-| `capnp` | Level 1 Cap'n Proto RPC (`schemas/acidcat.capnp`) over TCP+TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`) | `serveCapnp`, `connectCapnp` | `NodeCapnp.serve`, `NodeCapnp.connect` | `capnp::serve`, `capnp::dial` | `capnpapi.Serve`, `capnpapi.Dial` |
+| `capnp` | Level 1 Cap'n Proto RPC (`schemas/acidcat.capnp`) over TCP+TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`) | `serveCapnp`, `connectCapnp` (`@acid-cat/core-ts/node-capnp`) | `NodeCapnp.serve`, `NodeCapnp.connect` (`@acid-cat/core-effect/NodeCapnp`) | `capnp::serve`, `capnp::dial` (`capnp` feature) | `capnpapi.Serve`, `capnpapi.Dial` |
 | `cli` | A command for each capability, and the aliases of the target | `cliMain` | `NodeCli.main` | `cli::cli_main` | `cli.CLIMain` |
 | `webmcp` | Tools of a web page for the agents of the browser | `installWebMcp` | `WebMcp.install` | None | None |
 

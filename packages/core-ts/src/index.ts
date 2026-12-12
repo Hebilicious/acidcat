@@ -62,20 +62,6 @@ export { cliFormat } from "./cli-human.ts";
 export type { CliForm, CliFormat, CliOutput, CliOutputFlag, CliRender, CliUi } from "./cli-human.ts";
 export { httpClient } from "./http-client.ts";
 export type { HttpClient, HttpClientHeaders, HttpClientOptions, HttpClientResponse, HttpClientWebSocket, HttpEventTransport, HttpSubscribeOptions, WebSocketFactory } from "./http-client.ts";
-export { capnpClient, CapnpClient, capnpProvider, capnpServerOptions, memoryCapnpTransportPair, serveCapnpTransport, webSocketCapnpTransport } from "./capnp.ts";
-export type {
-  BinaryWebSocketLike,
-  CapnpActiveCallHandle,
-  CapnpAttachmentsOptions,
-  CapnpAuthDecision,
-  CapnpAuthRequest,
-  CapnpAuthStatus,
-  CapnpClientOptions,
-  CapnpConnectionTransport,
-  CapnpLimits,
-  CapnpOptions,
-  CapnpServedConnection,
-} from "./capnp.ts";
 export { findHost, installWebMcp } from "./webmcp.ts";
 export type { Installation, ModelContext, ModelContextTool, Phase, Status } from "./webmcp.ts";
 export type { StandardJSONSchemaV1, StandardSchemaV1 } from "./standard-schema.ts";

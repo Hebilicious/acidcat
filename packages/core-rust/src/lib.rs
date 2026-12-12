@@ -40,9 +40,9 @@ pub use session::{DEFAULT_BUFFER_LIMIT, Session, SubscribeOptions};
 pub use skill::Skill;
 pub use subscription::{Occurrence, Occurrences};
 
-#[cfg(feature = "native")]
+#[cfg(feature = "capnp")]
 pub mod capnp;
-#[cfg(feature = "native")]
+#[cfg(feature = "capnp")]
 pub(crate) use capnp::acidcat_capnp;
 #[cfg(feature = "native")]
 pub mod cli;
