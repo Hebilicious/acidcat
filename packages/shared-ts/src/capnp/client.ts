@@ -5,6 +5,7 @@ import {
   CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT,
   callFailure,
   fail,
+  isCallFailure,
   ok,
 } from "@acid-cat/spec-ts";
 import type { CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
@@ -46,12 +47,13 @@ import type {
   WireCapabilityUpdate,
   WireHeader,
 } from "./acidcat-schema.ts";
+import { bindService } from "./bindings.ts";
+import type { BindingOptions, BoundService } from "./bindings.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
 import { RpcConnection, RpcExceptionError } from "@acid-cat/capnp-ts/rpc";
 import type { RpcCapability, RpcClientRef } from "@acid-cat/capnp-ts/rpc";
 
-export interface CapnpClientOptions {
-  readonly mode?: "gate" | "direct" | undefined;
+export interface CapnpClientOptions extends BindingOptions {
   readonly bearerToken?: string | undefined;
   readonly metadata?: readonly WireHeader[] | undefined;
   readonly limits?: CapnpLimits | undefined;
@@ -149,8 +151,15 @@ export class CapnpClient implements AsyncDisposable {
   private readonly authPromise: Promise<CapnpAuthStatus>;
   private readonly chunkBytes: number;
   private closed = false;
+  private readonly service: BoundService;
 
   constructor(transport: CapnpConnectionTransport, options: CapnpClientOptions = {}) {
+    try {
+      this.service = bindService(options);
+    } catch (error) {
+      transport.close();
+      throw error;
+    }
     this.chunkBytes = options.attachmentChunkBytes ?? CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT;
     this.connection = new RpcConnection(transport, { limits: options.limits });
     this.bootstrapRef = this.connection.bootstrap();
@@ -221,14 +230,31 @@ export class CapnpClient implements AsyncDisposable {
   }
 
   startCall(id: string, input: unknown = {}): CapnpActiveCallHandle {
-    const inputBytes = input === undefined ? new Uint8Array(0) : encodeJsonBytes(input);
-    const startQ = this.sessionRef.call(ACIDCAT_IFACE.Session, SESSION_METHOD.startCall, (root) => {
-      const p = initStructAtPtr(root, SIZE.TwoPtrs);
-      utils.setText(0, id, p);
-      writeDataBytes(p, 1, inputBytes);
+    const bound = this.service?.find("call", id);
+    const rejected = (failure: CallFailure): CapnpActiveCallHandle => ({
+      wait: async () => failure,
+      cancel: async () => {},
+      drop: () => {},
     });
+    if (this.service && !bound) return rejected(callFailure("unknown-capability", "Unknown capability."));
+    const callId = bound?.iface ?? ACIDCAT_IFACE.ActiveCall;
+    let startQ;
+    try {
+      startQ = this.sessionRef.call(this.service?.id ?? ACIDCAT_IFACE.Session, bound?.method.ordinal ?? SESSION_METHOD.startCall, (root) => {
+        if (bound) {
+          bound.initParams(root, input);
+        } else {
+          const p = initStructAtPtr(root, SIZE.TwoPtrs);
+          utils.setText(0, id, p);
+          writeDataBytes(p, 1, encodeJsonBytes(input));
+        }
+      });
+    } catch (error) {
+      if (!bound) throw error;
+      return rejected(callFailure("invalid-input", "Invalid typed input."));
+    }
     const callRef = startQ.pipeline(0);
-    const waitQ = callRef.call(ACIDCAT_IFACE.ActiveCall, ACTIVE_CALL_METHOD.wait, (root) => {
+    const waitQ = callRef.call(callId, ACTIVE_CALL_METHOD.wait, (root) => {
       initStructAtPtr(root, SIZE.Empty);
     });
     void startQ.promise.then((ans) => ans.release(), () => {});
@@ -244,7 +270,8 @@ export class CapnpClient implements AsyncDisposable {
       (answer) => {
         try {
           const r = readRootStruct(answer.content);
-          return fromWireOutcome(readOutcome(readChildStruct(r, 0)));
+          const outcome = readChildStruct(r, 0);
+          return bound ? bound.readOutcome(outcome) : fromWireOutcome(readOutcome(outcome));
         } finally {
           answer.release();
           releaseCall();
@@ -262,7 +289,7 @@ export class CapnpClient implements AsyncDisposable {
       wait: () => outcomePromise,
       cancel: async () => {
         if (released) return;
-        const cancelQ = callRef.call(ACIDCAT_IFACE.ActiveCall, ACTIVE_CALL_METHOD.cancel, (root) => {
+        const cancelQ = callRef.call(callId, ACTIVE_CALL_METHOD.cancel, (root) => {
           initStructAtPtr(root, SIZE.Empty);
         });
         try {
@@ -303,15 +330,18 @@ export class CapnpClient implements AsyncDisposable {
     | { readonly ok: false; readonly failure: CallFailure }
   > {
     if (signal?.aborted) return { ok: false, failure: callFailure("cancelled", "Subscription cancelled.") };
+    const bound = this.service?.find("event", id);
+    if (this.service && !bound) return { ok: false, failure: callFailure("unknown-capability", "Unknown event.") };
     const queue = new AsyncQueue<Occurrence>();
     const sinkCap: RpcCapability = {
       call: (ifaceId, methodId, params) => {
-        if (ifaceId !== ACIDCAT_IFACE.EventSink) {
+        if (ifaceId !== (bound?.iface ?? ACIDCAT_IFACE.EventSink)) {
           throw new RpcExceptionError("Unimplemented interface on EventSink.", Exception_Type.UNIMPLEMENTED);
         }
         if (methodId === EVENT_SINK_METHOD.occurrence) {
           const p = readRootStruct(params);
-          const occ = readOccurrence(readChildStruct(p, 0));
+          const source = readChildStruct(p, 0);
+          const occ = bound ? bound.readOccurrence(source) : readOccurrence(source);
           queue.push(occ);
           const ack = hooks?.beforeAck?.(occ);
           if (ack !== undefined) {
@@ -336,23 +366,26 @@ export class CapnpClient implements AsyncDisposable {
       },
     };
 
-    const inputBytes = input === undefined ? new Uint8Array(0) : encodeJsonBytes(input);
-    const subQ = this.sessionRef.call(ACIDCAT_IFACE.Session, SESSION_METHOD.subscribe, (root, addCap) => {
-      const p = initStructAtPtr(root, SIZE.SubscribeParams);
-      utils.setText(0, id, p);
-      writeDataBytes(p, 1, inputBytes);
-      if (resume.cursor !== undefined && resume.cursor.length > 0) {
-        utils.setText(2, resume.cursor, p);
-      }
-      if (resume.maxAgeMs !== undefined) {
-        utils.setBit(0, true, p);
-        utils.setInt64(8, BigInt(Math.trunc(resume.maxAgeMs)), p);
-      } else {
-        utils.setBit(0, false, p);
-        utils.setInt64(8, 0n, p);
-      }
-      writeInterfaceField(p, 3, addCap(sinkCap));
-    });
+    let subQ;
+    try {
+      subQ = this.sessionRef.call(this.service?.id ?? ACIDCAT_IFACE.Session, bound?.method.ordinal ?? SESSION_METHOD.subscribe, (root, addCap) => {
+        const p = bound ? bound.initParams(root, input) : initStructAtPtr(root, SIZE.SubscribeParams);
+        const cursor = bound?.cursor ?? 2;
+        if (!bound) {
+          utils.setText(0, id, p);
+          writeDataBytes(p, 1, encodeJsonBytes(input));
+        }
+        if (resume.cursor !== undefined && resume.cursor.length > 0) utils.setText(cursor, resume.cursor, p);
+        if (resume.maxAgeMs !== undefined) {
+          utils.setBit(0, true, p);
+          utils.setInt64(8, BigInt(Math.trunc(resume.maxAgeMs)), p);
+        }
+        writeInterfaceField(p, cursor + 1, addCap(sinkCap));
+      });
+    } catch (error) {
+      if (!bound) throw error;
+      return { ok: false, failure: callFailure("invalid-input", "Invalid typed input.") };
+    }
 
     const answer = await subQ.promise;
     try {
@@ -372,7 +405,7 @@ export class CapnpClient implements AsyncDisposable {
         queue.complete();
         if (handleRef !== null) {
           try {
-            const cq = handleRef.call(ACIDCAT_IFACE.SubscriptionHandle, SUBSCRIPTION_HANDLE_METHOD.cancel, (root) => {
+            const cq = handleRef.call(this.service?.handle ?? ACIDCAT_IFACE.SubscriptionHandle, SUBSCRIPTION_HANDLE_METHOD.cancel, (root) => {
               initStructAtPtr(root, SIZE.Empty);
             });
             const ca = await cq.promise;
@@ -399,7 +432,13 @@ export class CapnpClient implements AsyncDisposable {
   }
 
   async getState(id: string): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly failure: CallFailure }> {
-    const q = this.sessionRef.call(ACIDCAT_IFACE.Session, SESSION_METHOD.getState, (root) => {
+    const bound = this.service?.find("state", id);
+    if (this.service && !bound) return { ok: false, failure: callFailure("unknown-capability", "Unknown state.") };
+    const q = this.sessionRef.call(this.service?.id ?? ACIDCAT_IFACE.Session, bound?.method.ordinal ?? SESSION_METHOD.getState, (root) => {
+      if (bound) {
+        initStructAtPtr(root, SIZE.Empty);
+        return;
+      }
       const p = initStructAtPtr(root, SIZE.OnePtr);
       utils.setText(0, id, p);
     });
@@ -407,6 +446,11 @@ export class CapnpClient implements AsyncDisposable {
     try {
       const r = readRootStruct(answer.content);
       const st = readChildStruct(r, 0);
+      if (bound) {
+        const outcome = bound.readOutcome(st);
+        if (isCallFailure(outcome)) return { ok: false, failure: outcome };
+        return outcome.ok ? outcome : { ok: false, failure: callFailure("internal", "Invalid state.") };
+      }
       const disc = utils.getUint16(0, st);
       if (disc === 1) return { ok: false, failure: readCallFailure(readChildStruct(st, 0)) };
       const decoded = decodeJsonBytes(readDataBytes(st, 0));
@@ -671,6 +715,7 @@ export class CapnpClient implements AsyncDisposable {
     if (this.closed) return;
     this.closed = true;
     try {
+      if (this.service) return;
       const q = this.sessionRef.call(ACIDCAT_IFACE.Session, SESSION_METHOD.close, (root) => {
         initStructAtPtr(root, SIZE.Empty);
       });

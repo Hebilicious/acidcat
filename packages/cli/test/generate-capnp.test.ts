@@ -63,6 +63,28 @@ test("acid-cat generate --capnp emits a valid aircon schema and lockfile that pa
   assertCapnpCompiles(importedOut, SCHEMAS_DIR);
 });
 
+test("typed bindings retain catalog keys, locked ordinals and compiler offsets, and --check detects stale codecs", (t) => {
+  if (!hasCapnpCompiler()) return t.skip("capnp compiler required");
+  const folder = folderOf(t);
+  const bindings = join(folder, "api.json");
+  const args = ["generate", AIRCON_CATALOG, "--target", "api", "--capnp", "--out", join(folder, "api.capnp"), "--bindings", bindings];
+  const result = runCli(...args);
+  assert.equal(result.status, 0, result.stderr);
+  const source = readFileSync(bindings, "utf8");
+  assert.partialDeepStrictEqual(JSON.parse(source), {
+    types: {
+      AirconPowerSetInput: { fields: [{ name: "onValue", key: "on", type: "Bool", offset: 0 }] },
+      AirconReadingsListInput: { fields: [{ key: "limit", presence: 64 }] },
+    },
+    services: { api: { methods: [{ id: "aircon.power.set", ordinal: 4, kind: "call" }] } },
+  });
+  const check = runCli(...args, "--check");
+  assert.equal(check.status, 0, check.stderr);
+  writeFileSync(bindings, "{}");
+  assert.equal(runCli(...args, "--check").status, 1);
+  assert.equal(readFileSync(bindings, "utf8"), "{}");
+});
+
 test("reordering object properties preserves @N field ordinals and adding/removing fields keeps wire layout stable", (t) => {
   const folder = folderOf(t);
   const baseCatalog: Catalog = {

@@ -42,7 +42,23 @@ pnpm exec acid-cat generate catalog/aircon.acidcat.json --core effect --out core
 pnpm exec acid-cat generate catalog/aircon.acidcat.json --core ts --out core-ts/catalog.generated.ts
 pnpm exec acid-cat generate catalog/aircon.acidcat.json --core rust --out core-rust/src/catalog.generated.rs
 pnpm exec acid-cat generate catalog/aircon.acidcat.json --core go --out core-go/catalog/catalog_generated.go
-pnpm exec acid-cat generate catalog/aircon.acidcat.json --capnp --out catalog/aircon.capnp
+pnpm exec acid-cat generate catalog/aircon.acidcat.json --capnp --out catalog/aircon.capnp --bindings catalog/aircon.bindings.json
+```
+
+Install the Cap'n Proto compiler for the last command. The four programs use the same [bindings](catalog/aircon.bindings.json) in their tests. With a trusted connection, set direct mode and give the bindings to both peers to call `ApiService`. For example, the [TypeScript test](test/core-ts.test.ts) uses the same application for both protocols.
+
+```ts
+import bindings from "./catalog/aircon.bindings.json" with { type: "json" };
+import { connectCapnp, serveCapnp } from "@acid-cat/core-ts/node-capnp";
+import { aircon } from "./core-ts/aircon.ts";
+import { Unit } from "./core-ts/unit.ts";
+
+const options = { target: "api", mode: "direct", bindings } as const;
+await using server = await serveCapnp(aircon, {
+  ...options, context: { unit: new Unit() }, hostname: "127.0.0.1", port: 0,
+});
+await using client = await connectCapnp({ ...options, host: "127.0.0.1", port: server.port });
+console.log(await client.invoke("aircon.status.get", {}));
 ```
 
 `moon run examples` runs the generator after it writes the catalog. `moon run verify` runs the generator with `--check`.

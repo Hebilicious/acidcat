@@ -5,7 +5,7 @@ The AcidCat command line, published on npm as `@acid-cat/cli`. It gives the `aci
 ```sh
 acid-cat check [--strict] [--output json] <catalog.json ...>  # check catalogs
 acid-cat format [--write] <catalog.json ...>  # write catalogs in canonical form
-acid-cat generate <catalog.json> --core effect|ts|rust|go|capnp --out <file> [--target <name> ...] [--lock <file>] [--acidcat-import <path>] [--check]  # write declarations or a typed Cap'n Proto schema
+acid-cat generate <catalog.json> --core effect|ts|rust|go|capnp --out <file> [--target <name> ...] [--lock <file>] [--acidcat-import <path> | --bindings <file>] [--check]  # write declarations or a typed Cap'n Proto schema
 acid-cat target <catalog.json> <target>       # write the catalog of one target
 acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> [--capnp <address> [--capnp-mode direct|gate] [--capnp-token <token>] [--capnp-buffer-limit <n>]] --cli "<command>" --webmcp <url> [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json]  # test an implementation
   [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>]
@@ -85,6 +85,14 @@ The four cores accept the same keywords, and the checks of `--core ts` and `--co
 | Array | `items`, `prefixItems`, `minItems`, `maxItems`, `uniqueItems`, `contains`, `minContains`, `maxContains` |
 
 The annotations `title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `$schema`, `contentMediaType`, `contentEncoding`, `contentSchema` and each member that starts with `x-` need no check. `format` is an annotation, as JSON Schema 2020-12 defines it by default: the check accepts a string in any format. The other cores also accept it. For any other keyword, for example `unevaluatedProperties`, `$dynamicRef` or `$id`, the command writes no file, names the keyword and the place in the catalog, and exits with 1, with each core.
+
+To call a generated Cap'n Proto service, run the generator with the Cap'n Proto compiler (`capnp`) on your path.
+
+```sh
+acid-cat generate catalog.acidcat.json --capnp --out api.capnp --bindings api.bindings.json
+```
+
+The compiler supplies the field offsets and union tags. The bindings map the catalog ids and property names to the wire methods and fields. All four cores use the same bindings. Give the server and the client the bindings for the same target and use direct mode. The generated service supports calls, cancellation, state reads and event subscriptions. Use the generic protocol for Gate authentication, discovery, watches and attachment transfers. The bindings use the embedded protocol types. Omit `--acidcat-import` when you request them. The `--check` flag compares all three files.
 
 Commit the generated file beside the program (`--out` creates missing parent directories). Run the same command with `--check` in CI. It writes nothing and exits with 0 for the current file or 1 for a stale or missing file. With `--capnp` (or `--core capnp`), `acid-cat generate` writes a typed Cap'n Proto schema (`*.capnp`) and deterministic ordinal/type-ID lockfile (`*.capnp.lock.json`, customizable with `--lock`, and optionally importing `schemas/acidcat.capnp` via `--acidcat-import`) that preserves wire-compatible `@N` ordinals across regenerations and rejects breaking field type changes. In build-time TypeScript tools, import `generate(catalog, core, options?)`, `generateTs`, `generateEffect`, `generateRust`, `generateGo`, `generateCapnp`, `parseCapnpLockfile`, `GenerateOptions`, and `GenerateError` from `@acid-cat/cli`, passing `{ targets: ["web"] }` to scope the output to specific targets. See the [Effect example](../../examples/aircon/core-effect/aircon.ts), the [TypeScript example](../../examples/aircon/core-ts/aircon.ts), the [Rust example](../../examples/aircon/core-rust/src/main.rs) and the [Go example](../../examples/aircon/core-go/main.go) for the handlers.
 

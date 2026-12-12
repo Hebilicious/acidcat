@@ -93,15 +93,19 @@ tasks:
       - "/packages/core-rust/Cargo.lock"
 
   capnp-interop:
+    deps: ["cli:test-programs"]
     description: "Run cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients against core-ts, core-effect, core-go, and core-rust over TCP, Unix, and WebSocket."
     script: |
       set -e
       mkdir -p .out
       go -C ../core-go build -o ../core-suite/.out/go-fixture ./cmd/fixture
       cargo build --locked --manifest-path ../core-rust/Cargo.toml --example fixture
+      node ../cli/.out/programs/src/main.mjs generate ../cli/conformance/fixture.acidcat.json --capnp --target api --out .out/fixture.capnp --bindings .out/fixture.bindings.json
       node --test test/capnp-interop.test.ts
     inputs:
       - "test/capnp-interop.test.ts"
+      - "/packages/cli/conformance/fixture.acidcat.json"
+      - "/packages/cli/src/generate/**/*.ts"
       - "/schemas/acidcat.capnp"
       - "/packages/spec-ts/src/**/*.ts"
       - "/packages/shared-ts/src/**/*.ts"

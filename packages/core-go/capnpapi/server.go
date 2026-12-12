@@ -49,6 +49,7 @@ type AttachmentsOptions struct {
 }
 
 type ServerOptions[C any] struct {
+	Bindings        *Bindings
 	Target          string
 	Mode            Mode
 	Context         C
@@ -147,7 +148,11 @@ func (s *Server[C]) serveTransport(tr rpc.Transport) {
 	var gate *gateHandler[C]
 	if s.options.Mode == ModeDirect {
 		sh := s.openSession(s.options.Context, nil)
-		bootstrap = capnp.Client(proto.Session_ServerToClient(sh))
+		if b := s.options.Bindings; b != nil {
+			bootstrap = sh.typedService(b)
+		} else {
+			bootstrap = capnp.Client(proto.Session_ServerToClient(sh))
+		}
 	} else {
 		gate = &gateHandler[C]{server: s}
 		bootstrap = capnp.Client(proto.Gate_ServerToClient(gate))
@@ -414,6 +419,7 @@ func (h *sessionHandler[C]) ListEvents(_ context.Context, call proto.Session_lis
 }
 
 type activeCallHandler struct {
+	typed   *boundMethod
 	cancel  context.CancelFunc
 	done    chan struct{}
 	outcome acidcat.Outcome
@@ -430,6 +436,9 @@ func (a *activeCallHandler) Wait(ctx context.Context, call proto.ActiveCall_wait
 	res, err := call.AllocResults()
 	if err != nil {
 		return err
+	}
+	if a.typed != nil {
+		return a.typed.writeOutcome(capnp.Struct(res), a.outcome)
 	}
 	out, err := res.NewOutcome()
 	if err != nil {
@@ -460,10 +469,14 @@ func (h *sessionHandler[C]) StartCall(_ context.Context, call proto.Session_star
 	if err != nil {
 		return err
 	}
-	inputCopy := append([]byte(nil), rawInput...)
+	input, cf := decodeJSONInput(rawInput)
+	return h.startCall(call, id, input, cf, nil)
+}
 
+func (h *sessionHandler[C]) startCall(call proto.Session_startCall, id string, input any, cf *acidcat.CallFailure, m *boundMethod) error {
 	callCtx, cancelFn := context.WithCancel(context.Background())
 	ac := &activeCallHandler{
+		typed:  m,
 		cancel: cancelFn,
 		done:   make(chan struct{}),
 	}
@@ -489,7 +502,7 @@ func (h *sessionHandler[C]) StartCall(_ context.Context, call proto.Session_star
 				h.mu.Unlock()
 				h.closeWG.Done()
 			}()
-			input, cf := decodeJSONInput(inputCopy)
+
 			if cf != nil {
 				ac.outcome = acidcat.CallFailureOutcome(cf)
 				return
@@ -502,6 +515,9 @@ func (h *sessionHandler[C]) StartCall(_ context.Context, call proto.Session_star
 	if err != nil {
 		cancelFn()
 		return err
+	}
+	if m != nil {
+		return res.SetCall(proto.ActiveCall(rebind(m.ifaceID, proto.ActiveCall_Methods(nil, ac), ac)))
 	}
 	return res.SetCall(proto.ActiveCall_ServerToClient(ac))
 }
@@ -618,11 +634,16 @@ func (h *sessionHandler[C]) Subscribe(_ context.Context, call proto.Session_subs
 	if err != nil {
 		return err
 	}
-	hasCursor := args.HasCursor()
+
 	cursor, _ := args.Cursor()
 	hasMaxAge := args.HasMaxAgeMs()
 	maxAge := args.MaxAgeMs()
 	sink := args.Sink().AddRef()
+	input, cf := decodeJSONInput(rawInput)
+	return h.subscribe(call, id, input, cf, cursor, hasMaxAge, maxAge, sink, nil)
+}
+
+func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, input any, cf *acidcat.CallFailure, cursor string, hasMaxAge bool, maxAge int64, sink proto.EventSink, m *boundMethod) error {
 	sinkClient := capnp.Client(sink)
 	sinkClient.SetFlowLimiter(flowcontrol.NewFixedLimiter(64 * 1024))
 
@@ -654,13 +675,12 @@ func (h *sessionHandler[C]) Subscribe(_ context.Context, call proto.Session_subs
 		return failSub(acidcat.NewCallFailure(acidcat.KindInvalidInput, "Missing EventSink capability."))
 	}
 
-	input, cf := decodeJSONInput(rawInput)
 	if cf != nil {
 		return failSub(cf)
 	}
 
 	subOpts := acidcat.SubscribeOptions{}
-	if hasCursor && cursor != "" {
+	if cursor != "" {
 		subOpts.Cursor = cursor
 	}
 	if hasMaxAge {
@@ -684,6 +704,15 @@ func (h *sessionHandler[C]) Subscribe(_ context.Context, call proto.Session_subs
 			if wasTruncated {
 				occ.Truncated = true
 			}
+			if m != nil {
+				return sinkClient.SendStreamCall(context.Background(), capnp.Send{
+					Method: capnp.Method{InterfaceID: m.ifaceID, MethodID: 0}, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
+						obj := occ.ToJSON()
+						obj["cursor"] = occ.Cursor
+						obj["truncated"] = occ.Truncated
+						return m.writeField(s, field{Type: m.Result}, obj)
+					}})
+			}
 			return sink.Occurrence(context.Background(), func(p proto.EventSink_occurrence_Params) error {
 				o, err := p.NewOccurrence()
 				if err != nil {
@@ -696,7 +725,12 @@ func (h *sessionHandler[C]) Subscribe(_ context.Context, call proto.Session_subs
 			if err := sink.WaitStreaming(); err != nil {
 				return err
 			}
-			fut, rel := sink.End(context.Background(), func(p proto.EventSink_end_Params) error {
+			iface := uint64(proto.EventSink_TypeID)
+			if m != nil {
+				iface = m.ifaceID
+			}
+			fut, rel := sinkClient.SendCall(context.Background(), capnp.Send{Method: capnp.Method{InterfaceID: iface, MethodID: 1}, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
+				p := proto.EventSink_end_Params(s)
 				end, err := p.NewResult()
 				if err != nil {
 					return err
@@ -711,7 +745,7 @@ func (h *sessionHandler[C]) Subscribe(_ context.Context, call proto.Session_subs
 				}
 				writeCallFailure(cfOut, failure)
 				return nil
-			})
+			}})
 			defer rel()
 			_, err := fut.Struct()
 			return err
@@ -786,7 +820,11 @@ func (h *sessionHandler[C]) Subscribe(_ context.Context, call proto.Session_subs
 		entry.cancel()
 		return err
 	}
-	return sr.SetHandle(proto.SubscriptionHandle_ServerToClient(&subHandleServer{cancelFn: entry.cancel}))
+	handler := &subHandleServer{cancelFn: entry.cancel}
+	if m != nil {
+		return sr.SetHandle(proto.SubscriptionHandle(rebind(m.handle, proto.SubscriptionHandle_Methods(nil, handler), handler)))
+	}
+	return sr.SetHandle(proto.SubscriptionHandle_ServerToClient(handler))
 }
 
 func (h *sessionHandler[C]) GetState(ctx context.Context, call proto.Session_getState) error {

@@ -28,3 +28,5 @@ The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, whi
 <CodeExplorer open="core-go/main.go" />
 
 See [Serve with the Go core](/docs/guides/serve-with-core-go/).
+
+The Cap'n Proto tests also use the generated `ApiService` directly. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeDirect` in the server and dial options.

@@ -1203,6 +1203,22 @@ func pollOptions() mcp.PollOptions {
 	return opts
 }
 
+func capnpBindings() *capnpapi.Bindings {
+	i := slices.Index(os.Args, "--bindings")
+	if i < 0 {
+		return nil
+	}
+	data, err := os.ReadFile(os.Args[i+1])
+	if err != nil {
+		panic(err)
+	}
+	bindings, err := capnpapi.ParseBindings(data, "api")
+	if err != nil {
+		panic(err)
+	}
+	return bindings
+}
+
 func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
@@ -1326,10 +1342,12 @@ func main() {
 			}
 		}
 		mode := capnpapi.ModeGate
-		if unixPath != "" || wsMode {
+		bindings := capnpBindings()
+		if unixPath != "" || wsMode || bindings != nil {
 			mode = capnpapi.ModeDirect
 		}
 		capnpSrv := capnpapi.NewServer(app, capnpapi.ServerOptions[*Fixture]{
+			Bindings:    bindings,
 			Target:      "api",
 			Mode:        mode,
 			Context:     appCtx,
@@ -1381,7 +1399,7 @@ func main() {
 				packed = true
 			}
 		}
-		dialOpts := capnpapi.DialOptions{Mode: mode, BearerToken: token, Packed: packed}
+		dialOpts := capnpapi.DialOptions{Bindings: capnpBindings(), Mode: mode, BearerToken: token, Packed: packed}
 		if strings.HasPrefix(endpoint, "ws://") || strings.HasPrefix(endpoint, "wss://") {
 			dialOpts.WebSocketURL = endpoint
 		} else if strings.HasPrefix(endpoint, "unix://") {
@@ -1440,6 +1458,10 @@ func main() {
 		}
 		if count != 3 {
 			panic(fmt.Sprintf("expected 3 ticks, got %d", count))
+		}
+		if dialOpts.Bindings != nil {
+			fmt.Println("OK")
+			return
 		}
 		payload := []byte("go-client-interop-attachment-payload")
 		meta, cf := client.RegisterAttachment(context.Background(), "probe.txt", "text/plain", "", strings.NewReader(string(payload)))

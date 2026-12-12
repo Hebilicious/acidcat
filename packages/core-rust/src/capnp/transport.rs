@@ -126,6 +126,7 @@ impl Served {
 
 #[derive(Clone)]
 pub struct DialOptions {
+    pub bindings: Option<super::Bindings>,
     pub address: Option<String>,
     pub unix_path: Option<PathBuf>,
     pub tls: Option<Arc<rustls::ClientConfig>>,
@@ -143,6 +144,7 @@ impl Default for DialOptions {
     fn default() -> Self {
         Self {
             address: None,
+            bindings: None,
             unix_path: None,
             tls: None,
             tls_server_name: None,
@@ -968,6 +970,12 @@ pub async fn serve<C: Send + Sync + 'static>(
 ) -> io::Result<Served> {
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
     let (done_tx, done_rx) = oneshot::channel::<()>();
+    if !server.valid_bindings {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Generated services require direct mode and matching target.",
+        ));
+    }
     let limits = server.limits();
     let ws_mode = opts.websocket;
     let packed = opts.packed;
@@ -1092,6 +1100,12 @@ pub async fn serve<C: Send + Sync + 'static>(
 }
 
 pub async fn dial(opts: DialOptions) -> io::Result<Client> {
+    if opts.bindings.is_some() && opts.mode != CapnpMode::Direct {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Generated services require direct mode.",
+        ));
+    }
     if let Some(ref ws_url) = opts.websocket_url {
         let parsed = url::Url::parse(ws_url)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;

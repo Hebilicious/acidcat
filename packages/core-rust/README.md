@@ -545,6 +545,41 @@ let app = match std::env::var("AIRCON_URL") {
 - `HttpClient::trust_certificate(pem)` trusts a self-signed certificate for an `https` URL.
 - `HttpClient::unix_socket(path)` connects to a server on a Unix socket, with plain HTTP/1.1. The base URL still gives the path and the `Host` header of each request: `HttpClient::new("http://localhost/api")?.unix_socket("/var/lib/aircon/aircon.sock")`. A socket that does not exist gives the call failure `unavailable`, as a server that does not answer. The method exists on each system. On a system that is not Unix, each call gives `unavailable`.
 
+## Cap'n Proto
+
+The default protocol serves any target through the [fixed schema](../../schemas/acidcat.capnp). For a typed service, generate the codec with the schema at build time.
+
+```sh
+acid-cat generate aircon.acidcat.json --capnp --out aircon.capnp --bindings aircon.bindings.json
+```
+
+Embed the generated codec in each peer. The target selects its service, such as `ApiService` for `api`. Use direct mode on a trusted connection. The typed service supports calls, cancellation, state reads and events. Use the fixed protocol for gate authentication, discovery, capability watches and attachments.
+
+```rust
+use acid_cat_core::capnp::{Bindings, CapnpMode, DialOptions, ServeOptions, Server, ServerOptions, dial, serve};
+
+let bindings = Bindings::parse(include_str!("aircon.bindings.json"), "api")?;
+let server = Server::new(app, ServerOptions {
+    target: "api".into(),
+    context: Some(context),
+    mode: CapnpMode::Direct,
+    bindings: Some(bindings.clone()),
+    ..Default::default()
+});
+let listener = serve(server, ServeOptions::default()).await?;
+let client = dial(DialOptions {
+    address: Some(listener.address.clone()),
+    mode: CapnpMode::Direct,
+    bindings: Some(bindings),
+    ..Default::default()
+}).await?;
+let status = client.state_value("aircon.status.get").await?;
+client.close().await;
+listener.close().await;
+```
+
+Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
+
 ## Attachments
 
 Capabilities exchange large binary data out of band with opaque string handles whose schema has `"format": "acidcat-attachment"` ([spec](../../spec/extensions/attachments.md)).
@@ -557,9 +592,10 @@ Capabilities exchange large binary data out of band with opaque string handles w
 
 ## Cargo features and WebAssembly
 
-`acid-cat-core` has one Cargo feature, `native`, which is in `default`.
+`acid-cat-core` enables `native` and `capnp` by default.
 
-- **`default` (`native`)**: Enables the native Tokio runtime (`net`, `rt-multi-thread`, `signal`, `io-std`, `time`), the `hyper` server (`remote::serve`, `remote::serve_tls`, `remote::serve_listener`, `remote::serve_tcp_listener`, `remote::serve_unix`, `remote::serve_until_cancelled`), `http::HttpClient`, HTTP/1.1 WebSocket upgrades in `HttpSurface`, the `mcp` and `cli` modules, and `Session::availability_changes`.
+- **`capnp`** enables the Cap'n Proto client and server. It requires `native`.
+- **`native`**: Enables the native Tokio runtime (`net`, `rt-multi-thread`, `signal`, `io-std`, `time`), the `hyper` server (`remote::serve`, `remote::serve_tls`, `remote::serve_listener`, `remote::serve_tcp_listener`, `remote::serve_unix`, `remote::serve_until_cancelled`), `http::HttpClient`, HTTP/1.1 WebSocket upgrades in `HttpSurface`, the `mcp` and `cli` modules, and `Session::availability_changes`.
 - **`default-features = false`**: Builds without native networking, TLS, signals, or Tokio multi-thread tasks, including for `wasm32-unknown-unknown`:
 
 ```toml
@@ -573,5 +609,3 @@ With `default-features = false`, the crate exposes `App`, `Application`, `Sessio
 `moon run core-rust:test` runs the tests. It needs `pnpm install` at the repository root, and `openssl`. The tests run `acid-cat conform` against the fixture through every protocol surface, including poll and webhook delivery, the skills of the MCP surface, and a command line that forwards each capability and event to a server. `moon run core-rust:wasm` checks the `wasm32-unknown-unknown` build and runs the portable tests with `--no-default-features`.
 
 The heartbeats, poll leases and webhook timers (lifetimes, retries and the wait for each answer) use the clock of Tokio. A test pauses it with `#[tokio::test(start_paused = true)]` and moves it with `tokio::time::advance`, or lets Tokio move it to the next timer when every task waits.
-
-Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.

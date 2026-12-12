@@ -2,6 +2,8 @@ import { memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { encodeJsonBytes } from "@acid-cat/shared-ts/capnp/acidcat-schema";
 import type { WireCapabilityInfo, WireCapabilityUpdate } from "@acid-cat/shared-ts/capnp/acidcat-schema";
+import { bindService } from "@acid-cat/shared-ts/capnp/bindings";
+import type { CapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import { CapnpClient } from "@acid-cat/shared-ts/capnp/client";
 import type { CapnpActiveCallHandle, CapnpAuthStatus, CapnpClientOptions } from "@acid-cat/shared-ts/capnp/client";
 import { memoryCapnpTransportPair, webSocketCapnpTransport } from "@acid-cat/shared-ts/capnp/framing";
@@ -24,9 +26,11 @@ import type { Provider } from "./provider.ts";
 import { createSession, maxAgeOf, subscribeWithMaxAge } from "./session.ts";
 import type { Session } from "./session.ts";
 
+export { parseCapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 export { CapnpClient, memoryCapnpTransportPair, webSocketCapnpTransport };
 export type {
   BinaryWebSocketLike,
+  CapnpBindings,
   CapnpActiveCallHandle,
   CapnpAuthDecision,
   CapnpAuthRequest,
@@ -44,6 +48,7 @@ export interface CapnpAttachmentsOptions {
 }
 
 export type CapnpOptions<Context> = ContextOption<Context> & {
+  readonly bindings?: CapnpBindings | undefined;
   readonly target?: string | undefined;
   readonly toJsonSchema?: ToJsonSchema | undefined;
   readonly mode?: "gate" | "direct" | undefined;
@@ -167,6 +172,7 @@ export function capnpServerOptions<Context>(
 
   return {
     mode,
+    service: bindService(options),
     limits: options.limits,
     bufferLimit: options.bufferLimit,
     authTimeoutMs: options.authTimeoutMs,

@@ -28,3 +28,5 @@ The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, whi
 <CodeExplorer open="core-rust/src/main.rs" />
 
 See [Serve with the Rust core](/docs/guides/serve-with-core-rust/).
+
+The Cap'n Proto tests also use the generated `ApiService` directly. Call `Bindings::parse(text, "api")`. Set `bindings: Some(bindings)` and `mode: CapnpMode::Direct` in the server and dial options.

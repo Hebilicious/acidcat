@@ -244,3 +244,7 @@ With `default-features = false`, the crate exposes `App`, `Application`, `Sessio
 
 - The full [`acid-cat-core` README](https://github.com/Hebilicious/acidcat/blob/main/packages/core-rust/README.md): state, per-request context, output for people, formats, and webhook delivery.
 - [The air conditioner on the Rust core](/examples/core-rust/), in a code explorer.
+
+## Serve Cap'n Proto
+
+For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Call `Bindings::parse(text, "api")`. Set `bindings: Some(bindings)` and `mode: CapnpMode::Direct` in the server and dial options.

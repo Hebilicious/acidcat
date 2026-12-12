@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import { NodeChildProcessSpawner, NodeFileSystem, NodePath, NodeRuntime, NodeStdio, NodeTerminal } from "@effect/platform-node-shared";
 import { canonicalText } from "@acid-cat/catalog";
@@ -11,6 +11,7 @@ import { check, isCatalog, targetCatalog } from "./catalog.ts";
 import { DEADLINE } from "./conform/check.ts";
 import { generate, generateCapnp, GenerateError, parseCapnpLockfile } from "./generate/index.ts";
 import type { CapnpLockfile } from "./generate/index.ts";
+import { codecBindings } from "./generate/capnp-bindings.ts";
 import { parseJson } from "./json.ts";
 
 class UnreadableFile extends Data.TaggedError("UnreadableFile")<{ readonly file: string; readonly reason: string }> {}
@@ -119,6 +120,7 @@ const generateCommand = Command.make(
       Flag.withDefault(false),
     ),
     out: Flag.String("out").pipe(Flag.optional),
+    bindings: Flag.String("bindings").pipe(Flag.withDescription("Write typed Cap’n Proto RPC codec bindings for all cores"), Flag.optional),
     lock: Flag.String("lock").pipe(
       Flag.withDescription("Path to the Cap'n Proto ordinal lockfile (defaults to <out>.lock.json)"),
       Flag.optional,
@@ -133,10 +135,14 @@ const generateCommand = Command.make(
     ),
     checkOnly: Flag.Boolean("check").pipe(Flag.withDescription("Check the generated file without writing it"), Flag.withDefault(false)),
   },
-  Effect.fn(function* ({ file, core, capnp, out, lock, acidcatImport, target, checkOnly }) {
+  Effect.fn(function* ({ file, core, capnp, out, bindings, lock, acidcatImport, target, checkOnly }) {
     const selectedCore = Option.isSome(core) ? core.value : capnp ? "capnp" : undefined;
     if (selectedCore === undefined) {
       yield* Console.error("Give --core <effect|ts|rust|go|capnp> or --capnp.");
+      return yield* fail;
+    }
+    if (Option.isSome(bindings) && (selectedCore !== "capnp" || Option.isSome(acidcatImport))) {
+      yield* Console.error("--bindings requires --capnp with embedded protocol types.");
       return yield* fail;
     }
     if (capnp && Option.isSome(core) && core.value !== "capnp") {
@@ -152,6 +158,10 @@ const generateCommand = Command.make(
     if (selectedCore === "capnp") {
       const outPath = Option.isSome(out) ? out.value : `${file.replace(/\.acidcat\.json$/u, "")}.capnp`;
       const lockPath = Option.isSome(lock) ? lock.value : `${outPath}.lock.json`;
+      if (Option.isSome(bindings) && [outPath, lockPath, file].some((path) => resolve(path) === resolve(bindings.value))) {
+        yield* Console.error("Use a separate output file for --bindings.");
+        return yield* fail;
+      }
       const fs = yield* FileSystem.FileSystem;
       const lockExists = yield* fs.exists(lockPath).pipe(Effect.orElseSucceed(() => false));
       let existingLock: CapnpLockfile | undefined;
@@ -180,12 +190,31 @@ const generateCommand = Command.make(
       if (checkOnly) {
         const currentSchema = yield* readText(outPath);
         const currentLock = yield* readText(lockPath);
-        if (currentSchema === result.schema && currentLock === result.lockfileText) return;
-        yield* Console.error(`${outPath}: stale; run acid-cat generate --capnp without --check`);
-        return yield* fail;
+        if (currentSchema !== result.schema || currentLock !== result.lockfileText) {
+          yield* Console.error(`${outPath}: stale; run acid-cat generate --capnp without --check`);
+          return yield* fail;
+        }
+      } else {
+        yield* writeText(outPath, result.schema, true);
+        yield* writeText(lockPath, result.lockfileText, true);
       }
-      yield* writeText(outPath, result.schema, true);
-      yield* writeText(lockPath, result.lockfileText, true);
+      if (Option.isSome(bindings)) {
+        let source: string;
+        try {
+          source = codecBindings(outPath, result);
+        } catch (error) {
+          yield* Console.error(`Cannot generate bindings with capnp compile: ${messageOf(error)}`);
+          return yield* fail;
+        }
+        if (checkOnly) {
+          if ((yield* readText(bindings.value)) !== source) {
+            yield* Console.error(`${bindings.value}: stale; regenerate the Cap'n Proto bindings`);
+            return yield* fail;
+          }
+        } else {
+          yield* writeText(bindings.value, source, true);
+        }
+      }
       return;
     }
     if (Option.isNone(out)) {

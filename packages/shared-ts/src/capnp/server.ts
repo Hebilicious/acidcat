@@ -49,6 +49,7 @@ import type {
   WireOutcome,
   WireSubscriptionEnd,
 } from "./acidcat-schema.ts";
+import type { BoundMethod, BoundService } from "./bindings.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
 import { RpcConnection, RpcExceptionError } from "@acid-cat/capnp-ts/rpc";
 import type { RpcCapability, RpcClientRef } from "@acid-cat/capnp-ts/rpc";
@@ -130,6 +131,7 @@ export type CapnpAuthDecision =
 
 export interface CapnpConnectionServerOptions {
   readonly mode: "gate" | "direct";
+  readonly service?: BoundService;
   readonly authenticate?: ((request: CapnpAuthRequest) => Promise<CapnpAuthDecision> | CapnpAuthDecision) | undefined;
   readonly openDirectSession?: (() => Promise<CapnpSessionAdapter> | CapnpSessionAdapter) | undefined;
   readonly limits?: CapnpLimits | undefined;
@@ -274,9 +276,21 @@ class SessionController {
     this.attachmentChunkBytes = attachmentChunkBytes;
   }
 
-  createWiredCapability(): RpcCapability {
+  createWiredCapability(service?: BoundService): RpcCapability {
     return {
       call: async (interfaceId, methodId, params, context) => {
+        if (service !== undefined) {
+          const bound = service.byOrdinal(methodId);
+          if (interfaceId !== service.id || bound === undefined) {
+            throw new RpcExceptionError("Unknown service method.", Exception_Type.UNIMPLEMENTED);
+          }
+          switch (bound.method.kind) {
+            case "call": return this.handleStartCall(params, bound);
+            case "state": return this.handleGetState(params, bound);
+            case "event": return this.handleSubscribeWithSink(params, context.getCap, bound);
+            default: throw new RpcExceptionError("Unknown method kind.", Exception_Type.UNIMPLEMENTED);
+          }
+        }
         if (interfaceId !== ACIDCAT_IFACE.Session) {
           throw new RpcExceptionError("Unimplemented interface on Session.", Exception_Type.UNIMPLEMENTED);
         }
@@ -359,48 +373,27 @@ class SessionController {
     };
   }
 
-  private handleStartCall(params: Pointer) {
+  private handleStartCall(params: Pointer, bound?: BoundMethod) {
     const p = readRootStruct(params);
-    const id = utils.getText(0, p);
-    const inputBytes = readDataBytes(p, 1);
-
-    let outcomePromise: Promise<WireOutcome>;
+    const id = bound?.method.id ?? utils.getText(0, p);
     const ac = new AbortController();
-
-    if (this.closing) {
-      outcomePromise = Promise.resolve({ tag: "callFailure", callFailure: callFailure("cancelled", "Session is closing.") });
-    } else {
-      const decoded = decodeJsonBytes(inputBytes);
-      if (!decoded.ok) {
-        outcomePromise = Promise.resolve({
-          tag: "callFailure",
-          callFailure: callFailure("invalid-input", `Input is not valid UTF-8 JSON: ${decoded.reason}`),
-        });
-      } else {
-        let invoked: Promise<Outcome<unknown, unknown>>;
-        try {
-          invoked = this.adapter.invoke(id, decoded.value, ac.signal);
-        } catch (error) {
-          invoked = Promise.reject(error);
-        }
-        const tracked = invoked.then(toWireOutcome, () => ({
-          tag: "callFailure" as const,
-          callFailure: callFailure("internal", "Internal error."),
-        }));
-        this.inFlightCalls.add(tracked);
-        void tracked.finally(() => this.inFlightCalls.delete(tracked));
-        outcomePromise = tracked;
-      }
-    }
-
+    const invoke = async (): Promise<Outcome<unknown, unknown>> => {
+      if (this.closing) return callFailure("cancelled", "Session is closing.");
+      const decoded = bound?.readInput(p) ?? decodeJsonBytes(readDataBytes(p, 1));
+      if (!decoded.ok) return callFailure("invalid-input", decoded.reason);
+      return this.adapter.invoke(id, decoded.value, ac.signal);
+    };
+    const outcomePromise = invoke().catch(() => callFailure("internal", "Internal error."));
+    this.inFlightCalls.add(outcomePromise);
     let settled = false;
     void outcomePromise.finally(() => {
+      this.inFlightCalls.delete(outcomePromise);
       settled = true;
     });
 
     const activeCallCap: RpcCapability = {
       call: async (ifaceId, methodId, _params, ctx) => {
-        if (ifaceId !== ACIDCAT_IFACE.ActiveCall) {
+        if (ifaceId !== (bound?.iface ?? ACIDCAT_IFACE.ActiveCall)) {
           throw new RpcExceptionError("Unimplemented interface on ActiveCall.", Exception_Type.UNIMPLEMENTED);
         }
         if (methodId === ACTIVE_CALL_METHOD.wait) {
@@ -417,8 +410,8 @@ class SessionController {
             return {
               build: (root) => {
                 const res = initStructAtPtr(root, SIZE.OnePtr);
-                const out = initChildStruct(res, 0, SIZE.Outcome);
-                writeOutcome(out, outcome);
+                if (bound) bound.writeOutcome(res, outcome);
+                else writeOutcome(initChildStruct(res, 0, SIZE.Outcome), toWireOutcome(outcome));
               },
             };
           } finally {
@@ -445,15 +438,15 @@ class SessionController {
     };
   }
 
-  private async handleSubscribeWithSink(params: Pointer, getCap: (index: number) => RpcClientRef | null) {
+  private async handleSubscribeWithSink(params: Pointer, getCap: (index: number) => RpcClientRef | null, bound?: BoundMethod) {
     const p = readRootStruct(params);
-    const id = utils.getText(0, p);
-    const inputBytes = readDataBytes(p, 1);
-    const rawCursor = utils.isNull(utils.getPointer(2, p)) ? "" : utils.getText(2, p);
+    const id = bound?.method.id ?? utils.getText(0, p);
+    const cursorIndex = bound?.cursor ?? 2;
+    const rawCursor = utils.isNull(utils.getPointer(cursorIndex, p)) ? "" : utils.getText(cursorIndex, p);
     const cursor = rawCursor.length > 0 ? rawCursor : undefined;
     const hasMaxAgeMs = utils.getBit(0, p);
     const rawMaxAgeMs = hasMaxAgeMs ? utils.getInt64(8, p) : undefined;
-    const sinkCapIdx = readInterfaceCapIndex(p, 3);
+    const sinkCapIdx = readInterfaceCapIndex(p, cursorIndex + 1);
     const sinkRef = sinkCapIdx === undefined ? null : getCap(sinkCapIdx);
 
     const failSubscribe = (failure: CallFailure) => {
@@ -472,9 +465,9 @@ class SessionController {
     if (this.closing) return failSubscribe(callFailure("cancelled", "Session is closing."));
     if (sinkRef === null) return failSubscribe(callFailure("invalid-input", "Missing EventSink capability."));
 
-    const decoded = decodeJsonBytes(inputBytes);
+    const decoded = bound?.readInput(p) ?? decodeJsonBytes(readDataBytes(p, 1));
     if (!decoded.ok) {
-      return failSubscribe(callFailure("invalid-input", `Input is not valid UTF-8 JSON: ${decoded.reason}`));
+      return failSubscribe(callFailure("invalid-input", decoded.reason));
     }
 
     let maxAgeMs: number | undefined;
@@ -501,12 +494,12 @@ class SessionController {
       async (occ, wasTruncated) => {
         const effective: Occurrence = wasTruncated ? { ...occ, truncated: true } : occ;
         const q = sinkRef.call(
-          ACIDCAT_IFACE.EventSink,
+          bound?.iface ?? ACIDCAT_IFACE.EventSink,
           EVENT_SINK_METHOD.occurrence,
           (root) => {
             const pStruct = initStructAtPtr(root, SIZE.OnePtr);
-            const occStruct = initChildStruct(pStruct, 0, SIZE.Occurrence);
-            writeOccurrence(occStruct, effective);
+            if (bound) bound.writeOccurrence(pStruct, effective);
+            else writeOccurrence(initChildStruct(pStruct, 0, SIZE.Occurrence), effective);
           },
           { stream: true },
         );
@@ -515,7 +508,7 @@ class SessionController {
       },
       async (end) => {
         const q = sinkRef.call(
-          ACIDCAT_IFACE.EventSink,
+          bound?.iface ?? ACIDCAT_IFACE.EventSink,
           EVENT_SINK_METHOD.end,
           (root) => {
             const pStruct = initStructAtPtr(root, SIZE.OnePtr);
@@ -579,7 +572,7 @@ class SessionController {
 
     const handleCap: RpcCapability = {
       call: (ifaceId, methodId) => {
-        if (ifaceId !== ACIDCAT_IFACE.SubscriptionHandle || methodId !== SUBSCRIPTION_HANDLE_METHOD.cancel) {
+        if (ifaceId !== (bound ? BigInt(bound.bindings.handle) : ACIDCAT_IFACE.SubscriptionHandle) || methodId !== SUBSCRIPTION_HANDLE_METHOD.cancel) {
           throw new RpcExceptionError("Unimplemented method on SubscriptionHandle.", Exception_Type.UNIMPLEMENTED);
         }
         subEntry.cancel();
@@ -601,15 +594,15 @@ class SessionController {
     };
   }
 
-  private async handleGetState(params: Pointer) {
-    const p = readRootStruct(params);
-    const id = utils.getText(0, p);
+  private async handleGetState(params: Pointer, bound?: BoundMethod) {
+    const id = bound?.method.id ?? utils.getText(0, readRootStruct(params));
     const stateResult = this.closing
       ? { ok: false as const, failure: callFailure("cancelled", "Session is closing.") }
       : await this.adapter.getState(id);
     return {
       build: (root: Pointer) => {
         const res = initStructAtPtr(root, SIZE.OnePtr);
+        if (bound) return bound.writeOutcome(res, stateResult.ok ? stateResult : stateResult.failure);
         const st = initChildStruct(res, 0, SIZE.StateResult);
         if (stateResult.ok) {
           utils.setUint16(0, 0, st);
@@ -1013,7 +1006,7 @@ export function serveCapnpConnection(
     bootstrap = {
       call: async (interfaceId, methodId, params, context) => {
         const ctrl = await getDirectController();
-        return ctrl.createWiredCapability().call(interfaceId, methodId, params, context);
+        return ctrl.createWiredCapability(options.service).call(interfaceId, methodId, params, context);
       },
       onRelease: () => {
         void sessionController?.closeImmediate();

@@ -7,9 +7,15 @@ A protocol surface that serves the catalog of a target through Cap'n Proto Level
 The Cap'n Proto surface has two layers, and neither layer reads the catalog file at run time:
 
 - **Layer 1 (generic protocol).** [`schemas/acidcat.capnp`](../../schemas/acidcat.capnp) defines a fixed Cap'n Proto RPC protocol that works for every catalog. Inputs, outputs, failures, states and event payloads travel as UTF-8 JSON bytes in `Data` fields inside Cap'n Proto messages.
-- **Layer 2 (typed schema codegen).** A build-time generator (`acid-cat generate --capnp`) writes a catalog-specific `.capnp` schema and a deterministic ordinal lockfile (`*.capnp.lock.json`) from the catalog. Layer 2 schemas import [`schemas/acidcat.capnp`](../../schemas/acidcat.capnp) for `CallFailure`, `CallFailureKind`, `Availability`, `SubscriptionEnd`, `SubscriptionHandle`, `Attachment`, `AttachmentMeta`, `AttachmentWriter`, `JsonValue` and `JsonEntry`.
+- **Layer 2 (typed schema codegen).** A build-time generator (`acid-cat generate --capnp`) writes a catalog-specific `.capnp` schema and a deterministic ordinal lockfile (`*.capnp.lock.json`) from the catalog. Layer 2 schemas can embed shared protocol types or import [`schemas/acidcat.capnp`](../../schemas/acidcat.capnp) for `CallFailure`, `CallFailureKind`, `Availability`, `SubscriptionEnd`, `SubscriptionHandle`, `Attachment`, `AttachmentMeta`, `AttachmentWriter`, `JsonValue` and `JsonEntry`.
 
 Every implementation of the `capnp` surface MUST implement Layer 1. An application MAY also generate and serve Layer 2 typed bindings at build time.
+
+### Generated service
+
+The generated service for a target can serve as the direct bootstrap capability on a separate connection. Each method identifies one capability, state read or event of the target. A call returns a capability with `wait` and `cancel`. An event method accepts a typed sink. The rules for validation, cancellation and slow clients apply to both layers. Typed methods carry the declared values in Cap'n Proto fields. A failure union arm identifies the failure tag.
+
+A generator can write codec bindings with the schema. The bindings map catalog ids to interface ids and method ordinals, and catalog properties to field offsets. Use the bindings for the same schema and target on both peers. Use Layer 1 for the Gate, listings, capability watches and attachment transfers.
 
 ## Names
 
@@ -18,7 +24,7 @@ Every implementation of the `capnp` surface MUST implement Layer 1. An applicati
 
 ## Bootstrap and sessions
 
-Each Cap'n Proto RPC connection opens at most one AcidCat [session](../invocation.md#sessions) for one target. A server exposes one of two bootstrap capabilities:
+Each Cap'n Proto RPC connection opens at most one AcidCat [session](../invocation.md#sessions) for one target. A Layer 1 server exposes one of two bootstrap capabilities.
 
 - **`Gate` (token or metadata authentication).** The bootstrap capability is `Gate`. The client calls `Gate.authenticate(bearerToken, metadata)` to obtain a `Session` capability. Because `session` is a top-level capability field in the return struct, the client MAY pipeline `Session` calls onto the promised `session` in the same round trip.
   - When the deployment accepts the caller, the server opens one session, sets `refused` to `false`, and returns the `Session` capability.

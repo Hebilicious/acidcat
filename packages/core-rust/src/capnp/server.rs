@@ -4,8 +4,11 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use super::bindings::{Bindings, Endpoint, Method, root};
 use bytes::Bytes;
-use capnp::capability::Rc as CapnpRc;
+use capnp::any_pointer::Owned;
+use capnp::capability::{Client as RpcClient, Promise, Rc as CapnpRc};
+use capnp::private::capability::internal_get_typed_results;
 use capnp_rpc::{RpcSystem, rpc_twoparty_capnp, twoparty};
 use futures::StreamExt;
 use serde_json::Value;
@@ -43,6 +46,7 @@ enum WorkerCmd {
 
 pub struct Server<C: Send + Sync + 'static> {
     limits: CapnpLimits,
+    pub(super) valid_bindings: bool,
     cmd_tx: mpsc::UnboundedSender<WorkerCmd>,
     closing: Arc<AtomicBool>,
     _phantom: std::marker::PhantomData<C>,
@@ -59,6 +63,10 @@ struct ServerInner<C: Send + Sync + 'static> {
 impl<C: Send + Sync + 'static> Server<C> {
     pub fn new(app: Arc<Application<C>>, options: ServerOptions<C>) -> Arc<Self> {
         let limits = options.limits;
+        let valid_bindings = options
+            .bindings
+            .as_ref()
+            .is_none_or(|b| options.mode == CapnpMode::Direct && options.target == b.target);
         let store = options.attachments.as_ref().map(|att| {
             att.store
                 .clone()
@@ -112,6 +120,7 @@ impl<C: Send + Sync + 'static> Server<C> {
 
         Arc::new(Self {
             limits,
+            valid_bindings,
             cmd_tx,
             closing,
             _phantom: std::marker::PhantomData,
@@ -158,10 +167,17 @@ async fn run_connection<C: Send + Sync + 'static>(
             return;
         };
         let state = open_session_state(&inner, ctx, None);
-        let session_client: session::Client = capnp_rpc::new_client(SessionServer {
+        let server = SessionServer {
             state: state.clone(),
-        });
-        let rpc_system = RpcSystem::new(Box::new(network), Some(session_client.client));
+        };
+        let bootstrap = match &inner.options.bindings {
+            Some(bindings) => server.typed(bindings.clone()),
+            None => {
+                let session_client: session::Client = capnp_rpc::new_client(server);
+                session_client.client
+            }
+        };
+        let rpc_system = RpcSystem::new(Box::new(network), Some(bootstrap));
         let _ = rpc_system.await;
         state.close_immediate().await;
         return;
@@ -395,7 +411,7 @@ impl<C: Send + Sync + 'static> Drop for SessionServer<C> {
 
 struct ActiveCallServer {
     cancel: CancellationToken,
-    outcome_rx: RefCell<Option<tokio::sync::watch::Receiver<Option<Outcome>>>>,
+    outcome_rx: tokio::sync::watch::Receiver<Option<Outcome>>,
     done: Arc<AtomicBool>,
 }
 
@@ -413,26 +429,8 @@ impl active_call::Server for ActiveCallServer {
         _params: active_call::WaitParams,
         mut results: active_call::WaitResults,
     ) -> Result<(), ::capnp::Error> {
-        let Some(mut rx) = self.outcome_rx.borrow().clone() else {
-            let out = results.get().init_outcome();
-            let cf = out.init_call_failure();
-            write_call_failure(cf, &CallFailure::new(Kind::Internal, "Call state missing."));
-            return Ok(());
-        };
-        loop {
-            if let Some(outcome) = rx.borrow().clone() {
-                write_outcome(results.get().init_outcome(), &outcome);
-                return Ok(());
-            }
-            if rx.changed().await.is_err() {
-                let out = results.get().init_outcome();
-                write_call_failure(
-                    out.init_call_failure(),
-                    &CallFailure::new(Kind::Cancelled, "The call was cancelled."),
-                );
-                return Ok(());
-            }
-        }
+        write_outcome(results.get().init_outcome(), &self.outcome().await);
+        Ok(())
     }
 
     async fn cancel(
@@ -751,49 +749,109 @@ impl attachment::Server for AttachmentServer {
     }
 }
 
-impl<C: Send + Sync + 'static> session::Server for SessionServer<C> {
-    async fn list_capabilities(
-        self: CapnpRc<Self>,
-        _params: session::ListCapabilitiesParams,
-        mut results: session::ListCapabilitiesResults,
-    ) -> Result<(), ::capnp::Error> {
-        let cancel = CancellationToken::new();
-        let caps = self.state.session.capabilities(&cancel).await;
-        let catalog_caps = self
-            .state
-            .session
-            .catalog()
-            .get("capabilities")
-            .and_then(|v| v.as_object());
-        let mut list = results.get().init_capabilities(caps.len() as u32);
-        for (idx, (id, avail)) in caps.iter().enumerate() {
-            write_capability_info(list.reborrow().get(idx as u32), id, avail, catalog_caps);
+impl ActiveCallServer {
+    async fn outcome(&self) -> Outcome {
+        let mut rx = self.outcome_rx.clone();
+        loop {
+            if let Some(outcome) = rx.borrow().clone() {
+                return outcome;
+            }
+            if rx.changed().await.is_err() {
+                return Outcome::CallFailure(CallFailure::cancelled());
+            }
         }
-        Ok(())
     }
-
-    async fn list_events(
-        self: CapnpRc<Self>,
-        _params: session::ListEventsParams,
-        mut results: session::ListEventsResults,
-    ) -> Result<(), ::capnp::Error> {
-        let ids = self.state.session.event_ids();
-        let mut list = results.get().init_events(ids.len() as u32);
-        for (idx, id) in ids.iter().enumerate() {
-            list.reborrow().get(idx as u32).set_id(id);
-        }
-        Ok(())
+    fn typed(self, b: Bindings, m: Method) -> RpcClient {
+        let call = Rc::new(self);
+        capnp_rpc::new_client(Endpoint {
+            id: m.iface,
+            stream: false,
+            handler: Box::new(move |method, _, mut res| {
+                let call = call.clone();
+                let b = b.clone();
+                let m = m.clone();
+                Promise::from_future(async move {
+                    match method {
+                        0 => b.write_outcome(&m, res.get(), &call.outcome().await),
+                        1 => {
+                            call.cancel.cancel();
+                            Ok(())
+                        }
+                        _ => Err(capnp::Error::unimplemented("Unknown call method.".into())),
+                    }
+                })
+            }),
+        })
     }
+}
 
-    async fn start_call(
-        self: CapnpRc<Self>,
-        params: session::StartCallParams,
-        mut results: session::StartCallResults,
-    ) -> Result<(), ::capnp::Error> {
-        let p = params.get()?;
-        let id = p.get_id()?.to_str().unwrap_or_default().to_string();
-        let raw_input = p.get_input()?.to_vec();
-
+impl<C: Send + Sync + 'static> SessionServer<C> {
+    fn typed(self, bindings: Bindings) -> RpcClient {
+        let server = Rc::new(self);
+        capnp_rpc::new_client(Endpoint {
+            id: bindings.service.id,
+            stream: false,
+            handler: Box::new(move |ordinal, params, mut results| {
+                let server = server.clone();
+                let b = bindings.clone();
+                Promise::from_future(async move {
+                    let m = b
+                        .service
+                        .methods
+                        .iter()
+                        .find(|m| m.ordinal == ordinal)
+                        .ok_or_else(|| {
+                            capnp::Error::unimplemented("Unknown service method.".into())
+                        })?;
+                    let p = root(params.get()?)?;
+                    match m.kind.as_str() {
+                        "call" => {
+                            let call = server.start(m.id.clone(), b.input(m, p));
+                            results
+                                .get()
+                                .init_as::<session::start_call_results::Builder>()
+                                .set_call(active_call::Client {
+                                    client: call.typed(b.clone(), m.clone()),
+                                });
+                            Ok(())
+                        }
+                        "state" => {
+                            let outcome = match server.read_state(&m.id).await {
+                                Ok(v) => Outcome::Value(v),
+                                Err(cf) => Outcome::CallFailure(cf),
+                            };
+                            b.write_outcome(m, results.get(), &outcome)
+                        }
+                        "event" => {
+                            let base = usize::from(m.input.is_some());
+                            let cursor = p.get_pointer_field(base).get_text(None)?.to_str()?;
+                            let sink = event_sink::Client {
+                                client: RpcClient::new(
+                                    p.get_pointer_field(base + 1).get_capability()?,
+                                ),
+                            };
+                            server
+                                .open(
+                                    m.id.clone(),
+                                    b.input(m, p),
+                                    (!cursor.is_empty()).then(|| cursor.to_owned()),
+                                    p.get_bool_field(0),
+                                    p.get_data_field(1),
+                                    sink,
+                                    Some((b.clone(), m.clone())),
+                                    internal_get_typed_results(results),
+                                )
+                                .await
+                        }
+                        _ => Err(capnp::Error::unimplemented(
+                            "Unknown service operation.".into(),
+                        )),
+                    }
+                })
+            }),
+        })
+    }
+    fn start(&self, id: String, input: Result<Value, CallFailure>) -> ActiveCallServer {
         let cancel = CancellationToken::new();
         let (outcome_tx, outcome_rx) = tokio::sync::watch::channel::<Option<Outcome>>(None);
         let done = Arc::new(AtomicBool::new(false));
@@ -810,7 +868,7 @@ impl<C: Send + Sync + 'static> session::Server for SessionServer<C> {
             let cancel_for_task = cancel.clone();
             let done_for_task = done.clone();
             tokio::spawn(async move {
-                let outcome = match decode_json_input(&raw_input) {
+                let outcome = match input {
                     Ok(input) => sess.invoke(&id, input, &cancel_for_task).await,
                     Err(cf) => Outcome::CallFailure(cf),
                 };
@@ -819,46 +877,32 @@ impl<C: Send + Sync + 'static> session::Server for SessionServer<C> {
             });
         }
 
-        let call_client: active_call::Client = capnp_rpc::new_client(ActiveCallServer {
+        ActiveCallServer {
             cancel,
-            outcome_rx: RefCell::new(Some(outcome_rx)),
+            outcome_rx,
             done,
-        });
-        results.get().set_call(call_client);
-        Ok(())
+        }
     }
-
-    async fn subscribe(
-        self: CapnpRc<Self>,
-        params: session::SubscribeParams,
+    async fn read_state(&self, id: &str) -> Result<Value, CallFailure> {
+        if self.state.closing.load(Ordering::SeqCst) {
+            return Err(CallFailure::new(Kind::Cancelled, "Session is closing."));
+        }
+        self.state
+            .session
+            .state_value(id, &CancellationToken::new())
+            .await
+    }
+    async fn open(
+        &self,
+        id: String,
+        input: Result<Value, CallFailure>,
+        cursor: Option<String>,
+        has_max_age: bool,
+        raw_max_age: i64,
+        sink: event_sink::Client,
+        typed: Option<(Bindings, Method)>,
         mut results: session::SubscribeResults,
-    ) -> Result<(), ::capnp::Error> {
-        let p = params.get()?;
-        let id = p.get_id()?.to_str().unwrap_or_default().to_string();
-        let raw_input = p.get_input()?.to_vec();
-        let cursor = if p.has_cursor() {
-            let s = p.get_cursor()?.to_str().unwrap_or_default();
-            if s.is_empty() {
-                None
-            } else {
-                Some(s.to_string())
-            }
-        } else {
-            None
-        };
-        let has_max_age = p.get_has_max_age_ms();
-        let raw_max_age = p.get_max_age_ms();
-        let sink: event_sink::Client = match p.get_sink() {
-            Ok(s) => s,
-            Err(_) => {
-                write_call_failure(
-                    results.get().init_result().init_call_failure(),
-                    &CallFailure::new(Kind::InvalidInput, "Missing EventSink capability."),
-                );
-                return Ok(());
-            }
-        };
-
+    ) -> capnp::Result<()> {
         if self.state.closing.load(Ordering::SeqCst) {
             write_call_failure(
                 results.get().init_result().init_call_failure(),
@@ -866,15 +910,13 @@ impl<C: Send + Sync + 'static> session::Server for SessionServer<C> {
             );
             return Ok(());
         }
-
-        let input = match decode_json_input(&raw_input) {
+        let input = match input {
             Ok(v) => v,
             Err(cf) => {
                 write_call_failure(results.get().init_result().init_call_failure(), &cf);
                 return Ok(());
             }
         };
-
         let mut opts = SubscribeOptions::default();
         opts.cursor = cursor;
         if has_max_age {
@@ -931,6 +973,7 @@ impl<C: Send + Sync + 'static> session::Server for SessionServer<C> {
             sub_cancel_prod.cancel();
         });
 
+        let handle_id = typed.as_ref().map(|(b, _)| b.handle);
         let ring_drain = ring.clone();
         tokio::task::spawn_local(async move {
             loop {
@@ -939,14 +982,27 @@ impl<C: Send + Sync + 'static> session::Server for SessionServer<C> {
                         if was_truncated {
                             occ.truncated = true;
                         }
-                        let mut req = sink.occurrence_request();
-                        write_occurrence(req.get().init_occurrence(), &occ);
-                        if req.send().await.is_err() {
+                        let sent = if let Some((bindings, m)) = &typed {
+                            let mut req = sink.client.new_streaming_call::<Owned>(m.iface, 0, None);
+                            match bindings.write_occurrence(m, req.get(), &occ) {
+                                Ok(()) => req.send().await,
+                                Err(e) => Err(e),
+                            }
+                        } else {
+                            let mut req = sink.occurrence_request();
+                            write_occurrence(req.get().init_occurrence(), &occ);
+                            req.send().await
+                        };
+                        if sent.is_err() {
                             break;
                         }
                     }
                     RingPop::End(failure) => {
-                        let mut req = sink.end_request();
+                        let mut req = if let Some((_, m)) = &typed {
+                            sink.client.new_call(m.iface, 1, None)
+                        } else {
+                            sink.end_request()
+                        };
                         let mut end = req.get().init_result();
                         match failure {
                             None => end.set_complete(()),
@@ -976,16 +1032,126 @@ impl<C: Send + Sync + 'static> session::Server for SessionServer<C> {
         })));
         self.state.active_subs.lock().unwrap().push(entry.clone());
 
-        let handle_client: subscription_handle::Client =
-            capnp_rpc::new_client(SubscriptionHandleServer {
-                cancel_fn: RefCell::new(Some(Box::new(move || {
-                    if let Some(e) = entry.lock().unwrap().take() {
-                        (e.cancel)();
-                    }
-                }))),
-            });
+        let handle = SubscriptionHandleServer {
+            cancel_fn: RefCell::new(Some(Box::new(move || {
+                if let Some(e) = entry.lock().unwrap().take() {
+                    (e.cancel)();
+                }
+            }))),
+        };
+        let handle_client = match handle_id {
+            Some(id) => subscription_handle::Client {
+                client: capnp_rpc::new_client(Endpoint {
+                    id,
+                    stream: false,
+                    handler: Box::new(move |method, _, _| {
+                        if method != 0 {
+                            return Promise::err(capnp::Error::unimplemented(
+                                "Unknown subscription method.".into(),
+                            ));
+                        }
+                        if let Some(f) = handle.cancel_fn.borrow_mut().take() {
+                            f();
+                        }
+                        Promise::ok(())
+                    }),
+                }),
+            },
+            None => capnp_rpc::new_client(handle),
+        };
         results.get().init_result().set_handle(handle_client);
         Ok(())
+    }
+}
+
+impl<C: Send + Sync + 'static> session::Server for SessionServer<C> {
+    async fn list_capabilities(
+        self: CapnpRc<Self>,
+        _params: session::ListCapabilitiesParams,
+        mut results: session::ListCapabilitiesResults,
+    ) -> Result<(), ::capnp::Error> {
+        let cancel = CancellationToken::new();
+        let caps = self.state.session.capabilities(&cancel).await;
+        let catalog_caps = self
+            .state
+            .session
+            .catalog()
+            .get("capabilities")
+            .and_then(|v| v.as_object());
+        let mut list = results.get().init_capabilities(caps.len() as u32);
+        for (idx, (id, avail)) in caps.iter().enumerate() {
+            write_capability_info(list.reborrow().get(idx as u32), id, avail, catalog_caps);
+        }
+        Ok(())
+    }
+
+    async fn list_events(
+        self: CapnpRc<Self>,
+        _params: session::ListEventsParams,
+        mut results: session::ListEventsResults,
+    ) -> Result<(), ::capnp::Error> {
+        let ids = self.state.session.event_ids();
+        let mut list = results.get().init_events(ids.len() as u32);
+        for (idx, id) in ids.iter().enumerate() {
+            list.reborrow().get(idx as u32).set_id(id);
+        }
+        Ok(())
+    }
+
+    async fn start_call(
+        self: CapnpRc<Self>,
+        params: session::StartCallParams,
+        mut results: session::StartCallResults,
+    ) -> Result<(), ::capnp::Error> {
+        let p = params.get()?;
+        let id = p.get_id()?.to_str().unwrap_or_default().to_string();
+        let call = self.start(id, decode_json_input(p.get_input()?));
+        results.get().set_call(capnp_rpc::new_client(call));
+        Ok(())
+    }
+
+    async fn subscribe(
+        self: CapnpRc<Self>,
+        params: session::SubscribeParams,
+        mut results: session::SubscribeResults,
+    ) -> Result<(), ::capnp::Error> {
+        let p = params.get()?;
+        let id = p.get_id()?.to_str().unwrap_or_default().to_string();
+        let raw_input = p.get_input()?.to_vec();
+        let cursor = if p.has_cursor() {
+            let s = p.get_cursor()?.to_str().unwrap_or_default();
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.to_string())
+            }
+        } else {
+            None
+        };
+        let has_max_age = p.get_has_max_age_ms();
+        let raw_max_age = p.get_max_age_ms();
+        let sink: event_sink::Client = match p.get_sink() {
+            Ok(s) => s,
+            Err(_) => {
+                write_call_failure(
+                    results.get().init_result().init_call_failure(),
+                    &CallFailure::new(Kind::InvalidInput, "Missing EventSink capability."),
+                );
+                return Ok(());
+            }
+        };
+
+        self.open(
+            id,
+            decode_json_input(&raw_input),
+            cursor,
+            has_max_age,
+            raw_max_age,
+            sink,
+            None,
+            results,
+        )
+        .await
     }
 
     async fn get_state(
@@ -1000,15 +1166,7 @@ impl<C: Send + Sync + 'static> session::Server for SessionServer<C> {
             .unwrap_or_default()
             .to_string();
         let mut out = results.get().init_result();
-        if self.state.closing.load(Ordering::SeqCst) {
-            write_call_failure(
-                out.init_call_failure(),
-                &CallFailure::new(Kind::Cancelled, "Session is closing."),
-            );
-            return Ok(());
-        }
-        let cancel = CancellationToken::new();
-        match self.state.session.state_value(&id, &cancel).await {
+        match self.read_state(&id).await {
             Ok(val) => match serde_json::to_vec(&val) {
                 Ok(bytes) => out.set_value(&bytes),
                 Err(_) => write_call_failure(

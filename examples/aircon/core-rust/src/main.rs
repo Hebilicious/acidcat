@@ -909,55 +909,64 @@ mod tests {
         use acid_cat_core::capnp::{
             CapnpMode, DialOptions, ServeOptions, Server, ServerOptions, dial, serve,
         };
-        let unit = Arc::new(Unit::default());
-        let srv = Server::new(
-            aircon().0,
-            ServerOptions {
-                target: "api".to_string(),
+        let bindings = acid_cat_core::capnp::Bindings::parse(
+            include_str!("../../catalog/aircon.bindings.json"),
+            "api",
+        )
+        .expect("generated bindings");
+        for bindings in [None, Some(bindings)] {
+            let unit = Arc::new(Unit::default());
+            let srv = Server::new(
+                aircon().0,
+                ServerOptions {
+                    target: "api".to_string(),
+                    bindings: bindings.clone(),
+                    mode: CapnpMode::Direct,
+                    context: Some(unit),
+                    ..Default::default()
+                },
+            );
+            let served = serve(srv, ServeOptions::default())
+                .await
+                .expect("serve capnp");
+            let client = dial(DialOptions {
+                address: Some(served.address.clone()),
+                bindings,
                 mode: CapnpMode::Direct,
-                context: Some(unit),
                 ..Default::default()
-            },
-        );
-        let served = serve(srv, ServeOptions::default())
+            })
             .await
-            .expect("serve capnp");
-        let client = dial(DialOptions {
-            address: Some(served.address.clone()),
-            mode: CapnpMode::Direct,
-            ..Default::default()
-        })
-        .await
-        .expect("dial capnp");
-        let cancel = CancellationToken::new();
+            .expect("dial capnp");
+            let cancel = CancellationToken::new();
 
-        let initial = client.invoke("aircon.status.get", json!({}), &cancel).await;
-        assert!(matches!(initial, Outcome::Value(ref v) if v["power"] == false));
+            let initial = client.invoke("aircon.status.get", json!({}), &cancel).await;
+            assert!(matches!(initial, Outcome::Value(ref v) if v["power"] == false));
 
-        let mut sub = client
-            .subscribe(
-                "aircon.status.changed",
-                json!({}),
-                SubscribeOptions::default(),
-            )
-            .await
-            .expect("subscribe");
-        let set_out = client
-            .invoke("aircon.power.set", json!({ "on": true }), &cancel)
-            .await;
-        assert_eq!(set_out, Outcome::Value(serde_json::Value::Null));
+            let mut sub = client
+                .subscribe(
+                    "aircon.status.changed",
+                    json!({}),
+                    SubscribeOptions::default(),
+                )
+                .await
+                .expect("subscribe");
+            let set_out = client
+                .invoke("aircon.power.set", json!({ "on": true }), &cancel)
+                .await;
+            assert_eq!(set_out, Outcome::Value(serde_json::Value::Null));
 
-        let occ = sub.next().await.expect("occ").expect("ok");
-        assert_eq!(occ.data["power"], true);
-        sub.cancel();
+            let occ = sub.next().await.expect("occ").expect("ok");
+            assert_eq!(occ.data["power"], true);
+            sub.cancel();
 
-        let state = client
-            .state_value("aircon.status.get")
-            .await
-            .expect("state");
-        assert_eq!(state["power"], true);
+            let state = client
+                .state_value("aircon.status.get")
+                .await
+                .expect("state");
+            assert_eq!(state["power"], true);
 
-        client.close().await;
-        served.close().await;
+            client.close().await;
+            served.close().await;
+        }
     }
 }
