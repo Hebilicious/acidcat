@@ -3,15 +3,16 @@ import { onMounted, onUnmounted, ref } from "vue";
 import { createBluescreen, supportsHtmlInCanvas } from "../lib/bluescreen.ts";
 import { onNear } from "../lib/gpu/support.ts";
 import { revealSections } from "../lib/home-page.ts";
+import { data } from "./home.data.ts";
 import Exploded from "./Exploded.vue";
 
 const specs = [
   ["Specification", "0.1 draft"],
   ["Schemas", "JSON Schema 2020-12"],
   ["MCP revision", "2026-07-28"],
-  ["Surfaces", "TypeScript · WebMCP · MCP · CLI · HTTP"],
-  ["Catalog in", "TypeScript · Python · Go · Rust · Pkl"],
-  ["Cores", "Effect · TypeScript · Rust"],
+  ["Surfaces", data.surfaces.map((surface) => surface.label).join(" · ")],
+  ["Catalog in", data.catalog.map((language) => language.label).join(" · ")],
+  ["Cores", data.cores.filter((core) => core.id !== "your-own-core").map((core) => core.label).join(" · ")],
 ];
 
 const root = ref<HTMLElement>();

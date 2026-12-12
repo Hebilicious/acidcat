@@ -4,7 +4,7 @@ import { abs, cos, exp, floor, fract, length, max, min, mix, normalView, pow, si
 import { machinedFinish } from "./engine-finish.js";
 import { shaderMaterial } from "./engine-shader.js";
 
-export function hardware(scene: Three.Scene) {
+export function hardware(scene: Three.Scene, outlets: readonly number[]) {
   const finish = machinedFinish();
   const metal = (color: number, roughness: number) => new MeshStandardMaterial({ color, metalness: 0.93, map: finish.color, bumpMap: finish.relief, bumpScale: .72, roughnessMap: finish.relief, roughness });
   const brass = metal(0xc9944e, 0.31);
@@ -138,9 +138,9 @@ export function hardware(scene: Three.Scene) {
       const columnX = w / 2 + 29;
       const column = mesh(group, cylinder, copper, columnX, 0, -16);
       column.scale.set(11, 224, 11);
-      for (let branch = -2; branch <= 2; branch++) {
+      for (const branch of outlets) {
         for (const offset of [-8, 8]) {
-          const collar = mesh(group, cylinder, brass, columnX, branch * 48 + offset, -16);
+          const collar = mesh(group, cylinder, brass, columnX, branch + offset, -16);
           collar.scale.set(13, 4, 13);
         }
       }

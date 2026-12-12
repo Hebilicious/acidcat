@@ -29,7 +29,7 @@ const highlightSurfaceInHero = (surface: string | null) => document.dispatchEven
   <section ref="root" class="surfaces" aria-labelledby="surfaces-title">
     <header class="section-head">
       <p class="eyebrow">Fig. 3 — Surfaces</p>
-      <h2 id="surfaces-title">The five surfaces</h2>
+      <h2 id="surfaces-title">Choose a surface</h2>
       <p class="lede">Each surface exposes <code>aircon.power.set</code> with the same input and the same failures.</p>
     </header>
     <JokiTabs>

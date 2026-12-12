@@ -1,6 +1,7 @@
 import { cores as registry, githubBlob, ownCore } from "./ecosystem.ts";
 import { catalogSlot, coreSlot, surfaceSlot } from "./home-slots.ts";
 import { catalogSnippets, coreSnippets } from "./snippets.ts";
+import type { Surface } from "./surfaces.ts";
 import { surfaces } from "./surfaces.ts";
 
 export interface CodePanel {
@@ -23,13 +24,7 @@ export interface CorePanel {
   readonly source: string;
 }
 
-export interface SurfacePanel {
-  readonly id: string;
-  readonly name: string;
-  readonly who: string;
-  readonly text: string;
-  readonly spec: string;
-}
+export type SurfacePanel = Omit<Surface, "code" | "language">;
 
 export interface HomeCode {
   readonly catalog: readonly CatalogPanel[];
@@ -46,7 +41,7 @@ export const readHomeCode = async (): Promise<HomeCode> => {
   const official = registry.map((core) => {
     const snippet = snippets.find((candidate) => candidate.id === core.id);
     if (snippet === undefined) throw new Error(`No README example for "${core.id}".`);
-    return { panel: { id: core.id, label: core.label, note: core.note, packageName: core.packageName, source: `${githubBlob}/${snippet.source}` }, code: snippet.code, language: snippet.language };
+    return { panel: { id: core.id, label: core.label, note: core.note, packageName: core.id === "core-go" ? core.id : core.packageName, source: `${githubBlob}/${snippet.source}` }, code: snippet.code, language: snippet.language };
   });
   const yours = {
     panel: { id: ownCore.id, label: ownCore.label, note: ownCore.note, packageName: "acid-cat conform", source: `${githubBlob}/${ownCore.source}` },
@@ -57,7 +52,7 @@ export const readHomeCode = async (): Promise<HomeCode> => {
   return {
     catalog: catalog.map((snippet) => ({ id: snippet.id, label: snippet.label, file: snippet.source.split("/").pop() ?? snippet.source })),
     cores: cores.map(({ panel }) => panel),
-    surfaces: surfaces.map(({ id, name, who, text, spec }) => ({ id, name, who, text, spec })),
+    surfaces: surfaces.map(({ code: _code, language: _language, ...panel }) => panel),
     code: [
       ...catalog.map((snippet) => ({ slot: catalogSlot(snippet.id), code: snippet.code, language: snippet.language })),
       ...cores.map(({ panel, code, language }) => ({ slot: coreSlot(panel.id), code, language })),

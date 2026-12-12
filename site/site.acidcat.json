@@ -1,7 +1,7 @@
 {
   "acidcat": "0.1",
   "title": "AcidCat — Application Capability Identification Catalog",
-  "description": "Describe what your application can do once. Serve it as a CLI, an MCP server, an HTTP API and typed client code.",
+  "description": "Describe what your application can do once. Serve it as a CLI, an MCP server, an HTTP API, Cap'n Proto RPC and typed client code.",
   "targets": {
     "agents": {
       "surfaces": [

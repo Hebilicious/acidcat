@@ -7,17 +7,9 @@ import { catalogSlot } from "../lib/home-slots.ts";
 import { vCodeHtml } from "./code-html.ts";
 import { data } from "./home.data.ts";
 
-const surfaces = [
-  { id: "cli", label: "CLI", kind: "Command line", output: "home aircon power set --on" },
-  { id: "mcp", label: "MCP", kind: "Tool for agents", output: "aircon.power.set  destructiveHint" },
-  { id: "webmcp", label: "WebMCP", kind: "Tool in your web page", output: "modelContext.registerTool" },
-  { id: "http", label: "HTTP", kind: "API endpoint", output: "POST /capabilities/aircon.power.set" },
-  { id: "ts", label: "Programmatic", kind: "Access from code", output: "execute({ on: true })" },
-];
-
 const pipePath = (index: number) => {
-  const y = 50 + index * 90;
-  return `M0 230C120 230 120 ${y} 240 ${y}H400`;
+  const y = 36 + index * 90;
+  return `M0 261C120 261 120 ${y} 240 ${y}H400`;
 };
 
 const root = ref<HTMLElement>();
@@ -36,9 +28,9 @@ onUnmounted(() => lifetime.abort());
     <div class="schematic-inner">
       <header class="section-head">
         <p class="eyebrow">Fig. 1 — From catalog to surfaces</p>
-        <h2 id="schematic-title">One capability, <em>five surfaces</em></h2>
+        <h2 id="schematic-title">One capability, <em>many surfaces</em></h2>
         <p class="lede">
-          A capability is one entry in the catalog: its input, its failures and the targets that may call it. Each surface serves that entry in its own form: a command, a tool, a route or a handle. No surface has its own copy of the rules.
+          A capability is one entry in the catalog: its input, its failures and the targets that may call it. Each surface serves that entry in its own form: a command, a tool, a route, an RPC call or a handle. No surface has its own copy of the rules.
         </p>
       </header>
 
@@ -67,8 +59,8 @@ onUnmounted(() => lifetime.abort());
             </div>
           </div>
 
-          <svg class="manifold" viewBox="0 0 400 460" preserveAspectRatio="none" aria-hidden="true">
-            <g v-for="(surface, index) in surfaces" :key="surface.id" class="manifold-pipe" :data-surface-pipe="surface.id">
+          <svg class="manifold" viewBox="0 0 400 522" preserveAspectRatio="none" aria-hidden="true">
+            <g v-for="(surface, index) in data.surfaces" :key="surface.id" class="manifold-pipe" :data-surface-pipe="surface.id">
               <path class="m-shell" :d="pipePath(index)" />
               <path class="m-glass" :d="pipePath(index)" />
               <path class="m-flow" :d="pipePath(index)" :style="`animation-delay:${index * -0.35}s`" />
@@ -76,7 +68,7 @@ onUnmounted(() => lifetime.abort());
           </svg>
 
           <ol class="capsules">
-            <li v-for="surface in surfaces" :key="surface.id" class="capsule" :data-surface="surface.id" tabindex="0">
+            <li v-for="surface in data.surfaces" :key="surface.id" class="capsule" :data-surface="surface.id" tabindex="0">
               <span class="capsule-cap" aria-hidden="true" />
               <div class="capsule-body">
                 <span class="capsule-label">{{ surface.label }}</span>
@@ -127,7 +119,7 @@ onUnmounted(() => lifetime.abort());
   }
   .engine-stage[data-layout="tall"] :deep(.holo-canvas),
   .engine-stage[data-layout="tall"][data-engine="pending"] {
-    aspect-ratio: 500 / 1170;
+    aspect-ratio: 500 / 1270;
     max-width: 30rem;
     margin-inline: auto;
   }
@@ -169,10 +161,6 @@ onUnmounted(() => lifetime.abort());
     gap: 0 var(--spacing_fluid-space-s);
     padding: var(--spacing_fluid-space-2xs) var(--spacing_fluid-space-s);
     align-content: center;
-  }
-  :deep(.holo-canvas) .capsule-label {
-    grid-row: auto;
-    font-size: var(--typography_fluid-display-s);
   }
   :deep(.holo-canvas) .capsule-output {
     grid-column: span 2;
@@ -305,7 +293,7 @@ onUnmounted(() => lifetime.abort());
   :deep(.holo-canvas) .catalog-code { height: auto; overflow: visible; }
   .manifold {
     width: 100%;
-    height: 460px;
+    height: 522px;
     overflow: visible;
   }
   .m-shell {
@@ -369,7 +357,7 @@ onUnmounted(() => lifetime.abort());
   }
   .capsule-body {
     display: grid;
-    grid-template-columns: 7.4rem minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     grid-template-rows: auto auto;
     column-gap: var(--spacing_fluid-space-s);
     align-items: center;
@@ -379,11 +367,18 @@ onUnmounted(() => lifetime.abort());
     box-shadow: inset 0 1px 0 color-mix(in oklch, var(--palette-cream-100) 15%, transparent);
   }
   .capsule-label {
-    grid-row: span 2;
     font-family: var(--font-family-display);
-    font-size: var(--typography_fluid-display-m);
+    font-size: var(--typography_fluid-display-s);
     font-weight: var(--typography-weight-display-bold);
     color: var(--palette-cream-100);
+  }
+  .machine .capsule-kind {
+    text-align: right;
+    line-height: 1.15;
+    letter-spacing: normal;
+  }
+  .machine .capsule-output {
+    grid-column: 1 / -1;
   }
   .capsule-kind {
     font-family: var(--font-family-mono);
@@ -435,8 +430,8 @@ onUnmounted(() => lifetime.abort());
     .capsule-body {
       grid-template-columns: minmax(0, 1fr);
     }
-    .capsule-label {
-      grid-row: auto;
+    .machine .capsule-kind {
+      text-align: left;
     }
   }
 
