@@ -4,13 +4,13 @@ The [catalog](parcel.acidcat.json) describes a synthetic sorting hub. The sorter
 
 ## Reproduce
 
-Run these commands at the repository root after `pnpm install`. Install the Cap'n Proto compiler. The [generator](generate.sh) uses the Go plugins from [go.mod](go.mod). It adds Go package annotations to a temporary schema and writes the [Go types](capnpgen/parcel.capnp.go). The [Protobuf generator](tools/genpb/main.go) writes the [Protobuf types](proto/parcel.pb.go).
+Run these commands at the repository root after `pnpm install`. Install Nushell and the Cap'n Proto compiler. The [generator](generate.nu) uses the Go plugins from [go.mod](go.mod). It adds Go package annotations to a temporary schema and writes the [Go types](capnpgen/parcel.capnp.go). The [Protobuf generator](tools/genpb/main.go) writes the [Protobuf types](proto/parcel.pb.go).
 
-```sh
-benchmarks/capnp/generate.sh
+```nu
+benchmarks/capnp/generate.nu
 git diff --exit-code -- benchmarks/capnp
 moon run benchmarks:capnp-test
-go -C benchmarks/capnp test -v -run='TestWireSizes|TestPipeliningLatency' .
+go -C benchmarks/capnp test -v '-run=TestWireSizes|TestPipeliningLatency' .
 go -C benchmarks/capnp test -run=^$ -bench=. -benchmem .
 ```
 
