@@ -14,7 +14,7 @@ import (
 var (
 	catalogOrder    = []string{"acidcat", "title", "description", "targets", "scopes", "$defs", "capabilities", "events"}
 	targetOrder     = []string{"surfaces", "description", "options"}
-	capabilityOrder = []string{"description", "audience", "access", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state"}
+	capabilityOrder = []string{"description", "audience", "access", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state", "inputPropertyAudience"}
 	eventOrder      = []string{"description", "audience", "access", "input", "payload"}
 )
 

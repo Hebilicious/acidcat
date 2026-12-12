@@ -46,4 +46,7 @@ export async function assertMcpAccess(call: ReturnType<typeof mcpCaller>) {
   const response = await call("tools/call", schedule, admin);
   const { result } = z.object({ result: z.object({ isError: z.boolean().optional() }) }).parse(await response.json());
   assert.equal(result.isError ?? false, false);
+  const hidden = await call("tools/call", { name, arguments: { days: [], hours: [9] } }, admin);
+  const rejected = z.object({ result: z.object({ isError: z.literal(true), content: z.array(z.object({ text: z.string() })) }) }).parse(await hidden.json());
+  assert.match(rejected.result.content[0]?.text ?? "", /invalid-input/u);
 }

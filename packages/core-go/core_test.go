@@ -351,3 +351,52 @@ func TestAccessModel(t *testing.T) {
 		}
 	}
 }
+
+func TestInputPropertyAudienceModel(t *testing.T) {
+	data, err := os.ReadFile("../../test-support/input-property-audience.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct{ Restricted, Listed, Visible bool }
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	type request struct {
+		Strict bool `json:"strict,omitempty"`
+	}
+	for _, item := range cases {
+		check := NewCapability[struct{}, request, bool, NoFailure]("unit.check", "Check the unit.").Audience("cli", "mcp")
+		if item.Restricted {
+			targets := []string{"cli"}
+			if item.Listed {
+				targets = append(targets, "mcp")
+			}
+			check.InputPropertyAudience("strict", targets...)
+		}
+		app, err := NewApp[struct{}]().Target("cli", "cli").Target("mcp", "mcp").
+			Capability(check.Run(func(_ context.Context, in request, _ *Call[struct{}, NoFailure]) (bool, error) {
+				return in.Strict, nil
+			})).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := OpenSession(app, "mcp", struct{}{})
+		caps := session.Catalog()["capabilities"].(map[string]any)
+		input := caps["unit.check"].(map[string]any)["input"].(map[string]any)
+		_, visible := input["properties"].(map[string]any)["strict"]
+		if visible != item.Visible {
+			t.Fatalf("%+v: projected field visibility %v", item, visible)
+		}
+		for _, name := range []string{"strict", "STRICT"} {
+			out := session.Invoke(t.Context(), "unit.check", map[string]any{name: true})
+			if item.Visible {
+				if out.Kind != OutcomeValue || out.Value != true {
+					t.Fatalf("%+v: %s gave %+v", item, name, out)
+				}
+			} else if out.Kind != OutcomeCallFailure || out.CallFailure.Kind != KindInvalidInput {
+				t.Fatalf("%+v: %s gave %+v", item, name, out)
+			}
+		}
+		session.Close()
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
@@ -50,6 +51,7 @@ func WithReleaseAttachmentsOnClose(release bool) SessionOption {
 
 type servedInSession[C any] struct {
 	capability   *servedCapability[C]
+	hiddenFields []string
 	availability *Watcher[Availability]
 }
 
@@ -93,6 +95,7 @@ func OpenSession[C any](app *Application[C], target string, appCtx C, options ..
 		capabilityIDs = append(capabilityIDs, cap.definition.id)
 		capabilities[cap.definition.id] = &servedInSession[C]{
 			capability:   cap,
+			hiddenFields: hiddenInputFields(cap.definition.inputPropertyAudience, target),
 			availability: avail,
 		}
 	}
@@ -558,6 +561,19 @@ func isJSONObjectInput(input any) bool {
 	return ok && m != nil
 }
 
+func (served *servedInSession[C]) hasHiddenInput(input any) bool {
+	object, _ := input.(map[string]any)
+	for _, field := range served.hiddenFields {
+		for key := range object {
+			_, declared := served.capability.inputProperties[key]
+			if key == field || (!declared && strings.EqualFold(key, field)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 	if ctx == nil {
 		ctx = context.Background()
@@ -579,6 +595,9 @@ func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 	}
 	cap := served.capability
 	if cap.input != nil {
+		if served.hasHiddenInput(input) {
+			return CallFailureOutcome(NewCallFailure(KindInvalidInput, "Unexpected input property."))
+		}
 		if issues := cap.input.Issues(input); issues != "" {
 			return CallFailureOutcome(NewCallFailure(KindInvalidInput, issues))
 		}

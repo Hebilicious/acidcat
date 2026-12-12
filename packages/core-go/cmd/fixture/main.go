@@ -790,7 +790,7 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 		Capability(wrapCap(provider,
 			acidcat.NewCapability[*Fixture, notePayload, notePayload, acidcat.NoFailure](
 				"fixture.note", "Return the input. The input schema is a $ref with a description beside it.",
-			).Audience("cli").
+			).Audience("cli", "mcp").InputPropertyAudience("loud", "cli").
 				InputSchema(map[string]any{"$ref": "#/$defs/Note", "description": "The note."}).
 				OutputSchema(map[string]any{"$ref": "#/$defs/Note"}).
 				Run(func(_ context.Context, in notePayload, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (notePayload, error) {

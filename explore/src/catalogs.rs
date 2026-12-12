@@ -901,6 +901,7 @@ pub fn build_catalog_rust(wire: &Value) -> Result<String, String> {
                 Capability {
                     description: c["description"].as_str().unwrap_or("").to_owned(),
                     audience: json_str_list(c, "audience"),
+                    input_property_audience: Default::default(),
                     access: c.get("access").cloned(),
                     input: c.get("input").cloned(),
                     output: c.get("output").cloned(),

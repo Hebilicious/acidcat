@@ -23,6 +23,14 @@ The air conditioner has five targets: `app`, `taskbar`, `cli`, `mcp` and `api`. 
 - A target can use more than one surface. A web page can use `typescript` and `webmcp`.
 - A surface that the specification does not define has a prefix, such as `acme:swift`.
 
+## Limit one input property
+
+Use `"inputPropertyAudience": { "strict": ["cli"] }` on a check with an optional `strict` flag. The command line accepts `--strict`. Other targets omit it from their input schemas and reject a call that supplies it. A required property must stay visible.
+
+In the air conditioner, MCP clients choose the days. The other targets of the schedule can also choose the hours.
+
+<CatalogExample capability="aircon.schedule.set" />
+
 ## The catalog of a target
 
 The catalog of a target is itself a catalog. It contains:

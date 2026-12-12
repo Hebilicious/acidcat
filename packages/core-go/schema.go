@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -500,6 +501,53 @@ func CLIInputSchema(schema map[string]any, types map[string]map[string]any) map[
 	return Bundle(Resolve(schema, types), types)
 }
 
+func WithoutProperties(input map[string]any, names []string) map[string]any {
+	schema := DeepCopyMap(input)
+	props, ok := schema["properties"].(map[string]any)
+	if !ok || len(names) == 0 {
+		return schema
+	}
+	for _, name := range names {
+		delete(props, name)
+	}
+	if required, ok := schema["required"].([]any); ok {
+		kept := slices.DeleteFunc(required, func(item any) bool {
+			name, _ := item.(string)
+			return slices.Contains(names, name)
+		})
+		if len(kept) == 0 {
+			delete(schema, "required")
+		} else {
+			schema["required"] = kept
+		}
+	}
+	return schema
+}
+
+func hiddenInputFields[T any](fields map[string]T, target string) []string {
+	var hidden []string
+	for field, audience := range fields {
+		if !audienceContains(audience, target) {
+			hidden = append(hidden, field)
+		}
+	}
+	return hidden
+}
+
+func projectInput(entry map[string]any, target string, types map[string]map[string]any) {
+	fields, _ := entry["inputPropertyAudience"].(map[string]any)
+	delete(entry, "inputPropertyAudience")
+	hidden := hiddenInputFields(fields, target)
+	if len(hidden) > 0 {
+		schema, _ := entry["input"].(map[string]any)
+		input := WithoutProperties(Resolve(schema, types), hidden)
+		if description, ok := schema["description"].(string); ok {
+			input["description"] = description
+		}
+		entry["input"] = input
+	}
+}
+
 func TargetCatalog(doc map[string]any, target string) map[string]any {
 	types := map[string]map[string]any{}
 	if rawDefs, ok := doc["$defs"].(map[string]any); ok {
@@ -525,13 +573,16 @@ func TargetCatalog(doc map[string]any, target string) map[string]any {
 			if !audienceContains(entry["audience"], target) {
 				continue
 			}
-			for _, s := range schemasOf(entry) {
+			copied := DeepCopyMap(entry)
+			copied["audience"] = []any{target}
+			if member == "capabilities" {
+				projectInput(copied, target, types)
+			}
+			for _, s := range schemasOf(copied) {
 				for name, def := range TypesUsedBy(s, types) {
 					used[name] = def
 				}
 			}
-			copied := DeepCopyMap(entry)
-			copied["audience"] = []any{target}
 			kept[id] = copied
 		}
 		return kept

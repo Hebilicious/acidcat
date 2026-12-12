@@ -4,7 +4,7 @@ mod canonical;
 
 pub use canonical::{canonical_json, canonical_text};
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -57,6 +57,7 @@ pub struct Capability {
     pub idempotent: Option<bool>,
     /// The schema of a value that clients can observe.
     pub state: Option<Schema>,
+    pub input_property_audience: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -305,6 +306,23 @@ impl Catalog {
                 &capability.audience,
                 capability.input.as_ref(),
             ));
+            let input = capability.input.as_ref().map(|schema| self.resolve(schema));
+            for (field, targets) in &capability.input_property_audience {
+                if !input.is_some_and(|schema| schema["properties"].get(field).is_some())
+                    || input
+                        .and_then(|schema| schema["required"].as_array())
+                        .is_some_and(|required| required.iter().any(|name| name == field))
+                {
+                    problems.push(format!(
+                        "{id} inputPropertyAudience needs an optional property {field}"
+                    ));
+                }
+                if has_repeat(targets) || targets.iter().any(|t| !capability.audience.contains(t)) {
+                    problems.push(format!(
+                        "{id} inputPropertyAudience.{field} must name distinct targets in the audience"
+                    ));
+                }
+            }
             let schemas = [&capability.input, &capability.output, &capability.state];
             let failures = capability.failures.iter().map(|(_, schema)| schema);
             for schema in schemas.into_iter().flatten().chain(failures) {
@@ -446,6 +464,12 @@ impl Catalog {
                 out.insert("idempotent".into(), json!(idempotent));
             }
             insert_some(&mut out, "state", capability.state.clone());
+            if !capability.input_property_audience.is_empty() {
+                out.insert(
+                    "inputPropertyAudience".into(),
+                    json!(capability.input_property_audience),
+                );
+            }
             capabilities.insert(id.clone(), Value::Object(out));
         }
         document.insert("capabilities".into(), Value::Object(capabilities));

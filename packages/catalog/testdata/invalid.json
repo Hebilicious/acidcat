@@ -1143,6 +1143,177 @@
       "checkErrors": [
         "[\"capabilities\"][\"shop.item.get\"][\"output\"]: Expected schema"
       ]
+    },
+    {
+      "name": "input-property-audience-required",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          },
+          "mcp": {
+            "surfaces": [
+              "mcp"
+            ]
+          }
+        },
+        "$defs": {
+          "Check": {
+            "type": "object",
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "strict": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "a.b": {
+            "description": "Check a file.",
+            "audience": [
+              "cli",
+              "mcp"
+            ],
+            "input": {
+              "$ref": "#/$defs/Check"
+            },
+            "inputPropertyAudience": {
+              "path": [
+                "cli"
+              ]
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.b inputPropertyAudience needs an optional property path"
+      ],
+      "checkErrors": [
+        "a.b inputPropertyAudience.path: a required property cannot have an audience"
+      ]
+    },
+    {
+      "name": "input-property-audience-unknown",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          },
+          "mcp": {
+            "surfaces": [
+              "mcp"
+            ]
+          }
+        },
+        "$defs": {
+          "Check": {
+            "type": "object",
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "strict": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "a.b": {
+            "description": "Check a file.",
+            "audience": [
+              "cli",
+              "mcp"
+            ],
+            "input": {
+              "$ref": "#/$defs/Check"
+            },
+            "inputPropertyAudience": {
+              "extra": [
+                "cli"
+              ]
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.b inputPropertyAudience needs an optional property extra"
+      ],
+      "checkErrors": [
+        "a.b inputPropertyAudience.extra: no such input property"
+      ]
+    },
+    {
+      "name": "input-property-audience-outside",
+      "document": {
+        "acidcat": "0.1",
+        "targets": {
+          "cli": {
+            "surfaces": [
+              "cli"
+            ]
+          },
+          "mcp": {
+            "surfaces": [
+              "mcp"
+            ]
+          }
+        },
+        "$defs": {
+          "Check": {
+            "type": "object",
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "strict": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "capabilities": {
+          "a.b": {
+            "description": "Check a file.",
+            "audience": [
+              "cli",
+              "mcp"
+            ],
+            "input": {
+              "$ref": "#/$defs/Check"
+            },
+            "inputPropertyAudience": {
+              "strict": [
+                "app"
+              ]
+            }
+          }
+        }
+      },
+      "libraryErrors": [
+        "a.b inputPropertyAudience.strict must name distinct targets in the audience"
+      ],
+      "checkErrors": [
+        "a.b inputPropertyAudience.strict: app is outside the capability audience"
+      ]
     }
   ]
 }

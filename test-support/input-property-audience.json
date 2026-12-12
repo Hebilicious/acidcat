@@ -1,0 +1,22 @@
+[
+  {
+    "restricted": false,
+    "listed": false,
+    "visible": true
+  },
+  {
+    "restricted": false,
+    "listed": true,
+    "visible": true
+  },
+  {
+    "restricted": true,
+    "listed": false,
+    "visible": false
+  },
+  {
+    "restricted": true,
+    "listed": true,
+    "visible": true
+  }
+]

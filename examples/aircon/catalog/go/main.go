@@ -146,9 +146,10 @@ func airconCatalog() *catalog.Catalog {
 			Idempotent:  new(true),
 		}).
 		Capability("aircon.schedule.set", catalog.Capability{
-			Description: "Turn the unit on at each given hour, on each given day. The default hour is 7.",
-			Audience:    controls,
-			Access:      "admin",
+			InputPropertyAudience: map[string][]string{"hours": {"app", "cli", "api"}},
+			Description:           "Turn the unit on at each given hour, on each given day. The default hour is 7.",
+			Audience:              controls,
+			Access:                "admin",
 			Input: schema{
 				"type":     "object",
 				"required": []any{"days"},
