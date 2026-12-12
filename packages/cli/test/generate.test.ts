@@ -653,6 +653,15 @@ test("generate --core go types the filters of where and leaves out _tag on failu
         input: { type: "object", properties: { busy: { type: "boolean" } }, required: ["busy"] },
         failures: { Busy: tagged("Busy", { retryAfter: { type: "integer" } }, ["retryAfter"]), HumanOnly: { $ref: "#/$defs/HumanOnly" } },
       },
+      "store.restore": {
+        description: "Restore the store from a backup.",
+        audience: ["app"],
+        failures: {
+          BackupVersionIncompatibleWithCurrentStore: { type: "object" },
+          BackupSignatureVerificationFailed: { type: "object" },
+          BackupEncryptionKeyUnavailable: { type: "object" },
+        },
+      },
       "store.stop": {
         description: "Stop the store, or tell why not.",
         audience: ["app"],
@@ -663,6 +672,7 @@ test("generate --core go types the filters of where and leaves out _tag on failu
   const written = generate(file, "go", out);
   assert.equal(written.status, 0, written.stderr);
   const formatted = spawnSync("gofmt", ["-l", out], { encoding: "utf-8" });
+  assert.equal(formatted.status, 0, formatted.stderr);
   assert.equal(formatted.stdout.trim(), "", "generated Go file is already gofmt-formatted");
 
   const program = runGo(folder, `package main
