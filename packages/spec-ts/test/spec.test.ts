@@ -7,6 +7,7 @@ import {
   byCodePoint,
   callFailure,
   canonicalJson,
+  cliExitCode,
   cliFlags,
   corsAllowHeaders,
   mergeVaryHeader,
@@ -115,6 +116,20 @@ test("the help of a command, and the command list of a shared prefix, in the ord
 
 test("a value of a tool with no output schema has no structured content", () => {
   assert.deepEqual(mcpToolResult(ok(null), false), { content: [{ type: "text", text: "null" }] });
+});
+
+test("the model of diagnostic verdicts agrees with CLI and MCP", () => {
+  const cases: unknown = JSON.parse(readFileSync(new URL("../../../test-support/verdict.json", import.meta.url), "utf8"));
+  assert.ok(Array.isArray(cases) && cases.length > 0);
+  for (const row of cases) {
+    assert.ok(isJsonObject(row) && typeof row.marked === "boolean" && typeof row.passed === "boolean" && typeof row.negative === "boolean");
+    const report = ok({ passed: row.passed });
+    const output = { type: "object", ...(row.marked ? { "x-acidcat-verdict": "passed" } : {}) };
+    const schema = { $ref: "#/$defs/Report", description: "Check result." };
+    const types = { Report: output };
+    assert.equal(cliExitCode(report, schema, types), row.negative ? 1 : 0);
+    assert.equal(mcpToolResult(report, false, schema, types).isError === true, row.negative);
+  }
 });
 
 test("the model of input property audiences agrees with discovery and calls", () => {

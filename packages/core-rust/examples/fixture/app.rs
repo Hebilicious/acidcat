@@ -303,6 +303,21 @@ struct GuardInput {
     retry_after_seconds: Option<u64>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct Check {
+    path: String,
+    strict: Option<bool>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(extend("x-acidcat-verdict" = "passed"))]
+struct Report {
+    passed: bool,
+    path: String,
+    #[schemars(range(min = 1))]
+    line: i64,
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct Text {
     text: String,
@@ -648,6 +663,7 @@ pub fn fixture_forwarded_to(
                 options: Some(json!({
                     "cli": {
                         "aliases": {
+                            "check": { "capability": "fixture.check", "arguments": ["path"] },
                             "say": { "capability": "fixture.echo" },
                             "raw": { "capability": "fixture.raw" },
                             "release": { "capability": "fixture.release" },
@@ -681,6 +697,21 @@ pub fn fixture_forwarded_to(
         )
         .target("api", ["http", "capnp"])
         .on_defect(|_, _| {})
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new("fixture.check", "Check a file and report the line of the finding.")
+                .audience(EVERYWHERE)
+                .input_property_audience("strict", ["cli"])
+                .input::<Check>()
+                .output::<Report>()
+                .run(|Check { path, strict }, _| async move {
+                    Ok(Report {
+                        passed: path == "good" || (path == "warning" && !strict.unwrap_or(false)),
+                        line: if path == "invalid" { 0 } else { 1 },
+                        path,
+                    })
+                }),
+        )
         .capability_forwarded_when_given(
             &provider,
             Capability::new("fixture.echo", "Return the input text.")

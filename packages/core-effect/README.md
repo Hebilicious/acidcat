@@ -91,6 +91,7 @@ export const aircon = App.make({
 `Capability.make` options:
 
 - `input`: a `Schema.Struct`, or a `Schema.Union` of structs (written as an object schema). With no `input`, `run` gets the raw object as a `Capability.NoInput`.
+- For a checker, use `output: Schema.Struct({ passed: Schema.Boolean, path: Schema.String, line: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) }).annotate({ "x-acidcat-verdict": "passed" })`. Return `Effect.succeed({ passed: false, path: "config", line: 3 })` for a finding. The core validates the report. The CLI writes it to standard output and exits with code 1. MCP sets `isError` and keeps the report in text and structured content, or only in text in text-only mode.
 - With `input: Schema.Struct({ path: Schema.String, strict: Schema.optionalKey(Schema.Boolean) })`, set `inputPropertyAudience: { strict: ["cli"] }` to offer `strict` only to the `cli` target. Every target of the capability can send `path`. Other targets omit `strict`. A call that supplies a hidden property fails with `invalid-input` before decoding.
 - For numbers, use `Schema.Finite` or `Schema.Int`. `Schema.Number` accepts `Infinity` and `NaN`, which JSON cannot hold.
 - `failures`: `Schema.TaggedStruct`s. The tag is the catalog's failure tag.

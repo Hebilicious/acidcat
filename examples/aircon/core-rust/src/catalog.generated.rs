@@ -204,6 +204,17 @@ pub struct AirconStatusRestoreInput {
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconTemperatureCheckInput {
+    pub celsius: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AirconTemperatureCheckOutput {
+    pub celsius: f64,
+    pub passed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AirconTemperatureSetInput {
     pub celsius: f64,
 }
@@ -807,6 +818,40 @@ pub fn aircon_status_restore<C>() -> acid_cat_core::Capability<C, AirconStatusRe
         ])
 }
 
+pub fn aircon_temperature_check<C>() -> acid_cat_core::Capability<C, AirconTemperatureCheckInput, AirconTemperatureCheckOutput, acid_cat_core::NoFailure, AirconTemperatureCheckInput> {
+    acid_cat_core::Capability::new("aircon.temperature.check", "Check whether the unit can use a target temperature.")
+        .access(serde_json::json!("public"))
+        .read_only()
+        .audience(["app", "cli", "mcp", "api"])
+        .input_schema::<AirconTemperatureCheckInput>(serde_json::json!({
+            "properties": {
+                "celsius": {
+                    "type": "number"
+                }
+            },
+            "required": [
+                "celsius"
+            ],
+            "type": "object"
+        }))
+        .output_schema::<AirconTemperatureCheckOutput>(serde_json::json!({
+            "properties": {
+                "celsius": {
+                    "type": "number"
+                },
+                "passed": {
+                    "type": "boolean"
+                }
+            },
+            "required": [
+                "passed",
+                "celsius"
+            ],
+            "type": "object",
+            "x-acidcat-verdict": "passed"
+        }))
+}
+
 pub fn aircon_temperature_set<C>() -> acid_cat_core::Capability<C, AirconTemperatureSetInput, (), FailureOffline, AirconTemperatureSetInput> {
     acid_cat_core::Capability::new("aircon.temperature.set", "Set the target temperature in degrees Celsius.")
         .access(serde_json::json!("public"))
@@ -858,6 +903,7 @@ pub fn declarations<C>() -> acid_cat_core::Declarations<C> {
         .capability(aircon_status_get_declared())
         .capability(aircon_status_report())
         .capability(aircon_status_restore())
+        .capability(aircon_temperature_check())
         .capability(aircon_temperature_set())
         .event(aircon_status_changed())
 }

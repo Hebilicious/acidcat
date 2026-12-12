@@ -416,7 +416,7 @@ func RunCLI[C any](
 				if !avail.Available {
 					item["reason"] = avail.Reason
 				}
-				if kind := p.outputKind(id); kind.Kind == OutputKindDocument {
+				if kind := OutputKindOf(p.outputSchema(id), types); kind.Kind == OutputKindDocument {
 					item["mediaType"] = kind.MediaType
 				}
 				if usages := aliasUsages(aliasCapability, id); len(usages) > 0 {
@@ -858,16 +858,17 @@ func (p *printer) human(ioCfg *CLIIO, kind formattedKind, id string, value any) 
 	}
 }
 
-func (p *printer) outputKind(id string) OutputKind {
-	types := defsMap(p.catalog)
+func (p *printer) outputSchema(id string) map[string]any {
 	capabilities := objectAt(p.catalog, "capabilities")
 	capEntry, _ := capabilities[id].(map[string]any)
 	outSchema, _ := capEntry["output"].(map[string]any)
-	return OutputKindOf(outSchema, types)
+	return outSchema
 }
 
 func (p *printer) outcome(ioCfg *CLIIO, id string, outcome acidcat.Outcome) int {
-	w := WrittenOf(outcome, p.outputKind(id))
+	schema := p.outputSchema(id)
+	types := defsMap(p.catalog)
+	w := WrittenOf(outcome, OutputKindOf(schema, types))
 	if w == WrittenNothing {
 		return ExitValue
 	}
@@ -883,9 +884,12 @@ func (p *printer) outcome(ioCfg *CLIIO, id string, outcome acidcat.Outcome) int 
 			if outcome.Value != nil {
 				p.human(ioCfg, formattedValue, id, outcome.Value)
 			}
-			return ExitValue
+		} else {
+			ioCfg.Stdout(p.json(outcome.Value))
 		}
-		ioCfg.Stdout(p.json(outcome.Value))
+		if acidcat.NegativeVerdict(acidcat.Resolve(schema, types), outcome.Value) {
+			return ExitFailure
+		}
 		return ExitValue
 	case acidcat.OutcomeFailure:
 		if p.form == OutputFormHuman {

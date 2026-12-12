@@ -12,7 +12,7 @@ import {
 } from "@acid-cat/spec-ts";
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isOutcome, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import { Checks, negativeReport, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isOutcome, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
 import type { StartsCounts } from "./check.ts";
 import { checkCors } from "./cors.ts";
 import { callFailureKind, outcomeName, recordCall, Sessions } from "./lifecycle.ts";
@@ -71,6 +71,11 @@ export async function checkHttp(
     const response = await post(signal, "fixture.echo", { text: "hello" });
     expectEqual(response.status, 200, "status");
     expectEqual(await readJson(response), { ok: true, value: { text: "hello" } }, "body");
+  });
+  await checks.run("a negative verdict is a value with status 200", `${RULE}#requests`, async (signal) => {
+    const response = await post(signal, "fixture.check", { path: "bad" });
+    expectEqual(response.status, 200, "status");
+    expectEqual(await readJson(response), { ok: true, value: negativeReport }, "report");
   });
   await checks.run("a page output answers one page with its next cursor", "spec/extensions/pagination.md", async (signal) => {
     const response = await post(signal, "fixture.pages", { count: 25 });

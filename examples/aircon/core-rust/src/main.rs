@@ -517,6 +517,14 @@ fn aircon_app() -> (App<Unit>, CliOutput) {
                 unit.change(|status| status.mode = mode)
             },
         ))
+        .capability(
+            catalog::aircon_temperature_check::<Unit>().run(|input, _| async move {
+                Ok(catalog::AirconTemperatureCheckOutput {
+                    celsius: input.celsius,
+                    passed: (16.0..=31.0).contains(&input.celsius),
+                })
+            }),
+        )
         .capability(catalog::aircon_temperature_set::<Unit>().run(
             |AirconTemperatureSetInput { celsius }, call| async move {
                 call.context()

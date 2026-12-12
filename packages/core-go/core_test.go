@@ -352,6 +352,26 @@ func TestAccessModel(t *testing.T) {
 	}
 }
 
+func TestVerdictModel(t *testing.T) {
+	data, err := os.ReadFile("../../test-support/verdict.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct{ Marked, Passed, Negative bool }
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range cases {
+		output := map[string]any{"type": "object"}
+		if item.Marked {
+			output["x-acidcat-verdict"] = "passed"
+		}
+		if NegativeVerdict(output, map[string]any{"passed": item.Passed}) != item.Negative {
+			t.Fatalf("unexpected verdict for %+v", item)
+		}
+	}
+}
+
 func TestInputPropertyAudienceModel(t *testing.T) {
 	data, err := os.ReadFile("../../test-support/input-property-audience.json")
 	if err != nil {

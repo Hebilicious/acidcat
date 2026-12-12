@@ -387,6 +387,11 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 	app := catalog.Application[*Unit]().
 		Capability(statusGet).
 		Capability(
+			catalog.AirconTemperatureCheck[*Unit]().Run(func(_ context.Context, in catalog.AirconTemperatureCheckInput, _ *acidcat.Call[*Unit, acidcat.NoFailure]) (catalog.AirconTemperatureCheckOutput, error) {
+				return catalog.AirconTemperatureCheckOutput{Celsius: in.Celsius, Passed: in.Celsius >= 16 && in.Celsius <= 31}, nil
+			}),
+		).
+		Capability(
 			catalog.AirconStatusReport[*Unit]().Run(func(_ context.Context, _ acidcat.NoInput, call *acidcat.Call[*Unit, catalog.FailureOffline]) (catalog.AirconStatusReportOutput, error) {
 				if !call.Context().isOnline() {
 					return "", call.Fail(catalog.Offline{})

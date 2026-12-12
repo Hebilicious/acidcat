@@ -1050,6 +1050,62 @@
         }
       }
     },
+    "AirconTemperatureCheckCall": {
+      "id": "0xd73259fe8c683a85",
+      "kind": "interface",
+      "nextOrdinal": 2,
+      "methods": {
+        "cancel": {
+          "ordinal": 1,
+          "signature": "() -> ()"
+        },
+        "wait": {
+          "ordinal": 0,
+          "signature": "() -> (outcome :AirconTemperatureCheckOutcome)"
+        }
+      }
+    },
+    "AirconTemperatureCheckInput": {
+      "id": "0xbd42537a85093a35",
+      "kind": "struct",
+      "nextOrdinal": 1,
+      "fields": {
+        "celsius": {
+          "ordinal": 0,
+          "type": "Float64"
+        }
+      }
+    },
+    "AirconTemperatureCheckOutcome": {
+      "id": "0x88905a39cee4e034",
+      "kind": "union",
+      "nextOrdinal": 2,
+      "fields": {
+        "callFailure": {
+          "ordinal": 1,
+          "type": "AcidCatCallFailure"
+        },
+        "value": {
+          "ordinal": 0,
+          "type": "AirconTemperatureCheckOutput"
+        }
+      }
+    },
+    "AirconTemperatureCheckOutput": {
+      "id": "0xf686ba506e30950a",
+      "kind": "struct",
+      "nextOrdinal": 2,
+      "fields": {
+        "celsius": {
+          "ordinal": 0,
+          "type": "Float64"
+        },
+        "passed": {
+          "ordinal": 1,
+          "type": "Bool"
+        }
+      }
+    },
     "AirconTemperatureSetCall": {
       "id": "0xa28fe6785b77884f",
       "kind": "interface",
@@ -1126,7 +1182,7 @@
     "ApiService": {
       "id": "0x884a1382b74d1ead",
       "kind": "interface",
-      "nextOrdinal": 13,
+      "nextOrdinal": 14,
       "methods": {
         "airconDiagnosticsAttach": {
           "ordinal": 0,
@@ -1172,6 +1228,10 @@
           "ordinal": 10,
           "signature": "(input :AirconStatusRestoreInput) -> (call :AirconStatusRestoreCall)"
         },
+        "airconTemperatureCheck": {
+          "ordinal": 13,
+          "signature": "(input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall)"
+        },
         "airconTemperatureSet": {
           "ordinal": 11,
           "signature": "(input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall)"
@@ -1185,7 +1245,7 @@
     "AppService": {
       "id": "0xea8ddbbf8c789fa8",
       "kind": "interface",
-      "nextOrdinal": 12,
+      "nextOrdinal": 13,
       "methods": {
         "airconDiagnosticsAttach": {
           "ordinal": 0,
@@ -1227,6 +1287,10 @@
           "ordinal": 9,
           "signature": "() -> (result :AirconStatusGetStateResult)"
         },
+        "airconTemperatureCheck": {
+          "ordinal": 12,
+          "signature": "(input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall)"
+        },
         "airconTemperatureSet": {
           "ordinal": 10,
           "signature": "(input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall)"
@@ -1240,7 +1304,7 @@
     "CliService": {
       "id": "0x8761fed39ca8dd81",
       "kind": "interface",
-      "nextOrdinal": 16,
+      "nextOrdinal": 17,
       "methods": {
         "airconDiagnosticsAttach": {
           "ordinal": 0,
@@ -1297,6 +1361,10 @@
         "airconStatusRestore": {
           "ordinal": 13,
           "signature": "(input :AirconStatusRestoreInput) -> (call :AirconStatusRestoreCall)"
+        },
+        "airconTemperatureCheck": {
+          "ordinal": 16,
+          "signature": "(input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall)"
         },
         "airconTemperatureSet": {
           "ordinal": 14,
@@ -1358,7 +1426,7 @@
     "McpService": {
       "id": "0xdde1b03e043c1067",
       "kind": "interface",
-      "nextOrdinal": 11,
+      "nextOrdinal": 12,
       "methods": {
         "airconDiagnosticsAttach": {
           "ordinal": 0,
@@ -1395,6 +1463,10 @@
         "airconStatusGetState": {
           "ordinal": 8,
           "signature": "() -> (result :AirconStatusGetStateResult)"
+        },
+        "airconTemperatureCheck": {
+          "ordinal": 11,
+          "signature": "(input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall)"
         },
         "airconTemperatureSet": {
           "ordinal": 9,

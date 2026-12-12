@@ -114,7 +114,17 @@ function ruleErrors(catalog: Catalog): string[] {
   for (const id of Object.keys(catalog.events ?? {})) {
     if (Object.hasOwn(catalog.capabilities, id)) errors.push(`${id}: the id is both a capability and an event`);
   }
-  for (const [id, capability] of Object.entries(catalog.capabilities)) errors.push(...inputPropertyAudienceErrors(id, capability, types));
+  for (const [id, capability] of Object.entries(catalog.capabilities)) {
+    errors.push(...inputPropertyAudienceErrors(id, capability, types));
+    const output = resolveType(capability.output ?? {}, types);
+    const field = output["x-acidcat-verdict"];
+    if (field === undefined) continue;
+    const verdict = typeof field === "string" && isObject(output.properties) ? output.properties[field] : undefined;
+    if (output.type !== "object" || !isStringArray(output.required) || typeof field !== "string" || !output.required.includes(field) ||
+      !isObject(verdict) || resolveType(verdict, types).type !== "boolean") {
+      errors.push(`${id}: x-acidcat-verdict must name a required boolean output property`);
+    }
+  }
   for (const { id, entry, schemas } of entries) {
     for (const target of entry.audience ?? []) {
       if (!Object.hasOwn(catalog.targets, target)) errors.push(`${id}: the audience names ${target}, which is not a target`);

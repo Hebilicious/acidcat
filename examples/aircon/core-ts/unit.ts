@@ -173,6 +173,11 @@ export const modeSet = capability({
     context.unit.state.power ? change(context.unit, { mode }) : fail({ _tag: "PoweredOff" }),
 });
 
+export const temperatureCheck = capability({
+  ...catalog.airconTemperatureCheck,
+  run: ({ celsius }) => ok({ passed: celsius >= 16 && celsius <= 31, celsius }),
+});
+
 export const temperatureSet = capability({
   ...catalog.airconTemperatureSet,
   run: ({ celsius }, { context }) => change(context.unit, { targetCelsius: celsius }),
@@ -235,6 +240,6 @@ export const unitApp: App<Context> = defineApp<Context>({
   ...catalog.application,
   resolveScopes,
   guards: { [powerSet.id]: [requireAdmin(" to change power")] },
-  capabilities: [statusGet, statusReport, statusRestore, readingsList, diagnosticsAttach, diagnosticsCapture, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  capabilities: [statusGet, statusReport, statusRestore, readingsList, diagnosticsAttach, diagnosticsCapture, powerSet, modeSet, temperatureCheck, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

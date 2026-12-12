@@ -136,6 +136,11 @@ export const modeSet = Capability.make({
     }),
 });
 
+export const temperatureCheck = Capability.make({
+  ...catalog.airconTemperatureCheck,
+  run: ({ celsius }) => Effect.succeed({ passed: celsius >= 16 && celsius <= 31, celsius }),
+});
+
 export const temperatureSet = Capability.make({
   ...catalog.airconTemperatureSet,
   run: ({ celsius }) => change((state) => ({ ...state, targetCelsius: celsius })),
@@ -217,6 +222,6 @@ export const unitApp: App.App<Unit> = App.make({
   ...catalog.application,
   resolveScopes,
   guards: { [powerSet.id]: [requireAdmin(" to change power")] },
-  capabilities: [statusGet, statusReport, statusRestore, readingsList, diagnosticsAttach, diagnosticsCapture, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  capabilities: [statusGet, statusReport, statusRestore, readingsList, diagnosticsAttach, diagnosticsCapture, powerSet, modeSet, temperatureCheck, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

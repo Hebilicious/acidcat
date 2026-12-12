@@ -289,8 +289,9 @@ async function modelState(file: string, main: string): Promise<unknown> {
   }
 }
 
-const [state, audienceState, accessState, refreshState, factsState, aliasState, filterState] = await Promise.all([
+const [state, verdictState, audienceState, accessState, refreshState, factsState, aliasState, filterState] = await Promise.all([
   modelState("cli-output-cases.qnt", "cliOutputCases"),
+  modelState("verdict.qnt", "verdict"),
   modelState("input-property-audience.qnt", "inputPropertyAudience"),
   modelState("access-cases.qnt", "accessCases"),
   modelState("http-refresh.qnt", "httpRefresh"),
@@ -1382,6 +1383,9 @@ const accessCases = JSON.stringify({
 }, null, 2) + "\n";
 
 const outputs: readonly (readonly [string, string])[] = [
+  ["test-support/verdict.json", JSON.stringify(list(field(verdictState, "cases")).map((item) => ({
+    marked: boolean(field(item, "marked")), passed: boolean(field(item, "passed")), negative: boolean(field(item, "negative")),
+  })), null, 2) + "\n"],
   ["test-support/input-property-audience.json", JSON.stringify(list(field(audienceState, "cases")).map((item) => ({
     restricted: boolean(field(item, "restricted")), listed: boolean(field(item, "listed")), visible: boolean(field(item, "visible")),
   })), null, 2) + "\n"],

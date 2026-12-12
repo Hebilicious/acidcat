@@ -31,6 +31,12 @@
             "broken-ticks": {
               "event": "fixture.broken"
             },
+            "check": {
+              "arguments": [
+                "path"
+              ],
+              "capability": "fixture.check"
+            },
             "echoes": {
               "event": "fixture.echoes"
             },
@@ -293,6 +299,55 @@
           "file"
         ],
         "type": "object"
+      }
+    },
+    "fixture.check": {
+      "description": "Check a file and report the line of the finding.",
+      "audience": [
+        "app",
+        "mcp",
+        "cli",
+        "api"
+      ],
+      "input": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "strict": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "line": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "passed",
+          "path",
+          "line"
+        ],
+        "type": "object",
+        "x-acidcat-verdict": "passed"
+      },
+      "inputPropertyAudience": {
+        "strict": [
+          "cli"
+        ]
       }
     },
     "fixture.crash": {

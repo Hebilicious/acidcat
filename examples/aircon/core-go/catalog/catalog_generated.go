@@ -285,6 +285,15 @@ type AirconStatusRestoreInput struct {
 	Status Status `json:"status"`
 }
 
+type AirconTemperatureCheckInput struct {
+	Celsius float64 `json:"celsius"`
+}
+
+type AirconTemperatureCheckOutput struct {
+	Celsius float64 `json:"celsius"`
+	Passed  bool    `json:"passed"`
+}
+
 type AirconTemperatureSetInput struct {
 	Celsius float64 `json:"celsius"`
 }
@@ -717,7 +726,20 @@ func AirconStatusRestore[C any]() *acidcat.Capability[C, AirconStatusRestoreInpu
 		})
 }
 
-var schema19 = lazySchema("{\"properties\":{\"celsius\":{\"maximum\":31,\"minimum\":16,\"type\":\"number\"}},\"required\":[\"celsius\"],\"type\":\"object\"}")
+var schema19 = lazySchema("{\"properties\":{\"celsius\":{\"type\":\"number\"}},\"required\":[\"celsius\"],\"type\":\"object\"}")
+
+var schema20 = lazySchema("{\"properties\":{\"celsius\":{\"type\":\"number\"},\"passed\":{\"type\":\"boolean\"}},\"required\":[\"passed\",\"celsius\"],\"type\":\"object\",\"x-acidcat-verdict\":\"passed\"}")
+
+func AirconTemperatureCheck[C any]() *acidcat.Capability[C, AirconTemperatureCheckInput, AirconTemperatureCheckOutput, acidcat.NoFailure] {
+	return acidcat.NewCapability[C, AirconTemperatureCheckInput, AirconTemperatureCheckOutput, acidcat.NoFailure]("aircon.temperature.check", "Check whether the unit can use a target temperature.").
+		Access("public").
+		ReadOnly().
+		Audience("app", "cli", "mcp", "api").
+		InputSchema(schema19()).
+		OutputSchema(schema20())
+}
+
+var schema21 = lazySchema("{\"properties\":{\"celsius\":{\"maximum\":31,\"minimum\":16,\"type\":\"number\"}},\"required\":[\"celsius\"],\"type\":\"object\"}")
 
 func AirconTemperatureSet[C any]() *acidcat.Capability[C, AirconTemperatureSetInput, acidcat.NoOutput, FailureOffline] {
 	return acidcat.NewCapability[C, AirconTemperatureSetInput, acidcat.NoOutput, FailureOffline]("aircon.temperature.set", "Set the target temperature in degrees Celsius.").
@@ -725,19 +747,19 @@ func AirconTemperatureSet[C any]() *acidcat.Capability[C, AirconTemperatureSetIn
 		Destructive(true).
 		Idempotent(true).
 		Audience("app", "cli", "mcp", "api").
-		InputSchema(schema19()).
+		InputSchema(schema21()).
 		FailureSchemas(map[string]map[string]any{
 			"Offline": schema3(),
 		})
 }
 
-var schema20 = lazySchema("{\"properties\":{},\"type\":\"object\"}")
+var schema22 = lazySchema("{\"properties\":{},\"type\":\"object\"}")
 
 func AirconStatusChanged[C any]() *acidcat.Event[C, AirconStatusChangedInput, Status] {
 	return acidcat.NewEvent[C, AirconStatusChangedInput, Status]("aircon.status.changed", "The status of the unit changed.").
 		Access("admin").
 		Audience("app", "taskbar", "cli", "mcp", "api").
-		InputSchema(schema20()).
+		InputSchema(schema22()).
 		PayloadSchema(schema16())
 }
 
@@ -757,6 +779,7 @@ func Declarations[C any]() *acidcat.Declarations[C] {
 	acidcat.AddCapabilityDeclaration(d, airconStatusGetDeclared[C]())
 	acidcat.AddCapabilityDeclaration(d, AirconStatusReport[C]())
 	acidcat.AddCapabilityDeclaration(d, AirconStatusRestore[C]())
+	acidcat.AddCapabilityDeclaration(d, AirconTemperatureCheck[C]())
 	acidcat.AddCapabilityDeclaration(d, AirconTemperatureSet[C]())
 	acidcat.AddEventDeclaration(d, AirconStatusChanged[C]())
 	return d
@@ -771,25 +794,25 @@ func (s Scopes[C]) Apply(app *acidcat.App[C]) *acidcat.App[C] {
 	return app
 }
 
-var schema21 = lazySchema("{\"cli\":{\"aliases\":{\"--off\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":false}},\"--on\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":true}},\"aircon power\":{\"capability\":\"aircon.power.set\"},\"export\":{\"arguments\":[\"path\"],\"capability\":\"aircon.status.export\"},\"export report\":{\"capability\":\"aircon.status.report\"},\"fan\":{\"capability\":\"aircon.fan.set\"},\"fan auto\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"auto\"}},\"fan high\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"high\"}},\"follow\":{\"event\":\"aircon.status.changed\"},\"mcp\":{\"capability\":\"aircon.mcp.serve\"},\"readings\":{\"capability\":\"aircon.readings.list\"},\"report\":{\"capability\":\"aircon.status.report\"},\"restore\":{\"capability\":\"aircon.status.restore\"},\"serve\":{\"capability\":\"aircon.server.run\"},\"status\":{\"capability\":\"aircon.status.get\"}},\"default\":\"status\"}}")
+var schema23 = lazySchema("{\"cli\":{\"aliases\":{\"--off\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":false}},\"--on\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":true}},\"aircon power\":{\"capability\":\"aircon.power.set\"},\"export\":{\"arguments\":[\"path\"],\"capability\":\"aircon.status.export\"},\"export report\":{\"capability\":\"aircon.status.report\"},\"fan\":{\"capability\":\"aircon.fan.set\"},\"fan auto\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"auto\"}},\"fan high\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"high\"}},\"follow\":{\"event\":\"aircon.status.changed\"},\"mcp\":{\"capability\":\"aircon.mcp.serve\"},\"readings\":{\"capability\":\"aircon.readings.list\"},\"report\":{\"capability\":\"aircon.status.report\"},\"restore\":{\"capability\":\"aircon.status.restore\"},\"serve\":{\"capability\":\"aircon.server.run\"},\"status\":{\"capability\":\"aircon.status.get\"}},\"default\":\"status\"}}")
 
-var schema22 = lazySchema("{\"mcp\":{\"skills\":[\"aircon\"]}}")
+var schema24 = lazySchema("{\"mcp\":{\"skills\":[\"aircon\"]}}")
 
-var schema23 = lazySchema("{\"enum\":[\"filter\",\"frost\"]}")
+var schema25 = lazySchema("{\"enum\":[\"filter\",\"frost\"]}")
 
-var schema24 = lazySchema("{\"enum\":[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\",\"sat\",\"sun\"]}")
+var schema26 = lazySchema("{\"enum\":[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\",\"sat\",\"sun\"]}")
 
-var schema25 = lazySchema("{\"enum\":[\"auto\",\"low\",\"medium\",\"high\"]}")
+var schema27 = lazySchema("{\"enum\":[\"auto\",\"low\",\"medium\",\"high\"]}")
 
-var schema26 = lazySchema("{\"enum\":[\"cool\",\"heat\",\"dry\",\"fan\",\"auto\"]}")
+var schema28 = lazySchema("{\"enum\":[\"cool\",\"heat\",\"dry\",\"fan\",\"auto\"]}")
 
-var schema27 = lazySchema("{\"properties\":{\"since\":{\"format\":\"date-time\",\"type\":\"string\"}},\"type\":\"object\"}")
+var schema29 = lazySchema("{\"properties\":{\"since\":{\"format\":\"date-time\",\"type\":\"string\"}},\"type\":\"object\"}")
 
-var schema28 = lazySchema("{\"properties\":{\"alerts\":{\"items\":{\"$ref\":\"#/$defs/Alert\"},\"type\":\"array\"},\"at\":{\"format\":\"date-time\",\"type\":\"string\"},\"celsius\":{\"type\":\"number\"},\"fan\":{\"$ref\":\"#/$defs/FanSpeed\"},\"mode\":{\"$ref\":\"#/$defs/Mode\"},\"note\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"at\",\"celsius\",\"mode\",\"fan\",\"alerts\",\"note\"],\"type\":\"object\"}")
+var schema30 = lazySchema("{\"properties\":{\"alerts\":{\"items\":{\"$ref\":\"#/$defs/Alert\"},\"type\":\"array\"},\"at\":{\"format\":\"date-time\",\"type\":\"string\"},\"celsius\":{\"type\":\"number\"},\"fan\":{\"$ref\":\"#/$defs/FanSpeed\"},\"mode\":{\"$ref\":\"#/$defs/Mode\"},\"note\":{\"type\":[\"string\",\"null\"]}},\"required\":[\"at\",\"celsius\",\"mode\",\"fan\",\"alerts\",\"note\"],\"type\":\"object\"}")
 
-var schema29 = lazySchema("{\"properties\":{\"days\":{\"items\":{\"$ref\":\"#/$defs/Day\"},\"type\":\"array\"},\"hours\":{\"items\":{\"maximum\":23,\"minimum\":0,\"type\":\"integer\"},\"type\":\"array\"}},\"required\":[\"days\",\"hours\"],\"type\":\"object\"}")
+var schema31 = lazySchema("{\"properties\":{\"days\":{\"items\":{\"$ref\":\"#/$defs/Day\"},\"type\":\"array\"},\"hours\":{\"items\":{\"maximum\":23,\"minimum\":0,\"type\":\"integer\"},\"type\":\"array\"}},\"required\":[\"days\",\"hours\"],\"type\":\"object\"}")
 
-var schema30 = lazySchema("{\"properties\":{\"fan\":{\"$ref\":\"#/$defs/FanSpeed\"},\"mode\":{\"$ref\":\"#/$defs/Mode\"},\"power\":{\"type\":\"boolean\"},\"roomCelsius\":{\"type\":\"number\"},\"targetCelsius\":{\"type\":\"number\"}},\"required\":[\"power\",\"mode\",\"fan\",\"targetCelsius\",\"roomCelsius\"],\"type\":\"object\"}")
+var schema32 = lazySchema("{\"properties\":{\"fan\":{\"$ref\":\"#/$defs/FanSpeed\"},\"mode\":{\"$ref\":\"#/$defs/Mode\"},\"power\":{\"type\":\"boolean\"},\"roomCelsius\":{\"type\":\"number\"},\"targetCelsius\":{\"type\":\"number\"}},\"required\":[\"power\",\"mode\",\"fan\",\"targetCelsius\",\"roomCelsius\"],\"type\":\"object\"}")
 
 func Application[C any]() *acidcat.App[C] {
 	return acidcat.NewApp[C]().
@@ -814,7 +837,7 @@ func Application[C any]() *acidcat.App[C] {
 			"cli",
 			acidcat.Target{
 				Surfaces: []string{"cli"},
-				Options:  schema21(),
+				Options:  schema23(),
 			},
 		).
 		TargetWith(
@@ -822,7 +845,7 @@ func Application[C any]() *acidcat.App[C] {
 			acidcat.Target{
 				Surfaces:    []string{"mcp"},
 				Description: "Agents, through an MCP server.",
-				Options:     schema22(),
+				Options:     schema24(),
 			},
 		).
 		TargetWith(
@@ -832,12 +855,12 @@ func Application[C any]() *acidcat.App[C] {
 				Description: "A desktop taskbar widget showing the status and a power toggle.",
 			},
 		).
-		Type("Alert", schema23()).
-		Type("Day", schema24()).
-		Type("FanSpeed", schema25()).
-		Type("Mode", schema26()).
-		Type("Offline", schema27()).
-		Type("Reading", schema28()).
-		Type("Schedule", schema29()).
-		Type("Status", schema30())
+		Type("Alert", schema25()).
+		Type("Day", schema26()).
+		Type("FanSpeed", schema27()).
+		Type("Mode", schema28()).
+		Type("Offline", schema29()).
+		Type("Reading", schema30()).
+		Type("Schedule", schema31()).
+		Type("Status", schema32())
 }

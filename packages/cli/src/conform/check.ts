@@ -73,6 +73,9 @@ export const WHOLE_NUMBER_PAGE = { items: pageItems(2, 2), nextCursor: "2" } as 
 
 export const FRACTION_PAGES = '{"count": 25, "limit": 2.5}';
 
+export const negativeReport = { path: "bad", passed: false, line: 1 } as const;
+export const positiveReport = { path: "good", passed: true, line: 1 } as const;
+
 export const idsOf = (target: string): string[] => Object.keys(targetCatalog(fixture, target).capabilities).sort();
 
 export const eventIdsOf = (target: string): string[] => Object.keys(targetCatalog(fixture, target).events ?? {}).sort();

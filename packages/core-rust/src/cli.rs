@@ -19,7 +19,7 @@ use crate::attachments::{
 };
 use crate::facts_generated::{ATTACHMENT_DEFAULT_MEDIA_TYPE, ATTACHMENT_DEFAULT_NAME};
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
-use crate::schema::{cli_input_schema, resolve, without_properties};
+use crate::schema::{cli_input_schema, negative_verdict, resolve, without_properties};
 use crate::session::{Session, SubscribeOptions};
 use crate::subscription::Occurrence;
 
@@ -709,7 +709,8 @@ pub async fn run_cli<C: Send + Sync + 'static>(
         };
         let printer = Printer {
             form,
-            catalog: &catalog,
+            capabilities: &catalog["capabilities"],
+            types: &types,
             formats,
             ui: CliUi::new(options.color.unwrap_or(false)),
             pretty: options.pretty.unwrap_or(false),
@@ -1244,7 +1245,8 @@ async fn follow(
 
 struct Printer<'a> {
     form: OutputForm,
-    catalog: &'a Value,
+    capabilities: &'a Value,
+    types: &'a Map<String, Value>,
     formats: &'a CliFormats,
     ui: CliUi,
     pretty: bool,
@@ -1267,9 +1269,7 @@ impl Printer<'_> {
     }
 
     fn output_kind(&self, id: &str) -> OutputKind {
-        let empty = Map::new();
-        let types = self.catalog["$defs"].as_object().unwrap_or(&empty);
-        output_kind(self.catalog["capabilities"][id].get("output"), types)
+        output_kind(self.capabilities[id].get("output"), self.types)
     }
 
     fn outcome(&self, io: &mut CliIo, id: &str, outcome: &Outcome) -> i32 {
@@ -1283,13 +1283,17 @@ impl Printer<'_> {
         }
         match (outcome, self.form) {
             (Outcome::Value(Value::Null), OutputForm::Human) => exit::VALUE,
-            (Outcome::Value(value), OutputForm::Human) => {
-                self.human(io, Formatted::Value, id, value);
-                exit::VALUE
-            }
-            (Outcome::Value(value), OutputForm::Json) => {
-                (io.stdout)(&self.json(value));
-                exit::VALUE
+            (Outcome::Value(value), form) => {
+                match form {
+                    OutputForm::Human => self.human(io, Formatted::Value, id, value),
+                    OutputForm::Json => (io.stdout)(&self.json(value)),
+                }
+                let output = resolve(&self.capabilities[id]["output"], self.types);
+                if negative_verdict(output, value) {
+                    exit::FAILURE
+                } else {
+                    exit::VALUE
+                }
             }
             (Outcome::Failure(error), OutputForm::Human) => {
                 self.human(io, Formatted::Failure, id, error);

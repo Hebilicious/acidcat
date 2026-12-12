@@ -488,10 +488,12 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
       else yield* writeText(humanFailure(formats.get(id), outcome.error, ui));
     });
 
-  const print = (id: string, outcome: Outcome<unknown, unknown>) =>
+  const print = (id: string, outcome: Outcome<unknown, unknown>, keep = false) =>
     Effect.gen(function* () {
       yield* write(id, outcome);
-      process.exitCode = cliExitCode(outcome);
+      const code = cliExitCode(outcome, ownMember(catalog.capabilities, id)?.output, types);
+      process.exitCode = code;
+      if (keep) (yield* KeepWrittenExitCode)(code);
     });
 
   // Effect ends an interrupted fiber as interrupted. The session gives the outcome of a call after an interrupt, so the
@@ -559,20 +561,16 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
           return yield* invokePages(session, id, Object.fromEntries(entries));
         }),
       );
-      const printAndKeepTheExitCode = (outcome: Outcome<unknown, unknown>) =>
-        Effect.andThen(print(id, outcome), Effect.flatMap(KeepWrittenExitCode, (keep) => Effect.sync(() => keep(cliExitCode(outcome)))));
       return keepTheOutcomeOfASessionAfterAnInterrupt(
         Effect.flatMap(Effect.result(invokeWithBindings), (settled) =>
-          settled._tag === "Failure" ? invalidInput(settled.failure) : printAndKeepTheExitCode(settled.success),
+          settled._tag === "Failure" ? invalidInput(settled.failure) : print(id, settled.success, true),
         ),
       );
     });
 
   const invoke = (id: string, input: unknown) => {
     const called = Effect.scoped(Effect.flatMap(openProvider, (provider) => invokePages(provider, id, input)));
-    const printAndKeepTheExitCode = (outcome: Outcome<unknown, unknown>) =>
-      Effect.andThen(print(id, outcome), Effect.flatMap(KeepWrittenExitCode, (keep) => Effect.sync(() => keep(cliExitCode(outcome)))));
-    return keepTheOutcomeOfASessionAfterAnInterrupt(Effect.flatMap(called, printAndKeepTheExitCode));
+    return keepTheOutcomeOfASessionAfterAnInterrupt(Effect.flatMap(called, (outcome) => print(id, outcome, true)));
   };
 
   const flagsOf = (input: JsonObject | undefined) => flagsOfBundled(cliInputSchema(input ?? { type: "object" }, types));

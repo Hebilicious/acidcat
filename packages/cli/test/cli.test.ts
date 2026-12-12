@@ -54,6 +54,17 @@ const bakery: Catalog = (() => {
   return parsed;
 })();
 
+test("a verdict refers to a required boolean in the resolved output", () => {
+  const report = { type: "object", "x-acidcat-verdict": "passed", properties: { passed: { type: "boolean" } } };
+  const document = { acidcat: "0.1", targets: {}, capabilities: { "file.check": { description: "Check a file.", output: { $ref: "#/$defs/Report" } } } };
+  const errors = (schema: object) => check({ ...document, $defs: { Report: schema } }).errors;
+  const required = { ...report, required: ["passed"] };
+  assert.deepEqual(errors(required), []);
+  for (const schema of [report, { ...required, properties: { passed: { type: "string" } } }]) {
+    assert.deepEqual(errors(schema), ["file.check: x-acidcat-verdict must name a required boolean output property"]);
+  }
+});
+
 test("the catalog of each target conforms", () => {
   for (const target of Object.keys(bakery.targets)) assert.deepEqual(check(targetCatalog(bakery, target)), { errors: [], warnings: [] }, target);
 });

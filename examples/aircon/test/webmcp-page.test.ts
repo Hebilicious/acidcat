@@ -150,6 +150,7 @@ for (const core of ["core-ts", "core-effect"]) {
       assertToolMetadata(tools, false);
 
       assert.deepEqual(await call(page, "aircon.power.set", { on: true }), { resolved: { ok: true, value: null } });
+      assert.deepEqual(await call(page, "aircon.temperature.check", { celsius: 40 }), { resolved: { ok: true, value: { celsius: 40, passed: false } } });
       assert.deepEqual(await call(page, "aircon.temperature.set", { celsius: 24 }), { resolved: { ok: true, value: null } });
       await page.locator("#status-power", { hasText: "on" }).waitFor();
       await page.locator("#status-target", { hasText: "24 °C" }).waitFor();

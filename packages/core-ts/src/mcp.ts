@@ -29,7 +29,7 @@ import {
   SSE_MEDIA_TYPE,
   sseMessage,
 } from "@acid-cat/spec-ts";
-import type { AllowedOrigins, JsonObject, McpServerCardSettings } from "@acid-cat/spec-ts";
+import type { AllowedOrigins, JsonObject, McpServerCardSettings, Outcome } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
 import { openContext } from "./context.ts";
@@ -390,7 +390,7 @@ async function answer(
         return error(200, id, MCP_UNKNOWN_TOOL, `Tool '${name}' not found`);
       }
       const outcome = await session.invoke(name, message.arguments ?? {}, { signal });
-      return complete(mcpToolResult(outcome, options.textOnly !== true && hasObjectOutput(session, name)));
+      return complete(toolResult(session, name, outcome, options.textOnly));
     }
     case "events/list":
       if (!servesEvents(session)) break;
@@ -455,9 +455,11 @@ export function listTools(session: Session, textOnly: boolean) {
     });
 }
 
-export function hasObjectOutput(session: Session, id: string): boolean {
-  const output = session.catalog.capabilities[id]?.output;
-  return output !== undefined && bundle(output, session.catalog.$defs ?? {}).type === "object";
+export function toolResult(session: Session, id: string, outcome: Outcome<unknown, unknown>, textOnly?: boolean) {
+  const schema = session.catalog.capabilities[id]?.output;
+  const types = session.catalog.$defs ?? {};
+  const hasOutputSchema = !textOnly && schema !== undefined && bundle(schema, types).type === "object";
+  return mcpToolResult(outcome, hasOutputSchema, schema, types);
 }
 
 function reply(id: string | number | null, result: object): Response {

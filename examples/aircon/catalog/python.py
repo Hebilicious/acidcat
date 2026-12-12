@@ -143,6 +143,18 @@ def aircon_catalog() -> Catalog:
         idempotent=True,
     )
     catalog.capability(
+        "aircon.temperature.check",
+        description="Check whether the unit can use a target temperature.",
+        audience=controls,
+        access="public",
+        read_only=True,
+        input=setting("celsius", {"type": "number"}),
+        output={
+            "type": "object", "x-acidcat-verdict": "passed", "required": ["passed", "celsius"],
+            "properties": {"passed": {"type": "boolean"}, "celsius": {"type": "number"}},
+        },
+    )
+    catalog.capability(
         "aircon.temperature.set",
         description="Set the target temperature in degrees Celsius.",
         audience=controls,

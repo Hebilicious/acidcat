@@ -65,7 +65,7 @@ A protocol surface that serves the catalog of a target as a command line. The co
   | `<prefix>`, or `<prefix>` and arguments that are not `--help` | Nothing | The command list | 2 |
 
   A shared prefix can have one word or more words: `aircon --help` and `aircon status --help` are both the help of a shared prefix, if no capability has the path `aircon` or `aircon status`. The program uses the longest shared prefix at the start of the arguments. If the arguments after it do not continue the path of a command, the command is unknown. If one of these arguments is `--help`, the program writes the command list to standard output. If not, the program writes the command list to standard error. For example, `aircon status --on`, `aircon status nope` and `aircon status` all write the command list of `aircon status` to standard error, with exit code 2. These rules do not apply to a shared prefix that is the name of an alias, a [prefix default](#aliases). The alias then runs, and `--help` after it writes the help of the alias.
-- **Cancellation.** An interrupt (`SIGINT`) cancels the call. When the call ends after the interrupt, the program writes the outcome of the call, and exits with the exit code of that outcome, as [Outcomes](#outcomes) tells. For example, a value after the interrupt has exit code 0. If the call has not ended within a grace period after the interrupt, the program SHOULD exit with code 130. The default grace period is one second. A program MAY give a different grace period, for example to let a server close its connections. At a second interrupt, the program SHOULD exit with code 130 at once.
+- **Cancellation.** An interrupt (`SIGINT`) cancels the call. When the call ends after the interrupt, the program writes the outcome of the call, and exits with the exit code of that outcome, as [Outcomes](#outcomes) tells. For example, a value without a negative verdict after the interrupt has exit code 0. If the call has not ended within a grace period after the interrupt, the program SHOULD exit with code 130. The default grace period is one second. A program MAY give a different grace period, for example to let a server close its connections. At a second interrupt, the program SHOULD exit with code 130 at once.
 
 Each command of the program comes from the catalog of the target: the command of a capability, an [alias](#aliases), `watch` of an [event](#events), or a generic command. An application MAY add its own flags, for example the flags that choose the form of the output (see [Outcomes](#outcomes)). If two flags have the same name, the program MUST stop with an error when it starts.
 
@@ -233,7 +233,7 @@ When a capability with no output schema in the catalog of the program ends with 
 
 | Outcome | Standard output | Exit code |
 | --- | --- | --- |
-| Value | The value, the string as it is for a [document output](#documents), or nothing for a capability with no output schema | 0 |
+| Value | The value, the string as it is for a [document output](#documents), or nothing for a capability with no output schema | 1 for a [negative verdict](../invocation.md#verdicts), otherwise 0 |
 | Failure | The failure | 1 |
 | `unknown-capability`, or an unknown command | Nothing | 2 |
 | `invalid-input`, or a flag that is not valid | Nothing | 3 |
@@ -243,6 +243,8 @@ When a capability with no output schema in the catalog of the program ends with 
 | `forbidden` | Nothing | 7 |
 | `rate-limited` | Nothing | 8 |
 | `cancelled` | Nothing | 130 |
+
+The exit code for a verdict applies to the full command, each alias and `call`. Each form MUST write the report to standard output.
 
 ### Documents
 

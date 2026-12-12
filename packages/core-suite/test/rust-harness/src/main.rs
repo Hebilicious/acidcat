@@ -196,6 +196,16 @@ async fn main() {
             },
         ))
         .capability(
+            catalog::fixture_check::<State>().run(|input, _| async move {
+                Ok(catalog::FixtureCheckOutput {
+                    passed: input.path == "good"
+                        || (input.path == "warning" && !input.strict.unwrap_or(false)),
+                    line: if input.path == "invalid" { 0 } else { 1 },
+                    path: input.path,
+                })
+            }),
+        )
+        .capability(
             catalog::fixture_crash::<State>()
                 .run(|(), _| async move { Err(Defect::new("secret internal detail").into()) }),
         )

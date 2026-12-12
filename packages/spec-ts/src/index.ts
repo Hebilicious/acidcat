@@ -292,8 +292,17 @@ export const isId = (id: string): boolean => id.length <= 128 && ID_PATTERN.test
 
 export const commandPath = (id: string): readonly string[] => id.split(".");
 
-export const cliExitCode = (outcome: Outcome<unknown, unknown>): number =>
-  isCallFailure(outcome) ? CLI_EXIT_CODES[outcome.kind] : outcome.ok ? CLI_EXIT_CODES.value : CLI_EXIT_CODES.failure;
+function negativeVerdict(value: unknown, output: JsonObject | undefined, types: Readonly<Record<string, JsonObject>>): boolean {
+  if (output === undefined) return false;
+  const field = resolveType(output, types)["x-acidcat-verdict"];
+  return typeof field === "string" && isJsonObject(value) && ownMember(value, field) === false;
+}
+
+export function cliExitCode(outcome: Outcome<unknown, unknown>, output?: JsonObject, types: Readonly<Record<string, JsonObject>> = {}): number {
+  if (isCallFailure(outcome)) return CLI_EXIT_CODES[outcome.kind];
+  if (!outcome.ok || negativeVerdict(outcome.value, output, types)) return CLI_EXIT_CODES.failure;
+  return CLI_EXIT_CODES.value;
+}
 
 export type CliOutputKind = { readonly kind: "none" } | { readonly kind: "document"; readonly mediaType: string } | { readonly kind: "other" };
 
@@ -2104,13 +2113,20 @@ export interface McpToolResult {
 }
 
 /** The MCP tool result for an outcome that is not `unknown-capability`. */
-export function mcpToolResult(outcome: Outcome<unknown, unknown>, hasOutputSchema: boolean): McpToolResult {
+export function mcpToolResult(
+  outcome: Outcome<unknown, unknown>,
+  hasOutputSchema: boolean,
+  output?: JsonObject,
+  types: Readonly<Record<string, JsonObject>> = {},
+): McpToolResult {
   const text = (value: unknown) => [{ type: "text", text: JSON.stringify(value) }] as const;
   if (isCallFailure(outcome)) return { content: text(callFailureJson(outcome)), isError: true };
   if (!outcome.ok) return { content: text({ ok: false, error: outcome.error }), isError: true };
-  return hasOutputSchema
-    ? { content: text(outcome.value), structuredContent: outcome.value }
-    : { content: text(outcome.value) };
+  return {
+    content: text(outcome.value),
+    ...(hasOutputSchema ? { structuredContent: outcome.value } : {}),
+    ...(negativeVerdict(outcome.value, output, types) ? { isError: true } : {}),
+  };
 }
 
 export interface McpToolAnnotations {

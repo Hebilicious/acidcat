@@ -365,6 +365,8 @@ With `OutputDefault::Auto`, the form is human when standard output is a terminal
 
 The human form uses color only on a terminal with `NO_COLOR` unset or empty. Exit codes and streams do not change.
 
+To report a negative verdict, put `#[schemars(extend("x-acidcat-verdict" = "passed"))]` on the output struct. Give it a required `passed: bool` field. Return the complete report with `Ok(report)`. When `passed` is false, the command writes the validated value to standard output and exits with code 1. MCP sets `isError` and keeps the report in its text and structured content. Text-only mode keeps only the text. A Rust call gives `Outcome::Value` for either verdict.
+
 In each form, a capability with no output schema writes nothing for its value, also through an alias, `call` or `Capability::forward`. A capability whose output schema allows `null` writes `null` in the JSON form.
 
 A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form, through `write` of `CliIo`: no quotes, no escapes and no line feed after it. A format of the human form does not apply to it, and `list` gives its `mediaType`. Give the keyword in the output schema: `.output_schema::<String>(json!({ "type": "string", "contentMediaType": "text/csv" }))`. `cli::output_kind` and `cli::written` make these choices.

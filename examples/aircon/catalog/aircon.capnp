@@ -503,6 +503,27 @@ interface AirconStatusRestoreCall @0xe0431489a72c7a16 {
   cancel @1 () -> ();
 }
 
+struct AirconTemperatureCheckInput @0xbd42537a85093a35 {
+  celsius @0 :Float64;
+}
+
+struct AirconTemperatureCheckOutput @0xf686ba506e30950a {
+  celsius @0 :Float64;
+  passed @1 :Bool;
+}
+
+struct AirconTemperatureCheckOutcome @0x88905a39cee4e034 {
+  union {
+    value @0 :AirconTemperatureCheckOutput;
+    callFailure @1 :AcidCatCallFailure;
+  }
+}
+
+interface AirconTemperatureCheckCall @0xd73259fe8c683a85 {
+  wait @0 () -> (outcome :AirconTemperatureCheckOutcome);
+  cancel @1 () -> ();
+}
+
 struct AirconTemperatureSetInput @0x962f219505dd42e5 {
   celsius @0 :Float64;
 }
@@ -558,6 +579,7 @@ interface ApiService @0x884a1382b74d1ead {
   airconStatusRestore @10 (input :AirconStatusRestoreInput) -> (call :AirconStatusRestoreCall);
   airconTemperatureSet @11 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @12 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
+  airconTemperatureCheck @13 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
 }
 
 interface AppService @0xea8ddbbf8c789fa8 {
@@ -573,6 +595,7 @@ interface AppService @0xea8ddbbf8c789fa8 {
   airconStatusGetState @9 () -> (result :AirconStatusGetStateResult);
   airconTemperatureSet @10 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @11 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
+  airconTemperatureCheck @12 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
 }
 
 interface CliService @0x8761fed39ca8dd81 {
@@ -592,6 +615,7 @@ interface CliService @0x8761fed39ca8dd81 {
   airconStatusRestore @13 (input :AirconStatusRestoreInput) -> (call :AirconStatusRestoreCall);
   airconTemperatureSet @14 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @15 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
+  airconTemperatureCheck @16 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
 }
 
 interface McpService @0xdde1b03e043c1067 {
@@ -606,6 +630,7 @@ interface McpService @0xdde1b03e043c1067 {
   airconStatusGetState @8 () -> (result :AirconStatusGetStateResult);
   airconTemperatureSet @9 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @10 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
+  airconTemperatureCheck @11 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
 }
 
 interface TaskbarService @0xee50ccacb5ffd19c {

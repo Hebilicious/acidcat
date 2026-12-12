@@ -52,6 +52,12 @@ An unexpected error in your code becomes the call failure `internal`. Its detail
 
 A program can [forward](/spec/invocation/#forwarding) a capability to another provider, for example to the HTTP surface of a server. The client gets the outcome of that provider without change.
 
+## Report a verdict
+
+A checker can find a problem and still produce a complete report. Put `"x-acidcat-verdict": "passed"` on its object output schema. Return the report with the required boolean `passed` set to `false` when the check fails. The CLI writes the report to standard output and exits with code 1. MCP returns the report with `isError: true`. An invalid report gives `internal`.
+
+<CatalogExample capability="aircon.temperature.check" />
+
 ## Hints
 
 The hints tell a client what a call does. They do not change the behavior of a call.

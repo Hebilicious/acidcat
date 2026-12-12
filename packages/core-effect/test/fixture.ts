@@ -1,3 +1,4 @@
+import { checkReport } from "../../../test-support/check-report.ts";
 import { callFailure, unavailable, AVAILABLE } from "@acid-cat/spec-ts";
 import type { Availability } from "@acid-cat/spec-ts";
 import { Context, Deferred, Effect, Layer, PubSub, Schema, Stream, SubscriptionRef } from "effect";
@@ -306,6 +307,7 @@ export const fixture = App.make({
       options: {
         cli: {
           aliases: {
+            check: { capability: "fixture.check", arguments: ["path"] },
             say: { capability: "fixture.echo" },
             "--hello": { capability: "fixture.echo", input: { text: "hello" } },
             quick: { capability: "fixture.flags", input: { mode: "fast" } },
@@ -338,6 +340,15 @@ export const fixture = App.make({
     api: { surfaces: ["http", "capnp"] },
   },
   capabilities: [
+    Capability.make({
+      id: "fixture.check",
+      description: "Check a file and report the line of the finding.",
+      audience: everywhere,
+      inputPropertyAudience: { strict: ["cli"] },
+      input: Schema.Struct({ path: Schema.String, strict: Schema.optionalKey(Schema.Boolean) }),
+      output: Schema.Struct({ passed: Schema.Boolean, path: Schema.String, line: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) }).annotate({ "x-acidcat-verdict": "passed" }),
+      run: (input) => Effect.succeed(checkReport(input)),
+    }),
     echo,
     refuse,
     Capability.make({

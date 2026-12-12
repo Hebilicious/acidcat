@@ -31,6 +31,7 @@ To change a rule:
 The case tests:
 
 - `http-refresh.qnt` gives the expected hook count and HTTP status sequence for each credential refresh case. All four clients use the cases in [http-refresh.json](../test-support/http-refresh.json).
+- `verdict.qnt` gives the [cases](../test-support/verdict.json) for marked and ordinary boolean output properties.
 - `input-property-audience.qnt` gives the visibility of an input property with and without a list of targets. The cores use [these cases](../test-support/input-property-audience.json).
 - `access-cases.qnt` checks nested `all` and `any` decisions. The TypeScript, Rust and Go evaluators check the result and the number of resolver calls for every combination.
 

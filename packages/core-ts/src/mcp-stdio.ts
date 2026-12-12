@@ -3,11 +3,11 @@ import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { readMcpAttachmentResource } from "@acid-cat/shared-ts/mcp-attachments";
 import { mergeMcpCapabilities } from "@acid-cat/shared-ts/skills";
 import type { McpSkills } from "@acid-cat/shared-ts/skills";
-import { isJsonObject, KEEPALIVE_MS, MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_KEY, MCP_SUBSCRIPTION_ID, MCP_UNKNOWN_TOOL, mcpToolResult, parseAttachmentUri } from "@acid-cat/spec-ts";
+import { isJsonObject, KEEPALIVE_MS, MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_KEY, MCP_SUBSCRIPTION_ID, MCP_UNKNOWN_TOOL, parseAttachmentUri } from "@acid-cat/spec-ts";
 import type { JsonObject } from "@acid-cat/spec-ts";
 
 import type { App, Application, ToJsonSchema } from "./app.ts";
-import { hasObjectOutput, listTools, skillsOrThrow } from "./mcp.ts";
+import { listTools, skillsOrThrow, toolResult } from "./mcp.ts";
 import type { McpAttachmentsOptions } from "./mcp.ts";
 import { systemClock } from "./clock.ts";
 import type { Clock } from "./clock.ts";
@@ -373,7 +373,7 @@ class StdioServer {
       const outcome = await this.#session.invoke(name, params["arguments"] ?? {}, { signal: controller.signal });
       // The server does not answer a cancelled request.
       if (controller.signal.aborted) return;
-      complete({ ...mcpToolResult(outcome, !this.#options.textOnly && hasObjectOutput(this.#session, name)) });
+      complete({ ...toolResult(this.#session, name, outcome, this.#options.textOnly) });
     } finally {
       if (id !== null && this.#calls.get(id) === controller) this.#calls.delete(id);
     }

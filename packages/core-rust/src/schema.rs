@@ -105,6 +105,37 @@ pub(crate) fn resolve<'a>(schema: &'a Value, types: &'a Map<String, Value>) -> &
         .unwrap_or(schema)
 }
 
+#[cfg(feature = "native")]
+pub(crate) fn negative_verdict(output: &Value, value: &Value) -> bool {
+    output
+        .get("x-acidcat-verdict")
+        .and_then(Value::as_str)
+        .is_some_and(|field| value.get(field) == Some(&Value::Bool(false)))
+}
+
+#[cfg(all(test, feature = "native"))]
+#[test]
+fn verdict_cases() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        marked: bool,
+        passed: bool,
+        negative: bool,
+    }
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("../../../test-support/verdict.json")).unwrap();
+    for case in cases {
+        let mut output = json!({"type":"object"});
+        if case.marked {
+            output["x-acidcat-verdict"] = json!("passed");
+        }
+        assert_eq!(
+            negative_verdict(&output, &json!({"passed":case.passed})),
+            case.negative
+        );
+    }
+}
+
 pub(crate) fn types_used_by(schema: &Value, types: &Map<String, Value>) -> Map<String, Value> {
     fn collect(node: &Value, types: &Map<String, Value>, used: &mut Map<String, Value>) {
         match node {
