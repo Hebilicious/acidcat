@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -41,6 +42,7 @@ type Client struct {
 	unixSocket          string
 	events              EventTransport
 	wsPool              *wsPool
+	httpClient          func() *http.Client
 }
 
 func NewClient(base string) (*Client, error) {
@@ -58,10 +60,11 @@ func NewClient(base string) (*Client, error) {
 	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, fmt.Errorf("%s is not an http or https URL.", trimmed)
 	}
-	return &Client{
+	client := &Client{
 		base:   trimmed,
 		wsPool: &wsPool{},
-	}, nil
+	}
+	return client.withTransport(), nil
 }
 
 func rejectCredentials(base string) error {
@@ -123,13 +126,13 @@ func (c *Client) OnResponse(fn func(context.Context, int, http.Header)) *Client 
 func (c *Client) TrustCertificate(pem string) *Client {
 	copied := c.cloneConfig()
 	copied.trustedCertificates = append(copied.trustedCertificates, pem)
-	return copied
+	return copied.withTransport()
 }
 
 func (c *Client) UnixSocket(path string) *Client {
 	copied := c.cloneConfig()
 	copied.unixSocket = path
-	return copied
+	return copied.withTransport()
 }
 
 func (c *Client) Base() string {
@@ -277,8 +280,14 @@ func metaFromHeaders(handle string, h http.Header) acidcat.AttachmentMeta {
 	}
 }
 
-func (c *Client) httpClient() *http.Client {
+func (c *Client) withTransport() *Client {
+	c.httpClient = sync.OnceValue(c.newHTTPClient)
+	return c
+}
+
+func (c *Client) newHTTPClient() *http.Client {
 	transport := &http.Transport{
+		IdleConnTimeout: 90 * time.Second,
 		TLSClientConfig: remote.TLSConfig(c.trustedCertificates),
 	}
 	if c.unixSocket != "" {
