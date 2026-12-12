@@ -62,7 +62,7 @@ import {
   mcpToolResult,
   objectInput,
   occurrenceOf,
-  negative,
+  verdict,
   ok,
   targetCatalog,
   webMcpOutputSchema,
@@ -125,7 +125,7 @@ test("the model of diagnostic verdicts agrees with CLI and MCP", () => {
   for (const row of cases) {
     assert.ok(isJsonObject(row) && typeof row.negative === "boolean" && typeof row.exitCode === "number" && typeof row.isError === "boolean");
     const report = { diagnostics: ["unknown component"] };
-    const result = row.negative ? negative(report) : ok(report);
+    const result = row.negative ? verdict.negative(report) : verdict.positive(report);
     assert.equal(cliExitCode(result), row.exitCode);
     assert.equal(mcpToolResult(result, false).isError === true, row.isError);
   }

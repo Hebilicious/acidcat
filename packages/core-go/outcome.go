@@ -93,12 +93,6 @@ type Outcome struct {
 	CallFailure *CallFailure
 }
 
-var negativeVerdict = errors.New("negative verdict")
-
-func Negative[O any](report O) (O, error) {
-	return report, negativeVerdict
-}
-
 func ValueOutcome(value any) Outcome {
 	return Outcome{Kind: OutcomeValue, Value: value}
 }

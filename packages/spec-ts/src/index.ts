@@ -162,9 +162,12 @@ export type Result<Value, Failure> =
 
 export type Outcome<Value, Failure> = Result<Value, Failure> | CallFailure;
 
-export const negative = <Value>(value: Value): Result<Value, never> => ({ ok: true, value, verdict: "negative" });
-
 export const ok = <Value>(value: Value): Result<Value, never> => ({ ok: true, value });
+
+export const verdict = {
+  positive: ok,
+  negative: <Value>(value: Value): Result<Value, never> => ({ ok: true, value, verdict: "negative" }),
+} as const;
 
 export const fail = <const Failure extends { readonly _tag: string }>(failure: Failure): Result<never, Failure> => ({ ok: false, error: failure });
 

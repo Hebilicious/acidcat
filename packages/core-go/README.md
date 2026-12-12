@@ -10,7 +10,7 @@ Use `.Audience("cli", "mcp").InputPropertyAudience("strict", "cli")` on a capabi
 
 ## Diagnostic reports
 
-Return `acidcat.Negative(report)` when the check finds a problem. For an ordinary result, return `report, nil`. The core validates the same output in both cases. For a negative verdict the CLI writes the report to standard output and exits with code 1. MCP returns the report with `isError: true`. A Go caller receives an `OutcomeValue` with `Negative` set to `true`.
+Import `github.com/Hebilicious/acidcat/packages/core-go/verdict`. Return `verdict.Positive(report)` when the check passes and `verdict.Negative(report)` when it finds a problem. For an ordinary result, return `report, nil`. The core validates the same output in both cases. For a negative verdict the CLI writes the report to standard output and exits with code 1. MCP returns the report with `isError: true`. A Go caller receives an `OutcomeValue` with `Negative` set to `true`.
 
 ## HTTP client credential refresh
 

@@ -1,3 +1,4 @@
+import * as Verdict from "./Verdict.ts";
 import { sessionCatalog } from "@acid-cat/shared-ts/catalog";
 import { authorization } from "@acid-cat/shared-ts/access";
 import { createSessionAttachmentRegistry, DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
@@ -444,11 +445,11 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       return entry.availability === undefined ? Effect.succeed(AVAILABLE) : SubscriptionRef.get(entry.availability);
     };
 
-    const call = <A, E>(program: Effect.Effect<A | Capability.Negative<A>, E | CallFailed, R>, finishAfterCancel: boolean | undefined) =>
+    const call = <A, E>(program: Effect.Effect<A | Verdict.Negative<A>, E | CallFailed, R>, finishAfterCancel: boolean | undefined) =>
       Effect.gen(function* () {
         const cancel = yield* Deferred.make<void>();
         const settled = program.pipe(
-          Effect.map((value): Outcome<A, E> => value instanceof Capability.Negative ? { ok: true, value: value.value, verdict: "negative" } : { ok: true, value }),
+          Effect.map((value): Outcome<A, E> => value instanceof Verdict.Negative ? { ok: true, value: value.value, verdict: "negative" } : { ok: true, value }),
           Effect.catchIf(isCallFailed, (failed) => Effect.succeed<Outcome<A, E>>(normalizeCallFailure(failed))),
           Effect.provideService(Cancellation, Deferred.await(cancel)),
         );
@@ -530,7 +531,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         if ("kind" in remote) return yield* new CallFailed(remote);
         if (remote.ok) {
           const value = yield* decodeForwardedOutput(capability.output, remote.value);
-          return remote.verdict === "negative" ? Capability.negative(value) : value;
+          return remote.verdict === "negative" ? Verdict.negative(value) : value;
         }
         return yield* decodeForwardedFailure(capability.failures, remote.error);
       });

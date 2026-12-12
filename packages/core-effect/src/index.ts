@@ -9,3 +9,4 @@ export * as Remote from "./Remote.ts";
 export * as Provider from "./Provider.ts";
 export * as Cli from "./Cli.ts";
 export * as WebMcp from "./WebMcp.ts";
+export * as Verdict from "./Verdict.ts";

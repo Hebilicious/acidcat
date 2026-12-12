@@ -1,3 +1,4 @@
+import * as Verdict from "../src/Verdict.ts";
 import { checkReport } from "../../../test-support/check-report.ts";
 import { callFailure, unavailable, AVAILABLE } from "@acid-cat/spec-ts";
 import type { Availability } from "@acid-cat/spec-ts";
@@ -349,7 +350,7 @@ export const fixture = App.make({
       output: Schema.Struct({ passed: Schema.Boolean, path: Schema.String, line: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) }),
       run: (input) => {
         const result = checkReport(input);
-        return Effect.succeed(result.negative ? Capability.negative(result.report) : result.report);
+        return Effect.succeed(result.negative ? Verdict.negative(result.report) : Verdict.positive(result.report));
       },
     }),
     echo,

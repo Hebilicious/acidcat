@@ -23,6 +23,7 @@ import (
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
 	"github.com/Hebilicious/acidcat/packages/core-go/remote"
+	"github.com/Hebilicious/acidcat/packages/core-go/verdict"
 )
 
 type changeSub struct {
@@ -390,9 +391,9 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 			catalog.AirconTemperatureCheck[*Unit]().Run(func(_ context.Context, in catalog.AirconTemperatureCheckInput, _ *acidcat.Call[*Unit, acidcat.NoFailure]) (catalog.AirconTemperatureCheckOutput, error) {
 				report := catalog.AirconTemperatureCheckOutput{Celsius: in.Celsius, Passed: in.Celsius >= 16 && in.Celsius <= 31}
 				if !report.Passed {
-					return acidcat.Negative(report)
+					return verdict.Negative(report)
 				}
-				return report, nil
+				return verdict.Positive(report)
 			}),
 		).
 		Capability(

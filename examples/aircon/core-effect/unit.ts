@@ -2,7 +2,7 @@ import { AVAILABLE, callFailure } from "@acid-cat/spec-ts";
 import type { Availability } from "@acid-cat/spec-ts";
 import { Context, Effect, Layer, Option, Ref, Stream, SubscriptionRef } from "effect";
 
-import { App, Capability, Event, Session } from "@acid-cat/core-effect";
+import { App, Capability, Event, Session, Verdict } from "@acid-cat/core-effect";
 
 import * as catalog from "./catalog.generated.ts";
 import type { FanSpeed, Mode, Reading, Schedule, Status } from "./catalog.generated.ts";
@@ -140,7 +140,7 @@ export const temperatureCheck = Capability.make({
   ...catalog.airconTemperatureCheck,
   run: ({ celsius }) => {
     const report = { passed: celsius >= 16 && celsius <= 31, celsius };
-    return Effect.succeed(report.passed ? report : Capability.negative(report));
+    return Effect.succeed(report.passed ? Verdict.positive(report) : Verdict.negative(report));
   },
 });
 

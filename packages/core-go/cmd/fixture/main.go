@@ -28,6 +28,7 @@ import (
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
 	"github.com/Hebilicious/acidcat/packages/core-go/remote"
+	"github.com/Hebilicious/acidcat/packages/core-go/verdict"
 )
 
 const (
@@ -760,9 +761,9 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 					}
 					report := checkReport{Path: in.Path, Passed: in.Path == "good" || in.Path == "warning" && !in.Strict, Line: line}
 					if !report.Passed && in.Path != "ordinary" {
-						return acidcat.Negative(report)
+						return verdict.Negative(report)
 					}
-					return report, nil
+					return verdict.Positive(report)
 				}),
 		)).
 		Capability(wrapCap(provider,

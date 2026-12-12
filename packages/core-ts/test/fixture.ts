@@ -1,7 +1,7 @@
 import { checkReport } from "../../../test-support/check-report.ts";
 import { z } from "zod";
 
-import { AVAILABLE, callFailure, capabilitiesFor, defineApp, defineCapability, eventsFor, fail, forwardCapability, forwardEvent, negative, ok, refuse, unavailable, whereMatches } from "../src/index.ts";
+import { AVAILABLE, callFailure, capabilitiesFor, defineApp, defineCapability, eventsFor, fail, forwardCapability, forwardEvent, verdict, ok, refuse, unavailable, whereMatches } from "../src/index.ts";
 import type { App, Availability, Observable, Provider, Refusal } from "../src/index.ts";
 
 export class Switch implements Observable<Availability> {
@@ -328,7 +328,7 @@ export const fixture = defineApp<Context>({
       output: z.object({ passed: z.boolean(), path: z.string(), line: z.number().int().min(1) }),
       run: (input) => {
         const result = checkReport(input);
-        return result.negative ? negative(result.report) : ok(result.report);
+        return result.negative ? verdict.negative(result.report) : verdict.positive(result.report);
       },
     }),
     capability({

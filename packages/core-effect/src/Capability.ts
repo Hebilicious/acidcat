@@ -1,3 +1,4 @@
+import * as Verdict from "./Verdict.ts";
 import type { Access, InputPropertyAudience } from "@acid-cat/spec-ts";
 import { derivedFrom } from "@acid-cat/shared-ts/forward";
 import { normalizeCallFailure } from "@acid-cat/spec-ts";
@@ -12,19 +13,7 @@ import { Provider } from "./Provider.ts";
 import type { Shape } from "./Provider.ts";
 import { CallFailed } from "./Session.ts";
 
-export class Negative<A> {
-  readonly #value: A;
-  constructor(value: A) {
-    this.#value = value;
-  }
-  get value(): A {
-    return this.#value;
-  }
-}
-
-type Report<A> = A | Negative<A>;
-
-export const negative = <A>(value: A): Negative<A> => new Negative(value);
+type Report<A> = A | Verdict.Negative<A>;
 
 export type AnySchema = Schema.Codec<unknown, unknown, never, never>;
 
@@ -345,7 +334,7 @@ export function forward<const D extends Forwarded, R>(declaration: D, provider?:
     const outcome = yield* (yield* source).invoke(declaration.id, declaration.input === undefined ? {} : input);
     if ("kind" in outcome) return yield* Effect.fail<PipelineError>({ _tag: "CallFailed", failure: outcome });
     if (!outcome.ok) return yield* Effect.fail<PipelineError>({ _tag: "Failure", error: outcome.error });
-    return outcome.verdict === "negative" ? negative(outcome.value) : outcome.value;
+    return outcome.verdict === "negative" ? Verdict.negative(outcome.value) : outcome.value;
   });
   const invalid = (error: Schema.SchemaError): PipelineError => ({ _tag: "InvalidInput", message: describe(error.issue) });
   return derivedFrom(declaration, {
@@ -384,8 +373,8 @@ function pipeline<In, Value, Error, R, RState>(parts: {
           parts.run(input).pipe(
             Effect.matchEffect({
               onSuccess: (value) => {
-                const encoded = Effect.mapError(encodeValue(value instanceof Negative ? value.value : value), () => disagrees);
-                return value instanceof Negative ? Effect.map(encoded, negative) : encoded;
+                const encoded = Effect.mapError(encodeValue(value instanceof Verdict.Negative ? value.value : value), () => disagrees);
+                return value instanceof Verdict.Negative ? Effect.map(encoded, Verdict.negative) : encoded;
               },
               onFailure: (error) =>
                 error instanceof CallFailed

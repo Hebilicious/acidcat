@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/Hebilicious/acidcat/packages/catalog/go"
+	"github.com/Hebilicious/acidcat/packages/core-go/verdict"
 )
 
 type Target = catalog.Target
@@ -345,7 +346,7 @@ func (c *Capability[C, I, O, F]) Run(fn func(ctx context.Context, input I, call 
 			attachments: attachments,
 		}
 		out, err := fn(ctx, typedInput, call)
-		if err != nil && err != negativeVerdict {
+		if err != nil && !verdict.IsNegative(err) {
 			var cf *CallFailure
 			if errors.As(err, &cf) {
 				copied := *cf
@@ -367,7 +368,7 @@ func (c *Capability[C, I, O, F]) Run(fn func(ctx context.Context, input I, call 
 			d = Defect{Err: err}
 			return Outcome{}, "", &d
 		}
-		result := Outcome{Kind: OutcomeValue, Negative: err == negativeVerdict}
+		result := Outcome{Kind: OutcomeValue, Negative: verdict.IsNegative(err)}
 		if !hasNoOutput {
 			rawOut, mErr := toJSONValue(out)
 			if mErr != nil {

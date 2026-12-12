@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/Hebilicious/acidcat/packages/core-go/verdict"
 )
 
 type testTickInput struct {
@@ -365,9 +367,9 @@ func TestVerdictModel(t *testing.T) {
 		check := NewCapability[struct{}, NoInput, testTick, NoFailure]("unit.check", "Check the count.").
 			Run(func(context.Context, NoInput, *Call[struct{}, NoFailure]) (testTick, error) {
 				if item.Negative {
-					return Negative(testTick{N: 1})
+					return verdict.Negative(testTick{N: 1})
 				}
-				return testTick{N: 1}, nil
+				return verdict.Positive(testTick{N: 1})
 			})
 		out, _, defect := check.run(t.Context(), nil, struct{}{}, "app", nil, nil)
 		if defect != nil || out.Kind != OutcomeValue || out.Negative != item.Negative {
