@@ -31,8 +31,8 @@ pub use attachments::{
 };
 pub use filter::FilterOp;
 pub use outcome::{
-    Availability, CallFailure, Defect, Kind, NoFailure, Outcome, RunError, RunResult, fail,
-    fail_call,
+    Availability, CallFailure, Defect, Kind, NoFailure, Outcome, RunError, RunResult, Verdict,
+    fail, fail_call,
 };
 pub use provider::{
     CapabilityUpdate, CapabilityUpdateStream, OccurrenceStream, Provider, ProviderCall,

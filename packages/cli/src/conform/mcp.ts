@@ -6,7 +6,7 @@ import type { Transport } from "@modelcontextprotocol/client";
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, parseJsonOrUndefined, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, expectToolHints, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import { Checks, checkCases, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, expectToolHints, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
 import { checkCors } from "./cors.ts";
 import { callFailureKind, Sessions } from "./lifecycle.ts";
 import type { CallTrace, Session, WatchTrace } from "./lifecycle.ts";
@@ -362,6 +362,18 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
     expectEqual((await call(signal, "fixture.note", { text: "hi" })).structuredContent, { text: "hi" }, "shared field");
     const hidden = await call(signal, "fixture.note", { text: "hi", loud: false });
     expectEqual(memberOf(textOf(hidden), "kind"), "invalid-input", "hidden field");
+  });
+
+  await checks.run("a verdict preserves the validated report in both content forms", `${RULE}#tools`, async (signal) => {
+    for (const { report, negative } of checkCases) {
+      const result = await call(signal, "fixture.check", { path: report.path });
+      expectEqual(result.isError ?? false, negative, "isError");
+      expectEqual(result.structuredContent, report, "report");
+      expectEqual(textOf(result), report, "JSON text");
+    }
+    const invalid = await call(signal, "fixture.check", { path: "invalid" });
+    expectEqual(memberOf(textOf(invalid), "kind"), "internal", "invalid report");
+    expectEqual(invalid.structuredContent, undefined, "no invalid report");
   });
 
   await checks.run("a value is a tool result with structured content", `${RULE}#tools`, async (signal) => {

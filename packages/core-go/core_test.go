@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/Hebilicious/acidcat/packages/core-go/verdict"
 )
 
 type testTickInput struct {
@@ -348,6 +350,30 @@ func TestAccessModel(t *testing.T) {
 		}
 		if failure := s.authorize("change", fixture.Access); failure == nil || failure.Kind != expected || calls != item.Calls {
 			t.Fatalf("%+v: failure %v, calls %d", item, failure, calls)
+		}
+	}
+}
+
+func TestVerdictModel(t *testing.T) {
+	data, err := os.ReadFile("../../test-support/verdict.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct{ Negative bool }
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range cases {
+		check := NewCapability[struct{}, NoInput, testTick, NoFailure]("unit.check", "Check the count.").
+			Run(func(context.Context, NoInput, *Call[struct{}, NoFailure]) (testTick, error) {
+				if item.Negative {
+					return verdict.Negative(testTick{N: 1})
+				}
+				return verdict.Positive(testTick{N: 1})
+			})
+		out, _, defect := check.run(t.Context(), nil, struct{}{}, "app", nil, nil)
+		if defect != nil || out.Kind != OutcomeValue || out.Negative != item.Negative {
+			t.Fatalf("unexpected outcome for %+v: %+v, %v", item, out, defect)
 		}
 	}
 }

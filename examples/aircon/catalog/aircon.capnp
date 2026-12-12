@@ -143,7 +143,7 @@ struct AirconDiagnosticsAttachOutcome @0x8907abb21557c2a0 {
 }
 
 interface AirconDiagnosticsAttachCall @0x922dfa66a2186777 {
-  wait @0 () -> (outcome :AirconDiagnosticsAttachOutcome);
+  wait @0 () -> (outcome :AirconDiagnosticsAttachOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -167,7 +167,7 @@ struct AirconDiagnosticsCaptureOutcome @0x9d0d6f93e4d797ac {
 }
 
 interface AirconDiagnosticsCaptureCall @0xbadc11d518611b72 {
-  wait @0 () -> (outcome :AirconDiagnosticsCaptureOutcome);
+  wait @0 () -> (outcome :AirconDiagnosticsCaptureOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -191,7 +191,7 @@ struct AirconFanSetOutcome @0xfbd742f9f5e6f20d {
 }
 
 interface AirconFanSetCall @0x85653da4de92aed9 {
-  wait @0 () -> (outcome :AirconFanSetOutcome);
+  wait @0 () -> (outcome :AirconFanSetOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -216,7 +216,7 @@ struct AirconFirmwareUpdateOutcome @0x8a7a3983e952173a {
 }
 
 interface AirconFirmwareUpdateCall @0xb47bb990dab67aa7 {
-  wait @0 () -> (outcome :AirconFirmwareUpdateOutcome);
+  wait @0 () -> (outcome :AirconFirmwareUpdateOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -233,7 +233,7 @@ struct AirconMcpServeOutcome @0x969006239e038ddb {
 }
 
 interface AirconMcpServeCall @0x8b811968de482124 {
-  wait @0 () -> (outcome :AirconMcpServeOutcome);
+  wait @0 () -> (outcome :AirconMcpServeOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -258,7 +258,7 @@ struct AirconModeSetOutcome @0xb3bd1503c8eb4e4d {
 }
 
 interface AirconModeSetCall @0x9bc8b3c1fe9247f1 {
-  wait @0 () -> (outcome :AirconModeSetOutcome);
+  wait @0 () -> (outcome :AirconModeSetOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -282,7 +282,7 @@ struct AirconPowerSetOutcome @0xa879b66cfab2500a {
 }
 
 interface AirconPowerSetCall @0xaeb524da9f37c0cd {
-  wait @0 () -> (outcome :AirconPowerSetOutcome);
+  wait @0 () -> (outcome :AirconPowerSetOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -359,7 +359,7 @@ struct AirconReadingsListOutcome @0x9511250aefd8efc7 {
 }
 
 interface AirconReadingsListCall @0xe7a06c59854395f0 {
-  wait @0 () -> (outcome :AirconReadingsListOutcome);
+  wait @0 () -> (outcome :AirconReadingsListOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -384,7 +384,7 @@ struct AirconScheduleSetOutcome @0x9f440c9e414c6c36 {
 }
 
 interface AirconScheduleSetCall @0xfdba3d9491b359a4 {
-  wait @0 () -> (outcome :AirconScheduleSetOutcome);
+  wait @0 () -> (outcome :AirconScheduleSetOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -403,7 +403,7 @@ struct AirconServerRunOutcome @0xbd4b624bc8e07e99 {
 }
 
 interface AirconServerRunCall @0x90245e5e9ceb56e4 {
-  wait @0 () -> (outcome :AirconServerRunOutcome);
+  wait @0 () -> (outcome :AirconServerRunOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -428,7 +428,7 @@ struct AirconStatusExportOutcome @0x8bc49a652e31f1b7 {
 }
 
 interface AirconStatusExportCall @0x990adac1b68bc5ac {
-  wait @0 () -> (outcome :AirconStatusExportOutcome);
+  wait @0 () -> (outcome :AirconStatusExportOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -448,7 +448,7 @@ struct AirconStatusGetOutcome @0xb5434d7247a6fd75 {
 }
 
 interface AirconStatusGetCall @0xdce0b3825769de8a {
-  wait @0 () -> (outcome :AirconStatusGetOutcome);
+  wait @0 () -> (outcome :AirconStatusGetOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -475,7 +475,7 @@ struct AirconStatusReportOutcome @0x8d62d4cf8ab04191 {
 }
 
 interface AirconStatusReportCall @0xa9a8afd034b96034 {
-  wait @0 () -> (outcome :AirconStatusReportOutcome);
+  wait @0 () -> (outcome :AirconStatusReportOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -499,7 +499,28 @@ struct AirconStatusRestoreOutcome @0xf0a944df9f2edc6a {
 }
 
 interface AirconStatusRestoreCall @0xe0431489a72c7a16 {
-  wait @0 () -> (outcome :AirconStatusRestoreOutcome);
+  wait @0 () -> (outcome :AirconStatusRestoreOutcome, negative :Bool);
+  cancel @1 () -> ();
+}
+
+struct AirconTemperatureCheckInput @0xbd42537a85093a35 {
+  celsius @0 :Float64;
+}
+
+struct AirconTemperatureCheckOutput @0xf686ba506e30950a {
+  celsius @0 :Float64;
+  passed @1 :Bool;
+}
+
+struct AirconTemperatureCheckOutcome @0x88905a39cee4e034 {
+  union {
+    value @0 :AirconTemperatureCheckOutput;
+    callFailure @1 :AcidCatCallFailure;
+  }
+}
+
+interface AirconTemperatureCheckCall @0xd73259fe8c683a85 {
+  wait @0 () -> (outcome :AirconTemperatureCheckOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -523,7 +544,7 @@ struct AirconTemperatureSetOutcome @0xa01f1b8208520f50 {
 }
 
 interface AirconTemperatureSetCall @0xa28fe6785b77884f {
-  wait @0 () -> (outcome :AirconTemperatureSetOutcome);
+  wait @0 () -> (outcome :AirconTemperatureSetOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -558,6 +579,7 @@ interface ApiService @0x884a1382b74d1ead {
   airconStatusRestore @10 (input :AirconStatusRestoreInput) -> (call :AirconStatusRestoreCall);
   airconTemperatureSet @11 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @12 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
+  airconTemperatureCheck @13 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
 }
 
 interface AppService @0xea8ddbbf8c789fa8 {
@@ -573,6 +595,7 @@ interface AppService @0xea8ddbbf8c789fa8 {
   airconStatusGetState @9 () -> (result :AirconStatusGetStateResult);
   airconTemperatureSet @10 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @11 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
+  airconTemperatureCheck @12 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
 }
 
 interface CliService @0x8761fed39ca8dd81 {
@@ -592,6 +615,7 @@ interface CliService @0x8761fed39ca8dd81 {
   airconStatusRestore @13 (input :AirconStatusRestoreInput) -> (call :AirconStatusRestoreCall);
   airconTemperatureSet @14 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @15 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
+  airconTemperatureCheck @16 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
 }
 
 interface McpService @0xdde1b03e043c1067 {
@@ -606,6 +630,7 @@ interface McpService @0xdde1b03e043c1067 {
   airconStatusGetState @8 () -> (result :AirconStatusGetStateResult);
   airconTemperatureSet @9 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @10 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
+  airconTemperatureCheck @11 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
 }
 
 interface TaskbarService @0xee50ccacb5ffd19c {

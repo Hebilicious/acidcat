@@ -540,7 +540,8 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 		return acidcat.CallFailureOutcome(notAnAnswer())
 	}
 	okFlag, isBool := obj["ok"].(bool)
-	if !isBool {
+	verdict, marked := obj["verdict"]
+	if !isBool || marked && (!okFlag || verdict != "negative") {
 		return acidcat.CallFailureOutcome(notAnAnswer())
 	}
 	if okFlag {
@@ -548,7 +549,7 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 		if !exists {
 			return acidcat.CallFailureOutcome(notAnAnswer())
 		}
-		return acidcat.ValueOutcome(val)
+		return acidcat.Outcome{Kind: acidcat.OutcomeValue, Value: val, Negative: marked}
 	}
 	errVal, exists := obj["error"]
 	if !exists {

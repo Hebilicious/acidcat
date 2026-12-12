@@ -115,7 +115,7 @@ export const toJsonSchema: ToJsonSchema = (schema) => {
 };
 ```
 
-- `run` returns `ok(value)` or `fail(failure)`. A failure is data, with its tag in `_tag`.
+- `run` returns `ok(value)`, `ok(report, { verdict: "negative" })` or `fail(failure)`. A failure is data, with its tag in `_tag`.
 - `toJsonSchema` gives the converter of Zod to the core. It is optional for a schema that gives its own JSON Schema through Standard JSON Schema, as a Zod schema does.
 
 Write the catalog from the application, and check it:

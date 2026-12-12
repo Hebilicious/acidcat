@@ -854,6 +854,41 @@ function checkAirconStatusRestoreInput(value: unknown, path: Path, issues: Issue
 }
 export const AirconStatusRestoreInput = standard(checkAirconStatusRestoreInput, { "properties":{"status":{"$ref":"#/$defs/Status"}},"required":["status"],"type":"object", $defs: { "FanSpeed": $def_FanSpeed, "Mode": $def_Mode, "Status": $def_Status } });
 
+export type AirconTemperatureCheckInput = { readonly "celsius": number };
+function checkAirconTemperatureCheckInput(value: unknown, path: Path, issues: Issues): value is AirconTemperatureCheckInput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "celsius")) report(issues, path, "must have the property \"celsius\"");
+    if (Object.hasOwn(value, "celsius")) {
+      const value1 = value["celsius"];
+      if (!Number.isFinite(value1)) report(issues, [...path, "celsius"], "must be a number");
+    }
+  }
+  return issues.length === count;
+}
+export const AirconTemperatureCheckInput = standard(checkAirconTemperatureCheckInput, {"properties":{"celsius":{"type":"number"}},"required":["celsius"],"type":"object"});
+
+export type AirconTemperatureCheckOutput = { readonly "celsius": number; readonly "passed": boolean };
+function checkAirconTemperatureCheckOutput(value: unknown, path: Path, issues: Issues): value is AirconTemperatureCheckOutput {
+  const count = issues.length;
+  if (!isJsonObject(value)) report(issues, path, "must be an object");
+  if (isJsonObject(value)) {
+    if (!Object.hasOwn(value, "passed")) report(issues, path, "must have the property \"passed\"");
+    if (!Object.hasOwn(value, "celsius")) report(issues, path, "must have the property \"celsius\"");
+    if (Object.hasOwn(value, "celsius")) {
+      const value1 = value["celsius"];
+      if (!Number.isFinite(value1)) report(issues, [...path, "celsius"], "must be a number");
+    }
+    if (Object.hasOwn(value, "passed")) {
+      const value2 = value["passed"];
+      if (!(typeof value2 === "boolean")) report(issues, [...path, "passed"], "must be a boolean");
+    }
+  }
+  return issues.length === count;
+}
+export const AirconTemperatureCheckOutput = standard(checkAirconTemperatureCheckOutput, {"properties":{"celsius":{"type":"number"},"passed":{"type":"boolean"}},"required":["passed","celsius"],"type":"object"});
+
 export type AirconTemperatureSetInput = { readonly "celsius": number };
 function checkAirconTemperatureSetInput(value: unknown, path: Path, issues: Issues): value is AirconTemperatureSetInput {
   const count = issues.length;
@@ -1025,6 +1060,16 @@ export const airconStatusRestore = {
   failures: { "Offline": FailureOffline },
 } as const;
 
+export const airconTemperatureCheck = {
+  id: "aircon.temperature.check",
+  "description": "Check whether the unit can use a target temperature.",
+  "access": "public",
+  "readOnly": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconTemperatureCheckInput,
+  output: AirconTemperatureCheckOutput,
+} as const;
+
 export const airconTemperatureSet = {
   id: "aircon.temperature.set",
   "description": "Set the target temperature in degrees Celsius.",
@@ -1046,7 +1091,7 @@ export const airconStatusChanged = {
 } as const;
 
 export const declarations = {
-  capabilities: [airconDiagnosticsAttach, airconDiagnosticsCapture, airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconReadingsList, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
+  capabilities: [airconDiagnosticsAttach, airconDiagnosticsCapture, airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconReadingsList, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureCheck, airconTemperatureSet],
   events: [airconStatusChanged],
 } as const;
 

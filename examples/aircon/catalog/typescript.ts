@@ -119,6 +119,17 @@ export function airconCatalog(): Catalog {
         PoweredOff: { type: "object", description: "The unit must be on before its mode can change." },
       },
     })
+    .capability("aircon.temperature.check", {
+      description: "Check whether the unit can use a target temperature.",
+      audience: controls,
+      access: "public",
+      readOnly: true,
+      input: { type: "object", required: ["celsius"], properties: { celsius: { type: "number" } } },
+      output: {
+        type: "object", required: ["passed", "celsius"],
+        properties: { passed: { type: "boolean" }, celsius: { type: "number" } },
+      },
+    })
     .capability("aircon.temperature.set", {
       description: "Set the target temperature in degrees Celsius.",
       audience: controls,

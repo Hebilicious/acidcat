@@ -271,7 +271,8 @@ export class CapnpClient implements AsyncDisposable {
         try {
           const r = readRootStruct(answer.content);
           const outcome = readChildStruct(r, 0);
-          return bound ? bound.readOutcome(outcome) : fromWireOutcome(readOutcome(outcome));
+          const result = bound ? bound.readOutcome(outcome) : fromWireOutcome(readOutcome(outcome));
+          return !isCallFailure(result) && result.ok && utils.getSize(r).dataByteLength > 0 && utils.getBit(0, r) ? ok(result.value, { verdict: "negative" }) : result;
         } finally {
           answer.release();
           releaseCall();

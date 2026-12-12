@@ -17,7 +17,7 @@ tasks:
     description: "Bundle each TypeScript program that the tests start as a process into .out/programs/. A bundle starts in less time than its source modules."
     command: "node"
     args: ["../../scripts/bundle-programs.ts", "test/fixture-cli.ts", "test/fixture-cli-forwarded.ts", "test/fixture-cli-blocking.ts", "test/fixture-cli-finishing.ts", "test/fixture-mcp-stdio.ts", "test/fixture-language.ts", "test/fixture-sensors-cli-setup-error.ts"]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "/scripts/bundle-programs.ts", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/capnp-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "/scripts/bundle-programs.ts", "/test-support/check-report.ts", "/packages/spec-ts/src/**/*.ts", "/packages/shared-ts/src/**/*.ts", "/packages/capnp-ts/src/**/*.ts", "/packages/catalog/typescript/src/**/*.ts", "/packages/mcp-handshake/src/**/*.ts"]
     outputs: [".out/programs/**/*"]
 
   test:

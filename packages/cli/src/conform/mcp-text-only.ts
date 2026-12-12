@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
-import { isArrayOf, isObject, memberOf } from "../json.ts";
-import { Checks, expect, expectEqual, orStop } from "./check.ts";
+import { isArrayOf, isObject, memberOf, parseJson } from "../json.ts";
+import { Checks, negativeReport, expect, expectEqual, orStop } from "./check.ts";
 import { httpChannel } from "./mcp.ts";
 import type { Channel } from "./mcp.ts";
 import { startRaw, stdioChannel } from "./mcp-stdio.ts";
@@ -18,6 +18,15 @@ async function checkTextOnly(checks: Checks, channel: Channel): Promise<void> {
     expectEqual(withOutputSchema, [], "tools with outputSchema");
   });
 
+  await checks.run("textOnly keeps a negative verdict and the report text", RULE, async (signal) => {
+    const message = await channel.request("tools/call", { name: "fixture.check", arguments: { path: "bad" } }, signal);
+    const result = memberOf(message, "result");
+    expectEqual(memberOf(result, "isError"), true, "negative verdict");
+    expectEqual(memberOf(result, "structuredContent"), undefined, "text only");
+    const content = memberOf(result, "content");
+    if (!isArrayOf(content, isObject) || typeof content[0]?.text !== "string") throw new Error("Expected a text report");
+    expectEqual(parseJson(content[0].text), negativeReport, "report");
+  });
   await checks.run("with textOnly, tools/call gives no structuredContent and returns JSON text", RULE, async (signal) => {
     const message = await channel.request("tools/call", { name: "fixture.echo", arguments: { text: "hi" } }, signal);
     const result = memberOf(message, "result");

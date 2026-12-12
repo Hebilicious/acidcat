@@ -843,6 +843,43 @@
       "destructive": true,
       "idempotent": true
     },
+    "aircon.temperature.check": {
+      "description": "Check whether the unit can use a target temperature.",
+      "audience": [
+        "app",
+        "cli",
+        "mcp",
+        "api"
+      ],
+      "access": "public",
+      "input": {
+        "properties": {
+          "celsius": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "celsius"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "celsius": {
+            "type": "number"
+          },
+          "passed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "passed",
+          "celsius"
+        ],
+        "type": "object"
+      },
+      "readOnly": true
+    },
     "aircon.temperature.set": {
       "description": "Set the target temperature in degrees Celsius.",
       "audience": [

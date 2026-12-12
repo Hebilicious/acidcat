@@ -1095,7 +1095,9 @@ async fn typed_state(sess: &session::Client, b: &Bindings, id: &str) -> Result<V
     {
         Outcome::Value(v) => Ok(v),
         Outcome::CallFailure(cf) => Err(cf),
-        Outcome::Failure(_) => Err(CallFailure::new(Kind::Internal, "Invalid state.")),
+        Outcome::Failure(_) | Outcome::Negative(_) => {
+            Err(CallFailure::new(Kind::Internal, "Invalid state."))
+        }
     }
 }
 
@@ -1173,10 +1175,10 @@ fn decode_outcome_response(
     match out.which() {
         Ok(proto::outcome::Which::Value(Ok(raw))) => {
             if raw.is_empty() {
-                Outcome::Value(Value::Null)
+                Outcome::reported(Value::Null, g.get_negative())
             } else {
                 match serde_json::from_slice::<Value>(raw) {
-                    Ok(v) => Outcome::Value(v),
+                    Ok(v) => Outcome::reported(v, g.get_negative()),
                     Err(e) => Outcome::CallFailure(CallFailure::new(Kind::Internal, e.to_string())),
                 }
             }

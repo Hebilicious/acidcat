@@ -35,4 +35,5 @@ tasks:
       - "/test-support/server-card-names.json"
       - "/test-support/http-refresh.json"
       - "/test-support/input-property-audience.json"
+      - "/test-support/verdict.json"
     toolchains: ["system"]

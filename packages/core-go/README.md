@@ -8,6 +8,10 @@ The Go core for AcidCat. Declare capabilities and events once in Go, write the c
 
 Use `.Audience("cli", "mcp").InputPropertyAudience("strict", "cli")` on a capability to give only the CLI target the optional `strict` field. Use a pointer or a JSON tag with `omitempty` for this field in a Go input struct. The MCP tool omits the field. A call that supplies it on MCP fails with `invalid-input` before the handler runs. Other fields keep the audience of the capability.
 
+## Diagnostic reports
+
+Import `github.com/Hebilicious/acidcat/packages/core-go/verdict`. Return `verdict.Positive(report)` when the check passes and `verdict.Negative(report)` when it finds a problem. For an ordinary result, return `report, nil`. The core validates the same output in both cases. For a negative verdict the CLI writes the report to standard output and exits with code 1. MCP returns the report with `isError: true`. A Go caller receives an `OutcomeValue` with `Negative` set to `true`.
+
 ## HTTP client credential refresh
 
 Chain `DynamicHeaders(readHeaders).OnUnauthorized(renew)` on the client. Give `renew` the signature `func(context.Context, string) bool`. Use the call context for renewal. The hook gets the capability id after a 401. Return false for sign-in and renewal calls. Otherwise refresh the credentials and return true to retry once with the same input. The client reads the headers again. A second 401 ends the call. If concurrent calls share credentials, the hook can wait for the same renewal.

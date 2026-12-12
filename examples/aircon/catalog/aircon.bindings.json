@@ -98,6 +98,15 @@
           "ordinal": 10
         },
         {
+          "name": "airconTemperatureCheck",
+          "id": "aircon.temperature.check",
+          "kind": "call",
+          "input": "AirconTemperatureCheckInput",
+          "result": "AirconTemperatureCheckOutcome",
+          "iface": "0xd73259fe8c683a85",
+          "ordinal": 13
+        },
+        {
           "name": "airconTemperatureSet",
           "id": "aircon.temperature.set",
           "kind": "call",
@@ -204,6 +213,15 @@
           "kind": "state",
           "result": "AirconStatusGetStateResult",
           "ordinal": 9
+        },
+        {
+          "name": "airconTemperatureCheck",
+          "id": "aircon.temperature.check",
+          "kind": "call",
+          "input": "AirconTemperatureCheckInput",
+          "result": "AirconTemperatureCheckOutcome",
+          "iface": "0xd73259fe8c683a85",
+          "ordinal": 12
         },
         {
           "name": "airconTemperatureSet",
@@ -350,6 +368,15 @@
           "ordinal": 13
         },
         {
+          "name": "airconTemperatureCheck",
+          "id": "aircon.temperature.check",
+          "kind": "call",
+          "input": "AirconTemperatureCheckInput",
+          "result": "AirconTemperatureCheckOutcome",
+          "iface": "0xd73259fe8c683a85",
+          "ordinal": 16
+        },
+        {
           "name": "airconTemperatureSet",
           "id": "aircon.temperature.set",
           "kind": "call",
@@ -448,6 +475,15 @@
           "kind": "state",
           "result": "AirconStatusGetStateResult",
           "ordinal": 8
+        },
+        {
+          "name": "airconTemperatureCheck",
+          "id": "aircon.temperature.check",
+          "kind": "call",
+          "input": "AirconTemperatureCheckInput",
+          "result": "AirconTemperatureCheckOutcome",
+          "iface": "0xd73259fe8c683a85",
+          "ordinal": 11
         },
         {
           "name": "airconTemperatureSet",
@@ -1755,6 +1791,57 @@
           "key": "callFailure",
           "offset": 0,
           "arm": 2
+        }
+      ]
+    },
+    "AirconTemperatureCheckInput": {
+      "words": 1,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "celsius",
+          "type": "Float64",
+          "key": "celsius",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconTemperatureCheckOutput": {
+      "words": 2,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "celsius",
+          "type": "Float64",
+          "key": "celsius",
+          "offset": 0
+        },
+        {
+          "name": "passed",
+          "type": "Bool",
+          "key": "passed",
+          "offset": 64
+        }
+      ]
+    },
+    "AirconTemperatureCheckOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "AirconTemperatureCheckOutput",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 1
         }
       ]
     },

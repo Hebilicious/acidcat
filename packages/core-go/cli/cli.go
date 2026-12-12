@@ -563,14 +563,16 @@ func invokePages(ctx context.Context, provider acidcat.Provider, catalog map[str
 	}
 	request := FirstPage(*pg, input)
 	var gathered []any
+	negative := false
 	for {
 		outcome := provider.Invoke(ctx, id, request)
 		if outcome.Kind != acidcat.OutcomeValue {
 			return outcome
 		}
+		negative = negative || outcome.Negative
 		step := AfterPage(*pg, input, gathered, outcome.Value)
 		if step.Done {
-			return acidcat.ValueOutcome(step.Last)
+			return acidcat.Outcome{Kind: acidcat.OutcomeValue, Value: step.Last, Negative: negative}
 		}
 		request = step.NextInput
 		gathered = step.Gathered
@@ -867,14 +869,18 @@ func (p *printer) outputKind(id string) OutputKind {
 }
 
 func (p *printer) outcome(ioCfg *CLIIO, id string, outcome acidcat.Outcome) int {
+	valueCode := ExitValue
+	if outcome.Negative {
+		valueCode = ExitFailure
+	}
 	w := WrittenOf(outcome, p.outputKind(id))
 	if w == WrittenNothing {
-		return ExitValue
+		return valueCode
 	}
 	if w == WrittenDocument && outcome.Kind == acidcat.OutcomeValue {
 		if text, ok := outcome.Value.(string); ok {
 			ioCfg.Write(text)
-			return ExitValue
+			return valueCode
 		}
 	}
 	switch outcome.Kind {
@@ -883,10 +889,10 @@ func (p *printer) outcome(ioCfg *CLIIO, id string, outcome acidcat.Outcome) int 
 			if outcome.Value != nil {
 				p.human(ioCfg, formattedValue, id, outcome.Value)
 			}
-			return ExitValue
+			return valueCode
 		}
 		ioCfg.Stdout(p.json(outcome.Value))
-		return ExitValue
+		return valueCode
 	case acidcat.OutcomeFailure:
 		if p.form == OutputFormHuman {
 			p.human(ioCfg, formattedFailure, id, outcome.Failure)

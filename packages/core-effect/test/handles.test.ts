@@ -5,7 +5,7 @@ import { CallFailureError } from "@acid-cat/spec-ts";
 import type { Availability, Result } from "@acid-cat/spec-ts";
 import { Context, Deferred, Effect, Layer, Option, Schema, SchemaGetter, SchemaTransformation, Stream, SubscriptionRef } from "effect";
 
-import { App, Capability, Handles, Session } from "../src/index.ts";
+import { App, Capability, Handles, Session, Verdict } from "../src/index.ts";
 import { fixture, holdsLayer, position, startsLayer, Switch, switchStateLayer, watchersLayer } from "./fixture.ts";
 import { Burnt, Lamp, lamp, lampLayer, Light, lightGet, pair, powerSet, sceneSet, Unreachable } from "./lamp.ts";
 
@@ -25,6 +25,24 @@ const handleOf = (handles: ReadonlyMap<string, Handles.Handle>, id: string) => {
   assert.ok(handle, `there is a handle for ${id}`);
   return handle;
 };
+
+test("a promise call preserves the verdict after decoding the input", async () => {
+  const check = Capability.make({
+    id: "file.check",
+    description: "Check a file.",
+    audience: ["app"],
+    input: Schema.Struct({ line: Schema.NumberFromString }),
+    output: Schema.Struct({ line: Schema.Number }),
+    run: (report) => Effect.succeed(Verdict.negative(report)),
+  });
+  const app = App.make({ targets: { app: { surfaces: ["typescript"] } }, capabilities: [check] });
+  const session = await Handles.open(app, Layer.empty, { target: "app" });
+  try {
+    assert.deepEqual(await session.call(check, { line: "3" }), { ok: true, value: { line: 3 }, verdict: "negative" });
+  } finally {
+    await session.dispose();
+  }
+});
 
 test("a handle reads its availability when it is asked, and follows it only while it has listeners", async () => {
   const switchRef = Effect.runSync(SubscriptionRef.make(position(true)));

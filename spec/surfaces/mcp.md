@@ -25,7 +25,7 @@ Omit a tool that fails [scope access](../invocation.md#access-checks). A call to
 
   | Outcome | Answer |
   | --- | --- |
-  | Value | A tool result. Its text content is the JSON of the value. If the tool has `outputSchema`, `structuredContent` is the value |
+  | Value | A tool result. Its text content is the JSON of the value. If the tool has `outputSchema`, `structuredContent` is the value. A [negative verdict](../invocation.md#verdicts) MUST set `isError: true`, also in text-only mode |
   | Failure | A tool result with `isError: true`. Its text content is the JSON of `{ "ok": false, "error": <failure> }` |
   | `unknown-capability` | The JSON-RPC error `-32602`. The message gives the name of the tool |
   | Other call failures (`unauthenticated`, `forbidden`, `rate-limited`, `unavailable`, `invalid-input`, `cancelled`, `internal`) | A tool result with `isError: true`. Its text content is the JSON of `{ "kind", "message" }`, plus `"retryAfterSeconds"` if present on `rate-limited` or `unavailable` |

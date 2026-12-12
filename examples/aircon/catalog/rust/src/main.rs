@@ -179,6 +179,18 @@ fn aircon_catalog() -> Catalog {
             idempotent: Some(true),
             ..Capability::default()
         })
+        .capability("aircon.temperature.check", Capability {
+            description: "Check whether the unit can use a target temperature.".into(),
+            audience: controls.clone(),
+            access: Some(json!("public")),
+            read_only: true,
+            input: Some(setting("celsius", json!({ "type": "number" }))),
+            output: Some(json!({
+                "type": "object", "required": ["passed", "celsius"],
+                "properties": { "passed": { "type": "boolean" }, "celsius": { "type": "number" } }
+            })),
+            ..Capability::default()
+        })
         .capability("aircon.temperature.set", Capability {
             description: "Set the target temperature in degrees Celsius.".into(),
             audience: controls.clone(),

@@ -409,7 +409,8 @@ class SessionController {
             const outcome = await outcomePromise;
             return {
               build: (root) => {
-                const res = initStructAtPtr(root, SIZE.OnePtr);
+                const res = initStructAtPtr(root, SIZE.WaitResult);
+                if (!isCallFailure(outcome) && outcome.ok && outcome.verdict === "negative") utils.setBit(0, true, res);
                 if (bound) bound.writeOutcome(res, outcome);
                 else writeOutcome(initChildStruct(res, 0, SIZE.Outcome), toWireOutcome(outcome));
               },

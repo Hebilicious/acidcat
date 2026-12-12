@@ -31,6 +31,7 @@ impl<C: Send + Sync + 'static> Session<C> {
 ```rust
 pub enum Outcome {
     Value(serde_json::Value),
+    Negative(serde_json::Value),
     Failure(serde_json::Value),
     CallFailure(CallFailure),
 }
@@ -49,7 +50,7 @@ pub enum Availability {
 ```
 
 - **Input.** `invoke` is the external call. The surface gives no typed call. A provider that panics, also before it gives its future, fails as `internal`.
-- **Outcomes.** `invoke` gives an `Outcome`. `Value` and `Failure` are the results, in their JSON form. `CallFailure` is the call failure. Each variant of `Kind` is one kind of call failure, in the order of [Call failures](../invocation.md#call-failures).
+- **Outcomes.** `invoke` gives an `Outcome`. `Value` and `Negative` carry the output. `Negative` gives a [negative verdict](../invocation.md#verdicts). `Failure` carries the declared failure. `CallFailure` is the call failure. Each variant of `Kind` is one kind of call failure, in the order of [Call failures](../invocation.md#call-failures).
 - **Availability.** `availability` gives the latest availability, or `None` for an id that is not in the target. After the availability of a capability of the session changes, the receiver of `availability_changes` gets a message. One message can stand for more than one change, so read `availability` again. The receiver gives `None` when no more changes can come: the session closes, or no availability of the session can change.
 - **State.** `state` gives a `StateWatch`, or `None` when the capability has no state or is not in the target. `StateWatch::snapshot` gives the snapshot in its JSON form. `StateWatch::changed` waits until the value changes, and gives `false` when no more values come. Then `snapshot` gives the latest value. Values between two reads can be lost.
 - **Cancellation.** `cancel` cancels one call. Dropping the future of `invoke` also cancels the call.

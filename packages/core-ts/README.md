@@ -99,6 +99,7 @@ export const aircon = defineApp<{ unit: Unit }>({
 
 No type parameter is required: the types come from the schemas. The only one you may give is the context type, when capabilities need a service from outside, such as `unit` in the example above. `capabilitiesFor<Context>()` sets it once for all capabilities, and the same `Context` goes to `defineApp<Context>`. The context itself comes from the `context` option of `cliMain`, `httpHandler` and the other entry points.
 
+- For a checker, return `ok(report)` when the check passes and `ok(report, { verdict: "negative" })` when it finds a problem. Both use the declared output schema. A [negative verdict](../../spec/invocation.md#verdicts) keeps the report on standard output with exit code 1 and in the MCP result with `isError: true`.
 - With `input: z.object({ path: z.string(), strict: z.boolean().optional() })`, set `inputPropertyAudience: { strict: ["cli"] }` to offer `strict` only to the `cli` target. Every target of the capability can send `path`. Other targets omit `strict`. A call that supplies a hidden property fails with `invalid-input` before decoding.
 - `run(input, { signal, context, target })` gets the decoded input (`{}` without an input schema), an `AbortSignal`, the context, and the session's target.
 - When the call is cancelled, the signal aborts, and the call ends as `cancelled` at once. With `finishAfterCancel: true`, the session waits for `run` instead, and the call ends with the outcome of `run` ([Cancellation](../../spec/invocation.md#cancellation-and-concurrency)). This is also true when the session closes, or when the client goes away. Use it for work that runs until a client stops it, such as a server:
@@ -117,7 +118,7 @@ No type parameter is required: the types come from the schemas. The only one you
   ```
 
   The signal can abort while the server starts. `once` does not see an abort that came before it, so check `signal.aborted` first. On Node.js, `serveUntilCancelled` does this work for a server, as [Run some capabilities, forward the others](#run-some-capabilities-forward-the-others) shows.
-- `run` returns `ok(value)` or `fail(failure)`. The types check the value against the output schema and the failure against `failures`. A failure schema describes the whole object, `_tag` included. If `run` throws, the call fails as `internal`.
+- `run` returns `ok(value)`, `ok(report, { verdict: "negative" })` or `fail(failure)`. The types check the value against the output schema and the failure against `failures`. A failure schema describes the whole object, `_tag` included. If `run` throws, the call fails as `internal`.
 - `run` can also return a call failure, `callFailure(kind, message)`, for example `callFailure("unavailable", "The pump is starting.")`. Each surface gives the client that kind and that message.
 - `readOnly`, `destructive` and `idempotent` are optional [hints](../../spec/catalog.md#capabilities).
 - `availability` is an optional function that returns an observable. The session reads it with `getSnapshot` when a call arrives, and subscribes only while something listens.

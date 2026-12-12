@@ -309,6 +309,18 @@ export const AirconStatusRestoreInput = app.withJsonSchema(
 );
 export type AirconStatusRestoreInput = typeof AirconStatusRestoreInput.Type;
 
+export const AirconTemperatureCheckInput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "celsius": Schema.Finite }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  {"properties":{"celsius":{"type":"number"}},"required":["celsius"],"type":"object"},
+);
+export type AirconTemperatureCheckInput = typeof AirconTemperatureCheckInput.Type;
+
+export const AirconTemperatureCheckOutput = app.withJsonSchema(
+  Schema.StructWithRest(Schema.Struct({ "celsius": Schema.Finite, "passed": Schema.Boolean }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
+  {"properties":{"celsius":{"type":"number"},"passed":{"type":"boolean"}},"required":["passed","celsius"],"type":"object"},
+);
+export type AirconTemperatureCheckOutput = typeof AirconTemperatureCheckOutput.Type;
+
 export const AirconTemperatureSetInput = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "celsius": Schema.Finite.check(Schema.isGreaterThanOrEqualTo(16).annotate({ "expected": "a value greater than or equal to 16" })).check(Schema.isLessThanOrEqualTo(31).annotate({ "expected": "a value less than or equal to 31" })) }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
   {"properties":{"celsius":{"maximum":31,"minimum":16,"type":"number"}},"required":["celsius"],"type":"object"},
@@ -465,6 +477,16 @@ export const airconStatusRestore = {
   failures: [FailureOffline],
 } as const;
 
+export const airconTemperatureCheck = {
+  id: "aircon.temperature.check",
+  "description": "Check whether the unit can use a target temperature.",
+  "access": "public",
+  "readOnly": true,
+  "audience": ["app","cli","mcp","api"],
+  input: AirconTemperatureCheckInput,
+  output: AirconTemperatureCheckOutput,
+} as const;
+
 export const airconTemperatureSet = {
   id: "aircon.temperature.set",
   "description": "Set the target temperature in degrees Celsius.",
@@ -486,7 +508,7 @@ export const airconStatusChanged = {
 } as const;
 
 export const declarations = {
-  capabilities: [airconDiagnosticsAttach, airconDiagnosticsCapture, airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconReadingsList, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureSet],
+  capabilities: [airconDiagnosticsAttach, airconDiagnosticsCapture, airconFanSet, airconFirmwareUpdate, airconMcpServe, airconModeSet, airconPowerSet, airconReadingsList, airconScheduleSet, airconServerRun, airconStatusExport, airconStatusGet, airconStatusReport, airconStatusRestore, airconTemperatureCheck, airconTemperatureSet],
   events: [airconStatusChanged],
 } as const;
 

@@ -28,6 +28,7 @@ import (
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
 	"github.com/Hebilicious/acidcat/packages/core-go/remote"
+	"github.com/Hebilicious/acidcat/packages/core-go/verdict"
 )
 
 const (
@@ -234,6 +235,17 @@ func blockIgnoringCancellation(ctx context.Context, marker *string) {
 		_ = os.WriteFile(path, nil, 0o600)
 	}
 	select {}
+}
+
+type checkInput struct {
+	Path   string `json:"path"`
+	Strict bool   `json:"strict,omitempty"`
+}
+
+type checkReport struct {
+	Passed bool   `json:"passed"`
+	Path   string `json:"path"`
+	Line   int    `json:"line"`
 }
 
 type guardKind string
@@ -696,6 +708,7 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 			Options: map[string]any{
 				"cli": map[string]any{
 					"aliases": map[string]any{
+						"check":         map[string]any{"capability": "fixture.check", "arguments": []any{"path"}},
 						"say":           map[string]any{"capability": "fixture.echo"},
 						"raw":           map[string]any{"capability": "fixture.raw"},
 						"release":       map[string]any{"capability": "fixture.release"},
@@ -728,6 +741,31 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 		Target("api", "http", "capnp").
 		Type("Note", noteSchema).
 		OnDefect(func(string, acidcat.Defect) {}).
+		Capability(wrapCap(provider,
+			acidcat.NewCapability[*Fixture, checkInput, checkReport, acidcat.NoFailure](
+				"fixture.check", "Check a file and report the line of the finding.",
+			).Audience(everywhere...).InputPropertyAudience("strict", "cli").
+				OutputSchema(map[string]any{
+					"type":     "object",
+					"required": []any{"passed", "path", "line"},
+					"properties": map[string]any{
+						"passed": map[string]any{"type": "boolean"},
+						"path":   map[string]any{"type": "string"},
+						"line":   map[string]any{"type": "integer", "minimum": 1},
+					},
+				}).
+				Run(func(_ context.Context, in checkInput, _ *acidcat.Call[*Fixture, acidcat.NoFailure]) (checkReport, error) {
+					line := 1
+					if in.Path == "invalid" {
+						line = 0
+					}
+					report := checkReport{Path: in.Path, Passed: in.Path == "good" || in.Path == "warning" && !in.Strict, Line: line}
+					if !report.Passed && in.Path != "ordinary" {
+						return verdict.Negative(report)
+					}
+					return verdict.Positive(report)
+				}),
+		)).
 		Capability(wrapCap(provider,
 			acidcat.NewCapability[*Fixture, textPayload, textPayload, acidcat.NoFailure](
 				"fixture.echo", "Return the input text.",

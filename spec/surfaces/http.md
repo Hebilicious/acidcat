@@ -17,7 +17,7 @@ The deployment chooses a base URL. All paths are relative to it.
 | `POST {base}/events/{id}` with the input as the body | A stream of [server-sent events](#events) |
 
 - **Names.** The id is in the path without change.
-- **Outcomes.** A result has the status 200. Its `ok` member tells if it is a value or a failure. A call failure has the body `{ "kind", "message" }` (plus `"retryAfterSeconds"` if present on `rate-limited` or `unavailable`) and one of these statuses:
+- **Outcomes.** A result has the status 200. Its `ok` member tells if it is a value or a failure. A value with a [negative verdict](../invocation.md#verdicts) has `"verdict": "negative"` beside `value`. A call failure has the body `{ "kind", "message" }` (plus `"retryAfterSeconds"` if present on `rate-limited` or `unavailable`) and one of these statuses:
 
   | Kind | Status |
   | --- | --- |

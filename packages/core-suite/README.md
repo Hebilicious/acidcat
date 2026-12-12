@@ -10,7 +10,7 @@ External implementers use [`acid-cat conform`](../cli/README.md#conform) from `@
 - **Per-request context (`--context-http`, `--context-mcp`, `--context-token`, `--context-caller`):** tests a dedicated two-item context fixture (`fixture.context` and `fixture.context.stream`) for caller and target propagation, 401/4401 refusals without acquiring context, and context release after calls, SSE streams, WebSocket connections, and MCP streams end.
 - **Broken-fixture self-tests (`moon run core-suite:self-test`):** runs `acid-cat conform` and `core-suite` against intentionally broken fixtures (`test/broken-fixture.ts`) to verify every check catches the fault it guards.
 - **Cross-language Cap'n Proto interop (`moon run core-suite:capnp-interop`):** builds the native fixtures before the timed test, then runs Go, Rust, and TypeScript Cap'n Proto clients against all four cores' Cap'n Proto servers over TCP+Gate, Unix sockets, and WebSocket binary framing. Each client also calls the generated API service on each core over direct TCP. The typed checks cover calls, events, validation, declared failures, state reads and cancellation.
-- **Generated-code conformance (`moon run core-suite:generate-conform`):** runs `acid-cat generate` on `fixture.acidcat.json` for all four cores (`ts`, `effect`, `rust`, `go`), builds each server, and runs `acid-cat conform --http` against it.
+- **Generated-code conformance (`moon run core-suite:generate-conform`):** runs `acid-cat generate` on `fixture.acidcat.json` for all four cores (`ts`, `effect`, `rust`, `go`), builds each server, and runs `acid-cat conform --http` against it. The checker fixture returns a report as a value over HTTP even when its verdict is negative.
 
 ## Usage
 

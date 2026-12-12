@@ -17,6 +17,7 @@ targets {
     surfaces { "cli" }
     cli {
       aliases {
+        ["check"] { capability = "fixture.check"; arguments { "path" } }
         ["say"] { capability = "fixture.echo" }
         ["--hello"] { capability = "fixture.echo"; input { text = "hello" } }
         ["quick"] { capability = "fixture.flags"; input { mode = "fast" } }
@@ -143,6 +144,28 @@ local attachmentHandle = new Dynamic {
 }
 
 capabilities {
+  ["fixture.check"] {
+    description = "Check a file and report the line of the finding."
+    audience = allTargets
+    inputPropertyAudience { ["strict"] { "cli" } }
+    input {
+      type = "object"
+      required { "path" }
+      properties {
+        path { type = "string" }
+        strict { type = "boolean" }
+      }
+    }
+    output {
+      type = "object"
+      required { "passed"; "path"; "line" }
+      properties {
+        passed { type = "boolean" }
+        path { type = "string" }
+        line { type = "integer"; minimum = 1 }
+      }
+    }
+  }
   ["fixture.echo"] {
     description = "Return the input text."
     audience = allTargets

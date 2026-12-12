@@ -241,7 +241,7 @@ const subscribeWebSocket = (
     return Stream.fromQueue(queue).pipe(Stream.ensuring(Effect.sync(() => started.cancel())));
   });
 
-const CallResult = Schema.Union([Schema.Struct({ ok: Schema.Literal(true), value: Schema.Json }), Schema.Struct({ ok: Schema.Literal(false), error: Schema.Json })]);
+const CallResult = Schema.Union([Schema.Struct({ ok: Schema.Literal(true), value: Schema.Json, verdict: Schema.optionalKey(Schema.Literal("negative")) }), Schema.Struct({ ok: Schema.Literal(false), error: Schema.Json })]);
 
 const CapabilityList = Schema.Array(
   Schema.Union([

@@ -1,10 +1,10 @@
-import { REFERENCE, visitObjects } from "@acid-cat/spec-ts";
+import { REFERENCE, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
 import { Schema, SchemaRepresentation } from "effect";
 import type { JsonSchema } from "effect";
 
 import { isArrayOf, isObject, isRecordOf, isStringArray, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { abortable, Checks, expect, expectEqual, expectToolHints, fixture, idsOf, isOutcome, sorted, startsOf, until } from "./check.ts";
+import { abortable, Checks, expect, expectEqual, expectToolHints, fixture, isOutcome, negativeReport, sorted, startsOf, until } from "./check.ts";
 import { callFailureKind, outcomeName, recordCall, Sessions } from "./lifecycle.ts";
 import type { Session } from "./lifecycle.ts";
 import { createNativeWebMcpClient } from "./webmcp-native-client.ts";
@@ -337,8 +337,8 @@ export async function checkWebMcp(rawDriver: WebMcpDriver, options: { readonly d
   const sessions = new Sessions();
   const session = sessions.open("the WebMCP host");
   const driver = recordedDriver(rawDriver, session);
-  const capabilities = fixture.capabilities;
-  const expected = idsOf(TARGET);
+  const { capabilities } = targetCatalog(fixture, TARGET);
+  const expected = sorted(Object.keys(capabilities));
   const validators = new Map<string, ((value: unknown) => boolean) | undefined>();
   const validatorForTool = (tool: RecordedTool): ((value: unknown) => boolean) | undefined => {
     if (!driver.requireOutputSchema && !("outputSchema" in tool)) {
@@ -412,6 +412,9 @@ export async function checkWebMcp(rawDriver: WebMcpDriver, options: { readonly d
     const call = await driver.call("fixture.echo", { text: "hello" }, { signal });
     expectEqual(call, { resolved: { ok: true, value: { text: "hello" } } }, "outcome");
     if ("resolved" in call) await checkOutcomeSchema("fixture.echo", call.resolved, "the value outcome", signal);
+    const check = await driver.call("fixture.check", { path: "bad" }, { signal });
+    expectEqual(check, { resolved: { ok: true, value: negativeReport, verdict: "negative" } }, "negative report");
+    if ("resolved" in check) await checkOutcomeSchema("fixture.check", check.resolved, "the negative report", signal);
   });
   await checks.run("a failure resolves as a result", `${RULE}#tools`, async (signal) => {
     const call = await driver.call("fixture.refuse", {}, { signal });

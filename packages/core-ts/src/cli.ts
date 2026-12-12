@@ -247,11 +247,13 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     if (pages === undefined) return await session.invoke(id, input, { signal: io.signal });
     let request = cliFirstPage(pages, input);
     let gathered: readonly unknown[] = [];
+    let negative = false;
     for (;;) {
       const outcome = await session.invoke(id, request, { signal: io.signal });
       if (isCallFailure(outcome) || !outcome.ok) return outcome;
+      negative ||= outcome.verdict === "negative";
       const step = cliAfterPage(pages, input, gathered, outcome.value);
-      if ("last" in step) return { ok: true, value: step.last };
+      if ("last" in step) return { ok: true, value: step.last, ...(negative ? { verdict: "negative" } : {}) };
       ({ next: request, gathered } = step);
     }
   };

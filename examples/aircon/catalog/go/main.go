@@ -127,6 +127,17 @@ func airconCatalog() *catalog.Catalog {
 			Destructive: new(true),
 			Idempotent:  new(true),
 		}).
+		Capability("aircon.temperature.check", catalog.Capability{
+			Description: "Check whether the unit can use a target temperature.",
+			Audience:    controls,
+			Access:      "public",
+			ReadOnly:    true,
+			Input:       setting("celsius", schema{"type": "number"}),
+			Output: schema{
+				"type": "object", "required": []any{"passed", "celsius"},
+				"properties": schema{"passed": schema{"type": "boolean"}, "celsius": schema{"type": "number"}},
+			},
+		}).
 		Capability("aircon.temperature.set", catalog.Capability{
 			Description: "Set the target temperature in degrees Celsius.",
 			Audience:    controls,

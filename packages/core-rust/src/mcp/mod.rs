@@ -333,22 +333,7 @@ pub(crate) fn input_schema<C: Send + Sync + 'static>(
     Some(bundle(input, types))
 }
 
-pub(crate) fn has_object_output<C: Send + Sync + 'static>(session: &Session<C>, id: &str) -> bool {
-    let empty = Map::new();
-    let catalog = session.catalog();
-    let types = catalog
-        .get("$defs")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty);
-    catalog
-        .pointer(&format!(
-            "/capabilities/{}/output",
-            id.replace('~', "~0").replace('/', "~1")
-        ))
-        .is_some_and(|output| bundle(output, types).get("type") == Some(&json!("object")))
-}
-
-pub(crate) fn tool_result(outcome: &Outcome, has_output_schema: bool) -> Value {
+fn tool_result(outcome: &Outcome, structured: bool) -> Value {
     let text = |value: &Value| json!([{ "type": "text", "text": value.to_string() }]);
     match outcome {
         Outcome::CallFailure(failure) => {
@@ -357,10 +342,37 @@ pub(crate) fn tool_result(outcome: &Outcome, has_output_schema: bool) -> Value {
         Outcome::Failure(error) => {
             json!({ "content": text(&json!({ "ok": false, "error": error })), "isError": true })
         }
-        Outcome::Value(value) if has_output_schema => {
-            json!({ "content": text(value), "structuredContent": value })
+        Outcome::Value(value) | Outcome::Negative(value) => {
+            let mut result = json!({ "content": text(value) });
+            if structured {
+                result["structuredContent"] = value.clone();
+            }
+            if outcome.is_negative() {
+                result["isError"] = Value::Bool(true);
+            }
+            result
         }
-        Outcome::Value(value) => json!({ "content": text(value) }),
+    }
+}
+
+#[test]
+fn verdict_cases() {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Case {
+        negative: bool,
+        exit_code: i32,
+        is_error: bool,
+    }
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("../../../../test-support/verdict.json")).unwrap();
+    for case in cases {
+        let outcome = Outcome::reported(json!({"errors": 1}), case.negative);
+        assert_eq!(crate::cli::value_exit_code(&outcome), case.exit_code);
+        assert_eq!(
+            tool_result(&outcome, false)["isError"] == true,
+            case.is_error
+        );
     }
 }
 
@@ -388,10 +400,12 @@ pub(crate) async fn call_tool<C: Send + Sync + 'static>(
         .cloned()
         .unwrap_or_else(|| json!({}));
     let outcome = session.invoke(name, input, cancel).await;
-    Ok(tool_result(
-        &outcome,
-        !text_only && has_object_output(session, name),
-    ))
+    let catalog = session.catalog();
+    let empty = Map::new();
+    let types = catalog["$defs"].as_object().unwrap_or(&empty);
+    let output = &catalog["capabilities"][name]["output"];
+    let structured = !text_only && bundle(output, types)["type"] == "object";
+    Ok(tool_result(&outcome, structured))
 }
 
 pub(crate) fn serves_events<C: Send + Sync + 'static>(session: &Session<C>) -> bool {

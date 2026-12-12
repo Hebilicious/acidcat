@@ -1,0 +1,12 @@
+[
+  {
+    "negative": false,
+    "exitCode": 0,
+    "isError": false
+  },
+  {
+    "negative": true,
+    "exitCode": 1,
+    "isError": true
+  }
+]

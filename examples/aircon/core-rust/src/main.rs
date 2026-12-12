@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use acid_cat_core::cli::{CliFormats, CliOutput, CliUi, OutputDefault, OutputForm};
 use acid_cat_core::{
     App, Application, AttachmentPutInput, Availability, CallFailure, Emitted, Kind,
-    MemoryAttachmentStore, Outcome, Provider, RunResult, Skill, bytes_stream, fail, fail_call,
-    lazy_provider,
+    MemoryAttachmentStore, Outcome, Provider, RunResult, Skill, Verdict, bytes_stream, fail,
+    fail_call, lazy_provider,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -517,6 +517,19 @@ fn aircon_app() -> (App<Unit>, CliOutput) {
                 unit.change(|status| status.mode = mode)
             },
         ))
+        .capability(
+            catalog::aircon_temperature_check::<Unit>().check(|input, _| async move {
+                let report = catalog::AirconTemperatureCheckOutput {
+                    celsius: input.celsius,
+                    passed: (16.0..=31.0).contains(&input.celsius),
+                };
+                Ok(if report.passed {
+                    Verdict::Positive(report)
+                } else {
+                    Verdict::Negative(report)
+                })
+            }),
+        )
         .capability(catalog::aircon_temperature_set::<Unit>().run(
             |AirconTemperatureSetInput { celsius }, call| async move {
                 call.context()
@@ -585,7 +598,9 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
             async move {
                 let id = "aircon.status.get";
                 match provider.invoke(id, json!({}), call.cancel_token()).await {
-                    Outcome::Value(status) => written(call.context(), path, &status),
+                    Outcome::Value(status) | Outcome::Negative(status) => {
+                        written(call.context(), path, &status)
+                    }
                     Outcome::Failure(_) => fail(OFFLINE.into()),
                     Outcome::CallFailure(failure) => fail_call(failure),
                 }
@@ -1022,6 +1037,17 @@ mod tests {
                 served.close().await;
                 continue;
             }
+            let check = client
+                .invoke(
+                    "aircon.temperature.check",
+                    json!({"celsius": 35.5}),
+                    &cancel,
+                )
+                .await;
+            assert_eq!(
+                check,
+                Outcome::Negative(json!({"celsius": 35.5, "passed": false}))
+            );
             let initial = client.invoke("aircon.status.get", json!({}), &cancel).await;
             assert!(matches!(initial, Outcome::Value(ref v) if v["power"] == false));
 

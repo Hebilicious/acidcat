@@ -217,7 +217,10 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       if (!("status" in answer)) return answer;
       if (answer.status !== 200) return failureOf(answer.body, answer.retryAfter);
       const { body } = answer;
-      if (isJsonObject(body) && body.ok === true && "value" in body) return { ok: true, value: body.value };
+      if (isJsonObject(body) && body.ok === true && "value" in body) {
+        if (body.verdict === "negative") return { ok: true, value: body.value, verdict: body.verdict };
+        if (body.verdict === undefined) return { ok: true, value: body.value };
+      }
       if (isJsonObject(body) && body.ok === false && "error" in body) return { ok: false, error: body.error };
       return notAnAnswer;
     },

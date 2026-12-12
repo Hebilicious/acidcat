@@ -31,7 +31,7 @@ A handle can be an object of its own, or the functions of the session that take 
 - **Input.** A handle gives two kinds of call:
   - An **external call** takes an input that is not trusted. The handle validates the input against the input schema before the operation starts. An input that does not agree fails as `invalid-input`. The result is in its JSON form. Each language surface MUST give the external call.
   - A **typed call** takes an input that is already decoded into the types of the language. The value and the failure have the types of their schemas. A language surface SHOULD give the typed call.
-- **Outcomes.** A call ends with exactly one [outcome](../invocation.md#outcomes).
+- **Outcomes.** A call ends with exactly one [outcome](../invocation.md#outcomes). The caller MUST be able to read a [negative verdict](../invocation.md#verdicts) with the value.
   - A result is data. The client gets it as a value, and can tell a value from a failure.
   - A call failure has a form apart from results. The client MUST be able to read its `kind` and its `message`. A language surface SHOULD show a call failure with the usual error mechanism of the language.
 - **Listing.** A session lists the handles of all the capabilities in its target. A call to an id that is not in the target fails as `unknown-capability`. A language surface MAY give a handle for a capability that is not in the target, for example from a definition that the session does not serve. That handle is always unavailable, and each call through it fails as `unknown-capability`.

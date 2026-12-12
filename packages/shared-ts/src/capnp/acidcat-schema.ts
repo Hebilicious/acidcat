@@ -77,6 +77,7 @@ export const SIZE = {
   Header: new ObjectSize(0, 2),
   AuthRefusal: new ObjectSize(8, 1),
   Empty: new ObjectSize(0, 0),
+  WaitResult: new ObjectSize(8, 1),
   OnePtr: new ObjectSize(0, 1),
   TwoPtrs: new ObjectSize(0, 2),
   AuthResults: new ObjectSize(8, 2),

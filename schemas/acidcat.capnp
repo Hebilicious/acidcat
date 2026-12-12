@@ -82,7 +82,7 @@ struct SubscribeResult {
 }
 
 interface ActiveCall {
-  wait @0 () -> (outcome :Outcome);
+  wait @0 () -> (outcome :Outcome, negative :Bool);
   cancel @1 () -> ();
 }
 

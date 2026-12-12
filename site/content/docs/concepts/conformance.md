@@ -42,6 +42,8 @@ acid-cat conform --mcp http://127.0.0.1:3000/mcp --http http://127.0.0.1:3000/ap
   --webmcp http://127.0.0.1:3000/page
 ```
 
+The checker fixture tests both verdicts. It checks that a negative report reaches the client and that an invalid report gives the call failure `internal`.
+
 Through each protocol surface, `conform` tests the list of capabilities, each outcome and each kind of call failure, availability, HTTP and Cap'n Proto capability state and live availability/state streams, cancellation, events and their occurrences, attachments (HTTP upload/download/release, Cap'n Proto streaming capabilities, CLI file and binary stdin flags, and MCP `attachment://` resources), the rejections of remote surfaces, and joint session traces checked against the TLA+ lifecycle models. A failed check of a SHOULD rule gives a warning and passes. The exit code is 1 if a check fails.
 
 Each core in the repository runs `acid-cat conform` in its tests. A core in another language does the same.

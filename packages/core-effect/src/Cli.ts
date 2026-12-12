@@ -504,11 +504,12 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     const capability = ownMember(catalog.capabilities, id);
     const pages = cliPages(capability?.input, capability?.output, types);
     if (pages === undefined) return provider.invoke(id, input);
-    const page = (request: unknown, gathered: readonly unknown[]): Effect.Effect<Outcome<unknown, unknown>> =>
+    const page = (request: unknown, gathered: readonly unknown[], negative = false): Effect.Effect<Outcome<unknown, unknown>> =>
       Effect.flatMap(provider.invoke(id, request), (outcome) => {
         if (isCallFailure(outcome) || !outcome.ok) return Effect.succeed(outcome);
         const step = cliAfterPage(pages, input, gathered, outcome.value);
-        return "last" in step ? Effect.succeed({ ok: true, value: step.last }) : page(step.next, step.gathered);
+        const failed = negative || outcome.verdict === "negative";
+        return "last" in step ? Effect.succeed({ ok: true, value: step.last, ...(failed ? { verdict: "negative" as const } : {}) }) : page(step.next, step.gathered, failed);
       });
     return page(cliFirstPage(pages, input), []);
   };

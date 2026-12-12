@@ -100,6 +100,7 @@ test("the MCP surface serves one tool for each capability, on the same unit", as
     "aircon.readings.list",
     "aircon.schedule.set",
     "aircon.status.get",
+    "aircon.temperature.check",
     "aircon.temperature.set",
   ]);
   const status = await surface.callTool({ name: "aircon.status.get", arguments: {} });

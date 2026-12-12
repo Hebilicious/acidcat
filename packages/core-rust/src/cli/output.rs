@@ -51,8 +51,8 @@ pub enum Written {
 
 pub fn written(outcome: &Outcome, output: &OutputKind) -> Written {
     match (outcome, output) {
-        (Outcome::Value(_), OutputKind::None) => Written::Nothing,
-        (Outcome::Value(_), OutputKind::Document(_)) => Written::Document,
+        (Outcome::Value(_) | Outcome::Negative(_), OutputKind::None) => Written::Nothing,
+        (Outcome::Value(_) | Outcome::Negative(_), OutputKind::Document(_)) => Written::Document,
         _ => Written::Form,
     }
 }
