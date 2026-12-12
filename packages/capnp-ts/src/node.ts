@@ -5,14 +5,17 @@ import {
   CapnpFramingError,
   DEFAULT_WS_CLOSE_CODES,
   inspectCapnpFrameLength,
+  packCapnpFrame,
+  PackedStreamFrameDecoder,
   resolveCapnpLimits,
   StreamFrameDecoder,
+  unpackCapnpFrame,
 } from "./framing.ts";
 import type { CapnpConnectionTransport, CapnpLimits, CapnpWebSocketCloseCodes } from "./framing.ts";
 
-export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits): CapnpConnectionTransport {
+export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits, packed = false): CapnpConnectionTransport {
   const resolved = resolveCapnpLimits(limits);
-  const decoder = new StreamFrameDecoder(resolved.maxMessageBytes);
+  const decoder = packed ? new PackedStreamFrameDecoder(resolved.maxMessageBytes) : new StreamFrameDecoder(resolved.maxMessageBytes);
   let frameHandler: ((frame: Uint8Array) => void) | undefined;
   let closeHandler: ((error?: Error) => void) | undefined;
   const queuedFrames: Uint8Array[] = [];
@@ -50,7 +53,7 @@ export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits): Capn
   return {
     send: (frame) => {
       if (closed || stream.destroyed) return;
-      stream.write(frame);
+      stream.write(packed ? packCapnpFrame(frame) : frame);
     },
     onFrame: (handler) => {
       frameHandler = handler;
@@ -76,6 +79,7 @@ export function nodeWebSocketCapnpTransport(
   ws: WebSocket,
   limits?: CapnpLimits,
   closeCodes: CapnpWebSocketCloseCodes = DEFAULT_WS_CLOSE_CODES,
+  packed = false,
 ): CapnpConnectionTransport {
   const resolved = resolveCapnpLimits(limits);
   let frameHandler: ((frame: Uint8Array) => void) | undefined;
@@ -106,12 +110,18 @@ export function nodeWebSocketCapnpTransport(
       emitClose(new CapnpFramingError("message-too-big", `Cap'n Proto message exceeds ${resolved.maxMessageBytes} bytes.`));
       return;
     }
+    let decodedFrame: Uint8Array;
     try {
-      const expected = inspectCapnpFrameLength(bytes, resolved.maxMessageBytes);
-      if (expected === undefined || expected !== bytes.byteLength) {
-        ws.close(closeCodes.protocolError, "Malformed Cap'n Proto frame.");
-        emitClose(new CapnpFramingError("malformed-frame", "Malformed Cap'n Proto frame."));
-        return;
+      if (packed) {
+        decodedFrame = unpackCapnpFrame(bytes, resolved.maxMessageBytes);
+      } else {
+        const expected = inspectCapnpFrameLength(bytes, resolved.maxMessageBytes);
+        if (expected === undefined || expected !== bytes.byteLength) {
+          ws.close(closeCodes.protocolError, "Malformed Cap'n Proto frame.");
+          emitClose(new CapnpFramingError("malformed-frame", "Malformed Cap'n Proto frame."));
+          return;
+        }
+        decodedFrame = bytes;
       }
     } catch (error) {
       const code = error instanceof CapnpFramingError && error.code === "message-too-big"
@@ -121,8 +131,8 @@ export function nodeWebSocketCapnpTransport(
       emitClose(error instanceof Error ? error : new Error(String(error)));
       return;
     }
-    if (frameHandler !== undefined) frameHandler(bytes);
-    else queuedFrames.push(bytes);
+    if (frameHandler !== undefined) frameHandler(decodedFrame);
+    else queuedFrames.push(decodedFrame);
   });
 
   ws.on("close", () => emitClose());
@@ -131,7 +141,7 @@ export function nodeWebSocketCapnpTransport(
   return {
     send: (frame) => {
       if (closed || ws.readyState !== WebSocket.OPEN) return;
-      ws.send(frame, { binary: true });
+      ws.send(packed ? packCapnpFrame(frame) : frame, { binary: true });
     },
     onFrame: (handler) => {
       frameHandler = handler;

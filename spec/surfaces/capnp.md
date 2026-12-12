@@ -157,17 +157,19 @@ When attachments are disabled, `registerAttachment` and `openAttachment` return 
 
 ## Transports and screening
 
-The Cap'n Proto surface runs standard Cap'n Proto stream framing (unpacked segment framing) over three transports:
+The Cap'n Proto surface runs standard Cap'n Proto stream framing (unpacked segment framing by default) over three transports:
 
 1. **TCP with TLS 1.3.** Primary network transport. Deployments SHOULD require TLS 1.3 in production; plaintext TCP MAY be used on loopback for local development and tests.
 2. **Unix domain sockets.** Primary local IPC transport with optional peer-credential authentication.
 3. **WebSocket binary framing (optional).** For browser and edge runtimes that cannot open raw TCP sockets.
    - The HTTP upgrade follows the HTTP screening and `Origin` rules of [Remote surfaces](README.md#remote-surfaces).
    - The WebSocket subprotocol name is `acidcat.capnp.v1`. If the client offers `acidcat.capnp.v1` in `Sec-WebSocket-Protocol`, the server MUST select `acidcat.capnp.v1`.
-   - Each WebSocket binary frame carries exactly one complete Cap'n Proto RPC message (standard segment-framed bytes).
+   - Each WebSocket binary frame carries exactly one complete Cap'n Proto RPC message (unpacked segment-framed bytes by default, or one standard packed Cap'n Proto message when packed framing is enabled).
    - If a client sends a text frame, the server MUST close the WebSocket with code `1003`.
    - If a client sends a frame larger than the deployment's maximum message size, the server MUST close the WebSocket with code `1009`.
    - If a client sends a malformed Cap'n Proto frame, the server MUST close the WebSocket with code `1002`.
+
+Deployments MAY enable **packed Cap'n Proto framing** (`packed: true`) on any of the three transports to compress zero-heavy messages on the wire with the standard Cap'n Proto packing algorithm. Both server and client MUST agree on the framing mode for a connection. Packed framing MUST still enforce the deployment's maximum unpacked message size before allocating the full message buffer.
 
 All transports MUST enforce the binary stream screening limits of [Remote surfaces](README.md#remote-surfaces):
 

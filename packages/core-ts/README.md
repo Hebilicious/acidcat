@@ -691,3 +691,5 @@ Capabilities exchange large binary data out of band with opaque string handles w
   - [`test/fixture.ts`](test/fixture.ts) has one capability per behavior that `acid-cat conform` tests.
   - [`test/kettle.ts`](test/kettle.ts) is an in-memory kettle: catalog, named types, state, availability and typed handles.
   - [`test/sensors.ts`](test/sensors.ts) is a set of in-memory sensors: events through each surface, slow clients, cursors, and a GraphQL subscription.
+
+Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.

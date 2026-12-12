@@ -1297,12 +1297,15 @@ func main() {
 	case "serve-capnp":
 		unixPath := ""
 		wsMode := false
+		packed := false
 		for i := 2; i < len(os.Args); i++ {
 			if os.Args[i] == "--unix" && i+1 < len(os.Args) {
 				unixPath = os.Args[i+1]
 				i++
 			} else if os.Args[i] == "--ws" {
 				wsMode = true
+			} else if os.Args[i] == "--packed" {
+				packed = true
 			}
 		}
 		mode := capnpapi.ModeGate
@@ -1327,6 +1330,7 @@ func main() {
 			Address:   "127.0.0.1:0",
 			UnixPath:  unixPath,
 			WebSocket: wsMode,
+			Packed:    packed,
 		})
 		if err != nil {
 			panic(err)
@@ -1353,7 +1357,13 @@ func main() {
 		if len(os.Args) >= 5 {
 			token = os.Args[4]
 		}
-		dialOpts := capnpapi.DialOptions{Mode: mode, BearerToken: token}
+		packed := false
+		for i := 3; i < len(os.Args); i++ {
+			if os.Args[i] == "--packed" {
+				packed = true
+			}
+		}
+		dialOpts := capnpapi.DialOptions{Mode: mode, BearerToken: token, Packed: packed}
 		if strings.HasPrefix(endpoint, "ws://") || strings.HasPrefix(endpoint, "wss://") {
 			dialOpts.WebSocketURL = endpoint
 		} else if strings.HasPrefix(endpoint, "unix://") {

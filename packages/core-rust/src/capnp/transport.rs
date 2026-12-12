@@ -36,6 +36,7 @@ pub struct ServeOptions {
     pub websocket: bool,
     pub websocket_path: String,
     pub allowed_origins: Option<OriginFilter>,
+    pub packed: bool,
 }
 
 impl Default for ServeOptions {
@@ -47,6 +48,7 @@ impl Default for ServeOptions {
             websocket: false,
             websocket_path: "/capnp".to_string(),
             allowed_origins: None,
+            packed: false,
         }
     }
 }
@@ -86,6 +88,7 @@ pub struct DialOptions {
     pub metadata: Vec<Header>,
     pub limits: CapnpLimits,
     pub chunk_bytes: usize,
+    pub packed: bool,
 }
 
 impl Default for DialOptions {
@@ -101,6 +104,7 @@ impl Default for DialOptions {
             metadata: Vec::new(),
             limits: CapnpLimits::default(),
             chunk_bytes: capnp_facts::ATTACHMENT_CHUNK_BYTES_DEFAULT,
+            packed: false,
         }
     }
 }
@@ -254,19 +258,348 @@ impl<R: AsyncRead + Unpin> AsyncRead for BoundedCapnpReader<R> {
     }
 }
 
-pub(crate) fn split_stream_transport<S>(stream: S, limits: CapnpLimits) -> (BoxedRead, BoxedWrite)
+fn pack_capnp_frame(unpacked: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(unpacked.len());
+    let mut i = 0;
+    while i + 8 <= unpacked.len() {
+        let mut tag: u8 = 0;
+        let mut nz = [0u8; 8];
+        let mut nz_len = 0usize;
+        for b in 0..8 {
+            let v = unpacked[i + b];
+            if v != 0 {
+                tag |= 1 << b;
+                nz[nz_len] = v;
+                nz_len += 1;
+            }
+        }
+        out.push(tag);
+        out.extend_from_slice(&nz[..nz_len]);
+        i += 8;
+        if tag == 0x00 {
+            let mut zeros: u8 = 0;
+            while i + 8 <= unpacked.len()
+                && zeros < 255
+                && unpacked[i..i + 8].iter().all(|&b| b == 0)
+            {
+                zeros += 1;
+                i += 8;
+            }
+            out.push(zeros);
+        } else if tag == 0xff {
+            let mut lits: u8 = 0;
+            let start = i;
+            while i + 8 <= unpacked.len()
+                && lits < 255
+                && unpacked[i..i + 8].iter().filter(|&&b| b != 0).count() >= 7
+            {
+                lits += 1;
+                i += 8;
+            }
+            out.push(lits);
+            out.extend_from_slice(&unpacked[start..i]);
+        }
+    }
+    out
+}
+
+struct PackedStreamUnpacker {
+    max_message_bytes: usize,
+    max_words: usize,
+    buf: Vec<u8>,
+    read_pos: usize,
+    header_words: Option<usize>,
+    expected_words: Option<usize>,
+    header_bytes: Vec<u8>,
+    frame_bytes: Option<Vec<u8>>,
+    unpacked_words: usize,
+}
+
+impl PackedStreamUnpacker {
+    fn new(max_message_bytes: usize) -> Self {
+        Self {
+            max_message_bytes,
+            max_words: max_message_bytes / 8,
+            buf: Vec::new(),
+            read_pos: 0,
+            header_words: None,
+            expected_words: None,
+            header_bytes: Vec::new(),
+            frame_bytes: None,
+            unpacked_words: 0,
+        }
+    }
+
+    fn has_pending(&self) -> bool {
+        self.read_pos < self.buf.len() || self.unpacked_words > 0
+    }
+
+    fn push(&mut self, chunk: &[u8]) -> io::Result<Vec<Vec<u8>>> {
+        if !chunk.is_empty() {
+            if self.read_pos > 0 {
+                self.buf.drain(..self.read_pos);
+                self.read_pos = 0;
+            }
+            self.buf.extend_from_slice(chunk);
+        }
+        let mut frames = Vec::new();
+        loop {
+            if self.read_pos >= self.buf.len() {
+                break;
+            }
+            let start = self.read_pos;
+            let tag = self.buf[start];
+            if tag == 0x00 {
+                if start + 2 > self.buf.len() {
+                    break;
+                }
+                let zero_words = self.buf[start + 1] as usize + 1;
+                self.read_pos = start + 2;
+                self.append_zero_words(zero_words, &mut frames)?;
+                continue;
+            }
+            if tag == 0xff {
+                if start + 10 > self.buf.len() {
+                    break;
+                }
+                let extra_words = self.buf[start + 9] as usize;
+                let needed = 10 + extra_words * 8;
+                if start + needed > self.buf.len() {
+                    break;
+                }
+                let mut words = Vec::with_capacity((1 + extra_words) * 8);
+                words.extend_from_slice(&self.buf[start + 1..start + 9]);
+                words.extend_from_slice(&self.buf[start + 10..start + needed]);
+                self.read_pos = start + needed;
+                for w in words.chunks_exact(8) {
+                    self.append_literal_word(w, &mut frames)?;
+                }
+                continue;
+            }
+            let count = tag.count_ones() as usize;
+            if start + 1 + count > self.buf.len() {
+                break;
+            }
+            let mut word = [0u8; 8];
+            let mut src = start + 1;
+            for (b, slot) in word.iter_mut().enumerate() {
+                if (tag & (1 << b)) != 0 {
+                    *slot = self.buf[src];
+                    src += 1;
+                }
+            }
+            self.read_pos = src;
+            self.append_literal_word(&word, &mut frames)?;
+        }
+        if self.read_pos == self.buf.len() {
+            self.buf.clear();
+            self.read_pos = 0;
+        }
+        Ok(frames)
+    }
+
+    fn append_zero_words(&mut self, count: usize, frames: &mut Vec<Vec<u8>>) -> io::Result<()> {
+        let limit = self.expected_words.unwrap_or(self.max_words);
+        if self.unpacked_words.saturating_add(count) > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Packed Cap'n Proto message exceeds limit or boundary.",
+            ));
+        }
+        if self.frame_bytes.is_some() {
+            self.unpacked_words += count;
+            self.maybe_emit(frames);
+            return Ok(());
+        }
+        let zero = [0u8; 8];
+        for _ in 0..count {
+            self.append_literal_word(&zero, frames)?;
+        }
+        Ok(())
+    }
+
+    fn append_literal_word(&mut self, word: &[u8], frames: &mut Vec<Vec<u8>>) -> io::Result<()> {
+        let limit = self.expected_words.unwrap_or(self.max_words);
+        if self.unpacked_words.saturating_add(1) > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Packed Cap'n Proto message exceeds limit or boundary.",
+            ));
+        }
+        if let Some(ref mut frame) = self.frame_bytes {
+            let off = self.unpacked_words * 8;
+            frame[off..off + 8].copy_from_slice(word);
+            self.unpacked_words += 1;
+            self.maybe_emit(frames);
+            return Ok(());
+        }
+        if self.header_words.is_none() {
+            let count_minus_1 = u32::from_le_bytes([word[0], word[1], word[2], word[3]]) as usize;
+            let seg_count = count_minus_1.saturating_add(1);
+            if seg_count == 0 || seg_count > 512 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Invalid Cap'n Proto segment count.",
+                ));
+            }
+            let header_words = (seg_count / 2) + 1;
+            let header_bytes = header_words * 8;
+            if header_bytes > self.max_message_bytes {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Cap'n Proto header exceeds max_message_bytes.",
+                ));
+            }
+            self.header_words = Some(header_words);
+            self.header_bytes = vec![0u8; header_bytes];
+        }
+        let off = self.unpacked_words * 8;
+        self.header_bytes[off..off + 8].copy_from_slice(word);
+        self.unpacked_words += 1;
+        if Some(self.unpacked_words) == self.header_words {
+            let seg_count = u32::from_le_bytes([
+                self.header_bytes[0],
+                self.header_bytes[1],
+                self.header_bytes[2],
+                self.header_bytes[3],
+            ]) as usize
+                + 1;
+            let mut payload_words: usize = 0;
+            for i in 0..seg_count {
+                let soff = 4 + i * 4;
+                let w = u32::from_le_bytes([
+                    self.header_bytes[soff],
+                    self.header_bytes[soff + 1],
+                    self.header_bytes[soff + 2],
+                    self.header_bytes[soff + 3],
+                ]) as usize;
+                payload_words = payload_words.saturating_add(w);
+            }
+            let total_bytes = self
+                .header_bytes
+                .len()
+                .saturating_add(payload_words.saturating_mul(8));
+            if total_bytes > self.max_message_bytes {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "Cap'n Proto message ({total_bytes} bytes) exceeds limit ({}).",
+                        self.max_message_bytes
+                    ),
+                ));
+            }
+            self.expected_words = Some(total_bytes / 8);
+            let mut frame = vec![0u8; total_bytes];
+            frame[..self.header_bytes.len()].copy_from_slice(&self.header_bytes);
+            self.frame_bytes = Some(frame);
+            self.maybe_emit(frames);
+        }
+        Ok(())
+    }
+
+    fn maybe_emit(&mut self, frames: &mut Vec<Vec<u8>>) {
+        if self.expected_words == Some(self.unpacked_words) {
+            if let Some(frame) = self.frame_bytes.take() {
+                frames.push(frame);
+            }
+            self.header_words = None;
+            self.expected_words = None;
+            self.header_bytes.clear();
+            self.unpacked_words = 0;
+        }
+    }
+}
+
+fn unpack_capnp_frame(packed: &[u8], max_message_bytes: usize) -> io::Result<Vec<u8>> {
+    let mut unpacker = PackedStreamUnpacker::new(max_message_bytes);
+    let mut frames = unpacker.push(packed)?;
+    if frames.len() != 1 || unpacker.has_pending() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Malformed packed Cap'n Proto frame.",
+        ));
+    }
+    Ok(frames.remove(0))
+}
+
+pub(crate) fn split_stream_transport<S>(
+    stream: S,
+    limits: CapnpLimits,
+    packed: bool,
+) -> (BoxedRead, BoxedWrite)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
 {
-    let (rh, wh) = tokio::io::split(stream);
-    let reader = BoundedCapnpReader::new(rh.compat(), limits.max_message_bytes);
-    let writer = wh.compat_write();
-    (Box::pin(reader), Box::pin(writer))
+    let (mut rh, mut wh) = tokio::io::split(stream);
+    if !packed {
+        let reader = BoundedCapnpReader::new(rh.compat(), limits.max_message_bytes);
+        let writer = wh.compat_write();
+        return (Box::pin(reader), Box::pin(writer));
+    }
+
+    let (in_tx, in_rx) = mpsc::channel::<io::Result<Vec<u8>>>(64);
+    let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(64);
+    let max_bytes = limits.max_message_bytes;
+
+    tokio::spawn(async move {
+        use tokio::io::AsyncReadExt;
+        let mut unpacker = PackedStreamUnpacker::new(max_bytes);
+        let mut buf = [0u8; 8192];
+        loop {
+            match rh.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => match unpacker.push(&buf[..n]) {
+                    Ok(frames) => {
+                        for frame in frames {
+                            if in_tx.send(Ok(frame)).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        let _ = in_tx.send(Err(err)).await;
+                        return;
+                    }
+                },
+                Err(err) => {
+                    let _ = in_tx.send(Err(err)).await;
+                    return;
+                }
+            }
+        }
+    });
+
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        while let Some(frame) = out_rx.recv().await {
+            let packed_bytes = pack_capnp_frame(&frame);
+            if wh.write_all(&packed_bytes).await.is_err() {
+                break;
+            }
+            if wh.flush().await.is_err() {
+                break;
+            }
+        }
+        let _ = wh.shutdown().await;
+    });
+
+    (
+        Box::pin(ChannelAsyncRead {
+            rx: in_rx,
+            buf: VecDeque::new(),
+        }),
+        Box::pin(CapnpFrameWsWriter {
+            tx: out_tx,
+            buf: Vec::new(),
+            pending_send: None,
+        }),
+    )
 }
 
 pub(crate) fn split_ws_transport<S>(
     ws: tokio_tungstenite::WebSocketStream<S>,
     limits: CapnpLimits,
+    packed: bool,
 ) -> (BoxedRead, BoxedWrite)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -297,7 +630,26 @@ where
                             .await;
                         break;
                     }
-                    if in_tx.send(Ok(data.to_vec())).await.is_err() {
+                    let frame = if packed {
+                        match unpack_capnp_frame(&data, max_bytes) {
+                            Ok(unpacked) => unpacked,
+                            Err(err) => {
+                                let _ = close_tx_reader
+                                    .send((
+                                        CloseCode::from(
+                                            capnp_facts::ws_close_codes::PROTOCOL_ERROR,
+                                        ),
+                                        "malformed Cap'n Proto frame".to_string(),
+                                    ))
+                                    .await;
+                                let _ = in_tx.send(Err(err)).await;
+                                break;
+                            }
+                        }
+                    } else {
+                        data.to_vec()
+                    };
+                    if in_tx.send(Ok(frame)).await.is_err() {
                         break;
                     }
                 }
@@ -341,7 +693,8 @@ where
                 msg = out_rx.recv() => {
                     match msg {
                         Some(frame) => {
-                            if ws_sink.send(WsMessage::Binary(frame.into())).await.is_err() {
+                            let wire = if packed { pack_capnp_frame(&frame) } else { frame };
+                            if ws_sink.send(WsMessage::Binary(wire.into())).await.is_err() {
                                 break;
                             }
                         }
@@ -569,6 +922,7 @@ pub async fn serve<C: Send + Sync + 'static>(
     let (done_tx, done_rx) = oneshot::channel::<()>();
     let limits = server.limits();
     let ws_mode = opts.websocket;
+    let packed = opts.packed;
     let ws_path = opts.websocket_path.clone();
     let allowed_origins = opts.allowed_origins.clone();
     let tls_acceptor = opts.tls.clone().map(tokio_rustls::TlsAcceptor::from);
@@ -594,20 +948,20 @@ pub async fn serve<C: Send + Sync + 'static>(
                                 let Ok(tls_stream) = acceptor.accept(stream).await else { return };
                                 if ws_mode {
                                     if let Ok(ws) = accept_ws(tls_stream, path, origins, limits).await {
-                                        let (r, w) = split_ws_transport(ws, limits);
+                                        let (r, w) = split_ws_transport(ws, limits, packed);
                                         srv.serve_transport(r, w);
                                     }
                                 } else {
-                                    let (r, w) = split_stream_transport(tls_stream, limits);
+                                    let (r, w) = split_stream_transport(tls_stream, limits, packed);
                                     srv.serve_transport(r, w);
                                 }
                             } else if ws_mode {
                                 if let Ok(ws) = accept_ws(stream, path, origins, limits).await {
-                                    let (r, w) = split_ws_transport(ws, limits);
+                                    let (r, w) = split_ws_transport(ws, limits, packed);
                                     srv.serve_transport(r, w);
                                 }
                             } else {
-                                let (r, w) = split_stream_transport(stream, limits);
+                                let (r, w) = split_stream_transport(stream, limits, packed);
                                 srv.serve_transport(r, w);
                             }
                         });
@@ -655,20 +1009,20 @@ pub async fn serve<C: Send + Sync + 'static>(
                             let Ok(tls_stream) = acceptor.accept(stream).await else { return };
                             if ws_mode {
                                 if let Ok(ws) = accept_ws(tls_stream, path, origins, limits).await {
-                                    let (r, w) = split_ws_transport(ws, limits);
+                                    let (r, w) = split_ws_transport(ws, limits, packed);
                                     srv.serve_transport(r, w);
                                 }
                             } else {
-                                let (r, w) = split_stream_transport(tls_stream, limits);
+                                let (r, w) = split_stream_transport(tls_stream, limits, packed);
                                 srv.serve_transport(r, w);
                             }
                         } else if ws_mode {
                             if let Ok(ws) = accept_ws(stream, path, origins, limits).await {
-                                let (r, w) = split_ws_transport(ws, limits);
+                                let (r, w) = split_ws_transport(ws, limits, packed);
                                 srv.serve_transport(r, w);
                             }
                         } else {
-                            let (r, w) = split_stream_transport(stream, limits);
+                            let (r, w) = split_stream_transport(stream, limits, packed);
                             srv.serve_transport(r, w);
                         }
                     });
@@ -733,21 +1087,21 @@ pub async fn dial(opts: DialOptions) -> io::Result<Client> {
             let (ws, _) = tokio_tungstenite::client_async_with_config(req, tls_stream, Some(cfg))
                 .await
                 .map_err(|err| io::Error::other(err.to_string()))?;
-            let (r, w) = split_ws_transport(ws, opts.limits);
+            let (r, w) = split_ws_transport(ws, opts.limits, opts.packed);
             return Ok(Client::from_transport(r, w, opts));
         }
 
         let (ws, _) = tokio_tungstenite::client_async_with_config(req, tcp, Some(cfg))
             .await
             .map_err(|err| io::Error::other(err.to_string()))?;
-        let (r, w) = split_ws_transport(ws, opts.limits);
+        let (r, w) = split_ws_transport(ws, opts.limits, opts.packed);
         return Ok(Client::from_transport(r, w, opts));
     }
 
     #[cfg(unix)]
     if let Some(ref unix_path) = opts.unix_path {
         let stream = tokio::net::UnixStream::connect(unix_path).await?;
-        let (r, w) = split_stream_transport(stream, opts.limits);
+        let (r, w) = split_stream_transport(stream, opts.limits, opts.packed);
         return Ok(Client::from_transport(r, w, opts));
     }
 
@@ -770,10 +1124,10 @@ pub async fn dial(opts: DialOptions) -> io::Result<Client> {
         let tls_stream = tokio_rustls::TlsConnector::from(tls_cfg.clone())
             .connect(sni, tcp)
             .await?;
-        let (r, w) = split_stream_transport(tls_stream, opts.limits);
+        let (r, w) = split_stream_transport(tls_stream, opts.limits, opts.packed);
         return Ok(Client::from_transport(r, w, opts));
     }
 
-    let (r, w) = split_stream_transport(tcp, opts.limits);
+    let (r, w) = split_stream_transport(tcp, opts.limits, opts.packed);
     Ok(Client::from_transport(r, w, opts))
 }

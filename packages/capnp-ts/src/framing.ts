@@ -84,6 +84,239 @@ export function inspectCapnpFrameLength(bytes: Uint8Array, maxMessageBytes: numb
   return totalWords * 8;
 }
 
+const POPCOUNT_NIBBLE = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4] as const;
+
+function popcount8(byte: number): number {
+  return (POPCOUNT_NIBBLE[byte & 0x0f] ?? 0) + (POPCOUNT_NIBBLE[(byte >>> 4) & 0x0f] ?? 0);
+}
+
+function isZeroWord(bytes: Uint8Array, offset: number): boolean {
+  for (let b = 0; b < 8; b++) {
+    if (bytes[offset + b] !== 0) return false;
+  }
+  return true;
+}
+
+function nonZeroCount(bytes: Uint8Array, offset: number): number {
+  let count = 0;
+  for (let b = 0; b < 8; b++) {
+    if (bytes[offset + b] !== 0) count += 1;
+  }
+  return count;
+}
+
+export function packCapnpFrame(unpacked: Uint8Array): Uint8Array {
+  if (unpacked.byteLength % 8 !== 0) {
+    throw new CapnpFramingError("malformed-frame", "Cap'n Proto frame length must be a multiple of 8 bytes.");
+  }
+  const out: number[] = [];
+  let i = 0;
+  const len = unpacked.byteLength;
+  while (i < len) {
+    let tag = 0;
+    const nonZero: number[] = [];
+    for (let b = 0; b < 8; b++) {
+      const value = unpacked[i + b] ?? 0;
+      if (value !== 0) {
+        tag |= 1 << b;
+        nonZero.push(value);
+      }
+    }
+    out.push(tag);
+    for (const v of nonZero) out.push(v);
+    i += 8;
+
+    if (tag === 0x00) {
+      let zeroWords = 0;
+      while (i < len && zeroWords < 255 && isZeroWord(unpacked, i)) {
+        zeroWords += 1;
+        i += 8;
+      }
+      out.push(zeroWords);
+    } else if (tag === 0xff) {
+      let literalWords = 0;
+      while (i < len && literalWords < 255 && nonZeroCount(unpacked, i) >= 7) {
+        literalWords += 1;
+        i += 8;
+      }
+      out.push(literalWords);
+      const start = i - literalWords * 8;
+      for (let j = start; j < i; j++) out.push(unpacked[j] ?? 0);
+    }
+  }
+  return new Uint8Array(out);
+}
+
+export class PackedStreamFrameDecoder {
+  private readonly maxMessageBytes: number;
+  private readonly maxWords: number;
+  private buf: Uint8Array = new Uint8Array(0);
+  private readPos = 0;
+
+  private headerWords: number | undefined;
+  private expectedWords: number | undefined;
+  private headerBytes: Uint8Array = new Uint8Array(0);
+  private frameBytes: Uint8Array | undefined;
+  private unpackedWords = 0;
+
+  constructor(maxMessageBytes: number = DEFAULT_CAPNP_LIMITS.maxMessageBytes) {
+    this.maxMessageBytes = maxMessageBytes;
+    this.maxWords = Math.floor(maxMessageBytes / 8);
+  }
+
+  get hasPendingBytes(): boolean {
+    return this.readPos < this.buf.byteLength || this.unpackedWords > 0;
+  }
+
+  push(chunk: Uint8Array): readonly Uint8Array[] {
+    if (chunk.byteLength === 0) return [];
+    const remaining = this.buf.byteLength - this.readPos;
+    const merged = new Uint8Array(remaining + chunk.byteLength);
+    if (remaining > 0) merged.set(this.buf.subarray(this.readPos), 0);
+    merged.set(chunk, remaining);
+    this.buf = merged;
+    this.readPos = 0;
+
+    const frames: Uint8Array[] = [];
+    for (;;) {
+      if (this.readPos >= this.buf.byteLength) break;
+      const startPos = this.readPos;
+      const tag = this.buf[this.readPos] ?? 0;
+
+      if (tag === 0x00) {
+        if (this.readPos + 2 > this.buf.byteLength) break;
+        const zeroWords = (this.buf[this.readPos + 1] ?? 0) + 1;
+        this.readPos += 2;
+        this.appendZeroWords(zeroWords, frames);
+        continue;
+      }
+
+      if (tag === 0xff) {
+        if (this.readPos + 10 > this.buf.byteLength) break;
+        const extraWords = this.buf[this.readPos + 9] ?? 0;
+        const needed = 10 + extraWords * 8;
+        if (this.readPos + needed > this.buf.byteLength) break;
+        this.appendLiteralWord(this.buf, startPos + 1, frames);
+        for (let w = 0; w < extraWords; w++) {
+          this.appendLiteralWord(this.buf, startPos + 10 + w * 8, frames);
+        }
+        this.readPos = startPos + needed;
+        continue;
+      }
+
+      const count = popcount8(tag);
+      if (this.readPos + 1 + count > this.buf.byteLength) break;
+      const word = new Uint8Array(8);
+      let src = this.readPos + 1;
+      for (let b = 0; b < 8; b++) {
+        if ((tag & (1 << b)) !== 0) {
+          word[b] = this.buf[src++] ?? 0;
+        }
+      }
+      this.readPos = src;
+      this.appendLiteralWord(word, 0, frames);
+    }
+
+    if (this.readPos === this.buf.byteLength) {
+      this.buf = new Uint8Array(0);
+      this.readPos = 0;
+    } else if (this.readPos > 4096) {
+      this.buf = this.buf.slice(this.readPos);
+      this.readPos = 0;
+    }
+    return frames;
+  }
+
+  private appendZeroWords(count: number, frames: Uint8Array[]): void {
+    const limit = this.expectedWords ?? this.maxWords;
+    if (this.unpackedWords + count > limit) {
+      if (this.expectedWords !== undefined && this.unpackedWords + count <= this.maxWords) {
+        throw new CapnpFramingError("malformed-frame", "Packed zero run extends past Cap'n Proto message boundary.");
+      }
+      throw new CapnpFramingError("message-too-big", `Cap'n Proto message exceeds ${this.maxMessageBytes} bytes.`);
+    }
+    if (this.frameBytes !== undefined) {
+      this.unpackedWords += count;
+      this.maybeEmitFrame(frames);
+      return;
+    }
+    const zeroWord = new Uint8Array(8);
+    for (let i = 0; i < count; i++) {
+      this.appendLiteralWord(zeroWord, 0, frames);
+    }
+  }
+
+  private appendLiteralWord(source: Uint8Array, offset: number, frames: Uint8Array[]): void {
+    const limit = this.expectedWords ?? this.maxWords;
+    if (this.unpackedWords + 1 > limit) {
+      if (this.expectedWords !== undefined) {
+        throw new CapnpFramingError("malformed-frame", "Packed literal run extends past Cap'n Proto message boundary.");
+      }
+      throw new CapnpFramingError("message-too-big", `Cap'n Proto message exceeds ${this.maxMessageBytes} bytes.`);
+    }
+
+    if (this.frameBytes !== undefined) {
+      this.frameBytes.set(source.subarray(offset, offset + 8), this.unpackedWords * 8);
+      this.unpackedWords += 1;
+      this.maybeEmitFrame(frames);
+      return;
+    }
+
+    if (this.headerWords === undefined) {
+      const view = new DataView(source.buffer, source.byteOffset + offset, 8);
+      const segCountMinusOne = view.getUint32(0, true);
+      if (segCountMinusOne >= MAX_SEGMENTS) {
+        throw new CapnpFramingError("malformed-frame", `Cap'n Proto segment count exceeds ${MAX_SEGMENTS}.`);
+      }
+      const segCount = segCountMinusOne + 1;
+      const headerWords = Math.floor((segCount + 2) / 2);
+      if (headerWords * 8 > this.maxMessageBytes) {
+        throw new CapnpFramingError("message-too-big", `Cap'n Proto header exceeds ${this.maxMessageBytes} bytes.`);
+      }
+      this.headerWords = headerWords;
+      this.headerBytes = new Uint8Array(headerWords * 8);
+    }
+
+    this.headerBytes.set(source.subarray(offset, offset + 8), this.unpackedWords * 8);
+    this.unpackedWords += 1;
+
+    if (this.unpackedWords === this.headerWords) {
+      const expectedBytes = inspectCapnpFrameLength(this.headerBytes, this.maxMessageBytes);
+      if (expectedBytes === undefined) {
+        throw new CapnpFramingError("malformed-frame", "Incomplete Cap'n Proto header.");
+      }
+      this.expectedWords = expectedBytes / 8;
+      this.frameBytes = new Uint8Array(expectedBytes);
+      this.frameBytes.set(this.headerBytes, 0);
+      this.maybeEmitFrame(frames);
+    }
+  }
+
+  private maybeEmitFrame(frames: Uint8Array[]): void {
+    if (this.frameBytes !== undefined && this.expectedWords !== undefined && this.unpackedWords === this.expectedWords) {
+      frames.push(this.frameBytes);
+      this.headerWords = undefined;
+      this.expectedWords = undefined;
+      this.headerBytes = new Uint8Array(0);
+      this.frameBytes = undefined;
+      this.unpackedWords = 0;
+    }
+  }
+}
+
+export function unpackCapnpFrame(packed: Uint8Array, maxMessageBytes: number = DEFAULT_CAPNP_LIMITS.maxMessageBytes): Uint8Array {
+  const decoder = new PackedStreamFrameDecoder(maxMessageBytes);
+  const frames = decoder.push(packed);
+  if (frames.length !== 1 || decoder.hasPendingBytes) {
+    throw new CapnpFramingError("malformed-frame", "Incomplete or trailing bytes in packed Cap'n Proto frame.");
+  }
+  const frame = frames[0];
+  if (frame === undefined) {
+    throw new CapnpFramingError("malformed-frame", "Empty packed Cap'n Proto frame.");
+  }
+  return frame;
+}
+
 export function decodeCapnpMessage(frame: Uint8Array, limits?: CapnpLimits): Message {
   const resolved = resolveCapnpLimits(limits);
   if (frame.byteLength > resolved.maxMessageBytes) {
@@ -213,6 +446,7 @@ export function webSocketCapnpTransport(
   socket: BinaryWebSocketLike,
   limits?: CapnpLimits,
   closeCodes: CapnpWebSocketCloseCodes = DEFAULT_WS_CLOSE_CODES,
+  packed = false,
 ): CapnpConnectionTransport {
   const resolved = resolveCapnpLimits(limits);
   try {
@@ -251,12 +485,18 @@ export function webSocketCapnpTransport(
       emitClose(new CapnpFramingError("message-too-big", `Cap'n Proto message exceeds ${resolved.maxMessageBytes} bytes.`));
       return;
     }
+    let decodedFrame: Uint8Array;
     try {
-      const expected = inspectCapnpFrameLength(payload, resolved.maxMessageBytes);
-      if (expected === undefined || expected !== payload.byteLength) {
-        socket.close(closeCodes.protocolError, "Malformed Cap'n Proto frame.");
-        emitClose(new CapnpFramingError("malformed-frame", "Malformed Cap'n Proto frame."));
-        return;
+      if (packed) {
+        decodedFrame = unpackCapnpFrame(payload, resolved.maxMessageBytes);
+      } else {
+        const expected = inspectCapnpFrameLength(payload, resolved.maxMessageBytes);
+        if (expected === undefined || expected !== payload.byteLength) {
+          socket.close(closeCodes.protocolError, "Malformed Cap'n Proto frame.");
+          emitClose(new CapnpFramingError("malformed-frame", "Malformed Cap'n Proto frame."));
+          return;
+        }
+        decodedFrame = payload;
       }
     } catch (error) {
       const code = error instanceof CapnpFramingError && error.code === "message-too-big"
@@ -267,9 +507,9 @@ export function webSocketCapnpTransport(
       return;
     }
     if (frameHandler !== undefined) {
-      frameHandler(payload);
+      frameHandler(decodedFrame);
     } else {
-      queuedFrames.push(payload);
+      queuedFrames.push(decodedFrame);
     }
   });
 
@@ -279,7 +519,7 @@ export function webSocketCapnpTransport(
   return {
     send: (frame) => {
       if (closed) return;
-      socket.send(frame);
+      socket.send(packed ? packCapnpFrame(frame) : frame);
     },
     onFrame: (handler) => {
       frameHandler = handler;
