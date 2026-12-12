@@ -766,7 +766,7 @@ func startConnectServer(tb testing.TB, streamCount int, useH2C bool) (string, *h
 func benchmarkConnections(b *testing.B, transport string, events int, setup func(*testing.B, bool) func()) {
 	for _, mode := range []string{"Fresh", "Persistent"} {
 		persistent := mode == "Persistent"
-		if persistent && transport == "HTTP" {
+		if persistent && events != 0 && transport == "HTTP" {
 			continue
 		}
 		b.Run(mode+"/"+transport, func(b *testing.B) {
@@ -824,7 +824,7 @@ func startParcelServer(tb testing.TB, transport string, app *acidcat.Application
 	input := map[string]any{"shipmentUid": sampleTrackingUpdateJSON.ShipmentUID}
 	if transport == "HTTP" {
 		srv := httptest.NewServer(httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api", BufferLimit: eventCount}))
-		srv.Config.SetKeepAlivesEnabled(false)
+		srv.Config.SetKeepAlivesEnabled(persistent)
 		tb.Cleanup(srv.Close)
 		client, err := httpapi.NewClient(srv.URL)
 		if err != nil {
@@ -945,7 +945,7 @@ func TestParcelDispatch(t *testing.T) {
 	for _, transport := range transports {
 		t.Run(transport, func(t *testing.T) {
 			var calls atomic.Int64
-			client := startParcelServer(t, transport, buildParcelApp(eventCount, &calls), transport != "HTTP")
+			client := startParcelServer(t, transport, buildParcelApp(eventCount, &calls), true)
 			ctx := t.Context()
 			bad := client.invoke(ctx, "sorter.status.get", map[string]any{"uid": ""})
 			if bad.Kind != acidcat.OutcomeCallFailure || bad.CallFailure.Kind != acidcat.KindInvalidInput || calls.Load() != 0 {
