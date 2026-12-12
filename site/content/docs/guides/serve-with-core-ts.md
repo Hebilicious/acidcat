@@ -12,6 +12,10 @@ sidebar:
 
 The package needs Node.js 24 or later. Start with the [Quick start](/docs/quick-start/) if you have not used it before.
 
+## OAuth discovery
+
+Set `oauth: { resource, authorizationServers }` on the MCP HTTP surface. Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-known/oauth-protected-resource` and that path followed by the resource path to the same MCP handler. Check credentials in the request context. The handler serves public metadata and adds a Bearer challenge to 401 responses. It gets scopes from catalog access.
+
 ## Scopes and guards
 
 Pass the generated `Scopes<Context>` as `resolveScopes` to `defineApp`. Set `guards` to a map from id to an array of checks. A check returns a `CallFailure` or `undefined`.

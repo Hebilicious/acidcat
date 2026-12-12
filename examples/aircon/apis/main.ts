@@ -14,7 +14,7 @@ const unit = new Unit();
 const apis = {
   graphql: () => ({ handler: graphqlApi({ unit }), paths: ["/graphql", "/api"] }),
   capnweb: () => ({ handler: capnwebApi({ unit }), paths: ["/rpc", "/api"] }),
-  mcp: () => ({ handler: mcpApi().handler, paths: ["/mcp", "/capabilities/mcp", "/capabilities/mcp-legacy", "/capabilities/mcp-text"] }),
+  mcp: () => ({ handler: mcpApi().handler, paths: ["/.well-known/oauth-protected-resource", "/mcp", "/capabilities/mcp", "/capabilities/mcp-legacy", "/capabilities/mcp-text"] }),
 };
 
 const name = process.argv[2];

@@ -28,6 +28,7 @@ type Options struct {
 	Poll           PollOptions
 	Principal      PrincipalFunc
 	Webhooks       *WebhookOptions
+	OAuth          *OAuth
 	ServerCard     *ServerCard
 	DisableCard    bool
 	Attachments    *AttachmentsOptions
@@ -82,6 +83,7 @@ type Surface[C any] struct {
 	skills       []*acidcat.ServedSkill
 	leases       *pollLeases
 	webhooks     *webhooks
+	oauth        *discovery
 	card         *card
 	principal    func(C) (string, bool)
 	onResponse   remote.ResponseHook[C]
@@ -125,6 +127,18 @@ func newSurfaceWithContexts[C any](app *acidcat.Application[C], contexts remote.
 	if opts.Webhooks != nil {
 		wh = newWebhooks(*opts.Webhooks)
 	}
+	var oauth *discovery
+	if opts.OAuth != nil {
+		oauth = newDiscovery(*opts.OAuth, app.TargetCatalog(opts.Target))
+		if opts.ServerCard != nil {
+			card := *opts.ServerCard
+			if card.URL != "" && card.URL != opts.OAuth.Resource {
+				panic("the Server Card URL must match the OAuth resource")
+			}
+			card.URL = opts.OAuth.Resource
+			opts.ServerCard = &card
+		}
+	}
 	var c *card
 	if opts.ServerCard != nil {
 		c = newCard(opts.ServerCard, cardServer{
@@ -143,6 +157,7 @@ func newSurfaceWithContexts[C any](app *acidcat.Application[C], contexts remote.
 		leases:       newPollLeases(opts.Poll),
 		webhooks:     wh,
 		card:         c,
+		oauth:        oauth,
 	}
 }
 
@@ -228,6 +243,9 @@ func readRPCMessage(body any) rpcMessage {
 }
 
 func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.oauth.serve(w, r) {
+		return
+	}
 	if isCardRequest(r) {
 		if s.card != nil {
 			s.card.respond(w, r)
@@ -261,7 +279,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	appCtx, release, refusal := s.context.Open(r)
 	if refusal != nil {
-		refusal.Write(w)
+		s.oauth.refuse(w, r, refusal)
 		return
 	}
 	transferred := false

@@ -31,6 +31,17 @@ async function connect(path: string): Promise<Client> {
   return client;
 }
 
+test("the API routes OAuth discovery to the capability surface", async () => {
+  const oauth = { resource: "https://aircon.example.org/capabilities/mcp", authorizationServers: ["https://auth.example.org"] };
+  const protectedApi = mcpApi({ oauth });
+  try {
+    const response = await protectedApi.handler(new Request("https://aircon.example.org/.well-known/oauth-protected-resource/capabilities/mcp"));
+    assert.deepEqual(await response.json(), { resource: oauth.resource, authorization_servers: oauth.authorizationServers, scopes_supported: ["admin"] });
+  } finally {
+    await protectedApi.dispose();
+  }
+});
+
 test("the server of the application has its own tools", async () => {
   const client = await connect("/mcp");
   const { tools } = await client.listTools();

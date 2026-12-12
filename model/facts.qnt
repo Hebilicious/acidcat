@@ -213,6 +213,7 @@ module facts {
 
   pure val MCP_HEARTBEAT_MAX_MS: int = 60000
 
+  pure val MCP_OAUTH_PATH: str = "/.well-known/oauth-protected-resource"
   pure val MCP_SERVER_CARD_PATH: str = "/server-card"
 
   pure val MCP_SERVER_CARD_MEDIA_TYPE: str = "application/mcp-server-card+json"
@@ -384,6 +385,7 @@ module factsData {
     mcpMissingUri: str,
     mcpHeartbeatMinMs: int,
     mcpHeartbeatMaxMs: int,
+    mcpOAuthPath: str,
     mcpServerCardPath: str,
     mcpServerCardMediaType: str,
     mcpServerCardSchema: str,
@@ -477,6 +479,7 @@ module factsData {
     mcpMissingUri: MCP_MISSING_URI,
     mcpHeartbeatMinMs: MCP_HEARTBEAT_MIN_MS,
     mcpHeartbeatMaxMs: MCP_HEARTBEAT_MAX_MS,
+    mcpOAuthPath: MCP_OAUTH_PATH,
     mcpServerCardPath: MCP_SERVER_CARD_PATH,
     mcpServerCardMediaType: MCP_SERVER_CARD_MEDIA_TYPE,
     mcpServerCardSchema: MCP_SERVER_CARD_SCHEMA,

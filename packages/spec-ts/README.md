@@ -20,6 +20,10 @@ for (const outcome of outcomes) {
 }
 ```
 
+## OAuth discovery
+
+`MCP_OAUTH_PATH` gives the well-known path prefix for MCP protected resource metadata.
+
 ## Access
 
 Use `isAccess` to check the shape of an access expression. `accessScopes` visits its scope names in order and skips `public`.

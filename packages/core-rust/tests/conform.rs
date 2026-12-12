@@ -182,6 +182,7 @@ fn through_mcp_over_http_with_the_handshake_poll_and_webhook_delivery() {
     let server = Server::start(&["--webhook-ca", &cert, "--allowed-origin", ALLOWED_ORIGIN]);
     let mcp = format!("{}/mcp", server.url);
     let mcp_lease = format!("{}/mcp-lease", server.url);
+    let oauth = format!("{}/oauth-mcp", server.url);
     let mcp_text_only = format!("{}/mcp-text-only", server.url);
     let lease_ms = POLL_LEASE_MS.to_string();
     let (poll, webhook_limits) = (poll_flags(), webhook_limit_flags());
@@ -191,6 +192,8 @@ fn through_mcp_over_http_with_the_handshake_poll_and_webhook_delivery() {
         "--mcp-handshake",
         "--allowed-origin",
         ALLOWED_ORIGIN,
+        "--mcp-oauth",
+        &oauth,
         "--mcp-text-only",
         &mcp_text_only,
     ];

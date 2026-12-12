@@ -243,6 +243,16 @@ Many MCP clients open the session with the `initialize` handshake of revision `2
 
 A translation layer in front of a server of revision `2026-07-28` can serve the handshake. It sends each request to the server as `server/discover`, `tools/list` or `tools/call`, and changes the result. It gives each request the [headers](#headers) that the server checks. For `tools/call`, it takes the input schema of the tool from `tools/list` of the server.
 
+## OAuth discovery
+
+A deployment can configure [RFC 9728 protected resource metadata](https://www.rfc-editor.org/rfc/rfc9728) for MCP over HTTP. Give the public HTTPS resource identifier and one or more HTTPS authorization server issuer identifiers. Use URLs without credentials, query or fragment. If the Server Card is on, its remote URL MUST agree with the resource.
+
+Route `/.well-known/oauth-protected-resource` and the same path followed by the resource path to the MCP handler. For example, the resource `https://example.org/mcp` has metadata at `https://example.org/.well-known/oauth-protected-resource/mcp`. Before authentication, GET returns JSON with `resource`, `authorization_servers` and, when present, `scopes_supported`. OPTIONS returns 204. Both answers allow GET from any origin without credentials.
+
+The server lists only declared scopes that a capability or event of this target uses, in catalog order. On HTTP 401 it gives a Bearer challenge with `resource_metadata` set to the path-specific metadata URL. For a named operation it adds the space-separated scopes of its access expression. It omits `scope` for public operations, requests without a known name and expressions with `any`, because a list cannot express alternatives.
+
+Discovery does not authenticate a caller. The application checks the credentials in its request context. An MCP tool failure is still a tool result.
+
 ## Server Card
 
 A server through HTTP serves an MCP Server Card: a JSON document that tells a client how to connect to the server before it connects. The [Server Card extension](https://github.com/modelcontextprotocol/ext-server-card), `io.modelcontextprotocol/server-card`, gives the form of the card, at commit `28db12c` of its repository. An implementation SHOULD serve the card unless the deployment turns it off, and SHOULD let the deployment turn it off. So a client cannot expect a card from each server.

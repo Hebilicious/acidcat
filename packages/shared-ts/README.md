@@ -14,6 +14,10 @@ The package is in the npm group of `linked-versions` in [`release-please-config.
 
 `moon run npm-install` installs the packed npm packages into a new project, and fails when an installed file names this package, or when a file cannot be imported or type-checked there.
 
+## OAuth discovery
+
+The two TypeScript cores share the MCP metadata handler and challenge builder in `mcp-oauth`.
+
 ## Access
 
 The two TypeScript cores use `authorization` to evaluate access and run guards. Each session owns its cache.

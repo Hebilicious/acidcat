@@ -22,6 +22,10 @@ acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-he
   [--webhook-other-principal <name>] [--webhook-min-ttl-ms <ms>] [--webhook-max-ttl-ms <ms>] [--webhook-max-subscriptions <n>]
 ```
 
+## OAuth discovery
+
+Run `acid-cat conform --mcp-oauth http://localhost:8787/oauth-mcp` on the protected context fixture. The checks compare both discovery paths, the Server Card and the scopes in HTTP 401 challenges.
+
 ## Access
 
 Declare `scopes` in the catalog. Set `access` on each capability and event to `"public"`, a scope name or a nested `all` or `any` expression. Run `acid-cat check --strict` to find missing access and unknown scopes. Generate the `Scopes` contract with the core declarations.

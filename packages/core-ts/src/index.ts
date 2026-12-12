@@ -43,7 +43,7 @@ export type {
 export { skillFromFrontmatter as defineSkill } from "@acid-cat/shared-ts/skills";
 export type { Skill, SkillFiles, SkillFrontmatter, Skills } from "@acid-cat/shared-ts/skills";
 export { mcpHandler } from "./mcp.ts";
-export type { McpAttachmentsOptions, McpHandler, McpOptions, McpSettings } from "./mcp.ts";
+export type { McpAttachmentsOptions, McpOAuth, McpHandler, McpOptions, McpSettings } from "./mcp.ts";
 export type { PollOptions } from "./mcp-poll.ts";
 export type { JsonRpcError, OpenSession, OwnSession, RpcAnswer, WebhookDelivery } from "./mcp-events.ts";
 export { systemClock } from "./clock.ts";

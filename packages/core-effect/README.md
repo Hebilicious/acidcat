@@ -11,6 +11,10 @@ pnpm add @effect/platform-node  # only for NodeCli and NodeMcp, from @acid-cat/c
 
 `effect` (version 4) and `@effect/platform-node` are peer dependencies, so the application and the core share one Effect.
 
+## OAuth discovery
+
+Set `oauth: { resource, authorizationServers }` on the MCP HTTP surface. Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-known/oauth-protected-resource` and that path followed by the resource path to the same MCP handler. Check credentials in the request context. The handler serves public metadata and adds a Bearer challenge to 401 responses. It gets scopes from catalog access.
+
 ## Scopes and guards
 
 Give `App.make` the generated `Scopes<Context.Context<Services>>` as `resolveScopes`. Set `guards` to a map from id to an array of checks. Each check reads the session services and returns a `CallFailure` or `undefined`.

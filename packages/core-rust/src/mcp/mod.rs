@@ -4,6 +4,7 @@
 mod card;
 mod headers;
 mod http;
+mod oauth;
 mod poll;
 mod skills;
 mod stdio;
@@ -127,6 +128,7 @@ pub(crate) async fn read_attachment_resource(
 
 pub use card::ServerCard;
 pub use http::{McpOptions, McpSurface, Principal};
+pub use oauth::OAuth;
 pub use poll::PollOptions;
 pub use stdio::{McpStdioOptions, run_stdio, serve_stdio};
 pub use webhook::{Allow, WebhookOptions};

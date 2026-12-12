@@ -22,6 +22,10 @@ The [Examples](https://acidcat.hebilicious.workers.dev/examples/) pages of the s
 
 Run the commands below from `examples/aircon` unless a section says otherwise. Build the Rust program once with `cargo build --manifest-path core-rust/Cargo.toml` before you use `core-rust/target/debug/aircon`, and build the Go program once with `(cd core-go && go build -o .out/aircon .)` before you use `core-go/.out/aircon`.
 
+## OAuth discovery
+
+Pass `oauth: { resource: "https://aircon.example.org/capabilities/mcp", authorizationServers: ["https://auth.example.org"] }` to `mcpApi`. The example routes public metadata to the capability surface. The `admin` scope comes from the catalog.
+
 ## Access
 
 With `AIRCON_ADMIN_TOKEN` set, the `admin` scope protects `aircon.schedule.set` and `aircon.status.changed`. The power tool stays visible. Its guard checks the caller on each call and the handler limits power changes.

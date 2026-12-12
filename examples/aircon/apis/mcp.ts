@@ -12,7 +12,7 @@ import {
   modeSet,
   powerSet,
   readingsList,
-  RequestAuth,
+  requestAuthLayer,
   requestPrincipal,
   statusGet,
   temperatureSet,
@@ -114,6 +114,7 @@ const makeHandlers = (store: Session.AttachmentStore) =>
   );
 
 export interface McpApiOptions {
+  readonly oauth?: Mcp.McpOAuth | undefined;
   readonly allowedOrigins?: readonly string[] | undefined;
   readonly adminToken?: string | undefined;
   readonly powerLimit?: number | undefined;
@@ -123,17 +124,8 @@ export function mcpApi(options: McpApiOptions = {}) {
   const allowedOrigins = [...(options.allowedOrigins ?? [])];
   const built = Effect.runSync(Effect.scoped(Layer.build(makeUnitLayer({ adminToken: options.adminToken, powerLimit: options.powerLimit }))));
   const unit = Layer.succeedContext(built);
-  const requestAuth = Layer.effect(
-    RequestAuth,
-    Remote.IncomingRequest.use((request) =>
-      Effect.sync(() => {
-        const auth = request.headers.get("Authorization") ?? "";
-        return { role: auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : undefined };
-      }),
-    ),
-  );
   const principal = requestPrincipal(options.adminToken);
-  const perRequestLayer = Layer.merge(unit, requestAuth);
+  const perRequestLayer = Layer.merge(unit, requestAuthLayer);
   const store = Session.memoryAttachmentStore();
 
   const server = McpServer.toolkit(AirconTools).pipe(
@@ -158,7 +150,7 @@ export function mcpApi(options: McpApiOptions = {}) {
       if (requestId !== null) headers.set("X-Request-Id", requestId);
     });
   const withEvents = Mcp.withEvents(aircon, unit, application.handler, { allowedOrigins, serverCard, onResponse: decorate });
-  const surface = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp", serverCard, services: "per-request", principal, onResponse: decorate, attachments: { store } });
+  const surface = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp", oauth: options.oauth, serverCard, services: "per-request", principal, onResponse: decorate, attachments: { store } });
   const textOnly = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-text", serverCard, textOnly: true, services: "per-request", principal, onResponse: decorate, attachments: { store } });
   // For clients that still open the session with the `initialize` handshake of revision 2025-11-25 or 2025-06-18.
   const beforeHandshake = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard, services: "per-request", principal, onResponse: decorate, attachments: { store } });
@@ -169,7 +161,7 @@ export function mcpApi(options: McpApiOptions = {}) {
       const path = new URL(request.url).pathname;
       if (path === "/capabilities/mcp-legacy" || path.startsWith("/capabilities/mcp-legacy/")) return legacy(request);
       if (path === "/capabilities/mcp-text" || path.startsWith("/capabilities/mcp-text/")) return textOnly(request);
-      return path.startsWith("/capabilities/") ? surface(request) : withEvents(request);
+      return path.startsWith("/.well-known/oauth-protected-resource") || path.startsWith("/capabilities/") ? surface(request) : withEvents(request);
     },
     statusListeners: () => SubscriptionRef.getUnsafe(Context.get(built, Unit).statusListeners),
     dispose: async () => {

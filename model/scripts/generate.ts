@@ -385,6 +385,7 @@ const mcpSkillNotFound = string(field(facts, "mcpSkillNotFound"));
 const mcpMissingUri = string(field(facts, "mcpMissingUri"));
 const mcpHeartbeatMinMs = integer(field(facts, "mcpHeartbeatMinMs"));
 const mcpHeartbeatMaxMs = integer(field(facts, "mcpHeartbeatMaxMs"));
+const mcpOAuthPath = string(field(facts, "mcpOAuthPath"));
 const mcpServerCardPath = string(field(facts, "mcpServerCardPath"));
 const mcpServerCardMediaType = string(field(facts, "mcpServerCardMediaType"));
 const mcpServerCardSchema = string(field(facts, "mcpServerCardSchema"));
@@ -867,6 +868,7 @@ const specFacts = [
   "",
   `export const MCP_HEARTBEAT_MAX_MS = ${mcpHeartbeatMaxMs};`,
   "",
+  `export const MCP_OAUTH_PATH = ${JSON.stringify(mcpOAuthPath)};`,
   `export const MCP_SERVER_CARD_PATH = ${JSON.stringify(mcpServerCardPath)};`,
   "",
   `export const MCP_SERVER_CARD_MEDIA_TYPE = ${JSON.stringify(mcpServerCardMediaType)};`,
@@ -1087,6 +1089,7 @@ const rustFacts = [
   rustConst("MCP_MISSING_URI", "&str", rustString(mcpMissingUri)),
   rustConst("MCP_HEARTBEAT_MIN_MS", "u64", String(mcpHeartbeatMinMs)),
   rustConst("MCP_HEARTBEAT_MAX_MS", "u64", String(mcpHeartbeatMaxMs)),
+  rustConst("MCP_OAUTH_PATH", "&str", rustString(mcpOAuthPath)),
   rustConst("MCP_SERVER_CARD_PATH", "&str", rustString(mcpServerCardPath)),
   rustConst("MCP_SERVER_CARD_MEDIA_TYPE", "&str", rustString(mcpServerCardMediaType)),
   rustConst("MCP_SERVER_CARD_SCHEMA", "&str", rustString(mcpServerCardSchema)),
@@ -1293,6 +1296,7 @@ const goFacts = [
     ["MCPMissingURI", goString(mcpMissingUri)],
     ["MCPHeartbeatMinMs", String(mcpHeartbeatMinMs)],
     ["MCPHeartbeatMaxMs", String(mcpHeartbeatMaxMs)],
+    ["MCPOAuthPath", goString(mcpOAuthPath)],
     ["MCPServerCardPath", goString(mcpServerCardPath)],
     ["MCPServerCardMediaType", goString(mcpServerCardMediaType)],
     ["MCPServerCardSchema", goString(mcpServerCardSchema)],

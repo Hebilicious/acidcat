@@ -57,6 +57,8 @@ fn skills_dir() -> PathBuf {
 fn context_fixture() -> Arc<Application<RequestContext>> {
     App::new()
         .title("AcidCat per-request context fixture")
+        .scopes(["context:read", "unused"])
+        .scope("context:read", |_| Ok(()))
         .target("mcp", ["mcp"])
         .target("api", ["http", "capnp"])
         .capability(
@@ -65,6 +67,7 @@ fn context_fixture() -> Arc<Application<RequestContext>> {
                 "Return the caller, target, and per-request context counts.",
             )
             .audience(["mcp", "api"])
+            .access(json!({"all":["public","context:read"]}))
             .read_only()
             .output::<ContextOutput>()
             .run(|(), call| async move {
@@ -83,6 +86,7 @@ fn context_fixture() -> Arc<Application<RequestContext>> {
                 "Give one occurrence with the caller and the target of the subscription, then end.",
             )
             .audience(["mcp", "api"])
+            .access("public")
             .payload::<ContextPayload>()
             .subscribe(|(), subscription| {
                 let payload = ContextPayload {
@@ -229,6 +233,17 @@ async fn main() {
                     ..HttpOptions::default()
                 },
             );
+            let oauth_mcp = Arc::new(McpSurface::with_request_context(
+                context_app.clone(),
+                request_context_factory(),
+                McpOptions {
+                    oauth: Some(acid_cat_core::mcp::OAuth {
+                        resource: "https://mcp.example.org/oauth-mcp".into(),
+                        authorization_servers: vec!["https://auth.example.org".into()],
+                    }),
+                    ..McpOptions::new("fixture", "0.0.0")
+                },
+            ));
             let context_mcp = McpSurface::with_request_context(
                 context_app,
                 request_context_factory(),
@@ -249,6 +264,8 @@ async fn main() {
                 ("/cli".into(), Arc::new(cli)),
                 ("/context-api".into(), Arc::new(context_api)),
                 ("/context-mcp".into(), Arc::new(context_mcp)),
+                ("/oauth-mcp".into(), oauth_mcp.clone()),
+                ("/.well-known/oauth-protected-resource".into(), oauth_mcp),
                 ("/mcp".into(), Arc::new(mcp)),
                 ("/mcp-lease".into(), Arc::new(mcp_lease)),
                 ("/mcp-text-only".into(), Arc::new(mcp_text_only)),
