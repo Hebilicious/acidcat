@@ -94,11 +94,9 @@ async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", toke
 
 test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients against all four cores over TCP, Unix, and WebSocket", { timeout: 120_000 }, async () => {
   const workDir = mkdtempSync(join(tmpdir(), "acidcat-capnp-interop-"));
-  const goBin = join(workDir, "go-fixture");
+  const goBin = join(ROOT, "packages/core-suite/.out/go-fixture");
 
   try {
-    await execFileAsync("go", ["-C", join(ROOT, "packages/core-go"), "build", "-o", goBin, "./cmd/fixture"], { timeout: 60_000 });
-    await execFileAsync("cargo", ["build", "--locked", "--manifest-path", join(ROOT, "packages/core-rust/Cargo.toml"), "--example", "fixture"], { timeout: 120_000 });
     const rustBin = join(ROOT, "packages/core-rust/target/debug/examples/fixture");
 
     const tsCtx = tsFixtureOptions();
