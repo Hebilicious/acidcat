@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { httpStatus } from "@acid-cat/spec-ts";
+import { checkHttpRefresh } from "../../../test-support/http-refresh.ts";
 
 import { z } from "zod";
 
@@ -518,6 +520,11 @@ test("mixed-visibility target returns 401/403/429 per capability without blockin
   assert.equal("kind" in unauth && unauth.kind, "unauthenticated");
   assert.equal(lastStatus, 401);
   assert.equal(lastHeaders.get("WWW-Authenticate"), 'Bearer realm="api"');
+
+  await checkHttpRefresh(async (id, options) => {
+    const refreshing = httpClient(`${server.url}/api`, options);
+    return httpStatus(await refreshing.invoke(id, {}));
+  });
 
   token = "user";
   assert.deepEqual(await client.invoke("mixed.me", {}), { ok: true, value: { ok: true } });

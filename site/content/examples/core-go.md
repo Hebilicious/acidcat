@@ -31,6 +31,10 @@ See [Serve with the Go core](/docs/guides/serve-with-core-go/).
 
 The Cap'n Proto tests also use the generated `ApiService` directly. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeDirect` in the server and dial options.
 
+## HTTP client credential refresh
+
+The HTTP example test calls `aircon.schedule.set` without a token. Its `onUnauthorized` hook checks the capability id and supplies the test credentials through dynamic headers. The client sees 401 and then 200 for the same schedule.
+
 ## Scopes and guards
 
 With `AIRCON_ADMIN_TOKEN` set, the `admin` scope protects `aircon.schedule.set` and `aircon.status.changed`. The power tool stays visible. Its guard checks the caller on each call and the handler limits power changes.

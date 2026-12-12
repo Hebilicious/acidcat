@@ -16,6 +16,10 @@ sidebar:
 
 `effect` (version 4) and `@effect/platform-node` are peer dependencies, so the application and the core share one Effect.
 
+## HTTP client credential refresh
+
+Pass `headers` and `onUnauthorized: (id) => id === "auth.renew" ? Effect.succeed(false) : renew` to `Http.client`. The `renew` effect updates the token that the headers effect reads. The hook gets the capability id after a 401. Return false for sign-in and renewal calls. Otherwise refresh the credentials and return true to retry once with the same input. The client reads the headers again. A second 401 ends the call. If concurrent calls share credentials, the hook can wait for the same renewal.
+
 ## Browser credentials
 
 Pass `cors: { credentials: true, exposeHeaders: ["X-Request-Id"] }` in the HTTP or MCP server options. Allow only trusted origins. Enable credentials for browser requests that use cookies. Set the exposed header names to the ones the page reads. If you omit the list, the server exposes the standard AcidCat headers with credentials and `*` without them.

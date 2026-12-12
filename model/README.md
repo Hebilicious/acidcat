@@ -30,6 +30,7 @@ To change a rule:
 
 The case tests:
 
+- `http-refresh.qnt` gives the expected hook count and HTTP status sequence for each credential refresh case. All four clients use the cases in [http-refresh.json](../test-support/http-refresh.json).
 - `access-cases.qnt` checks nested `all` and `any` decisions. The TypeScript, Rust and Go evaluators check the result and the number of resolver calls for every combination.
 
 - The two TypeScript cores take the output rules from `@acid-cat/shared-ts`, the private package of the shared TypeScript code. `packages/shared-ts/test/cli-output-cases.test.ts` runs the `cli-output` cases against these functions, the result cases against `cliOutputKind` and `cliWritten` of `@acid-cat/spec-ts`, the input cases against `cliStandardInput` of `@acid-cat/spec-ts`, and the paging and page cases against `cliPages`, `cliFirstPage` and `cliAfterPage` of `@acid-cat/spec-ts`, which both cores use.

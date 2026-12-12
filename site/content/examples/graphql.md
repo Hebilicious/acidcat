@@ -21,6 +21,10 @@ Follow the changes in one terminal, and change the unit in another:
 
 <CodeExplorer open="apis/graphql.ts" />
 
+## HTTP client credential refresh
+
+The HTTP example test calls `aircon.schedule.set` without a token. Its `onUnauthorized` hook checks the capability id and supplies the test credentials through dynamic headers. The client sees 401 and then 200 for the same schedule.
+
 ## Browser credentials
 
 Pass `cors: { credentials: true, exposeHeaders: ["X-Request-Id"] }` with `allowedOrigins` to the API. The browser can then send cookies and read the request ID on the AcidCat surface.

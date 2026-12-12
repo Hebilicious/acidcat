@@ -45,6 +45,7 @@ pub enum EventTransport {
 }
 
 type DynamicHeadersFn = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
+type UnauthorizedHook = Arc<dyn Fn(String) -> BoxFuture<'static, bool> + Send + Sync>;
 type ClientResponseHook = Arc<dyn Fn(StatusCode, &HeaderMap) + Send + Sync>;
 
 /// A client of an HTTP surface at a base URL, for example `http://pi.local:8080/api`. Clones share the settings and
@@ -55,6 +56,7 @@ pub struct HttpClient {
     headers: Vec<(HeaderName, HeaderValue)>,
     dynamic_headers: Option<DynamicHeadersFn>,
     on_response: Option<ClientResponseHook>,
+    on_unauthorized: Option<UnauthorizedHook>,
     trusted_certificates: Vec<String>,
     tls: Arc<rustls::ClientConfig>,
     unix_socket: Option<std::path::PathBuf>,
@@ -105,6 +107,7 @@ impl HttpClient {
             headers: Vec::new(),
             dynamic_headers: None,
             on_response: None,
+            on_unauthorized: None,
             trusted_certificates: Vec::new(),
             tls: Arc::new(crate::client::tls_config(&[])),
             unix_socket: None,
@@ -137,6 +140,15 @@ impl HttpClient {
         F: Fn() -> Vec<(String, String)> + Send + Sync + 'static,
     {
         self.dynamic_headers = Some(Arc::new(headers));
+        self
+    }
+
+    pub fn on_unauthorized<F, Fut>(mut self, hook: F) -> Self
+    where
+        F: Fn(String) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = bool> + Send + 'static,
+    {
+        self.on_unauthorized = Some(Arc::new(move |id| hook(id).boxed()));
         self
     }
 
@@ -213,15 +225,19 @@ impl HttpClient {
     /// Call a capability: `POST {base}/capabilities/{id}`. Drop the future to cancel the call: the client closes the
     /// request, and the server cancels the call.
     pub async fn invoke(&self, id: &str, input: &Value) -> Outcome {
-        let answer = match self
-            .send(
-                Method::POST,
-                &format!("/capabilities/{}", path_segment(id)),
-                Some(input.to_string()),
-                None,
-            )
-            .await
+        let path = format!("/capabilities/{}", path_segment(id));
+        let body = Bytes::from(input.to_string());
+        let attempt = || self.send(Method::POST, &path, Some(body.clone()), None);
+        let mut answer = attempt().await;
+        if let Ok(response) = &answer
+            && response.status() == StatusCode::UNAUTHORIZED
+            && let Some(refresh) = &self.on_unauthorized
+            && refresh(id.to_owned()).await
         {
+            drop(answer);
+            answer = attempt().await;
+        }
+        let answer = match answer {
             Ok(answer) => answer,
             Err(failure) => return Outcome::CallFailure(failure),
         };
@@ -257,7 +273,12 @@ impl HttpClient {
             None => format!("/events/{}", path_segment(id)),
         };
         let body = self
-            .open_sse(Method::POST, &path, Some(input.to_string()), cursor)
+            .open_sse(
+                Method::POST,
+                &path,
+                Some(Bytes::from(input.to_string())),
+                cursor,
+            )
             .await?;
         Ok(server_sent_events(body))
     }
@@ -266,7 +287,7 @@ impl HttpClient {
         &self,
         method: Method,
         path: &str,
-        body: Option<String>,
+        body: Option<Bytes>,
         last_event_id: Option<&str>,
     ) -> Result<Incoming, CallFailure> {
         let answer = self.send(method, path, body, last_event_id).await?;
@@ -334,7 +355,7 @@ impl HttpClient {
         &self,
         method: Method,
         path: &str,
-        body: Option<String>,
+        body: Option<Bytes>,
         last_event_id: Option<&str>,
     ) -> Result<http::Response<Incoming>, CallFailure> {
         let unreachable = || {
@@ -379,7 +400,7 @@ impl HttpClient {
             request = request.header(name, value);
         }
         let request = request
-            .body(Full::new(Bytes::from(body.unwrap_or_default())))
+            .body(Full::new(body.unwrap_or_default()))
             .map_err(|_| CallFailure::new(Kind::InvalidInput, "The request is not valid."))?;
         let answer = sender
             .send_request(request)

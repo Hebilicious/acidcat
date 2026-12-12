@@ -10,6 +10,7 @@ import {
   callFailure,
   HTTP_CAPABILITIES_STREAM_PATH,
   HTTP_CAPABILITY_STATE_SUFFIX,
+  HTTP_STATUS,
   isJsonObject,
   isOccurrence,
   parseCallFailure,
@@ -39,6 +40,7 @@ export interface HttpClientOptions {
    * before each request. The client never writes them in a message or an error.
    */
   readonly headers?: HttpClientHeaders | undefined;
+  readonly onUnauthorized?: ((id: string) => boolean | Promise<boolean>) | undefined;
   /** Inspect each HTTP response status and headers before the call returns. */
   readonly onResponse?: ((response: HttpClientResponse) => void | Promise<void>) | undefined;
   /** The function that sends the requests. The default is the global `fetch`. */
@@ -93,7 +95,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       : undefined;
   const notAnswering = () => callFailure("unavailable", `The server at ${base} does not answer.`);
 
-  async function request(method: "GET" | "POST", path: string, init: { readonly body?: unknown; readonly signal?: AbortSignal | undefined; readonly lastEventId?: string | undefined }): Promise<Response | CallFailure> {
+  async function request(method: "GET" | "POST", path: string, init: { readonly body?: string; readonly signal?: AbortSignal | undefined; readonly lastEventId?: string | undefined }): Promise<Response | CallFailure> {
     if (aborted(init.signal)) return cancelled();
     const requestHeaders = new Headers(staticHeaders);
     if (dynamicHeaders !== undefined) {
@@ -115,11 +117,8 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
         return callFailure("invalid-input", "The cursor cannot be sent in the header Last-Event-ID.");
       }
     }
-    let body: string | undefined;
-    if (method === "POST") {
-      requestHeaders.set("Content-Type", "application/json");
-      body = JSON.stringify(init.body ?? {});
-    }
+    const { body } = init;
+    if (method === "POST") requestHeaders.set("Content-Type", "application/json");
     let response: Response;
     try {
       response = await send(`${base}${path}`, { method, headers: requestHeaders, ...(body === undefined ? {} : { body }), ...(init.signal === undefined ? {} : { signal: init.signal }) });
@@ -194,7 +193,25 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       return openSse(response, observeOptions.signal, parseCapabilityUpdate);
     },
     async invoke(id, input, callOptions = {}) {
-      const response = await request("POST", `/capabilities/${encodeURIComponent(id)}`, { body: input, signal: callOptions.signal });
+      const { signal } = callOptions;
+      if (aborted(signal)) return cancelled();
+      const payload = JSON.stringify(input ?? {});
+      const attempt = () => request("POST", `/capabilities/${encodeURIComponent(id)}`, { body: payload, signal });
+      let response = await attempt();
+      if (response instanceof Response && response.status === HTTP_STATUS.unauthenticated && options.onUnauthorized && !aborted(signal)) {
+        let retry: boolean;
+        try {
+          retry = await options.onUnauthorized(id);
+        } catch {
+          await response.body?.cancel().catch(() => undefined);
+          return aborted(signal) ? cancelled() : callFailure("internal", "The authorization hook failed.");
+        }
+        if (retry || aborted(signal)) {
+          await response.body?.cancel().catch(() => undefined);
+          if (aborted(signal)) return cancelled();
+          response = await attempt();
+        }
+      }
       if (!(response instanceof Response)) return response;
       const answer = await read(response, callOptions.signal);
       if (!("status" in answer)) return answer;
@@ -208,7 +225,7 @@ export function httpClient(url: string, options: HttpClientOptions = {}): HttpCl
       if (wsPool !== undefined) return subscribeWebSocket(wsPool, id, input, subscribeOptions);
       const query = subscribeOptions.maxAgeMs === undefined ? "" : `?maxAgeMs=${encodeURIComponent(String(subscribeOptions.maxAgeMs))}`;
       const response = await request("POST", `/events/${encodeURIComponent(id)}${query}`, {
-        body: input,
+        body: JSON.stringify(input ?? {}),
         signal: subscribeOptions.signal,
         lastEventId: subscribeOptions.cursor,
       });

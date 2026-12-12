@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { checkHttpRefresh } from "../../../test-support/http-refresh.ts";
 
-import { callFailure } from "@acid-cat/spec-ts";
+import { callFailure, httpStatus } from "@acid-cat/spec-ts";
 import { Context, Effect, Exit, Layer, Ref, Schema, Scope, Stream } from "effect";
 
 import { App, Capability, Event, Http, Mcp, Remote, Session } from "../src/index.ts";
@@ -462,6 +463,15 @@ test("mixed-visibility target returns 401/403/429 per capability without blockin
   assert.equal("kind" in unauth && unauth.kind, "unauthenticated");
   assert.equal(lastStatus, 401);
   assert.equal(lastHeaders.get("WWW-Authenticate"), 'Bearer realm="api"');
+
+  await checkHttpRefresh(async (id, options) => {
+    const refreshing = Http.client(`${served.url}/api`, {
+      headers: () => Effect.sync(() => options.headers()),
+      onResponse: (response) => Effect.sync(() => options.onResponse(response)),
+      onUnauthorized: (name) => Effect.sync(() => options.onUnauthorized(name)),
+    });
+    return httpStatus(await Effect.runPromise(refreshing.invoke(id, {})));
+  });
 
   token = "user";
   assert.deepEqual(await Effect.runPromise(client.invoke("mixed.me", {})), { ok: true, value: { ok: true } });

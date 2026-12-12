@@ -36,6 +36,10 @@ The deployment chooses a base URL. All paths are relative to it.
 - **Rejected requests.** The surface uses 405, 403, 415, 413 and 400 for the problems in [Remote surfaces](README.md#remote-surfaces), in that order. The media type is `application/json`. The surface accepts requests that have no `Origin` header.
 - **CORS.** The surface follows the CORS rules of [Remote surfaces](README.md#remote-surfaces). On an `OPTIONS` preflight from an allowed origin, `Access-Control-Allow-Methods` is `GET, POST` (or `GET, POST, HEAD, DELETE` when [attachments](#attachments) are enabled), the default `Access-Control-Allow-Headers` when `Access-Control-Request-Headers` is absent is `Content-Type, Authorization, Last-Event-ID` (plus `X-Attachment-Name, X-Attachment-SHA256` when attachments are enabled), and `Access-Control-Expose-Headers` defaults to `*` without credentials. Normal responses from an allowed origin include `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers`, and `Vary: Origin`.
 
+## Credential refresh
+
+An HTTP client can accept a hook for a 401 response to `POST {base}/capabilities/{id}`. Pass the capability id to the hook so that it can skip the call that renews credentials. If the hook returns true, the client MUST send the same input once more with fresh request headers, unless the call was cancelled. Return the outcome of that attempt. Do not call the hook on the second response or on other status codes. If the hook is absent or returns false, process the original response. A response hook sees each attempt.
+
 ## Attachments
 
 When a deployment enables [attachments](../extensions/attachments.md) on the HTTP surface, it serves these routes relative to `{base}`:

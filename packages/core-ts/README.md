@@ -8,6 +8,10 @@ Use it if you want AcidCat without Effect. A capability is an async function, an
 pnpm add @acid-cat/core-ts
 ```
 
+## HTTP client credential refresh
+
+Use `httpClient(url, { headers: readHeaders, onUnauthorized: async (id) => id !== "auth.renew" && await renew() })`. Make `renew` update the token that `readHeaders` reads. The hook gets the capability id after a 401. Return false for sign-in and renewal calls. Otherwise refresh the credentials and return true to retry once with the same input. The client reads the headers again. A second 401 ends the call. If concurrent calls share credentials, the hook can wait for the same renewal.
+
 ## Browser credentials
 
 Pass `cors: { credentials: true, exposeHeaders: ["X-Request-Id"] }` in the HTTP or MCP server options. Allow only trusted origins. Enable credentials for browser requests that use cookies. Set the exposed header names to the ones the page reads. If you omit the list, the server exposes the standard AcidCat headers with credentials and `*` without them.
