@@ -324,6 +324,8 @@ let surface = HttpSurface::with_request_context(app, move |parts: &http::request
 - A definition with no input has `X = NoInput`, so `alias_with` is a type error for it.
 - `.untyped()` lets definitions with different inputs share one list.
 
+In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`.
+
 ### Output for people
 
 In the JSON form, a result, a failure and the output of `list` are one line of JSON when standard output is not a terminal, and have an indent of 2 on a terminal. `CliOptions::pretty` chooses the layout: with `None`, `run_cli` writes one line, and `cli_main` and `run_cli_process` choose from standard output.

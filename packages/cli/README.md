@@ -42,6 +42,8 @@ You get the JSON document only when the options are correct. With incorrect opti
 
 It also checks each alias in `options.cli` against the [alias rules](../../spec/surfaces/cli.md#aliases), its [positional arguments](../../spec/surfaces/cli.md#positional-arguments) included, each `x-mcp-header` member in an input schema against the [header annotation rules](../../spec/surfaces/mcp.md#header-annotations) of MCP, and `options.mcp` against the [skill rules](../../spec/surfaces/mcp.md#skills-of-a-target): the target has the surface `mcp`, and each skill name is valid and in the list one time. An error about `x-mcp-header` names the capability or the event, and the location of the member as a JSON pointer into the bundled input schema.
 
+A one-word alias can declare positional arguments even when a two-word alias starts with that word. The exact two-word alias takes precedence.
+
 The exit code is 1 with errors, and 0 otherwise. With `--strict`, warnings also give exit code 1.
 
 ## format

@@ -637,6 +637,8 @@ node cli.ts export status.json # the same call as: node cli.ts aircon status exp
 
 The specification gives the naming, group, prefix default, dispatch and positional argument rules. An alias that breaks one makes `Cli.command` throw at startup. Before `effect/cli` parses the arguments of an alias with positional arguments, the command line puts each positional value in the flag form `--name=value`, so `effect/cli` reads the values as the flags of the alias. `effect/cli` reads each argument that starts with `-` as a flag, so for each command, alias and `watch <id>`, the command line also joins a flag that takes a value and the next argument into `--name=value`: `--text -x` gives the value `-x`, as the specification tells. `Cli.runCommand` stops with a defect at startup when a flag of the default alias has the name of an `effect/cli` or application global flag.
 
+In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`.
+
 #### Output for a person
 
 The command line writes JSON. A result, a failure and the output of `list` are one line of JSON when standard output is not a terminal, and have an indent of 2 on a terminal. The layout follows the `Cli.Terminal` reference, also without the `output` option.

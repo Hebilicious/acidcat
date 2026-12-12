@@ -919,6 +919,9 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                                 ],
                                 "capability": "aircon.status.export"
                             },
+                            "export report": {
+                                "capability": "aircon.status.report"
+                            },
                             "fan": {
                                 "capability": "aircon.fan.set"
                             },

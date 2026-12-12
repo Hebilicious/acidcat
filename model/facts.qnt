@@ -286,7 +286,6 @@ module facts {
     ("argumentKind", "{where}: the alias {name} has the argument {argument}, which must be a string, an integer, a number, an enum of strings, or an array of these"),
     ("repeatedNotLast", "{where}: the alias {name} has the repeated argument {argument}, which is not the last argument"),
     ("optionalBeforeRequired", "{where}: the alias {name} has the optional argument {argument} before a required argument"),
-    ("groupArguments", "{where}: the alias {name} has arguments, but its group has two-word aliases"),
     ("defaultArguments", "{where}: the default alias {name} takes no arguments"),
     ("badDefault", "{where}: options.cli.default must be the name of a command alias"),
     ("defaultHasReservedFlag", "{where}: the default alias {name} has the flag {flag}, which is a flag of the command line"),

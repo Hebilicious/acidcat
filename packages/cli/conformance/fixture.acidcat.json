@@ -95,6 +95,21 @@
             "release": {
               "capability": "fixture.release"
             },
+            "review": {
+              "arguments": [
+                "label"
+              ],
+              "capability": "fixture.flags",
+              "input": {
+                "mode": "fast"
+              }
+            },
+            "review record": {
+              "arguments": [
+                "text"
+              ],
+              "capability": "fixture.echo"
+            },
             "say": {
               "capability": "fixture.echo"
             },

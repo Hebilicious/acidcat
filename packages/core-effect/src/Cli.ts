@@ -150,6 +150,7 @@ const OutputSettings = Context.Reference<Output | undefined>("@acid-cat/core-eff
 
 interface AliasEntry {
   readonly name: string;
+  readonly arguments: readonly string[];
   readonly usage: string;
   readonly help: string;
   readonly default: boolean;
@@ -762,6 +763,7 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     const schema = cliAliasInput(catalog, alias);
     const entry: AliasEntry = {
       name: alias.name,
+      arguments: alias.arguments ?? [],
       usage: cliAliasUsage(options.name, alias, schema),
       help: cliHelp(cliAliasUsage(options.name, alias, schema), described.description, schema),
       default: alias.name === defaultAlias?.name,

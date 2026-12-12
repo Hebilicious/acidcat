@@ -696,9 +696,9 @@ const CLI_WORD_ONLY = new RegExp(`^${CLI_WORD}$`);
  * The alias that the first arguments name, with the arguments after its name (spec/surfaces/cli.md#aliases), or the
  * words of an unknown command. `paths` are the paths of the commands of the capabilities. The arguments that start with
  * the path of a command name no alias. A word after an alias is an unknown command when the alias is a shared prefix,
- * or when it is a one-word alias whose group has two-word aliases.
+ * or when it is a one-word alias without positional arguments whose group has two-word aliases.
  */
-export function cliAliasOfArgs<Alias extends { readonly name: string }>(
+export function cliAliasOfArgs<Alias extends { readonly name: string; readonly arguments?: readonly string[] }>(
   aliases: readonly Alias[],
   paths: readonly (readonly string[])[],
   args: readonly string[],
@@ -714,7 +714,7 @@ export function cliAliasOfArgs<Alias extends { readonly name: string }>(
   const under = paths.filter((path) => path.length > words.length && words.every((word, index) => path[index] === word));
   if (under.some((path) => path[words.length] === next)) return undefined;
   const prefix = under.length > 0;
-  const group = twoWords === undefined && aliases.some(({ name }) => name.startsWith(`${first} `));
+  const group = twoWords === undefined && !named.arguments?.length && aliases.some(({ name }) => name.startsWith(`${first} `));
   if ((prefix || group) && next !== undefined && CLI_WORD_ONLY.test(next)) return { unknownCommand: [...words, next] };
   return { alias: named, rest: args.slice(words.length) };
 }
@@ -821,10 +821,6 @@ export function cliAliases(catalog: CatalogDocument, target: string): CliAliases
       ...(fixed === undefined ? {} : { input: fixed }),
       ...(isStrings(positional) && positional.length > 0 ? { arguments: positional } : {}),
     });
-  }
-  for (const alias of aliases) {
-    const grouped = !alias.name.startsWith("--") && !alias.name.includes(" ") && aliases.some((other) => other.name.startsWith(`${alias.name} `));
-    if (grouped && (alias.arguments ?? []).length > 0) errors.push(filled(ALIAS_MESSAGES.groupArguments, { where, name: alias.name }));
   }
 
   const named = settings.default;

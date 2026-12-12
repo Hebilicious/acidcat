@@ -32,6 +32,7 @@ export function airconCatalog(): Catalog {
             mcp: { capability: "aircon.mcp.serve" },
             export: { capability: "aircon.status.export", arguments: ["path"] },
             report: { capability: "aircon.status.report" },
+            "export report": { capability: "aircon.status.report" },
             restore: { capability: "aircon.status.restore" },
             readings: { capability: "aircon.readings.list" },
           },

@@ -255,8 +255,6 @@ pub(crate) const ARGUMENT_KIND_MESSAGE: &str = "{where}: the alias {name} has th
 pub(crate) const REPEATED_NOT_LAST_MESSAGE: &str = "{where}: the alias {name} has the repeated argument {argument}, which is not the last argument";
 pub(crate) const OPTIONAL_BEFORE_REQUIRED_MESSAGE: &str =
     "{where}: the alias {name} has the optional argument {argument} before a required argument";
-pub(crate) const GROUP_ARGUMENTS_MESSAGE: &str =
-    "{where}: the alias {name} has arguments, but its group has two-word aliases";
 pub(crate) const DEFAULT_ARGUMENTS_MESSAGE: &str =
     "{where}: the default alias {name} takes no arguments";
 pub(crate) const BAD_DEFAULT_MESSAGE: &str =
