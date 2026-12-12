@@ -79,6 +79,8 @@ runs:
       run: echo "version=$(sed -n 's/^moon = "\([^"]*\)"/\1/p' .prototools)" >> "$GITHUB_OUTPUT"
 
     - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
+      env:
+        PROTO_GITHUB_TOKEN: ${{ github.token }}
       with:
         auto-install: false
         cache: true
