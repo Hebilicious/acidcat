@@ -67,6 +67,8 @@ The first command writes `a`, two spaces, `b` and one line feed. The second writ
 
 The CLI uses the first available preference. Empty text is available. File and check reports omit `text`, so the CLI writes the full JSON report. An explicit `--view source` then fails with exit code 3. Run `fixture list` to discover the [views and preferences](/spec/surfaces/cli/#output-views). HTTP and MCP always keep the full result.
 
+Only commands with views reserve `--view` and `--json` for view selection. If an input has either name, [pass it in the JSON object for `call`](/spec/surfaces/cli/#output-views).
+
 ## MCP
 
 The MCP surface serves the catalog of a target as a Model Context Protocol server, through HTTP or through stdio. Each available capability is a tool with the id as its name. The tool gives the hints of the capability as `readOnlyHint`, `destructiveHint` and `idempotentHint`. A failure is a tool result with `isError: true`. Events use the MCP events extension, with push, poll and webhook delivery. A target can also serve **skills**, the instructions for agents that go with its tools, through the MCP Skills extension: the catalog names them in `options.mcp.skills`, and the application gives their files. Through HTTP, configuring allowed origins enables CORS preflight (`OPTIONS`) and `Access-Control-*` headers. When attachments are enabled, `resources/read` serves `attachment://<handle>` URIs. See the [MCP surface](/spec/surfaces/mcp/).

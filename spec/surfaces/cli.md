@@ -225,6 +225,10 @@ A call failure before the subscription starts has the exit code of the table in 
 
 A capability with [views](../catalog.md#output-views) accepts `--view NAME` or `--json` on its command, its aliases and `call`. The same rules apply to a forwarded call. Select from the complete validated value of one call. Do not call the handler again or test whether the output is a terminal to select a view.
 
+Declaring `views` reserves `--view` and `--json` for output selection on that capability, even without `preferredViews`. These flags take precedence over input flags with the same names. Commands without views keep their existing flag rules.
+
+The catalog permits top-level input properties named `view` and `json`. To pass them to a capability with views, give `call` a JSON object. For example, if `report.show` accepts both properties, `call report.show '{"view":"compact","json":false}' --json` passes both values to the handler and writes the complete result as JSON.
+
 1. With `--json`, write the whole value as JSON, even for a document output.
 2. With `--view NAME`, use only that view. Reject an unknown name, a missing name, repeated `--view` or the two flags together. If the selected path is absent, reject the selection. Each rejection is `invalid-input` (exit 3) with nothing on standard output.
 3. With neither flag, try the target’s `preferredViews` for this capability in order. Use the first path present in the value. An empty string, `false`, zero and JSON `null` are present. If every path is absent, write the whole value as JSON.
