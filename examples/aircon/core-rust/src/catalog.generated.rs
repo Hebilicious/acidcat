@@ -847,8 +847,7 @@ pub fn aircon_temperature_check<C>() -> acid_cat_core::Capability<C, AirconTempe
                 "passed",
                 "celsius"
             ],
-            "type": "object",
-            "x-acidcat-verdict": "passed"
+            "type": "object"
         }))
 }
 

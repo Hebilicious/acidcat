@@ -51,7 +51,7 @@ For a language surface, "the form that the surface defines" is the form of its m
 
 | Capability | Behavior |
 | --- | --- |
-| `fixture.check` | Gives `{ "passed": boolean, "path": path, "line": 1 }`. The verdict is positive for `good` and for `warning` without `strict: true`. Only the CLI accepts `strict`. For `invalid`, the handler gives line 0, which fails output validation |
+| `fixture.check` | Gives `{ "passed": boolean, "path": path, "line": 1 }`. For `good` and for `warning` without `strict: true`, `passed` is true. For `ordinary`, `passed` is false and the handler gives an ordinary value. For all other inputs the handler gives a negative verdict with `passed: false`. Only the CLI accepts `strict`. For `invalid`, the handler gives line 0, which fails output validation |
 | `fixture.echo` | Returns its input. Increments the `echo` count of `fixture.starts` when it starts. It is read-only |
 | `fixture.refuse` | Returns the failure `Refused` |
 | `fixture.crash` | Fails with a defect |

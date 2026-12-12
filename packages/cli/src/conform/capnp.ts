@@ -16,6 +16,7 @@ import {
   expectEqual,
   expectOccurrence,
   idsOf,
+  negativeReport,
   pageItems,
   sorted,
   startsOf,
@@ -135,6 +136,7 @@ export async function checkCapnp(options: CapnpConformOptions): Promise<Checks> 
     await withClient(async (client) => {
       const value = expectValue(await client.invoke("fixture.echo", { text: "hello-capnp" }), "fixture.echo");
       expectEqual(value, { text: "hello-capnp" }, "value");
+      expectEqual(await client.invoke("fixture.check", { path: "bad" }), { ok: true, value: negativeReport, verdict: "negative" }, "negative report");
     });
   });
 

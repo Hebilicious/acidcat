@@ -745,7 +745,7 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 				"fixture.check", "Check a file and report the line of the finding.",
 			).Audience(everywhere...).InputPropertyAudience("strict", "cli").
 				OutputSchema(map[string]any{
-					"type": "object", "x-acidcat-verdict": "passed",
+					"type":     "object",
 					"required": []any{"passed", "path", "line"},
 					"properties": map[string]any{
 						"passed": map[string]any{"type": "boolean"},
@@ -758,7 +758,11 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 					if in.Path == "invalid" {
 						line = 0
 					}
-					return checkReport{Path: in.Path, Passed: in.Path == "good" || in.Path == "warning" && !in.Strict, Line: line}, nil
+					report := checkReport{Path: in.Path, Passed: in.Path == "good" || in.Path == "warning" && !in.Strict, Line: line}
+					if !report.Passed && in.Path != "ordinary" {
+						return acidcat.Negative(report)
+					}
+					return report, nil
 				}),
 		)).
 		Capability(wrapCap(provider,

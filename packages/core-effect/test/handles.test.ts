@@ -26,6 +26,24 @@ const handleOf = (handles: ReadonlyMap<string, Handles.Handle>, id: string) => {
   return handle;
 };
 
+test("a promise call preserves the verdict after decoding the input", async () => {
+  const check = Capability.make({
+    id: "file.check",
+    description: "Check a file.",
+    audience: ["app"],
+    input: Schema.Struct({ line: Schema.NumberFromString }),
+    output: Schema.Struct({ line: Schema.Number }),
+    run: (report) => Effect.succeed(Capability.negative(report)),
+  });
+  const app = App.make({ targets: { app: { surfaces: ["typescript"] } }, capabilities: [check] });
+  const session = await Handles.open(app, Layer.empty, { target: "app" });
+  try {
+    assert.deepEqual(await session.call(check, { line: "3" }), { ok: true, value: { line: 3 }, verdict: "negative" });
+  } finally {
+    await session.dispose();
+  }
+});
+
 test("a handle reads its availability when it is asked, and follows it only while it has listeners", async () => {
   const switchRef = Effect.runSync(SubscriptionRef.make(position(true)));
   const turn = (on: boolean) => Effect.runSync(SubscriptionRef.set(switchRef, position(on)));

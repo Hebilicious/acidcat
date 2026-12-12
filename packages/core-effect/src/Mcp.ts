@@ -616,7 +616,7 @@ const toolFor = (
       tool,
       annotations,
       handle: (payload: unknown) =>
-        around(session.invoke(id, payload ?? {})).pipe(Effect.flatMap((outcome) => decodeToolResult(mcpToolResult(outcome, hasOutputSchema, capability.output, types)))),
+        around(session.invoke(id, payload ?? {})).pipe(Effect.flatMap((outcome) => decodeToolResult(mcpToolResult(outcome, hasOutputSchema)))),
     };
   });
 

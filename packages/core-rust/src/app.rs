@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use acid_cat_catalog as catalog;
 pub use acid_cat_catalog::Target;
-use futures::TryStreamExt;
 use futures::future::BoxFuture;
 use futures::stream::{BoxStream, Stream, StreamExt};
+use futures::{TryFutureExt, TryStreamExt};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -18,7 +18,9 @@ use tokio_util::sync::CancellationToken;
 use crate::attachments::CallAttachments;
 #[cfg(feature = "native")]
 use crate::cli::CliAliases;
-use crate::outcome::{Availability, CallFailure, Defect, Kind, NoFailure, RunError, RunResult};
+use crate::outcome::{
+    Availability, CallFailure, Defect, Kind, NoFailure, Outcome, RunError, RunResult, Verdict,
+};
 use crate::provider::{Provider, ProviderOf};
 use crate::schema::{FailureValidator, Validator, decode, schema_of, target_catalog};
 use crate::session::SubscribeOptions;
@@ -217,10 +219,7 @@ impl StateWatch {
 }
 
 pub(crate) type ErasedRun<C> = Arc<
-    dyn Fn(
-            Value,
-            Call<C>,
-        ) -> Result<BoxFuture<'static, Result<Result<Value, Value>, Defect>>, String>
+    dyn Fn(Value, Call<C>) -> Result<BoxFuture<'static, Result<Outcome, Defect>>, String>
         + Send
         + Sync,
 >;
@@ -522,6 +521,14 @@ where
         Run: Fn(I, Call<C>) -> Work + Send + Sync + 'static,
         Work: Future<Output = RunResult<O, F>> + Send + 'static,
     {
+        self.check(move |input, call| run(input, call).map_ok(Verdict::Positive))
+    }
+
+    pub fn check<Run, Work>(self, run: Run) -> CapabilityDefinition<C, X, O, F>
+    where
+        Run: Fn(I, Call<C>) -> Work + Send + Sync + 'static,
+        Work: Future<Output = RunResult<Verdict<O>, F>> + Send + 'static,
+    {
         let has_input = self.input.is_some();
         let has_output = self.output.is_some();
         let run: ErasedRun<C> = Arc::new(move |input: Value, call: Call<C>| {
@@ -530,9 +537,21 @@ where
             let work = run(input, call);
             Ok(Box::pin(async move {
                 match work.await {
-                    Ok(value) if has_output => Ok(Ok(serde_json::to_value(value)?)),
-                    Ok(_) => Ok(Ok(Value::Null)),
-                    Err(RunError::Failure(failure)) => Ok(Err(serde_json::to_value(failure)?)),
+                    Ok(verdict) => {
+                        let (value, negative) = match verdict {
+                            Verdict::Positive(value) => (value, false),
+                            Verdict::Negative(value) => (value, true),
+                        };
+                        let output = if has_output {
+                            serde_json::to_value(value)?
+                        } else {
+                            Value::Null
+                        };
+                        Ok(Outcome::reported(output, negative))
+                    }
+                    Err(RunError::Failure(failure)) => {
+                        Ok(Outcome::Failure(serde_json::to_value(failure)?))
+                    }
                     Err(RunError::CallFailure(failure)) => Err(failure.into()),
                     Err(RunError::Defect(defect)) => Err(defect),
                 }

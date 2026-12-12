@@ -876,8 +876,7 @@
           "passed",
           "celsius"
         ],
-        "type": "object",
-        "x-acidcat-verdict": "passed"
+        "type": "object"
       },
       "readOnly": true
     },

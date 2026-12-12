@@ -12,6 +12,20 @@ import { Provider } from "./Provider.ts";
 import type { Shape } from "./Provider.ts";
 import { CallFailed } from "./Session.ts";
 
+export class Negative<A> {
+  readonly #value: A;
+  constructor(value: A) {
+    this.#value = value;
+  }
+  get value(): A {
+    return this.#value;
+  }
+}
+
+type Report<A> = A | Negative<A>;
+
+export const negative = <A>(value: A): Negative<A> => new Negative(value);
+
 export type AnySchema = Schema.Codec<unknown, unknown, never, never>;
 
 /** The input that `run` gets when a capability has no input schema: the object that the client sent. */
@@ -96,12 +110,12 @@ export interface Capability<
    * The operation, with an input that is already decoded. A capability with no input schema ignores its input. A
    * `CallFailed` error ends the call with that call failure, with the same kind and message.
    */
-  readonly run: (input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>;
+  readonly run: (input: Input["Type"]) => Effect.Effect<Report<Output["Type"]>, Failure["Type"] | CallFailed, R>;
   /**
    * Decode an input that is not trusted with the input schema. The result is the call of `run` with the decoded input,
    * or the message of an input that does not decode. `make` builds it.
    */
-  readonly prepare: (input: unknown) => Effect.Effect<Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>, string>;
+  readonly prepare: (input: unknown) => Effect.Effect<Effect.Effect<Report<Output["Type"]>, Failure["Type"] | CallFailed, R>, string>;
   readonly pipeline: Pipeline<R>;
 }
 
@@ -172,8 +186,8 @@ export interface Target<
   readonly failures?: readonly Failure[] | undefined;
   readonly state?: { readonly schema: State } | undefined;
   readonly forwardedTo?: Effect.Effect<Shape, never, R> | undefined;
-  readonly run?: ((input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>) | undefined;
-  readonly prepare?: ((input: unknown) => Effect.Effect<Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>, string>) | undefined;
+  readonly run?: ((input: Input["Type"]) => Effect.Effect<Report<Output["Type"]>, Failure["Type"] | CallFailed, R>) | undefined;
+  readonly prepare?: ((input: unknown) => Effect.Effect<Effect.Effect<Report<Output["Type"]>, Failure["Type"] | CallFailed, R>, string>) | undefined;
 }
 
 export interface Declaration<Output extends AnySchema, Failure extends AnySchema, State extends AnySchema, Id extends string, RAvailability, RState> {
@@ -205,13 +219,13 @@ export interface WithInput<
   RState,
 > extends Declaration<Output, Failure, State, Id, RAvailability, RState> {
   readonly input: Input;
-  readonly run: (input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>;
+  readonly run: (input: Input["Type"]) => Effect.Effect<Report<Output["Type"]>, Failure["Type"] | CallFailed, R>;
 }
 
 export interface WithoutInput<Output extends AnySchema, Failure extends AnySchema, R, State extends AnySchema, Id extends string, RAvailability, RState>
   extends Declaration<Output, Failure, State, Id, RAvailability, RState> {
   readonly input?: undefined;
-  readonly run: (input: NoInput) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>;
+  readonly run: (input: NoInput) => Effect.Effect<Report<Output["Type"]>, Failure["Type"] | CallFailed, R>;
 }
 
 /** TypeScript does not narrow a union on a property whose type is a type parameter, so this check narrows it. */
@@ -280,9 +294,9 @@ export function make<
     calls: {
       readonly decode: (input: unknown) => Effect.Effect<In, string>;
       readonly check: (input: unknown) => Effect.Effect<In, string>;
-      readonly run: (input: In) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>;
+      readonly run: (input: In) => Effect.Effect<Report<Output["Type"]>, Failure["Type"] | CallFailed, R>;
     },
-    run: (input: Input["Type"]) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed, R>,
+    run: (input: Input["Type"]) => Effect.Effect<Report<Output["Type"]>, Failure["Type"] | CallFailed, R>,
   ): Capability<Input, Output, Failure, R | RAvailability | RState, State, Id> => ({
     ...declared,
     run,
@@ -331,7 +345,7 @@ export function forward<const D extends Forwarded, R>(declaration: D, provider?:
     const outcome = yield* (yield* source).invoke(declaration.id, declaration.input === undefined ? {} : input);
     if ("kind" in outcome) return yield* Effect.fail<PipelineError>({ _tag: "CallFailed", failure: outcome });
     if (!outcome.ok) return yield* Effect.fail<PipelineError>({ _tag: "Failure", error: outcome.error });
-    return outcome.value;
+    return outcome.verdict === "negative" ? negative(outcome.value) : outcome.value;
   });
   const invalid = (error: Schema.SchemaError): PipelineError => ({ _tag: "InvalidInput", message: describe(error.issue) });
   return derivedFrom(declaration, {
@@ -369,7 +383,10 @@ function pipeline<In, Value, Error, R, RState>(parts: {
         Effect.flatMap((input) =>
           parts.run(input).pipe(
             Effect.matchEffect({
-              onSuccess: (value) => Effect.mapError(encodeValue(value), () => disagrees),
+              onSuccess: (value) => {
+                const encoded = Effect.mapError(encodeValue(value instanceof Negative ? value.value : value), () => disagrees);
+                return value instanceof Negative ? Effect.map(encoded, negative) : encoded;
+              },
               onFailure: (error) =>
                 error instanceof CallFailed
                   ? Effect.fail(callFailed(error))

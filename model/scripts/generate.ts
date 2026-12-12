@@ -1384,7 +1384,7 @@ const accessCases = JSON.stringify({
 
 const outputs: readonly (readonly [string, string])[] = [
   ["test-support/verdict.json", JSON.stringify(list(field(verdictState, "cases")).map((item) => ({
-    marked: boolean(field(item, "marked")), passed: boolean(field(item, "passed")), negative: boolean(field(item, "negative")),
+    negative: boolean(field(item, "negative")), exitCode: integer(field(item, "exitCode")), isError: boolean(field(item, "isError")),
   })), null, 2) + "\n"],
   ["test-support/input-property-audience.json", JSON.stringify(list(field(audienceState, "cases")).map((item) => ({
     restricted: boolean(field(item, "restricted")), listed: boolean(field(item, "listed")), visible: boolean(field(item, "visible")),

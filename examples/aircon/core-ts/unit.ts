@@ -1,4 +1,4 @@
-import { AVAILABLE, callFailure, capabilitiesFor, defineApp, eventsFor, fail, ok, unavailable, whereMatches } from "@acid-cat/core-ts";
+import { AVAILABLE, callFailure, capabilitiesFor, defineApp, eventsFor, fail, negative, ok, unavailable, whereMatches } from "@acid-cat/core-ts";
 import type { App, Availability, Observable } from "@acid-cat/core-ts";
 
 import * as catalog from "./catalog.generated.ts";
@@ -175,7 +175,10 @@ export const modeSet = capability({
 
 export const temperatureCheck = capability({
   ...catalog.airconTemperatureCheck,
-  run: ({ celsius }) => ok({ passed: celsius >= 16 && celsius <= 31, celsius }),
+  run: ({ celsius }) => {
+    const report = { passed: celsius >= 16 && celsius <= 31, celsius };
+    return report.passed ? ok(report) : negative(report);
+  },
 });
 
 export const temperatureSet = capability({

@@ -62,6 +62,7 @@ import {
   mcpToolResult,
   objectInput,
   occurrenceOf,
+  negative,
   ok,
   targetCatalog,
   webMcpOutputSchema,
@@ -122,13 +123,11 @@ test("the model of diagnostic verdicts agrees with CLI and MCP", () => {
   const cases: unknown = JSON.parse(readFileSync(new URL("../../../test-support/verdict.json", import.meta.url), "utf8"));
   assert.ok(Array.isArray(cases) && cases.length > 0);
   for (const row of cases) {
-    assert.ok(isJsonObject(row) && typeof row.marked === "boolean" && typeof row.passed === "boolean" && typeof row.negative === "boolean");
-    const report = ok({ passed: row.passed });
-    const output = { type: "object", ...(row.marked ? { "x-acidcat-verdict": "passed" } : {}) };
-    const schema = { $ref: "#/$defs/Report", description: "Check result." };
-    const types = { Report: output };
-    assert.equal(cliExitCode(report, schema, types), row.negative ? 1 : 0);
-    assert.equal(mcpToolResult(report, false, schema, types).isError === true, row.negative);
+    assert.ok(isJsonObject(row) && typeof row.negative === "boolean" && typeof row.exitCode === "number" && typeof row.isError === "boolean");
+    const report = { diagnostics: ["unknown component"] };
+    const result = row.negative ? negative(report) : ok(report);
+    assert.equal(cliExitCode(result), row.exitCode);
+    assert.equal(mcpToolResult(result, false).isError === true, row.isError);
   }
 });
 
@@ -196,7 +195,7 @@ test("webMcpOutputSchema builds the bundled outcome envelope with value, optiona
   assert.deepEqual(webMcpOutputSchema({}, defs), {
     type: "object",
     oneOf: [
-      { type: "object", required: ["ok", "value"], properties: { ok: { const: true }, value: { type: "null" } }, additionalProperties: false },
+      { type: "object", required: ["ok", "value"], properties: { ok: { const: true }, verdict: { const: "negative" }, value: { type: "null" } }, additionalProperties: false },
       callFailureBranch,
     ],
   });
@@ -211,7 +210,7 @@ test("webMcpOutputSchema builds the bundled outcome envelope with value, optiona
     {
       type: "object",
       oneOf: [
-        { type: "object", required: ["ok", "value"], properties: { ok: { const: true }, value: { $ref: "#/$defs/Status" } }, additionalProperties: false },
+        { type: "object", required: ["ok", "value"], properties: { ok: { const: true }, verdict: { const: "negative" }, value: { $ref: "#/$defs/Status" } }, additionalProperties: false },
         {
           type: "object",
           required: ["ok", "error"],

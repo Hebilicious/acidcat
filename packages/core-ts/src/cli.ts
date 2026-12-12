@@ -230,17 +230,16 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     const tag = isJsonObject(failure) && typeof failure._tag === "string" ? failure._tag : undefined;
     await show(tag === undefined ? undefined : format?.failures.get(tag), failure);
   };
+  const outputKind = (id: string | undefined) => cliOutputKind(id === undefined ? undefined : ownMember(catalog.capabilities, id)?.output, types);
   const writeDocument = io.write ?? io.stdout;
   const print = async (outcome: Outcome<unknown, unknown>, id?: string): Promise<number> => {
-    const schema = id === undefined ? undefined : ownMember(catalog.capabilities, id)?.output;
-    const written = cliWritten(outcome, cliOutputKind(schema, types));
-    const code = cliExitCode(outcome, schema, types);
-    if (written === "nothing") return code;
+    const written = cliWritten(outcome, outputKind(id));
+    if (written === "nothing") return cliExitCode(outcome);
     if (written === "document" && !isCallFailure(outcome) && outcome.ok && typeof outcome.value === "string") writeDocument(outcome.value);
     else if (isCallFailure(outcome)) printFailure(outcome);
     else if (output === "human" && id !== undefined) await printHuman(id, outcome);
     else io.stdout(jsonText(outcome.ok ? outcome.value : outcome.error));
-    return code;
+    return cliExitCode(outcome);
   };
   const call = async (id: string, input: unknown): Promise<Outcome<unknown, unknown>> => {
     const capability = capabilityIn(catalog, id);
@@ -248,11 +247,13 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
     if (pages === undefined) return await session.invoke(id, input, { signal: io.signal });
     let request = cliFirstPage(pages, input);
     let gathered: readonly unknown[] = [];
+    let negative = false;
     for (;;) {
       const outcome = await session.invoke(id, request, { signal: io.signal });
       if (isCallFailure(outcome) || !outcome.ok) return outcome;
+      negative ||= outcome.verdict === "negative";
       const step = cliAfterPage(pages, input, gathered, outcome.value);
-      if ("last" in step) return { ok: true, value: step.last };
+      if ("last" in step) return { ok: true, value: step.last, ...(negative ? { verdict: "negative" } : {}) };
       ({ next: request, gathered } = step);
     }
   };
@@ -430,7 +431,7 @@ export async function runCli<Context>(app: App<Context>, options: CliOptions<Con
         jsonText([
           ...Object.entries(catalog.capabilities).map(([id, capability]) => {
             const usages = aliasUsages("capability", id);
-            const result = cliOutputKind(capability.output, types);
+            const result = outputKind(id);
             return {
               kind: "capability",
               id,

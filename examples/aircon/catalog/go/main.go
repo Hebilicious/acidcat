@@ -134,7 +134,7 @@ func airconCatalog() *catalog.Catalog {
 			ReadOnly:    true,
 			Input:       setting("celsius", schema{"type": "number"}),
 			Output: schema{
-				"type": "object", "x-acidcat-verdict": "passed", "required": []any{"passed", "celsius"},
+				"type": "object", "required": []any{"passed", "celsius"},
 				"properties": schema{"passed": schema{"type": "boolean"}, "celsius": schema{"type": "number"}},
 			},
 		}).

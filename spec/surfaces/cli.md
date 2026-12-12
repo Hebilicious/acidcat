@@ -244,7 +244,7 @@ When a capability with no output schema in the catalog of the program ends with 
 | `rate-limited` | Nothing | 8 |
 | `cancelled` | Nothing | 130 |
 
-The exit code for a verdict applies to the full command, each alias and `call`. Each form MUST write the report to standard output.
+The exit code for a verdict applies to the full command, each alias and `call`. Each form MUST write the report to standard output. If a command combines pages, a negative verdict on any page gives exit code 1 when all pages are values.
 
 ### Documents
 

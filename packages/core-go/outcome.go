@@ -88,8 +88,15 @@ const (
 type Outcome struct {
 	Kind        OutcomeKind
 	Value       any
+	Negative    bool
 	Failure     any
 	CallFailure *CallFailure
+}
+
+var negativeVerdict = errors.New("negative verdict")
+
+func Negative[O any](report O) (O, error) {
+	return report, negativeVerdict
 }
 
 func ValueOutcome(value any) Outcome {
@@ -107,7 +114,11 @@ func CallFailureOutcome(failure *CallFailure) Outcome {
 func (o Outcome) ToJSON() map[string]any {
 	switch o.Kind {
 	case OutcomeValue:
-		return map[string]any{"ok": true, "value": o.Value}
+		result := map[string]any{"ok": true, "value": o.Value}
+		if o.Negative {
+			result["verdict"] = "negative"
+		}
+		return result
 	case OutcomeFailure:
 		return map[string]any{"ok": false, "error": o.Failure}
 	case OutcomeCallFailure:

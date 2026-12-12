@@ -733,15 +733,6 @@ impl<C: Send + Sync + 'static> Session<C> {
                     inner.attachments.call_view(),
                 ),
             )
-            .map(|work| {
-                async move {
-                    work.await.map(|result| match result {
-                        Ok(value) => Outcome::Value(value),
-                        Err(failure) => Outcome::Failure(failure),
-                    })
-                }
-                .boxed()
-            })
         }));
         let work = match started {
             Ok(Ok(work)) => work,
@@ -774,6 +765,16 @@ impl<C: Send + Sync + 'static> Session<C> {
                 ended = work => ended,
             }
         };
+        let validate = |value: Value| match capability
+            .output
+            .as_ref()
+            .and_then(|validator| validator.issues(&value))
+        {
+            Some(issues) => Err(Defect::new(format!(
+                "The output does not agree with its schema: {issues}"
+            ))),
+            None => Ok(value),
+        };
         let checked = match ended {
             Err(panic) => Err(Defect::from_panic(panic)),
             Ok(Err(defect)) => match defect.call_failure() {
@@ -784,16 +785,8 @@ impl<C: Send + Sync + 'static> Session<C> {
                 Ok(outcome)
             }
             Ok(Ok(Outcome::CallFailure(failure))) => Ok(Outcome::CallFailure(failure)),
-            Ok(Ok(Outcome::Value(value))) => match capability
-                .output
-                .as_ref()
-                .and_then(|validator| validator.issues(&value))
-            {
-                Some(issues) => Err(Defect::new(format!(
-                    "The output does not agree with its schema: {issues}"
-                ))),
-                None => Ok(Outcome::Value(value)),
-            },
+            Ok(Ok(Outcome::Value(value))) => validate(value).map(Outcome::Value),
+            Ok(Ok(Outcome::Negative(value))) => validate(value).map(Outcome::Negative),
             Ok(Ok(Outcome::Failure(failure))) => {
                 let tag = failure
                     .get("_tag")

@@ -5,7 +5,7 @@ import type { AttachmentStore, ClientAttachments } from "@acid-cat/shared-ts/att
 import { isServedFrom } from "@acid-cat/shared-ts/forward";
 import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/shared-ts/handles";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
-import { AVAILABLE, CallFailureError, callFailure, inputPropertyAudienceFailure, isCallFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, sameAvailability, unavailable } from "@acid-cat/spec-ts";
+import { AVAILABLE, CallFailureError, callFailure, inputPropertyAudienceFailure, isCallFailure, MISSING_CAPABILITY_MESSAGE, negative, normalizeCallFailure, ok, sameAvailability, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, ListedCapability, Outcome, Result } from "@acid-cat/spec-ts";
 
 import { catalogOf } from "./app.ts";
@@ -968,15 +968,16 @@ async function checkResult(
   result: Result<unknown, unknown>,
 ): Promise<Result<unknown, unknown>> {
   if (result.ok) {
+    const value = result.verdict === "negative" ? negative : ok;
     if (capability.output === undefined) {
       if (result.value !== null && result.value !== undefined) {
         throw new Error("The output does not agree with its schema: expected null.");
       }
-      return { ok: true, value: null };
+      return value(null);
     }
     const checked = await capability.output["~standard"].validate(result.value);
     if (checked.issues !== undefined) throw new Error(`The output does not agree with its schema: ${checked.issues[0]?.message}`);
-    return { ok: true, value: checked.value };
+    return value(checked.value);
   }
   const { error } = result;
   const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : undefined;

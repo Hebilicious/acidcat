@@ -9,7 +9,7 @@ import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emit
 import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, FiberSet, Option, Queue, Ref, Result, Schema, Scope, Stream, SubscriptionRef } from "effect";
 
 import * as App from "./App.ts";
-import type * as Capability from "./Capability.ts";
+import * as Capability from "./Capability.ts";
 import * as Event from "./Event.ts";
 import { changesAfter, readable } from "./internal/changes.ts";
 import { describe } from "./internal/issues.ts";
@@ -156,6 +156,15 @@ export interface Session<R = never> extends Shape {
     capability: Capability.Target<Input, Output, Failure, R, State>,
     input: unknown,
   ) => Effect.Effect<Output["Type"], Failure["Type"] | CallFailed>;
+  readonly callOutcome: <
+    Input extends Capability.AnySchema = Schema.Codec<{}, never>,
+    Output extends Capability.AnySchema = typeof Schema.Null,
+    Failure extends Capability.AnySchema = typeof Schema.Never,
+    State extends Capability.AnySchema = typeof Schema.Never,
+  >(
+    capability: Capability.Target<Input, Output, Failure, R, State>,
+    input: unknown,
+  ) => Effect.Effect<Outcome<Output["Type"], Failure["Type"]>>;
   /** A typed call, as `call`, with an input that is already decoded. */
   readonly execute: <
     Input extends Capability.AnySchema = Schema.Codec<{}, never>,
@@ -435,11 +444,11 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       return entry.availability === undefined ? Effect.succeed(AVAILABLE) : SubscriptionRef.get(entry.availability);
     };
 
-    const call = <A, E>(program: Effect.Effect<A, E | CallFailed, R>, finishAfterCancel: boolean | undefined) =>
+    const call = <A, E>(program: Effect.Effect<A | Capability.Negative<A>, E | CallFailed, R>, finishAfterCancel: boolean | undefined) =>
       Effect.gen(function* () {
         const cancel = yield* Deferred.make<void>();
         const settled = program.pipe(
-          Effect.map((value): Outcome<A, E> => ({ ok: true, value })),
+          Effect.map((value): Outcome<A, E> => value instanceof Capability.Negative ? { ok: true, value: value.value, verdict: "negative" } : { ok: true, value }),
           Effect.catchIf(isCallFailed, (failed) => Effect.succeed<Outcome<A, E>>(normalizeCallFailure(failed))),
           Effect.provideService(Cancellation, Deferred.await(cancel)),
         );
@@ -519,7 +528,10 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       Effect.gen(function* () {
         const remote = yield* (yield* source).invoke(capability.id, capability.input === undefined ? {} : wireInput);
         if ("kind" in remote) return yield* new CallFailed(remote);
-        if (remote.ok) return yield* decodeForwardedOutput(capability.output, remote.value);
+        if (remote.ok) {
+          const value = yield* decodeForwardedOutput(capability.output, remote.value);
+          return remote.verdict === "negative" ? Capability.negative(value) : value;
+        }
         return yield* decodeForwardedFailure(capability.failures, remote.error);
       });
 
@@ -552,7 +564,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
 
     const execute: Session<R>["execute"] = (capability, input) => lift(outcome(capability, input));
 
-    function typedCall<
+    function callOutcome<
       Input extends Capability.AnySchema = Schema.Codec<{}, never>,
       Output extends Capability.AnySchema = typeof Schema.Null,
       Failure extends Capability.AnySchema = typeof Schema.Never,
@@ -560,23 +572,21 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
     >(
       capability: Capability.Target<Input, Output, Failure, R, State>,
       input: unknown,
-    ): Effect.Effect<Output["Type"], Failure["Type"] | CallFailed>;
-    function typedCall(
+    ): Effect.Effect<Outcome<Output["Type"], Failure["Type"]>>;
+    function callOutcome(
       capability: Capability.Forwarded & { readonly prepare?: ((input: unknown) => Effect.Effect<Effect.Effect<unknown, unknown, R>, string>) | undefined },
       input: unknown,
-    ): Effect.Effect<unknown, unknown> {
-      return lift(
-        perform(capability, input, (admitted) => {
-          if (admitted.forwardedTo !== undefined) {
-            const source = admitted.forwardedTo;
-            const validated = Schema.decodeUnknownEffect(capability.input ?? AnyObject)(input).pipe(Effect.mapError((error) => describe(error.issue)));
-            return Effect.as(validated, invokeForwarded(capability, source, input));
-          }
-          const prepare = capability.prepare;
-          if (prepare === undefined) return Effect.succeed(Effect.fail(new CallFailed(callFailure("internal", "The capability has no provider."))));
-          return prepare(input);
-        }),
-      );
+    ): Effect.Effect<Outcome<unknown, unknown>> {
+      return perform(capability, input, (admitted) => {
+        if (admitted.forwardedTo !== undefined) {
+          const source = admitted.forwardedTo;
+          const validated = Schema.decodeUnknownEffect(capability.input ?? AnyObject)(input).pipe(Effect.mapError((error) => describe(error.issue)));
+          return Effect.as(validated, invokeForwarded(capability, source, input));
+        }
+        const prepare = capability.prepare;
+        if (prepare === undefined) return Effect.succeed(Effect.fail(new CallFailed(callFailure("internal", "The capability has no provider."))));
+        return prepare(input);
+      });
     }
 
     const start = <P>(
@@ -792,7 +802,8 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       readState,
       observe,
       invoke,
-      call: typedCall,
+      call: (capability, input) => lift(callOutcome(capability, input)),
+      callOutcome,
       execute,
       outcome,
       subscribe,

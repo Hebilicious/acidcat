@@ -429,7 +429,9 @@ impl active_call::Server for ActiveCallServer {
         _params: active_call::WaitParams,
         mut results: active_call::WaitResults,
     ) -> Result<(), ::capnp::Error> {
-        write_outcome(results.get().init_outcome(), &self.outcome().await);
+        let outcome = self.outcome().await;
+        results.get().set_negative(outcome.is_negative());
+        write_outcome(results.get().init_outcome(), &outcome);
         Ok(())
     }
 
@@ -1565,7 +1567,7 @@ pub(crate) fn read_call_failure(src: proto::call_failure::Reader<'_>) -> CallFai
 
 pub(crate) fn write_outcome(mut dst: proto::outcome::Builder<'_>, outcome: &Outcome) {
     match outcome {
-        Outcome::Value(v) => match serde_json::to_vec(v) {
+        Outcome::Value(v) | Outcome::Negative(v) => match serde_json::to_vec(v) {
             Ok(bytes) => dst.set_value(&bytes),
             Err(_) => write_call_failure(
                 dst.init_call_failure(),

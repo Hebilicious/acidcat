@@ -341,8 +341,7 @@
           "path",
           "line"
         ],
-        "type": "object",
-        "x-acidcat-verdict": "passed"
+        "type": "object"
       },
       "inputPropertyAudience": {
         "strict": [

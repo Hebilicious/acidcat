@@ -126,7 +126,7 @@ export function airconCatalog(): Catalog {
       readOnly: true,
       input: { type: "object", required: ["celsius"], properties: { celsius: { type: "number" } } },
       output: {
-        type: "object", "x-acidcat-verdict": "passed", required: ["passed", "celsius"],
+        type: "object", required: ["passed", "celsius"],
         properties: { passed: { type: "boolean" }, celsius: { type: "number" } },
       },
     })

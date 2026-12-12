@@ -728,7 +728,7 @@ func AirconStatusRestore[C any]() *acidcat.Capability[C, AirconStatusRestoreInpu
 
 var schema19 = lazySchema("{\"properties\":{\"celsius\":{\"type\":\"number\"}},\"required\":[\"celsius\"],\"type\":\"object\"}")
 
-var schema20 = lazySchema("{\"properties\":{\"celsius\":{\"type\":\"number\"},\"passed\":{\"type\":\"boolean\"}},\"required\":[\"passed\",\"celsius\"],\"type\":\"object\",\"x-acidcat-verdict\":\"passed\"}")
+var schema20 = lazySchema("{\"properties\":{\"celsius\":{\"type\":\"number\"},\"passed\":{\"type\":\"boolean\"}},\"required\":[\"passed\",\"celsius\"],\"type\":\"object\"}")
 
 func AirconTemperatureCheck[C any]() *acidcat.Capability[C, AirconTemperatureCheckInput, AirconTemperatureCheckOutput, acidcat.NoFailure] {
 	return acidcat.NewCapability[C, AirconTemperatureCheckInput, AirconTemperatureCheckOutput, acidcat.NoFailure]("aircon.temperature.check", "Check whether the unit can use a target temperature.").

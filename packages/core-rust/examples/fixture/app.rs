@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use acid_cat_core::{
     App, Application, AttachmentPutInput, Availability, CallFailure, CapabilityDefinition, Defect,
-    Emitted, EventDefinition, FilterOp, Kind, Provider, Skill, Target, fail, fail_call,
+    Emitted, EventDefinition, FilterOp, Kind, Provider, Skill, Target, Verdict, fail, fail_call,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -310,7 +310,6 @@ struct Check {
 }
 
 #[derive(Serialize, JsonSchema)]
-#[schemars(extend("x-acidcat-verdict" = "passed"))]
 struct Report {
     passed: bool,
     path: String,
@@ -704,11 +703,16 @@ pub fn fixture_forwarded_to(
                 .input_property_audience("strict", ["cli"])
                 .input::<Check>()
                 .output::<Report>()
-                .run(|Check { path, strict }, _| async move {
-                    Ok(Report {
+                .check(|Check { path, strict }, _| async move {
+                    let report = Report {
                         passed: path == "good" || (path == "warning" && !strict.unwrap_or(false)),
                         line: if path == "invalid" { 0 } else { 1 },
                         path,
+                    };
+                    Ok(if report.passed || report.path == "ordinary" {
+                        Verdict::Positive(report)
+                    } else {
+                        Verdict::Negative(report)
                     })
                 }),
         )

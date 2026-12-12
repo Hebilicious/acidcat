@@ -186,7 +186,7 @@ fn aircon_catalog() -> Catalog {
             read_only: true,
             input: Some(setting("celsius", json!({ "type": "number" }))),
             output: Some(json!({
-                "type": "object", "x-acidcat-verdict": "passed", "required": ["passed", "celsius"],
+                "type": "object", "required": ["passed", "celsius"],
                 "properties": { "passed": { "type": "boolean" }, "celsius": { "type": "number" } }
             })),
             ..Capability::default()

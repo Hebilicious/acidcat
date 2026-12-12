@@ -36,7 +36,7 @@ Pass `oauth: { resource: "https://aircon.example.org/capabilities/mcp", authoriz
 
 ## Access
 
-Run `node core-ts/cli.ts aircon temperature check --celsius 40` to check a setting without changing the unit. The command writes `{"celsius":40,"passed":false}` and exits with code 1. For 16 through 31 °C it exits with code 0. The output schema names `passed` as the verdict. MCP returns the report and sets `isError` for an out-of-range temperature. HTTP returns the report as a value.
+Run `node core-ts/cli.ts aircon temperature check --celsius 40` to check a setting without changing the unit. The command writes `{"celsius":40,"passed":false}` and exits with code 1. For 16 through 31 °C it exits with code 0. The handler reports a negative verdict for a temperature outside that range. MCP returns the report and sets `isError` for an out-of-range temperature. HTTP returns the report as a value.
 
 The `inputPropertyAudience` of `aircon.schedule.set` lets the app, CLI and HTTP API set `hours`. MCP clients set only `days`. The unit uses the default hour 7 for them. The output includes the actual hours on every target.
 

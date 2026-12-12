@@ -345,7 +345,7 @@ func (c *Capability[C, I, O, F]) Run(fn func(ctx context.Context, input I, call 
 			attachments: attachments,
 		}
 		out, err := fn(ctx, typedInput, call)
-		if err != nil {
+		if err != nil && err != negativeVerdict {
 			var cf *CallFailure
 			if errors.As(err, &cf) {
 				copied := *cf
@@ -367,15 +367,16 @@ func (c *Capability[C, I, O, F]) Run(fn func(ctx context.Context, input I, call 
 			d = Defect{Err: err}
 			return Outcome{}, "", &d
 		}
-		if hasNoOutput {
-			return ValueOutcome(nil), "", nil
+		result := Outcome{Kind: OutcomeValue, Negative: err == negativeVerdict}
+		if !hasNoOutput {
+			rawOut, mErr := toJSONValue(out)
+			if mErr != nil {
+				d := Defect{Err: mErr}
+				return Outcome{}, "", &d
+			}
+			result.Value = rawOut
 		}
-		rawOut, mErr := toJSONValue(out)
-		if mErr != nil {
-			d := Defect{Err: mErr}
-			return Outcome{}, "", &d
-		}
-		return ValueOutcome(rawOut), "", nil
+		return result, "", nil
 	}
 	return &def
 }

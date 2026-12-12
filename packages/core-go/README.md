@@ -10,7 +10,7 @@ Use `.Audience("cli", "mcp").InputPropertyAudience("strict", "cli")` on a capabi
 
 ## Diagnostic reports
 
-Set `"x-acidcat-verdict": "passed"` in the object schema given to `.OutputSchema(...)`. Declare `passed` as a required boolean. Return the report and a nil error. If `passed` is false, the CLI writes the validated report to standard output and exits with code 1. MCP returns the report with `isError: true`. A Go caller receives the report as an `OutcomeValue`.
+Return `acidcat.Negative(report)` when the check finds a problem. For an ordinary result, return `report, nil`. The core validates the same output in both cases. For a negative verdict the CLI writes the report to standard output and exits with code 1. MCP returns the report with `isError: true`. A Go caller receives an `OutcomeValue` with `Negative` set to `true`.
 
 ## HTTP client credential refresh
 

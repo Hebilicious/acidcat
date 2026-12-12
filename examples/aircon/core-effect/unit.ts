@@ -138,7 +138,10 @@ export const modeSet = Capability.make({
 
 export const temperatureCheck = Capability.make({
   ...catalog.airconTemperatureCheck,
-  run: ({ celsius }) => Effect.succeed({ passed: celsius >= 16 && celsius <= 31, celsius }),
+  run: ({ celsius }) => {
+    const report = { passed: celsius >= 16 && celsius <= 31, celsius };
+    return Effect.succeed(report.passed ? report : Capability.negative(report));
+  },
 });
 
 export const temperatureSet = Capability.make({

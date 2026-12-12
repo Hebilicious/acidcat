@@ -1,11 +1,10 @@
 module verdict {
-  pure def negative(marked: bool, passed: bool): bool = marked and not(passed)
-  run ordinaryValueTest = assert(not(negative(false, false)))
-  run failedCheckTest = assert(negative(true, false))
-  var cases: List[{ marked: bool, passed: bool, negative: bool }]
-  action init = cases' = [false, true].foldl([], (acc, marked) =>
-    [false, true].foldl(acc, (rows, passed) => rows.append({
-      marked: marked, passed: passed, negative: negative(marked, passed),
-    })))
+  pure def exitCode(negative: bool): int = if (negative) 1 else 0
+  run ordinaryValueTest = assert(exitCode(false) == 0)
+  run failedCheckTest = assert(exitCode(true) == 1)
+  var cases: List[{ negative: bool, exitCode: int, isError: bool }]
+  action init = cases' = [false, true].foldl([], (rows, negative) => rows.append({
+    negative: negative, exitCode: exitCode(negative), isError: negative,
+  }))
   action step = cases' = cases
 }

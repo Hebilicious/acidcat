@@ -887,7 +887,7 @@ function checkAirconTemperatureCheckOutput(value: unknown, path: Path, issues: I
   }
   return issues.length === count;
 }
-export const AirconTemperatureCheckOutput = standard(checkAirconTemperatureCheckOutput, {"properties":{"celsius":{"type":"number"},"passed":{"type":"boolean"}},"required":["passed","celsius"],"type":"object","x-acidcat-verdict":"passed"});
+export const AirconTemperatureCheckOutput = standard(checkAirconTemperatureCheckOutput, {"properties":{"celsius":{"type":"number"},"passed":{"type":"boolean"}},"required":["passed","celsius"],"type":"object"});
 
 export type AirconTemperatureSetInput = { readonly "celsius": number };
 function checkAirconTemperatureSetInput(value: unknown, path: Path, issues: Issues): value is AirconTemperatureSetInput {

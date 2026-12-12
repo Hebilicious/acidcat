@@ -388,7 +388,11 @@ func airconApp() (*acidcat.App[*Unit], *cli.CLIOutput) {
 		Capability(statusGet).
 		Capability(
 			catalog.AirconTemperatureCheck[*Unit]().Run(func(_ context.Context, in catalog.AirconTemperatureCheckInput, _ *acidcat.Call[*Unit, acidcat.NoFailure]) (catalog.AirconTemperatureCheckOutput, error) {
-				return catalog.AirconTemperatureCheckOutput{Celsius: in.Celsius, Passed: in.Celsius >= 16 && in.Celsius <= 31}, nil
+				report := catalog.AirconTemperatureCheckOutput{Celsius: in.Celsius, Passed: in.Celsius >= 16 && in.Celsius <= 31}
+				if !report.Passed {
+					return acidcat.Negative(report)
+				}
+				return report, nil
 			}),
 		).
 		Capability(

@@ -179,23 +179,6 @@ JSON Schema counts a number with a zero fraction as an integer. A core MUST acce
 
 Each input, output, failure, state and payload schema, and each type in `$defs`, MUST be a JSON object. JSON Schema 2020-12 also accepts `true` and `false` as a schema. A catalog does not use them at these locations: write `{}` for a schema that accepts all values, and `{ "not": {} }` for a schema that accepts no value. A schema can contain boolean subschemas, for example `"additionalProperties": false` or `"items": true`.
 
-## Verdicts
-
-On a capability output, `x-acidcat-verdict` names the property that gives the [verdict](invocation.md#verdicts). Put it on the object schema itself, including when the output refers to a type in `$defs`. It MUST name a required top-level boolean property. Without this annotation, a boolean in the output has no effect on the outcome.
-
-```json
-{
-  "type": "object",
-  "x-acidcat-verdict": "passed",
-  "required": ["passed", "path", "line"],
-  "properties": {
-    "passed": { "type": "boolean" },
-    "path": { "type": "string" },
-    "line": { "type": "integer", "minimum": 1 }
-  }
-}
-```
-
 ## Types
 
 Put a type that you use in more than one location in `$defs`. Then refer to it by name:

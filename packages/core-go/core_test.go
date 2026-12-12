@@ -357,17 +357,21 @@ func TestVerdictModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cases []struct{ Marked, Passed, Negative bool }
+	var cases []struct{ Negative bool }
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range cases {
-		output := map[string]any{"type": "object"}
-		if item.Marked {
-			output["x-acidcat-verdict"] = "passed"
-		}
-		if NegativeVerdict(output, map[string]any{"passed": item.Passed}) != item.Negative {
-			t.Fatalf("unexpected verdict for %+v", item)
+		check := NewCapability[struct{}, NoInput, testTick, NoFailure]("unit.check", "Check the count.").
+			Run(func(context.Context, NoInput, *Call[struct{}, NoFailure]) (testTick, error) {
+				if item.Negative {
+					return Negative(testTick{N: 1})
+				}
+				return testTick{N: 1}, nil
+			})
+		out, _, defect := check.run(t.Context(), nil, struct{}{}, "app", nil, nil)
+		if defect != nil || out.Kind != OutcomeValue || out.Negative != item.Negative {
+			t.Fatalf("unexpected outcome for %+v: %+v, %v", item, out, defect)
 		}
 	}
 }

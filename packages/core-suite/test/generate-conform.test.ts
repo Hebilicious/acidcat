@@ -145,6 +145,7 @@ const TS_SERVER = `import {
   fail,
   httpHandler,
   memoryAttachmentStore,
+  negative,
   ok,
   unavailable,
   whereMatches,
@@ -321,7 +322,7 @@ const app = defineApp<Context>({
         throw new Error("secret internal detail");
       },
     }),
-    defineCapability({ ...catalog.fixtureCheck, run: (input) => ok(checkReport(input)) }),
+    defineCapability({ ...catalog.fixtureCheck, run: (input) => { const result = checkReport(input); return result.negative ? negative(result.report) : ok(result.report); } }),
     defineCapability({ ...catalog.fixtureDocument, run: ({ text }) => ok(text) }),
     capability({
       ...catalog.fixtureEcho,
@@ -537,7 +538,7 @@ const served = await Effect.runPromise(
           ...catalog.fixtureCrash,
           run: () => Effect.die(new Error("secret internal detail")),
         }),
-        Capability.make({ ...catalog.fixtureCheck, run: (input) => Effect.succeed(checkReport(input)) }),
+        Capability.make({ ...catalog.fixtureCheck, run: (input) => { const result = checkReport(input); return Effect.succeed(result.negative ? Capability.negative(result.report) : result.report); } }),
         Capability.make({ ...catalog.fixtureDocument, run: ({ text }) => Effect.succeed(text) }),
         Capability.make({
           ...catalog.fixtureEcho,
@@ -897,6 +898,9 @@ func main() {
 			out := catalog.FixtureCheckOutput{Path: in.Path, Passed: in.Path == "good" || (in.Path == "warning" && (in.Strict == nil || !*in.Strict)), Line: 1}
 			if in.Path == "invalid" {
 				out.Line = 0
+			}
+			if !out.Passed && in.Path != "ordinary" {
+				return acidcat.Negative(out)
 			}
 			return out, nil
 		})).

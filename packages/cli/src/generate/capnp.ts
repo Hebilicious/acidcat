@@ -771,7 +771,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       kind: "interface",
       name: callInterface,
       methods: [
-        { name: "wait", params: "", result: `outcome :${outcomeName}` },
+        { name: "wait", params: "", result: `outcome :${outcomeName}, negative :Bool` },
         { name: "cancel", params: "", result: "" },
       ],
     });
@@ -1016,12 +1016,13 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
         const signature = method.stream === true ? `(${method.params}) -> stream` : `(${method.params}) -> (${method.result})`;
         const existing = prevIface?.methods[method.name];
         if (existing !== undefined) {
-          if (existing.signature !== signature) {
+          const addsVerdict = method.name === "wait" && existing.signature === signature.replace(", negative :Bool)", ")");
+          if (existing.signature !== signature && !addsVerdict) {
             throw new GenerateError(
               `capnp lockfile conflict in ${decl.name}.${method.name}: incompatible method signature change from ${existing.signature} to ${signature}`,
             );
           }
-          methodsMap[method.name] = { ordinal: existing.ordinal, signature: existing.signature };
+          methodsMap[method.name] = { ordinal: existing.ordinal, signature };
         } else {
           methodsMap[method.name] = { ordinal: nextOrdinal++, signature };
         }

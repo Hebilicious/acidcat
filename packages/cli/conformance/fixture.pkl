@@ -158,7 +158,6 @@ capabilities {
     }
     output {
       type = "object"
-      `x-acidcat-verdict` = "passed"
       required { "passed"; "path"; "line" }
       properties {
         passed { type = "boolean" }

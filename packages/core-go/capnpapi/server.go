@@ -437,6 +437,7 @@ func (a *activeCallHandler) Wait(ctx context.Context, call proto.ActiveCall_wait
 	if err != nil {
 		return err
 	}
+	res.SetNegative(a.outcome.Negative)
 	if a.typed != nil {
 		return a.typed.writeOutcome(capnp.Struct(res), a.outcome)
 	}

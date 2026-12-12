@@ -75,7 +75,7 @@ export async function checkHttp(
   await checks.run("a negative verdict is a value with status 200", `${RULE}#requests`, async (signal) => {
     const response = await post(signal, "fixture.check", { path: "bad" });
     expectEqual(response.status, 200, "status");
-    expectEqual(await readJson(response), { ok: true, value: negativeReport }, "report");
+    expectEqual(await readJson(response), { ok: true, value: negativeReport, verdict: "negative" }, "report");
   });
   await checks.run("a page output answers one page with its next cursor", "spec/extensions/pagination.md", async (signal) => {
     const response = await post(signal, "fixture.pages", { count: 25 });

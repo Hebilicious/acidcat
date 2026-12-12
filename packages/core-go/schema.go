@@ -451,12 +451,6 @@ func Resolve(schema map[string]any, types map[string]map[string]any) map[string]
 	return current
 }
 
-func NegativeVerdict(output map[string]any, value any) bool {
-	field, marked := output["x-acidcat-verdict"].(string)
-	report, _ := value.(map[string]any)
-	return marked && report[field] == false
-}
-
 func TypesUsedBy(schema any, types map[string]map[string]any) map[string]map[string]any {
 	used := map[string]map[string]any{}
 	var collect func(node any)

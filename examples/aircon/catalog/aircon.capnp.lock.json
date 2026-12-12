@@ -13,7 +13,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconDiagnosticsAttachOutcome)"
+          "signature": "() -> (outcome :AirconDiagnosticsAttachOutcome, negative :Bool)"
         }
       }
     },
@@ -100,7 +100,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconDiagnosticsCaptureOutcome)"
+          "signature": "() -> (outcome :AirconDiagnosticsCaptureOutcome, negative :Bool)"
         }
       }
     },
@@ -160,7 +160,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconFanSetOutcome)"
+          "signature": "() -> (outcome :AirconFanSetOutcome, negative :Bool)"
         }
       }
     },
@@ -220,7 +220,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconFirmwareUpdateOutcome)"
+          "signature": "() -> (outcome :AirconFirmwareUpdateOutcome, negative :Bool)"
         }
       }
     },
@@ -284,7 +284,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconMcpServeOutcome)"
+          "signature": "() -> (outcome :AirconMcpServeOutcome, negative :Bool)"
         }
       }
     },
@@ -329,7 +329,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconModeSetOutcome)"
+          "signature": "() -> (outcome :AirconModeSetOutcome, negative :Bool)"
         }
       }
     },
@@ -393,7 +393,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconPowerSetOutcome)"
+          "signature": "() -> (outcome :AirconPowerSetOutcome, negative :Bool)"
         }
       }
     },
@@ -453,7 +453,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconReadingsListOutcome)"
+          "signature": "() -> (outcome :AirconReadingsListOutcome, negative :Bool)"
         }
       }
     },
@@ -655,7 +655,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconScheduleSetOutcome)"
+          "signature": "() -> (outcome :AirconScheduleSetOutcome, negative :Bool)"
         }
       }
     },
@@ -719,7 +719,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconServerRunOutcome)"
+          "signature": "() -> (outcome :AirconServerRunOutcome, negative :Bool)"
         }
       }
     },
@@ -824,7 +824,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconStatusExportOutcome)"
+          "signature": "() -> (outcome :AirconStatusExportOutcome, negative :Bool)"
         }
       }
     },
@@ -888,7 +888,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconStatusGetOutcome)"
+          "signature": "() -> (outcome :AirconStatusGetOutcome, negative :Bool)"
         }
       }
     },
@@ -952,7 +952,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconStatusReportOutcome)"
+          "signature": "() -> (outcome :AirconStatusReportOutcome, negative :Bool)"
         }
       }
     },
@@ -1001,7 +1001,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconStatusRestoreOutcome)"
+          "signature": "() -> (outcome :AirconStatusRestoreOutcome, negative :Bool)"
         }
       }
     },
@@ -1061,7 +1061,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconTemperatureCheckOutcome)"
+          "signature": "() -> (outcome :AirconTemperatureCheckOutcome, negative :Bool)"
         }
       }
     },
@@ -1117,7 +1117,7 @@
         },
         "wait": {
           "ordinal": 0,
-          "signature": "() -> (outcome :AirconTemperatureSetOutcome)"
+          "signature": "() -> (outcome :AirconTemperatureSetOutcome, negative :Bool)"
         }
       }
     },

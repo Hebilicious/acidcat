@@ -1,22 +1,12 @@
 [
   {
-    "marked": false,
-    "passed": false,
-    "negative": false
+    "negative": false,
+    "exitCode": 0,
+    "isError": false
   },
   {
-    "marked": false,
-    "passed": true,
-    "negative": false
-  },
-  {
-    "marked": true,
-    "passed": false,
-    "negative": true
-  },
-  {
-    "marked": true,
-    "passed": true,
-    "negative": false
+    "negative": true,
+    "exitCode": 1,
+    "isError": true
   }
 ]

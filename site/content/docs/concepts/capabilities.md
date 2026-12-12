@@ -54,7 +54,15 @@ A program can [forward](/spec/invocation/#forwarding) a capability to another pr
 
 ## Report a verdict
 
-A checker can find a problem and still produce a complete report. Put `"x-acidcat-verdict": "passed"` on its object output schema. Return the report with the required boolean `passed` set to `false` when the check fails. The CLI writes the report to standard output and exits with code 1. MCP returns the report with `isError: true`. An invalid report gives `internal`.
+A checker can complete and find a problem. Declare the report as the output. The handler decides the verdict. For example, a TypeScript handler can return a report that contains only diagnostics.
+
+```ts
+return diagnostics.length > 0 ? negative({ diagnostics }) : ok({ diagnostics })
+```
+
+The core validates the same report in both cases. A negative verdict makes the CLI write the report to standard output and exit with code 1. MCP returns the report with `isError: true`. An invalid report gives `internal`.
+
+The air conditioner reports the temperature and whether it is in range. The handler decides when to return a negative verdict. The `passed` property is part of this application's report.
 
 <CatalogExample capability="aircon.temperature.check" />
 

@@ -317,7 +317,7 @@ export type AirconTemperatureCheckInput = typeof AirconTemperatureCheckInput.Typ
 
 export const AirconTemperatureCheckOutput = app.withJsonSchema(
   Schema.StructWithRest(Schema.Struct({ "celsius": Schema.Finite, "passed": Schema.Boolean }), [Schema.Record(Schema.String, Schema.Json.annotate({ "expected": "JSON value" }))]),
-  {"properties":{"celsius":{"type":"number"},"passed":{"type":"boolean"}},"required":["passed","celsius"],"type":"object","x-acidcat-verdict":"passed"},
+  {"properties":{"celsius":{"type":"number"},"passed":{"type":"boolean"}},"required":["passed","celsius"],"type":"object"},
 );
 export type AirconTemperatureCheckOutput = typeof AirconTemperatureCheckOutput.Type;
 

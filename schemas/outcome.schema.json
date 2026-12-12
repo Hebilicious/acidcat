@@ -8,7 +8,7 @@
       "title": "Value",
       "type": "object",
       "required": ["ok", "value"],
-      "properties": { "ok": { "const": true }, "value": true },
+      "properties": { "ok": { "const": true }, "value": true, "verdict": { "const": "negative" } },
       "additionalProperties": false
     },
     {

@@ -19,7 +19,7 @@ use crate::attachments::{
 };
 use crate::facts_generated::{ATTACHMENT_DEFAULT_MEDIA_TYPE, ATTACHMENT_DEFAULT_NAME};
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
-use crate::schema::{cli_input_schema, negative_verdict, resolve, without_properties};
+use crate::schema::{cli_input_schema, resolve, without_properties};
 use crate::session::{Session, SubscribeOptions};
 use crate::subscription::Occurrence;
 
@@ -990,13 +990,16 @@ async fn invoke_pages(
     };
     let mut request = first_page(pages, &input);
     let mut gathered = Vec::new();
+    let mut negative = false;
     loop {
-        let page = match provider.invoke(id, request, cancel).await {
-            Outcome::Value(page) => page,
+        let outcome = provider.invoke(id, request, cancel).await;
+        negative |= outcome.is_negative();
+        let page = match outcome {
+            Outcome::Value(page) | Outcome::Negative(page) => page,
             other => return other,
         };
         match after_page(pages, &input, gathered, page) {
-            PageStep::Last(value) => return Outcome::Value(value),
+            PageStep::Last(value) => return Outcome::reported(value, negative),
             PageStep::Next {
                 input: next,
                 gathered: items,
@@ -1243,6 +1246,14 @@ async fn follow(
     }
 }
 
+pub(crate) fn value_exit_code(outcome: &Outcome) -> i32 {
+    if outcome.is_negative() {
+        exit::FAILURE
+    } else {
+        exit::VALUE
+    }
+}
+
 struct Printer<'a> {
     form: OutputForm,
     capabilities: &'a Value,
@@ -1273,27 +1284,15 @@ impl Printer<'_> {
     }
 
     fn outcome(&self, io: &mut CliIo, id: &str, outcome: &Outcome) -> i32 {
-        match (written(outcome, &self.output_kind(id)), outcome) {
-            (Written::Nothing, _) => return exit::VALUE,
-            (Written::Document, Outcome::Value(Value::String(text))) => {
-                (io.write)(text);
-                return exit::VALUE;
-            }
-            _ => {}
-        }
         match (outcome, self.form) {
-            (Outcome::Value(Value::Null), OutputForm::Human) => exit::VALUE,
-            (Outcome::Value(value), form) => {
-                match form {
-                    OutputForm::Human => self.human(io, Formatted::Value, id, value),
-                    OutputForm::Json => (io.stdout)(&self.json(value)),
+            (Outcome::Value(value) | Outcome::Negative(value), form) => {
+                match (written(outcome, &self.output_kind(id)), value, form) {
+                    (Written::Nothing, _, _) | (_, Value::Null, OutputForm::Human) => {}
+                    (Written::Document, Value::String(text), _) => (io.write)(text),
+                    (_, _, OutputForm::Human) => self.human(io, Formatted::Value, id, value),
+                    (_, _, OutputForm::Json) => (io.stdout)(&self.json(value)),
                 }
-                let output = resolve(&self.capabilities[id]["output"], self.types);
-                if negative_verdict(output, value) {
-                    exit::FAILURE
-                } else {
-                    exit::VALUE
-                }
+                value_exit_code(outcome)
             }
             (Outcome::Failure(error), OutputForm::Human) => {
                 self.human(io, Formatted::Failure, id, error);

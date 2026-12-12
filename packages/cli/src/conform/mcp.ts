@@ -6,7 +6,7 @@ import type { Transport } from "@modelcontextprotocol/client";
 
 import { isArrayOf, isObject, isStringArray, memberOf, parseJson, parseJsonOrUndefined, readJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { Checks, negativeReport, positiveReport, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, expectToolHints, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
+import { Checks, checkCases, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, expectToolHints, fixture, FORBIDDEN_ORIGIN, FRACTION_PAGES, idsOf, isEven, isFour, isThreeOrFive, NOTE_FILTER, NULL_NOTE_FILTER, pageItems, postChunked, sorted, startsOf, TAGS_FILTER, until, WHOLE_DECIMAL_PAGES, WHOLE_NUMBER_CHECK, WHOLE_NUMBER_PAGE, WHOLE_NUMBER_RULE } from "./check.ts";
 import { checkCors } from "./cors.ts";
 import { callFailureKind, Sessions } from "./lifecycle.ts";
 import type { CallTrace, Session, WatchTrace } from "./lifecycle.ts";
@@ -365,9 +365,9 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
   });
 
   await checks.run("a verdict preserves the validated report in both content forms", `${RULE}#tools`, async (signal) => {
-    for (const report of [positiveReport, negativeReport]) {
+    for (const { report, negative } of checkCases) {
       const result = await call(signal, "fixture.check", { path: report.path });
-      expectEqual(result.isError ?? false, !report.passed, "isError");
+      expectEqual(result.isError ?? false, negative, "isError");
       expectEqual(result.structuredContent, report, "report");
       expectEqual(textOf(result), report, "JSON text");
     }

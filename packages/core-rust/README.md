@@ -115,6 +115,7 @@ async fn main() {
 | `declared_state(schema)`, `state_source(f)` | The state schema with no source, as for a capability that a provider runs, then its source. The generated declarations use them |
 | `finish_after_cancel()` | After a cancellation, wait for the work, and end the call with its outcome. See below |
 | `run(f)` | The work: `f(input, call)` returns a future of `Result<value, RunError<failure>>` |
+| `check(f)` | A checker. The future gives `RunResult<Verdict<value>, failure>` |
 | `forward(f)` | In place of `run`: [forward](#forward-to-a-provider) each call to the provider that `f(context)` gives |
 
 The work returns `Ok(value)`, or `fail(failure)` for a failure. `fail_call(CallFailure::new(Kind::Unavailable, "The pump is starting."))` ends the call with that call failure, and each surface gives the client its kind and its message. `?` on an error that is a `CallFailure` does the same. Any other error (through `?` or a `Defect`) or a panic becomes the call failure `internal`, with no internal data in its message. `App::on_defect` records the cause; by default it writes to standard error.
@@ -365,13 +366,13 @@ With `OutputDefault::Auto`, the form is human when standard output is a terminal
 
 The human form uses color only on a terminal with `NO_COLOR` unset or empty. Exit codes and streams do not change.
 
-To report a negative verdict, put `#[schemars(extend("x-acidcat-verdict" = "passed"))]` on the output struct. Give it a required `passed: bool` field. Return the complete report with `Ok(report)`. When `passed` is false, the command writes the validated value to standard output and exits with code 1. MCP sets `isError` and keeps the report in its text and structured content. Text-only mode keeps only the text. A Rust call gives `Outcome::Value` for either verdict.
+For a checker, use `Capability::check`. Return `Ok(Verdict::Positive(report))` or `Ok(Verdict::Negative(report))`. The core validates the same output type for both. A Rust call gives `Outcome::Value(report)` or `Outcome::Negative(report)`. A negative verdict makes the command write the report to standard output and exit with code 1. MCP sets `isError` and keeps the report in its text and, for object outputs, in its structured content. Text-only mode keeps only the text.
 
 In each form, a capability with no output schema writes nothing for its value, also through an alias, `call` or `Capability::forward`. A capability whose output schema allows `null` writes `null` in the JSON form.
 
 A capability whose output schema is a string with `contentMediaType`, a [document output](../../spec/surfaces/cli.md#documents), writes its value as it is in each form, through `write` of `CliIo`: no quotes, no escapes and no line feed after it. A format of the human form does not apply to it, and `list` gives its `mediaType`. Give the keyword in the output schema: `.output_schema::<String>(json!({ "type": "string", "contentMediaType": "text/csv" }))`. `cli::output_kind` and `cli::written` make these choices.
 
-A capability whose input has a string `cursor` and whose output has an array `items` and `nextCursor`, a [page output](../../spec/surfaces/cli.md#pages), writes every item in one value: the command line calls the capability again with the `nextCursor` of each page, until a page has no string `nextCursor`. `--limit` is the total number of items, and each call asks for the items that are still needed, up to the `maximum` of `limit`. `call` and each alias do the same, also when the program forwards the capability. MCP, HTTP and the Rust surface still give one page for each call. `cli::pages`, `cli::first_page` and `cli::after_page` make these choices.
+A capability whose input has a string `cursor` and whose output has an array `items` and `nextCursor`, a [page output](../../spec/surfaces/cli.md#pages), writes every item in one value: the command line calls the capability again with the `nextCursor` of each page, until a page has no string `nextCursor`. `--limit` is the total number of items, and each call asks for the items that are still needed, up to the `maximum` of `limit`. `call` and each alias do the same, also when the program forwards the capability. If any page has a negative verdict, the command writes the combined value and exits with code 1. MCP, HTTP and the Rust surface still give one page for each call. `cli::pages`, `cli::first_page` and `cli::after_page` make these choices.
 
 The flag `--where` of the input property `where` of the [filters convention](../../spec/extensions/filters.md) is a [filter flag](../../spec/surfaces/cli.md#filters). Each value is one filter: `--where mode=cool,dry` keeps the items whose `mode` is one of the values, and `--where fan!=auto` the items whose `fan` is none of them. One value that is JSON text of an array gives all the filters. The usage is `[--where <filter>...]`. The help of a command, of an alias and of an event ends with the filter list: an empty line, `Filters (--where <field>=<value>,... or <field>!=<value>,...):`, and one line such as `  mode=<cool|heat>` for each field. An operator other than `=` and `!=`, a field that has no filter schema, no values, or a value that the field schema does not accept, such as a value above its `maximum`, stops the command with exit code 3. The message names the field, and the operator or the value. For a value that the field schema does not accept, it also gives the field schema. The value `-` is the text `-`. A page output gives the same `where` to each call.
 
@@ -420,7 +421,7 @@ A [provider](../../spec/README.md#vocabulary) does the operations of a target. I
 To [forward](../../spec/invocation.md#forwarding) a capability or an event is to give its calls or its subscriptions to a provider:
 
 - Input: the session validates the input with the input schema. The provider gets the input without change, or `{}` when the declaration has no input schema.
-- Outcome: the outcome of the provider is the outcome of the call: the value, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas.
+- Outcome: the outcome of the provider is the outcome of the call: the value with its verdict, the failure, or the call failure with its kind and its message. The session does not check the value or the failure against the schemas.
 - Occurrences: a forwarded event gives the occurrences of the provider, with their cursors, and the session does not check them against the payload schema. The cursor and `max_age_ms` of the client go to the provider. If the `subscribe` of the provider gives `Err`, the client gets that call failure with its kind. If its stream gives an `Err` call failure, the client gets `internal` with its message. `Session::open_subscription`, which the surfaces use, waits until the provider accepts the subscription, so a refusal is the answer to the subscription. `Session::subscribe` gives the occurrences at once, and a refusal ends them with its call failure.
 - Cancellation: the cancellation token of the call or the subscription goes to the provider.
 - Availability: `Session::capabilities(cancel)`, `GET /capabilities` and `list` of the command line show the availability that the provider gives, and a capability that the provider does not serve is unavailable there. `Session::observe(cancel)` and `GET /capabilities/stream` follow live availability updates from providers where `supports_observe()` is true. A forwarded call delegates its availability check to the provider: if the provider refuses a call as `unavailable`, the call fails as `unavailable`. A forwarded capability has no availability of its own: `forward` drops an `availability` of the declaration.
@@ -439,7 +440,7 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
             async move {
                 let id = "aircon.status.get";
                 match provider.invoke(id, json!({}), call.cancel_token()).await {
-                    Outcome::Value(status) => written(call.context(), path, &status),
+                    Outcome::Value(status) | Outcome::Negative(status) => written(call.context(), path, &status),
                     Outcome::Failure(_) => fail(OFFLINE.into()),
                     Outcome::CallFailure(failure) => fail_call(failure),
                 }
@@ -577,7 +578,7 @@ The default protocol serves any target through the [fixed schema](../../schemas/
 acid-cat generate aircon.acidcat.json --capnp --out aircon.capnp --bindings aircon.bindings.json
 ```
 
-Pass the generated JSON to each peer. For example, use `include_str!("aircon.bindings.json")` if the file is next to the Rust source. The target selects its service, such as `ApiService` for `api`. Use direct mode on a trusted connection. The typed service supports calls, cancellation, state reads and events. Use the fixed protocol for gate authentication, discovery, capability watches and attachments.
+Pass the generated JSON to each peer. For example, use `include_str!("aircon.bindings.json")` if the file is next to the Rust source. The target selects its service, such as `ApiService` for `api`. Use direct mode on a trusted connection. The typed service supports calls, cancellation, state reads and events. Both protocols preserve a negative verdict in the result of `wait`. Use the fixed protocol for gate authentication, discovery, capability watches and attachments.
 
 ```rust
 use std::sync::Arc;

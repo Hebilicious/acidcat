@@ -232,11 +232,6 @@ func toolInputSchema(capObj map[string]any, defs map[string]map[string]any) map[
 	return map[string]any{"type": "object"}
 }
 
-func toolOutputSchema(capObj map[string]any, defs map[string]map[string]any) map[string]any {
-	output, _ := capObj["output"].(map[string]any)
-	return acidcat.Bundle(output, defs)
-}
-
 func listTools[C any](session *acidcat.Session[C], textOnly bool) []any {
 	catalog := session.Catalog()
 	defs := defsOf(catalog)
@@ -257,8 +252,11 @@ func listTools[C any](session *acidcat.Session[C], textOnly bool) []any {
 			"inputSchema": toolInputSchema(capObj, defs),
 		}
 		if !textOnly {
-			if output := toolOutputSchema(capObj, defs); output["type"] == "object" {
-				tool["outputSchema"] = output
+			if out, ok := capObj["output"].(map[string]any); ok {
+				bundled := acidcat.Bundle(out, defs)
+				if bundled["type"] == "object" {
+					tool["outputSchema"] = bundled
+				}
 			}
 		}
 		readOnly, _ := capObj["readOnly"].(bool)
@@ -309,7 +307,23 @@ func inputSchemaFor[C any](session *acidcat.Session[C], method string, params ma
 	return acidcat.Bundle(in, defs)
 }
 
-func toolResult(outcome acidcat.Outcome, output map[string]any, structured bool) map[string]any {
+func hasObjectOutput[C any](session *acidcat.Session[C], id string) bool {
+	catalog := session.Catalog()
+	defs := defsOf(catalog)
+	caps, _ := catalog["capabilities"].(map[string]any)
+	capObj, ok := caps[id].(map[string]any)
+	if !ok {
+		return false
+	}
+	out, ok := capObj["output"].(map[string]any)
+	if !ok {
+		return false
+	}
+	bundled := acidcat.Bundle(out, defs)
+	return bundled["type"] == "object"
+}
+
+func toolResult(outcome acidcat.Outcome, hasOutputSchema bool) map[string]any {
 	textContent := func(v any) []any {
 		raw, _ := json.Marshal(v)
 		return []any{map[string]any{"type": "text", "text": string(raw)}}
@@ -327,10 +341,10 @@ func toolResult(outcome acidcat.Outcome, output map[string]any, structured bool)
 		}
 	case acidcat.OutcomeValue:
 		result := map[string]any{"content": textContent(outcome.Value)}
-		if structured {
+		if hasOutputSchema {
 			result["structuredContent"] = outcome.Value
 		}
-		if acidcat.NegativeVerdict(output, outcome.Value) {
+		if outcome.Negative {
 			result["isError"] = true
 		}
 		return result
@@ -353,13 +367,7 @@ func callTool[C any](ctx context.Context, session *acidcat.Session[C], params ma
 		input = args
 	}
 	outcome := session.Invoke(ctx, name, input)
-	catalog := session.Catalog()
-	caps, _ := catalog["capabilities"].(map[string]any)
-	capObj, _ := caps[name].(map[string]any)
-	defs := defsOf(catalog)
-	output, _ := capObj["output"].(map[string]any)
-	structured := !textOnly && toolOutputSchema(capObj, defs)["type"] == "object"
-	return toolResult(outcome, acidcat.Resolve(output, defs), structured), nil
+	return toolResult(outcome, !textOnly && hasObjectOutput(session, name)), nil
 }
 
 func servesEvents[C any](session *acidcat.Session[C]) bool {

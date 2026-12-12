@@ -314,15 +314,6 @@ async function iterate<P>(
 const resultOf = <Value, Failure>(outcome: Effect.Effect<Outcome<Value, Failure>>): Effect.Effect<Result<Value, Failure>> =>
   Effect.flatMap(outcome, (each) => ("kind" in each ? Effect.die(new CallFailureError(each)) : Effect.succeed(each)));
 
-const callResultOf = <Value, Failure>(effect: Effect.Effect<Value, Failure | Session.CallFailed>): Effect.Effect<Result<Value, Failure>> =>
-  effect.pipe(
-    Effect.map((value): Result<Value, Failure> => ({ ok: true, value })),
-    Effect.catch((error): Effect.Effect<Result<Value, Failure>> =>
-      error instanceof Session.CallFailed ? Effect.die(new CallFailureError(error)) : Effect.succeed({ ok: false, error }),
-    ),
-  );
-
-
 /** The tools of a session on a WebMCP host, while the session is open, or until `remove`. */
 export interface WebMcpRegistration {
   readonly status: Observable<WebMcp.Status>;
@@ -461,7 +452,7 @@ export async function open<R, E>(app: App.App<R>, layer: Layer.Layer<R, E>, opti
       if (handle === undefined || !refs.serves(capability)) return capabilityOutsideTarget(capability);
       return typedHandle(capability, handle, (input, callOptions) => run(resultOf(session.outcome(capability, input)), callOptions));
     },
-    call: (capability, input, callOptions) => run(callResultOf(session.call(capability, input)), callOptions),
+    call: (capability, input, callOptions) => run(resultOf(session.callOutcome(capability, input)), callOptions),
     events,
     event: (event) => {
       const handle = events.get(event.id);

@@ -11,7 +11,7 @@ interface Observable<T> {
 }
 
 type Availability = { available: true } | { available: false; reason: string };
-type Result<Value, Failure> = { ok: true; value: Value } | { ok: false; error: Failure };
+type Result<Value, Failure> = { ok: true; value: Value; verdict?: "negative" } | { ok: false; error: Failure };
 
 interface Handle<Input, Value, Failure, State = never> {
   readonly id: string;

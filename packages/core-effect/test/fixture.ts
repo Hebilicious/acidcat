@@ -346,8 +346,11 @@ export const fixture = App.make({
       audience: everywhere,
       inputPropertyAudience: { strict: ["cli"] },
       input: Schema.Struct({ path: Schema.String, strict: Schema.optionalKey(Schema.Boolean) }),
-      output: Schema.Struct({ passed: Schema.Boolean, path: Schema.String, line: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) }).annotate({ "x-acidcat-verdict": "passed" }),
-      run: (input) => Effect.succeed(checkReport(input)),
+      output: Schema.Struct({ passed: Schema.Boolean, path: Schema.String, line: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) }),
+      run: (input) => {
+        const result = checkReport(input);
+        return Effect.succeed(result.negative ? Capability.negative(result.report) : result.report);
+      },
     }),
     echo,
     refuse,

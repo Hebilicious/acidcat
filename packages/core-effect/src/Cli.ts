@@ -488,12 +488,10 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
       else yield* writeText(humanFailure(formats.get(id), outcome.error, ui));
     });
 
-  const print = (id: string, outcome: Outcome<unknown, unknown>, keep = false) =>
+  const print = (id: string, outcome: Outcome<unknown, unknown>) =>
     Effect.gen(function* () {
       yield* write(id, outcome);
-      const code = cliExitCode(outcome, ownMember(catalog.capabilities, id)?.output, types);
-      process.exitCode = code;
-      if (keep) (yield* KeepWrittenExitCode)(code);
+      process.exitCode = cliExitCode(outcome);
     });
 
   // Effect ends an interrupted fiber as interrupted. The session gives the outcome of a call after an interrupt, so the
@@ -506,11 +504,12 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
     const capability = ownMember(catalog.capabilities, id);
     const pages = cliPages(capability?.input, capability?.output, types);
     if (pages === undefined) return provider.invoke(id, input);
-    const page = (request: unknown, gathered: readonly unknown[]): Effect.Effect<Outcome<unknown, unknown>> =>
+    const page = (request: unknown, gathered: readonly unknown[], negative = false): Effect.Effect<Outcome<unknown, unknown>> =>
       Effect.flatMap(provider.invoke(id, request), (outcome) => {
         if (isCallFailure(outcome) || !outcome.ok) return Effect.succeed(outcome);
         const step = cliAfterPage(pages, input, gathered, outcome.value);
-        return "last" in step ? Effect.succeed({ ok: true, value: step.last }) : page(step.next, step.gathered);
+        const failed = negative || outcome.verdict === "negative";
+        return "last" in step ? Effect.succeed({ ok: true, value: step.last, ...(failed ? { verdict: "negative" as const } : {}) }) : page(step.next, step.gathered, failed);
       });
     return page(cliFirstPage(pages, input), []);
   };
@@ -561,16 +560,20 @@ export function command<R>(app: App.App<R>, options: Options): AppCommand<R> {
           return yield* invokePages(session, id, Object.fromEntries(entries));
         }),
       );
+      const printAndKeepTheExitCode = (outcome: Outcome<unknown, unknown>) =>
+        Effect.andThen(print(id, outcome), Effect.flatMap(KeepWrittenExitCode, (keep) => Effect.sync(() => keep(cliExitCode(outcome)))));
       return keepTheOutcomeOfASessionAfterAnInterrupt(
         Effect.flatMap(Effect.result(invokeWithBindings), (settled) =>
-          settled._tag === "Failure" ? invalidInput(settled.failure) : print(id, settled.success, true),
+          settled._tag === "Failure" ? invalidInput(settled.failure) : printAndKeepTheExitCode(settled.success),
         ),
       );
     });
 
   const invoke = (id: string, input: unknown) => {
     const called = Effect.scoped(Effect.flatMap(openProvider, (provider) => invokePages(provider, id, input)));
-    return keepTheOutcomeOfASessionAfterAnInterrupt(Effect.flatMap(called, (outcome) => print(id, outcome, true)));
+    const printAndKeepTheExitCode = (outcome: Outcome<unknown, unknown>) =>
+      Effect.andThen(print(id, outcome), Effect.flatMap(KeepWrittenExitCode, (keep) => Effect.sync(() => keep(cliExitCode(outcome)))));
+    return keepTheOutcomeOfASessionAfterAnInterrupt(Effect.flatMap(called, printAndKeepTheExitCode));
   };
 
   const flagsOf = (input: JsonObject | undefined) => flagsOfBundled(cliInputSchema(input ?? { type: "object" }, types));

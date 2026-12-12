@@ -80,21 +80,42 @@ impl fmt::Display for CallFailure {
 
 impl std::error::Error for CallFailure {}
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Verdict<O> {
+    Positive(O),
+    Negative(O),
+}
+
 /// The end of a call, in its JSON form: a value, a failure or a call failure (spec/invocation.md#outcomes).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     /// The capability did the operation. The value agrees with the output schema.
     Value(Value),
+    Negative(Value),
     /// The capability did not do the operation. The failure is an object with a `_tag`.
     Failure(Value),
     CallFailure(CallFailure),
 }
 
 impl Outcome {
-    /// The JSON form: `{ "ok": true, "value" }`, `{ "ok": false, "error" }` or `{ "kind", "message" }`.
+    pub(crate) fn reported(value: Value, negative: bool) -> Self {
+        if negative {
+            Self::Negative(value)
+        } else {
+            Self::Value(value)
+        }
+    }
+
+    pub fn is_negative(&self) -> bool {
+        matches!(self, Self::Negative(_))
+    }
+
     pub fn to_json(&self) -> Value {
         match self {
             Outcome::Value(value) => json!({ "ok": true, "value": value }),
+            Outcome::Negative(value) => {
+                json!({ "ok": true, "value": value, "verdict": "negative" })
+            }
             Outcome::Failure(error) => json!({ "ok": false, "error": error }),
             Outcome::CallFailure(failure) => failure.to_json(),
         }

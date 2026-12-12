@@ -32,6 +32,7 @@ func (s *Session[C]) Close()
 type Outcome struct {
 	Kind        OutcomeKind
 	Value       any
+	Negative    bool
 	Failure     any
 	CallFailure *CallFailure
 }
@@ -59,6 +60,7 @@ type Availability struct {
 
 - **Input.** `Invoke` is the external call. The surface gives no typed call. A provider that panics fails as `internal`.
 - **Outcomes.** `Invoke` returns an `Outcome`. `OutcomeValue` and `OutcomeFailure` hold the result in its JSON form (`Value` or `Failure`). `OutcomeCallFailure` holds `CallFailure`, which also implements `error`. Each `Kind` constant is one kind of call failure, in the order of [Call failures](../invocation.md#call-failures).
+- **Verdicts.** A handler returns `acidcat.Negative(report)` for a [negative verdict](../invocation.md#verdicts). The caller receives an `OutcomeValue` with the validated report in `Value` and `Negative` set to `true`.
 - **Availability.** `Availability` returns the latest availability and `true`, or `false` for an id that is not in the target. After the availability of a capability of the session changes, the channel of `AvailabilityChanges` receives a value. One value can stand for more than one change, so read `Availability` again. The channel closes when no more changes can come: the session closes, or no availability of the session can change.
 - **State.** `State` returns a `*StateWatch`, or `nil` when the capability has no state or is not in the target. `StateWatch.Snapshot` returns the snapshot in its JSON form. `StateWatch.Changed(ctx)` waits until the value changes, and returns `false` when no more values come or `ctx` is cancelled. Then `Snapshot` returns the latest value. Values between two reads can be lost.
 - **Cancellation.** Cancelling `ctx` cancels the call.

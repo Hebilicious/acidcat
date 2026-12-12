@@ -26,7 +26,7 @@ use crate::facts_generated::{
     MCP_ATTACHMENT_MAX_READ_BYTES, MCP_ATTACHMENT_SCHEME, MCP_RESOURCE_NOT_FOUND,
 };
 use crate::outcome::{CallFailure, Kind, Outcome};
-use crate::schema::{bundle, negative_verdict, resolve};
+use crate::schema::bundle;
 use crate::session::{Session, SubscribeOptions, is_max_age_ms};
 use crate::subscription::Occurrences;
 
@@ -333,7 +333,7 @@ pub(crate) fn input_schema<C: Send + Sync + 'static>(
     Some(bundle(input, types))
 }
 
-fn tool_result(outcome: &Outcome, output: &Value, structured: bool) -> Value {
+fn tool_result(outcome: &Outcome, structured: bool) -> Value {
     let text = |value: &Value| json!([{ "type": "text", "text": value.to_string() }]);
     match outcome {
         Outcome::CallFailure(failure) => {
@@ -342,16 +342,37 @@ fn tool_result(outcome: &Outcome, output: &Value, structured: bool) -> Value {
         Outcome::Failure(error) => {
             json!({ "content": text(&json!({ "ok": false, "error": error })), "isError": true })
         }
-        Outcome::Value(value) => {
+        Outcome::Value(value) | Outcome::Negative(value) => {
             let mut result = json!({ "content": text(value) });
             if structured {
                 result["structuredContent"] = value.clone();
             }
-            if negative_verdict(output, value) {
+            if outcome.is_negative() {
                 result["isError"] = Value::Bool(true);
             }
             result
         }
+    }
+}
+
+#[test]
+fn verdict_cases() {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Case {
+        negative: bool,
+        exit_code: i32,
+        is_error: bool,
+    }
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("../../../../test-support/verdict.json")).unwrap();
+    for case in cases {
+        let outcome = Outcome::reported(json!({"errors": 1}), case.negative);
+        assert_eq!(crate::cli::value_exit_code(&outcome), case.exit_code);
+        assert_eq!(
+            tool_result(&outcome, false)["isError"] == true,
+            case.is_error
+        );
     }
 }
 
@@ -384,7 +405,7 @@ pub(crate) async fn call_tool<C: Send + Sync + 'static>(
     let types = catalog["$defs"].as_object().unwrap_or(&empty);
     let output = &catalog["capabilities"][name]["output"];
     let structured = !text_only && bundle(output, types)["type"] == "object";
-    Ok(tool_result(&outcome, resolve(output, types), structured))
+    Ok(tool_result(&outcome, structured))
 }
 
 pub(crate) fn serves_events<C: Send + Sync + 'static>(session: &Session<C>) -> bool {
