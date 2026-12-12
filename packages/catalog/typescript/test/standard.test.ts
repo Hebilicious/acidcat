@@ -67,7 +67,7 @@ test("a converter can use one definition name for distinct input and output shap
   catalog.capability("book.save", { description: "Save a book.", input: book, output: book });
   const plain = new Catalog();
   const properties = { copies: { type: "number", default: 1 } };
-  const input = plain.type("BookInput", { type: "object", properties });
+  const input = { type: "object", properties };
   const output = plain.type("Book", { type: "object", properties, required: ["copies"], additionalProperties: false });
   plain.capability("book.save", { description: "Save a book.", input, output });
   assert.equal(catalog.render(), plain.render());

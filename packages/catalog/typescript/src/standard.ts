@@ -80,6 +80,13 @@ export class Schemas {
         } else if (key === "$ref" && typeof value === "string") {
           const definition = definitions.get(value);
           if (definition !== undefined) {
+            const key = value.slice("#/$defs/".length);
+            if (schema === document && direction === "input" && this.types.has(key)) {
+              const input = lift(definition);
+              definitions.delete(value);
+              delete body.$ref;
+              return { ...input, ...body };
+            }
             const name = define(value, definition);
             if (schema === document && declared === name) {
               delete body.$ref;

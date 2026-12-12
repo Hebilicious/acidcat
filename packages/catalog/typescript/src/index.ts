@@ -323,7 +323,6 @@ function compact(value: Record<string, unknown>): Schema {
   return Object.fromEntries(Object.entries(value).filter(([, member]) => member !== undefined));
 }
 
-
 function visit(value: unknown, onObject: (node: Readonly<Record<string, unknown>>) => void): void {
   if (Array.isArray(value)) {
     value.forEach((item: unknown) => visit(item, onObject));
