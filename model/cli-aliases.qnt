@@ -229,7 +229,7 @@ module cliAliases {
 
   type Role = FlagRole | FlagValueRole | PositionalRole
 
-  pure def startsWithDash(text: Text): bool = text.length() > 0 and text[0] == "-"
+  pure def isFlagToken(text: Text): bool = text.length() > 1 and text[0] == "-"
 
   pure def hasEquals(text: Text): bool = text.indices().exists(i => text[i] == "=")
 
@@ -243,7 +243,7 @@ module cliAliases {
     range(0, args.length()).foldl([], (roles, index) =>
       roles.append(
         if (index > 0 and roles[index - 1] == FlagRole and takesValue(valueFlags, args[index - 1])) FlagValueRole
-        else if (startsWithDash(args[index])) FlagRole
+        else if (isFlagToken(args[index])) FlagRole
         else PositionalRole))
 
   pure def readArguments(positions: List[Position], valueFlags: List[Text], args: List[Text]): ArgumentsRead = {

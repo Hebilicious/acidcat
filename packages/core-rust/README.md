@@ -324,7 +324,7 @@ let surface = HttpSurface::with_request_context(app, move |parts: &http::request
 - A definition with no input has `X = NoInput`, so `alias_with` is a type error for it.
 - `.untyped()` lets definitions with different inputs share one list.
 
-In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`.
+In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`. The command `export -` writes a file named `-`. A positional `-` reads standard input for a document input. Plain strings and repeated paths keep the literal value.
 
 ### Output for people
 

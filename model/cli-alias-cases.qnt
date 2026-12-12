@@ -212,6 +212,7 @@ module cliAliasCases {
     ["-", "-", "s"],
     ["-", "-", "v"],
     ["-", "x"],
+    ["-"],
   ]
 
   pure val ARGUMENT_LISTS: List[List[Text]] = TOKENS.foldl([[]], (lists, first) =>

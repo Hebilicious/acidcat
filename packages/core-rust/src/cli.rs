@@ -2205,7 +2205,7 @@ fn read_arguments(
         let is_value = index > 0 && takes_value(&args[index - 1], roles[index - 1]);
         roles.push(if is_value {
             Role::FlagValue
-        } else if arg.starts_with('-') {
+        } else if arg != "-" && arg.starts_with('-') {
             Role::Flag
         } else {
             Role::Positional

@@ -480,7 +480,7 @@ Each command of the command line is the command of a capability, an alias, `watc
 
 Declare [aliases](../../spec/surfaces/cli.md#aliases) in the `cli` member of the `cli` target. `cliAlias(capabilityOrEvent, fixedInput?)` types the fixed input from the input schema, and `cliAliasDefault(…)` makes the default alias. `cliAliasArguments(capabilityOrEvent, ["path"], fixedInput?)` makes an alias that takes properties of the input as [positional arguments](../../spec/surfaces/cli.md#positional-arguments), in order. Each name is a property of the input. The catalog writes them in `options.cli`.
 
-In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`.
+In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`. The command `export -` writes a file named `-`. A positional `-` reads standard input for a document input. Plain strings and repeated paths keep the literal value.
 
 ```ts
 targets: {

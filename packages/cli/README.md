@@ -44,6 +44,8 @@ It also checks each alias in `options.cli` against the [alias rules](../../spec/
 
 A one-word alias can declare positional arguments even when a two-word alias starts with that word. The exact two-word alias takes precedence.
 
+The CLI conformance checks keep standard input open for plain strings in `fmt a - b` and `review record -`. They also check that `read -` reads the document from standard input.
+
 The exit code is 1 with errors, and 0 otherwise. With `--strict`, warnings also give exit code 1.
 
 ## format

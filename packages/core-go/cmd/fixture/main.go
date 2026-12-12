@@ -715,6 +715,7 @@ func buildFixture(provider acidcat.Provider) *acidcat.Application[*Fixture] {
 						"steps":         map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}, "arguments": []any{"steps"}},
 						"review":        map[string]any{"capability": "fixture.flags", "input": map[string]any{"mode": "fast"}, "arguments": []any{"label"}},
 						"review record": map[string]any{"capability": "fixture.echo", "arguments": []any{"text"}},
+						"fmt":           map[string]any{"capability": "fixture.repeat", "arguments": []any{"items"}},
 						"ticks-to":      map[string]any{"event": "fixture.ticks", "arguments": []any{"count"}},
 						"page":          map[string]any{"capability": "fixture.document", "arguments": []any{"text"}},
 						"read":          map[string]any{"capability": "fixture.read", "arguments": []any{"text"}},

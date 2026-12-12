@@ -123,7 +123,7 @@ Open a session for one target with `session := acidcat.OpenSession(app, "app", c
 - Add aliases with `app.CLIAliases("cli", cli.NewCLIAliases().Alias(...).AliasWith(...).AliasArguments(...).AliasDefault(...))`.
 - Enable human output with `cli.NewCLIOutput().DefaultForm(cli.OutputDefaultAuto).Values(...).Switch(...).Formats(formats)`. Register formatters with `cli.FormatCapability`, `cli.FormatFailure` and `cli.FormatEvent`.
 
-In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`.
+In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`. The command `export -` writes a file named `-`. A positional `-` reads standard input for a document input. Plain strings and repeated paths keep the literal value.
 
 ### HTTP (`packages/core-go/httpapi` and `packages/core-go/remote`)
 
