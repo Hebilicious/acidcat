@@ -17,6 +17,8 @@ Serve the unit with `aircon serve`, and control it from another process:
 
 <ExampleBlock section="Serve the unit" match="8081" />
 
+Add `--capnp 0` to `serve` to use [Cap'n Proto](/spec/surfaces/capnp/) alongside HTTP. Connect in Gate mode to the loopback address on the second line of standard error.
+
 Give `aircon mcp` to an MCP client, with the root of the repository as its working directory:
 
 <ExampleBlock section="MCP server through stdio" match="core-effect/" />

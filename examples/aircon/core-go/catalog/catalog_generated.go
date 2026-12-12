@@ -264,7 +264,8 @@ type AirconScheduleSetInput struct {
 }
 
 type AirconServerRunInput struct {
-	Port *int64 `json:"port,omitempty"`
+	Capnp *int64 `json:"capnp,omitempty"`
+	Port  *int64 `json:"port,omitempty"`
 }
 
 type AirconStatusExportInput struct {
@@ -921,6 +922,11 @@ func AirconServerRun[C any]() *acidcat.Capability[C, AirconServerRunInput, acidc
 		Audience("cli").
 		InputSchema(map[string]any{
 			"properties": map[string]any{
+				"capnp": map[string]any{
+					"maximum": float64(65535),
+					"minimum": float64(0),
+					"type":    "integer",
+				},
 				"port": map[string]any{
 					"maximum": float64(65535),
 					"minimum": float64(0),

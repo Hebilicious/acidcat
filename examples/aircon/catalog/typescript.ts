@@ -47,6 +47,7 @@ export function airconCatalog(): Catalog {
   const day = catalog.type("Day", { enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] });
   const alert = catalog.type("Alert", { enum: ["filter", "frost"] });
   const hour = { type: "integer", minimum: 0, maximum: 23 };
+  const listenPort = { type: "integer", minimum: 0, maximum: 65535 };
   const attachmentHandle = { type: "string", minLength: 1, maxLength: 128, format: "acidcat-attachment" };
   const status = catalog.type("Status", {
     type: "object",
@@ -198,7 +199,7 @@ export function airconCatalog(): Catalog {
     .capability("aircon.server.run", {
       description: "Serve the unit to the command lines of other machines, until the program stops.",
       audience: ["cli"],
-      input: { type: "object", properties: { port: { type: "integer", minimum: 0, maximum: 65535 } } },
+      input: { type: "object", properties: { capnp: listenPort, port: listenPort } },
     })
     .capability("aircon.mcp.serve", {
       description: "Serve the unit to one agent through standard input and output.",

@@ -391,6 +391,8 @@ interface AirconScheduleSetCall @0xfdba3d9491b359a4 {
 struct AirconServerRunInput @0xe06651b074af68a2 {
   port @0 :Int64;
   hasPort @1 :Bool;
+  capnp @2 :Int64;
+  hasCapnp @3 :Bool;
 }
 
 struct AirconServerRunOutcome @0xbd4b624bc8e07e99 {

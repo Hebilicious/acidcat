@@ -11,21 +11,25 @@ import type { Readable } from "node:stream";
 import type { TestContext } from "node:test";
 
 import { httpClient } from "@acid-cat/core-ts";
+import { connectCapnp } from "@acid-cat/core-ts/node-capnp";
 import { withId } from "../../../test-support/with-id.ts";
 import { runCommand } from "./run.ts";
 
 export interface Serving {
   readonly url: string;
+  readonly capnp?: string | undefined;
   readonly interrupt: () => Promise<number | null>;
 }
 
-export async function startServer(context: TestContext, program: readonly [string, ...string[]], options: SpawnOptions = {}): Promise<Serving> {
+export async function startServer(context: TestContext, program: readonly [string, ...string[]], { capnp, ...options }: SpawnOptions & { capnp?: number } = {}): Promise<Serving> {
   const [command, ...args] = program;
-  const server = spawn(command, [...args, "serve"], { ...options, stdio: ["ignore", "ignore", "pipe"] });
+  const server = spawn(command, [...args, "serve", ...(capnp === undefined ? [] : ["--capnp", String(capnp)])], { ...options, stdio: ["ignore", "ignore", "pipe"] });
   const exited = new Promise<number | null>((resolve) => server.on("close", resolve));
-  const url = (await firstLine(server, server.stderr, context)).trim();
+  const [url, rpc] = await firstLines(server, server.stderr, context, capnp === undefined ? 1 : 2);
+  assert.ok(url);
   return {
-    url,
+    url: url.trim(),
+    capnp: rpc,
     interrupt: () => {
       server.kill("SIGINT");
       return exited;
@@ -168,7 +172,7 @@ export async function assertMixedVisibilityHttpSurface(send: (request: Request) 
 }
 
 export async function assertMixedVisibilityAuthAndRateLimit(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
-  const server = await startServer(context, program, { env: { ...process.env, AIRCON_ADMIN_TOKEN: "admin-secret", AIRCON_POWER_LIMIT: "1" } });
+  const server = await startServer(context, program, { capnp: 0, env: { ...process.env, AIRCON_ADMIN_TOKEN: "admin-secret", AIRCON_POWER_LIMIT: "1" } });
   const base = server.url.replace(/\/api$/, "");
   await assertMixedVisibilityHttpSurface((request) => {
     const url = new URL(request.url);
@@ -178,6 +182,12 @@ export async function assertMixedVisibilityAuthAndRateLimit(context: TestContext
       ...(request.method === "POST" ? { body: request.body, duplex: "half" } : {}),
     });
   });
+  assert.ok(server.capnp);
+  const rpc = new URL(server.capnp);
+  assert.equal(rpc.hostname, "127.0.0.1");
+  await using client = await connectCapnp({ host: rpc.hostname, port: Number(rpc.port), bearerToken: "admin-secret" });
+  assert.partialDeepStrictEqual(await client.invoke("aircon.status.get", {}), { ok: true, value: { power: true } });
+  assert.partialDeepStrictEqual(await client.invoke("aircon.power.set", { on: false }), { kind: "rate-limited" });
   assert.equal(await server.interrupt(), 0);
 }
 
@@ -220,7 +230,7 @@ export async function assertAttachments(context: TestContext, program: readonly 
   assert.equal(await server.interrupt(), 0);
 }
 
-const SERVE_HELP = "Usage: aircon serve [--port <integer>]\n\nServe the unit to the command lines of other machines, until the program stops.\n";
+const SERVE_HELP = "Usage: aircon serve [--capnp <integer>] [--port <integer>]\n\nServe the unit to the command lines of other machines, until the program stops.\n";
 
 export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(context: TestContext, program: readonly [string, ...string[]]): Promise<void> {
   const aircon = (env: NodeJS.ProcessEnv, ...args: string[]) => runCommand(context, program[0], [...program.slice(1), ...args], env);
@@ -228,7 +238,7 @@ export async function assertServeAndMcpAreCapabilitiesThatRunInTheProgram(contex
   const port = await aircon(process.env, "serve", "--port", "nope");
   assert.deepEqual([port.code, port.stdout], [3, ""]);
   const listed: unknown = JSON.parse((await aircon(process.env, "list")).stdout);
-  assert.partialDeepStrictEqual(withId(listed, "aircon.server.run"), { usage: "aircon aircon server run [--port <integer>]", aliases: ["aircon serve [--port <integer>]"] });
+  assert.partialDeepStrictEqual(withId(listed, "aircon.server.run"), { usage: "aircon aircon server run [--capnp <integer>] [--port <integer>]", aliases: ["aircon serve [--capnp <integer>] [--port <integer>]"] });
   assert.partialDeepStrictEqual(withId(listed, "aircon.mcp.serve"), { usage: "aircon aircon mcp serve [--textOnly]", aliases: ["aircon mcp [--textOnly]"] });
 
   const server = await startServer(context, program);
@@ -320,6 +330,10 @@ export async function assertReadingsFilters(context: TestContext, program: reado
 }
 
 export function firstLine(child: ChildProcess, output: Readable, context: TestContext): Promise<string> {
+  return firstLines(child, output, context, 1).then((lines) => lines.join(""));
+}
+
+function firstLines(child: ChildProcess, output: Readable, context: TestContext, count: number): Promise<string[]> {
   context.after(() => child.kill());
   return new Promise((resolve, reject) => {
     let text = "";
@@ -327,7 +341,8 @@ export function firstLine(child: ChildProcess, output: Readable, context: TestCo
     child.on("close", (code) => reject(new Error(`The process ended with the code ${code} before it wrote a line: ${text}`)));
     output.setEncoding("utf-8").on("data", (chunk: string) => {
       text += chunk;
-      if (text.includes("\n")) resolve(text.slice(0, text.indexOf("\n")));
+      const lines = text.split("\n", count + 1);
+      if (lines.length > count) resolve(lines.slice(0, count));
     });
   });
 }

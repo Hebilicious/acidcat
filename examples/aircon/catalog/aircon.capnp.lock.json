@@ -726,8 +726,16 @@
     "AirconServerRunInput": {
       "id": "0xe06651b074af68a2",
       "kind": "struct",
-      "nextOrdinal": 2,
+      "nextOrdinal": 4,
       "fields": {
+        "capnp": {
+          "ordinal": 2,
+          "type": "Int64"
+        },
+        "hasCapnp": {
+          "ordinal": 3,
+          "type": "Bool"
+        },
         "hasPort": {
           "ordinal": 1,
           "type": "Bool"

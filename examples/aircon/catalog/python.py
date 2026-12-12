@@ -57,6 +57,7 @@ def aircon_catalog() -> Catalog:
     day = catalog.type("Day", {"enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]})
     alert = catalog.type("Alert", {"enum": ["filter", "frost"]})
     hour = {"type": "integer", "minimum": 0, "maximum": 23}
+    listen_port = {"type": "integer", "minimum": 0, "maximum": 65535}
     attachment_handle = {"type": "string", "minLength": 1, "maxLength": 128, "format": "acidcat-attachment"}
     status = catalog.type(
         "Status",
@@ -240,7 +241,7 @@ def aircon_catalog() -> Catalog:
         "aircon.server.run",
         description="Serve the unit to the command lines of other machines, until the program stops.",
         audience=["cli"],
-        input={"type": "object", "properties": {"port": {"type": "integer", "minimum": 0, "maximum": 65535}}},
+        input={"type": "object", "properties": {"capnp": listen_port, "port": listen_port}},
     )
     catalog.capability(
         "aircon.mcp.serve",

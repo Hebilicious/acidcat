@@ -473,6 +473,8 @@ impl Provider for Quiet {
 
 Each command of the command line is the command of a capability, an alias, `watch` of an event, or `call` and `list`. A program needs no other command: a server or an MCP server through stdio is a capability of the target `cli`. The commands, the flags and the help come from the catalog of the target in the program, also for the capabilities that it [forwards](#forward-to-a-provider) to a [server's HTTP surface](../../spec/surfaces/cli.md#server).
 
+The [air conditioner](../../examples/aircon/README.md#serve-the-unit) adds a Cap'n Proto listener on loopback with `aircon serve --capnp 0`. The HTTP listener runs with or without that flag.
+
 The server is a capability too, so `aircon serve` is a command of the catalog with its help, its flags and its entry in `list`. `remote::serve_until_cancelled(listen, routes, cancel, listening)` is its work: it serves the routes on `Listen::Address`, `Listen::Tls`, `Listen::UnixSocket`, or `Listen::TcpListener`, calls `listening` with the base URL when the server listens, waits for the token of the call, closes the server, and gives `Ok(())`. When the port is in use, it ends the call with the call failure `unavailable` and the message `The port <port> is in use.`, so the process exits with 4. With `finish_after_cancel()`, Ctrl+C cancels the token, the server closes, and the call ends with its value, so the process exits with 0. The close ends the open subscriptions at once, so the default grace period of one second is enough. `call.application()` gives the application of the session, which `HttpSurface`, `McpSurface`, `serve_stdio` and `Session::open` take, with `call.context_arc()` or another context. So the same capabilities serve the application that runs the capabilities and the application that forwards them. This excerpt of [`examples/aircon/core-rust/src/main.rs`](../../examples/aircon/core-rust/src/main.rs) adds the two servers, and serves the target `api`:
 
 ```rust,ignore
@@ -483,7 +485,7 @@ fn serving(app: App<Unit>) -> App<Unit> {
     app.capability(
         catalog::aircon_server_run::<Unit>()
             .finish_after_cancel()
-            .run(|AirconServerRunInput { port }, call| async move {
+            .run(|AirconServerRunInput { port, .. }, call| async move {
                 let options = HttpOptions {
                     target: "api".into(),
                     base: "/api".into(),

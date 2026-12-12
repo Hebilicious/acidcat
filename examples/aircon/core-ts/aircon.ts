@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { capabilitiesFor, cliFormat, defineApp, fail, forwardRest, httpHandler, memoryAttachmentStore, ok, runMcpStdio } from "@acid-cat/core-ts";
 import type { App, CliOutput, CliUi, Provider } from "@acid-cat/core-ts";
 import { readSkill, serveUntilCancelled } from "@acid-cat/core-ts/node";
+import { serveCapnp } from "@acid-cat/core-ts/node-capnp";
 
 import * as catalog from "./catalog.generated.ts";
 import type { Status } from "./catalog.generated.ts";
@@ -41,8 +42,9 @@ const powerLimit = powerLimitRaw !== undefined && /^\d+$/.test(powerLimitRaw) ? 
 const serverRun = capability({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
-  run: ({ port }, { signal, application, context }) => {
+  run: async ({ capnp, port }, { signal, application, context }) => {
     const attachments = { store: memoryAttachmentStore() };
+    const createContext = (request: Request): Context => ({ unit: context.unit, role: bearerToken(request) });
     const api =
       adminToken !== undefined
         ? (() => {
@@ -52,7 +54,7 @@ const serverRun = capability({
               target: "api",
               base: "/api",
               attachments,
-              createContext: (request): Context => ({ unit: context.unit, role: bearerToken(request) }),
+              createContext,
               onResponse: ({ request, status, headers }) => {
                 const requestId = request.headers.get("X-Request-Id");
                 if (requestId !== null) headers.set("X-Request-Id", requestId);
@@ -69,9 +71,22 @@ const serverRun = capability({
               if (requestId !== null) headers.set("X-Request-Id", requestId);
             },
           });
-    return serveUntilCancelled(
+    const rpcOptions = { target: "api", port: capnp, attachments };
+    await using rpc = capnp === undefined ? undefined : await (
+      adminToken === undefined
+        ? application.use((app, current) => serveCapnp(app, { ...rpcOptions, context: current }))
+        : serveCapnp(aircon, { ...rpcOptions, createContext })
+    );
+    return await serveUntilCancelled(
       { "/api": api },
-      { ...(socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }), signal, listening: ({ url }) => console.error(`${url}/api`) },
+      {
+        ...(socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }),
+        signal,
+        listening: ({ url }) => {
+          console.error(`${url}/api`);
+          if (rpc !== undefined) console.error(rpc.address);
+        },
+      },
     );
   },
 });

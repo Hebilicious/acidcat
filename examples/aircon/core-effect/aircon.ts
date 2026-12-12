@@ -1,5 +1,6 @@
 import { App, Capability, Http, Mcp, Remote, Session } from "@acid-cat/core-effect";
 import type { Provider } from "@acid-cat/core-effect";
+import * as NodeCapnp from "@acid-cat/core-effect/NodeCapnp";
 import * as NodeServer from "@acid-cat/core-effect/NodeServer";
 import * as Skill from "@acid-cat/core-effect/Skill";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -45,19 +46,25 @@ const requestAuthLayer = Layer.effect(
 const serverRun = Capability.make({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
-  run: ({ port }) =>
+  run: ({ capnp, port }) =>
     Effect.gen(function* () {
       const application = yield* Session.Application;
       const unit = yield* Effect.serviceOption(Unit);
       const attachments = { store: Session.memoryAttachmentStore() };
+      const services = adminToken !== undefined && Option.isSome(unit)
+        ? Layer.merge(Layer.succeed(Unit, { ...unit.value, adminToken, powerLimit }), requestAuthLayer)
+        : undefined;
+      const rpc = capnp === undefined ? undefined : yield* NodeCapnp.serve(application, services ?? Layer.empty, {
+        target: "api",
+        port: capnp,
+        services: "per-request",
+        attachments,
+      }).pipe(Effect.orDie);
       const api =
-        adminToken !== undefined && Option.isSome(unit)
+        services !== undefined
           ? Http.toWebHandler(
               aircon,
-              Layer.merge(
-                Layer.succeed(Unit, { ...unit.value, adminToken, powerLimit }),
-                requestAuthLayer,
-              ),
+              services,
               {
                 target: "api",
                 base: "/api",
@@ -83,9 +90,12 @@ const serverRun = Capability.make({
             });
       return yield* NodeServer.serveUntilCancelled(
         { "/api": api },
-        { ...(socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }), listening: ({ url }) => Console.error(`${url}/api`) },
+        {
+          ...(socket === undefined ? { hostname: "0.0.0.0", port: port ?? 0 } : { path: socket }),
+          listening: ({ url }) => Console.error(rpc === undefined ? `${url}/api` : `${url}/api\n${rpc.address}`),
+        },
       );
-    }),
+    }).pipe(Effect.scoped),
 });
 
 const mcpServe = Capability.make({

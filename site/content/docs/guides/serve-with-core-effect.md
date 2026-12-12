@@ -250,7 +250,7 @@ A capability whose input has a string `cursor` and whose output has an array `it
 
 The value `-` of a flag that takes JSON text, or of a string input property with `contentMediaType`, reads the standard input of `Stdio` ([standard input](/spec/surfaces/cli/#standard-input)): `node cli.ts restore --status - < status.json`.
 
-Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` and `aircon mcp` in [the example](/examples/core-effect/). A server is a capability with `finishAfterCancel: true`, and `NodeServer.serveUntilCancelled` is its work: it waits for `Session.cancelled`, and after Ctrl+C, it closes and ends the call with its value, so the program exits with 0. A port in use ends the call as `unavailable`. The capability gives `yield* Session.Application`, the application of its session with its services, to `Http.toWebHandler` or `Mcp.serveStdio`.
+Each command comes from the catalog. A server, or an MCP server through stdio, is a capability of the `cli` target with an alias, such as `aircon serve` (add `--capnp 0` for a Cap'n Proto listener on loopback) and `aircon mcp` in [the example](/examples/core-effect/). A server is a capability with `finishAfterCancel: true`, and `NodeServer.serveUntilCancelled` is its work: it waits for `Session.cancelled`, and after Ctrl+C, it closes and ends the call with its value, so the program exits with 0. A port in use ends the call as `unavailable`. The capability gives `yield* Session.Application`, the application of its session with its services, to `Http.toWebHandler` or `Mcp.serveStdio`.
 
 ## Forward to a server
 
