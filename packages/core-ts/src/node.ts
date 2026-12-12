@@ -1,5 +1,4 @@
 import { readdir, readFile } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -184,7 +183,7 @@ export function unixSocketFetch(path: string): typeof fetch {
     const url = new URL(request.url);
     const body = request.body === null ? undefined : Buffer.from(await request.arrayBuffer());
     return new Promise((resolve, reject) => {
-      const outgoing = httpRequest(
+      const outgoing = process.getBuiltinModule("node:http").request(
         { socketPath: path, method: request.method, path: `${url.pathname}${url.search}`, headers: { ...Object.fromEntries(request.headers), host: url.host }, signal: request.signal },
         (incoming) => {
           const status = incoming.statusCode ?? 502;

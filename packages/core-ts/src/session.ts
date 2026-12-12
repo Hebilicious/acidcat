@@ -454,9 +454,11 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     };
     return { getSnapshot, subscribe: (listen) => source.subscribe(() => listen(getSnapshot())) };
   };
+  let hasState = false;
   const served = new Map<string, Served<Context>>();
   for (const capability of app.capabilities) {
     if (!capability.audience.includes(options.target)) continue;
+    hasState ||= capability.state !== undefined;
     if (served.has(capability.id)) throw new Error(`The capability ${capability.id} is declared two times.`);
     if (capability.forwardedTo !== undefined) {
       const observer = observerFor(capability.forwardedTo(options.context));
@@ -614,22 +616,26 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     return outcome;
   }
 
-  const handles = new Map<string, Handle>();
-  for (const [id, { capability, availability, forwardedObserver }] of served) {
-    const invokeExternal = (input: unknown, callOptions?: { readonly signal?: AbortSignal | undefined }) => settle(invoke(id, input, callOptions?.signal));
-    const state =
-      capability.state?.source?.(options.context) ??
-      (capability.state !== undefined && forwardedObserver !== undefined ? forwardedObserver.state(id) : undefined);
-    handles.set(id, {
-      id,
-      description: capability.description,
-      audience: [options.target],
-      availability,
-      get snapshot() { return state === undefined || authorize(capability.access) !== undefined ? undefined : detached(state); },
-      execute: invokeExternal,
-      invokeExternal,
-    });
+  function makeHandles() {
+    const handles = new Map<string, Handle>();
+    for (const [id, { capability, availability, forwardedObserver }] of served) {
+      const invokeExternal = (input: unknown, callOptions?: { readonly signal?: AbortSignal | undefined }) => settle(invoke(id, input, callOptions?.signal));
+      const state =
+        capability.state?.source?.(options.context) ??
+        (capability.state !== undefined && forwardedObserver !== undefined ? forwardedObserver.state(id) : undefined);
+      handles.set(id, {
+        id,
+        description: capability.description,
+        audience: [options.target],
+        availability,
+        get snapshot() { return state === undefined || authorize(capability.access) !== undefined ? undefined : detached(state); },
+        execute: invokeExternal,
+        invokeExternal,
+      });
+    }
+    return handles;
   }
+  let handles: Map<string, Handle> | undefined = hasState ? makeHandles() : undefined;
 
   const servedEvents = new Map<string, AnyEventDefinition<Context>>();
   for (const event of app.events ?? []) {
@@ -750,11 +756,15 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     };
   }
 
-  const eventHandles = new Map<string, EventHandle>();
-  for (const [id, event] of servedEvents) {
-    const subscribeExternal = (input: unknown, subscribeOptions?: SubscribeOptions) => opened(subscribe(id, input, subscribeOptions));
-    eventHandles.set(id, { id, description: event.description, audience: [options.target], subscribe: subscribeExternal, subscribeExternal });
+  function makeEventHandles() {
+    const eventHandles = new Map<string, EventHandle>();
+    for (const [id, event] of servedEvents) {
+      const subscribeExternal = (input: unknown, subscribeOptions?: SubscribeOptions) => opened(subscribe(id, input, subscribeOptions));
+      eventHandles.set(id, { id, description: event.description, audience: [options.target], subscribe: subscribeExternal, subscribeExternal });
+    }
+    return eventHandles;
   }
+  let eventHandles: Map<string, EventHandle> | undefined;
 
   const unsubscribeAll = () => {
     subscriptions.forEach((subscription) => subscription.unsubscribe());
@@ -795,7 +805,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
       const signal = stateOptions.signal === undefined ? lifetime.signal : AbortSignal.any([lifetime.signal, stateOptions.signal]);
       return provider.state(id, { signal });
     }
-    const local = handles.get(id)?.snapshot;
+    const local = handles?.get(id)?.snapshot;
     if (local === undefined) return callFailure("unknown-capability", `There is no state for capability ${id}.`);
     try {
       return { ok: true, value: local.getSnapshot() };
@@ -806,7 +816,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
   }
 
   const listedCapabilities = (): ListedCapability[] =>
-    [...handles.values()].map((each) => ({ id: each.id, ...each.availability.getSnapshot() }));
+    [...served.values()].map(({ capability, availability }) => ({ id: capability.id, ...availability.getSnapshot() }));
 
   const onChange = (listener: () => void): { unsubscribe(): void } => {
     if (lifetime.signal.aborted) return { unsubscribe() {} };
@@ -855,11 +865,11 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
       enqueue({ type: "state", id, value });
     };
     const activeSubs: { unsubscribe(): void }[] = [onChange(pushAvailability)];
-    for (const [id, each] of handles) {
+    for (const [id, each] of handles ?? []) {
       if (each.snapshot !== undefined) activeSubs.push(each.snapshot.subscribe((value) => pushState(id, value)));
     }
     pushAvailability();
-    for (const [id, each] of handles) {
+    for (const [id, each] of handles ?? []) {
       if (each.snapshot !== undefined) pushState(id, each.snapshot.getSnapshot());
     }
     const stop = () => {
@@ -910,9 +920,9 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     get catalog() {
       return (catalog ??= targetCatalog(catalogOf(app, { toJsonSchema: options.toJsonSchema }), options.target));
     },
-    handles,
+    get handles() { return handles ??= makeHandles(); },
     handle,
-    eventHandles,
+    get eventHandles() { return eventHandles ??= makeEventHandles(); },
     eventHandle,
     subscribe,
     capabilities,

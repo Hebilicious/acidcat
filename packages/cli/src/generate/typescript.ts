@@ -49,6 +49,7 @@ export function carried({ definitions }: Declarations, schema: JsonObject): stri
 
 export function declarationBlocks(model: Declarations, aliases: ReadonlyMap<string, string>, failuresOf: (failures: Declaration["failures"]) => string) {
   const shapes = new Map<string, string>();
+  const referenced = new Set<string>();
   const declarations = model.declarations.map((declaration) => {
     const { member, id, name, metadata, members, failures } = declaration;
     const fields = members.map(([key, schema]) => [key, aliases.get(schema) ?? schema]);
@@ -56,9 +57,13 @@ export function declarationBlocks(model: Declarations, aliases: ReadonlyMap<stri
     const first = shapes.get(shape);
     if (first !== undefined) return `export const ${name} = { ...${first}, id: ${literal(id)} } as const;`;
     shapes.set(shape, name);
+    for (const [, schema] of members) referenced.add(schema);
     return declarationBlock(declaration, failuresOf);
   });
-  return [...Array.from(aliases, ([name, first]) => `export type ${name} = ${first};\nexport const ${name} = ${first};`), ...declarations];
+  const exports = Array.from(aliases, ([name, first]) => referenced.has(name)
+    ? `export type ${name} = ${first};\nexport const ${name} = ${first};`
+    : `export { ${first} as ${name} };`);
+  return [...exports, ...declarations];
 }
 
 function declarationBlock({ id, name, metadata, members, failures }: Declaration, failuresOf: (failures: Declaration["failures"]) => string): string {
@@ -178,22 +183,22 @@ export function typeNames(type: unknown): readonly string[] {
   return Array.isArray(type) ? type.filter((each) => typeof each === "string") : typeof type === "string" ? [type] : [];
 }
 
-function groupedFilters(members: readonly unknown[]): readonly unknown[] {
-  const groups = new Map<string, { schema: { properties: JsonObject }; fields: string[] }>();
+function groupedFilters(members: readonly unknown[]) {
+  const groups = new Map<string, { schema: JsonObject; fields: string[] }>();
+  const seen = new Set<string>();
   for (const member of members) {
-    if (!isJsonObject(member) || !isJsonObject(member.properties)) return members;
+    if (!isJsonObject(member) || member.type !== "object" || !isJsonObject(member.properties) ||
+        !Array.isArray(member.required) || !member.required.includes("field")) return undefined;
     const { field, ...properties } = member.properties;
-    if (!isJsonObject(field) || typeof field.const !== "string" || Object.keys(field).length !== 1) return members;
-    const schema = { ...member, properties };
+    if (!isJsonObject(field) || typeof field.const !== "string" || Object.keys(field).length !== 1 || seen.has(field.const)) return undefined;
+    seen.add(field.const);
+    const schema = { ...member, properties: { ...properties, field: true } };
     const key = JSON.stringify(schema);
-    const group = groups.get(key) ?? { schema, fields: [] };
+    const group = groups.get(key) ?? { schema, fields: new Array<string>() };
     group.fields.push(field.const);
     groups.set(key, group);
   }
-  if (groups.size === members.length) return members;
-  return Array.from(groups.values(), ({ schema, fields }) => ({
-    ...schema, properties: { ...schema.properties, field: { enum: fields } },
-  }));
+  return groups.values();
 }
 
 export function checkWriter(definitionNames: ReadonlyMap<string, string>, needed: Set<string>) {
@@ -233,8 +238,10 @@ export function checkWriter(definitionNames: ReadonlyMap<string, string>, needed
     }
     if (schema.enum !== undefined) {
       const values = Array.isArray(schema.enum) ? schema.enum : invalid("enum");
-      needed.add("equalsOneOf");
-      lines.push(`if (!equalsOneOf(${value}, ${literal(values)})) ${reported(`must be one of ${values.map((each) => JSON.stringify(each)).join(", ")}`)}`);
+      const primitive = values.length <= 4 && values.every((item) => item === null || typeof item !== "object");
+      if (!primitive) needed.add("equalsOneOf");
+      const matches = primitive ? values.map((item) => `${value} === ${literal(item)}`).join(" || ") || "false" : `equalsOneOf(${value}, ${literal(values)})`;
+      lines.push(`if (!(${matches})) ${reported(`must be one of ${values.map((each) => JSON.stringify(each)).join(", ")}`)}`);
     }
     if (Object.hasOwn(schema, "const")) needed.add("equalsOneOf");
     if (Object.hasOwn(schema, "const")) lines.push(`if (!equalsOneOf(${value}, [${literal(schema.const)}])) ${reported(`must be ${JSON.stringify(schema.const)}`)}`);
@@ -247,9 +254,21 @@ export function checkWriter(definitionNames: ReadonlyMap<string, string>, needed
       const members = Array.isArray(union) && union.length > 0 ? union : invalid(keyword);
       const matched = fresh("matched");
       lines.push(`let ${matched} = 0;`);
-      for (const member of keyword === "anyOf" ? groupedFilters(members) : members) {
+      const checkMember = (member: unknown) => {
         const memberIssues = fresh("issues");
-        lines.push("{", `  const ${memberIssues}: Issues = [];`, ...nested(member, value, path, memberIssues), `  if (${memberIssues}.length === 0) ${matched} += 1;`, "}");
+        return ["{", `  const ${memberIssues}: Issues = [];`, ...nested(member, value, path, memberIssues), `  if (${memberIssues}.length === 0) ${matched} += 1;`, "}"];
+      };
+      const filters = groupedFilters(members);
+      if (filters === undefined) {
+        for (const member of members) lines.push(...checkMember(member));
+      } else {
+        needed.add("isJsonObject");
+        lines.push(`if (isJsonObject(${value})) {`, `  switch (${value}["field"]) {`);
+        for (const { schema: filter, fields } of filters) {
+          for (const field of fields) lines.push(`    case ${literal(field)}:`);
+          lines.push(...checkMember(filter).map((line) => `      ${line}`), "      break;");
+        }
+        lines.push("  }", "}");
       }
       lines.push(keyword === "anyOf"
         ? `if (${matched} === 0) ${reported("must match at least one schema of anyOf")}`

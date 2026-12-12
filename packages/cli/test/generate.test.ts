@@ -465,6 +465,8 @@ for (const field of ["level", "floor"]) {
 }
 assert.ok("issues" in validate("mode", 2));
 assert.ok("issues" in validate("unknown", 2));
+assert.ok("issues" in RoomsCountInput["~standard"].validate({ where: [{ op: "=", values: [2] }] }));
+assert.ok("issues" in RoomsCountInput["~standard"].validate({ where: [{ field: "level", op: ">=", values: [2] }] }));
 `);
   assert.equal(program.status, 0, program.stderr);
   symlinkSync(fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url)), join(folder, "node_modules"));

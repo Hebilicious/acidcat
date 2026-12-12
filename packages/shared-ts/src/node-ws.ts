@@ -1,4 +1,3 @@
-import { STATUS_CODES } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { createConnection } from "node:net";
 import type { Duplex } from "node:stream";
@@ -76,7 +75,7 @@ function writeHttpRejection(socket: Duplex, response: Response): void {
     .arrayBuffer()
     .then((buffer) => {
       const body = Buffer.from(buffer);
-      const reason = response.statusText || STATUS_CODES[response.status] || "";
+      const reason = response.statusText || process.getBuiltinModule("node:http").STATUS_CODES[response.status] || "";
       const lines = [`HTTP/1.1 ${response.status} ${reason}`];
       response.headers.forEach((value, name) => lines.push(`${name}: ${value}`));
       lines.push(`content-length: ${body.byteLength}`, "connection: close", "", "");
