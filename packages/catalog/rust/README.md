@@ -2,6 +2,10 @@
 
 The AcidCat catalog library for Rust, published on crates.io as `acid-cat-catalog`. Build a catalog in code and write it in [canonical form](../../../spec/catalog.md#canonical-form). Write schemas with `serde_json::json!`. Use it at build time, for example in `build.rs`, to write `acidcat.catalog.json`.
 
+## Access
+
+Call `scopes` on the catalog and set `access` to a JSON value on each declaration. See [Access](../../../spec/catalog.md#access) for the expression rules.
+
 ## Install
 
 ```sh

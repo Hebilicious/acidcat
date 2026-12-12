@@ -106,6 +106,7 @@ type erasedRun[C any] func(ctx context.Context, input any, context C, target str
 type erasedSubscribe[C any] func(ctx context.Context, input any, sub *Subscription[C]) (eventSource, *CallFailure)
 
 type CapabilityDefinition[C any] struct {
+	access            any
 	id                string
 	description       string
 	audience          []string
@@ -200,6 +201,11 @@ func (c *Capability[C, I, O, F]) addReflectedFailure(t reflect.Type, tag string)
 
 func (c *Capability[C, I, O, F]) AliasOf() (string, string) {
 	return "capability", c.def.id
+}
+
+func (c *Capability[C, I, O, F]) Access(access any) *Capability[C, I, O, F] {
+	c.def.access = access
+	return c
 }
 
 func (c *Capability[C, I, O, F]) Audience(targets ...string) *Capability[C, I, O, F] {
@@ -376,6 +382,7 @@ func (c *Capability[C, I, O, F]) declaration() CapabilityDefinition[C] {
 }
 
 type EventDefinition[C any] struct {
+	access      any
 	id          string
 	description string
 	audience    []string
@@ -435,6 +442,11 @@ func NewEvent[C, I, P any](id, description string) *Event[C, I, P] {
 
 func (e *Event[C, I, P]) AliasOf() (string, string) {
 	return "event", e.def.id
+}
+
+func (e *Event[C, I, P]) Access(access any) *Event[C, I, P] {
+	e.def.access = access
+	return e
 }
 
 func (e *Event[C, I, P]) Audience(targets ...string) *Event[C, I, P] {
@@ -580,6 +592,7 @@ type namedCLIAliases struct {
 }
 
 type App[C any] struct {
+	auth         authorization[C]
 	title        string
 	description  string
 	targets      []namedTarget
@@ -702,6 +715,7 @@ type servedEvent[C any] struct {
 }
 
 type Application[C any] struct {
+	auth           authorization[C]
 	catalog        map[string]any
 	canonicalText  string
 	targetCatalogs map[string]map[string]any
@@ -866,6 +880,9 @@ func (a *App[C]) Build() (*Application[C], error) {
 	targetSkillNames, givenSkills := collectTargetSkills(targets, a.skills, &problems)
 
 	doc := catalog.New(a.title, a.description)
+	if a.auth.names != nil {
+		doc.Scopes(a.auth.names...)
+	}
 	for _, t := range targets {
 		doc.Target(t.name, t.target)
 	}
@@ -885,6 +902,7 @@ func (a *App[C]) Build() (*Application[C], error) {
 		doc.Capability(c.id, catalog.Capability{
 			Description: c.description,
 			Audience:    c.audience,
+			Access:      c.access,
 			Input:       c.input,
 			Output:      c.output,
 			Failures:    failures,
@@ -898,6 +916,7 @@ func (a *App[C]) Build() (*Application[C], error) {
 		doc.Event(e.id, catalog.Event{
 			Description: e.description,
 			Audience:    e.audience,
+			Access:      e.access,
 			Input:       e.input,
 			Payload:     e.payload,
 		})
@@ -979,6 +998,7 @@ func (a *App[C]) Build() (*Application[C], error) {
 	}
 
 	return &Application[C]{
+		auth:           a.auth,
 		catalog:        catalogJSON,
 		canonicalText:  canonicalText,
 		targetCatalogs: targetCatalogs,

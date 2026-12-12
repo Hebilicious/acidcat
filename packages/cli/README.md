@@ -12,6 +12,10 @@ acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-he
   [--webhook-other-principal <name>] [--webhook-min-ttl-ms <ms>] [--webhook-max-ttl-ms <ms>] [--webhook-max-subscriptions <n>]
 ```
 
+## Access
+
+Declare `scopes` in the catalog. Set `access` on each capability and event to `"public"`, a scope name or a nested `all` or `any` expression. Run `acid-cat check --strict` to find missing access and unknown scopes. The core generators write a typed `Scopes` contract for the resolvers.
+
 ## Install
 
 Install it as a development dependency, and run it with `pnpm exec acid-cat …`:

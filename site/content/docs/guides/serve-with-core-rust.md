@@ -16,6 +16,12 @@ Each input, value, failure and payload is a Rust type that derives `serde` and `
 
 The Rust core has no WebMCP surface, because WebMCP runs in a web page. Rust code in the same process opens a `Session` with `Session::open(&app, target, context)`, which serves the Rust surface.
 
+## Scopes and guards
+
+Use `catalog::Scopes { admin: Arc::new(admin) }.apply(app)` for a catalog with an `admin` scope. Chain `.guard(id, check)` for each check. Each check takes a context reference and returns `Result<(), CallFailure>`.
+
+The session resolves a scope on first use and keeps the result until the session closes. A denied capability is unavailable and absent from MCP tool lists. Return `unauthenticated` for missing credentials (HTTP 401) and `forbidden` for insufficient permission (HTTP 403). Guards run in order on every call or subscription. A call failure stops the chain before the handler runs.
+
 ## A complete example
 
 This program serves one capability and one event as an MCP server through stdio:

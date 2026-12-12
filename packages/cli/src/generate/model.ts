@@ -94,7 +94,7 @@ function refuseUnknownKeywords(catalog: CatalogDocument, core: string): void {
 export function declarationsOf(catalog: CatalogDocument, core: string, reserved: readonly string[]): Declarations {
   refuseUnknownKeywords(catalog, core);
   const definitions = catalog.$defs ?? {};
-  const unique = uniqueNames(reserved);
+  const unique = uniqueNames(catalog.scopes === undefined ? reserved : [...reserved, "Scopes"]);
   const schemas: NamedSchema[] = [];
   const definitionRefs = new Map<string, string>();
   const failureSchemas = new Map<string, NamedSchema>();
@@ -149,6 +149,6 @@ export function declarationsOf(catalog: CatalogDocument, core: string, reserved:
       declaration("event", id, { ...metadata, audience }),
     ),
   ];
-  const { title, description, targets } = catalog;
-  return { definitions, schemas, declarations, application: { title, description, targets } };
+  const { title, description, targets, scopes } = catalog;
+  return { definitions, schemas, declarations, application: { title, description, targets, scopes } };
 }

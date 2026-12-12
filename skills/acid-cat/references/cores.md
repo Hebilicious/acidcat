@@ -9,6 +9,10 @@ Each example is the same capability: `aircon.power.set` turns the unit on or off
 
 In these examples, the code of the core owns the catalog. When another owner writes the catalog file, generate the declarations from it, as [Where the catalog comes from](../SKILL.md#where-the-catalog-comes-from) tells.
 
+## Access
+
+Declare `scopes` in the catalog. Set `access` on each capability and event to `"public"`, a scope name or a nested `all` or `any` expression. Run `acid-cat check --strict` to find missing access and unknown scopes. Generate the typed `Scopes` contract. The session resolves a scope on first use and keeps the result until the session closes. A denied capability is unavailable and absent from MCP tool lists. Return `unauthenticated` for missing credentials (HTTP 401) and `forbidden` for insufficient permission (HTTP 403). Guards run in order on every call or subscription. A call failure stops the chain before the handler runs.
+
 ## core-ts
 
 ```ts

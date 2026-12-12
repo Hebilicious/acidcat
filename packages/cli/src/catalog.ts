@@ -1,5 +1,5 @@
 import { canonicalText } from "@acid-cat/catalog";
-import { bundle, cliAliases, eventSchemasOf, mcpHeaderErrors, mcpOptionsErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
+import { accessScopes, isAccess, bundle, cliAliases, eventSchemasOf, mcpHeaderErrors, mcpOptionsErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument as Catalog, CatalogEvent } from "@acid-cat/spec-ts";
 import { Result, Schema, SchemaIssue, SchemaRepresentation } from "effect";
 import type { JsonSchema } from "effect";
@@ -18,10 +18,10 @@ export interface Report {
 }
 
 const KNOWN_MEMBERS = {
-  catalog: ["acidcat", "title", "description", "targets", "$defs", "capabilities", "events"],
+  catalog: ["acidcat", "title", "description", "targets", "scopes", "$defs", "capabilities", "events"],
   target: ["surfaces", "description", "options"],
-  capability: ["description", "audience", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state"],
-  event: ["description", "audience", "input", "payload"],
+  capability: ["description", "audience", "access", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state"],
+  event: ["description", "audience", "access", "input", "payload"],
   cliOptions: ["aliases", "default"],
   mcpOptions: ["skills"],
 };
@@ -38,6 +38,7 @@ const isTarget = (value: unknown): value is Catalog["targets"][string] => isObje
 const isCapability = (value: unknown): value is CatalogCapability =>
   isObject(value) &&
   typeof value.description === "string" &&
+  optional(value, "access", isAccess) &&
   optional(value, "audience", isStringArray) &&
   optional(value, "input", isObject) &&
   optional(value, "output", isObject) &&
@@ -50,6 +51,7 @@ const isCapability = (value: unknown): value is CatalogCapability =>
 const isEvent = (value: unknown): value is CatalogEvent =>
   isObject(value) &&
   typeof value.description === "string" &&
+  optional(value, "access", isAccess) &&
   optional(value, "audience", isStringArray) &&
   optional(value, "input", isObject) &&
   optional(value, "payload", isObject);
@@ -59,6 +61,7 @@ export const isCatalog = (value: unknown): value is Catalog =>
   typeof value.acidcat === "string" &&
   optional(value, "title", isString) &&
   optional(value, "description", isString) &&
+  optional(value, "scopes", isStringArray) &&
   isRecordOf(value.targets, isTarget) &&
   optional(value, "$defs", (types) => isRecordOf(types, isObject)) &&
   isRecordOf(value.capabilities, isCapability) &&
@@ -90,7 +93,7 @@ export function check(document: unknown, text?: string): Report {
   }
   const catalog = decoded.success;
   const errors = ruleErrors(catalog);
-  const warnings = [...unknownMembers(catalog), ...(errors.length === 0 ? schemaWarnings(catalog) : [])];
+  const warnings = [...accessWarnings(catalog), ...unknownMembers(catalog), ...(errors.length === 0 ? schemaWarnings(catalog) : [])];
   if (text !== undefined && text !== canonicalText(catalog)) {
     warnings.push("the file is not in canonical form: run `acid-cat format --write`");
   }
@@ -134,6 +137,21 @@ export function catalogSchemas(catalog: Catalog): readonly (readonly [string, st
     ...Object.entries(catalog.capabilities).flatMap(([id, capability]) => schemasOf(capability).map(([member, schema]) => [id, member, schema] as const)),
     ...Object.entries(catalog.events ?? {}).flatMap(([id, event]) => eventSchemasOf(event).map(([member, schema]) => [id, member, schema] as const)),
   ];
+}
+
+function accessWarnings(catalog: Catalog): string[] {
+  const scopes = new Set(catalog.scopes);
+  const warnings: string[] = [];
+  for (const [id, entry] of [...Object.entries(catalog.capabilities), ...Object.entries(catalog.events ?? {})]) {
+    if (entry.access === undefined) {
+      if (catalog.scopes !== undefined) warnings.push(`${id}: missing access`);
+      continue;
+    }
+    for (const name of accessScopes(entry.access)) {
+      if (!scopes.has(name)) warnings.push(`${id}: unknown scope ${name}`);
+    }
+  }
+  return warnings;
 }
 
 function unknownMembers(catalog: Catalog): string[] {

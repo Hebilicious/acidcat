@@ -133,6 +133,22 @@ fn written(
     Ok(())
 }
 
+fn admin(unit: &Unit) -> Result<(), CallFailure> {
+    let Some(token) = &unit.admin_token else {
+        return Ok(());
+    };
+    match &unit.role {
+        None => Err(CallFailure::new(
+            Kind::Unauthenticated,
+            "Authentication required.",
+        )),
+        Some(role) if role != token => {
+            Err(CallFailure::new(Kind::Forbidden, "Admin token required."))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn serving(app: App<Unit>) -> App<Unit> {
     use acid_cat_core::capnp;
     use acid_cat_core::http::{HttpAttachments, HttpOptions, HttpSurface};
@@ -141,6 +157,11 @@ fn serving(app: App<Unit>) -> App<Unit> {
     let skill = concat!(env!("CARGO_MANIFEST_DIR"), "/../mcp-skills/aircon");
     let skill = Skill::read_dir("aircon", skill)
         .unwrap_or_else(|error| panic!("the files of the skill aircon can be read: {error}"));
+    let app = catalog::Scopes {
+        admin: Arc::new(admin),
+    }
+    .apply(app)
+    .guard("aircon.power.set", admin);
     app.skill(skill)
         .capability(
             catalog::aircon_server_run::<Unit>()
@@ -329,7 +350,7 @@ fn status_text(status: &Status, ui: &CliUi) -> String {
     )
 }
 
-pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
+fn aircon_app() -> (App<Unit>, CliOutput) {
     let status_get = catalog::aircon_status_get(|unit: &Unit| unit.status.subscribe()).run(
         |(), call| async move {
             let unit = call.context();
@@ -468,22 +489,7 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
         .capability(catalog::aircon_power_set::<Unit>().run(
             |AirconPowerSetInput { on }, call| async move {
                 let unit = call.context();
-                if let Some(admin_token) = &unit.admin_token {
-                    match unit.role.as_deref() {
-                        None => {
-                            return fail_call(CallFailure::new(
-                                Kind::Unauthenticated,
-                                "Authentication required to change power.",
-                            ));
-                        }
-                        Some(role) if role != admin_token => {
-                            return fail_call(CallFailure::new(
-                                Kind::Forbidden,
-                                "Admin token required to change power.",
-                            ));
-                        }
-                        _ => {}
-                    }
+                if unit.admin_token.is_some() {
                     if let Some(limit) = unit.power_limit
                         && unit.power_changes.fetch_add(1, Ordering::SeqCst) >= limit
                     {
@@ -557,10 +563,15 @@ pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
                 }),
         )
         .event(status_changed);
-    let app = serving(app)
+    (serving(app), output.formats(formats))
+}
+
+pub fn aircon() -> (Arc<Application<Unit>>, CliOutput) {
+    let (app, output) = aircon_app();
+    let app = app
         .build()
         .unwrap_or_else(|problems| panic!("the air conditioner does not conform: {problems:?}"));
-    (app, output.formats(formats))
+    (app, output)
 }
 
 fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
@@ -637,9 +648,22 @@ mod tests {
      {
         use acid_cat_core::mcp::{McpOptions, McpSurface};
         use acid_cat_core::remote::{Routes, serve};
-        let mcp = McpSurface::new(
+        let unit = Unit::default();
+        let mcp = McpSurface::with_request_context(
             aircon().0,
-            Arc::new(Unit::default()),
+            move |parts| {
+                let role = parts
+                    .headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("Bearer "))
+                    .map(str::to_owned);
+                std::future::ready(Ok(unit.for_request(
+                    Some("admin-secret".into()),
+                    None,
+                    role,
+                )))
+            },
             McpOptions::new("aircon", "0.1.0"),
         );
         let routes: Routes = vec![("/mcp".into(), Arc::new(mcp) as _)];
@@ -651,7 +675,7 @@ mod tests {
             std::process::Command::new("node")
                 .args(["test-support/check-mcp-skills.ts", &url])
                 .arg(include_str!("../../catalog/aircon.acidcat.json"))
-                .arg("mcp")
+                .args(["mcp", "aircon"])
                 .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))
                 .output()
                 .expect("node runs")
@@ -921,10 +945,37 @@ mod tests {
             "api",
         )
         .expect("generated bindings");
-        for bindings in [None, Some(bindings)] {
-            let unit = Arc::new(Unit::default());
+        for (bindings, denied) in [
+            (None, false),
+            (Some(bindings.clone()), false),
+            (Some(bindings), true),
+        ] {
+            let unit = Arc::new(Unit {
+                admin_token: denied.then(|| "admin".into()),
+                ..Unit::default()
+            });
+            let resolutions = Arc::new(AtomicUsize::new(0));
+            let reached = Arc::new(AtomicUsize::new(0));
+            let count = resolutions.clone();
+            let probe = {
+                let calls = reached.clone();
+                move |_: &Unit| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }
+            };
+            let app = aircon_app()
+                .0
+                .scope("admin", move |unit| {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    admin(unit)
+                })
+                .guard("aircon.schedule.set", probe.clone())
+                .guard("aircon.status.changed", probe)
+                .build()
+                .expect("valid application");
             let srv = Server::new(
-                aircon().0,
+                app,
                 ServerOptions {
                     target: "api".to_string(),
                     bindings: bindings.clone(),
@@ -946,6 +997,28 @@ mod tests {
             .expect("dial capnp");
             let cancel = CancellationToken::new();
 
+            assert_eq!(resolutions.load(Ordering::SeqCst), 0);
+            if denied {
+                let outcome = client
+                    .invoke("aircon.schedule.set", json!({"days":[]}), &cancel)
+                    .await;
+                assert!(
+                    matches!(outcome, Outcome::CallFailure(f) if f.kind==Kind::Unauthenticated)
+                );
+                let sub = client
+                    .subscribe(
+                        "aircon.status.changed",
+                        json!({}),
+                        SubscribeOptions::default(),
+                    )
+                    .await;
+                assert!(matches!(sub,Err(f) if f.kind==Kind::Unauthenticated));
+                assert_eq!(resolutions.load(Ordering::SeqCst), 1);
+                assert_eq!(reached.load(Ordering::SeqCst), 0);
+                client.close().await;
+                served.close().await;
+                continue;
+            }
             let initial = client.invoke("aircon.status.get", json!({}), &cancel).await;
             assert!(matches!(initial, Outcome::Value(ref v) if v["power"] == false));
 

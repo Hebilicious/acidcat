@@ -52,6 +52,7 @@ var GenericCommands = []string{"call", "list", "watch"}
 
 const (
 	KeepaliveMs                      = 15000
+	PublicAccess                     = "public"
 	MissingCapabilityMessage         = "The server does not serve this capability."
 	InterruptGraceMs                 = 1000
 	SSEMediaType                     = "text/event-stream"

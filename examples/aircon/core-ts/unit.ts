@@ -145,13 +145,19 @@ export const statusRestore = capability({
   run: ({ status: { power, mode, fan, targetCelsius } }, { context }) => change(context.unit, { power, mode, fan, targetCelsius }),
 });
 
+export const resolveScopes: catalog.Scopes<Context> = {
+  admin: ({ unit, role }) => {
+    if (unit.adminToken === undefined) return undefined;
+    if (role === undefined) return callFailure("unauthenticated", "Authentication required.");
+    return role === unit.adminToken ? undefined : callFailure("forbidden", "Admin token required.");
+  },
+};
+
 export const powerSet = capability({
   ...catalog.airconPowerSet,
   run: ({ on }, { context }) => {
     const { unit } = context;
     if (unit.adminToken !== undefined) {
-      if (context.role === undefined) return callFailure("unauthenticated", "Authentication required to change power.");
-      if (context.role !== unit.adminToken) return callFailure("forbidden", "Admin token required to change power.");
       if (unit.powerLimit !== undefined && unit.powerChanges >= unit.powerLimit) {
         return callFailure("rate-limited", "Power change rate limit exceeded.", { retryAfterSeconds: 60 });
       }
@@ -227,6 +233,8 @@ export const statusChanged = event({
 
 export const unitApp: App<Context> = defineApp<Context>({
   ...catalog.application,
+  resolveScopes,
+  guards: { [powerSet.id]: [resolveScopes.admin] },
   capabilities: [statusGet, statusReport, statusRestore, readingsList, diagnosticsAttach, diagnosticsCapture, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

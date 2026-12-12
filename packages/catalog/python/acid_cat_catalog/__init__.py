@@ -25,7 +25,8 @@ class CatalogError(ValueError):
 
 
 class Catalog:
-    def __init__(self, title: str | None = None, description: str | None = None) -> None:
+    def __init__(self, title: str | None = None, description: str | None = None, scopes: Sequence[str] | None = None) -> None:
+        self._scopes = list(scopes) if scopes is not None else None
         self._title = title
         self._description = description
         self._targets: dict[str, dict[str, Any]] = {}
@@ -154,13 +155,14 @@ class Catalog:
         destructive: bool | None = None,
         idempotent: bool | None = None,
         state: Schema | None = None,
+        access: str | Schema | None = None,
     ) -> Catalog:
         """Declare a capability. A capability with no audience reaches no target."""
         if id in self._capabilities:
             raise CatalogError(f"The capability {id} is declared twice")
         self._capabilities[id] = {
             "description": description,
-            "audience": list(audience),
+            "audience": list(audience), "access": access,
             "input": input,
             "output": output,
             "failures": dict(failures) if failures else None,
@@ -178,11 +180,12 @@ class Catalog:
         audience: Sequence[str] = (),
         input: Schema | None = None,
         payload: Schema | None = None,
+        access: str | Schema | None = None,
     ) -> Catalog:
         """Declare an event (spec/events.md). An event with no audience reaches no target."""
         if id in self._events:
             raise CatalogError(f"The event {id} is declared twice")
-        self._events[id] = {"description": description, "audience": list(audience), "input": input, "payload": payload}
+        self._events[id] = {"description": description, "audience": list(audience), "access": access, "input": input, "payload": payload}
         return self
 
     def validate(self) -> list[str]:
@@ -254,6 +257,7 @@ class Catalog:
             {
                 "acidcat": "0.1",
                 "title": self._title,
+                "scopes": self._scopes,
                 "description": self._description,
                 "targets": {name: _compact(target) for name, target in self._targets.items()},
                 "$defs": dict(self._types) or None,

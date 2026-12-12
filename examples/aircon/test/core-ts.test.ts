@@ -1,3 +1,4 @@
+import { assertMcpAccess, mcpCaller } from "./mcp-access.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -12,7 +13,7 @@ import airconBindings from "../catalog/aircon.bindings.json" with { type: "json"
 import { check, checkMcpSkills } from "@acid-cat/cli";
 import type { Catalog } from "@acid-cat/cli";
 
-import { aircon, fanSet, forwardedTo, output, powerSet, statusChanged, statusGet, Unit } from "../core-ts/aircon.ts";
+import { resolveScopes, aircon, bearerToken, fanSet, forwardedTo, output, powerSet, statusChanged, statusGet, Unit } from "../core-ts/aircon.ts";
 import * as catalog from "../core-ts/catalog.generated.ts";
 import type { Status } from "../core-ts/catalog.generated.ts";
 import { CallFailureError, createSession, httpClient, httpHandler, mcpHandler, renderCatalog, runCli } from "@acid-cat/core-ts";
@@ -22,7 +23,7 @@ import { connectCapnp, serveCapnp } from "@acid-cat/core-ts/node-capnp";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { assertDashExport, endsWith, run } from "./run.ts";
-import { assertAttachments, assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { probeAccess, assertDeniedTypedSession, assertAttachments, assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
 import { assertHelp } from "./help.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -36,7 +37,10 @@ test("the MCP server serves the skill aircon, and passes the skill checks of aci
   const catalog: unknown = JSON.parse(writtenText);
   const isCatalog = (value: unknown): value is Catalog => check(value).errors.length === 0;
   assert.ok(isCatalog(catalog));
-  await using served = await serve({ "/mcp": mcpHandler(aircon, { name: "aircon", version: "0.1.0", context: { unit: new Unit() } }) }, { port: 0 });
+  const unit = new Unit();
+  unit.adminToken = "admin-secret";
+  await using served = await serve({ "/mcp": mcpHandler(aircon, { name: "aircon", version: "0.1.0", createContext: (request) => ({ unit, role: bearerToken(request) }) }) }, { port: 0 });
+  await assertMcpAccess(mcpCaller(`${served.url}/mcp`));
   const results = await checkMcpSkills(`${served.url}/mcp`, catalog, "mcp", { signal: t.signal });
   assert.deepEqual(results.filter((result) => !result.passed), []);
   assert.ok(results.some((result) => result.name.startsWith("the size and the digest")));
@@ -296,10 +300,13 @@ test("aircon serve enforces per-capability auth (401/403) and rate-limit (429) w
   await assertMixedVisibilityAuthAndRateLimit(context, [process.execPath, program]);
 });
 
-for (const bindings of [undefined, airconBindings]) {
-  test(`aircon serves the api target over ${bindings ? "typed" : "generic"} Cap'n Proto with state and status.changed events`, async () => {
+for (const [bindings, denied] of [[undefined, false], [airconBindings, false], [airconBindings, true]] as const) {
+  test(`aircon serves the api target over ${bindings ? "typed" : "generic"}${denied ? " denied" : ""} Cap'n Proto with state and status.changed events`, async () => {
     const unit = new Unit();
-    const served = await serveCapnp(aircon, {
+    if (denied) unit.adminToken = "admin";
+    const probe = probeAccess(resolveScopes.admin);
+    const app = { ...aircon, resolveScopes: probe.resolveScopes, guards: { ...aircon.guards, ...probe.guards } };
+    const served = await serveCapnp(app, {
       target: "api",
       bindings, mode: "direct",
       context: { unit },
@@ -309,6 +316,11 @@ for (const bindings of [undefined, airconBindings]) {
     try {
       const client = await connectCapnp({ host: "127.0.0.1", port: served.port ?? 0, bindings, mode: "direct" });
       try {
+        probe.check(0);
+          if (denied) {
+            await assertDeniedTypedSession(client);
+            return probe.check(1);
+          }
         const initial = await client.invoke("aircon.status.get", {});
         assert.deepEqual(initial, { ok: true, value: OFF });
 

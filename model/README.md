@@ -30,6 +30,8 @@ To change a rule:
 
 The case tests:
 
+- `access-cases.qnt` checks nested `all` and `any` decisions. The TypeScript, Rust and Go evaluators check the result and the number of resolver calls for every combination.
+
 - The two TypeScript cores take the output rules from `@acid-cat/shared-ts`, the private package of the shared TypeScript code. `packages/shared-ts/test/cli-output-cases.test.ts` runs the `cli-output` cases against these functions, the result cases against `cliOutputKind` and `cliWritten` of `@acid-cat/spec-ts`, the input cases against `cliStandardInput` of `@acid-cat/spec-ts`, and the paging and page cases against `cliPages`, `cliFirstPage` and `cliAfterPage` of `@acid-cat/spec-ts`, which both cores use.
 - `packages/core-rust` has its own test that reads its `cli-output` cases file.
 - `packages/spec-ts/test/alias-cases.test.ts` runs the alias cases against `cliAliases`, which `@acid-cat/core-ts`, `@acid-cat/core-effect` and `acid-cat check` use, and the reading cases against `cliReadArguments`, which both TypeScript cores use.

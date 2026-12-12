@@ -2,6 +2,10 @@
 
 The AcidCat catalog library for TypeScript, published on npm as `@acid-cat/catalog`. Build a catalog in code and write it in [canonical form](../../../spec/catalog.md#canonical-form). The library has no dependencies. Use it at build time to write `acidcat.catalog.json`.
 
+## Access
+
+Pass `scopes` in the catalog options. The `Access` type describes each expression. See [Access](../../../spec/catalog.md#access) for the expression rules.
+
 ## Install
 
 ```sh

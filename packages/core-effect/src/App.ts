@@ -1,3 +1,4 @@
+import type { Authorization } from "@acid-cat/shared-ts/access";
 import { canonicalText } from "@acid-cat/catalog";
 import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/shared-ts/catalog";
 import { undeclared } from "@acid-cat/shared-ts/forward";
@@ -5,7 +6,7 @@ import type { Skills } from "@acid-cat/shared-ts/skills";
 import { isJsonObject, objectInput, REFERENCE } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument, CatalogEvent, JsonObject } from "@acid-cat/spec-ts";
 import { Predicate, Schema } from "effect";
-import type { Effect } from "effect";
+import type { Context, Effect } from "effect";
 import { dual } from "effect/Function";
 
 import * as Capability from "./Capability.ts";
@@ -109,7 +110,7 @@ export interface Target {
   readonly cli?: { readonly aliases: { readonly [name: string]: Alias } } | undefined;
 }
 
-export interface App<R = never> {
+export interface App<R = never> extends Authorization<Context.Context<R>> {
   readonly title?: string | undefined;
   readonly description?: string | undefined;
   readonly targets: { readonly [name: string]: Target };
@@ -129,7 +130,7 @@ export type Services<Capabilities extends readonly Capability.Any[], Events exte
 
 type EachNeedsOnly<Members extends readonly unknown[], Member> = Members & readonly Member[];
 
-export const make = <const Capabilities extends readonly Capability.Any[], const Events extends readonly Event.Any[] = readonly []>(app: {
+export const make = <const Capabilities extends readonly Capability.Any[], const Events extends readonly Event.Any[] = readonly []>(app: Authorization<Context.Context<Services<Capabilities, Events>>> & {
   readonly title?: string;
   readonly description?: string;
   readonly targets: { readonly [name: string]: Target };
@@ -218,6 +219,7 @@ function write(app: App<unknown>): CatalogDocument {
     capabilities[capability.id] = {
       description: capability.description,
       audience: capability.audience,
+      ...(capability.access === undefined ? {} : { access: capability.access }),
       ...(capability.input === undefined
         ? {}
         : { input: objectInput(inputSchema(capability.input, toJson(capability.input, capability.id)), types) }),
@@ -239,6 +241,7 @@ function write(app: App<unknown>): CatalogDocument {
     events[event.id] = {
       description: event.description,
       audience: event.audience,
+      ...(event.access === undefined ? {} : { access: event.access }),
       ...(event.input === undefined ? {} : { input: objectInput(inputSchema(event.input, toJson(event.input, event.id)), types) }),
       ...(payload === undefined ? {} : { payload }),
     };

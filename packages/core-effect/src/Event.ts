@@ -1,3 +1,4 @@
+import type { Access } from "@acid-cat/spec-ts";
 import { derivedFrom } from "@acid-cat/shared-ts/forward";
 import type { Emitted, Resume } from "@acid-cat/spec-ts";
 import type { Scope } from "effect";
@@ -47,6 +48,7 @@ export interface Event<Input extends AnySchema = AnySchema, Payload extends AnyS
   readonly description: string;
   /** The targets that can use the event. With no audience, no target can use it. */
   readonly audience: readonly string[];
+  readonly access?: Access | undefined;
   /** The input of a subscription, a `Schema.Struct`. With no input schema, the input is an object. */
   readonly input?: Input | undefined;
   /** The data of each occurrence, a `Schema.Struct`. With no payload schema, the data is an empty object. */
@@ -75,6 +77,7 @@ export interface Any<R = unknown> {
   readonly id: string;
   readonly description: string;
   readonly audience: readonly string[];
+  readonly access?: Access | undefined;
   readonly input?: AnySchema | undefined;
   readonly payload?: AnySchema | undefined;
   readonly forwardedTo?: Effect.Effect<Shape, never, R> | undefined;
@@ -93,6 +96,7 @@ export interface Target<Input extends AnySchema = Schema.Codec<{}, never>, Paylo
   readonly id: string;
   readonly description: string;
   readonly audience: readonly string[];
+  readonly access?: Access | undefined;
   readonly input?: Input | undefined;
   readonly payload?: Payload | undefined;
   readonly forwardedTo?: Effect.Effect<Shape, never, R> | undefined;
@@ -103,6 +107,7 @@ export interface Declaration<Payload extends AnySchema, Id extends string> {
   readonly id: Id;
   readonly description: string;
   readonly audience: readonly string[];
+  readonly access?: Access | undefined;
   readonly payload?: Payload | undefined;
 }
 
@@ -144,6 +149,7 @@ export function make<Input extends AnySchema, R, Payload extends AnySchema, cons
     id: definition.id,
     description: definition.description,
     audience: definition.audience,
+    access: definition.access,
     input: definition.input,
     payload: definition.payload,
   };

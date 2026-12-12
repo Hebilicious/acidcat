@@ -4,6 +4,12 @@ The Go core for AcidCat. Declare capabilities and events once in Go, write the c
 
 `core-go` has no WebMCP surface, because WebMCP runs in a web page.
 
+## Scopes and guards
+
+Call `catalog.Scopes[C]{Admin: admin}.Apply(app)` for a catalog with an `admin` scope. Use `app.Guard(id, first, second)` to register checks. Each check takes the context and returns a `*acidcat.CallFailure` or `nil`.
+
+The session resolves a scope on first use and keeps the result until the session closes. A denied capability is unavailable and absent from MCP tool lists. Return `unauthenticated` for missing credentials (HTTP 401) and `forbidden` for insufficient permission (HTTP 403). Guards run in order on every call or subscription. A call failure stops the chain before the handler runs.
+
 ## Install
 
 ```sh

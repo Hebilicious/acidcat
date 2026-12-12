@@ -125,7 +125,7 @@ function formatStruct(name: string, fields: readonly StructField[]): string {
   const lines = fields.map((field) => {
     const namePad = " ".repeat(nameWidth - field.name.length);
     const typePad = " ".repeat(typeWidth - field.type.length);
-    return `\t${field.name}${namePad} ${field.type}${typePad} ${field.tag}`;
+    return `\t${field.name}${namePad} ${field.type}${typePad} ${field.tag}`.trimEnd();
   });
   return `type ${name} struct {\n${lines.join("\n")}\n}`;
 }
@@ -291,6 +291,7 @@ function goTypes(
 
 const metadataCalls = (id: string, metadata: JsonObject): string[] =>
   collectMetadataCalls(id, "go", metadata, {
+    access: (value) => `.Access(${goLiteral(value, "\t\t")})`,
     audience: (targets) => `.Audience(${targets.map((target) => goString(target)).join(", ")})`,
     readOnly: () => ".ReadOnly()",
     destructive: (value) => `.Destructive(${value})`,
@@ -481,6 +482,15 @@ export function generateGo(catalog: CatalogDocument, options?: GenerateOptions):
   );
 
   const settings: string[] = [];
+  if (scoped.scopes !== undefined) {
+    const unique = uniqueNames(["Apply"]);
+    const names = scoped.scopes.map((scope) => [scope, unique(goExported(scope, "Scope"))] as const);
+    const fields = names.map(([, name]) => ({ name, type: "acidcat.Guard[C]", tag: "" }));
+    const calls = names.map(([scope, name]) => `\tapp.Scope(${goString(scope)}, s.${name})`);
+    blocks.push(formatStruct("Scopes[C any]", fields));
+    blocks.push(`func (s Scopes[C]) Apply(app *acidcat.App[C]) *acidcat.App[C] {\n${calls.join("\n")}\n\treturn app\n}`);
+    settings.push(`.Scopes(${scoped.scopes.map(goString).join(", ")})`);
+  }
   if (typeof application.title === "string") settings.push(`.Title(${goString(application.title)})`);
   if (typeof application.description === "string") settings.push(`.Description(${goString(application.description)})`);
   for (const [target, value] of Object.entries(scoped.targets)) {

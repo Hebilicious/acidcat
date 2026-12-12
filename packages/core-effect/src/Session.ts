@@ -1,3 +1,4 @@
+import { authorization } from "@acid-cat/shared-ts/access";
 import { createSessionAttachmentRegistry, DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore, CallAttachments, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { derivedFrom, isServedFrom } from "@acid-cat/shared-ts/forward";
@@ -314,6 +315,7 @@ const makeForwardedObserver = (
 export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Session<R>, never, R | Scope.Scope> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<R>();
+    const authorize = authorization(app, context);
     const attachmentRegistry = createSessionAttachmentRegistry(
       options.attachments ?? memoryAttachmentStore(),
       options.attachmentOwner ?? newEventId(),
@@ -384,7 +386,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
 
     const stateOf = (id: string): Stream.Stream<unknown> => {
       const entry = served.get(id);
-      if (entry === undefined) return Stream.empty;
+      if (entry === undefined || authorize(entry.capability.access) !== undefined) return Stream.empty;
       if (entry.state !== undefined) {
         const encodeState = Schema.encodeUnknownEffect(entry.state.schema);
         return entry.state.value.changes.pipe(Stream.mapEffect((value) => Effect.orDie(encodeState(value))));
@@ -409,6 +411,8 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         if (yield* Ref.get(closed)) return yield* new CallFailed(callFailure("cancelled", "The session is closed."));
         const entry = served.get(id);
         if (entry === undefined) return yield* new CallFailed(unknown(id));
+        const denied = authorize(entry.capability.access);
+        if (denied !== undefined) return yield* new CallFailed(denied);
         if (entry.capability.forwardedTo !== undefined) {
           if (entry.capability.state === undefined) return yield* new CallFailed(callFailure("unknown-capability", `There is no state for capability ${id}.`));
           const provider = yield* inSession(entry.capability.forwardedTo);
@@ -428,6 +432,8 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
     const availabilityOf = (id: string): Effect.Effect<Availability> => {
       const entry = served.get(id);
       if (entry === undefined) return Effect.succeed({ available: false, reason: unknown(id).message });
+      const denied = authorize(entry.capability.access);
+      if (denied !== undefined) return Effect.succeed(unavailable(denied.message));
       return entry.availability === undefined ? Effect.succeed(AVAILABLE) : SubscriptionRef.get(entry.availability);
     };
 
@@ -457,6 +463,8 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         if (yield* Ref.get(closed)) return callFailure("cancelled", "The session is closed.");
         const entry = served.get(id);
         if (entry === undefined || (object !== undefined && !isServedFrom(entry.capability, object))) return unknown(id);
+        const denied = authorize(entry.capability.access, id);
+        if (denied !== undefined) return denied;
         if (entry.capability.forwardedTo === undefined) {
           const current = yield* availabilityOf(id);
           if (!current.available) return callFailure("unavailable", current.reason);
@@ -581,6 +589,8 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         if (event === undefined || (object !== undefined && !isServedFrom(event, object))) {
           return yield* new CallFailed(callFailure("unknown-capability", `There is no event ${id}.`));
         }
+        const denied = authorize(event.access, id);
+        if (denied !== undefined) return yield* new CallFailed(denied);
         const issue = resumeIssue(resume);
         if (issue !== undefined) return yield* new CallFailed(callFailure("invalid-input", issue));
         const opener = yield* Effect.mapError(open(event), (message) => new CallFailed(callFailure("invalid-input", message)));
@@ -626,7 +636,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       const asked = new Map<Shape, Effect.Effect<ReadonlyArray<Listed>, CallFailed>>();
       const listed: Listed[] = [];
       for (const [id, { capability }] of served) {
-        if (capability.forwardedTo === undefined) {
+        if (capability.forwardedTo === undefined || authorize(capability.access) !== undefined) {
           listed.push({ id, ...(yield* availabilityOf(id)) });
           continue;
         }
@@ -728,6 +738,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         yield* changes.pipe(Stream.runForEach(() => pushAvailability), Effect.forkIn(observeScope, { startImmediately: true })),
       );
       for (const [id, entry] of served) {
+        if (authorize(entry.capability.access) !== undefined) continue;
         const localState = entry.state;
         if (localState !== undefined) {
           const encodeState = Schema.encodeUnknownEffect(localState.schema);
@@ -786,6 +797,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       follow,
     };
     register(session, {
+      denied: (id) => authorize(served.get(id)?.capability.access),
       availability: (id) => served.get(id)?.availability,
       availabilityLifecycle: (id) => served.get(id)?.forwardedObserver?.lifecycle,
       state: (id) => served.get(id)?.state?.value,
@@ -865,6 +877,8 @@ function withServices<R>(app: App.App<R>, services: Context.Context<R>): App.App
   };
   return {
     ...app,
+    resolveScopes: Object.fromEntries(Object.entries(app.resolveScopes ?? {}).map(([name, resolve]) => [name, (current: Context.Context<never>) => resolve(Context.merge(services, current))])),
+    guards: Object.fromEntries(Object.entries(app.guards ?? {}).map(([id, guards]) => [id, guards.map((guard) => (current: Context.Context<never>) => guard(Context.merge(services, current), id))])),
     capabilities: app.capabilities.map((declaration) => {
       const { availability, forwardedTo, pipeline, ...capability } = declaration;
       return derivedFrom(declaration, {

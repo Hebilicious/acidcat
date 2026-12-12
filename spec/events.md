@@ -6,6 +6,8 @@ A **subscription** is one client following one event with one input. It is like 
 
 ## Subscribing
 
+Check [access and guards](invocation.md#access-checks) before opening the event source.
+
 The client gives the id of the event and an input. It can also give a cursor (see [Resuming](#resuming)).
 
 - The provider MUST validate the input before it starts the subscription.

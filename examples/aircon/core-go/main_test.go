@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,7 +42,10 @@ func TestCatalogMatchesPklByteForByte(t *testing.T) {
 
 func TestMCPSkillChecks(t *testing.T) {
 	app, _ := buildAircon()
-	surf := mcp.NewSurface(app, newUnit(false), mcp.NewOptions("aircon", "0.1.0"))
+	unit := newUnit(false)
+	surf := mcp.WithRequestContext(app, func(r *http.Request) (*Unit, *remote.Refusal) {
+		return unit.withRequest("admin-secret", 0, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), nil
+	}, mcp.NewOptions("aircon", "0.1.0"))
 	served, err := remote.Serve("127.0.0.1:0", []remote.Route{{Prefix: "/mcp", Handler: surf}})
 	if err != nil {
 		t.Fatalf("serve mcp: %v", err)
@@ -52,7 +57,7 @@ func TestMCPSkillChecks(t *testing.T) {
 		t.Fatalf("read catalog: %v", err)
 	}
 	repoRoot := filepath.Clean(filepath.Join(airconDir(t), "..", ".."))
-	cmd := exec.Command("node", "test-support/check-mcp-skills.ts", served.URL()+"/mcp", string(catalogBytes), "mcp")
+	cmd := exec.Command("node", "test-support/check-mcp-skills.ts", served.URL()+"/mcp", string(catalogBytes), "mcp", "aircon")
 	cmd.Dir = repoRoot
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -272,13 +277,23 @@ func TestAirconCapnpSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Run("session", func(t *testing.T) { testAirconCapnp(t, nil) })
-	t.Run("typed", func(t *testing.T) { testAirconCapnp(t, bindings) })
+	t.Run("session", func(t *testing.T) { testAirconCapnp(t, nil, false) })
+	t.Run("typed", func(t *testing.T) { testAirconCapnp(t, bindings, false) })
+	t.Run("typed denied", func(t *testing.T) { testAirconCapnp(t, bindings, true) })
 }
 
-func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings) {
-	app, _ := buildAircon()
+func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied bool) {
+	builder, _ := airconApp()
+	var resolutions, reached atomic.Int32
+	probe := func(*Unit) *acidcat.CallFailure { reached.Add(1); return nil }
+	app, err := builder.Scope("admin", func(u *Unit) *acidcat.CallFailure { resolutions.Add(1); return admin(u) }).Guard("aircon.schedule.set", probe).Guard("aircon.status.changed", probe).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
 	unit := newUnit(false)
+	if denied {
+		unit = unit.withRequest("admin", 0, "")
+	}
 	srv := capnpapi.NewServer(app, capnpapi.ServerOptions[*Unit]{
 		Bindings: bindings,
 		Target:   "api",
@@ -301,6 +316,25 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings) {
 	}
 	defer client.Close(context.Background())
 
+	if resolutions.Load() != 0 {
+		t.Fatal("scope resolved before first use")
+	}
+	if denied {
+		defer func() {
+			if resolutions.Load() != 1 || reached.Load() != 0 {
+				t.Fatalf("resolutions %d, guarded operations %d", resolutions.Load(), reached.Load())
+			}
+		}()
+		out := client.Invoke(context.Background(), "aircon.schedule.set", map[string]any{"days": []any{}})
+		if out.CallFailure == nil || out.CallFailure.Kind != acidcat.KindUnauthenticated {
+			t.Fatalf("schedule outcome: %v", out)
+		}
+		_, cf := client.Subscribe(context.Background(), "aircon.status.changed", map[string]any{}, acidcat.SubscribeOptions{})
+		if cf == nil || cf.Kind != acidcat.KindUnauthenticated {
+			t.Fatalf("subscribe failure: %v", cf)
+		}
+		return
+	}
 	initial := client.Invoke(context.Background(), "aircon.status.get", map[string]any{})
 	if initial.Kind != acidcat.OutcomeValue || initial.Value.(map[string]any)["power"] != false {
 		t.Fatalf("expected initial power=false, got %+v", initial)

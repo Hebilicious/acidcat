@@ -14,6 +14,8 @@ A server serves one transport or both. The rules for the [server](#server) and t
 
 ## Tools
 
+Omit a tool that fails [scope access](../invocation.md#access-checks). A call to it gives the same error as an unknown tool. A visible tool that fails a guard gives a tool result with `isError` set to `true`.
+
 - **Names and listing.** `tools/list` gives one tool for each available capability in the target. An unavailable capability is not listed. A call to it gets the same answer as a call to an unknown tool. The `name` of the tool is the id. Its `description` is the description of the capability. Its `inputSchema` is the [bundled](../catalog.md#bundling) input schema. A property of the input schema can have the member `x-mcp-header` (see [Header annotations](#header-annotations)). The tool gives it unchanged, and the server checks the header that it names through [HTTP](#headers).
 - **Output schema.** If the bundled output schema has `"type": "object"`, the tool gives it as `outputSchema`. If not, the tool has no `outputSchema`.
 - **Text only.** A server MAY have an option that serves the tools as text only. With this option, no tool has `outputSchema`, so a tool result gives a value only as its text content. The option is off by default.

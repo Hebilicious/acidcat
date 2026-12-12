@@ -33,7 +33,7 @@ const adminToken = process.env.AIRCON_ADMIN_TOKEN;
 const powerLimitRaw = process.env.AIRCON_POWER_LIMIT;
 const powerLimit = powerLimitRaw !== undefined && /^\d+$/.test(powerLimitRaw) ? Number(powerLimitRaw) : undefined;
 
-const requestAuthLayer = Layer.effect(
+export const requestAuthLayer = Layer.effect(
   RequestAuth,
   Remote.IncomingRequest.use((request) =>
     Effect.sync(() => {
@@ -124,6 +124,6 @@ export function forwardedTo(provider: Provider.Shape): App.App<never> {
         return yield* written(path, status.value);
       }),
   });
-  const app = App.make({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe], skills });
+  const app = App.make({ ...catalog.application, resolveScopes: { admin: () => undefined }, capabilities: [statusExportOfServer, serverRun, mcpServe], skills });
   return App.forwardRest(app, catalog.declarations, Effect.succeed(provider));
 }

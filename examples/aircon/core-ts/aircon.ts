@@ -30,7 +30,7 @@ const statusExport = capability({
   },
 });
 
-const bearerToken = (request: Request): string | undefined => {
+export const bearerToken = (request: Request): string | undefined => {
   const auth = request.headers.get("Authorization") ?? "";
   return auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : undefined;
 };
@@ -115,7 +115,7 @@ export function forwardedTo(provider: Provider): App<Context> {
       return status.ok ? written(path, status.value) : fail({ _tag: "Offline" });
     },
   });
-  const app = defineApp<Context>({ ...catalog.application, capabilities: [statusExportOfServer, serverRun, mcpServe], skills });
+  const app = defineApp<Context>({ ...catalog.application, resolveScopes: unitApp.resolveScopes, capabilities: [statusExportOfServer, serverRun, mcpServe], skills });
   return forwardRest(app, catalog.declarations, () => provider);
 }
 

@@ -810,7 +810,7 @@ const serveTools = (session: Session.Session, textOnly: boolean) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const refs = refsOf(session);
-    const ids = Object.keys(session.catalog.capabilities);
+    const ids = Object.keys(session.catalog.capabilities).filter((id) => refs.denied(id) === undefined);
     const isAvailable = (id: string) => {
       const ref = refs.availability(id);
       return ref === undefined || SubscriptionRef.getUnsafe(ref).available;

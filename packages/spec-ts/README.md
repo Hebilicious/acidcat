@@ -20,6 +20,10 @@ for (const outcome of outcomes) {
 }
 ```
 
+## Access
+
+Use `isAccess` to check the shape of an access expression. `accessScopes` visits its scope names in order and skips `public`.
+
 ## Exports
 
 | Export | Use |

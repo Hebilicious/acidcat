@@ -57,6 +57,7 @@ tasks:
       - "catalog/aircon.acidcat.json"
       - "mcp-skills/**/*"
       - "/test-support/check-mcp-skills.ts"
+      - "test/mcp-access.ts"
       - "/packages/cli/src/**/*.ts"
       - "/model/lifecycle/*.tla"
     outputs:
@@ -78,6 +79,7 @@ tasks:
       - "catalog/aircon.acidcat.json"
       - "mcp-skills/**/*"
       - "/test-support/check-mcp-skills.ts"
+      - "test/mcp-access.ts"
       - "/packages/cli/src/**/*.ts"
       - "/model/lifecycle/*.tla"
     outputs:

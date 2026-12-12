@@ -142,10 +142,11 @@ fn aircon_catalog() -> Catalog {
     let setting = |name: &str, property: Schema| json!({ "type": "object", "required": [name], "properties": { name: property } });
     let offline_only = || vec![("Offline".to_owned(), offline.clone())];
 
-    catalog
+    catalog.scopes(["admin"])
         .capability("aircon.status.get", Capability {
             description: "Read the unit's power, mode, fan speed, target temperature and room temperature.".into(),
             audience: everywhere.clone(),
+            access: Some(json!("public")),
             output: Some(status.clone()),
             failures: offline_only(),
             read_only: true,
@@ -155,6 +156,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.power.set", Capability {
             description: "Turn the unit on or off.".into(),
             audience: everywhere.clone(),
+            access: Some(json!("public")),
             input: Some(setting("on", json!({ "type": "boolean", "x-mcp-header": "On" }))),
             failures: offline_only(),
             destructive: Some(true),
@@ -164,6 +166,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.mode.set", Capability {
             description: "Choose how the unit runs.".into(),
             audience: controls.clone(),
+            access: Some(json!("public")),
             input: Some(setting("mode", mode)),
             failures: vec![
                 ("Offline".into(), offline.clone()),
@@ -179,6 +182,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.temperature.set", Capability {
             description: "Set the target temperature in degrees Celsius.".into(),
             audience: controls.clone(),
+            access: Some(json!("public")),
             input: Some(setting("celsius", json!({ "type": "number", "minimum": 16, "maximum": 31 }))),
             failures: offline_only(),
             destructive: Some(true),
@@ -188,6 +192,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.fan.set", Capability {
             description: "Set the fan speed.".into(),
             audience: controls.clone(),
+            access: Some(json!("public")),
             input: Some(setting("speed", fan_speed)),
             failures: offline_only(),
             destructive: Some(true),
@@ -197,6 +202,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.schedule.set", Capability {
             description: "Turn the unit on at each given hour, on each given day. The default hour is 7.".into(),
             audience: controls.clone(),
+            access: Some(json!("admin")),
             input: Some(json!({
                 "type": "object",
                 "required": ["days"],
@@ -214,6 +220,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.status.export", Capability {
             description: "Write the status to a JSON file. A cancelled call can still write the file.".into(),
             audience: strings(&["cli"]),
+            access: Some(json!("public")),
             input: Some(json!({ "type": "object", "required": ["path"], "properties": { "path": { "type": "string" } } })),
             failures: vec![("Offline".into(), offline.clone()), ("WriteFailed".into(), json!({ "type": "object" }))],
             ..Capability::default()
@@ -221,6 +228,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.status.report", Capability {
             description: "Give the status as plain text, one setting on each line.".into(),
             audience: strings(&["cli", "api"]),
+            access: Some(json!("public")),
             read_only: true,
             output: Some(json!({ "type": "string", "contentMediaType": "text/plain" })),
             failures: vec![("Offline".into(), offline.clone())],
@@ -229,6 +237,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.status.restore", Capability {
             description: "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.".into(),
             audience: strings(&["cli", "api"]),
+            access: Some(json!("public")),
             input: Some(setting("status", status.clone())),
             failures: offline_only(),
             destructive: Some(true),
@@ -238,6 +247,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.readings.list", Capability {
             description: "List the readings of the unit, one each hour of the last day, the oldest first.".into(),
             audience: controls.clone(),
+            access: Some(json!("public")),
             read_only: true,
             input: Some(json!({
                 "type": "object",
@@ -260,6 +270,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.diagnostics.attach", Capability {
             description: "Attach a binary diagnostic bundle to the unit and return its metadata.".into(),
             audience: controls.clone(),
+            access: Some(json!("public")),
             input: Some(json!({ "type": "object", "required": ["file"], "properties": { "file": attachment_handle } })),
             output: Some(json!({
                 "type": "object",
@@ -277,6 +288,7 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.diagnostics.capture", Capability {
             description: "Capture a diagnostic snapshot as a retained attachment and return its handle.".into(),
             audience: controls,
+            access: Some(json!("public")),
             read_only: true,
             output: Some(json!({ "type": "object", "required": ["file"], "properties": { "file": attachment_handle } })),
             failures: offline_only(),
@@ -285,18 +297,21 @@ fn aircon_catalog() -> Catalog {
         .capability("aircon.server.run", Capability {
             description: "Serve the unit to the command lines of other machines, until the program stops.".into(),
             audience: strings(&["cli"]),
+            access: Some(json!("public")),
             input: Some(json!({ "type": "object", "properties": { "capnp": listen_port, "port": listen_port } })),
             ..Capability::default()
         })
         .capability("aircon.mcp.serve", Capability {
             description: "Serve the unit to one agent through standard input and output.".into(),
             audience: strings(&["cli"]),
+            access: Some(json!("public")),
             input: Some(json!({ "type": "object", "properties": { "textOnly": { "type": "boolean" } } })),
             ..Capability::default()
         })
         .capability("aircon.firmware.update", Capability {
             description: "Install the latest firmware. The unit restarts and is offline for about a minute.".into(),
             audience: strings(&["app"]),
+            access: Some(json!("public")),
             failures: vec![
                 ("Offline".into(), offline.clone()),
                 ("UpToDate".into(), json!({ "type": "object", "required": ["version"], "properties": { "version": { "type": "string" } } })),
@@ -306,6 +321,7 @@ fn aircon_catalog() -> Catalog {
         .event("aircon.status.changed", Event {
             description: "The status of the unit changed.".into(),
             audience: everywhere,
+            access: Some(json!("admin")),
             input: Some(json!({ "type": "object", "properties": {} })),
             payload: Some(status),
         });

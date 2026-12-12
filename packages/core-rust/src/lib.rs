@@ -1,5 +1,7 @@
 #![cfg_attr(feature = "native", doc = include_str!("../README.md"))]
 
+mod access;
+pub use access::Guard;
 mod app;
 mod attachments;
 #[cfg(feature = "native")]

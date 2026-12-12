@@ -25,6 +25,8 @@ description: String?
 
 targets: Mapping<TargetName, Target>
 
+scopes: Listing<String>(isDistinct)?
+
 /// Shared types, keyed by name, rendered as the catalog's `$defs`. Reference one with `module.ref("Name")`.
 types: Mapping<TypeName, Schema>
 
@@ -187,6 +189,7 @@ class Capability {
 
   /// The targets the capability is offered to. Empty means no target.
   audience: Listing<TargetName>(isDistinct)
+  access: (String|Dynamic)?
 
   /// The input schema. Absent means an empty object.
   input: ObjectSchema?
@@ -220,6 +223,7 @@ class Event {
 
   /// The targets the event is offered to. Empty means no target.
   audience: Listing<TargetName>(isDistinct)
+  access: (String|Dynamic)?
 
   /// The input schema of a subscription, for example a filter. Absent means an empty object.
   input: ObjectSchema?

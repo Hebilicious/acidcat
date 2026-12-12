@@ -8,6 +8,12 @@ cargo add acid-cat-core
 
 The core runs on [Tokio](https://tokio.rs) by default, and also builds for `wasm32-unknown-unknown` with `default-features = false` (see [Cargo features and WebAssembly](#cargo-features-and-webassembly)). Each input, value, failure and payload is a Rust type that derives `serde` and `schemars::JsonSchema`, and the core checks each one against that type's schema. A whole number with a zero fraction, such as `2.0`, decodes into an integer type such as `i64`, as JSON Schema counts it as an integer.
 
+## Scopes and guards
+
+Use `catalog::Scopes { admin: Arc::new(admin) }.apply(app)` for a catalog with an `admin` scope. Chain `.guard(id, check)` for each check. Each check takes a context reference and returns `Result<(), CallFailure>`.
+
+The session resolves a scope on first use and keeps the result until the session closes. A denied capability is unavailable and absent from MCP tool lists. Return `unauthenticated` for missing credentials (HTTP 401) and `forbidden` for insufficient permission (HTTP 403). Guards run in order on every call or subscription. A call failure stops the chain before the handler runs.
+
 ## Example
 
 ```rust,no_run

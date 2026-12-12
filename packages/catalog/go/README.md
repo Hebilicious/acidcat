@@ -2,6 +2,10 @@
 
 The AcidCat catalog library for Go, published as the Go module `github.com/Hebilicious/acidcat/packages/catalog/go`. Build a catalog in code and write it in [canonical form](../../../spec/catalog.md#canonical-form). The library uses only the standard library. Use it at build time to write `acidcat.catalog.json`.
 
+## Access
+
+Call `Scopes` on the catalog and set `Access` on each declaration. See [Access](../../../spec/catalog.md#access) for the expression rules.
+
 ## Install
 
 ```sh

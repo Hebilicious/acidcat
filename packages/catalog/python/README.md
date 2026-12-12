@@ -2,6 +2,10 @@
 
 The AcidCat catalog library for Python, published on PyPI as `acid-cat-catalog`. Build a catalog in code and write it in [canonical form](../../../spec/catalog.md#canonical-form). The library uses only the standard library. Use it at build time to write `acidcat.catalog.json`.
 
+## Access
+
+Pass `scopes` to the catalog constructor and `access` to each capability and event. See [Access](../../../spec/catalog.md#access) for the expression rules.
+
 ## Install
 
 ```sh

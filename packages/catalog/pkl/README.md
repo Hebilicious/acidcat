@@ -2,6 +2,10 @@
 
 The AcidCat catalog module for [Pkl](https://pkl-lang.org), published as the Pkl package `package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog`. The module checks the catalog rules while you write. Render the catalog to JSON with `pkl eval`, then put it in [canonical form](../../../spec/catalog.md#canonical-form) with `acid-cat format --write`.
 
+## Access
+
+Set `scopes { "admin" }` and use `access = "admin"` for protected operations. See [Access](../../../spec/catalog.md#access) for the expression rules.
+
 ## Example
 
 <!-- x-release-please-start-version -->

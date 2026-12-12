@@ -488,6 +488,7 @@ func DecodeFailureOfflineOrWriteFailed(raw any) (FailureOfflineOrWriteFailed, er
 
 func AirconDiagnosticsAttach[C any]() *acidcat.Capability[C, AirconDiagnosticsAttachInput, AirconDiagnosticsAttachOutput, FailureAttachmentUnavailableOrOffline] {
 	return acidcat.NewCapability[C, AirconDiagnosticsAttachInput, AirconDiagnosticsAttachOutput, FailureAttachmentUnavailableOrOffline]("aircon.diagnostics.attach", "Attach a binary diagnostic bundle to the unit and return its metadata.").
+		Access("public").
 		Audience("app", "cli", "mcp", "api").
 		InputSchema(map[string]any{
 			"properties": map[string]any{
@@ -539,6 +540,7 @@ func AirconDiagnosticsAttach[C any]() *acidcat.Capability[C, AirconDiagnosticsAt
 
 func AirconDiagnosticsCapture[C any]() *acidcat.Capability[C, acidcat.NoInput, AirconDiagnosticsCaptureOutput, FailureOffline] {
 	return acidcat.NewCapability[C, acidcat.NoInput, AirconDiagnosticsCaptureOutput, FailureOffline]("aircon.diagnostics.capture", "Capture a diagnostic snapshot as a retained attachment and return its handle.").
+		Access("public").
 		ReadOnly().
 		Audience("app", "cli", "mcp", "api").
 		OutputSchema(map[string]any{
@@ -564,6 +566,7 @@ func AirconDiagnosticsCapture[C any]() *acidcat.Capability[C, acidcat.NoInput, A
 
 func AirconFanSet[C any]() *acidcat.Capability[C, AirconFanSetInput, acidcat.NoOutput, FailureOffline] {
 	return acidcat.NewCapability[C, AirconFanSetInput, acidcat.NoOutput, FailureOffline]("aircon.fan.set", "Set the fan speed.").
+		Access("public").
 		Destructive(true).
 		Idempotent(true).
 		Audience("app", "cli", "mcp", "api").
@@ -587,6 +590,7 @@ func AirconFanSet[C any]() *acidcat.Capability[C, AirconFanSetInput, acidcat.NoO
 
 func AirconFirmwareUpdate[C any]() *acidcat.Capability[C, acidcat.NoInput, acidcat.NoOutput, FailureOfflineOrUpToDate] {
 	return acidcat.NewCapability[C, acidcat.NoInput, acidcat.NoOutput, FailureOfflineOrUpToDate]("aircon.firmware.update", "Install the latest firmware. The unit restarts and is offline for about a minute.").
+		Access("public").
 		Audience("app").
 		FailureSchemas(map[string]map[string]any{
 			"Offline": map[string]any{
@@ -608,6 +612,7 @@ func AirconFirmwareUpdate[C any]() *acidcat.Capability[C, acidcat.NoInput, acidc
 
 func AirconMcpServe[C any]() *acidcat.Capability[C, AirconMcpServeInput, acidcat.NoOutput, acidcat.NoFailure] {
 	return acidcat.NewCapability[C, AirconMcpServeInput, acidcat.NoOutput, acidcat.NoFailure]("aircon.mcp.serve", "Serve the unit to one agent through standard input and output.").
+		Access("public").
 		Audience("cli").
 		InputSchema(map[string]any{
 			"properties": map[string]any{
@@ -621,6 +626,7 @@ func AirconMcpServe[C any]() *acidcat.Capability[C, AirconMcpServeInput, acidcat
 
 func AirconModeSet[C any]() *acidcat.Capability[C, AirconModeSetInput, acidcat.NoOutput, FailureOfflineOrPoweredOff] {
 	return acidcat.NewCapability[C, AirconModeSetInput, acidcat.NoOutput, FailureOfflineOrPoweredOff]("aircon.mode.set", "Choose how the unit runs.").
+		Access("public").
 		Destructive(true).
 		Idempotent(true).
 		Audience("app", "cli", "mcp", "api").
@@ -648,6 +654,7 @@ func AirconModeSet[C any]() *acidcat.Capability[C, AirconModeSetInput, acidcat.N
 
 func AirconPowerSet[C any]() *acidcat.Capability[C, AirconPowerSetInput, acidcat.NoOutput, FailureOffline] {
 	return acidcat.NewCapability[C, AirconPowerSetInput, acidcat.NoOutput, FailureOffline]("aircon.power.set", "Turn the unit on or off.").
+		Access("public").
 		Destructive(true).
 		Idempotent(true).
 		Audience("app", "taskbar", "cli", "mcp", "api").
@@ -672,6 +679,7 @@ func AirconPowerSet[C any]() *acidcat.Capability[C, AirconPowerSetInput, acidcat
 
 func AirconReadingsList[C any]() *acidcat.Capability[C, AirconReadingsListInput, AirconReadingsListOutput, acidcat.NoFailure] {
 	return acidcat.NewCapability[C, AirconReadingsListInput, AirconReadingsListOutput, acidcat.NoFailure]("aircon.readings.list", "List the readings of the unit, one each hour of the last day, the oldest first.").
+		Access("public").
 		ReadOnly().
 		Audience("app", "cli", "mcp", "api").
 		InputSchema(map[string]any{
@@ -882,6 +890,7 @@ func AirconReadingsList[C any]() *acidcat.Capability[C, AirconReadingsListInput,
 
 func AirconScheduleSet[C any]() *acidcat.Capability[C, AirconScheduleSetInput, Schedule, FailureOffline] {
 	return acidcat.NewCapability[C, AirconScheduleSetInput, Schedule, FailureOffline]("aircon.schedule.set", "Turn the unit on at each given hour, on each given day. The default hour is 7.").
+		Access("admin").
 		Destructive(true).
 		Idempotent(true).
 		Audience("app", "cli", "mcp", "api").
@@ -919,6 +928,7 @@ func AirconScheduleSet[C any]() *acidcat.Capability[C, AirconScheduleSetInput, S
 
 func AirconServerRun[C any]() *acidcat.Capability[C, AirconServerRunInput, acidcat.NoOutput, acidcat.NoFailure] {
 	return acidcat.NewCapability[C, AirconServerRunInput, acidcat.NoOutput, acidcat.NoFailure]("aircon.server.run", "Serve the unit to the command lines of other machines, until the program stops.").
+		Access("public").
 		Audience("cli").
 		InputSchema(map[string]any{
 			"properties": map[string]any{
@@ -939,6 +949,7 @@ func AirconServerRun[C any]() *acidcat.Capability[C, AirconServerRunInput, acidc
 
 func AirconStatusExport[C any]() *acidcat.Capability[C, AirconStatusExportInput, acidcat.NoOutput, FailureOfflineOrWriteFailed] {
 	return acidcat.NewCapability[C, AirconStatusExportInput, acidcat.NoOutput, FailureOfflineOrWriteFailed]("aircon.status.export", "Write the status to a JSON file. A cancelled call can still write the file.").
+		Access("public").
 		Audience("cli").
 		InputSchema(map[string]any{
 			"properties": map[string]any{
@@ -967,6 +978,7 @@ func AirconStatusGet[C any](state func(C) *acidcat.Watcher[Status]) *acidcat.Cap
 
 func airconStatusGetDeclared[C any]() *acidcat.Capability[C, acidcat.NoInput, Status, FailureOffline] {
 	return acidcat.NewCapability[C, acidcat.NoInput, Status, FailureOffline]("aircon.status.get", "Read the unit's power, mode, fan speed, target temperature and room temperature.").
+		Access("public").
 		ReadOnly().
 		Audience("app", "taskbar", "cli", "mcp", "api").
 		OutputSchema(map[string]any{
@@ -984,6 +996,7 @@ func airconStatusGetDeclared[C any]() *acidcat.Capability[C, acidcat.NoInput, St
 
 func AirconStatusReport[C any]() *acidcat.Capability[C, acidcat.NoInput, AirconStatusReportOutput, FailureOffline] {
 	return acidcat.NewCapability[C, acidcat.NoInput, AirconStatusReportOutput, FailureOffline]("aircon.status.report", "Give the status as plain text, one setting on each line.").
+		Access("public").
 		ReadOnly().
 		Audience("cli", "api").
 		OutputSchema(map[string]any{
@@ -999,6 +1012,7 @@ func AirconStatusReport[C any]() *acidcat.Capability[C, acidcat.NoInput, AirconS
 
 func AirconStatusRestore[C any]() *acidcat.Capability[C, AirconStatusRestoreInput, acidcat.NoOutput, FailureOffline] {
 	return acidcat.NewCapability[C, AirconStatusRestoreInput, acidcat.NoOutput, FailureOffline]("aircon.status.restore", "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.").
+		Access("public").
 		Destructive(true).
 		Idempotent(true).
 		Audience("cli", "api").
@@ -1022,6 +1036,7 @@ func AirconStatusRestore[C any]() *acidcat.Capability[C, AirconStatusRestoreInpu
 
 func AirconTemperatureSet[C any]() *acidcat.Capability[C, AirconTemperatureSetInput, acidcat.NoOutput, FailureOffline] {
 	return acidcat.NewCapability[C, AirconTemperatureSetInput, acidcat.NoOutput, FailureOffline]("aircon.temperature.set", "Set the target temperature in degrees Celsius.").
+		Access("public").
 		Destructive(true).
 		Idempotent(true).
 		Audience("app", "cli", "mcp", "api").
@@ -1047,6 +1062,7 @@ func AirconTemperatureSet[C any]() *acidcat.Capability[C, AirconTemperatureSetIn
 
 func AirconStatusChanged[C any]() *acidcat.Event[C, AirconStatusChangedInput, Status] {
 	return acidcat.NewEvent[C, AirconStatusChangedInput, Status]("aircon.status.changed", "The status of the unit changed.").
+		Access("admin").
 		Audience("app", "taskbar", "cli", "mcp", "api").
 		InputSchema(map[string]any{
 			"properties": map[string]any{},
@@ -1078,8 +1094,18 @@ func Declarations[C any]() *acidcat.Declarations[C] {
 	return d
 }
 
+type Scopes[C any] struct {
+	Admin acidcat.Guard[C]
+}
+
+func (s Scopes[C]) Apply(app *acidcat.App[C]) *acidcat.App[C] {
+	app.Scope("admin", s.Admin)
+	return app
+}
+
 func Application[C any]() *acidcat.App[C] {
 	return acidcat.NewApp[C]().
+		Scopes("admin").
 		Title("Living-room air conditioner").
 		Description("Control and monitor one split-unit air conditioner on the home network.").
 		TargetWith(

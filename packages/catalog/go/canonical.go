@@ -12,10 +12,10 @@ import (
 // every tool and every catalog library produces the same bytes for the same catalog.
 
 var (
-	catalogOrder    = []string{"acidcat", "title", "description", "targets", "$defs", "capabilities", "events"}
+	catalogOrder    = []string{"acidcat", "title", "description", "targets", "scopes", "$defs", "capabilities", "events"}
 	targetOrder     = []string{"surfaces", "description", "options"}
-	capabilityOrder = []string{"description", "audience", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state"}
-	eventOrder      = []string{"description", "audience", "input", "payload"}
+	capabilityOrder = []string{"description", "audience", "access", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state"}
+	eventOrder      = []string{"description", "audience", "access", "input", "payload"}
 )
 
 // ECMAScript reads each JSON number as a 64-bit float, which holds every integer up to 2^53 exactly.

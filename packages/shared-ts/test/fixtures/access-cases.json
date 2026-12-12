@@ -1,0 +1,205 @@
+{
+  "access": {
+    "all": [
+      "member",
+      {
+        "any": [
+          "editor",
+          "owner"
+        ]
+      },
+      "member"
+    ]
+  },
+  "cases": [
+    {
+      "member": "allow",
+      "editor": "allow",
+      "owner": "allow",
+      "result": "allow",
+      "calls": 2
+    },
+    {
+      "member": "allow",
+      "editor": "allow",
+      "owner": "unauthenticated",
+      "result": "allow",
+      "calls": 2
+    },
+    {
+      "member": "allow",
+      "editor": "allow",
+      "owner": "forbidden",
+      "result": "allow",
+      "calls": 2
+    },
+    {
+      "member": "allow",
+      "editor": "unauthenticated",
+      "owner": "allow",
+      "result": "allow",
+      "calls": 3
+    },
+    {
+      "member": "allow",
+      "editor": "unauthenticated",
+      "owner": "unauthenticated",
+      "result": "unauthenticated",
+      "calls": 3
+    },
+    {
+      "member": "allow",
+      "editor": "unauthenticated",
+      "owner": "forbidden",
+      "result": "unauthenticated",
+      "calls": 3
+    },
+    {
+      "member": "allow",
+      "editor": "forbidden",
+      "owner": "allow",
+      "result": "allow",
+      "calls": 3
+    },
+    {
+      "member": "allow",
+      "editor": "forbidden",
+      "owner": "unauthenticated",
+      "result": "unauthenticated",
+      "calls": 3
+    },
+    {
+      "member": "allow",
+      "editor": "forbidden",
+      "owner": "forbidden",
+      "result": "forbidden",
+      "calls": 3
+    },
+    {
+      "member": "unauthenticated",
+      "editor": "allow",
+      "owner": "allow",
+      "result": "unauthenticated",
+      "calls": 1
+    },
+    {
+      "member": "unauthenticated",
+      "editor": "allow",
+      "owner": "unauthenticated",
+      "result": "unauthenticated",
+      "calls": 1
+    },
+    {
+      "member": "unauthenticated",
+      "editor": "allow",
+      "owner": "forbidden",
+      "result": "unauthenticated",
+      "calls": 1
+    },
+    {
+      "member": "unauthenticated",
+      "editor": "unauthenticated",
+      "owner": "allow",
+      "result": "unauthenticated",
+      "calls": 1
+    },
+    {
+      "member": "unauthenticated",
+      "editor": "unauthenticated",
+      "owner": "unauthenticated",
+      "result": "unauthenticated",
+      "calls": 1
+    },
+    {
+      "member": "unauthenticated",
+      "editor": "unauthenticated",
+      "owner": "forbidden",
+      "result": "unauthenticated",
+      "calls": 1
+    },
+    {
+      "member": "unauthenticated",
+      "editor": "forbidden",
+      "owner": "allow",
+      "result": "unauthenticated",
+      "calls": 1
+    },
+    {
+      "member": "unauthenticated",
+      "editor": "forbidden",
+      "owner": "unauthenticated",
+      "result": "unauthenticated",
+      "calls": 1
+    },
+    {
+      "member": "unauthenticated",
+      "editor": "forbidden",
+      "owner": "forbidden",
+      "result": "unauthenticated",
+      "calls": 1
+    },
+    {
+      "member": "forbidden",
+      "editor": "allow",
+      "owner": "allow",
+      "result": "forbidden",
+      "calls": 1
+    },
+    {
+      "member": "forbidden",
+      "editor": "allow",
+      "owner": "unauthenticated",
+      "result": "forbidden",
+      "calls": 1
+    },
+    {
+      "member": "forbidden",
+      "editor": "allow",
+      "owner": "forbidden",
+      "result": "forbidden",
+      "calls": 1
+    },
+    {
+      "member": "forbidden",
+      "editor": "unauthenticated",
+      "owner": "allow",
+      "result": "forbidden",
+      "calls": 1
+    },
+    {
+      "member": "forbidden",
+      "editor": "unauthenticated",
+      "owner": "unauthenticated",
+      "result": "forbidden",
+      "calls": 1
+    },
+    {
+      "member": "forbidden",
+      "editor": "unauthenticated",
+      "owner": "forbidden",
+      "result": "forbidden",
+      "calls": 1
+    },
+    {
+      "member": "forbidden",
+      "editor": "forbidden",
+      "owner": "allow",
+      "result": "forbidden",
+      "calls": 1
+    },
+    {
+      "member": "forbidden",
+      "editor": "forbidden",
+      "owner": "unauthenticated",
+      "result": "forbidden",
+      "calls": 1
+    },
+    {
+      "member": "forbidden",
+      "editor": "forbidden",
+      "owner": "forbidden",
+      "result": "forbidden",
+      "calls": 1
+    }
+  ]
+}

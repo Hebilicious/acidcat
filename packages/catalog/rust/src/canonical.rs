@@ -3,19 +3,21 @@
 
 use serde_json::{Map, Number, Value};
 
-const CATALOG_ORDER: [&str; 7] = [
+const CATALOG_ORDER: [&str; 8] = [
     "acidcat",
     "title",
     "description",
     "targets",
+    "scopes",
     "$defs",
     "capabilities",
     "events",
 ];
 const TARGET_ORDER: [&str; 3] = ["surfaces", "description", "options"];
-const CAPABILITY_ORDER: [&str; 9] = [
+const CAPABILITY_ORDER: [&str; 10] = [
     "description",
     "audience",
+    "access",
     "input",
     "output",
     "failures",
@@ -24,7 +26,7 @@ const CAPABILITY_ORDER: [&str; 9] = [
     "idempotent",
     "state",
 ];
-const EVENT_ORDER: [&str; 4] = ["description", "audience", "input", "payload"];
+const EVENT_ORDER: [&str; 5] = ["description", "audience", "access", "input", "payload"];
 
 pub fn canonical_text(catalog: &Value) -> String {
     let mut out = String::new();

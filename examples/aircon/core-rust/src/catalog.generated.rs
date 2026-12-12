@@ -279,6 +279,7 @@ impl From<Offline> for FailureOfflineOrWriteFailed {
 
 pub fn aircon_diagnostics_attach<C>() -> acid_cat_core::Capability<C, AirconDiagnosticsAttachInput, AirconDiagnosticsAttachOutput, FailureAttachmentUnavailableOrOffline, AirconDiagnosticsAttachInput> {
     acid_cat_core::Capability::new("aircon.diagnostics.attach", "Attach a binary diagnostic bundle to the unit and return its metadata.")
+        .access(serde_json::json!("public"))
         .audience(["app", "cli", "mcp", "api"])
         .input_schema::<AirconDiagnosticsAttachInput>(serde_json::json!({
             "properties": {
@@ -330,6 +331,7 @@ pub fn aircon_diagnostics_attach<C>() -> acid_cat_core::Capability<C, AirconDiag
 
 pub fn aircon_diagnostics_capture<C>() -> acid_cat_core::Capability<C, (), AirconDiagnosticsCaptureOutput, FailureOffline, acid_cat_core::NoInput> {
     acid_cat_core::Capability::new("aircon.diagnostics.capture", "Capture a diagnostic snapshot as a retained attachment and return its handle.")
+        .access(serde_json::json!("public"))
         .read_only()
         .audience(["app", "cli", "mcp", "api"])
         .output_schema::<AirconDiagnosticsCaptureOutput>(serde_json::json!({
@@ -355,6 +357,7 @@ pub fn aircon_diagnostics_capture<C>() -> acid_cat_core::Capability<C, (), Airco
 
 pub fn aircon_fan_set<C>() -> acid_cat_core::Capability<C, AirconFanSetInput, (), FailureOffline, AirconFanSetInput> {
     acid_cat_core::Capability::new("aircon.fan.set", "Set the fan speed.")
+        .access(serde_json::json!("public"))
         .destructive(true)
         .idempotent(true)
         .audience(["app", "cli", "mcp", "api"])
@@ -378,6 +381,7 @@ pub fn aircon_fan_set<C>() -> acid_cat_core::Capability<C, AirconFanSetInput, ()
 
 pub fn aircon_firmware_update<C>() -> acid_cat_core::Capability<C, (), (), FailureOfflineOrUpToDate, acid_cat_core::NoInput> {
     acid_cat_core::Capability::new("aircon.firmware.update", "Install the latest firmware. The unit restarts and is offline for about a minute.")
+        .access(serde_json::json!("public"))
         .audience(["app"])
         .failure_schemas::<FailureOfflineOrUpToDate, &str>([
             ("Offline", serde_json::json!({
@@ -399,6 +403,7 @@ pub fn aircon_firmware_update<C>() -> acid_cat_core::Capability<C, (), (), Failu
 
 pub fn aircon_mcp_serve<C>() -> acid_cat_core::Capability<C, AirconMcpServeInput, (), acid_cat_core::NoFailure, AirconMcpServeInput> {
     acid_cat_core::Capability::new("aircon.mcp.serve", "Serve the unit to one agent through standard input and output.")
+        .access(serde_json::json!("public"))
         .audience(["cli"])
         .input_schema::<AirconMcpServeInput>(serde_json::json!({
             "properties": {
@@ -412,6 +417,7 @@ pub fn aircon_mcp_serve<C>() -> acid_cat_core::Capability<C, AirconMcpServeInput
 
 pub fn aircon_mode_set<C>() -> acid_cat_core::Capability<C, AirconModeSetInput, (), FailureOfflineOrPoweredOff, AirconModeSetInput> {
     acid_cat_core::Capability::new("aircon.mode.set", "Choose how the unit runs.")
+        .access(serde_json::json!("public"))
         .destructive(true)
         .idempotent(true)
         .audience(["app", "cli", "mcp", "api"])
@@ -439,6 +445,7 @@ pub fn aircon_mode_set<C>() -> acid_cat_core::Capability<C, AirconModeSetInput, 
 
 pub fn aircon_power_set<C>() -> acid_cat_core::Capability<C, AirconPowerSetInput, (), FailureOffline, AirconPowerSetInput> {
     acid_cat_core::Capability::new("aircon.power.set", "Turn the unit on or off.")
+        .access(serde_json::json!("public"))
         .destructive(true)
         .idempotent(true)
         .audience(["app", "taskbar", "cli", "mcp", "api"])
@@ -463,6 +470,7 @@ pub fn aircon_power_set<C>() -> acid_cat_core::Capability<C, AirconPowerSetInput
 
 pub fn aircon_readings_list<C>() -> acid_cat_core::Capability<C, AirconReadingsListInput, AirconReadingsListOutput, acid_cat_core::NoFailure, AirconReadingsListInput> {
     acid_cat_core::Capability::new("aircon.readings.list", "List the readings of the unit, one each hour of the last day, the oldest first.")
+        .access(serde_json::json!("public"))
         .read_only()
         .audience(["app", "cli", "mcp", "api"])
         .input_schema::<AirconReadingsListInput>(serde_json::json!({
@@ -673,6 +681,7 @@ pub fn aircon_readings_list<C>() -> acid_cat_core::Capability<C, AirconReadingsL
 
 pub fn aircon_schedule_set<C>() -> acid_cat_core::Capability<C, AirconScheduleSetInput, Schedule, FailureOffline, AirconScheduleSetInput> {
     acid_cat_core::Capability::new("aircon.schedule.set", "Turn the unit on at each given hour, on each given day. The default hour is 7.")
+        .access(serde_json::json!("admin"))
         .destructive(true)
         .idempotent(true)
         .audience(["app", "cli", "mcp", "api"])
@@ -710,6 +719,7 @@ pub fn aircon_schedule_set<C>() -> acid_cat_core::Capability<C, AirconScheduleSe
 
 pub fn aircon_server_run<C>() -> acid_cat_core::Capability<C, AirconServerRunInput, (), acid_cat_core::NoFailure, AirconServerRunInput> {
     acid_cat_core::Capability::new("aircon.server.run", "Serve the unit to the command lines of other machines, until the program stops.")
+        .access(serde_json::json!("public"))
         .audience(["cli"])
         .input_schema::<AirconServerRunInput>(serde_json::json!({
             "properties": {
@@ -730,6 +740,7 @@ pub fn aircon_server_run<C>() -> acid_cat_core::Capability<C, AirconServerRunInp
 
 pub fn aircon_status_export<C>() -> acid_cat_core::Capability<C, AirconStatusExportInput, (), FailureOfflineOrWriteFailed, AirconStatusExportInput> {
     acid_cat_core::Capability::new("aircon.status.export", "Write the status to a JSON file. A cancelled call can still write the file.")
+        .access(serde_json::json!("public"))
         .audience(["cli"])
         .input_schema::<AirconStatusExportInput>(serde_json::json!({
             "properties": {
@@ -760,6 +771,7 @@ pub fn aircon_status_get<C>(
 
 fn aircon_status_get_declared<C>() -> acid_cat_core::Capability<C, (), Status, FailureOffline, acid_cat_core::NoInput> {
     acid_cat_core::Capability::new("aircon.status.get", "Read the unit's power, mode, fan speed, target temperature and room temperature.")
+        .access(serde_json::json!("public"))
         .read_only()
         .audience(["app", "taskbar", "cli", "mcp", "api"])
         .output_schema::<Status>(serde_json::json!({
@@ -777,6 +789,7 @@ fn aircon_status_get_declared<C>() -> acid_cat_core::Capability<C, (), Status, F
 
 pub fn aircon_status_report<C>() -> acid_cat_core::Capability<C, (), AirconStatusReportOutput, FailureOffline, acid_cat_core::NoInput> {
     acid_cat_core::Capability::new("aircon.status.report", "Give the status as plain text, one setting on each line.")
+        .access(serde_json::json!("public"))
         .read_only()
         .audience(["cli", "api"])
         .output_schema::<AirconStatusReportOutput>(serde_json::json!({
@@ -792,6 +805,7 @@ pub fn aircon_status_report<C>() -> acid_cat_core::Capability<C, (), AirconStatu
 
 pub fn aircon_status_restore<C>() -> acid_cat_core::Capability<C, AirconStatusRestoreInput, (), FailureOffline, AirconStatusRestoreInput> {
     acid_cat_core::Capability::new("aircon.status.restore", "Set the power, mode, fan speed and target temperature from a status, such as the value of aircon.status.get.")
+        .access(serde_json::json!("public"))
         .destructive(true)
         .idempotent(true)
         .audience(["cli", "api"])
@@ -815,6 +829,7 @@ pub fn aircon_status_restore<C>() -> acid_cat_core::Capability<C, AirconStatusRe
 
 pub fn aircon_temperature_set<C>() -> acid_cat_core::Capability<C, AirconTemperatureSetInput, (), FailureOffline, AirconTemperatureSetInput> {
     acid_cat_core::Capability::new("aircon.temperature.set", "Set the target temperature in degrees Celsius.")
+        .access(serde_json::json!("public"))
         .destructive(true)
         .idempotent(true)
         .audience(["app", "cli", "mcp", "api"])
@@ -840,6 +855,7 @@ pub fn aircon_temperature_set<C>() -> acid_cat_core::Capability<C, AirconTempera
 
 pub fn aircon_status_changed<C>() -> acid_cat_core::Event<C, AirconStatusChangedInput, Status, AirconStatusChangedInput> {
     acid_cat_core::Event::new("aircon.status.changed", "The status of the unit changed.")
+        .access(serde_json::json!("admin"))
         .audience(["app", "taskbar", "cli", "mcp", "api"])
         .input_schema::<AirconStatusChangedInput>(serde_json::json!({
             "properties": {},
@@ -870,8 +886,20 @@ pub fn declarations<C>() -> acid_cat_core::Declarations<C> {
         .event(aircon_status_changed())
 }
 
+pub struct Scopes<C> {
+    pub admin: acid_cat_core::Guard<C>,
+}
+
+impl<C: Send + Sync + 'static> Scopes<C> {
+    pub fn apply(self, app: acid_cat_core::App<C>) -> acid_cat_core::App<C> {
+        app
+            .scope("admin", move |ctx| (self.admin)(ctx))
+    }
+}
+
 pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
     acid_cat_core::App::new()
+        .scopes(["admin"])
         .title("Living-room air conditioner")
         .description("Control and monitor one split-unit air conditioner on the home network.")
         .target_with(

@@ -22,6 +22,10 @@ The [Examples](https://acidcat.hebilicious.workers.dev/examples/) pages of the s
 
 Run the commands below from `examples/aircon` unless a section says otherwise. Build the Rust program once with `cargo build --manifest-path core-rust/Cargo.toml` before you use `core-rust/target/debug/aircon`, and build the Go program once with `(cd core-go && go build -o .out/aircon .)` before you use `core-go/.out/aircon`.
 
+## Access
+
+With `AIRCON_ADMIN_TOKEN` set, the `admin` scope protects `aircon.schedule.set` and `aircon.status.changed`. The power tool stays visible. Its guard checks the caller on each call and the handler limits power changes.
+
 ## The catalog
 
 [`catalog/aircon.pkl`](catalog/aircon.pkl) is the source. `moon run examples` writes it in canonical form to [`catalog/aircon.acidcat.json`](catalog/aircon.acidcat.json).
