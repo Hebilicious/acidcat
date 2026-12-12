@@ -720,7 +720,7 @@ Capabilities exchange large binary data out of band with opaque string handles w
 
 ## Cap'n Proto
 
-Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. Direct mode requires a trusted connection. With generated bindings, `invoke` uses one RPC without an abort signal. Pass a signal or use `startCall` for graceful cancellation. A subscription can receive up to 32 queued events per delivery.
+Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. In Gate mode, pass `bearerToken` to the client. Use `createContext` to check the bearer. Pass `AbortSignal.timeout(ms)` for a deadline. Direct mode requires a trusted connection. With generated bindings, `invoke` uses one RPC without an abort signal. Pass a signal or use `startCall` for graceful cancellation. A subscription can receive up to 32 queued events per delivery.
 
 With the [air conditioner](../../examples/aircon/README.md) application and the generated bindings:
 
@@ -734,7 +734,7 @@ await using client = await connectCapnp({ ...options, host: "127.0.0.1", port: s
 const status = await client.invoke("aircon.status.get", {});
 ```
 
-Use `startCall` for cancellation, `subscribe` for events and `getState` for state. For bindings stored as text, use `parseCapnpBindings` from `@acid-cat/core-ts/capnp`. The generated service has no Gate, discovery or attachment methods.
+Use `startCall` for cancellation, `subscribe` for events and `getState` for state. For bindings stored as text, use `parseCapnpBindings` from `@acid-cat/core-ts/capnp`. The same session serves discovery and attachments through the generic interface.
 
 Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
 

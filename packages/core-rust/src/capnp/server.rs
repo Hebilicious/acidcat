@@ -66,7 +66,7 @@ impl<C: Send + Sync + 'static> Server<C> {
         let valid_bindings = options
             .bindings
             .as_ref()
-            .is_none_or(|b| options.mode == CapnpMode::Direct && options.target == b.target);
+            .is_none_or(|b| options.target == b.target);
         let store = options.attachments.as_ref().map(|att| {
             att.store
                 .clone()
@@ -170,13 +170,7 @@ async fn run_connection<C: Send + Sync + 'static>(
         let server = SessionServer {
             state: state.clone(),
         };
-        let bootstrap = match &inner.options.bindings {
-            Some(bindings) => server.typed(bindings.clone()),
-            None => {
-                let session_client: session::Client = capnp_rpc::new_client(server);
-                session_client.client
-            }
-        };
+        let bootstrap = server.service(&inner.options.bindings).client;
         let rpc_system = RpcSystem::new(Box::new(network), Some(bootstrap));
         let _ = rpc_system.await;
         state.close_immediate().await;
@@ -318,7 +312,8 @@ impl<C: Send + Sync + 'static> gate::Server for GateServer<C> {
         };
 
         let state = open_session_state(&self.inner, ctx, Some(&req));
-        let session_client: session::Client = capnp_rpc::new_client(SessionServer { state });
+        let session_client: session::Client =
+            SessionServer { state }.service(&self.inner.options.bindings);
         let mut r = results.get();
         r.set_refused(false);
         r.set_session(session_client);
@@ -789,6 +784,7 @@ impl ActiveCallServer {
     fn typed(self, b: Bindings, m: Method) -> RpcClient {
         let call = Rc::new(self);
         capnp_rpc::new_client(Endpoint {
+            fallback: None,
             id: m.iface,
             stream: false,
             handler: Box::new(move |method, _, mut res| {
@@ -811,9 +807,17 @@ impl ActiveCallServer {
 }
 
 impl<C: Send + Sync + 'static> SessionServer<C> {
-    fn typed(self, bindings: Bindings) -> RpcClient {
+    fn service(self, bindings: &Option<Bindings>) -> session::Client {
+        use capnp::capability::{FromServer, Server};
+        let Some(bindings) = bindings.clone() else {
+            return capnp_rpc::new_client(self);
+        };
         let server = Rc::new(self);
-        capnp_rpc::new_client(Endpoint {
+        let session = session::Client::from_server(server.clone());
+        let client = capnp_rpc::new_client(Endpoint {
+            fallback: Some(Box::new(move |id, method, params, results| {
+                session.clone().dispatch_call(id, method, params, results)
+            })),
             id: bindings.service.id,
             stream: false,
             handler: Box::new(move |ordinal, params, mut results| {
@@ -879,7 +883,8 @@ impl<C: Send + Sync + 'static> SessionServer<C> {
                     }
                 })
             }),
-        })
+        });
+        session::Client { client }
     }
     fn start(&self, id: String, input: Result<Value, CallFailure>) -> ActiveCallServer {
         let cancel = self.state.active_calls.child_token();
@@ -1074,6 +1079,7 @@ impl<C: Send + Sync + 'static> SessionServer<C> {
         let handle_client = match handle_id {
             Some(id) => subscription_handle::Client {
                 client: capnp_rpc::new_client(Endpoint {
+                    fallback: None,
                     id,
                     stream: false,
                     handler: Box::new(move |method, _, _| {

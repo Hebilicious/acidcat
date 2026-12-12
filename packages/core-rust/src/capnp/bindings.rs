@@ -324,7 +324,9 @@ fn init(dst: any_pointer::Builder<'_>, data: u16, pointers: u16) -> StructBuilde
 }
 
 type Handler = dyn Fn(u16, Params<Owned>, Results<Owned>) -> Promise<(), Error>;
+type Fallback = dyn Fn(u64, u16, Params<Owned>, Results<Owned>) -> DispatchCallResult;
 pub(super) struct Endpoint {
+    pub fallback: Option<Box<Fallback>>,
     pub id: u64,
     pub stream: bool,
     pub handler: Box<Handler>,
@@ -353,6 +355,9 @@ impl Server for Dispatch {
         results: Results<Owned>,
     ) -> DispatchCallResult {
         if iface != self.id {
+            if let Some(dispatch) = &self.fallback {
+                return dispatch(iface, method, params, results);
+            }
             return DispatchCallResult::new(
                 Promise::err(Error::unimplemented("Unknown interface.".into())),
                 false,

@@ -371,7 +371,6 @@ export class BoundMethod {
 export function bindService(options: BindingOptions) {
   const { bindings, target = "api" } = options;
   if (bindings === undefined) return undefined;
-  if (options.mode !== "direct") throw new TypeError("Cap'n Proto bindings require direct mode.");
   const service = required(bindings.services[target], target);
   const methods = service.methods.map((method) => new BoundMethod(bindings, method));
   return {

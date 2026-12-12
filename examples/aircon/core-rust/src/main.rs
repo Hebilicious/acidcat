@@ -955,9 +955,7 @@ mod tests {
 
     #[tokio::test]
     async fn aircon_serves_api_over_capnp_with_state_and_status_changed_events() {
-        use acid_cat_core::capnp::{
-            CapnpMode, DialOptions, ServeOptions, Server, ServerOptions, dial, serve,
-        };
+        use acid_cat_core::capnp::{DialOptions, ServeOptions, Server, ServerOptions, dial, serve};
         let bindings = acid_cat_core::capnp::Bindings::parse(
             include_str!("../../catalog/aircon.bindings.json"),
             "api",
@@ -968,10 +966,7 @@ mod tests {
             (Some(bindings.clone()), false),
             (Some(bindings), true),
         ] {
-            let unit = Arc::new(Unit {
-                admin_token: denied.then(|| "admin".into()),
-                ..Unit::default()
-            });
+            let unit = Unit::default();
             let resolutions = Arc::new(AtomicUsize::new(0));
             let reached = Arc::new(AtomicUsize::new(0));
             let count = resolutions.clone();
@@ -997,8 +992,14 @@ mod tests {
                 ServerOptions {
                     target: "api".to_string(),
                     bindings: bindings.clone(),
-                    mode: CapnpMode::Direct,
-                    context: Some(unit),
+                    authenticate: Some(Arc::new(move |auth| {
+                        let role = (!auth.bearer_token.is_empty()).then_some(auth.bearer_token);
+                        Box::pin(std::future::ready(Ok(Arc::new(unit.for_request(
+                            Some("admin".into()),
+                            None,
+                            role,
+                        )))))
+                    })),
                     ..Default::default()
                 },
             );
@@ -1008,7 +1009,7 @@ mod tests {
             let client = dial(DialOptions {
                 address: Some(served.address.clone()),
                 bindings,
-                mode: CapnpMode::Direct,
+                bearer_token: if denied { "" } else { "admin" }.into(),
                 ..Default::default()
             })
             .await

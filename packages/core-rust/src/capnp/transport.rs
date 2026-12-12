@@ -973,7 +973,7 @@ pub async fn serve<C: Send + Sync + 'static>(
     if !server.valid_bindings {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Generated services require direct mode and matching target.",
+            "Generated services require a matching target.",
         ));
     }
     let limits = server.limits();
@@ -1100,12 +1100,6 @@ pub async fn serve<C: Send + Sync + 'static>(
 }
 
 pub async fn dial(opts: DialOptions) -> io::Result<Client> {
-    if opts.bindings.is_some() && opts.mode != CapnpMode::Direct {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Generated services require direct mode.",
-        ));
-    }
     if let Some(ref ws_url) = opts.websocket_url {
         let parsed = url::Url::parse(ws_url)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;

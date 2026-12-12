@@ -13,7 +13,9 @@ Every implementation of the `capnp` surface MUST implement Layer 1. An applicati
 
 ### Generated service
 
-The generated service for a target can serve as the direct bootstrap capability on a separate connection. Each method identifies one capability, state read or event of the target. A cancellable call returns a capability with `wait` and `cancel`. An event method accepts a typed sink. The rules for validation, cancellation and slow clients apply to both layers. Typed methods carry the declared values in Cap'n Proto fields. A failure union arm identifies the failure tag.
+A server with bindings for a target accepts the generated interface on the same capability as `Session`. This capability comes from `Gate.authenticate` or the direct bootstrap. The interface id selects the protocol. Both interfaces share one identity, scope cache and lifetime. A refused authentication gives neither interface. A client with a deadline uses the cancellable method and sends `cancel` when the deadline expires. It waits for the outcome, including the result of a capability with `finishAfterCancel`.
+
+Each method identifies one capability, state read or event of the target. A cancellable call returns a capability with `wait` and `cancel`. An event method accepts a typed sink. The rules for validation, cancellation and slow clients apply to both layers. Typed methods carry the declared values in Cap'n Proto fields. A failure union arm identifies the failure tag.
 
 A generated service can add two methods without changing existing ordinals.
 

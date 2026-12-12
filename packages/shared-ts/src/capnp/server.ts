@@ -288,9 +288,9 @@ class SessionController {
   createWiredCapability(service?: BoundService): RpcCapability {
     return {
       call: async (interfaceId, methodId, params, context) => {
-        if (service !== undefined) {
+        if (service !== undefined && interfaceId === service.id) {
           const bound = service.byOrdinal(methodId);
-          if (interfaceId !== service.id || bound === undefined) {
+          if (bound === undefined) {
             throw new RpcExceptionError("Unknown service method.", Exception_Type.UNIMPLEMENTED);
           }
           switch (bound.method.kind) {
@@ -1074,7 +1074,7 @@ export function serveCapnpConnection(
         }
         const ctrl = new SessionController(decision.session, bufferLimit, attachmentChunkBytes);
         sessionController = ctrl;
-        const cap = ctrl.createWiredCapability();
+        const cap = ctrl.createWiredCapability(options.service);
         return {
           build: (root, exportCap) => {
             const res = initStructAtPtr(root, SIZE.AuthResults);

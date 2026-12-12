@@ -45,6 +45,8 @@ func enumDef(name string, values ...string) *descriptorpb.EnumDescriptorProto {
 }
 
 func main() {
+	items := field("items", 1, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE, ".parcel.v1.Shipment", false)
+	items.Label = descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum()
 	fdp := &descriptorpb.FileDescriptorProto{
 		Name:    strPtr("parcel.proto"),
 		Package: strPtr("parcel.v1"),
@@ -63,6 +65,7 @@ func main() {
 			enumDef("TrackingUpdateStatus", "TRACKING_UPDATE_STATUS_UNSPECIFIED", "TRACKING_UPDATE_STATUS_REGISTERED", "TRACKING_UPDATE_STATUS_IN_TRANSIT", "TRACKING_UPDATE_STATUS_RETURNED", "TRACKING_UPDATE_STATUS_DELIVERED", "TRACKING_UPDATE_STATUS_LOST"),
 		},
 		MessageType: []*descriptorpb.DescriptorProto{
+			{Name: strPtr("ShipmentList"), Field: []*descriptorpb.FieldDescriptorProto{items}},
 			{
 				Name: strPtr("BeltMetrics"),
 				Field: []*descriptorpb.FieldDescriptorProto{

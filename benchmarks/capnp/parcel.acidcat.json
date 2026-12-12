@@ -392,6 +392,40 @@
     }
   },
   "capabilities": {
+    "shipment.list": {
+      "description": "List shipments for a sorter.",
+      "audience": [
+        "api"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "uid": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/Shipment"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      }
+    },
     "shipment.route": {
       "description": "Route a shipment to its destination.",
       "audience": [

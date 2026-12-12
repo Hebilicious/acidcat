@@ -77,3 +77,26 @@ Each column shows the median of five runs on a shared Linux amd64 host with an I
 In a separate check with one warm-up and three measured operations, a trace of TCP connect calls showed one connection per persistent case and four per fresh case. The persistent typed call took 20% less time than Connect HTTP/1.1 and 53% less than Connect h2c. With a fresh connection it took 13% more time than HTTP/1.1 and 32% less than h2c. The persistent typed stream delivered 4.3 times as many events per second as Connect h2c. The typed client with a call handle took 128.2 µs per persistent call.
 
 A second check alternated which client ran first in 12 pairs of 500 ms persistent calls. The typed call beat HTTP/1.1 in 10 pairs. Its median was 80.8 µs against 88.7 µs. The margin varied with host load.
+
+## Authenticated shipment lists
+
+`BenchmarkGate` uses one warm TLS 1.3 connection per client on loopback. Gate checks the bearer once per session. Connect checks the same bearer in each HTTP/2 request. Neither peer compresses messages. Each call has a one-second deadline. Both servers require a nonempty sorter id and validate each shipment, its packaging and its destination. The clients compare the full warm-up response with the fixture before timing. Heap counts include both peers. They do not measure traffic.
+
+Run from the repository root. Reverse the order on alternate rounds.
+
+```sh
+for name in Connect AcidCat AcidCat Connect Connect AcidCat AcidCat Connect; do
+  go -C benchmarks/capnp test -run '^$' -bench "^BenchmarkGate$/$name" -benchmem -benchtime=1s -count=1 .
+done
+```
+
+Four runs on Linux amd64, Intel Core Ultra 9 185H. Each cell gives the observed range per call.
+
+| Client | Records | µs | Heap bytes | Allocations |
+| --- | ---: | ---: | ---: | ---: |
+| Connect | 1 | 165.1–250.6 | 16888–17006 | 167–168 |
+| Gate | 1 | 195.2–258.7 | 26653–26863 | 455–456 |
+| Connect | 64 | 259.3–298.4 | 47174–47582 | 494–495 |
+| Gate | 64 | 913.2–1019.8 | 360797–363782 | 6846–6850 |
+
+The one-record latency ranges overlap. Gate allocates more at both sizes and takes more than three times as long for 64 records. The direct and non-cancellable measurements above do not measure this path.

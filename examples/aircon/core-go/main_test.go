@@ -291,14 +291,16 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied bool) {
 		t.Fatal(err)
 	}
 	unit := newUnit(false)
+	token := "admin"
 	if denied {
-		unit = unit.withRequest("admin", 0, "")
+		token = ""
 	}
 	srv := capnpapi.NewServer(app, capnpapi.ServerOptions[*Unit]{
 		Bindings: bindings,
 		Target:   "api",
-		Mode:     capnpapi.ModeDirect,
-		Context:  unit,
+		Authenticate: func(_ context.Context, req capnpapi.AuthRequest) (*Unit, *capnpapi.AuthRefusal, error) {
+			return unit.withRequest("admin", 0, req.BearerToken), nil, nil
+		},
 	})
 	served, err := capnpapi.Serve(srv, capnpapi.ServeOptions{Address: "127.0.0.1:0"})
 	if err != nil {
@@ -307,9 +309,9 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied bool) {
 	defer served.Close(context.Background())
 
 	client, err := capnpapi.Dial(context.Background(), capnpapi.DialOptions{
-		Bindings: bindings,
-		Address:  served.Address,
-		Mode:     capnpapi.ModeDirect,
+		Bindings:    bindings,
+		Address:     served.Address,
+		BearerToken: token,
 	})
 	if err != nil {
 		t.Fatalf("dial capnp: %v", err)

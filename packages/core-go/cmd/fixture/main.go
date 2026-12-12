@@ -1428,7 +1428,7 @@ func main() {
 		}
 		mode := capnpapi.ModeGate
 		bindings := capnpBindings()
-		if unixPath != "" || wsMode || bindings != nil {
+		if unixPath != "" || wsMode || slices.Contains(os.Args, "--direct") {
 			mode = capnpapi.ModeDirect
 		}
 		capnpSrv := capnpapi.NewServer(app, capnpapi.ServerOptions[*Fixture]{

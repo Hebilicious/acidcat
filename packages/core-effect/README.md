@@ -872,7 +872,7 @@ The package runs everywhere, browsers included; only `/node`, `/NodeServer` and 
 
 ## Cap'n Proto
 
-Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. Direct mode requires a trusted connection. The generated service can return an outcome in one RPC when the caller does not need graceful cancellation. A typed sink can receive up to 32 queued events in order.
+Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. In Gate mode, pass `bearerToken` to the client. Check the bearer in the per-request layer. Pass `AbortSignal.timeout(ms)` for a deadline. Direct mode requires a trusted connection. The generated service can return an outcome in one RPC when the caller does not need graceful cancellation. A typed sink can receive up to 32 queued events in order.
 
 With the [air conditioner](../../examples/aircon/README.md) application and the generated bindings:
 
@@ -889,7 +889,7 @@ const status = Effect.gen(function* () {
 }).pipe(Effect.scoped);
 ```
 
-Use `startCall` for cancellation, `subscribe` for events and `getState` for state. For bindings stored as text, use `parseCapnpBindings` from `@acid-cat/core-effect/Capnp`. The generated service has no Gate, discovery or attachment methods.
+Use `startCall` for cancellation, `subscribe` for events and `getState` for state. For bindings stored as text, use `parseCapnpBindings` from `@acid-cat/core-effect/Capnp`. The same session serves discovery and attachments through the generic interface.
 
 Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
 

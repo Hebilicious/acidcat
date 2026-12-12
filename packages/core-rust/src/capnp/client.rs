@@ -153,6 +153,7 @@ fn rpc_failure(e: capnp::Error) -> CallFailure {
 impl ClientEventSink {
     fn typed(self, b: Bindings, m: Method) -> RpcClient {
         capnp_rpc::new_client(Endpoint {
+            fallback: None,
             id: m.iface,
             stream: true,
             handler: Box::new(move |method, params, _| {
@@ -762,7 +763,7 @@ impl Client {
                                 });
                             }
                             ClientCmd::Close { reply } => {
-                                if opts.bindings.is_none(){let _ = session.close_request().send().promise.await;}
+                                let _ = session.close_request().send().promise.await;
                                 let _ = disconnector.await;
                                 let _ = reply.send(());
                                 break;

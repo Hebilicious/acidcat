@@ -726,7 +726,6 @@ export class CapnpClient implements AsyncDisposable {
     if (this.closed) return;
     this.closed = true;
     try {
-      if (this.service) return;
       const q = this.sessionRef.call(ACIDCAT_IFACE.Session, SESSION_METHOD.close, (root) => {
         initStructAtPtr(root, SIZE.Empty);
       });
