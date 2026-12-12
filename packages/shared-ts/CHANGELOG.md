@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.43.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.42.2...@acid-cat/shared-ts@0.43.0) (2026-12-12)
+
+
+### Features
+
+* **capnp:** add opt-in packed stream and WebSocket framing across all cores ([#444](https://github.com/Hebilicious/acidcat/issues/444)) ([acb90bd](https://github.com/Hebilicious/acidcat/commit/acb90bda7ce8214f5c1a296db0c3a6cc14ebdd09))
+* **capnp:** generate typed RPC codec bindings for all four cores ([#448](https://github.com/Hebilicious/acidcat/issues/448)) ([3a7aeb7](https://github.com/Hebilicious/acidcat/commit/3a7aeb7ade6434670a40fc009a7aba991f4d66b3))
+* **cores:** implement Cap'n Proto surface across core-ts, core-effect, core-go, and core-rust ([#434](https://github.com/Hebilicious/acidcat/issues/434)) ([976dacb](https://github.com/Hebilicious/acidcat/commit/976dacbd044b7739b9f3364d60c0fbd75ddf3337))
+
+
+### Code Refactoring
+
+* **capnp-ts:** extract private Level 1 Cap'n Proto RPC runtime ([#441](https://github.com/Hebilicious/acidcat/issues/441)) ([d8b806a](https://github.com/Hebilicious/acidcat/commit/d8b806ae1c8de8aac871a58701a326cc69da9fa1))
+
 ## [0.42.2](https://github.com/Hebilicious/acidcat/compare/@acid-cat/shared-ts@0.42.1...@acid-cat/shared-ts@0.42.2) (2026-12-10)
 
 

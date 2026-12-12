@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.42.2...@acid-cat/spec-ts@0.43.0) (2026-12-12)
+
+
+### Features
+
+* **spec:** define Cap'n Proto surface, acidcat.capnp schema, and model facts ([#432](https://github.com/Hebilicious/acidcat/issues/432)) ([4038fac](https://github.com/Hebilicious/acidcat/commit/4038fac5cbdf646a07588d2d5e2e35c2e2a8c539))
+
 ## [0.42.2](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.42.1...@acid-cat/spec-ts@0.42.2) (2026-12-10)
 
 

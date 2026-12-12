@@ -1,0 +1,18 @@
+# Changelog
+
+## [0.43.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/capnp-ts@0.42.2...@acid-cat/capnp-ts@0.43.0) (2026-12-12)
+
+
+### Features
+
+* **capnp:** add opt-in packed stream and WebSocket framing across all cores ([#444](https://github.com/Hebilicious/acidcat/issues/444)) ([acb90bd](https://github.com/Hebilicious/acidcat/commit/acb90bda7ce8214f5c1a296db0c3a6cc14ebdd09))
+
+
+### Bug Fixes
+
+* **capnp-ts:** support Resolve.cap promise chains and reject unknown transforms ([#442](https://github.com/Hebilicious/acidcat/issues/442)) ([68169c8](https://github.com/Hebilicious/acidcat/commit/68169c8f96f797805fdb0f0419ccfd680bc162fd))
+
+
+### Code Refactoring
+
+* **capnp-ts:** extract private Level 1 Cap'n Proto RPC runtime ([#441](https://github.com/Hebilicious/acidcat/issues/441)) ([d8b806a](https://github.com/Hebilicious/acidcat/commit/d8b806ae1c8de8aac871a58701a326cc69da9fa1))
