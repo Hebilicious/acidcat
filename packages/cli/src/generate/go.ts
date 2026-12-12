@@ -140,6 +140,8 @@ function formatConstBlock(entries: readonly (readonly [name: string, type: strin
   return `const (\n${lines.join("\n")}\n)`;
 }
 
+const markerMethod = (receiver: string, marker: string) => `func (${receiver}) ${marker}() {\n}`;
+
 function goTypes(
   definitions: { readonly [name: string]: JsonObject },
   definitionNames: ReadonlySet<string>,
@@ -240,7 +242,7 @@ function goTypes(
           { name: "Values", type: `[]${elemType}`, tag: '`json:"values"`' },
         ]),
       );
-      parts.push(`func (${structName}) ${marker}() {}`);
+      parts.push(markerMethod(structName, marker));
     }
 
     parts.push(`type ${itemName} struct {\n\tFilter ${ifaceName}\n}`);
@@ -367,18 +369,9 @@ export function generateGo(catalog: CatalogDocument, options?: GenerateOptions):
 
       if (ref !== undefined && definition !== undefined && objectShape(definition) !== undefined && singleTagRefs.has(ref)) {
         structName = ref;
-        if (!taggedStructsEmitted.has(structName)) {
-          taggedStructsEmitted.add(structName);
-          types.blocks.push(`func (${structName}) FailureTag() string { return ${goString(tag)} }`);
-        }
-        types.blocks.push(`func (${structName}) ${marker}() {}`);
       } else if (ref !== undefined && definition !== undefined && objectShape(definition) !== undefined) {
         structName = unique(`${unionName}${goExported(tag)}`);
-        types.blocks.push(
-          `type ${structName} struct {\n\t${ref}\n}\n\n`
-          + `func (${structName}) FailureTag() string { return ${goString(tag)} }\n\n`
-          + `func (${structName}) ${marker}() {}`,
-        );
+        types.blocks.push(`type ${structName} struct {\n\t${ref}\n}`);
       } else if (ref === undefined && objectShape(schema) !== undefined) {
         const existing = inlineFailureStructName.get(schemaName);
         if (existing !== undefined) {
@@ -386,18 +379,17 @@ export function generateGo(catalog: CatalogDocument, options?: GenerateOptions):
         } else {
           structName = unique(goExported(tag));
           inlineFailureStructName.set(schemaName, structName);
-          const structDef = formatStruct(structName, types.fieldsOf(structName, schema, true));
-          types.blocks.push(`${structDef}\n\nfunc (${structName}) FailureTag() string { return ${goString(tag)} }`);
+          types.blocks.push(formatStruct(structName, types.fieldsOf(structName, schema, true)));
         }
-        types.blocks.push(`func (${structName}) ${marker}() {}`);
       } else {
         structName = unique(`${unionName}${goExported(tag)}`);
-        types.blocks.push(
-          `type ${structName} map[string]any\n\n`
-          + `func (${structName}) FailureTag() string { return ${goString(tag)} }\n\n`
-          + `func (${structName}) ${marker}() {}`,
-        );
+        types.blocks.push(`type ${structName} map[string]any`);
       }
+      if (!taggedStructsEmitted.has(structName)) {
+        taggedStructsEmitted.add(structName);
+        types.blocks.push(`func (${structName}) FailureTag() string {\n\treturn ${goString(tag)}\n}`);
+      }
+      types.blocks.push(markerMethod(structName, marker));
 
       decodeCases.push(
         `\tcase ${goString(tag)}:\n`

@@ -120,42 +120,48 @@ type AirconReadingsListInputWhereItemAlerts struct {
 	Values []Alert          `json:"values"`
 }
 
-func (AirconReadingsListInputWhereItemAlerts) isAirconReadingsListInputWhereFilter() {}
+func (AirconReadingsListInputWhereItemAlerts) isAirconReadingsListInputWhereFilter() {
+}
 
 type AirconReadingsListInputWhereItemAt struct {
 	Op     acidcat.FilterOp `json:"op"`
 	Values []string         `json:"values"`
 }
 
-func (AirconReadingsListInputWhereItemAt) isAirconReadingsListInputWhereFilter() {}
+func (AirconReadingsListInputWhereItemAt) isAirconReadingsListInputWhereFilter() {
+}
 
 type AirconReadingsListInputWhereItemCelsius struct {
 	Op     acidcat.FilterOp `json:"op"`
 	Values []float64        `json:"values"`
 }
 
-func (AirconReadingsListInputWhereItemCelsius) isAirconReadingsListInputWhereFilter() {}
+func (AirconReadingsListInputWhereItemCelsius) isAirconReadingsListInputWhereFilter() {
+}
 
 type AirconReadingsListInputWhereItemFan struct {
 	Op     acidcat.FilterOp `json:"op"`
 	Values []FanSpeed       `json:"values"`
 }
 
-func (AirconReadingsListInputWhereItemFan) isAirconReadingsListInputWhereFilter() {}
+func (AirconReadingsListInputWhereItemFan) isAirconReadingsListInputWhereFilter() {
+}
 
 type AirconReadingsListInputWhereItemMode struct {
 	Op     acidcat.FilterOp `json:"op"`
 	Values []Mode           `json:"values"`
 }
 
-func (AirconReadingsListInputWhereItemMode) isAirconReadingsListInputWhereFilter() {}
+func (AirconReadingsListInputWhereItemMode) isAirconReadingsListInputWhereFilter() {
+}
 
 type AirconReadingsListInputWhereItemNote struct {
 	Op     acidcat.FilterOp           `json:"op"`
 	Values []acidcat.Nullable[string] `json:"values"`
 }
 
-func (AirconReadingsListInputWhereItemNote) isAirconReadingsListInputWhereFilter() {}
+func (AirconReadingsListInputWhereItemNote) isAirconReadingsListInputWhereFilter() {
+}
 
 type AirconReadingsListInputWhereItem struct {
 	Filter AirconReadingsListInputWhereFilter
@@ -292,13 +298,19 @@ type FailureAttachmentUnavailableOrOffline interface {
 
 type AttachmentUnavailable struct{}
 
-func (AttachmentUnavailable) FailureTag() string { return "AttachmentUnavailable" }
+func (AttachmentUnavailable) FailureTag() string {
+	return "AttachmentUnavailable"
+}
 
-func (AttachmentUnavailable) isFailureAttachmentUnavailableOrOffline() {}
+func (AttachmentUnavailable) isFailureAttachmentUnavailableOrOffline() {
+}
 
-func (Offline) FailureTag() string { return "Offline" }
+func (Offline) FailureTag() string {
+	return "Offline"
+}
 
-func (Offline) isFailureAttachmentUnavailableOrOffline() {}
+func (Offline) isFailureAttachmentUnavailableOrOffline() {
+}
 
 func DecodeFailureAttachmentUnavailableOrOffline(raw any) (FailureAttachmentUnavailableOrOffline, error) {
 	data, err := json.Marshal(raw)
@@ -334,7 +346,8 @@ type FailureOffline interface {
 	isFailureOffline()
 }
 
-func (Offline) isFailureOffline() {}
+func (Offline) isFailureOffline() {
+}
 
 func DecodeFailureOffline(raw any) (FailureOffline, error) {
 	data, err := json.Marshal(raw)
@@ -364,15 +377,19 @@ type FailureOfflineOrUpToDate interface {
 	isFailureOfflineOrUpToDate()
 }
 
-func (Offline) isFailureOfflineOrUpToDate() {}
+func (Offline) isFailureOfflineOrUpToDate() {
+}
 
 type UpToDate struct {
 	Version string `json:"version"`
 }
 
-func (UpToDate) FailureTag() string { return "UpToDate" }
+func (UpToDate) FailureTag() string {
+	return "UpToDate"
+}
 
-func (UpToDate) isFailureOfflineOrUpToDate() {}
+func (UpToDate) isFailureOfflineOrUpToDate() {
+}
 
 func DecodeFailureOfflineOrUpToDate(raw any) (FailureOfflineOrUpToDate, error) {
 	data, err := json.Marshal(raw)
@@ -408,13 +425,17 @@ type FailureOfflineOrPoweredOff interface {
 	isFailureOfflineOrPoweredOff()
 }
 
-func (Offline) isFailureOfflineOrPoweredOff() {}
+func (Offline) isFailureOfflineOrPoweredOff() {
+}
 
 type PoweredOff struct{}
 
-func (PoweredOff) FailureTag() string { return "PoweredOff" }
+func (PoweredOff) FailureTag() string {
+	return "PoweredOff"
+}
 
-func (PoweredOff) isFailureOfflineOrPoweredOff() {}
+func (PoweredOff) isFailureOfflineOrPoweredOff() {
+}
 
 func DecodeFailureOfflineOrPoweredOff(raw any) (FailureOfflineOrPoweredOff, error) {
 	data, err := json.Marshal(raw)
@@ -450,13 +471,17 @@ type FailureOfflineOrWriteFailed interface {
 	isFailureOfflineOrWriteFailed()
 }
 
-func (Offline) isFailureOfflineOrWriteFailed() {}
+func (Offline) isFailureOfflineOrWriteFailed() {
+}
 
 type WriteFailed struct{}
 
-func (WriteFailed) FailureTag() string { return "WriteFailed" }
+func (WriteFailed) FailureTag() string {
+	return "WriteFailed"
+}
 
-func (WriteFailed) isFailureOfflineOrWriteFailed() {}
+func (WriteFailed) isFailureOfflineOrWriteFailed() {
+}
 
 func DecodeFailureOfflineOrWriteFailed(raw any) (FailureOfflineOrWriteFailed, error) {
 	data, err := json.Marshal(raw)
