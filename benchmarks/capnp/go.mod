@@ -21,3 +21,5 @@ require (
 )
 
 replace github.com/Hebilicious/acidcat/packages/core-go => ../../packages/core-go
+
+replace github.com/Hebilicious/acidcat/packages/catalog/go => ../../packages/catalog/go

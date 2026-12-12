@@ -22,111 +22,111 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/Hebilicious/acidcat/benchmarks/capnp/capnpgen"
-	observatorypb "github.com/Hebilicious/acidcat/benchmarks/capnp/proto"
+	parcelpb "github.com/Hebilicious/acidcat/benchmarks/capnp/proto"
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
 )
 
-type equatorialJSON struct {
-	Declination    float64 `json:"declination"`
-	RightAscension float64 `json:"rightAscension"`
+type beltJSON struct {
+	LoadKg   float64 `json:"loadKg"`
+	SpeedMps float64 `json:"speedMps"`
 }
 
-type horizontalJSON struct {
-	Altitude float64 `json:"altitude"`
-	Azimuth  float64 `json:"azimuth"`
+type scaleJSON struct {
+	TareKg  float64 `json:"tareKg"`
+	GrossKg float64 `json:"grossKg"`
 }
 
-type geographicJSON struct {
-	Elevation float64 `json:"elevation"`
-	Latitude  float64 `json:"latitude"`
-	Longitude float64 `json:"longitude"`
+type sizeJSON struct {
+	HeightCm float64 `json:"heightCm"`
+	LengthCm float64 `json:"lengthCm"`
+	WidthCm  float64 `json:"widthCm"`
 }
 
-type mountCapabilitiesJSON struct {
-	SupportsAxisRate             bool `json:"supportsAxisRate"`
-	SupportsEquatorialCoordinate bool `json:"supportsEquatorialCoordinate"`
-	SupportsGuideRate            bool `json:"supportsGuideRate"`
-	SupportsHoming               bool `json:"supportsHoming"`
-	SupportsHorizontalCoordinate bool `json:"supportsHorizontalCoordinate"`
-	SupportsLimits               bool `json:"supportsLimits"`
-	SupportsParking              bool `json:"supportsParking"`
-	SupportsPierSide             bool `json:"supportsPierSide"`
-	SupportsPointingModel        bool `json:"supportsPointingModel"`
-	SupportsPulseGuiding         bool `json:"supportsPulseGuiding"`
-	SupportsSlewByEquatorial     bool `json:"supportsSlewByEquatorial"`
-	SupportsSlewByHorizontal     bool `json:"supportsSlewByHorizontal"`
-	SupportsSlewToEquatorial     bool `json:"supportsSlewToEquatorial"`
-	SupportsSlewToHorizontal     bool `json:"supportsSlewToHorizontal"`
-	SupportsSyncToEquatorial     bool `json:"supportsSyncToEquatorial"`
-	SupportsSyncToHorizontal     bool `json:"supportsSyncToHorizontal"`
-	SupportsTrackingRates        bool `json:"supportsTrackingRates"`
+type sorterCapabilitiesJSON struct {
+	SupportsAutoFeed        bool `json:"supportsAutoFeed"`
+	SupportsBatchSort       bool `json:"supportsBatchSort"`
+	SupportsBarcodeScan     bool `json:"supportsBarcodeScan"`
+	SupportsBinAlerts       bool `json:"supportsBinAlerts"`
+	SupportsBulkMail        bool `json:"supportsBulkMail"`
+	SupportsWeightRange     bool `json:"supportsWeightRange"`
+	SupportsLabelPrint      bool `json:"supportsLabelPrint"`
+	SupportsBagging         bool `json:"supportsBagging"`
+	SupportsRejectLane      bool `json:"supportsRejectLane"`
+	SupportsManualSort      bool `json:"supportsManualSort"`
+	SupportsColdChain       bool `json:"supportsColdChain"`
+	SupportsCustoms         bool `json:"supportsCustoms"`
+	SupportsDamageScan      bool `json:"supportsDamageScan"`
+	SupportsDimensionScan   bool `json:"supportsDimensionScan"`
+	SupportsDoubleFeedCheck bool `json:"supportsDoubleFeedCheck"`
+	SupportsFragileGoods    bool `json:"supportsFragileGoods"`
+	SupportsHeavyGoods      bool `json:"supportsHeavyGoods"`
 }
 
-type mountLimitsJSON struct {
-	MaximumAltitude float64 `json:"maximumAltitude"`
-	MinimumAltitude float64 `json:"minimumAltitude"`
+type sorterWeightRangeJSON struct {
+	MaximumKg float64 `json:"maximumKg"`
+	MinimumKg float64 `json:"minimumKg"`
 }
 
-type mountStatusJSON struct {
-	AlignmentMode string                `json:"alignmentMode"`
-	Capabilities  mountCapabilitiesJSON `json:"capabilities"`
-	Connected     bool                  `json:"connected"`
-	Equatorial    equatorialJSON        `json:"equatorial"`
-	Geographic    geographicJSON        `json:"geographic"`
-	Horizontal    horizontalJSON        `json:"horizontal"`
-	Limits        mountLimitsJSON       `json:"limits"`
-	Parked        bool                  `json:"parked"`
-	PierSide      string                `json:"pierSide"`
-	Slewing       bool                  `json:"slewing"`
-	State         string                `json:"state"`
-	Timestamp     int64                 `json:"timestamp"`
-	Tracking      bool                  `json:"tracking"`
-	TrackingRate  string                `json:"trackingRate"`
-	UID           string                `json:"uid"`
+type sorterStatusJSON struct {
+	SortMode     string                 `json:"sortMode"`
+	Capabilities sorterCapabilitiesJSON `json:"capabilities"`
+	Online       bool                   `json:"online"`
+	Belt         beltJSON               `json:"belt"`
+	Size         sizeJSON               `json:"size"`
+	Scale        scaleJSON              `json:"scale"`
+	WeightRange  sorterWeightRangeJSON  `json:"weightRange"`
+	Paused       bool                   `json:"paused"`
+	FeedSide     string                 `json:"feedSide"`
+	Diverting    bool                   `json:"diverting"`
+	State        string                 `json:"state"`
+	Timestamp    int64                  `json:"timestamp"`
+	Scanning     bool                   `json:"scanning"`
+	ServiceClass string                 `json:"serviceClass"`
+	UID          string                 `json:"uid"`
 }
 
-type mountStatusGetInput struct {
+type sorterStatusGetInput struct {
 	UID string `json:"uid"`
 }
 
-type observationJSON struct {
-	Dec  float64 `json:"dec"`
+type destinationJSON struct {
+	YKm  float64 `json:"yKm"`
 	Name string  `json:"name"`
-	RA   float64 `json:"ra"`
+	XKm  float64 `json:"xKm"`
 }
 
-type taskJSON struct {
-	Duration    int64           `json:"duration"`
-	ExecuteAt   int64           `json:"executeAt"`
-	Filter      string          `json:"filter"`
+type shipmentJSON struct {
+	DistanceKm  int64           `json:"distanceKm"`
+	PickupAt    int64           `json:"pickupAt"`
+	Packaging   string          `json:"packaging"`
 	Name        string          `json:"name"`
-	Observation observationJSON `json:"observation"`
+	Destination destinationJSON `json:"destination"`
 	UID         string          `json:"uid"`
 }
 
-type taskEnqueueInput struct {
-	Priority string   `json:"priority"`
-	Task     taskJSON `json:"task"`
-	Topic    string   `json:"topic"`
+type shipmentRouteInput struct {
+	Urgency  string       `json:"urgency"`
+	Shipment shipmentJSON `json:"shipment"`
+	Network  string       `json:"network"`
 }
 
-type stepJSON struct {
-	CompletedAt *int64  `json:"completedAt,omitempty"`
-	CreatedAt   int64   `json:"createdAt"`
+type trackingUpdateJSON struct {
+	DeliveredAt *int64  `json:"deliveredAt,omitempty"`
+	ScannedAt   int64   `json:"scannedAt"`
 	Error       *string `json:"error,omitempty"`
 	Name        string  `json:"name"`
-	OnAttempt   int64   `json:"onAttempt"`
-	ParentUID   string  `json:"parentUid"`
-	StartedAt   *int64  `json:"startedAt,omitempty"`
+	ScanNumber  int64   `json:"scanNumber"`
+	ShipmentUID string  `json:"shipmentUid"`
+	DepartedAt  *int64  `json:"departedAt,omitempty"`
 	Status      string  `json:"status"`
 	UID         string  `json:"uid"`
-	UpdatedAt   int64   `json:"updatedAt"`
+	ReportedAt  int64   `json:"reportedAt"`
 }
 
-type stepChangedInput struct {
-	ParentUID string `json:"parentUid"`
+type trackingUpdatedInput struct {
+	ShipmentUID string `json:"shipmentUid"`
 }
 
 type authInput struct {
@@ -140,264 +140,264 @@ type authOutput struct {
 func int64Ptr(v int64) *int64 { return &v }
 
 var (
-	sampleMountJSON = mountStatusJSON{
-		AlignmentMode: "germanPolar",
-		Capabilities: mountCapabilitiesJSON{
-			SupportsAxisRate:             true,
-			SupportsEquatorialCoordinate: true,
-			SupportsGuideRate:            true,
-			SupportsHoming:               true,
-			SupportsHorizontalCoordinate: true,
-			SupportsLimits:               true,
-			SupportsParking:              true,
-			SupportsPierSide:             true,
-			SupportsPointingModel:        true,
-			SupportsPulseGuiding:         true,
-			SupportsSlewByEquatorial:     true,
-			SupportsSlewByHorizontal:     true,
-			SupportsSlewToEquatorial:     true,
-			SupportsSlewToHorizontal:     true,
-			SupportsSyncToEquatorial:     true,
-			SupportsSyncToHorizontal:     true,
-			SupportsTrackingRates:        true,
+	sampleSorterJSON = sorterStatusJSON{
+		SortMode: "postalCode",
+		Capabilities: sorterCapabilitiesJSON{
+			SupportsAutoFeed:        true,
+			SupportsBatchSort:       true,
+			SupportsBarcodeScan:     true,
+			SupportsBinAlerts:       true,
+			SupportsBulkMail:        true,
+			SupportsWeightRange:     true,
+			SupportsLabelPrint:      true,
+			SupportsBagging:         true,
+			SupportsRejectLane:      true,
+			SupportsManualSort:      true,
+			SupportsColdChain:       true,
+			SupportsCustoms:         true,
+			SupportsDamageScan:      true,
+			SupportsDimensionScan:   true,
+			SupportsDoubleFeedCheck: true,
+			SupportsFragileGoods:    true,
+			SupportsHeavyGoods:      true,
 		},
-		Connected: true,
-		Equatorial: equatorialJSON{
-			Declination:    41.26875,
-			RightAscension: 10.684708,
+		Online: true,
+		Belt: beltJSON{
+			LoadKg:   8.625,
+			SpeedMps: 2.125,
 		},
-		Geographic: geographicJSON{
-			Elevation: 4205.0,
-			Latitude:  19.820667,
-			Longitude: -155.468056,
+		Size: sizeJSON{
+			HeightCm: 32.25,
+			LengthCm: 54.75,
+			WidthCm:  43.125,
 		},
-		Horizontal: horizontalJSON{
-			Altitude: 64.8125,
-			Azimuth:  112.4375,
+		Scale: scaleJSON{
+			TareKg:  0.125,
+			GrossKg: 8.75,
 		},
-		Limits: mountLimitsJSON{
-			MaximumAltitude: 89.5,
-			MinimumAltitude: 15.0,
+		WeightRange: sorterWeightRangeJSON{
+			MaximumKg: 35.5,
+			MinimumKg: 0.05,
 		},
-		Parked:       false,
-		PierSide:     "east",
-		Slewing:      false,
-		State:        "ready",
-		Timestamp:    1765411200000,
-		Tracking:     true,
-		TrackingRate: "sidereal",
-		UID:          "mount-maunakea-01",
+		Paused:       false,
+		FeedSide:     "left",
+		Diverting:    false,
+		State:        "sorting",
+		Timestamp:    1838764800000,
+		Scanning:     true,
+		ServiceClass: "express",
+		UID:          "sorter-hub-007",
 	}
 
-	sampleMountPB = &observatorypb.MountStatus{
-		Uid:           "mount-maunakea-01",
-		State:         observatorypb.DeviceState_DEVICE_STATE_READY,
-		Connected:     true,
-		Slewing:       false,
-		Tracking:      true,
-		Parked:        false,
-		PierSide:      observatorypb.PierSide_PIER_SIDE_EAST,
-		TrackingRate:  observatorypb.TrackingRate_TRACKING_RATE_SIDEREAL,
-		AlignmentMode: observatorypb.AlignmentMode_ALIGNMENT_MODE_GERMAN_POLAR,
-		Equatorial: &observatorypb.EquatorialCoordinate{
-			RightAscension: 10.684708,
-			Declination:    41.26875,
+	sampleSorterPB = &parcelpb.SorterStatus{
+		Uid:          "sorter-hub-007",
+		State:        parcelpb.SorterState_SORTER_STATE_SORTING,
+		Online:       true,
+		Diverting:    false,
+		Scanning:     true,
+		Paused:       false,
+		FeedSide:     parcelpb.FeedSide_FEED_SIDE_LEFT,
+		ServiceClass: parcelpb.ServiceClass_SERVICE_CLASS_EXPRESS,
+		SortMode:     parcelpb.SortMode_SORT_MODE_POSTAL_CODE,
+		Belt: &parcelpb.BeltMetrics{
+			SpeedMps: 2.125,
+			LoadKg:   8.625,
 		},
-		Horizontal: &observatorypb.HorizontalCoordinate{
-			Azimuth:  112.4375,
-			Altitude: 64.8125,
+		Scale: &parcelpb.ScaleMetrics{
+			GrossKg: 8.75,
+			TareKg:  0.125,
 		},
-		Geographic: &observatorypb.GeographicCoordinate{
-			Latitude:  19.820667,
-			Longitude: -155.468056,
-			Elevation: 4205.0,
+		Size: &parcelpb.ParcelSize{
+			LengthCm: 54.75,
+			WidthCm:  43.125,
+			HeightCm: 32.25,
 		},
-		Capabilities: &observatorypb.MountCapabilities{
-			SupportsEquatorialCoordinate: true,
-			SupportsHorizontalCoordinate: true,
-			SupportsSlewToEquatorial:     true,
-			SupportsSlewByEquatorial:     true,
-			SupportsSlewToHorizontal:     true,
-			SupportsSlewByHorizontal:     true,
-			SupportsSyncToEquatorial:     true,
-			SupportsSyncToHorizontal:     true,
-			SupportsPierSide:             true,
-			SupportsParking:              true,
-			SupportsHoming:               true,
-			SupportsPulseGuiding:         true,
-			SupportsGuideRate:            true,
-			SupportsTrackingRates:        true,
-			SupportsAxisRate:             true,
-			SupportsLimits:               true,
-			SupportsPointingModel:        true,
+		Capabilities: &parcelpb.SorterCapabilities{
+			SupportsBatchSort:       true,
+			SupportsBulkMail:        true,
+			SupportsDamageScan:      true,
+			SupportsColdChain:       true,
+			SupportsDimensionScan:   true,
+			SupportsCustoms:         true,
+			SupportsDoubleFeedCheck: true,
+			SupportsFragileGoods:    true,
+			SupportsBagging:         true,
+			SupportsLabelPrint:      true,
+			SupportsBinAlerts:       true,
+			SupportsManualSort:      true,
+			SupportsBarcodeScan:     true,
+			SupportsHeavyGoods:      true,
+			SupportsAutoFeed:        true,
+			SupportsWeightRange:     true,
+			SupportsRejectLane:      true,
 		},
-		Limits: &observatorypb.MountLimits{
-			MinimumAltitude: 15.0,
-			MaximumAltitude: 89.5,
+		WeightRange: &parcelpb.SorterWeightRange{
+			MinimumKg: 0.05,
+			MaximumKg: 35.5,
 		},
-		Timestamp: 1765411200000,
+		Timestamp: 1838764800000,
 	}
 
-	sampleTaskJSON = taskEnqueueInput{
-		Priority: "high",
-		Topic:    "default",
-		Task: taskJSON{
-			Duration:  300,
-			ExecuteAt: 1765411500000,
-			Filter:    "Ha",
-			Name:      "M31 H-alpha luminance stack",
-			Observation: observationJSON{
-				Dec:  41.26875,
-				Name: "Messier 31",
-				RA:   10.684708,
+	sampleShipmentJSON = shipmentRouteInput{
+		Urgency: "rush",
+		Network: "domestic",
+		Shipment: shipmentJSON{
+			DistanceKm: 275,
+			PickupAt:   1838769000000,
+			Packaging:  "carton",
+			Name:       "Carton of recycled notebooks",
+			Destination: destinationJSON{
+				YKm:  8.625,
+				Name: "Hub Seven",
+				XKm:  2.125,
 			},
-			UID: "task-01945a2f-8b3d-7d2a-b541-9c1284ef1102",
+			UID: "shipment-2028-0407-NORTH-00000000926",
 		},
 	}
 
-	sampleTaskPB = &observatorypb.EnqueueTaskRequest{
-		Priority: observatorypb.Priority_PRIORITY_HIGH,
-		Topic:    observatorypb.Topic_TOPIC_DEFAULT,
-		Task: &observatorypb.Task{
-			Name: "M31 H-alpha luminance stack",
-			Uid:  "task-01945a2f-8b3d-7d2a-b541-9c1284ef1102",
-			Observation: &observatorypb.Observation{
-				Name: "Messier 31",
-				Ra:   10.684708,
-				Dec:  41.26875,
+	sampleShipmentPB = &parcelpb.RouteShipmentRequest{
+		Urgency: parcelpb.Urgency_URGENCY_RUSH,
+		Network: parcelpb.Network_NETWORK_DOMESTIC,
+		Shipment: &parcelpb.Shipment{
+			Name: "Carton of recycled notebooks",
+			Uid:  "shipment-2028-0407-NORTH-00000000926",
+			Destination: &parcelpb.Destination{
+				Name: "Hub Seven",
+				XKm:  2.125,
+				YKm:  8.625,
 			},
-			ExecuteAt: 1765411500000,
-			Duration:  300,
-			Filter:    observatorypb.Filter_FILTER_HA,
+			PickupAt:   1838769000000,
+			DistanceKm: 275,
+			Packaging:  parcelpb.Packaging_PACKAGING_CARTON,
 		},
 	}
 
-	sampleStepJSON = stepJSON{
-		CreatedAt: 1765411200000,
-		Name:      "slew-to-target",
-		OnAttempt: 1,
-		ParentUID: "task-01945a2f-8b3d-7d2a-b541-9c1284ef1102",
-		StartedAt: int64Ptr(1765411200120),
-		Status:    "inProgress",
-		UID:       "step-01945a2f-9100-7a40-8112-3f9b201c9001",
-		UpdatedAt: 1765411200550,
+	sampleTrackingUpdateJSON = trackingUpdateJSON{
+		ScannedAt:   1838764800000,
+		Name:        "departed-hub",
+		ScanNumber:  1,
+		ShipmentUID: "shipment-2028-0407-NORTH-00000000926",
+		DepartedAt:  int64Ptr(1838764800120),
+		Status:      "inTransit",
+		UID:         "scan-2028-0407-NORTH-00000000926-002",
+		ReportedAt:  1838764800550,
 	}
 
-	sampleStepPB = &observatorypb.Step{
-		Uid:       "step-01945a2f-9100-7a40-8112-3f9b201c9001",
-		ParentUid: "task-01945a2f-8b3d-7d2a-b541-9c1284ef1102",
-		Name:      "slew-to-target",
-		Status:    observatorypb.StepStatus_STEP_STATUS_IN_PROGRESS,
-		OnAttempt: 1,
-		StartedAt: int64Ptr(1765411200120),
-		CreatedAt: 1765411200000,
-		UpdatedAt: 1765411200550,
+	sampleTrackingUpdatePB = &parcelpb.TrackingUpdate{
+		Uid:         "scan-2028-0407-NORTH-00000000926-002",
+		ShipmentUid: "shipment-2028-0407-NORTH-00000000926",
+		Name:        "departed-hub",
+		Status:      parcelpb.TrackingUpdateStatus_TRACKING_UPDATE_STATUS_IN_TRANSIT,
+		ScanNumber:  1,
+		DepartedAt:  int64Ptr(1838764800120),
+		ScannedAt:   1838764800000,
+		ReportedAt:  1838764800550,
 	}
 )
 
-func populateMountStatusCapnp(ms capnpgen.MountStatus) error {
-	ms.SetAlignmentMode(capnpgen.AlignmentMode_germanPolar)
-	ms.SetConnected(true)
-	ms.SetParked(false)
-	ms.SetPierSide(capnpgen.PierSide_east)
-	ms.SetSlewing(false)
-	ms.SetState(capnpgen.DeviceState_ready)
-	ms.SetTimestamp(1765411200000)
-	ms.SetTracking(true)
-	ms.SetTrackingRate(capnpgen.TrackingRate_sidereal)
-	if err := ms.SetUid("mount-maunakea-01"); err != nil {
+func populateSorterStatusCapnp(ms capnpgen.SorterStatus) error {
+	ms.SetSortMode(capnpgen.SortMode_postalCode)
+	ms.SetOnline(true)
+	ms.SetPaused(false)
+	ms.SetFeedSide(capnpgen.FeedSide_left)
+	ms.SetDiverting(false)
+	ms.SetState(capnpgen.SorterState_sorting)
+	ms.SetTimestamp(1838764800000)
+	ms.SetScanning(true)
+	ms.SetServiceClass(capnpgen.ServiceClass_express)
+	if err := ms.SetUid("sorter-hub-007"); err != nil {
 		return err
 	}
-	eq, err := ms.NewEquatorial()
+	belt, err := ms.NewBelt()
 	if err != nil {
 		return err
 	}
-	eq.SetDeclination(41.26875)
-	eq.SetRightAscension(10.684708)
-	hz, err := ms.NewHorizontal()
+	belt.SetLoadKg(8.625)
+	belt.SetSpeedMps(2.125)
+	scale, err := ms.NewScale()
 	if err != nil {
 		return err
 	}
-	hz.SetAltitude(64.8125)
-	hz.SetAzimuth(112.4375)
-	geo, err := ms.NewGeographic()
+	scale.SetTareKg(0.125)
+	scale.SetGrossKg(8.75)
+	size, err := ms.NewSize()
 	if err != nil {
 		return err
 	}
-	geo.SetElevation(4205.0)
-	geo.SetLatitude(19.820667)
-	geo.SetLongitude(-155.468056)
+	size.SetHeightCm(32.25)
+	size.SetLengthCm(54.75)
+	size.SetWidthCm(43.125)
 	caps, err := ms.NewCapabilities()
 	if err != nil {
 		return err
 	}
-	caps.SetSupportsAxisRate(true)
-	caps.SetSupportsEquatorialCoordinate(true)
-	caps.SetSupportsGuideRate(true)
-	caps.SetSupportsHoming(true)
-	caps.SetSupportsHorizontalCoordinate(true)
-	caps.SetSupportsLimits(true)
-	caps.SetSupportsParking(true)
-	caps.SetSupportsPierSide(true)
-	caps.SetSupportsPointingModel(true)
-	caps.SetSupportsPulseGuiding(true)
-	caps.SetSupportsSlewByEquatorial(true)
-	caps.SetSupportsSlewByHorizontal(true)
-	caps.SetSupportsSlewToEquatorial(true)
-	caps.SetSupportsSlewToHorizontal(true)
-	caps.SetSupportsSyncToEquatorial(true)
-	caps.SetSupportsSyncToHorizontal(true)
-	caps.SetSupportsTrackingRates(true)
-	lim, err := ms.NewLimits()
+	caps.SetSupportsAutoFeed(true)
+	caps.SetSupportsBatchSort(true)
+	caps.SetSupportsBarcodeScan(true)
+	caps.SetSupportsBinAlerts(true)
+	caps.SetSupportsBulkMail(true)
+	caps.SetSupportsWeightRange(true)
+	caps.SetSupportsLabelPrint(true)
+	caps.SetSupportsBagging(true)
+	caps.SetSupportsRejectLane(true)
+	caps.SetSupportsManualSort(true)
+	caps.SetSupportsColdChain(true)
+	caps.SetSupportsCustoms(true)
+	caps.SetSupportsDamageScan(true)
+	caps.SetSupportsDimensionScan(true)
+	caps.SetSupportsDoubleFeedCheck(true)
+	caps.SetSupportsFragileGoods(true)
+	caps.SetSupportsHeavyGoods(true)
+	lim, err := ms.NewWeightRange()
 	if err != nil {
 		return err
 	}
-	lim.SetMaximumAltitude(89.5)
-	lim.SetMinimumAltitude(15.0)
+	lim.SetMaximumKg(35.5)
+	lim.SetMinimumKg(0.05)
 	return nil
 }
 
-func populateTaskEnqueueCapnp(req capnpgen.TaskEnqueueInput) error {
-	req.SetPriority(capnpgen.Priority_high)
-	req.SetTopic(capnpgen.Topic_default)
-	task, err := req.NewTask()
+func populateShipmentRouteCapnp(req capnpgen.ShipmentRouteInput) error {
+	req.SetUrgency(capnpgen.Urgency_rush)
+	req.SetNetwork(capnpgen.Network_domestic)
+	shipment, err := req.NewShipment()
 	if err != nil {
 		return err
 	}
-	task.SetDuration(300)
-	task.SetExecuteAt(1765411500000)
-	task.SetFilter(capnpgen.Filter_ha)
-	if err := task.SetName("M31 H-alpha luminance stack"); err != nil {
+	shipment.SetDistanceKm(275)
+	shipment.SetPickupAt(1838769000000)
+	shipment.SetPackaging(capnpgen.Packaging_carton)
+	if err := shipment.SetName("Carton of recycled notebooks"); err != nil {
 		return err
 	}
-	if err := task.SetUid("task-01945a2f-8b3d-7d2a-b541-9c1284ef1102"); err != nil {
+	if err := shipment.SetUid("shipment-2028-0407-NORTH-00000000926"); err != nil {
 		return err
 	}
-	obs, err := task.NewObservation()
+	dest, err := shipment.NewDestination()
 	if err != nil {
 		return err
 	}
-	obs.SetDec(41.26875)
-	obs.SetRa(10.684708)
-	return obs.SetName("Messier 31")
+	dest.SetYKm(8.625)
+	dest.SetXKm(2.125)
+	return dest.SetName("Hub Seven")
 }
 
-func populateStepCapnp(st capnpgen.Step) error {
-	st.SetCreatedAt(1765411200000)
-	if err := st.SetName("slew-to-target"); err != nil {
+func populateTrackingUpdateCapnp(st capnpgen.TrackingUpdate) error {
+	st.SetScannedAt(1838764800000)
+	if err := st.SetName("departed-hub"); err != nil {
 		return err
 	}
-	st.SetOnAttempt(1)
-	if err := st.SetParentUid("task-01945a2f-8b3d-7d2a-b541-9c1284ef1102"); err != nil {
+	st.SetScanNumber(1)
+	if err := st.SetShipmentUid("shipment-2028-0407-NORTH-00000000926"); err != nil {
 		return err
 	}
-	st.SetStartedAt(1765411200120)
-	st.SetHasStartedAt(true)
-	st.SetStatus(capnpgen.StepStatus_inProgress)
-	if err := st.SetUid("step-01945a2f-9100-7a40-8112-3f9b201c9001"); err != nil {
+	st.SetDepartedAt(1838764800120)
+	st.SetHasDepartedAt(true)
+	st.SetStatus(capnpgen.TrackingUpdateStatus_inTransit)
+	if err := st.SetUid("scan-2028-0407-NORTH-00000000926-002"); err != nil {
 		return err
 	}
-	st.SetUpdatedAt(1765411200550)
+	st.SetReportedAt(1838764800550)
 	return nil
 }
 
@@ -416,88 +416,88 @@ func marshalCapnp(packed bool, build func(*capnp.Segment) error) ([]byte, error)
 }
 
 func TestWireSizes(t *testing.T) {
-	pbMount, err := proto.Marshal(sampleMountPB)
+	pbSorter, err := proto.Marshal(sampleSorterPB)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jsonMount, err := json.Marshal(sampleMountJSON)
+	jsonSorter, err := json.Marshal(sampleSorterJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
-	capnpL2MountRaw, err := marshalCapnp(false, func(seg *capnp.Segment) error {
-		ms, err := capnpgen.NewRootMountStatus(seg)
+	capnpL2SorterRaw, err := marshalCapnp(false, func(seg *capnp.Segment) error {
+		ms, err := capnpgen.NewRootSorterStatus(seg)
 		if err != nil {
 			return err
 		}
-		return populateMountStatusCapnp(ms)
+		return populateSorterStatusCapnp(ms)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	capnpL2MountPacked, err := marshalCapnp(true, func(seg *capnp.Segment) error {
-		ms, err := capnpgen.NewRootMountStatus(seg)
+	capnpL2SorterPacked, err := marshalCapnp(true, func(seg *capnp.Segment) error {
+		ms, err := capnpgen.NewRootSorterStatus(seg)
 		if err != nil {
 			return err
 		}
-		return populateMountStatusCapnp(ms)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	pbTask, err := proto.Marshal(sampleTaskPB)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jsonTask, err := json.Marshal(sampleTaskJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
-	capnpL2TaskRaw, err := marshalCapnp(false, func(seg *capnp.Segment) error {
-		req, err := capnpgen.NewRootTaskEnqueueInput(seg)
-		if err != nil {
-			return err
-		}
-		return populateTaskEnqueueCapnp(req)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	capnpL2TaskPacked, err := marshalCapnp(true, func(seg *capnp.Segment) error {
-		req, err := capnpgen.NewRootTaskEnqueueInput(seg)
-		if err != nil {
-			return err
-		}
-		return populateTaskEnqueueCapnp(req)
+		return populateSorterStatusCapnp(ms)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	pbStep, err := proto.Marshal(sampleStepPB)
+	pbShipment, err := proto.Marshal(sampleShipmentPB)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jsonStep, err := json.Marshal(sampleStepJSON)
+	jsonShipment, err := json.Marshal(sampleShipmentJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
-	capnpL2StepRaw, err := marshalCapnp(false, func(seg *capnp.Segment) error {
-		st, err := capnpgen.NewRootStep(seg)
+	capnpL2ShipmentRaw, err := marshalCapnp(false, func(seg *capnp.Segment) error {
+		req, err := capnpgen.NewRootShipmentRouteInput(seg)
 		if err != nil {
 			return err
 		}
-		return populateStepCapnp(st)
+		return populateShipmentRouteCapnp(req)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	capnpL2StepPacked, err := marshalCapnp(true, func(seg *capnp.Segment) error {
-		st, err := capnpgen.NewRootStep(seg)
+	capnpL2ShipmentPacked, err := marshalCapnp(true, func(seg *capnp.Segment) error {
+		req, err := capnpgen.NewRootShipmentRouteInput(seg)
 		if err != nil {
 			return err
 		}
-		return populateStepCapnp(st)
+		return populateShipmentRouteCapnp(req)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pbTrackingUpdate, err := proto.Marshal(sampleTrackingUpdatePB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonTrackingUpdate, err := json.Marshal(sampleTrackingUpdateJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capnpL2TrackingUpdateRaw, err := marshalCapnp(false, func(seg *capnp.Segment) error {
+		st, err := capnpgen.NewRootTrackingUpdate(seg)
+		if err != nil {
+			return err
+		}
+		return populateTrackingUpdateCapnp(st)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capnpL2TrackingUpdatePacked, err := marshalCapnp(true, func(seg *capnp.Segment) error {
+		st, err := capnpgen.NewRootTrackingUpdate(seg)
+		if err != nil {
+			return err
+		}
+		return populateTrackingUpdateCapnp(st)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -506,58 +506,58 @@ func TestWireSizes(t *testing.T) {
 	t.Logf("\nWire payload sizes (bytes):\n"+
 		"| Payload | Protobuf | AcidCat JSON | Cap'n Proto L2 (unpacked) | Cap'n Proto L2 (packed) |\n"+
 		"| --- | ---: | ---: | ---: | ---: |\n"+
-		"| MountStatus | %d | %d | %d | %d |\n"+
-		"| EnqueueTaskRequest | %d | %d | %d | %d |\n"+
-		"| Step | %d | %d | %d | %d |",
-		len(pbMount), len(jsonMount), len(capnpL2MountRaw), len(capnpL2MountPacked),
-		len(pbTask), len(jsonTask), len(capnpL2TaskRaw), len(capnpL2TaskPacked),
-		len(pbStep), len(jsonStep), len(capnpL2StepRaw), len(capnpL2StepPacked),
+		"| SorterStatus | %d | %d | %d | %d |\n"+
+		"| RouteShipmentRequest | %d | %d | %d | %d |\n"+
+		"| TrackingUpdate | %d | %d | %d | %d |",
+		len(pbSorter), len(jsonSorter), len(capnpL2SorterRaw), len(capnpL2SorterPacked),
+		len(pbShipment), len(jsonShipment), len(capnpL2ShipmentRaw), len(capnpL2ShipmentPacked),
+		len(pbTrackingUpdate), len(jsonTrackingUpdate), len(capnpL2TrackingUpdateRaw), len(capnpL2TrackingUpdatePacked),
 	)
 }
 
-func BenchmarkSerialize_MountStatus_Protobuf(b *testing.B) {
+func BenchmarkSerialize_SorterStatus_Protobuf(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		raw, err := proto.Marshal(sampleMountPB)
+		raw, err := proto.Marshal(sampleSorterPB)
 		if err != nil {
 			b.Fatal(err)
 		}
-		var out observatorypb.MountStatus
+		var out parcelpb.SorterStatus
 		if err := proto.Unmarshal(raw, &out); err != nil {
 			b.Fatal(err)
 		}
-		if out.GetEquatorial().GetRightAscension() == 0 {
+		if out.GetBelt().GetSpeedMps() == 0 {
 			b.Fatal("unexpected zero")
 		}
 	}
 }
 
-func BenchmarkSerialize_MountStatus_JSON(b *testing.B) {
+func BenchmarkSerialize_SorterStatus_JSON(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		raw, err := json.Marshal(sampleMountJSON)
+		raw, err := json.Marshal(sampleSorterJSON)
 		if err != nil {
 			b.Fatal(err)
 		}
-		var out mountStatusJSON
+		var out sorterStatusJSON
 		if err := json.Unmarshal(raw, &out); err != nil {
 			b.Fatal(err)
 		}
-		if out.Equatorial.RightAscension == 0 {
+		if out.Belt.SpeedMps == 0 {
 			b.Fatal("unexpected zero")
 		}
 	}
 }
 
-func BenchmarkSerialize_MountStatus_CapnpL2_Unpacked(b *testing.B) {
+func BenchmarkSerialize_SorterStatus_CapnpL2_Unpacked(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		raw, err := marshalCapnp(false, func(seg *capnp.Segment) error {
-			ms, err := capnpgen.NewRootMountStatus(seg)
+			ms, err := capnpgen.NewRootSorterStatus(seg)
 			if err != nil {
 				return err
 			}
-			return populateMountStatusCapnp(ms)
+			return populateSorterStatusCapnp(ms)
 		})
 		if err != nil {
 			b.Fatal(err)
@@ -566,26 +566,26 @@ func BenchmarkSerialize_MountStatus_CapnpL2_Unpacked(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		ms, err := capnpgen.ReadRootMountStatus(msg)
+		ms, err := capnpgen.ReadRootSorterStatus(msg)
 		if err != nil {
 			b.Fatal(err)
 		}
-		eq, err := ms.Equatorial()
-		if err != nil || eq.RightAscension() == 0 {
+		belt, err := ms.Belt()
+		if err != nil || belt.SpeedMps() == 0 {
 			b.Fatal("unexpected zero")
 		}
 	}
 }
 
-func BenchmarkSerialize_MountStatus_CapnpL2_Packed(b *testing.B) {
+func BenchmarkSerialize_SorterStatus_CapnpL2_Packed(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		raw, err := marshalCapnp(true, func(seg *capnp.Segment) error {
-			ms, err := capnpgen.NewRootMountStatus(seg)
+			ms, err := capnpgen.NewRootSorterStatus(seg)
 			if err != nil {
 				return err
 			}
-			return populateMountStatusCapnp(ms)
+			return populateSorterStatusCapnp(ms)
 		})
 		if err != nil {
 			b.Fatal(err)
@@ -594,60 +594,60 @@ func BenchmarkSerialize_MountStatus_CapnpL2_Packed(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		ms, err := capnpgen.ReadRootMountStatus(msg)
+		ms, err := capnpgen.ReadRootSorterStatus(msg)
 		if err != nil {
 			b.Fatal(err)
 		}
-		eq, err := ms.Equatorial()
-		if err != nil || eq.RightAscension() == 0 {
+		belt, err := ms.Belt()
+		if err != nil || belt.SpeedMps() == 0 {
 			b.Fatal("unexpected zero")
 		}
 	}
 }
 
-func BenchmarkSerialize_Step_Protobuf(b *testing.B) {
+func BenchmarkSerialize_TrackingUpdate_Protobuf(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		raw, err := proto.Marshal(sampleStepPB)
+		raw, err := proto.Marshal(sampleTrackingUpdatePB)
 		if err != nil {
 			b.Fatal(err)
 		}
-		var out observatorypb.Step
+		var out parcelpb.TrackingUpdate
 		if err := proto.Unmarshal(raw, &out); err != nil {
 			b.Fatal(err)
 		}
-		if out.GetOnAttempt() != 1 {
-			b.Fatal("bad step")
+		if out.GetScanNumber() != 1 {
+			b.Fatal("bad tracking update")
 		}
 	}
 }
 
-func BenchmarkSerialize_Step_JSON(b *testing.B) {
+func BenchmarkSerialize_TrackingUpdate_JSON(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		raw, err := json.Marshal(sampleStepJSON)
+		raw, err := json.Marshal(sampleTrackingUpdateJSON)
 		if err != nil {
 			b.Fatal(err)
 		}
-		var out stepJSON
+		var out trackingUpdateJSON
 		if err := json.Unmarshal(raw, &out); err != nil {
 			b.Fatal(err)
 		}
-		if out.OnAttempt != 1 {
-			b.Fatal("bad step")
+		if out.ScanNumber != 1 {
+			b.Fatal("bad tracking update")
 		}
 	}
 }
 
-func BenchmarkSerialize_Step_CapnpL2_Unpacked(b *testing.B) {
+func BenchmarkSerialize_TrackingUpdate_CapnpL2_Unpacked(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		raw, err := marshalCapnp(false, func(seg *capnp.Segment) error {
-			st, err := capnpgen.NewRootStep(seg)
+			st, err := capnpgen.NewRootTrackingUpdate(seg)
 			if err != nil {
 				return err
 			}
-			return populateStepCapnp(st)
+			return populateTrackingUpdateCapnp(st)
 		})
 		if err != nil {
 			b.Fatal(err)
@@ -656,16 +656,16 @@ func BenchmarkSerialize_Step_CapnpL2_Unpacked(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		st, err := capnpgen.ReadRootStep(msg)
-		if err != nil || st.OnAttempt() != 1 {
-			b.Fatal("bad step")
+		st, err := capnpgen.ReadRootTrackingUpdate(msg)
+		if err != nil || st.ScanNumber() != 1 {
+			b.Fatal("bad tracking update")
 		}
 	}
 }
 
-func buildObservatoryApp(streamCount int) *acidcat.Application[struct{}] {
+func buildParcelApp(streamCount int) *acidcat.Application[struct{}] {
 	app, err := acidcat.NewApp[struct{}]().
-		Title("Observatory benchmark").
+		Title("Parcel benchmark").
 		Target("api", "http", "capnp").
 		Capability(
 			acidcat.NewCapability[struct{}, authInput, authOutput, acidcat.NoFailure](
@@ -675,23 +675,23 @@ func buildObservatoryApp(streamCount int) *acidcat.Application[struct{}] {
 			}),
 		).
 		Capability(
-			acidcat.NewCapability[struct{}, mountStatusGetInput, mountStatusJSON, acidcat.NoFailure](
-				"mount.status.get", "Read the current status snapshot of a telescope mount.",
-			).Audience("api").Run(func(_ context.Context, _ mountStatusGetInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (mountStatusJSON, error) {
-				return sampleMountJSON, nil
+			acidcat.NewCapability[struct{}, sorterStatusGetInput, sorterStatusJSON, acidcat.NoFailure](
+				"sorter.status.get", "Read the status of a parcel sorter.",
+			).Audience("api").Run(func(_ context.Context, _ sorterStatusGetInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (sorterStatusJSON, error) {
+				return sampleSorterJSON, nil
 			}),
 		).
 		Event(
-			acidcat.NewEvent[struct{}, stepChangedInput, stepJSON](
-				"step.changed", "A step changed status or metadata.",
-			).Audience("api").Subscribe(func(ctx context.Context, _ stepChangedInput, _ *acidcat.Subscription[struct{}], emit func(acidcat.Emitted[stepJSON]) error) error {
+			acidcat.NewEvent[struct{}, trackingUpdatedInput, trackingUpdateJSON](
+				"tracking.updated", "A tracking update arrives when a shipment is scanned.",
+			).Audience("api").Subscribe(func(ctx context.Context, _ trackingUpdatedInput, _ *acidcat.Subscription[struct{}], emit func(acidcat.Emitted[trackingUpdateJSON]) error) error {
 				for i := range streamCount {
 					if ctx.Err() != nil {
 						return nil
 					}
 					cursor := fmt.Sprintf("%d", i+1)
-					if err := emit(acidcat.Emitted[stepJSON]{
-						Data:      sampleStepJSON,
+					if err := emit(acidcat.Emitted[trackingUpdateJSON]{
+						Data:      sampleTrackingUpdateJSON,
 						CursorVal: &cursor,
 					}); err != nil {
 						return err
@@ -710,23 +710,23 @@ func buildObservatoryApp(streamCount int) *acidcat.Application[struct{}] {
 func startConnectServer(tb testing.TB, streamCount int, useH2C bool) (string, *http.Client, func()) {
 	tb.Helper()
 	mux := http.NewServeMux()
-	mux.Handle("/observatory.v1.ObservatoryService/Authenticate", connect.NewUnaryHandler(
-		"/observatory.v1.ObservatoryService/Authenticate",
-		func(_ context.Context, _ *connect.Request[observatorypb.AuthenticateRequest]) (*connect.Response[observatorypb.AuthenticateResponse], error) {
-			return connect.NewResponse(&observatorypb.AuthenticateResponse{SessionToken: "ok-session"}), nil
+	mux.Handle("/parcel.v1.ParcelService/Authenticate", connect.NewUnaryHandler(
+		"/parcel.v1.ParcelService/Authenticate",
+		func(_ context.Context, _ *connect.Request[parcelpb.AuthenticateRequest]) (*connect.Response[parcelpb.AuthenticateResponse], error) {
+			return connect.NewResponse(&parcelpb.AuthenticateResponse{SessionToken: "ok-session"}), nil
 		},
 	))
-	mux.Handle("/observatory.v1.ObservatoryService/GetMountStatus", connect.NewUnaryHandler(
-		"/observatory.v1.ObservatoryService/GetMountStatus",
-		func(_ context.Context, _ *connect.Request[observatorypb.GetMountStatusRequest]) (*connect.Response[observatorypb.MountStatus], error) {
-			return connect.NewResponse(sampleMountPB), nil
+	mux.Handle("/parcel.v1.ParcelService/GetSorterStatus", connect.NewUnaryHandler(
+		"/parcel.v1.ParcelService/GetSorterStatus",
+		func(_ context.Context, _ *connect.Request[parcelpb.GetSorterStatusRequest]) (*connect.Response[parcelpb.SorterStatus], error) {
+			return connect.NewResponse(sampleSorterPB), nil
 		},
 	))
-	mux.Handle("/observatory.v1.ObservatoryService/WatchSteps", connect.NewServerStreamHandler(
-		"/observatory.v1.ObservatoryService/WatchSteps",
-		func(_ context.Context, _ *connect.Request[observatorypb.WatchStepsRequest], stream *connect.ServerStream[observatorypb.Step]) error {
+	mux.Handle("/parcel.v1.ParcelService/WatchTracking", connect.NewServerStreamHandler(
+		"/parcel.v1.ParcelService/WatchTracking",
+		func(_ context.Context, _ *connect.Request[parcelpb.WatchTrackingRequest], stream *connect.ServerStream[parcelpb.TrackingUpdate]) error {
 			for range streamCount {
-				if err := stream.Send(sampleStepPB); err != nil {
+				if err := stream.Send(sampleTrackingUpdatePB); err != nil {
 					return err
 				}
 			}
@@ -756,9 +756,9 @@ func startConnectServer(tb testing.TB, streamCount int, useH2C bool) (string, *h
 	return srv.URL, httpClient, srv.Close
 }
 
-type typedMountCallServer struct{}
+type typedSorterCallServer struct{}
 
-func (typedMountCallServer) Wait(_ context.Context, call capnpgen.MountStatusGetCall_wait) error {
+func (typedSorterCallServer) Wait(_ context.Context, call capnpgen.SorterStatusGetCall_wait) error {
 	res, err := call.AllocResults()
 	if err != nil {
 		return err
@@ -771,10 +771,10 @@ func (typedMountCallServer) Wait(_ context.Context, call capnpgen.MountStatusGet
 	if err != nil {
 		return err
 	}
-	return populateMountStatusCapnp(ms)
+	return populateSorterStatusCapnp(ms)
 }
 
-func (typedMountCallServer) Cancel(_ context.Context, _ capnpgen.MountStatusGetCall_cancel) error {
+func (typedSorterCallServer) Cancel(_ context.Context, _ capnpgen.SorterStatusGetCall_cancel) error {
 	return nil
 }
 
@@ -788,19 +788,19 @@ type typedApiServer struct {
 	streamCount int
 }
 
-func (typedApiServer) MountStatusGet(_ context.Context, call capnpgen.ApiService_mountStatusGet) error {
+func (typedApiServer) SorterStatusGet(_ context.Context, call capnpgen.ApiService_sorterStatusGet) error {
 	res, err := call.AllocResults()
 	if err != nil {
 		return err
 	}
-	return res.SetCall(capnpgen.MountStatusGetCall_ServerToClient(typedMountCallServer{}))
+	return res.SetCall(capnpgen.SorterStatusGetCall_ServerToClient(typedSorterCallServer{}))
 }
 
-func (typedApiServer) TaskEnqueue(_ context.Context, _ capnpgen.ApiService_taskEnqueue) error {
+func (typedApiServer) ShipmentRoute(_ context.Context, _ capnpgen.ApiService_shipmentRoute) error {
 	return nil
 }
 
-func (s typedApiServer) SubscribeStepChanged(_ context.Context, call capnpgen.ApiService_subscribeStepChanged) error {
+func (s typedApiServer) SubscribeTrackingUpdated(_ context.Context, call capnpgen.ApiService_subscribeTrackingUpdated) error {
 	sink := call.Args().Sink().AddRef()
 	res, err := call.AllocResults()
 	if err != nil {
@@ -820,7 +820,7 @@ func (s typedApiServer) SubscribeStepChanged(_ context.Context, call capnpgen.Ap
 		defer sink.Release()
 		bg := context.Background()
 		for i := range s.streamCount {
-			err := sink.Occurrence(bg, func(p capnpgen.StepChangedSink_occurrence_Params) error {
+			err := sink.Occurrence(bg, func(p capnpgen.TrackingUpdatedSink_occurrence_Params) error {
 				occ, err := p.NewOccurrence()
 				if err != nil {
 					return err
@@ -828,21 +828,21 @@ func (s typedApiServer) SubscribeStepChanged(_ context.Context, call capnpgen.Ap
 				if err := occ.SetEventId(fmt.Sprintf("%d", i+1)); err != nil {
 					return err
 				}
-				if err := occ.SetName("step.changed"); err != nil {
+				if err := occ.SetName("tracking.updated"); err != nil {
 					return err
 				}
 				st, err := occ.NewData()
 				if err != nil {
 					return err
 				}
-				return populateStepCapnp(st)
+				return populateTrackingUpdateCapnp(st)
 			})
 			if err != nil {
 				return
 			}
 		}
 		_ = sink.WaitStreaming()
-		f, rel := sink.End(bg, func(p capnpgen.StepChangedSink_end_Params) error {
+		f, rel := sink.End(bg, func(p capnpgen.TrackingUpdatedSink_end_Params) error {
 			end, err := p.NewResult()
 			if err != nil {
 				return err
@@ -891,14 +891,14 @@ func startTypedCapnpServer(tb testing.TB, streamCount int) (capnpgen.ApiService,
 	}
 }
 
-func BenchmarkUnaryRPC_MountStatus_ConnectRPC_HTTP1(b *testing.B) {
+func BenchmarkUnaryRPC_SorterStatus_ConnectRPC_HTTP1(b *testing.B) {
 	url, hc, stop := startConnectServer(b, 0, false)
 	defer stop()
-	client := connect.NewClient[observatorypb.GetMountStatusRequest, observatorypb.MountStatus](
-		hc, url+"/observatory.v1.ObservatoryService/GetMountStatus",
+	client := connect.NewClient[parcelpb.GetSorterStatusRequest, parcelpb.SorterStatus](
+		hc, url+"/parcel.v1.ParcelService/GetSorterStatus",
 	)
 	ctx := context.Background()
-	req := connect.NewRequest(&observatorypb.GetMountStatusRequest{Uid: "mount-maunakea-01"})
+	req := connect.NewRequest(&parcelpb.GetSorterStatusRequest{Uid: "sorter-hub-007"})
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
@@ -909,14 +909,14 @@ func BenchmarkUnaryRPC_MountStatus_ConnectRPC_HTTP1(b *testing.B) {
 	}
 }
 
-func BenchmarkUnaryRPC_MountStatus_ConnectRPC_H2C(b *testing.B) {
+func BenchmarkUnaryRPC_SorterStatus_ConnectRPC_H2C(b *testing.B) {
 	url, hc, stop := startConnectServer(b, 0, true)
 	defer stop()
-	client := connect.NewClient[observatorypb.GetMountStatusRequest, observatorypb.MountStatus](
-		hc, url+"/observatory.v1.ObservatoryService/GetMountStatus",
+	client := connect.NewClient[parcelpb.GetSorterStatusRequest, parcelpb.SorterStatus](
+		hc, url+"/parcel.v1.ParcelService/GetSorterStatus",
 	)
 	ctx := context.Background()
-	req := connect.NewRequest(&observatorypb.GetMountStatusRequest{Uid: "mount-maunakea-01"})
+	req := connect.NewRequest(&parcelpb.GetSorterStatusRequest{Uid: "sorter-hub-007"})
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
@@ -927,8 +927,8 @@ func BenchmarkUnaryRPC_MountStatus_ConnectRPC_H2C(b *testing.B) {
 	}
 }
 
-func BenchmarkUnaryRPC_MountStatus_AcidCat_HTTP_JSON(b *testing.B) {
-	app := buildObservatoryApp(0)
+func BenchmarkUnaryRPC_SorterStatus_AcidCat_HTTP_JSON(b *testing.B) {
+	app := buildParcelApp(0)
 	surf := httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api"})
 	srv := httptest.NewServer(surf)
 	defer srv.Close()
@@ -937,19 +937,19 @@ func BenchmarkUnaryRPC_MountStatus_AcidCat_HTTP_JSON(b *testing.B) {
 		b.Fatal(err)
 	}
 	ctx := context.Background()
-	in := map[string]any{"uid": "mount-maunakea-01"}
+	in := map[string]any{"uid": "sorter-hub-007"}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		out := client.Invoke(ctx, "mount.status.get", in)
+		out := client.Invoke(ctx, "sorter.status.get", in)
 		if out.Kind != acidcat.OutcomeValue {
 			b.Fatalf("unexpected outcome: %+v", out)
 		}
 	}
 }
 
-func BenchmarkUnaryRPC_MountStatus_AcidCat_Capnp_Layer1(b *testing.B) {
-	app := buildObservatoryApp(0)
+func BenchmarkUnaryRPC_SorterStatus_AcidCat_Capnp_Layer1(b *testing.B) {
+	app := buildParcelApp(0)
 	srv := capnpapi.NewServer(app, capnpapi.ServerOptions[struct{}]{
 		Target:  "api",
 		Context: struct{}{},
@@ -965,30 +965,30 @@ func BenchmarkUnaryRPC_MountStatus_AcidCat_Capnp_Layer1(b *testing.B) {
 	}
 	defer func() { _ = client.Close(context.Background()) }()
 	ctx := context.Background()
-	in := map[string]any{"uid": "mount-maunakea-01"}
+	in := map[string]any{"uid": "sorter-hub-007"}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		out := client.Invoke(ctx, "mount.status.get", in)
+		out := client.Invoke(ctx, "sorter.status.get", in)
 		if out.Kind != acidcat.OutcomeValue {
 			b.Fatalf("unexpected outcome: %+v", out)
 		}
 	}
 }
 
-func BenchmarkUnaryRPC_MountStatus_AcidCat_Capnp_Layer2_Typed(b *testing.B) {
+func BenchmarkUnaryRPC_SorterStatus_AcidCat_Capnp_Layer2_Typed(b *testing.B) {
 	client, stop := startTypedCapnpServer(b, 0)
 	defer stop()
 	ctx := context.Background()
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		callFut, relCall := client.MountStatusGet(ctx, func(p capnpgen.ApiService_mountStatusGet_Params) error {
+		callFut, relCall := client.SorterStatusGet(ctx, func(p capnpgen.ApiService_sorterStatusGet_Params) error {
 			in, err := p.NewInput()
 			if err != nil {
 				return err
 			}
-			return in.SetUid("mount-maunakea-01")
+			return in.SetUid("sorter-hub-007")
 		})
 		waitFut, relWait := callFut.Call().Wait(ctx, nil)
 		res, err := waitFut.Struct()
@@ -996,7 +996,7 @@ func BenchmarkUnaryRPC_MountStatus_AcidCat_Capnp_Layer2_Typed(b *testing.B) {
 			b.Fatal(err)
 		}
 		out, err := res.Outcome()
-		if err != nil || out.Which() != capnpgen.MountStatusGetOutcome_Which_value {
+		if err != nil || out.Which() != capnpgen.SorterStatusGetOutcome_Which_value {
 			b.Fatal(err)
 		}
 		relWait()
@@ -1004,13 +1004,13 @@ func BenchmarkUnaryRPC_MountStatus_AcidCat_Capnp_Layer2_Typed(b *testing.B) {
 	}
 }
 
-type typedStepSink struct {
+type typedTrackingUpdateSink struct {
 	count int
 	done  chan struct{}
 	once  sync.Once
 }
 
-func (s *typedStepSink) Occurrence(_ context.Context, call capnpgen.StepChangedSink_occurrence) error {
+func (s *typedTrackingUpdateSink) Occurrence(_ context.Context, call capnpgen.TrackingUpdatedSink_occurrence) error {
 	occ, err := call.Args().Occurrence()
 	if err != nil {
 		return err
@@ -1019,13 +1019,13 @@ func (s *typedStepSink) Occurrence(_ context.Context, call capnpgen.StepChangedS
 	if err != nil {
 		return err
 	}
-	if st.OnAttempt() == 1 {
+	if st.ScanNumber() == 1 {
 		s.count++
 	}
 	return nil
 }
 
-func (s *typedStepSink) End(_ context.Context, _ capnpgen.StepChangedSink_end) error {
+func (s *typedTrackingUpdateSink) End(_ context.Context, _ capnpgen.TrackingUpdatedSink_end) error {
 	s.once.Do(func() { close(s.done) })
 	return nil
 }
@@ -1034,20 +1034,20 @@ func BenchmarkStream1000_ConnectRPC_Protobuf_H2C(b *testing.B) {
 	const N = 1000
 	url, hc, stop := startConnectServer(b, N, true)
 	defer stop()
-	client := connect.NewClient[observatorypb.WatchStepsRequest, observatorypb.Step](
-		hc, url+"/observatory.v1.ObservatoryService/WatchSteps",
+	client := connect.NewClient[parcelpb.WatchTrackingRequest, parcelpb.TrackingUpdate](
+		hc, url+"/parcel.v1.ParcelService/WatchTracking",
 	)
 	ctx := context.Background()
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		stream, err := client.CallServerStream(ctx, connect.NewRequest(&observatorypb.WatchStepsRequest{ParentUid: "task-1"}))
+		stream, err := client.CallServerStream(ctx, connect.NewRequest(&parcelpb.WatchTrackingRequest{ShipmentUid: "shipment-2028-0407-NORTH-00000000926"}))
 		if err != nil {
 			b.Fatal(err)
 		}
 		got := 0
 		for stream.Receive() {
-			if stream.Msg().GetOnAttempt() == 1 {
+			if stream.Msg().GetScanNumber() == 1 {
 				got++
 			}
 		}
@@ -1063,7 +1063,7 @@ func BenchmarkStream1000_ConnectRPC_Protobuf_H2C(b *testing.B) {
 
 func BenchmarkStream1000_AcidCat_HTTP_WebSocket_JSON(b *testing.B) {
 	const N = 1000
-	app := buildObservatoryApp(N)
+	app := buildParcelApp(N)
 	surf := httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api"})
 	srv := httptest.NewServer(surf)
 	defer srv.Close()
@@ -1076,7 +1076,7 @@ func BenchmarkStream1000_AcidCat_HTTP_WebSocket_JSON(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		occs, cf := client.Subscribe(ctx, "step.changed", map[string]any{"parentUid": "task-1"}, acidcat.SubscribeOptions{})
+		occs, cf := client.Subscribe(ctx, "tracking.updated", map[string]any{"shipmentUid": "shipment-2028-0407-NORTH-00000000926"}, acidcat.SubscribeOptions{})
 		if cf != nil {
 			b.Fatalf("subscribe failed: %+v", cf)
 		}
@@ -1099,7 +1099,7 @@ func BenchmarkStream1000_AcidCat_HTTP_WebSocket_JSON(b *testing.B) {
 
 func BenchmarkStream1000_AcidCat_Capnp_Layer1_EventSink(b *testing.B) {
 	const N = 1000
-	app := buildObservatoryApp(N)
+	app := buildParcelApp(N)
 	srv := capnpapi.NewServer(app, capnpapi.ServerOptions[struct{}]{
 		Target:      "api",
 		Context:     struct{}{},
@@ -1119,7 +1119,7 @@ func BenchmarkStream1000_AcidCat_Capnp_Layer1_EventSink(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		sub, cf := client.Subscribe(ctx, "step.changed", map[string]any{"parentUid": "task-1"}, acidcat.SubscribeOptions{})
+		sub, cf := client.Subscribe(ctx, "tracking.updated", map[string]any{"shipmentUid": "shipment-2028-0407-NORTH-00000000926"}, acidcat.SubscribeOptions{})
 		if cf != nil {
 			b.Fatalf("subscribe failed: %+v", cf)
 		}
@@ -1148,14 +1148,14 @@ func BenchmarkStream1000_AcidCat_Capnp_Layer2_TypedSink(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		sinkImpl := &typedStepSink{done: make(chan struct{})}
-		sink := capnpgen.StepChangedSink_ServerToClient(sinkImpl)
-		f, rel := client.SubscribeStepChanged(ctx, func(p capnpgen.ApiService_subscribeStepChanged_Params) error {
+		sinkImpl := &typedTrackingUpdateSink{done: make(chan struct{})}
+		sink := capnpgen.TrackingUpdatedSink_ServerToClient(sinkImpl)
+		f, rel := client.SubscribeTrackingUpdated(ctx, func(p capnpgen.ApiService_subscribeTrackingUpdated_Params) error {
 			in, err := p.NewInput()
 			if err != nil {
 				return err
 			}
-			if err := in.SetParentUid("task-1"); err != nil {
+			if err := in.SetShipmentUid("shipment-2028-0407-NORTH-00000000926"); err != nil {
 				return err
 			}
 			return p.SetSink(sink)
@@ -1264,28 +1264,28 @@ func TestPipeliningLatency(t *testing.T) {
 			},
 		},
 	}
-	authConnect := connect.NewClient[observatorypb.AuthenticateRequest, observatorypb.AuthenticateResponse](
-		h2Client, "http://"+connectProxy+"/observatory.v1.ObservatoryService/Authenticate",
+	authConnect := connect.NewClient[parcelpb.AuthenticateRequest, parcelpb.AuthenticateResponse](
+		h2Client, "http://"+connectProxy+"/parcel.v1.ParcelService/Authenticate",
 	)
-	statusConnect := connect.NewClient[observatorypb.GetMountStatusRequest, observatorypb.MountStatus](
-		h2Client, "http://"+connectProxy+"/observatory.v1.ObservatoryService/GetMountStatus",
+	statusConnect := connect.NewClient[parcelpb.GetSorterStatusRequest, parcelpb.SorterStatus](
+		h2Client, "http://"+connectProxy+"/parcel.v1.ParcelService/GetSorterStatus",
 	)
-	if _, err := authConnect.CallUnary(ctx, connect.NewRequest(&observatorypb.AuthenticateRequest{Token: "secret"})); err != nil {
+	if _, err := authConnect.CallUnary(ctx, connect.NewRequest(&parcelpb.AuthenticateRequest{Token: "secret"})); err != nil {
 		t.Fatal(err)
 	}
 	var connectTotal time.Duration
 	for range trials {
 		start := time.Now()
-		if _, err := authConnect.CallUnary(ctx, connect.NewRequest(&observatorypb.AuthenticateRequest{Token: "secret"})); err != nil {
+		if _, err := authConnect.CallUnary(ctx, connect.NewRequest(&parcelpb.AuthenticateRequest{Token: "secret"})); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := statusConnect.CallUnary(ctx, connect.NewRequest(&observatorypb.GetMountStatusRequest{Uid: "mount-maunakea-01"})); err != nil {
+		if _, err := statusConnect.CallUnary(ctx, connect.NewRequest(&parcelpb.GetSorterStatusRequest{Uid: "sorter-hub-007"})); err != nil {
 			t.Fatal(err)
 		}
 		connectTotal += time.Since(start)
 	}
 
-	app := buildObservatoryApp(0)
+	app := buildParcelApp(0)
 	httpSurf := httpapi.NewSurface(app, struct{}{}, httpapi.Options{Target: "api"})
 	httpSrv := httptest.NewServer(httpSurf)
 	defer httpSrv.Close()
@@ -1302,7 +1302,7 @@ func TestPipeliningLatency(t *testing.T) {
 		if out := acidHTTP.Invoke(ctx, "auth.session", map[string]any{"token": "secret"}); out.Kind != acidcat.OutcomeValue {
 			t.Fatalf("http auth failed: %+v", out)
 		}
-		if out := acidHTTP.Invoke(ctx, "mount.status.get", map[string]any{"uid": "mount-maunakea-01"}); out.Kind != acidcat.OutcomeValue {
+		if out := acidHTTP.Invoke(ctx, "sorter.status.get", map[string]any{"uid": "sorter-hub-007"}); out.Kind != acidcat.OutcomeValue {
 			t.Fatalf("http status failed: %+v", out)
 		}
 		httpTotal += time.Since(start)
@@ -1337,7 +1337,7 @@ func TestPipeliningLatency(t *testing.T) {
 			t.Fatal(err)
 		}
 		start := time.Now()
-		out := c.Invoke(ctx, "mount.status.get", map[string]any{"uid": "mount-maunakea-01"})
+		out := c.Invoke(ctx, "sorter.status.get", map[string]any{"uid": "sorter-hub-007"})
 		elapsed := time.Since(start)
 		_ = c.Close(ctx)
 		if out.Kind != acidcat.OutcomeValue {
@@ -1346,7 +1346,7 @@ func TestPipeliningLatency(t *testing.T) {
 		capnpTotal += elapsed
 	}
 
-	t.Logf("\n2-step Auth + GetMountStatus latency over simulated %v RTT (avg of %d trials):\n"+
+	t.Logf("\nTwo-call Auth + GetSorterStatus latency over simulated %v RTT (avg of %d trials):\n"+
 		"  Connect-RPC (Protobuf H2C, 2 RTT):      %v\n"+
 		"  AcidCat HTTP/JSON (2 RTT):              %v\n"+
 		"  AcidCat Cap'n Proto Gate (1 RTT pipe):  %v",

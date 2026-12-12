@@ -1,0 +1,643 @@
+{
+  "version": 1,
+  "fileId": "0xc7a2e31393e1986e",
+  "types": {
+    "ApiService": {
+      "id": "0xebb711549217f382",
+      "kind": "interface",
+      "nextOrdinal": 3,
+      "methods": {
+        "shipmentRoute": {
+          "ordinal": 0,
+          "signature": "(input :ShipmentRouteInput) -> (call :ShipmentRouteCall)"
+        },
+        "sorterStatusGet": {
+          "ordinal": 1,
+          "signature": "(input :SorterStatusGetInput) -> (call :SorterStatusGetCall)"
+        },
+        "subscribeTrackingUpdated": {
+          "ordinal": 2,
+          "signature": "(input :TrackingUpdatedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :TrackingUpdatedSink) -> (result :AcidCatSubscribeResult)"
+        }
+      }
+    },
+    "BeltMetrics": {
+      "id": "0x962084a3781c5268",
+      "kind": "struct",
+      "nextOrdinal": 2,
+      "fields": {
+        "loadKg": {
+          "ordinal": 0,
+          "type": "Float64"
+        },
+        "speedMps": {
+          "ordinal": 1,
+          "type": "Float64"
+        }
+      }
+    },
+    "Destination": {
+      "id": "0xa13e0f401923f8f5",
+      "kind": "struct",
+      "nextOrdinal": 3,
+      "fields": {
+        "name": {
+          "ordinal": 0,
+          "type": "Text"
+        },
+        "xKm": {
+          "ordinal": 1,
+          "type": "Float64"
+        },
+        "yKm": {
+          "ordinal": 2,
+          "type": "Float64"
+        }
+      }
+    },
+    "FeedSide": {
+      "id": "0xa3e7c94d3810720e",
+      "kind": "enum",
+      "nextOrdinal": 2,
+      "enumerants": {
+        "left": {
+          "ordinal": 0
+        },
+        "right": {
+          "ordinal": 1
+        }
+      }
+    },
+    "Network": {
+      "id": "0x83ac3b5283333c5b",
+      "kind": "enum",
+      "nextOrdinal": 1,
+      "enumerants": {
+        "domestic": {
+          "ordinal": 0
+        }
+      }
+    },
+    "Packaging": {
+      "id": "0xfa01b1018421af24",
+      "kind": "enum",
+      "nextOrdinal": 8,
+      "enumerants": {
+        "bag": {
+          "ordinal": 0
+        },
+        "carton": {
+          "ordinal": 4
+        },
+        "case": {
+          "ordinal": 7
+        },
+        "crate": {
+          "ordinal": 3
+        },
+        "envelope": {
+          "ordinal": 6
+        },
+        "pallet": {
+          "ordinal": 2
+        },
+        "pouch": {
+          "ordinal": 5
+        },
+        "tube": {
+          "ordinal": 1
+        }
+      }
+    },
+    "ParcelSize": {
+      "id": "0x935a978484778570",
+      "kind": "struct",
+      "nextOrdinal": 3,
+      "fields": {
+        "heightCm": {
+          "ordinal": 0,
+          "type": "Float64"
+        },
+        "lengthCm": {
+          "ordinal": 1,
+          "type": "Float64"
+        },
+        "widthCm": {
+          "ordinal": 2,
+          "type": "Float64"
+        }
+      }
+    },
+    "ScaleMetrics": {
+      "id": "0xeb4c024c06d37583",
+      "kind": "struct",
+      "nextOrdinal": 2,
+      "fields": {
+        "grossKg": {
+          "ordinal": 0,
+          "type": "Float64"
+        },
+        "tareKg": {
+          "ordinal": 1,
+          "type": "Float64"
+        }
+      }
+    },
+    "ServiceClass": {
+      "id": "0xa6e7a5c1b5c445a0",
+      "kind": "enum",
+      "nextOrdinal": 4,
+      "enumerants": {
+        "economy": {
+          "ordinal": 1
+        },
+        "express": {
+          "ordinal": 0
+        },
+        "freight": {
+          "ordinal": 2
+        },
+        "returns": {
+          "ordinal": 3
+        }
+      }
+    },
+    "Shipment": {
+      "id": "0xc3726d37ba933286",
+      "kind": "struct",
+      "nextOrdinal": 6,
+      "fields": {
+        "destination": {
+          "ordinal": 0,
+          "type": "Destination"
+        },
+        "distanceKm": {
+          "ordinal": 1,
+          "type": "Int64"
+        },
+        "name": {
+          "ordinal": 2,
+          "type": "Text"
+        },
+        "packaging": {
+          "ordinal": 3,
+          "type": "Packaging"
+        },
+        "pickupAt": {
+          "ordinal": 4,
+          "type": "Int64"
+        },
+        "uid": {
+          "ordinal": 5,
+          "type": "Text"
+        }
+      }
+    },
+    "ShipmentRouteCall": {
+      "id": "0xf576f6052c26c4c6",
+      "kind": "interface",
+      "nextOrdinal": 2,
+      "methods": {
+        "cancel": {
+          "ordinal": 1,
+          "signature": "() -> ()"
+        },
+        "wait": {
+          "ordinal": 0,
+          "signature": "() -> (outcome :ShipmentRouteOutcome)"
+        }
+      }
+    },
+    "ShipmentRouteInput": {
+      "id": "0xba8ec04fd74f4501",
+      "kind": "struct",
+      "nextOrdinal": 3,
+      "fields": {
+        "network": {
+          "ordinal": 0,
+          "type": "Network"
+        },
+        "shipment": {
+          "ordinal": 1,
+          "type": "Shipment"
+        },
+        "urgency": {
+          "ordinal": 2,
+          "type": "Urgency"
+        }
+      }
+    },
+    "ShipmentRouteOutcome": {
+      "id": "0xe6289dae7a6ef0ed",
+      "kind": "union",
+      "nextOrdinal": 2,
+      "fields": {
+        "callFailure": {
+          "ordinal": 1,
+          "type": "AcidCatCallFailure"
+        },
+        "value": {
+          "ordinal": 0,
+          "type": "ShipmentRouteOutput"
+        }
+      }
+    },
+    "ShipmentRouteOutput": {
+      "id": "0xe3cf3be3e7f0a0d2",
+      "kind": "struct",
+      "nextOrdinal": 1,
+      "fields": {
+        "uid": {
+          "ordinal": 0,
+          "type": "Text"
+        }
+      }
+    },
+    "SortMode": {
+      "id": "0xec8ef20336137de8",
+      "kind": "enum",
+      "nextOrdinal": 3,
+      "enumerants": {
+        "carrier": {
+          "ordinal": 1
+        },
+        "postalCode": {
+          "ordinal": 2
+        },
+        "zone": {
+          "ordinal": 0
+        }
+      }
+    },
+    "SorterCapabilities": {
+      "id": "0xf391533f3efab2ca",
+      "kind": "struct",
+      "nextOrdinal": 17,
+      "fields": {
+        "supportsAutoFeed": {
+          "ordinal": 0,
+          "type": "Bool"
+        },
+        "supportsBagging": {
+          "ordinal": 1,
+          "type": "Bool"
+        },
+        "supportsBarcodeScan": {
+          "ordinal": 2,
+          "type": "Bool"
+        },
+        "supportsBatchSort": {
+          "ordinal": 3,
+          "type": "Bool"
+        },
+        "supportsBinAlerts": {
+          "ordinal": 4,
+          "type": "Bool"
+        },
+        "supportsBulkMail": {
+          "ordinal": 5,
+          "type": "Bool"
+        },
+        "supportsColdChain": {
+          "ordinal": 6,
+          "type": "Bool"
+        },
+        "supportsCustoms": {
+          "ordinal": 7,
+          "type": "Bool"
+        },
+        "supportsDamageScan": {
+          "ordinal": 8,
+          "type": "Bool"
+        },
+        "supportsDimensionScan": {
+          "ordinal": 9,
+          "type": "Bool"
+        },
+        "supportsDoubleFeedCheck": {
+          "ordinal": 10,
+          "type": "Bool"
+        },
+        "supportsFragileGoods": {
+          "ordinal": 11,
+          "type": "Bool"
+        },
+        "supportsHeavyGoods": {
+          "ordinal": 12,
+          "type": "Bool"
+        },
+        "supportsLabelPrint": {
+          "ordinal": 13,
+          "type": "Bool"
+        },
+        "supportsManualSort": {
+          "ordinal": 14,
+          "type": "Bool"
+        },
+        "supportsRejectLane": {
+          "ordinal": 15,
+          "type": "Bool"
+        },
+        "supportsWeightRange": {
+          "ordinal": 16,
+          "type": "Bool"
+        }
+      }
+    },
+    "SorterState": {
+      "id": "0xf7da616ea2973182",
+      "kind": "enum",
+      "nextOrdinal": 4,
+      "enumerants": {
+        "jammed": {
+          "ordinal": 3
+        },
+        "offline": {
+          "ordinal": 0
+        },
+        "online": {
+          "ordinal": 1
+        },
+        "sorting": {
+          "ordinal": 2
+        }
+      }
+    },
+    "SorterStatus": {
+      "id": "0xcacf62d2de3a60ab",
+      "kind": "struct",
+      "nextOrdinal": 15,
+      "fields": {
+        "belt": {
+          "ordinal": 0,
+          "type": "BeltMetrics"
+        },
+        "capabilities": {
+          "ordinal": 1,
+          "type": "SorterCapabilities"
+        },
+        "diverting": {
+          "ordinal": 2,
+          "type": "Bool"
+        },
+        "feedSide": {
+          "ordinal": 3,
+          "type": "FeedSide"
+        },
+        "online": {
+          "ordinal": 4,
+          "type": "Bool"
+        },
+        "paused": {
+          "ordinal": 5,
+          "type": "Bool"
+        },
+        "scale": {
+          "ordinal": 6,
+          "type": "ScaleMetrics"
+        },
+        "scanning": {
+          "ordinal": 7,
+          "type": "Bool"
+        },
+        "serviceClass": {
+          "ordinal": 8,
+          "type": "ServiceClass"
+        },
+        "size": {
+          "ordinal": 9,
+          "type": "ParcelSize"
+        },
+        "sortMode": {
+          "ordinal": 10,
+          "type": "SortMode"
+        },
+        "state": {
+          "ordinal": 11,
+          "type": "SorterState"
+        },
+        "timestamp": {
+          "ordinal": 12,
+          "type": "Int64"
+        },
+        "uid": {
+          "ordinal": 13,
+          "type": "Text"
+        },
+        "weightRange": {
+          "ordinal": 14,
+          "type": "SorterWeightRange"
+        }
+      }
+    },
+    "SorterStatusGetCall": {
+      "id": "0xa7a3e77b121def6d",
+      "kind": "interface",
+      "nextOrdinal": 2,
+      "methods": {
+        "cancel": {
+          "ordinal": 1,
+          "signature": "() -> ()"
+        },
+        "wait": {
+          "ordinal": 0,
+          "signature": "() -> (outcome :SorterStatusGetOutcome)"
+        }
+      }
+    },
+    "SorterStatusGetInput": {
+      "id": "0xfe29d169ee356544",
+      "kind": "struct",
+      "nextOrdinal": 1,
+      "fields": {
+        "uid": {
+          "ordinal": 0,
+          "type": "Text"
+        }
+      }
+    },
+    "SorterStatusGetOutcome": {
+      "id": "0xa3bf7c1a313c8e7b",
+      "kind": "union",
+      "nextOrdinal": 2,
+      "fields": {
+        "callFailure": {
+          "ordinal": 1,
+          "type": "AcidCatCallFailure"
+        },
+        "value": {
+          "ordinal": 0,
+          "type": "SorterStatus"
+        }
+      }
+    },
+    "SorterWeightRange": {
+      "id": "0x9ed73712d88e02b5",
+      "kind": "struct",
+      "nextOrdinal": 2,
+      "fields": {
+        "maximumKg": {
+          "ordinal": 0,
+          "type": "Float64"
+        },
+        "minimumKg": {
+          "ordinal": 1,
+          "type": "Float64"
+        }
+      }
+    },
+    "TrackingUpdate": {
+      "id": "0xe9d601ba13186458",
+      "kind": "struct",
+      "nextOrdinal": 12,
+      "fields": {
+        "deliveredAt": {
+          "ordinal": 0,
+          "type": "Int64"
+        },
+        "departedAt": {
+          "ordinal": 2,
+          "type": "Int64"
+        },
+        "error": {
+          "ordinal": 4,
+          "type": "Text"
+        },
+        "hasDeliveredAt": {
+          "ordinal": 1,
+          "type": "Bool"
+        },
+        "hasDepartedAt": {
+          "ordinal": 3,
+          "type": "Bool"
+        },
+        "name": {
+          "ordinal": 5,
+          "type": "Text"
+        },
+        "reportedAt": {
+          "ordinal": 6,
+          "type": "Int64"
+        },
+        "scanNumber": {
+          "ordinal": 7,
+          "type": "Int64"
+        },
+        "scannedAt": {
+          "ordinal": 8,
+          "type": "Int64"
+        },
+        "shipmentUid": {
+          "ordinal": 9,
+          "type": "Text"
+        },
+        "status": {
+          "ordinal": 10,
+          "type": "TrackingUpdateStatus"
+        },
+        "uid": {
+          "ordinal": 11,
+          "type": "Text"
+        }
+      }
+    },
+    "TrackingUpdateStatus": {
+      "id": "0x851357ef0821c750",
+      "kind": "enum",
+      "nextOrdinal": 5,
+      "enumerants": {
+        "delivered": {
+          "ordinal": 3
+        },
+        "inTransit": {
+          "ordinal": 1
+        },
+        "lost": {
+          "ordinal": 4
+        },
+        "registered": {
+          "ordinal": 0
+        },
+        "returned": {
+          "ordinal": 2
+        }
+      }
+    },
+    "TrackingUpdatedInput": {
+      "id": "0xaede36f58533c7ef",
+      "kind": "struct",
+      "nextOrdinal": 1,
+      "fields": {
+        "shipmentUid": {
+          "ordinal": 0,
+          "type": "Text"
+        }
+      }
+    },
+    "TrackingUpdatedOccurrence": {
+      "id": "0xb30620bffb372e9f",
+      "kind": "struct",
+      "nextOrdinal": 6,
+      "fields": {
+        "cursor": {
+          "ordinal": 4,
+          "type": "Text"
+        },
+        "data": {
+          "ordinal": 3,
+          "type": "TrackingUpdate"
+        },
+        "eventId": {
+          "ordinal": 0,
+          "type": "Text"
+        },
+        "name": {
+          "ordinal": 1,
+          "type": "Text"
+        },
+        "timestamp": {
+          "ordinal": 2,
+          "type": "Text"
+        },
+        "truncated": {
+          "ordinal": 5,
+          "type": "Bool"
+        }
+      }
+    },
+    "TrackingUpdatedSink": {
+      "id": "0xef00931a6c6233c5",
+      "kind": "interface",
+      "nextOrdinal": 2,
+      "methods": {
+        "end": {
+          "ordinal": 1,
+          "signature": "(result :AcidCatSubscriptionEnd) -> ()"
+        },
+        "occurrence": {
+          "ordinal": 0,
+          "signature": "(occurrence :TrackingUpdatedOccurrence) -> stream"
+        }
+      }
+    },
+    "Urgency": {
+      "id": "0xe097bf9932e46bef",
+      "kind": "enum",
+      "nextOrdinal": 4,
+      "enumerants": {
+        "deferred": {
+          "ordinal": 3
+        },
+        "overnight": {
+          "ordinal": 0
+        },
+        "rush": {
+          "ordinal": 1
+        },
+        "standard": {
+          "ordinal": 2
+        }
+      }
+    }
+  }
+}
