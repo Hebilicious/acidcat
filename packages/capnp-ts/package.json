@@ -1,6 +1,6 @@
 {
   "name": "@acid-cat/capnp-ts",
-  "version": "0.46.0",
+  "version": "0.46.1",
   "private": true,
   "description": "Pure TypeScript Level 1 two-party Cap'n Proto RPC runtime built on capnp-es.",
   "license": "MIT",

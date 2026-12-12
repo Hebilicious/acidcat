@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.46.0...@acid-cat/core-ts@0.46.1) (2026-12-12)
+
+
+### Performance Improvements
+
+* **capnp:** return typed outcomes directly and batch queued events ([#479](https://github.com/Hebilicious/acidcat/issues/479)) ([67d8b69](https://github.com/Hebilicious/acidcat/commit/67d8b69f39016b7c00d80632cde4e1d98318b941))
+
 ## [0.46.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-ts@0.45.0...@acid-cat/core-ts@0.46.0) (2026-12-12)
 
 
