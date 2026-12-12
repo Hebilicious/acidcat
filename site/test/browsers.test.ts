@@ -137,7 +137,7 @@ for (const engine of [chromium, firefox, webkit] satisfies BrowserType[]) {
     test("the code explorer selects a file", async (t) => {
       const examples = await open(t, "/examples/core-ts/");
       if (examples === undefined) return;
-      await examples.locator('[role="treeitem"][data-path="apis"] > .row').click();
+      await examples.locator('[data-explorer][data-current] [role="treeitem"][data-path="apis"] > .row').click();
       await examples.locator('[role="treeitem"][data-path="apis/graphql.ts"]').click();
       await examples.waitForFunction(() => document.querySelector("[data-current-path]")?.textContent === "examples/aircon/apis/graphql.ts");
       await examples.locator("[data-source] .line").nth(5).waitFor();
