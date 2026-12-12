@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.44.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/capnp-ts@0.43.0...@acid-cat/capnp-ts@0.44.0) (2026-12-12)
+
+
+### Miscellaneous Chores
+
+* **@acid-cat/capnp-ts:** Synchronize npm versions
+
 ## [0.43.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/capnp-ts@0.42.2...@acid-cat/capnp-ts@0.43.0) (2026-12-12)
 
 

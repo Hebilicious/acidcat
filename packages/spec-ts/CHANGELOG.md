@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.44.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.43.0...@acid-cat/spec-ts@0.44.0) (2026-12-12)
+
+
+### Features
+
+* **cli:** accept a lone dash as a positional value ([#452](https://github.com/Hebilicious/acidcat/issues/452)) ([d4b45dc](https://github.com/Hebilicious/acidcat/commit/d4b45dc3a23df2b78095a00bdeb8b1b2fce637bc))
+* **cli:** allow positional arguments on grouped aliases ([#451](https://github.com/Hebilicious/acidcat/issues/451)) ([1e47f9c](https://github.com/Hebilicious/acidcat/commit/1e47f9c9bbe3925e66eb04a03cc043a7a9d07458))
+
 ## [0.43.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.42.2...@acid-cat/spec-ts@0.43.0) (2026-12-12)
 
 
