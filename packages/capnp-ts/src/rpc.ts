@@ -125,11 +125,17 @@ interface ExportEntry {
   refCount: number;
 }
 
+type ImportResolution =
+  | { readonly kind: "import"; readonly importId: number }
+  | { readonly kind: "export"; readonly exportId: number }
+  | { readonly kind: "ref"; readonly ref: RpcClientRef }
+  | { readonly kind: "error"; readonly error: Error };
+
 interface ImportEntry {
   readonly id: number;
   remoteRefs: number;
   localRefs: number;
-  resolvedTo?: { readonly kind: "import"; readonly importId: number } | { readonly kind: "export"; readonly exportId: number } | { readonly kind: "error"; readonly error: Error };
+  resolvedTo?: ImportResolution;
 }
 
 interface QuestionEntry {
@@ -164,6 +170,7 @@ interface AnswerEntry {
   resultCapEntries?: (ExportEntry | RpcClientRef | null)[];
   error?: Error;
   readonly queued: QueuedPipelinedCall[];
+  readonly resolvedListeners: (() => void)[];
 }
 
 export interface RpcConnectionOptions {
@@ -210,12 +217,16 @@ export class RpcConnection {
     }
     const questionId = this.nextQuestionId++;
     const entry = this.registerQuestion(questionId, []);
+    const promise = this.questionPromises.get(entry.id);
+    this.questionPromises.delete(entry.id);
     const msg = new Message();
     const root = msg.initRoot(RpcMessage);
     const boot = root._initBootstrap();
     boot.questionId = questionId;
     this.sendMessage(msg);
-    return this.createPromisedClientRef(entry, []);
+    const ref = this.createPromisedClientRef(entry, []);
+    void promise?.then((res) => res.release(), () => {});
+    return ref;
   }
 
   close(code?: number, reason?: string): void {
@@ -377,6 +388,7 @@ export class RpcConnection {
     entry.localRefs -= 1;
     if (entry.localRefs <= 0) {
       const refsToRelease = entry.remoteRefs;
+      const resolved = entry.resolvedTo;
       this.imports.delete(importId);
       if (refsToRelease > 0 && !this.closed) {
         const msg = new Message();
@@ -385,6 +397,11 @@ export class RpcConnection {
         rel.id = importId;
         rel.referenceCount = refsToRelease;
         this.sendMessage(msg);
+      }
+      if (resolved?.kind === "import") {
+        this.releaseImportLocal(resolved.importId);
+      } else if (resolved?.kind === "ref") {
+        resolved.ref.release();
       }
     }
   }
@@ -420,8 +437,12 @@ export class RpcConnection {
         const ra = desc.receiverAnswer;
         const answer = this.answers.get(ra.questionId);
         if (answer === undefined) return this.brokenClientRef(new RpcExceptionError(`Unknown receiverAnswer ${ra.questionId}.`));
-        const transform = this.readTransform(ra.transform);
-        return this.resolveAnswerTargetAsClientRef(answer, transform);
+        try {
+          const transform = this.readTransform(ra.transform);
+          return this.resolveAnswerTargetAsClientRef(answer, transform);
+        } catch (error) {
+          return this.brokenClientRef(error instanceof Error ? error : new Error(String(error)));
+        }
       }
       default:
         return this.brokenClientRef(new RpcExceptionError("Unsupported CapDescriptor."));
@@ -432,8 +453,13 @@ export class RpcConnection {
     const transform: number[] = [];
     for (let i = 0; i < ops.length; i++) {
       const op = ops.at(i);
-      if (op.which() === PromisedAnswer_Op_Which.GET_POINTER_FIELD) {
+      const which = op.which();
+      if (which === PromisedAnswer_Op_Which.GET_POINTER_FIELD) {
         transform.push(op.getPointerField);
+      } else if (which === PromisedAnswer_Op_Which.NOOP) {
+        continue;
+      } else {
+        throw new RpcExceptionError(`Unsupported PromisedAnswer.Op (${String(which)}).`, Exception_Type.UNIMPLEMENTED);
       }
     }
     return transform;
@@ -446,6 +472,7 @@ export class RpcConnection {
       exportedResultIds: [],
       done: true,
       queued: [],
+      resolvedListeners: [],
     };
     this.answers.set(questionId, answer);
 
@@ -490,6 +517,7 @@ export class RpcConnection {
       exportedResultIds: [],
       done: false,
       queued: [],
+      resolvedListeners: [],
     };
     this.answers.set(answerId, answer);
 
@@ -507,7 +535,13 @@ export class RpcConnection {
     if (target.which() === MessageTarget_Which.PROMISED_ANSWER) {
       const pa = target.promisedAnswer;
       const sourceAnswer = this.answers.get(pa.questionId);
-      const transform = this.readTransform(pa.transform);
+      let transform: number[];
+      try {
+        transform = this.readTransform(pa.transform);
+      } catch (error) {
+        this.finishAnswerException(answer, error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
       if (sourceAnswer === undefined) {
         this.finishAnswerException(answer, new RpcExceptionError(`Unknown promised answer ${pa.questionId}.`, Exception_Type.FAILED));
         return;
@@ -591,13 +625,53 @@ export class RpcConnection {
   }
 
   private resolveAnswerTargetAsClientRef(source: AnswerEntry, transform: readonly number[]): RpcClientRef {
-    if (!source.done) {
-      return this.brokenClientRef(new RpcExceptionError("Unresolved receiverAnswer capability."));
+    const resolveDone = (): RpcClientRef => {
+      if (source.error !== undefined) return this.brokenClientRef(source.error);
+      const entry = this.followAnswerTransform(source, transform);
+      if (entry === null) return this.brokenClientRef(new RpcExceptionError("Null receiverAnswer capability."));
+      if ("cap" in entry) return this.createLocalClientRef(entry.cap);
+      return entry;
+    };
+    if (source.done) {
+      return resolveDone();
     }
-    const entry = this.followAnswerTransform(source, transform);
-    if (entry === null) return this.brokenClientRef(new RpcExceptionError("Null receiverAnswer capability."));
-    if ("cap" in entry) return this.createLocalClientRef(entry.cap);
-    return entry;
+    let resolvedRef: RpcClientRef | undefined;
+    let released = false;
+    const ready = new Promise<RpcClientRef>((resolve) => {
+      source.resolvedListeners.push(() => {
+        resolvedRef = resolveDone();
+        if (released) resolvedRef.release();
+        resolve(resolvedRef);
+      });
+    });
+    return {
+      call: (interfaceId, methodId, buildParams, options) => {
+        if (released) return this.brokenQuestionHandle(new RpcExceptionError("Capability already released."));
+        if (resolvedRef !== undefined) return resolvedRef.call(interfaceId, methodId, buildParams, options);
+        let activeHandle: RpcQuestionHandle | undefined;
+        let canceled = false;
+        const promise = ready.then((target) => {
+          if (canceled) throw new RpcExceptionError("Call cancelled before resolution.", Exception_Type.FAILED);
+          activeHandle = target.call(interfaceId, methodId, buildParams, options);
+          return activeHandle.promise;
+        });
+        promise.catch(() => {});
+        return {
+          questionId: 0,
+          promise,
+          pipeline: () => this.brokenClientRef(new RpcExceptionError("Pipelining on pending receiverAnswer not supported.")),
+          cancel: () => {
+            canceled = true;
+            activeHandle?.cancel();
+          },
+        };
+      },
+      release: () => {
+        if (released) return;
+        released = true;
+        resolvedRef?.release();
+      },
+    };
   }
 
   private executeOnCapability(
@@ -677,6 +751,8 @@ export class RpcConnection {
 
     const queued = answer.queued.splice(0, answer.queued.length);
     for (const q of queued) this.dispatchPipelinedCall(answer, q);
+    const listeners = answer.resolvedListeners.splice(0, answer.resolvedListeners.length);
+    for (const listener of listeners) listener();
   }
 
   private finishAnswerException(answer: AnswerEntry, error: Error): void {
@@ -702,6 +778,8 @@ export class RpcConnection {
 
     const queued = answer.queued.splice(0, answer.queued.length);
     for (const q of queued) this.dispatchPipelinedCall(answer, q);
+    const listeners = answer.resolvedListeners.splice(0, answer.resolvedListeners.length);
+    for (const listener of listeners) listener();
   }
 
   private exportResultCapForAnswer(answer: AnswerEntry, cap: RpcCapability): ExportEntry {
@@ -733,15 +811,56 @@ export class RpcConnection {
     const resolve = msg.resolve;
     const imp = this.imports.get(resolve.promiseId);
     if (imp === undefined) return;
+    const previous = imp.resolvedTo;
+    if (previous?.kind === "import") {
+      this.releaseImportLocal(previous.importId);
+    } else if (previous?.kind === "ref") {
+      previous.ref.release();
+    }
     if (resolve.which() === Resolve_Which.CAP) {
       const desc = resolve.cap;
-      if (desc.which() === CapDescriptor_Which.SENDER_HOSTED) {
-        this.retainImport(desc.senderHosted);
-        imp.resolvedTo = { kind: "import", importId: desc.senderHosted };
-      } else if (desc.which() === CapDescriptor_Which.RECEIVER_HOSTED) {
-        imp.resolvedTo = { kind: "export", exportId: desc.receiverHosted };
-      } else if (desc.which() === CapDescriptor_Which.NONE) {
-        imp.resolvedTo = { kind: "error", error: new RpcExceptionError("Resolved to null capability.") };
+      switch (desc.which()) {
+        case CapDescriptor_Which.SENDER_HOSTED: {
+          if (desc.senderHosted !== imp.id) {
+            this.retainImport(desc.senderHosted);
+            imp.resolvedTo = { kind: "import", importId: desc.senderHosted };
+          }
+          break;
+        }
+        case CapDescriptor_Which.SENDER_PROMISE: {
+          if (desc.senderPromise !== imp.id) {
+            this.retainImport(desc.senderPromise);
+            imp.resolvedTo = { kind: "import", importId: desc.senderPromise };
+          }
+          break;
+        }
+        case CapDescriptor_Which.RECEIVER_HOSTED: {
+          imp.resolvedTo = { kind: "export", exportId: desc.receiverHosted };
+          break;
+        }
+        case CapDescriptor_Which.RECEIVER_ANSWER: {
+          const ra = desc.receiverAnswer;
+          const answer = this.answers.get(ra.questionId);
+          if (answer === undefined) {
+            imp.resolvedTo = { kind: "error", error: new RpcExceptionError(`Unknown receiverAnswer ${ra.questionId}.`) };
+            break;
+          }
+          try {
+            const transform = this.readTransform(ra.transform);
+            imp.resolvedTo = { kind: "ref", ref: this.resolveAnswerTargetAsClientRef(answer, transform) };
+          } catch (error) {
+            imp.resolvedTo = { kind: "error", error: error instanceof Error ? error : new Error(String(error)) };
+          }
+          break;
+        }
+        case CapDescriptor_Which.NONE: {
+          imp.resolvedTo = { kind: "error", error: new RpcExceptionError("Resolved to null capability.") };
+          break;
+        }
+        default: {
+          imp.resolvedTo = { kind: "error", error: new RpcExceptionError("Unsupported CapDescriptor in Resolve.", Exception_Type.UNIMPLEMENTED) };
+          break;
+        }
       }
     } else if (resolve.which() === Resolve_Which.EXCEPTION) {
       imp.resolvedTo = { kind: "error", error: new RpcExceptionError(resolve.exception.reason, resolve.exception.type) };
@@ -986,8 +1105,31 @@ export class RpcConnection {
 
   private readonly clientRefImportIds = new WeakMap<RpcClientRef, number>();
 
+  private resolveImportTarget(importId: number): ImportResolution {
+    const visited = new Set<number>();
+    let currentId = importId;
+    for (;;) {
+      if (visited.has(currentId)) {
+        return { kind: "error", error: new RpcExceptionError("Cyclic capability resolution.") };
+      }
+      visited.add(currentId);
+      const imp = this.imports.get(currentId);
+      if (imp?.resolvedTo === undefined) {
+        return { kind: "import", importId: currentId };
+      }
+      if (imp.resolvedTo.kind === "import") {
+        currentId = imp.resolvedTo.importId;
+        continue;
+      }
+      return imp.resolvedTo;
+    }
+  }
+
   private importIdOfClientRef(ref: RpcClientRef): number | undefined {
-    return this.clientRefImportIds.get(ref);
+    const rawId = this.clientRefImportIds.get(ref);
+    if (rawId === undefined) return undefined;
+    const resolved = this.resolveImportTarget(rawId);
+    return resolved.kind === "import" ? resolved.importId : undefined;
   }
 
   private createImportClientRef(importId: number): RpcClientRef {
@@ -995,19 +1137,18 @@ export class RpcConnection {
     const ref: RpcClientRef = {
       call: (interfaceId, methodId, buildParams, options) => {
         if (released) return this.brokenQuestionHandle(new RpcExceptionError("Capability already released."));
-        const imp = this.imports.get(importId);
-        if (imp?.resolvedTo !== undefined) {
-          if (imp.resolvedTo.kind === "error") return this.brokenQuestionHandle(imp.resolvedTo.error);
-          if (imp.resolvedTo.kind === "export") {
-            const exp = this.exports.get(imp.resolvedTo.exportId);
-            if (exp !== undefined) return this.createLocalClientRef(exp.cap).call(interfaceId, methodId, buildParams, options);
-          }
-          if (imp.resolvedTo.kind === "import") {
-            const targetId = imp.resolvedTo.importId;
-            return this.sendCall((t) => { t.importedCap = targetId; }, interfaceId, methodId, buildParams, options);
-          }
+        const target = this.resolveImportTarget(importId);
+        if (target.kind === "error") return this.brokenQuestionHandle(target.error);
+        if (target.kind === "export") {
+          const exp = this.exports.get(target.exportId);
+          if (exp !== undefined) return this.createLocalClientRef(exp.cap).call(interfaceId, methodId, buildParams, options);
+          return this.brokenQuestionHandle(new RpcExceptionError(`Unknown resolved export ${target.exportId}.`));
         }
-        return this.sendCall((t) => { t.importedCap = importId; }, interfaceId, methodId, buildParams, options);
+        if (target.kind === "ref") {
+          return target.ref.call(interfaceId, methodId, buildParams, options);
+        }
+        const targetId = target.importId;
+        return this.sendCall((t) => { t.importedCap = targetId; }, interfaceId, methodId, buildParams, options);
       },
       release: () => {
         if (released) return;

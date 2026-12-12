@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ObjectSize, utils } from "capnp-es";
+import { Message, ObjectSize, utils } from "capnp-es";
+import {
+  Exception_Type,
+  Message as RpcMessage,
+  Message_Which,
+  Return_Which,
+} from "capnp-es/capnp/rpc";
 
-import { memoryCapnpTransportPair, StreamFrameDecoder } from "../src/framing.ts";
+import { decodeCapnpMessage, encodeCapnpFrame, memoryCapnpTransportPair, StreamFrameDecoder } from "../src/framing.ts";
 import {
   initStructAtPtr,
   readRootStruct,
@@ -87,6 +93,232 @@ test("RpcConnection supports 1-RTT promise pipelining and releases exported capa
     assert.equal(workerReleased, true);
   } finally {
     client.close();
+    server.close();
+  }
+});
+
+test("RpcConnection resolves Resolve.cap senderPromise chains and releases every forwarded import", async () => {
+  const IFACE_TARGET = 0x2222333344445555n;
+  const [clientTransport, peerTransport] = memoryCapnpTransportPair();
+  const releasedIds: number[] = [];
+  let sawTargetCall = false;
+  let resolveChainSent: (() => void) | undefined;
+  const chainSent = new Promise<void>((resolve) => {
+    resolveChainSent = resolve;
+  });
+  let resolveAllReleased: (() => void) | undefined;
+  const allReleased = new Promise<void>((resolve) => {
+    resolveAllReleased = resolve;
+  });
+
+  peerTransport.onFrame((frame) => {
+    const msg = decodeCapnpMessage(frame).getRoot(RpcMessage);
+    if (msg.which() === Message_Which.BOOTSTRAP) {
+      const qid = msg.bootstrap.questionId;
+      const retMsg = new Message();
+      const ret = retMsg.initRoot(RpcMessage)._initReturn();
+      ret.answerId = qid;
+      const results = ret._initResults();
+      results._initCapTable(1).at(0).senderPromise = 10;
+      utils.setInterfacePointer(0, results.content);
+      peerTransport.send(encodeCapnpFrame(retMsg));
+
+      const res1 = new Message();
+      const r1 = res1.initRoot(RpcMessage)._initResolve();
+      r1.promiseId = 10;
+      r1._initCap().senderPromise = 11;
+      peerTransport.send(encodeCapnpFrame(res1));
+
+      const res2 = new Message();
+      const r2 = res2.initRoot(RpcMessage)._initResolve();
+      r2.promiseId = 11;
+      r2._initCap().senderHosted = 12;
+      peerTransport.send(encodeCapnpFrame(res2));
+      queueMicrotask(() => resolveChainSent?.());
+      return;
+    }
+    if (msg.which() === Message_Which.CALL) {
+      const call = msg.call;
+      assert.equal(call.target.importedCap, 12);
+      sawTargetCall = true;
+      const retMsg = new Message();
+      const ret = retMsg.initRoot(RpcMessage)._initReturn();
+      ret.answerId = call.questionId;
+      const out = initStructAtPtr(ret._initResults().content, new ObjectSize(0, 1));
+      utils.setText(0, "resolved-chain", out);
+      peerTransport.send(encodeCapnpFrame(retMsg));
+      return;
+    }
+    if (msg.which() === Message_Which.RELEASE) {
+      releasedIds.push(msg.release.id);
+      if (releasedIds.length >= 3) resolveAllReleased?.();
+    }
+  });
+
+  const client = new RpcConnection(clientTransport);
+  try {
+    const boot = client.bootstrap();
+    await chainSent;
+    const call = boot.call(IFACE_TARGET, 0, (root) => {
+      initStructAtPtr(root, new ObjectSize(0, 0));
+    });
+    const res = await call.promise;
+    assert.equal(sawTargetCall, true);
+    assert.equal(utils.getText(0, readRootStruct(res.content)), "resolved-chain");
+    res.release();
+    boot.release();
+    await allReleased;
+    assert.deepEqual([...releasedIds].sort((a, b) => a - b), [10, 11, 12]);
+  } finally {
+    client.close();
+    peerTransport.close();
+  }
+});
+
+test("RpcConnection resolves Resolve.cap receiverAnswer to local capability", async () => {
+  const IFACE_FACTORY = 0x3333444455556666n;
+  const IFACE_LOCAL = 0x4444555566667777n;
+  let localCalls = 0;
+
+  const localWorker: RpcCapability = {
+    call: (ifaceId, methodId) => {
+      assert.equal(ifaceId, IFACE_LOCAL);
+      assert.equal(methodId, 0);
+      localCalls += 1;
+      return {
+        build: (root) => {
+          const out = initStructAtPtr(root, new ObjectSize(0, 1));
+          utils.setText(0, "from-receiver-answer", out);
+        },
+      };
+    },
+  };
+
+  const localFactory: RpcCapability = {
+    call: (ifaceId) => {
+      assert.equal(ifaceId, IFACE_FACTORY);
+      return {
+        build: (root, exportCap) => {
+          const out = initStructAtPtr(root, new ObjectSize(0, 1));
+          writeInterfaceField(out, 0, exportCap(localWorker));
+        },
+      };
+    },
+  };
+
+  const [clientTransport, peerTransport] = memoryCapnpTransportPair();
+  let peerBootstrapQid = 0;
+  let sawLocalFactoryReturn = false;
+  let resolveAnswerSent: (() => void) | undefined;
+  const answerSent = new Promise<void>((resolve) => {
+    resolveAnswerSent = resolve;
+  });
+
+  peerTransport.onFrame((frame) => {
+    const msg = decodeCapnpMessage(frame).getRoot(RpcMessage);
+    if (msg.which() === Message_Which.BOOTSTRAP) {
+      peerBootstrapQid = msg.bootstrap.questionId;
+      const bootReq = new Message();
+      bootReq.initRoot(RpcMessage)._initBootstrap().questionId = 100;
+      peerTransport.send(encodeCapnpFrame(bootReq));
+
+      const facReq = new Message();
+      const call = facReq.initRoot(RpcMessage)._initCall();
+      call.questionId = 101;
+      call.interfaceId = IFACE_FACTORY;
+      call.methodId = 0;
+      call._initTarget()._initPromisedAnswer().questionId = 100;
+      call._initSendResultsTo().caller = true;
+      initStructAtPtr(call._initParams().content, new ObjectSize(0, 0));
+      peerTransport.send(encodeCapnpFrame(facReq));
+      return;
+    }
+    if (msg.which() === Message_Which.RETURN && msg.return.answerId === 101 && !sawLocalFactoryReturn) {
+      sawLocalFactoryReturn = true;
+      const retMsg = new Message();
+      const ret = retMsg.initRoot(RpcMessage)._initReturn();
+      ret.answerId = peerBootstrapQid;
+      const results = ret._initResults();
+      results._initCapTable(1).at(0).senderPromise = 20;
+      utils.setInterfacePointer(0, results.content);
+      peerTransport.send(encodeCapnpFrame(retMsg));
+
+      const resMsg = new Message();
+      const res = resMsg.initRoot(RpcMessage)._initResolve();
+      res.promiseId = 20;
+      const ra = res._initCap()._initReceiverAnswer();
+      ra.questionId = 101;
+      ra._initTransform(1).at(0).getPointerField = 0;
+      peerTransport.send(encodeCapnpFrame(resMsg));
+      queueMicrotask(() => resolveAnswerSent?.());
+    }
+  });
+
+  const client = new RpcConnection(clientTransport, { bootstrap: localFactory });
+  try {
+    const boot = client.bootstrap();
+    await answerSent;
+    const call = boot.call(IFACE_LOCAL, 0, (root) => {
+      initStructAtPtr(root, new ObjectSize(0, 0));
+    });
+    const res = await call.promise;
+    assert.equal(localCalls, 1);
+    assert.equal(utils.getText(0, readRootStruct(res.content)), "from-receiver-answer");
+    res.release();
+    boot.release();
+  } finally {
+    client.close();
+    peerTransport.close();
+  }
+});
+
+test("RpcConnection rejects unsupported PromisedAnswer.Op transform discriminants with UNIMPLEMENTED", async () => {
+  const [peerTransport, serverTransport] = memoryCapnpTransportPair();
+  const server = new RpcConnection(serverTransport, {
+    bootstrap: {
+      call: () => ({ build: (root) => { initStructAtPtr(root, new ObjectSize(0, 0)); } }),
+    },
+  });
+
+  const returnPromise = new Promise<{ readonly which: Return_Which; readonly type?: Exception_Type; readonly reason?: string }>((resolve) => {
+    peerTransport.onFrame((frame) => {
+      const msg = decodeCapnpMessage(frame).getRoot(RpcMessage);
+      if (msg.which() === Message_Which.RETURN && msg.return.answerId === 2) {
+        const ret = msg.return;
+        if (ret.which() === Return_Which.EXCEPTION) {
+          resolve({ which: ret.which(), type: ret.exception.type, reason: ret.exception.reason });
+        } else {
+          resolve({ which: ret.which() });
+        }
+      }
+    });
+  });
+
+  try {
+    const bootReq = new Message();
+    bootReq.initRoot(RpcMessage)._initBootstrap().questionId = 1;
+    peerTransport.send(encodeCapnpFrame(bootReq));
+
+    const badCall = new Message();
+    const call = badCall.initRoot(RpcMessage)._initCall();
+    call.questionId = 2;
+    call.interfaceId = 0x9999n;
+    call.methodId = 0;
+    const pa = call._initTarget()._initPromisedAnswer();
+    pa.questionId = 1;
+    const ops = pa._initTransform(1);
+    // Write an unknown union discriminant (7) into PromisedAnswer.Op.
+    utils.setUint16(0, 7, ops.at(0));
+    call._initSendResultsTo().caller = true;
+    initStructAtPtr(call._initParams().content, new ObjectSize(0, 0));
+    peerTransport.send(encodeCapnpFrame(badCall));
+
+    const result = await returnPromise;
+    assert.equal(result.which, Return_Which.EXCEPTION);
+    assert.equal(result.type, Exception_Type.UNIMPLEMENTED);
+    assert.match(result.reason ?? "", /Unsupported PromisedAnswer\.Op/u);
+  } finally {
+    peerTransport.close();
     server.close();
   }
 });
