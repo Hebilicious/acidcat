@@ -99,7 +99,7 @@ A **capability** is one operation that a client can do. Each key of `capabilitie
 | `description` | Yes | What the capability does. Write it for people and for agents |
 | `access` | No | The [access](#access) expression for this operation |
 | `audience` | No | The targets that can use the capability. Each entry MUST be a key of `targets`. If there is no audience, no target can use the capability |
-| `inputAudience` | No | The targets that can supply each restricted input property. See [Input audience](#input-audience) |
+| `inputPropertyAudience` | No | The targets that can supply each restricted input property. See [Input property audience](#input-property-audience) |
 | `input` | No | The schema of the input. It MUST be an object: `"type": "object"`, or a `$ref` to a type that is an object. If there is no input schema, the input is an empty object. An input schema with `"properties": {}` takes no properties. An input schema with no `properties` member takes any object |
 | `output` | No | The schema of the value that a successful call returns. If there is no output schema, the value is `null` |
 | `failures` | No | The failures that the capability can return, by tag. See [Failures](#failures) |
@@ -108,7 +108,7 @@ A **capability** is one operation that a client can do. Each key of `capabilitie
 | `idempotent` | No | `true` if a second call with the same input has no more effect that a client can see. This is a hint for clients. It does not change the behavior of a call |
 | `state` | No | The schema of a value that clients can observe. See [State](invocation.md#state) |
 
-## Input audience
+## Input property audience
 
 A capability can limit an optional input property to some of its targets. For example, a check accepts `path` on the command line and through MCP. Only the command line accepts `strict`.
 
@@ -121,13 +121,13 @@ A capability can limit an optional input property to some of its targets. For ex
     "properties": { "path": { "type": "string" }, "strict": { "type": "boolean", "default": false } },
     "required": ["path"]
   },
-  "inputAudience": { "strict": ["cli"] }
+  "inputPropertyAudience": { "strict": ["cli"] }
 }
 ```
 
-- Each key of `inputAudience` MUST name a top-level property in the resolved input schema. The property MUST be optional. A handler must be able to process an input without it.
+- Each key of `inputPropertyAudience` MUST name a top-level property in the resolved input schema. The property MUST be optional. A handler must be able to process an input without it.
 - Each list MUST contain distinct names from the capability's audience. An empty list hides the property from all targets. A property without a list keeps the audience of the capability.
-- The catalog of a target MUST omit `inputAudience` and each hidden property. For a reference to an input type with hidden properties, use a copy of the type at the input. Keep the description of the input. Do not change the shared type or other uses of it. Select the types for the target after this step.
+- The catalog of a target MUST omit `inputPropertyAudience` and each hidden property. For a reference to an input type with hidden properties, use a copy of the type at the input. Keep the description of the input. Do not change the shared type or other uses of it. Select the types for the target after this step.
 - A call that supplies a hidden property MUST give `invalid-input`, even if the value is `false`, `null` or the default, or the decoder accepts extra properties. Check the supplied keys before decoding. An absent property has the usual behavior of an omitted property. A schema default does not give a client permission to set it.
 
 ## Events
@@ -234,8 +234,8 @@ The `acidcat` member is the version of this specification. It is not the version
 
 The **canonical form** is the one correct text for a catalog. All tools and catalog libraries write the same bytes for the same catalog. A committed catalog SHOULD be in canonical form. `acid-cat format` writes this form.
 
-- **Member order.** The catalog: `acidcat`, `title`, `description`, `targets`, `scopes`, `$defs`, `capabilities`, `events`. A target: `surfaces`, `description`, `options`. A capability: `description`, `audience`, `access`, `input`, `output`, `failures`, `readOnly`, `destructive`, `idempotent`, `state`, `inputAudience`. An event: `description`, `audience`, `access`, `input`, `payload`. Other members come after these members, in sorted order.
-- **Sorted keys.** Sort the keys of `targets`, `$defs`, `capabilities`, `events`, `inputAudience` and `failures`. Sort the keys of all objects in schemas and in `options`, at all levels. Sort by Unicode code point. Do not sort arrays.
+- **Member order.** The catalog: `acidcat`, `title`, `description`, `targets`, `scopes`, `$defs`, `capabilities`, `events`. A target: `surfaces`, `description`, `options`. A capability: `description`, `audience`, `access`, `input`, `output`, `failures`, `readOnly`, `destructive`, `idempotent`, `state`, `inputPropertyAudience`. An event: `description`, `audience`, `access`, `input`, `payload`. Other members come after these members, in sorted order.
+- **Sorted keys.** Sort the keys of `targets`, `$defs`, `capabilities`, `events`, `inputPropertyAudience` and `failures`. Sort the keys of all objects in schemas and in `options`, at all levels. Sort by Unicode code point. Do not sort arrays.
 - **Values.** Write strings and numbers as `JSON.stringify` in ECMAScript writes them. For example: `16`, `0.5`, `1e-7`, `1e+21`. Escape only `"`, `\` and control characters.
 - **Layout.** Use UTF-8. Indent with two spaces. Put each member and each item on its own line. Write an empty object as `{}` and an empty array as `[]`. End the text with one line feed.
 

@@ -156,7 +156,7 @@ class Catalog:
         idempotent: bool | None = None,
         state: Schema | None = None,
         access: str | Schema | None = None,
-        input_audience: Mapping[str, Sequence[str]] | None = None,
+        input_property_audience: Mapping[str, Sequence[str]] | None = None,
     ) -> Catalog:
         """Declare a capability. A capability with no audience reaches no target."""
         if id in self._capabilities:
@@ -171,7 +171,7 @@ class Catalog:
             "destructive": destructive,
             "idempotent": idempotent,
             "state": state,
-            "inputAudience": {key: list(names) for key, names in (input_audience or {}).items()} or None,
+            "inputPropertyAudience": {key: list(names) for key, names in (input_property_audience or {}).items()} or None,
         }
         return self
 
@@ -217,12 +217,12 @@ class Catalog:
             }
             problems += self._schema_problems(id, schemas)
             problems += self._entry_problems(id, capability)
-            for field, names in (capability["inputAudience"] or {}).items():
+            for field, names in (capability["inputPropertyAudience"] or {}).items():
                 schema = self._resolve(capability["input"] or {})
                 if field not in schema.get("properties", {}) or field in schema.get("required", []):
-                    problems.append(f"{id} inputAudience needs an optional property {field}")
+                    problems.append(f"{id} inputPropertyAudience needs an optional property {field}")
                 if len(set(names)) != len(names) or not set(names).issubset(capability["audience"]):
-                    problems.append(f"{id} inputAudience.{field} must name distinct targets in the audience")
+                    problems.append(f"{id} inputPropertyAudience.{field} must name distinct targets in the audience")
             for schema in schemas.values():
                 if schema is not None:
                     problems += [f"{id} {problem}" for problem in self._reference_problems(schema)]

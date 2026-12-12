@@ -211,7 +211,7 @@ pub(crate) fn target_catalog(catalog: &Value, target: &str) -> Value {
             let mut entry = entry.clone();
             if let Some(Value::Object(fields)) = entry
                 .as_object_mut()
-                .and_then(|obj| obj.shift_remove("inputAudience"))
+                .and_then(|obj| obj.shift_remove("inputPropertyAudience"))
             {
                 let hidden: Vec<_> = fields
                     .into_iter()

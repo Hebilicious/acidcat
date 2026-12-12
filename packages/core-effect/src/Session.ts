@@ -4,7 +4,7 @@ import { createSessionAttachmentRegistry, DEFAULT_ATTACHMENT_OWNER, memoryAttach
 import type { AttachmentStore, CallAttachments, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { derivedFrom, isServedFrom } from "@acid-cat/shared-ts/forward";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
-import { AVAILABLE, callFailure, inputAudienceFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, occurrenceOf, sameAvailability, unavailable } from "@acid-cat/spec-ts";
+import { AVAILABLE, callFailure, inputPropertyAudienceFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, occurrenceOf, sameAvailability, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, FiberSet, Option, Queue, Ref, Result, Schema, Scope, Stream, SubscriptionRef } from "effect";
 
@@ -467,7 +467,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
           const current = yield* availabilityOf(id);
           if (!current.available) return callFailure("unavailable", current.reason);
         }
-        const refusal = inputAudienceFailure(entry.capability.inputAudience, options.target, input);
+        const refusal = inputPropertyAudienceFailure(entry.capability.inputPropertyAudience, options.target, input);
         if (refusal !== undefined) return refusal;
         return entry.capability;
       });

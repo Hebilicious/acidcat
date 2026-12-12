@@ -164,7 +164,7 @@ def aircon_catalog() -> Catalog:
     )
     catalog.capability(
         "aircon.schedule.set",
-        input_audience={"hours": ["app", "cli", "api"]},
+        input_property_audience={"hours": ["app", "cli", "api"]},
         description="Turn the unit on at each given hour, on each given day. The default hour is 7.",
         audience=controls,
         access="admin",

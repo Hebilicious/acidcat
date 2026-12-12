@@ -30,7 +30,7 @@ scopes: Listing<String>(isDistinct)?
 /// Shared types, keyed by name, rendered as the catalog's `$defs`. Reference one with `module.ref("Name")`.
 types: Mapping<TypeName, Schema>
 
-capabilities: Mapping<Id, Capability>(audiencesAreDeclared(this), validInputAudiences(this))
+capabilities: Mapping<Id, Capability>(audiencesAreDeclared(this), validInputPropertyAudiences(this))
 
 events: Mapping<Id, Event>(audiencesAreDeclared(this), idsAreNotCapabilities(this))
 
@@ -212,7 +212,7 @@ class Capability {
 
   /// The schema of a value that clients can observe.
   state: Schema?
-  inputAudience: Mapping<String, Listing<TargetName>(isDistinct)>
+  inputPropertyAudience: Mapping<String, Listing<TargetName>(isDistinct)>
 
   /// Members that this specification does not define, rendered with an `x-` prefix.
   extensions: Mapping<String, Any>
@@ -236,9 +236,9 @@ class Event {
   extensions: Mapping<String, Any>
 }
 
-local function validInputAudiences(entries: Mapping<Id, Capability>): Boolean =
+local function validInputPropertyAudiences(entries: Mapping<Id, Capability>): Boolean =
   entries.toMap().values.every((entry) ->
-    entry.inputAudience.toMap().every((field, names) ->
+    entry.inputPropertyAudience.toMap().every((field, names) ->
       let (schema = resolved(entry.input ?? new Dynamic {}))
         let (properties = schema.getPropertyOrNull("properties"))
           let (required = schema.getPropertyOrNull("required"))

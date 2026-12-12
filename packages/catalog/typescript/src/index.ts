@@ -21,7 +21,7 @@ export interface CapabilityOptions {
   readonly description: string;
   /** The targets the capability is offered to. Empty means no target. */
   readonly audience?: readonly string[];
-  readonly inputAudience?: Readonly<Record<string, readonly string[]>> | undefined;
+  readonly inputPropertyAudience?: Readonly<Record<string, readonly string[]>> | undefined;
   readonly access?: Access;
   /** The input schema. It must describe an object. Absent means an empty object. */
   readonly input?: SchemaSource;
@@ -217,13 +217,13 @@ export class Catalog {
       ];
       problems.push(...schemaProblems(id, schemas));
       problems.push(...this.#entryProblems(id, capability));
-      for (const [field, targets] of Object.entries(capability.inputAudience ?? {})) {
+      for (const [field, targets] of Object.entries(capability.inputPropertyAudience ?? {})) {
         const input = this.#resolve(capability.input ?? {});
         if (!isJsonObject(input.properties) || !Object.hasOwn(input.properties, field) || (Array.isArray(input.required) && input.required.includes(field))) {
-          problems.push(`${id} inputAudience needs an optional property ${field}`);
+          problems.push(`${id} inputPropertyAudience needs an optional property ${field}`);
         }
         if (new Set(targets).size !== targets.length || targets.some((target) => !capability.audience?.includes(target))) {
-          problems.push(`${id} inputAudience.${field} must name distinct targets in the audience`);
+          problems.push(`${id} inputPropertyAudience.${field} must name distinct targets in the audience`);
         }
       }
       for (const [, schema] of schemas) {
@@ -289,7 +289,7 @@ export class Catalog {
             destructive: capability.destructive,
             idempotent: capability.idempotent,
             state: capability.state,
-            inputAudience: Object.keys(capability.inputAudience ?? {}).length === 0 ? undefined : capability.inputAudience,
+            inputPropertyAudience: Object.keys(capability.inputPropertyAudience ?? {}).length === 0 ? undefined : capability.inputPropertyAudience,
           }),
         ]),
       ),

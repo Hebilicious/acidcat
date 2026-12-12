@@ -41,7 +41,7 @@ Use `isAccess` to check the shape of an access expression. `accessScopes` visits
 | `CALL_FAILURE_KINDS`, `CallFailureError` | The call failure kinds, and the JavaScript error for one call failure |
 | `AVAILABLE`, `unavailable` | Make [availability](../../spec/invocation.md#availability) values |
 | `targetCatalog`, `bundle`, `webMcpOutputSchema` | A target's [catalog](../../spec/catalog.md#the-catalog-of-a-target), a schema together with its shared types, and a capability's bundled WebMCP `outputSchema` for its outcome envelope ([Tools](../../spec/surfaces/webmcp.md#tools)) |
-| `inputAudienceErrors`, `inputAudienceFailure` | Check the audiences of optional input properties and reject a call that supplies a hidden property. `targetCatalog` removes hidden properties from the input schema. |
+| `inputPropertyAudienceErrors`, `inputPropertyAudienceFailure` | Check the audiences of optional input properties and reject a call that supplies a hidden property. `targetCatalog` removes hidden properties from the input schema. |
 | `resolveType` | The type that a schema's `$ref` points to, whatever other keys the schema has |
 | `ownMember` | An object's member for a key, or `undefined`. Inherited names, such as `constructor`, are not members |
 | `mcpToolAnnotations` | A capability's MCP and WebMCP `annotations`: `readOnlyHint` from `readOnly`, plus `destructiveHint` and `idempotentHint` from `destructive` and `idempotent` when the capability has them. See [MCP Tools](../../spec/surfaces/mcp.md#tools) and [WebMCP Tools](../../spec/surfaces/webmcp.md#tools) |

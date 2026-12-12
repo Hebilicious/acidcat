@@ -42,7 +42,7 @@ The full example, a garage door, is [`examples/garage/garage.go`](examples/garag
 
 ## API
 
-- Set `InputAudience: map[string][]string{"strict": {"cli"}}` on a capability to restrict the optional input property `strict` to the `cli` target. Each listed target must be in the capability audience. Other properties keep the audience of the capability.
+- Set `InputPropertyAudience: map[string][]string{"strict": {"cli"}}` on a capability to restrict the optional input property `strict` to the `cli` target. Each listed target must be in the capability audience. Other properties keep the audience of the capability.
 - `Event` declares an [event](../../../spec/events.md). Clients subscribe to it and get its payload in each occurrence. A payload is an object, or a reference to a type that is an object.
 - `ReadOnly`, `Destructive` and `Idempotent` are a capability's [hints](../../../spec/catalog.md#capabilities) for clients. `Destructive` and `Idempotent` are `*bool`: write `new(true)` or `new(false)`, or leave them nil. A hint you leave out is not in the catalog.
 - `Where(item)` writes the schema of the input property `where` from an item schema, as [filters](../../../spec/extensions/filters.md) tells: one filter schema for each filterable field. The item schema, and each of its properties, can reference a type that you declared before. When the item schema has no filterable field, `Validate()` and `Render()` report it.

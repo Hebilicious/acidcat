@@ -1145,7 +1145,7 @@
       ]
     },
     {
-      "name": "input-audience-required",
+      "name": "input-property-audience-required",
       "document": {
         "acidcat": "0.1",
         "targets": {
@@ -1186,7 +1186,7 @@
             "input": {
               "$ref": "#/$defs/Check"
             },
-            "inputAudience": {
+            "inputPropertyAudience": {
               "path": [
                 "cli"
               ]
@@ -1195,14 +1195,14 @@
         }
       },
       "libraryErrors": [
-        "a.b inputAudience needs an optional property path"
+        "a.b inputPropertyAudience needs an optional property path"
       ],
       "checkErrors": [
-        "a.b inputAudience.path: a required property cannot have an audience"
+        "a.b inputPropertyAudience.path: a required property cannot have an audience"
       ]
     },
     {
-      "name": "input-audience-unknown",
+      "name": "input-property-audience-unknown",
       "document": {
         "acidcat": "0.1",
         "targets": {
@@ -1243,7 +1243,7 @@
             "input": {
               "$ref": "#/$defs/Check"
             },
-            "inputAudience": {
+            "inputPropertyAudience": {
               "extra": [
                 "cli"
               ]
@@ -1252,14 +1252,14 @@
         }
       },
       "libraryErrors": [
-        "a.b inputAudience needs an optional property extra"
+        "a.b inputPropertyAudience needs an optional property extra"
       ],
       "checkErrors": [
-        "a.b inputAudience.extra: no such input property"
+        "a.b inputPropertyAudience.extra: no such input property"
       ]
     },
     {
-      "name": "input-audience-outside",
+      "name": "input-property-audience-outside",
       "document": {
         "acidcat": "0.1",
         "targets": {
@@ -1300,7 +1300,7 @@
             "input": {
               "$ref": "#/$defs/Check"
             },
-            "inputAudience": {
+            "inputPropertyAudience": {
               "strict": [
                 "app"
               ]
@@ -1309,10 +1309,10 @@
         }
       },
       "libraryErrors": [
-        "a.b inputAudience.strict must name distinct targets in the audience"
+        "a.b inputPropertyAudience.strict must name distinct targets in the audience"
       ],
       "checkErrors": [
-        "a.b inputAudience.strict: app is outside the capability audience"
+        "a.b inputPropertyAudience.strict: app is outside the capability audience"
       ]
     }
   ]

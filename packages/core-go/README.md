@@ -6,7 +6,7 @@ The Go core for AcidCat. Declare capabilities and events once in Go, write the c
 
 ## Input fields by target
 
-Use `.Audience("cli", "mcp").InputAudience("strict", "cli")` on a capability to give only the CLI target the optional `strict` field. Use a pointer or a JSON tag with `omitempty` for this field in a Go input struct. The MCP tool omits the field. A call that supplies it on MCP fails with `invalid-input` before the handler runs. Other fields keep the audience of the capability.
+Use `.Audience("cli", "mcp").InputPropertyAudience("strict", "cli")` on a capability to give only the CLI target the optional `strict` field. Use a pointer or a JSON tag with `omitempty` for this field in a Go input struct. The MCP tool omits the field. A call that supplies it on MCP fails with `invalid-input` before the handler runs. Other fields keep the audience of the capability.
 
 ## HTTP client credential refresh
 

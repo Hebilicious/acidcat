@@ -240,7 +240,7 @@ capabilities {
   ["fixture.note"] {
     description = "Return the input. The input schema is a $ref with a description beside it."
     audience { "cli"; "mcp" }
-    inputAudience { ["loud"] { "cli" } }
+    inputPropertyAudience { ["loud"] { "cli" } }
     input = (module.ref("Note")) { description = "The note." }
     output = module.ref("Note")
   }

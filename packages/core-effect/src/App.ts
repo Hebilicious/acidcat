@@ -221,7 +221,7 @@ function write(app: App<unknown>): CatalogDocument {
     capabilities[capability.id] = {
       description: capability.description,
       audience: capability.audience,
-      ...(capability.inputAudience === undefined || Object.keys(capability.inputAudience).length === 0 ? {} : { inputAudience: capability.inputAudience }),
+      ...(capability.inputPropertyAudience === undefined || Object.keys(capability.inputPropertyAudience).length === 0 ? {} : { inputPropertyAudience: capability.inputPropertyAudience }),
       ...(capability.access === undefined ? {} : { access: capability.access }),
       ...(capability.input === undefined
         ? {}

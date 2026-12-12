@@ -95,7 +95,7 @@ func OpenSession[C any](app *Application[C], target string, appCtx C, options ..
 		capabilityIDs = append(capabilityIDs, cap.definition.id)
 		capabilities[cap.definition.id] = &servedInSession[C]{
 			capability:   cap,
-			hiddenFields: hiddenInputFields(cap.definition.inputAudience, target),
+			hiddenFields: hiddenInputFields(cap.definition.inputPropertyAudience, target),
 			availability: avail,
 		}
 	}

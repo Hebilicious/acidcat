@@ -200,7 +200,7 @@ fn aircon_catalog() -> Catalog {
             ..Capability::default()
         })
         .capability("aircon.schedule.set", Capability {
-            input_audience: [("hours".into(), strings(&["app", "cli", "api"]))].into(),
+            input_property_audience: [("hours".into(), strings(&["app", "cli", "api"]))].into(),
             description: "Turn the unit on at each given hour, on each given day. The default hour is 7.".into(),
             audience: controls.clone(),
             access: Some(json!("admin")),

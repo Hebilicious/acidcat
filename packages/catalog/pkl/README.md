@@ -76,4 +76,4 @@ A target with three aliases and a default:
 
 The root `moon run check` renders each `.pkl` catalog that has an `.acidcat.json` file beside it and compares the two. Thus it compares the output of `module.where` with [`../testdata/where.acidcat.json`](../testdata/where.acidcat.json), byte for byte. It also checks that each committed catalog file is in canonical form.
 
-Use `inputAudience { ["strict"] { "cli" } }` on a capability to let only the `cli` target supply the optional property `strict`. See [Input audience](../../../spec/catalog.md#input-audience).
+Use `inputPropertyAudience { ["strict"] { "cli" } }` on a capability to let only the `cli` target supply the optional property `strict`. See [Input property audience](../../../spec/catalog.md#input-property-audience).

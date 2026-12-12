@@ -682,7 +682,7 @@ impl<C: Send + Sync + 'static> Session<C> {
         }
         if capability
             .definition
-            .input_audience
+            .input_property_audience
             .iter()
             .any(|(field, targets)| {
                 input.get(field).is_some() && !targets.iter().any(|name| name == self.target())

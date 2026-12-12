@@ -43,8 +43,8 @@ type Capability struct {
 	// leaves it out. A hint for clients.
 	Idempotent *bool
 	// State describes a value that clients can observe.
-	State         Schema
-	InputAudience map[string][]string
+	State                 Schema
+	InputPropertyAudience map[string][]string
 }
 
 type Event struct {
@@ -320,15 +320,15 @@ func (c *Catalog) Validate() []string {
 		input := c.resolve(capability.Input)
 		properties, _ := input["properties"].(Schema)
 		required, _ := stringSlice(input["required"])
-		for _, field := range sortedKeys(capability.InputAudience) {
+		for _, field := range sortedKeys(capability.InputPropertyAudience) {
 			if _, exists := properties[field]; !exists || slices.Contains(required, field) {
-				problems = append(problems, fmt.Sprintf("%s inputAudience needs an optional property %s", id, field))
+				problems = append(problems, fmt.Sprintf("%s inputPropertyAudience needs an optional property %s", id, field))
 			}
-			targets := capability.InputAudience[field]
+			targets := capability.InputPropertyAudience[field]
 			if hasRepeat(targets) || slices.ContainsFunc(targets, func(target string) bool {
 				return !slices.Contains(capability.Audience, target)
 			}) {
-				problems = append(problems, fmt.Sprintf("%s inputAudience.%s must name distinct targets in the audience", id, field))
+				problems = append(problems, fmt.Sprintf("%s inputPropertyAudience.%s must name distinct targets in the audience", id, field))
 			}
 		}
 		schemas := []Schema{capability.Input, capability.Output, capability.State}
@@ -449,12 +449,12 @@ func (c *Catalog) Render() (string, error) {
 		if capability.Idempotent != nil {
 			out["idempotent"] = *capability.Idempotent
 		}
-		if len(capability.InputAudience) > 0 {
+		if len(capability.InputPropertyAudience) > 0 {
 			fields := map[string]any{}
-			for field, targets := range capability.InputAudience {
+			for field, targets := range capability.InputPropertyAudience {
 				fields[field] = orEmpty(targets)
 			}
-			out["inputAudience"] = fields
+			out["inputPropertyAudience"] = fields
 		}
 		capabilities[entry.name] = out
 	}

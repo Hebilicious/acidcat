@@ -58,4 +58,4 @@ Each library tests its example catalog, and all libraries share the test files i
 
 Follow the same steps and rules, and write the canonical form. In the new library's directory, add an example catalog in a new domain. Test the library's output against the example catalog and against the files in [`testdata/`](testdata).
 
-A capability can restrict an optional input property to some targets with [`inputAudience`](../../spec/catalog.md#input-audience).
+A capability can restrict an optional input property to some targets with [`inputPropertyAudience`](../../spec/catalog.md#input-property-audience).

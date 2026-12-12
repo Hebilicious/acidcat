@@ -355,7 +355,7 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
     expectEqual(memberOf(memberOf(memberOf(inspect?.inputSchema, "properties"), "file"), "format"), "acidcat-attachment", "attachment format in tools/list");
   });
 
-  await checks.run("a CLI-only input property is absent and rejected on MCP", "spec/catalog.md#input-audience", async (signal) => {
+  await checks.run("a CLI-only input property is absent and rejected on MCP", "spec/catalog.md#input-property-audience", async (signal) => {
     const { tools } = await mcp.listTools(undefined, { signal });
     const note = tools.find((tool) => tool.name === "fixture.note");
     expectEqual(Object.keys(note?.inputSchema.properties ?? {}), ["text"], "note input properties");

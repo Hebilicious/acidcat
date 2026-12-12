@@ -1,4 +1,4 @@
-module inputAudience {
+module inputPropertyAudience {
   pure def visible(restricted: bool, listed: bool): bool = not(restricted) or listed
   run unrestrictedTest = assert(visible(false, false))
   run hiddenTest = assert(not(visible(true, false)))

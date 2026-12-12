@@ -57,7 +57,7 @@ pub struct Capability {
     pub idempotent: Option<bool>,
     /// The schema of a value that clients can observe.
     pub state: Option<Schema>,
-    pub input_audience: BTreeMap<String, Vec<String>>,
+    pub input_property_audience: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -307,19 +307,19 @@ impl Catalog {
                 capability.input.as_ref(),
             ));
             let input = capability.input.as_ref().map(|schema| self.resolve(schema));
-            for (field, targets) in &capability.input_audience {
+            for (field, targets) in &capability.input_property_audience {
                 if !input.is_some_and(|schema| schema["properties"].get(field).is_some())
                     || input
                         .and_then(|schema| schema["required"].as_array())
                         .is_some_and(|required| required.iter().any(|name| name == field))
                 {
                     problems.push(format!(
-                        "{id} inputAudience needs an optional property {field}"
+                        "{id} inputPropertyAudience needs an optional property {field}"
                     ));
                 }
                 if has_repeat(targets) || targets.iter().any(|t| !capability.audience.contains(t)) {
                     problems.push(format!(
-                        "{id} inputAudience.{field} must name distinct targets in the audience"
+                        "{id} inputPropertyAudience.{field} must name distinct targets in the audience"
                     ));
                 }
             }
@@ -464,8 +464,11 @@ impl Catalog {
                 out.insert("idempotent".into(), json!(idempotent));
             }
             insert_some(&mut out, "state", capability.state.clone());
-            if !capability.input_audience.is_empty() {
-                out.insert("inputAudience".into(), json!(capability.input_audience));
+            if !capability.input_property_audience.is_empty() {
+                out.insert(
+                    "inputPropertyAudience".into(),
+                    json!(capability.input_property_audience),
+                );
             }
             capabilities.insert(id.clone(), Value::Object(out));
         }

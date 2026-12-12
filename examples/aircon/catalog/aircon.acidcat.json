@@ -720,7 +720,7 @@
       },
       "destructive": true,
       "idempotent": true,
-      "inputAudience": {
+      "inputPropertyAudience": {
         "hours": [
           "app",
           "cli",

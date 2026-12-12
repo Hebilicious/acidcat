@@ -1,4 +1,4 @@
-import { inputAudienceErrors, isJsonObject, ownMember, targetCatalog } from "@acid-cat/spec-ts";
+import { inputPropertyAudienceErrors, isJsonObject, ownMember, targetCatalog } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument, CatalogEvent, JsonObject } from "@acid-cat/spec-ts";
 
 export function perCatalog<T>(cache: WeakMap<CatalogDocument, T>, catalog: CatalogDocument, make: (catalog: CatalogDocument) => T): T {
@@ -81,7 +81,7 @@ export function catalogDocument(
   { types, capabilities, events }: Written,
 ): CatalogDocument {
   for (const [id, capability] of Object.entries(capabilities)) {
-    const errors = inputAudienceErrors(id, capability, types);
+    const errors = inputPropertyAudienceErrors(id, capability, types);
     if (errors.length > 0) throw new Error(errors.join("\n"));
   }
   return {

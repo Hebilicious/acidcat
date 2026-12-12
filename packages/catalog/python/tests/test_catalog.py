@@ -116,7 +116,7 @@ def _build_catalog(document: dict) -> Catalog:
             description=capability["description"],
             audience=capability.get("audience", ()),
             input=capability.get("input"),
-            input_audience=capability.get("inputAudience"),
+            input_property_audience=capability.get("inputPropertyAudience"),
             output=capability.get("output"),
             failures=capability.get("failures"),
             state=capability.get("state"),

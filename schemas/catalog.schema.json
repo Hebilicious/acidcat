@@ -227,7 +227,7 @@
         "input": {
           "$ref": "#/$defs/objectSchema"
         },
-        "inputAudience": {
+        "inputPropertyAudience": {
           "type": "object",
           "additionalProperties": {
             "type": "array",

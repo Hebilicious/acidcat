@@ -426,7 +426,7 @@ export const fixture = App.make({
       id: "fixture.note",
       description: "Return the input. The input schema is a $ref with a description beside it.",
       audience: ["cli", "mcp"],
-      inputAudience: { loud: ["cli"] },
+      inputPropertyAudience: { loud: ["cli"] },
       // Effect writes the description of a schema with an identifier into its type. The description of a suspended
       // schema stays beside the $ref.
       input: Schema.suspend(() => Note).annotate({ description: "The note." }),

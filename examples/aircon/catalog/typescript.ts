@@ -132,7 +132,7 @@ export function airconCatalog(): Catalog {
       ...setting("speed", fanSpeed),
     })
     .capability("aircon.schedule.set", {
-      inputAudience: { hours: ["app", "cli", "api"] },
+      inputPropertyAudience: { hours: ["app", "cli", "api"] },
       description: "Turn the unit on at each given hour, on each given day. The default hour is 7.",
       audience: controls,
       access: "admin",

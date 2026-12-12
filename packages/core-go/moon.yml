@@ -34,5 +34,5 @@ tasks:
       - "/test-support/check-mcp-skills.ts"
       - "/test-support/server-card-names.json"
       - "/test-support/http-refresh.json"
-      - "/test-support/input-audience.json"
+      - "/test-support/input-property-audience.json"
     toolchains: ["system"]

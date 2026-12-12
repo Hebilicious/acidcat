@@ -5,7 +5,7 @@ import type { AttachmentStore, ClientAttachments } from "@acid-cat/shared-ts/att
 import { isServedFrom } from "@acid-cat/shared-ts/forward";
 import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/shared-ts/handles";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
-import { AVAILABLE, CallFailureError, callFailure, inputAudienceFailure, isCallFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, sameAvailability, unavailable } from "@acid-cat/spec-ts";
+import { AVAILABLE, CallFailureError, callFailure, inputPropertyAudienceFailure, isCallFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, sameAvailability, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, ListedCapability, Outcome, Result } from "@acid-cat/spec-ts";
 
 import { catalogOf } from "./app.ts";
@@ -492,7 +492,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
     try {
       let prepared;
       try {
-        const refusal = inputAudienceFailure(entry.capability.inputAudience, options.target, input);
+        const refusal = inputPropertyAudienceFailure(entry.capability.inputPropertyAudience, options.target, input);
         if (refusal !== undefined) return refusal;
         prepared = await prepare();
       } catch (cause) {

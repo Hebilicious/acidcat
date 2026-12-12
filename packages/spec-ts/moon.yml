@@ -14,7 +14,7 @@ tasks:
     description: "Test outcomes, names, surfaces and catalog operations."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/*.json", "/schemas/catalog.schema.json", "/test-support/server-card-names.json", "/test-support/input-audience.json"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/*.json", "/schemas/catalog.schema.json", "/test-support/server-card-names.json", "/test-support/input-property-audience.json"]
 
   typecheck:
     description: "Type-check the sources and tests."

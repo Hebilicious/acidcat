@@ -535,8 +535,8 @@ func hiddenInputFields[T any](fields map[string]T, target string) []string {
 }
 
 func projectInput(entry map[string]any, target string, types map[string]map[string]any) {
-	fields, _ := entry["inputAudience"].(map[string]any)
-	delete(entry, "inputAudience")
+	fields, _ := entry["inputPropertyAudience"].(map[string]any)
+	delete(entry, "inputPropertyAudience")
 	hidden := hiddenInputFields(fields, target)
 	if len(hidden) > 0 {
 		schema, _ := entry["input"].(map[string]any)

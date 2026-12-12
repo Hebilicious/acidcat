@@ -784,7 +784,7 @@ pub fn fixture_forwarded_to(
                 "Return the input. The input schema is a $ref with a description beside it.",
             )
             .audience(["cli", "mcp"])
-            .input_audience("loud", ["cli"])
+            .input_property_audience("loud", ["cli"])
             .input::<NoteInput>()
             .output::<Note>()
             .run(|NoteInput(note), _| async move { Ok(note) }),

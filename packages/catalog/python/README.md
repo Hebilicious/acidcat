@@ -61,4 +61,4 @@ Run `moon run catalog-python:test`. The tests compare the library's output, byte
 
 The air-conditioner example writes its catalog with this library in [`examples/aircon/catalog/python.py`](../../../examples/aircon/catalog/python.py), and its test compares the output with the Pkl catalog. The root `moon run check` checks that each committed catalog file is in canonical form.
 
-Use `input_audience={"strict": ["cli"]}` on a capability to let only the `cli` target supply the optional property `strict`. See [Input audience](../../../spec/catalog.md#input-audience).
+Use `input_property_audience={"strict": ["cli"]}` on a capability to let only the `cli` target supply the optional property `strict`. See [Input property audience](../../../spec/catalog.md#input-property-audience).

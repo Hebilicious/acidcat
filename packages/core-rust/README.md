@@ -104,7 +104,7 @@ async fn main() {
 | Method | Use |
 | --- | --- |
 | `audience([...])` | The targets that can use the capability |
-| `input_audience("strict", ["cli"])` | Only the target `cli` sees and can send the optional input property `strict`. Other targets omit it. Use `Option<bool>` or a Serde default for the omitted field. |
+| `input_property_audience("strict", ["cli"])` | Only the target `cli` sees and can send the optional input property `strict`. Other targets omit it. Use `Option<bool>` or a Serde default for the omitted field. |
 | `input::<T>()` | The input type. Without it, the work gets `()` |
 | `output::<T>()` | The value type. Without it, the work returns `()` and the value is `null` |
 | `failures::<T>()` | An enum with `#[serde(tag = "_tag")]`. Each variant is one failure, and its name is the tag |

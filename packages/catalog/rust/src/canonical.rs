@@ -25,7 +25,7 @@ const CAPABILITY_ORDER: [&str; 11] = [
     "destructive",
     "idempotent",
     "state",
-    "inputAudience",
+    "inputPropertyAudience",
 ];
 const EVENT_ORDER: [&str; 5] = ["description", "audience", "access", "input", "payload"];
 

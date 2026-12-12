@@ -43,7 +43,7 @@ The full example, a music player, is [`examples/player.rs`](examples/player.rs).
 
 ## API
 
-- `input_audience: [("strict".into(), vec!["cli".into()])].into()` restricts the optional input property `strict` to the target `cli`. Other input properties keep the audience of the capability.
+- `input_property_audience: [("strict".into(), vec!["cli".into()])].into()` restricts the optional input property `strict` to the target `cli`. Other input properties keep the audience of the capability.
 - `event()` declares an [event](../../../spec/events.md). Clients subscribe to it and get its payload in each occurrence. A payload is an object, or a reference to a type that is an object.
 - `read_only`, `destructive` and `idempotent` are a capability's [hints](../../../spec/catalog.md#capabilities) for clients. `destructive` and `idempotent` are `Option<bool>`. A hint you leave out is not in the catalog.
 - `r#where(&item)` writes the schema of the input property `where` from an item schema, as [filters](../../../spec/extensions/filters.md) tells: one filter schema for each filterable field. The item schema, and each of its properties, can reference a type that you declared before. When the item schema has no filterable field, `validate()` and `render()` report it.

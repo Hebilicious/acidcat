@@ -23,7 +23,7 @@ export const ESCAPES: { readonly [character: string]: string } = {
   "\t": "\\t",
 };
 
-export const CAPABILITY_METADATA_MEMBERS = new Set(["description", "audience", "inputAudience", "access", "readOnly", "destructive", "idempotent"]);
+export const CAPABILITY_METADATA_MEMBERS = new Set(["description", "audience", "inputPropertyAudience", "access", "readOnly", "destructive", "idempotent"]);
 
 export const typeName = (schema: JsonObject): string | undefined => (typeof schema.type === "string" ? schema.type : undefined);
 
@@ -156,7 +156,7 @@ export function failureSets(declarations: readonly Declaration[], unique: (base:
 
 export interface MetadataRenderers {
   readonly access: (value: unknown) => string;
-  readonly inputAudience: (field: string, targets: readonly string[]) => string;
+  readonly inputPropertyAudience: (field: string, targets: readonly string[]) => string;
   readonly audience: (targets: readonly string[]) => string;
   readonly readOnly: () => string;
   readonly destructive: (value: boolean) => string;
@@ -169,9 +169,9 @@ export function collectMetadataCalls(id: string, core: string, metadata: JsonObj
     if (!CAPABILITY_METADATA_MEMBERS.has(key)) throw new GenerateError(`${id}: acid-cat generate --core ${core} cannot write the member ${key}`);
     if (key === "access") calls.push(render.access(value));
     if (key === "audience" && Array.isArray(value) && value.length > 0) calls.push(render.audience(value.map(String)));
-    if (key === "inputAudience" && isJsonObject(value)) {
+    if (key === "inputPropertyAudience" && isJsonObject(value)) {
       for (const [field, targets] of Object.entries(value)) {
-        if (Array.isArray(targets)) calls.push(render.inputAudience(field, targets.map(String)));
+        if (Array.isArray(targets)) calls.push(render.inputPropertyAudience(field, targets.map(String)));
       }
     }
     if (key === "readOnly" && value === true) calls.push(render.readOnly());

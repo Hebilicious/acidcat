@@ -26,4 +26,4 @@ The two TypeScript cores share the MCP metadata handler and challenge builder in
 
 The two TypeScript cores use `authorization` to evaluate access and run guards. Each session owns its cache.
 
-When the cores write the catalog, `catalogDocument` checks that each `inputAudience` entry names an optional input property and lists distinct targets of the capability.
+When the cores write the catalog, `catalogDocument` checks that each `inputPropertyAudience` entry names an optional input property and lists distinct targets of the capability.

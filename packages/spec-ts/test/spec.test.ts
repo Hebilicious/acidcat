@@ -11,7 +11,7 @@ import {
   corsAllowHeaders,
   mergeVaryHeader,
   ownMember,
-  inputAudienceFailure,
+  inputPropertyAudienceFailure,
   resolveType,
   typesUsedBy,
   decodePollCursor,
@@ -117,20 +117,20 @@ test("a value of a tool with no output schema has no structured content", () => 
   assert.deepEqual(mcpToolResult(ok(null), false), { content: [{ type: "text", text: "null" }] });
 });
 
-test("the model of input audiences agrees with discovery and calls", () => {
-  const cases: unknown = JSON.parse(readFileSync(new URL("../../../test-support/input-audience.json", import.meta.url), "utf8"));
+test("the model of input property audiences agrees with discovery and calls", () => {
+  const cases: unknown = JSON.parse(readFileSync(new URL("../../../test-support/input-property-audience.json", import.meta.url), "utf8"));
   assert.ok(Array.isArray(cases) && cases.length > 0);
   for (const row of cases) {
     assert.ok(isJsonObject(row) && typeof row.restricted === "boolean" && typeof row.listed === "boolean" && typeof row.visible === "boolean");
-    const inputAudience = row.restricted ? { strict: row.listed ? ["cli"] : [] } : undefined;
+    const inputPropertyAudience = row.restricted ? { strict: row.listed ? ["cli"] : [] } : undefined;
     const input = { type: "object", properties: { strict: { type: "boolean", default: false } } };
-    const check = { description: "Check a file.", audience: ["cli"], input: { $ref: "#/$defs/Input" }, ...(inputAudience === undefined ? {} : { inputAudience }) };
+    const check = { description: "Check a file.", audience: ["cli"], input: { $ref: "#/$defs/Input" }, ...(inputPropertyAudience === undefined ? {} : { inputPropertyAudience }) };
     const catalog = targetCatalog({ acidcat: "0.1", targets: { cli: { surfaces: ["cli"] } }, $defs: { Input: input }, capabilities: { "file.check": check } }, "cli");
     const projected = catalog.capabilities["file.check"];
     assert.ok(projected?.input !== undefined);
-    assert.equal(projected.inputAudience, undefined);
+    assert.equal(projected.inputPropertyAudience, undefined);
     assert.deepEqual(bundle(projected.input, catalog.$defs ?? {}), row.visible ? input : { type: "object", properties: {} });
-    assert.equal(inputAudienceFailure(inputAudience, "cli", { strict: false })?.kind, row.visible ? undefined : "invalid-input");
+    assert.equal(inputPropertyAudienceFailure(inputPropertyAudience, "cli", { strict: false })?.kind, row.visible ? undefined : "invalid-input");
   }
 });
 

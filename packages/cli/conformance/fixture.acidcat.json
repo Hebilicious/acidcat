@@ -582,7 +582,7 @@
       "output": {
         "$ref": "#/$defs/Note"
       },
-      "inputAudience": {
+      "inputPropertyAudience": {
         "loud": [
           "cli"
         ]

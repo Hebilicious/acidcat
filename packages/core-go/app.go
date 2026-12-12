@@ -107,26 +107,26 @@ type erasedRun[C any] func(ctx context.Context, input any, context C, target str
 type erasedSubscribe[C any] func(ctx context.Context, input any, sub *Subscription[C]) (eventSource, *CallFailure)
 
 type CapabilityDefinition[C any] struct {
-	access            any
-	id                string
-	description       string
-	audience          []string
-	inputAudience     map[string][]string
-	readOnly          bool
-	destructive       *bool
-	idempotent        *bool
-	finishAfterCancel bool
-	input             map[string]any
-	output            map[string]any
-	failures          map[string]map[string]any
-	types             derivedTypeSlots
-	problems          []string
-	availability      func(C) *Watcher[Availability]
-	stateSchema       map[string]any
-	stateSource       func(C) stateSource
-	derived           derivedFlags
-	run               erasedRun[C]
-	forward           func(C) Provider
+	access                any
+	id                    string
+	description           string
+	audience              []string
+	inputPropertyAudience map[string][]string
+	readOnly              bool
+	destructive           *bool
+	idempotent            *bool
+	finishAfterCancel     bool
+	input                 map[string]any
+	output                map[string]any
+	failures              map[string]map[string]any
+	types                 derivedTypeSlots
+	problems              []string
+	availability          func(C) *Watcher[Availability]
+	stateSchema           map[string]any
+	stateSource           func(C) stateSource
+	derived               derivedFlags
+	run                   erasedRun[C]
+	forward               func(C) Provider
 }
 
 func (d *CapabilityDefinition[C]) ID() string {
@@ -215,11 +215,11 @@ func (c *Capability[C, I, O, F]) Audience(targets ...string) *Capability[C, I, O
 	return c
 }
 
-func (c *Capability[C, I, O, F]) InputAudience(field string, targets ...string) *Capability[C, I, O, F] {
-	if c.def.inputAudience == nil {
-		c.def.inputAudience = map[string][]string{}
+func (c *Capability[C, I, O, F]) InputPropertyAudience(field string, targets ...string) *Capability[C, I, O, F] {
+	if c.def.inputPropertyAudience == nil {
+		c.def.inputPropertyAudience = map[string][]string{}
 	}
-	c.def.inputAudience[field] = slices.Clone(targets)
+	c.def.inputPropertyAudience[field] = slices.Clone(targets)
 	return c
 }
 
@@ -823,7 +823,7 @@ func (a *App[C]) Build() (*Application[C], error) {
 	for i, c := range a.capabilities {
 		copied := *c
 		copied.input = DeepCopyMap(c.input)
-		copied.inputAudience = maps.Clone(c.inputAudience)
+		copied.inputPropertyAudience = maps.Clone(c.inputPropertyAudience)
 		copied.output = DeepCopyMap(c.output)
 		copied.stateSchema = DeepCopyMap(c.stateSchema)
 		copied.failures = make(map[string]map[string]any, len(c.failures))
@@ -912,17 +912,17 @@ func (a *App[C]) Build() (*Application[C], error) {
 			failures[tag] = s
 		}
 		doc.Capability(c.id, catalog.Capability{
-			Description:   c.description,
-			Audience:      c.audience,
-			InputAudience: c.inputAudience,
-			Access:        c.access,
-			Input:         c.input,
-			Output:        c.output,
-			Failures:      failures,
-			ReadOnly:      c.readOnly,
-			Destructive:   c.destructive,
-			Idempotent:    c.idempotent,
-			State:         c.stateSchema,
+			Description:           c.description,
+			Audience:              c.audience,
+			InputPropertyAudience: c.inputPropertyAudience,
+			Access:                c.access,
+			Input:                 c.input,
+			Output:                c.output,
+			Failures:              failures,
+			ReadOnly:              c.readOnly,
+			Destructive:           c.destructive,
+			Idempotent:            c.idempotent,
+			State:                 c.stateSchema,
 		})
 	}
 	for _, e := range evs {

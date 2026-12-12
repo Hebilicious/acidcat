@@ -352,8 +352,8 @@ func TestAccessModel(t *testing.T) {
 	}
 }
 
-func TestInputAudienceModel(t *testing.T) {
-	data, err := os.ReadFile("../../test-support/input-audience.json")
+func TestInputPropertyAudienceModel(t *testing.T) {
+	data, err := os.ReadFile("../../test-support/input-property-audience.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestInputAudienceModel(t *testing.T) {
 			if item.Listed {
 				targets = append(targets, "mcp")
 			}
-			check.InputAudience("strict", targets...)
+			check.InputPropertyAudience("strict", targets...)
 		}
 		app, err := NewApp[struct{}]().Target("cli", "cli").Target("mcp", "mcp").
 			Capability(check.Run(func(_ context.Context, in request, _ *Call[struct{}, NoFailure]) (bool, error) {

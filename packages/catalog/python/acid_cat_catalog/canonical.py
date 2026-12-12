@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 _CATALOG_ORDER = ["acidcat", "title", "description", "targets", "scopes", "$defs", "capabilities", "events"]
 _TARGET_ORDER = ["surfaces", "description", "options"]
-_CAPABILITY_ORDER = ["description", "audience", "access", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state", "inputAudience"]
+_CAPABILITY_ORDER = ["description", "audience", "access", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state", "inputPropertyAudience"]
 _EVENT_ORDER = ["description", "audience", "access", "input", "payload"]
 
 # ECMAScript reads each JSON number as a 64-bit float, which holds every integer up to 2^53 exactly.

@@ -849,22 +849,25 @@ fn websocket_protocol_framing_and_header_merging_are_transport_agnostic() {
 }
 
 #[test]
-fn input_audience() {
+fn input_property_audience() {
     #[derive(Deserialize)]
     struct Case {
         restricted: bool,
         listed: bool,
         visible: bool,
     }
-    let cases: Vec<Case> =
-        serde_json::from_str(include_str!("../../../test-support/input-audience.json")).unwrap();
+    let cases: Vec<Case> = serde_json::from_str(include_str!(
+        "../../../test-support/input-property-audience.json"
+    ))
+    .unwrap();
     run_async(async {
         for case in cases {
             let mut check = Capability::new("project.check", "Check a project.")
                 .audience(["cli", "app"])
                 .input_schema::<Value>(json!({"$ref": "#/$defs/Request"}));
             if case.restricted {
-                check = check.input_audience("strict", if case.listed { ["app"] } else { ["cli"] });
+                check = check
+                    .input_property_audience("strict", if case.listed { ["app"] } else { ["cli"] });
             }
             let app = App::new()
                 .target("cli", ["cli"])

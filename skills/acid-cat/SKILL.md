@@ -68,7 +68,7 @@ A core in another language follows the specification and passes `acid-cat confor
 
 ## Add a capability
 
-1. Add it to the source of the catalog: id, description, audience, input, output, failures, `readOnly`, `destructive`, `idempotent`, `state`. Use `inputAudience` to restrict an optional top-level input property to a subset of the audience. For example, `"inputAudience": { "strict": ["cli"] }` hides `strict` from MCP and rejects calls that supply it there. Handle its absence.
+1. Add it to the source of the catalog: id, description, audience, input, output, failures, `readOnly`, `destructive`, `idempotent`, `state`. Use `inputPropertyAudience` to restrict an optional top-level input property to a subset of the audience. For example, `"inputPropertyAudience": { "strict": ["cli"] }` hides `strict` from MCP and rejects calls that supply it there. Handle its absence.
 2. Implement it in the core. See [references/cores.md](references/cores.md) for each core.
 3. Write the JSON of the catalog again, and run `acid-cat check --strict <catalog>`. Run `acid-cat generate` again for each program that generates its declarations.
 4. Run the tests of the application, and `acid-cat conform` for each surface that the application serves.

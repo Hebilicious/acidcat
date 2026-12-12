@@ -1,5 +1,5 @@
 import type { Authorization } from "@acid-cat/shared-ts/access";
-import type { Access, InputAudience } from "@acid-cat/spec-ts";
+import type { Access, InputPropertyAudience } from "@acid-cat/spec-ts";
 import { canonicalText } from "@acid-cat/catalog";
 import type { CallAttachments } from "@acid-cat/shared-ts/attachments";
 import { aliasOf, catalogDocument, moveDefinitions, perCatalog } from "@acid-cat/shared-ts/catalog";
@@ -50,7 +50,7 @@ export interface CapabilityParts<Context, Value, Failures, State, Id extends str
   readonly description: string;
   /** The targets that can use the capability. With no audience, no target can use it. */
   readonly audience: readonly string[];
-  readonly inputAudience?: InputAudience | undefined;
+  readonly inputPropertyAudience?: InputPropertyAudience | undefined;
   readonly access?: Access | undefined;
   readonly readOnly?: boolean | undefined;
   /** `true` when a call can delete or overwrite something that a client can see, `false` when a call only adds. */
@@ -108,7 +108,7 @@ export interface AnyCapability<Context = never> {
   readonly id: string;
   readonly description: string;
   readonly audience: readonly string[];
-  readonly inputAudience?: InputAudience | undefined;
+  readonly inputPropertyAudience?: InputPropertyAudience | undefined;
   readonly access?: Access | undefined;
   readonly readOnly?: boolean | undefined;
   readonly destructive?: boolean | undefined;
@@ -453,7 +453,7 @@ function write(app: App<never>, toJsonSchema: ToJsonSchema | undefined): Catalog
     capabilities[capability.id] = {
       description: capability.description,
       audience: capability.audience,
-      ...(capability.inputAudience === undefined || Object.keys(capability.inputAudience).length === 0 ? {} : { inputAudience: capability.inputAudience }),
+      ...(capability.inputPropertyAudience === undefined || Object.keys(capability.inputPropertyAudience).length === 0 ? {} : { inputPropertyAudience: capability.inputPropertyAudience }),
       ...(capability.access === undefined ? {} : { access: capability.access }),
       ...(capability.input === undefined ? {} : { input: objectInput(toJson(capability.input, "input", capability.id), types) }),
       ...(capability.output === undefined ? {} : { output: toJson(capability.output, "output", capability.id) }),
