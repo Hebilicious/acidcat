@@ -1,5 +1,5 @@
 import { canonicalText } from "@acid-cat/catalog";
-import { accessScopes, isAccess, bundle, cliAliases, eventSchemasOf, mcpHeaderErrors, mcpOptionsErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
+import { accessScopes, isAccess, isOutputViews, viewErrors, bundle, cliAliases, eventSchemasOf, mcpHeaderErrors, mcpOptionsErrors, REFERENCE, resolveType, schemasOf, targetCatalog, visitObjects } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument as Catalog, CatalogEvent } from "@acid-cat/spec-ts";
 import { Result, Schema, SchemaIssue, SchemaRepresentation } from "effect";
 import type { JsonSchema } from "effect";
@@ -20,9 +20,9 @@ export interface Report {
 const KNOWN_MEMBERS = {
   catalog: ["acidcat", "title", "description", "targets", "scopes", "$defs", "capabilities", "events"],
   target: ["surfaces", "description", "options"],
-  capability: ["description", "audience", "access", "input", "output", "failures", "readOnly", "destructive", "idempotent", "state"],
+  capability: ["description", "audience", "access", "input", "output", "views", "failures", "readOnly", "destructive", "idempotent", "state"],
   event: ["description", "audience", "access", "input", "payload"],
-  cliOptions: ["aliases", "default"],
+  cliOptions: ["aliases", "default", "preferredViews"],
   mcpOptions: ["skills"],
 };
 
@@ -42,6 +42,7 @@ const isCapability = (value: unknown): value is CatalogCapability =>
   optional(value, "audience", isStringArray) &&
   optional(value, "input", isObject) &&
   optional(value, "output", isObject) &&
+  optional(value, "views", isOutputViews) &&
   optional(value, "state", isObject) &&
   optional(value, "failures", (failures) => isRecordOf(failures, isObject)) &&
   optional(value, "readOnly", isBoolean) &&
@@ -128,6 +129,7 @@ function ruleErrors(catalog: Catalog): string[] {
       }
     }
   }
+  errors.push(...viewErrors(catalog));
   for (const [name, target] of Object.entries(catalog.targets)) errors.push(...cliAliases(catalog, name).errors, ...mcpOptionsErrors(name, target));
   return errors;
 }

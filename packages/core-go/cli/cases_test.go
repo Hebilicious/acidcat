@@ -587,3 +587,59 @@ func TestGenericLayout(t *testing.T) {
 		t.Fatalf("unexpected color: %q", colored.Error("x"))
 	}
 }
+
+func TestOutputViews(t *testing.T) {
+	data, err := os.ReadFile("../../../test-support/output-views.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Request, Selected string
+		First, Second     bool
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	views := map[string]any{
+		"first":  map[string]any{"select": "/a~1b~0c", "contentMediaType": "text/plain"},
+		"second": map[string]any{"select": "/second", "contentMediaType": "text/plain"},
+	}
+	for _, c := range cases {
+		report := map[string]any{}
+		if c.First {
+			report["a/b~c"] = ""
+		}
+		if c.Second {
+			report["second"] = "two"
+		}
+		var args []string
+		switch c.Request {
+		case "auto":
+		case "json":
+			args = []string{"--json"}
+		default:
+			args = []string{"--view", c.Request}
+		}
+		p := printer{}
+		_, failure := p.viewArgs(map[string]any{"views": views}, args)
+		var value any
+		var media string
+		if failure == nil {
+			value, media, failure = p.choice.project(views, []any{"first", "second"}, report)
+		}
+		if c.Selected == "error" {
+			if failure == nil || failure.Kind != acidcat.KindInvalidInput {
+				t.Errorf("%+v: expected invalid-input, got %v", c, failure)
+			}
+			continue
+		}
+		want := map[string]any{"first": "", "second": "two", "full": report}[c.Selected]
+		wantMedia := "text/plain"
+		if c.Selected == "full" {
+			wantMedia = "application/json"
+		}
+		if failure != nil || media != wantMedia || !reflect.DeepEqual(value, want) {
+			t.Errorf("%+v: got %v (%s), failure %v", c, value, media, failure)
+		}
+	}
+}

@@ -297,12 +297,16 @@ func RunCLI[C any](
 
 	useColor := options.Color != nil && *options.Color
 	usePretty := options.Pretty != nil && *options.Pretty
+	declared := objectAt(objectAt(catalog, "targets"), target)
+	cliOptions := objectAt(objectAt(declared, "options"), "cli")
 	p := &printer{
-		form:    form,
-		catalog: catalog,
-		formats: formats,
-		ui:      NewCLIUI(useColor),
-		pretty:  usePretty,
+		preferences: objectAt(cliOptions, "preferredViews"),
+		choice:      viewChoice{json: options.Output != nil && slices.Contains(beforeStop(programArguments(args)), "--json")},
+		form:        form,
+		catalog:     catalog,
+		formats:     formats,
+		ui:          NewCLIUI(useColor),
+		pretty:      usePretty,
 	}
 
 	schemaOf := func(entry map[string]any) map[string]any {
@@ -419,6 +423,12 @@ func RunCLI[C any](
 				if kind := p.outputKind(id); kind.Kind == OutputKindDocument {
 					item["mediaType"] = kind.MediaType
 				}
+				if views, exists := entry["views"]; exists {
+					item["views"] = views
+				}
+				if order, exists := p.preferences[id]; exists {
+					item["preferredViews"] = order
+				}
 				if usages := aliasUsages(aliasCapability, id); len(usages) > 0 {
 					item["aliases"] = usages
 				}
@@ -455,9 +465,13 @@ func RunCLI[C any](
 				cf := acidcat.NewCallFailure(acidcat.KindUnknownCapability, fmt.Sprintf("There is no capability %s.", id))
 				return p.callFailure(ioCfg, cf), nil
 			}
+			inputArgs, cf := p.viewArgs(capabilityEntry(id), effectiveArgs[2:])
+			if cf != nil {
+				return p.callFailure(ioCfg, cf), nil
+			}
 			var givenArg *string
-			if len(effectiveArgs) >= 3 {
-				s := effectiveArgs[2]
+			if len(inputArgs) > 0 {
+				s := inputArgs[0]
 				givenArg = &s
 			}
 			text, uErr := jsonText(givenArg, ioCfg)
@@ -487,7 +501,15 @@ func RunCLI[C any](
 			return 0, newUsageError(fmt.Sprintf("There is no command %s.", strings.Join(unknownCmd, " ")), ExitUnknownCapability)
 		}
 		if aliasMatch != nil {
-			return runAlias(provider, p, catalog, aliasMatch, options.Name, effectiveArgs[aliasWords:], ioCfg, uploadAttachment)
+			rest := effectiveArgs[aliasWords:]
+			if aliasMatch.kind == aliasCapability {
+				var cf *acidcat.CallFailure
+				rest, cf = p.viewArgs(capabilityEntry(aliasMatch.id), rest)
+				if cf != nil {
+					return p.callFailure(ioCfg, cf), nil
+				}
+			}
+			return runAlias(provider, p, catalog, aliasMatch, options.Name, rest, ioCfg, uploadAttachment)
 		}
 
 		var matched *commandEntry
@@ -530,7 +552,10 @@ func RunCLI[C any](
 		if schema == nil {
 			schema = map[string]any{"type": "object"}
 		}
-		flags := effectiveArgs[len(matched.path):]
+		flags, cf := p.viewArgs(entry, effectiveArgs[len(matched.path):])
+		if cf != nil {
+			return p.callFailure(ioCfg, cf), nil
+		}
 		if isHelp(flags) {
 			ioCfg.Stdout(helpText(usageOf(matched.id), descriptionOf(entry), schema))
 			return ExitValue, nil
@@ -827,11 +852,13 @@ func followEvent(
 }
 
 type printer struct {
-	form    OutputForm
-	catalog map[string]any
-	formats *CLIFormats
-	ui      *CLIUI
-	pretty  bool
+	preferences map[string]any
+	choice      viewChoice
+	form        OutputForm
+	catalog     map[string]any
+	formats     *CLIFormats
+	ui          *CLIUI
+	pretty      bool
 }
 
 func (p *printer) json(v any) string {
@@ -867,6 +894,29 @@ func (p *printer) outputKind(id string) OutputKind {
 }
 
 func (p *printer) outcome(ioCfg *CLIIO, id string, outcome acidcat.Outcome) int {
+	entry := objectAt(objectAt(p.catalog, "capabilities"), id)
+	if views, ok := entry["views"].(map[string]any); ok {
+		order, _ := p.preferences[id].([]any)
+		projecting := p.choice.name != "" || !p.choice.json && len(order) > 0
+		if outcome.Kind == acidcat.OutcomeFailure && projecting {
+			ioCfg.Stderr(p.json(outcome.Failure))
+			return ExitFailure
+		}
+		if outcome.Kind == acidcat.OutcomeValue && (p.choice.json || projecting) {
+			value, media, cf := p.choice.project(views, order, outcome.Value)
+			if cf != nil {
+				return p.callFailure(ioCfg, cf)
+			}
+			if media == "application/json" {
+				ioCfg.Stdout(p.json(value))
+			} else if text, ok := value.(string); ok {
+				ioCfg.Write(text)
+			} else {
+				return p.callFailure(ioCfg, acidcat.NewCallFailure(acidcat.KindInternal, "The selected view is not text."))
+			}
+			return ExitValue
+		}
+	}
 	w := WrittenOf(outcome, p.outputKind(id))
 	if w == WrittenNothing {
 		return ExitValue

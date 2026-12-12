@@ -264,6 +264,7 @@ pub struct Capability<C, I = (), O = (), F = NoFailure, X = NoInput> {
     finish_after_cancel: bool,
     input: Option<Value>,
     output: Option<Value>,
+    views: Option<Value>,
     failures: Vec<(String, Value)>,
     types: Map<String, Value>,
     problems: Vec<String>,
@@ -287,6 +288,7 @@ impl<C> Capability<C> {
             finish_after_cancel: false,
             input: None,
             output: None,
+            views: None,
             failures: Vec::new(),
             types: Map::new(),
             problems: Vec::new(),
@@ -312,6 +314,7 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
             finish_after_cancel: self.finish_after_cancel,
             input: self.input,
             output: self.output,
+            views: self.views,
             failures: self.failures,
             types: self.types,
             problems: self.problems,
@@ -451,6 +454,11 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
         self.retype()
     }
 
+    pub fn views(mut self, views: Value) -> Self {
+        self.views = Some(views);
+        self
+    }
+
     /// The type of the value. Its schema is the output schema of the capability.
     pub fn output<T: JsonSchema + Serialize>(mut self) -> Capability<C, I, T, F, X> {
         let (schema, types) = schema_of::<T>();
@@ -553,6 +561,7 @@ where
             finish_after_cancel: self.finish_after_cancel,
             input: self.input,
             output: self.output,
+            views: self.views,
             failures: self.failures,
             types: self.types,
             problems: self.problems,
@@ -605,6 +614,7 @@ pub struct CapabilityDefinition<C, X = NoInput, O = (), F = NoFailure> {
     pub(crate) finish_after_cancel: bool,
     pub(crate) input: Option<Value>,
     pub(crate) output: Option<Value>,
+    views: Option<Value>,
     pub(crate) failures: Vec<(String, Value)>,
     types: Map<String, Value>,
     problems: Vec<String>,
@@ -642,6 +652,7 @@ impl<C, X, O, F> CapabilityDefinition<C, X, O, F> {
             finish_after_cancel: self.finish_after_cancel,
             input: self.input,
             output: self.output,
+            views: self.views,
             failures: self.failures,
             types: self.types,
             problems: self.problems,
@@ -1220,6 +1231,7 @@ impl<C: Send + Sync + 'static> App<C> {
                     access: capability.access.clone(),
                     input: capability.input.clone(),
                     output: capability.output.clone(),
+                    views: capability.views.clone(),
                     failures: capability.failures.clone(),
                     read_only: capability.read_only,
                     destructive: capability.destructive,

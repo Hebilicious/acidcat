@@ -614,6 +614,10 @@ importers:
         version: 7.0.2
 
   packages/catalog/typescript:
+    dependencies:
+      '@acid-cat/spec-ts':
+        specifier: workspace:*
+        version: link:../../spec-ts
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

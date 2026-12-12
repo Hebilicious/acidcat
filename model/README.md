@@ -64,6 +64,10 @@ The case tests:
 | [`cli-output-properties.qnt`](cli-output-properties.qnt), [`cli-alias-properties.qnt`](cli-alias-properties.qnt) | [Properties](#properties). | |
 | [`cli-output-cases.qnt`](cli-output-cases.qnt), [`cli-alias-cases.qnt`](cli-alias-cases.qnt), [`cli-filter-cases.qnt`](cli-filter-cases.qnt) | The bounded domains of the [cases](#cases). | |
 
+### Output views
+
+[output-views.qnt](output-views.qnt) specifies the choice between a named view, the first available preference and the complete JSON value. The [shared cases](../test-support/output-views.json) exercise each core’s selection rules.
+
 ### Output flags and the automatic form
 
 The rules of `cli-output.qnt` that a core must match exactly:

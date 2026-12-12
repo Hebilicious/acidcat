@@ -156,6 +156,7 @@ class Catalog:
         idempotent: bool | None = None,
         state: Schema | None = None,
         access: str | Schema | None = None,
+        views: Mapping[str, Mapping[str, str]] | None = None,
     ) -> Catalog:
         """Declare a capability. A capability with no audience reaches no target."""
         if id in self._capabilities:
@@ -165,6 +166,7 @@ class Catalog:
             "audience": list(audience), "access": access,
             "input": input,
             "output": output,
+            "views": dict(views) if views is not None else None,
             "failures": dict(failures) if failures else None,
             "readOnly": read_only,
             "destructive": destructive,
@@ -215,6 +217,7 @@ class Catalog:
             }
             problems += self._schema_problems(id, schemas)
             problems += self._entry_problems(id, capability)
+            problems += self._view_problems(id, capability)
             for schema in schemas.values():
                 if schema is not None:
                     problems += [f"{id} {problem}" for problem in self._reference_problems(schema)]
@@ -228,6 +231,73 @@ class Catalog:
             for schema in (event["input"], event["payload"]):
                 if schema is not None:
                     problems += [f"{id} {problem}" for problem in self._reference_problems(schema)]
+        for name, target in self._targets.items():
+            problems += self._preference_problems(name, target)
+        return problems
+
+    def _view_problems(self, id: str, capability: dict[str, Any]) -> list[str]:
+        views = capability.get("views")
+        if views is None:
+            return []
+        if not isinstance(views, dict) or not views:
+            return [f"{id} has invalid views"]
+        problems = []
+        for name, view in views.items():
+            where = f"{id} view {name}"
+            if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+                problems.append(f"{where} is invalid")
+            if not isinstance(view, dict) or set(view) != {"select", "contentMediaType"}:
+                problems.append(f"{id} has invalid views")
+                continue
+            pointer = view["select"]
+            if not isinstance(pointer, str) or not re.fullmatch(r"(/([^~/]|~[01])*)*", pointer):
+                problems.append(f"{where} has an invalid pointer")
+                continue
+            schema = self._selected_schema(capability.get("output"), pointer)
+            if schema is None:
+                problems.append(f"{where} selects an unknown path")
+                continue
+            media = view["contentMediaType"]
+            values = schema.get("enum")
+            strings = schema.get("type") == "string" or ("type" not in schema and isinstance(values, list) and values and all(isinstance(v, str) for v in values))
+            if media != "application/json" and not (strings and isinstance(media, str) and re.fullmatch(r"text/[A-Za-z0-9!#$%&'*+.^_`|~-]+", media)):
+                problems.append(f"{where} has an incompatible media type")
+        return problems
+
+    def _selected_schema(self, schema: Schema | None, pointer: str) -> Schema | None:
+        for token in [*pointer.split("/")[1:], None]:
+            seen = set()
+            while isinstance(schema, dict) and "$ref" in schema:
+                if id(schema) in seen:
+                    return None
+                seen.add(id(schema))
+                schema = self._resolve(schema)
+            if not isinstance(schema, dict):
+                return None
+            if token is None:
+                return schema
+            if schema.get("type") == "array":
+                if len(token) > 16 or not re.fullmatch(r"0|[1-9][0-9]*", token) or int(token) >= min(2**53, schema.get("maxItems", 2**53)):
+                    return None
+                schema = schema.get("items")
+            else:
+                schema = schema.get("properties", {}).get(token.replace("~1", "/").replace("~0", "~"))
+        return None
+
+    def _preference_problems(self, name: str, target: dict[str, Any]) -> list[str]:
+        cli = (target.get("options") or {}).get("cli")
+        if not isinstance(cli, dict) or "preferredViews" not in cli:
+            return []
+        preferences = cli["preferredViews"]
+        if not isinstance(preferences, dict):
+            return [f"target {name} has invalid preferredViews"]
+        problems = []
+        for id, names in preferences.items():
+            cap = self._capabilities.get(id, {})
+            if ("cli" not in target["surfaces"] or name not in cap.get("audience", []) or not isinstance(names, list)
+                    or not names or not all(isinstance(n, str) and n in (cap.get("views") or {}) for n in names)
+                    or len(set(names)) != len(names)):
+                problems.append(f"target {name} has invalid preferredViews for {id}")
         return problems
 
     def _entry_problems(self, id: str, entry: dict[str, Any]) -> list[str]:

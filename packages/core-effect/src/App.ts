@@ -1,5 +1,6 @@
 import type { Authorization } from "@acid-cat/shared-ts/access";
 import { canonicalText } from "@acid-cat/catalog";
+import type { CliSettings } from "@acid-cat/shared-ts/catalog";
 import { aliasOf, catalogDocument, moveDefinitions } from "@acid-cat/shared-ts/catalog";
 import { undeclared } from "@acid-cat/shared-ts/forward";
 import type { Skills } from "@acid-cat/shared-ts/skills";
@@ -106,8 +107,7 @@ export interface Target {
   readonly surfaces: readonly string[];
   readonly description?: string | undefined;
   readonly options?: JsonObject | undefined;
-  /** The aliases of the command line. The catalog writes them in `options.cli`. */
-  readonly cli?: { readonly aliases: { readonly [name: string]: Alias } } | undefined;
+  readonly cli?: CliSettings<Alias> | undefined;
 }
 
 export interface App<R = never> extends Authorization<Context.Context<R>> {
@@ -224,6 +224,7 @@ function write(app: App<unknown>): CatalogDocument {
         ? {}
         : { input: objectInput(inputSchema(capability.input, toJson(capability.input, capability.id)), types) }),
       ...(capability.output === undefined ? {} : { output: toJson(capability.output, capability.id) }),
+      ...(capability.views === undefined ? {} : { views: capability.views }),
       ...(Object.keys(failures).length === 0 ? {} : { failures }),
       ...(capability.readOnly === true ? { readOnly: true } : {}),
       ...(capability.destructive === undefined ? {} : { destructive: capability.destructive }),

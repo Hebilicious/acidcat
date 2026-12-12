@@ -111,6 +111,12 @@ Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-know
 
 - Attachment flags: a top-level string property (or array item) with `"format": "acidcat-attachment"` shows `<file>` in `usage` and binds a local file path or raw binary `-` (`name: "stdin"`, `mediaType: "application/octet-stream"`) before calling the capability (or streams to `POST {base}/attachments` when forwarding). Unreadable files exit with code 3 and empty stdout. On MCP (HTTP and stdio), enabling `attachments` serves `attachment://<handle>` through `resources/read` (UTF-8 `text` for text/JSON/XML media types, base64 `blob` for binary, capped at `maximumReadBytes` defaulting to 16 MiB).
 
+### Output views
+
+For a formatter that returns `{changed, text?}`, declare `"views": {"source": {"select": "/text", "contentMediaType": "text/plain"}}` on the capability. Set `"preferredViews": {"editor.format": ["source"]}` in the target’s `options.cli`. Return `text` even when it is empty. Omit it for a file or check report. The CLI writes the first available view or the whole JSON value. Use `--json` to force the whole value and `--view source` to require the text. Use `application/json` to select a JSON value. Test both forms and check that a failure leaves the text stream empty.
+
+When a capability declares `views`, avoid top-level inputs named `view` or `json` if callers need input flags. The CLI reserves `--view` and `--json` for output selection even without preferences. Catalog validation accepts both input names. Pass them in the JSON input to `call`.
+
 ### Human output
 
 - **Off by default.** Without the output option, the command line writes JSON only, also on a terminal.

@@ -237,6 +237,8 @@ const handler = Mcp.toWebHandler(app, makeLayer(env), { ...options, services: "p
 
 ## The command line
 
+The generated declarations keep the catalog’s [output views](/docs/concepts/surfaces/#output-views). Return the complete value from the handler. The CLI selects a view after validation.
+
 `NodeCli.main` serves the catalog of the `cli` target. `App.alias(capabilityOrEvent, fixedInput?)` makes an alias, `App.aliasDefault` makes the default alias, and `App.aliasArguments(capabilityOrEvent, ["path"])` makes an alias that takes properties of the input as positional arguments:
 
 ```ts

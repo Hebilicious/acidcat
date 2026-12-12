@@ -659,9 +659,17 @@ The specification gives the naming, group, prefix default, dispatch and position
 
 In the air conditioner example, `export report` runs the two-word alias. Other paths fill the positional argument of `export`. Use `export --path report` for a file named `report`. The command `export -` writes a file named `-`. A positional `-` reads standard input for a document input. Plain strings and repeated paths keep the literal value.
 
+#### Named output views
+
+Give the capability a `views` map, for example `views: { source: { select: "/text", contentMediaType: "text/plain" } }`. The JSON Pointer `/text` selects the `text` property of the validated result. A text view writes the string as it is. An `application/json` view writes the selected value as JSON.
+
+Set `cli: { preferredViews: { "file.format": ["source"] } }` on the target to use the first available view in the list. An empty string is available. If no preferred view is available, the command writes the full result as JSON.
+
+Use `list` to find the views and their order. On a command, an alias or `call`, use `--view source` to require that view or `--json` to get the full result. An unknown or unavailable view gives exit code 3. With a named or preferred view, a typed failure goes to standard error as JSON with exit code 1.
+
 #### Output for a person
 
-The command line writes JSON. A result, a failure and the output of `list` are one line of JSON when standard output is not a terminal, and have an indent of 2 on a terminal. The layout follows the `Cli.Terminal` reference, also without the `output` option.
+The default form is JSON. A result, a failure and the output of `list` are one line of JSON when standard output is not a terminal, and have an indent of 2 on a terminal. The layout follows the `Cli.Terminal` reference, also without the `output` option.
 
 The `output` option (a `Cli.Output`) adds a human form, which the [spec](../../spec/surfaces/cli.md#outcomes) leaves to each core. Without it, output is always JSON and there are no output flags.
 

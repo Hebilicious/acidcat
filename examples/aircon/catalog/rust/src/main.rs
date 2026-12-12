@@ -47,7 +47,7 @@ fn aircon_catalog() -> Catalog {
                         "export report": { "capability": "aircon.status.report" },
                         "restore": { "capability": "aircon.status.restore" },
                         "readings": { "capability": "aircon.readings.list" }
-                    }, "default": "status" }
+                    }, "default": "status", "preferredViews": { "aircon.status.report": ["source"] } }
                 })),
                 ..Target::default()
             },
@@ -148,6 +148,7 @@ fn aircon_catalog() -> Catalog {
             audience: everywhere.clone(),
             access: Some(json!("public")),
             output: Some(status.clone()),
+            views: Some(json!({ "power": { "select": "/power", "contentMediaType": "application/json" } })),
             failures: offline_only(),
             read_only: true,
             state: Some(status.clone()),
@@ -231,6 +232,7 @@ fn aircon_catalog() -> Catalog {
             access: Some(json!("public")),
             read_only: true,
             output: Some(json!({ "type": "string", "contentMediaType": "text/plain" })),
+            views: Some(json!({ "source": { "select": "", "contentMediaType": "text/plain" } })),
             failures: vec![("Offline".into(), offline.clone())],
             ..Capability::default()
         })

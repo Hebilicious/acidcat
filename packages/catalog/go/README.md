@@ -45,6 +45,7 @@ The full example, a garage door, is [`examples/garage/garage.go`](examples/garag
 - `Event` declares an [event](../../../spec/events.md). Clients subscribe to it and get its payload in each occurrence. A payload is an object, or a reference to a type that is an object.
 - `ReadOnly`, `Destructive` and `Idempotent` are a capability's [hints](../../../spec/catalog.md#capabilities) for clients. `Destructive` and `Idempotent` are `*bool`: write `new(true)` or `new(false)`, or leave them nil. A hint you leave out is not in the catalog.
 - `Where(item)` writes the schema of the input property `where` from an item schema, as [filters](../../../spec/extensions/filters.md) tells: one filter schema for each filterable field. The item schema, and each of its properties, can reference a type that you declared before. When the item schema has no filterable field, `Validate()` and `Render()` report it.
+- Set `Capability.Views` to a `map[string]catalog.OutputView`. Each view selects a value from the output with a JSON Pointer in `Select`. Use `ContentMediaType: "application/json"` for any value or a text media type for a string. In `Target.Options`, set `cli.preferredViews` to a map from capability IDs to ordered lists of view names.
 - `Validate()` lists the rules that the catalog breaks. `Render()` returns an error for a catalog that breaks any rule.
 
 ## Tests

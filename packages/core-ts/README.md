@@ -527,11 +527,19 @@ node cli.ts fan high  # same as: node cli.ts aircon fan set --speed high
 node cli.ts export status.json  # same as: node cli.ts aircon status export --path status.json
 ```
 
+#### Named output views
+
+Give the capability a `views` map, for example `views: { source: { select: "/text", contentMediaType: "text/plain" } }`. The JSON Pointer `/text` selects the `text` property of the validated result. A text view writes the string as it is. An `application/json` view writes the selected value as JSON.
+
+Set `cli: { preferredViews: { "file.format": ["source"] } }` on the target to use the first available view in the list. An empty string is available. If no preferred view is available, the command writes the full result as JSON.
+
+Use `list` to find the views and their order. On a command, an alias or `call`, use `--view source` to require that view or `--json` to get the full result. An unknown or unavailable view gives exit code 3. With a named or preferred view, a typed failure goes to standard error as JSON with exit code 1.
+
 #### Human output
 
 In the JSON form, a result, a failure and the output of `list` are one line of JSON when standard output is not a terminal, and have an indent of 2 on a terminal. `cliMain` sets `io.pretty` from standard output. `runCli` writes one line unless `io.pretty` is `true`.
 
-Without the `output` option, the command line writes JSON only, even on a terminal. The `output` option adds a human form:
+The default form is JSON, even on a terminal. The `output` option adds a human form:
 
 - `flags`: the output flags. Each has `names` (`--word`, or `-x` with one letter or digit) and either `form: "human" | "json"` for a switch, or `values` that map each value to a form. An output flag can appear anywhere before a later `--`. The last output flag wins. A missing or unknown value exits with 3.
 - `default`: `"json"` (the default) or `"auto"`. With `"auto"`, `cliMain` picks the human form when standard output is a terminal, `CI` is not set, and no coding agent is detected. `runCli` takes the form from `io.output`.

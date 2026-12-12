@@ -107,7 +107,7 @@ class CatalogTest(unittest.TestCase):
 def _build_catalog(document: dict) -> Catalog:
     catalog = Catalog()
     for name, target in document.get("targets", {}).items():
-        catalog.target(name, surfaces=target["surfaces"])
+        catalog.target(name, surfaces=target["surfaces"], options=target.get("options"))
     for name, schema in document.get("$defs", {}).items():
         catalog.type(name, schema)
     for id, capability in document.get("capabilities", {}).items():
@@ -117,6 +117,7 @@ def _build_catalog(document: dict) -> Catalog:
             audience=capability.get("audience", ()),
             input=capability.get("input"),
             output=capability.get("output"),
+            views=capability.get("views"),
             failures=capability.get("failures"),
             state=capability.get("state"),
         )

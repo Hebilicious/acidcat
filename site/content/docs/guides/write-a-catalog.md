@@ -241,6 +241,12 @@ The air conditioner writes one catalog in each supported language, and its test 
 
 The sources are in [`examples/aircon/catalog`](/examples/catalog/).
 
+## Output views
+
+Give a capability a `views` map to select parts of its result. Use a JSON Pointer such as `/power` for a property or the empty string for the complete value. Set `contentMediaType` to `application/json` or a text media type for a string. See the [formatter example](/docs/concepts/surfaces/#output-views).
+
+Before you add `views`, check for top-level inputs named `view` or `json`. The CLI reserves `--view` and `--json` for output selection on that capability, even without a preferred view. `acid-cat check` accepts these input names. Choose different names if you need input flags, or [pass the inputs as JSON with `call`](/spec/surfaces/cli/#output-views).
+
 ## Check the result
 
 Run `acid-cat check` on the JSON after each change:

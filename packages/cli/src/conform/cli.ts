@@ -10,17 +10,19 @@ import { CLI_EXIT_CODES, CLI_WATCH_EXIT_CODES } from "@acid-cat/spec-ts";
 
 import { isArrayOf, isObject, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { abortable, Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, idsOf, isEven, isFour, isThreeOrFive, NON_NULL_NOTE_FILTER, NULL_NOTE_FILTER, orStop, pageItems, sorted, until } from "./check.ts";
+import { abortable, Checks, fixture, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, idsOf, isEven, isFour, isThreeOrFive, NON_NULL_NOTE_FILTER, NULL_NOTE_FILTER, orStop, pageItems, sorted, until } from "./check.ts";
 import type { Define } from "./check.ts";
 import { Sessions } from "./lifecycle.ts";
 import type { SessionMode } from "./lifecycle.ts";
 
 const RULE = "spec/surfaces/cli.md";
+const VIEWS = `${RULE}#output-views`;
 
 const USAGES: { readonly [id: string]: string } = {
   "fixture.attachment.inspect": "fixture attachment inspect --file <file> [--keep]",
   "fixture.attachment.produce": "fixture attachment produce --text <string> [--mediaType <string>]",
   "fixture.crash": "fixture crash",
+  "fixture.format": "fixture format --text <document> [--check] [--path <string>]",
   "fixture.document": "fixture document --text <string>",
   "fixture.echo": "fixture echo --text <string>",
   "fixture.flags": "fixture flags --mode <fast|slow> [--count <integer>] [--extra <json>] [--label <string>] [--ratio <number>] [--steps <integer>...] [--tags <string>...] [--verbose]",
@@ -50,6 +52,7 @@ const EVENT_USAGES: { readonly [id: string]: string } = {
 };
 
 const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
+  "fixture.format": ["format <text> [--check] [--path <string>]"],
   "fixture.document": ["page <text>"],
   "fixture.echo": ["--hello", "review record <text>", "say --text <string>", "shout hello"],
   "fixture.flags": [
@@ -218,7 +221,7 @@ type Listed = (signal: AbortSignal) => Promise<readonly Entry[]>;
 export async function checkCli(command: readonly string[], options: { readonly deadline: number; readonly signal?: AbortSignal | undefined }): Promise<Checks> {
   const checks = new Checks("cli", options.deadline, options.signal);
   const sessions = new Sessions();
-  const { call, watch } = runners(command, sessions);
+  const { call, watch, callStdin } = runners(command, sessions);
   const listing = start(command, ["list"], orStop(AbortSignal.timeout(options.deadline), options.signal)).run.then((result) => entriesOf(result.stdout));
   listing.catch(() => undefined);
   const listed: Listed = (signal) => abortable(listing, signal);
@@ -235,6 +238,62 @@ export async function checkCli(command: readonly string[], options: { readonly d
         expectEqual(result.code, 0, `exit code, with standard error ${JSON.stringify(result.stderr)}`);
         expectEqual(result.stdout, "", "standard output");
       }
+    });
+    check("list gives the named projections and ordered preferences", VIEWS, async (signal) => {
+      const format = (await listed(signal)).find(({ id }) => id === "fixture.format");
+      expectEqual(format?.views, fixture.capabilities["fixture.format"]?.views, "views");
+      expectEqual(format?.preferredViews, ["source", "quoted"], "preference order");
+    });
+    check("the first available view writes source verbatim through the command, alias and call", VIEWS, async (signal) => {
+      const input = "\t" + DOCUMENT + "\n\n";
+      const source = "  " + DOCUMENT + "\n\n";
+      const calls = [
+        callStdin(signal, Buffer.from(input), "format", "-"),
+        call(signal, "fixture", "format", "--text", input),
+        call(signal, "call", "fixture.format", JSON.stringify({ text: input })),
+        call(signal, "format", ""),
+      ];
+      for (const [index, result] of (await Promise.all(calls)).entries()) {
+        expectEqual(result.code, 0, result.stderr);
+        expectEqual(result.stdout, index === 3 ? "" : source, "source bytes");
+        expectEqual(result.stderr, "", "standard error");
+      }
+    });
+    check("file and check reports fall back to full JSON and explicit selections override preferences", VIEWS, async (signal) => {
+      const cases = [
+        { args: ["format", "\t", "--path", "file"], expected: { changed: ["file"] } },
+        { args: ["fixture", "format", "--text", "a", "--check"], expected: { changed: [] } },
+        { args: ["call", "fixture.format", JSON.stringify({ text: "\t" }), "--json"], expected: { changed: ["-"], text: "  " } },
+        { args: ["format", "a", "--view", "quoted"], expected: "a" },
+        { args: ["fixture", "format", "--text", "\t", "--view", "paths"], expected: ["-"] },
+      ];
+      await Promise.all(cases.map(async ({ args, expected }) => {
+        const result = await call(signal, ...args);
+        expectEqual(result.code, 0, result.stderr);
+        expectEqual(parseJson(result.stdout), expected, args.join(" "));
+      }));
+      const first = await call(signal, "call", "fixture.format", JSON.stringify({ text: "\t", path: "file" }), "--view", "first");
+      expectEqual(first.code, 0, first.stderr);
+      expectEqual(first.stdout, "file", "array element");
+    });
+    check("projection errors and failures leave document stdout empty", VIEWS, async (signal) => {
+      const invalid = [
+        ["format", "text", "--check", "--view", "source"],
+        ["fixture", "format", "--text", "text", "--view", "unknown"],
+        ["format", "text", "--view"],
+        ["format", "text", "--json", "--view", "source"],
+        ["call", "fixture.format", '{"text":false}'],
+      ];
+      await Promise.all(invalid.map(async (args) => {
+        const result = await call(signal, ...args);
+        expectEqual(result.code, 3, args.join(" "));
+        expectEqual(result.stdout, "", "standard output");
+        expect(result.stderr.length > 0, "missing diagnostic on standard error");
+      }));
+      const failure = await call(signal, "format", "text", "--path", "refuse");
+      expectEqual(failure.code, 1, "failure exit code");
+      expectEqual(failure.stdout, "", "standard output");
+      expectEqual(memberOf(parseJson(failure.stderr), "_tag"), "Refused", "declared failure");
     });
     check("a document is written as it is, with exit code 0, through its command, an alias and call", DOCUMENTS, async (signal) => {
       const calls = [DOCUMENT, ""].flatMap((text) => [["fixture", "document", "--text", text], ["call", "fixture.document", JSON.stringify({ text })], ["page", text]].map((args) => ({ text, args })));

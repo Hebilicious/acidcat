@@ -1004,6 +1004,7 @@ export const airconStatusGet = {
   id: "aircon.status.get",
   "description": "Read the unit's power, mode, fan speed, target temperature and room temperature.",
   "access": "public",
+  "views": {"power":{"contentMediaType":"application/json","select":"/power"}},
   "readOnly": true,
   "audience": ["app","taskbar","cli","mcp","api"],
   output: Status,
@@ -1015,6 +1016,7 @@ export const airconStatusReport = {
   id: "aircon.status.report",
   "description": "Give the status as plain text, one setting on each line.",
   "access": "public",
+  "views": {"source":{"contentMediaType":"text/plain","select":""}},
   "readOnly": true,
   "audience": ["cli","api"],
   output: AirconStatusReportOutput,
@@ -1147,7 +1149,12 @@ export const application = {
               "capability": "aircon.status.get"
             }
           },
-          "default": "status"
+          "default": "status",
+          "preferredViews": {
+            "aircon.status.report": [
+              "source"
+            ]
+          }
         }
       }
     },

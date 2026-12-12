@@ -157,6 +157,7 @@ fn build_catalog_from_document(document: &serde_json::Value) -> Catalog {
                 name,
                 Target {
                     surfaces: string_list(target.get("surfaces")),
+                    options: target.get("options").cloned(),
                     ..Target::default()
                 },
             );
@@ -192,6 +193,7 @@ fn build_catalog_from_document(document: &serde_json::Value) -> Catalog {
                     access: entry.get("access").cloned(),
                     input: entry.get("input").cloned(),
                     output: entry.get("output").cloned(),
+                    views: entry.get("views").cloned(),
                     state: entry.get("state").cloned(),
                     failures,
                     ..Capability::default()

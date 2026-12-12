@@ -30,6 +30,7 @@ def aircon_catalog() -> Catalog:
         surfaces=["cli"],
         options={
             "cli": {
+                "preferredViews": {"aircon.status.report": ["source"]},
                 "aliases": {
                     "status": {"capability": "aircon.status.get"},
                     "--on": {"capability": "aircon.power.set", "input": {"on": True}},
@@ -115,6 +116,7 @@ def aircon_catalog() -> Catalog:
         audience=everywhere,
         access="public",
         output=status,
+        views={"power": {"select": "/power", "contentMediaType": "application/json"}},
         failures={"Offline": offline},
         read_only=True,
         state=status,
@@ -192,6 +194,7 @@ def aircon_catalog() -> Catalog:
         access="public",
         read_only=True,
         output={"type": "string", "contentMediaType": "text/plain"},
+        views={"source": {"select": "", "contentMediaType": "text/plain"}},
         failures={"Offline": offline},
     )
     catalog.capability(

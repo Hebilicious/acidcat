@@ -1,3 +1,4 @@
+import { formatReport, formatViews } from "../../../test-support/format.ts";
 import { callFailure, unavailable, AVAILABLE } from "@acid-cat/spec-ts";
 import type { Availability } from "@acid-cat/spec-ts";
 import { Context, Deferred, Effect, Layer, PubSub, Schema, Stream, SubscriptionRef } from "effect";
@@ -305,7 +306,9 @@ export const fixture = App.make({
       surfaces: ["cli"],
       options: {
         cli: {
+          preferredViews: { "fixture.format": ["source", "quoted"] },
           aliases: {
+            format: { capability: "fixture.format", arguments: ["text"] },
             say: { capability: "fixture.echo" },
             "--hello": { capability: "fixture.echo", input: { text: "hello" } },
             quick: { capability: "fixture.flags", input: { mode: "fast" } },
@@ -439,6 +442,16 @@ export const fixture = App.make({
       input: Schema.Record(Schema.String, Schema.Unknown),
       output: Schema.Record(Schema.String, Schema.Unknown),
       run: (input) => Effect.succeed(input),
+    }),
+    Capability.make({
+      id: "fixture.format",
+      description: "Replace tabs with two spaces in source text.",
+      audience: ["cli", "mcp", "api"],
+      input: Schema.Struct({ text: Reading.fields.text, path: Schema.optionalKey(Schema.String), check: Schema.optionalKey(Schema.Boolean) }),
+      output: Schema.Struct({ changed: Schema.Array(Schema.String), text: Schema.optionalKey(Schema.String) }),
+      views: formatViews,
+      failures: [Refused],
+      run: (input) => input.path === "refuse" ? Effect.fail(Refused.make({ reason: "Refused." })) : Effect.succeed(formatReport(input)),
     }),
     Capability.make({
       id: "fixture.document",

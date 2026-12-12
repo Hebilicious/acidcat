@@ -72,6 +72,10 @@ export async function checkHttp(
     expectEqual(response.status, 200, "status");
     expectEqual(await readJson(response), { ok: true, value: { text: "hello" } }, "body");
   });
+  await checks.run("output views keep the entire value over HTTP", `${RULE}#requests`, async (signal) => {
+    const response = await post(signal, "fixture.format", { text: "\t" });
+    expectEqual(await readJson(response), { ok: true, value: { changed: ["-"], text: "  " } }, "report");
+  });
   await checks.run("a page output answers one page with its next cursor", "spec/extensions/pagination.md", async (signal) => {
     const response = await post(signal, "fixture.pages", { count: 25 });
     expectEqual(await readJson(response), { ok: true, value: { items: pageItems(1, 10), nextCursor: "10" } }, "body");

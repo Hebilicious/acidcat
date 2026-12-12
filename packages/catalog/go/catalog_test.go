@@ -68,16 +68,18 @@ type invalidDocument struct {
 }
 
 type invalidTarget struct {
-	Surfaces []string `json:"surfaces"`
+	Surfaces []string       `json:"surfaces"`
+	Options  catalog.Schema `json:"options"`
 }
 
 type invalidCapability struct {
-	Description string                    `json:"description"`
-	Audience    []string                  `json:"audience"`
-	Input       catalog.Schema            `json:"input"`
-	Output      catalog.Schema            `json:"output"`
-	State       catalog.Schema            `json:"state"`
-	Failures    map[string]catalog.Schema `json:"failures"`
+	Views       map[string]catalog.OutputView `json:"views"`
+	Description string                        `json:"description"`
+	Audience    []string                      `json:"audience"`
+	Input       catalog.Schema                `json:"input"`
+	Output      catalog.Schema                `json:"output"`
+	State       catalog.Schema                `json:"state"`
+	Failures    map[string]catalog.Schema     `json:"failures"`
 }
 
 type invalidEvent struct {
@@ -142,7 +144,7 @@ func TestReportsTheSharedInvalidCatalogCases(t *testing.T) {
 				}
 			} else if tc.Document != nil {
 				for _, name := range slices.Sorted(maps.Keys(tc.Document.Targets)) {
-					c.Target(name, catalog.Target{Surfaces: tc.Document.Targets[name].Surfaces})
+					c.Target(name, catalog.Target{Surfaces: tc.Document.Targets[name].Surfaces, Options: tc.Document.Targets[name].Options})
 				}
 				for _, name := range slices.Sorted(maps.Keys(tc.Document.Defs)) {
 					c.Type(name, tc.Document.Defs[name])
@@ -154,6 +156,7 @@ func TestReportsTheSharedInvalidCatalogCases(t *testing.T) {
 						Audience:    cap.Audience,
 						Input:       cap.Input,
 						Output:      cap.Output,
+						Views:       cap.Views,
 						State:       cap.State,
 						Failures:    cap.Failures,
 					})

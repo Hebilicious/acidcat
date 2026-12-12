@@ -1,6 +1,10 @@
 # @acid-cat/catalog
 
-The AcidCat catalog library for TypeScript, published on npm as `@acid-cat/catalog`. Build a catalog in code and write it in [canonical form](../../../spec/catalog.md#canonical-form). The library has no dependencies. Use it at build time to write `acidcat.catalog.json`.
+The AcidCat catalog library for TypeScript, published on npm as `@acid-cat/catalog`. Build a catalog in code and write it in [canonical form](../../../spec/catalog.md#canonical-form). Use it at build time to write `acidcat.catalog.json`.
+
+## Output views
+
+Use `views: { power: { select: "/power", contentMediaType: "application/json" } }` on a capability whose output has a `power` property. Put the ordered names in `options.cli.preferredViews` for the capability id to select a view by default. Run `acid-cat check` to check the [paths and media types](../../../spec/catalog.md#output-views).
 
 ## Access
 

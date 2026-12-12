@@ -761,6 +761,12 @@ pub fn aircon_status_get<C>(
 fn aircon_status_get_declared<C>() -> acid_cat_core::Capability<C, (), Status, FailureOffline, acid_cat_core::NoInput> {
     acid_cat_core::Capability::new("aircon.status.get", "Read the unit's power, mode, fan speed, target temperature and room temperature.")
         .access(serde_json::json!("public"))
+        .views(serde_json::json!({
+            "power": {
+                "contentMediaType": "application/json",
+                "select": "/power"
+            }
+        }))
         .read_only()
         .audience(["app", "taskbar", "cli", "mcp", "api"])
         .output_schema::<Status>(schema3())
@@ -773,6 +779,12 @@ fn aircon_status_get_declared<C>() -> acid_cat_core::Capability<C, (), Status, F
 pub fn aircon_status_report<C>() -> acid_cat_core::Capability<C, (), AirconStatusReportOutput, FailureOffline, acid_cat_core::NoInput> {
     acid_cat_core::Capability::new("aircon.status.report", "Give the status as plain text, one setting on each line.")
         .access(serde_json::json!("public"))
+        .views(serde_json::json!({
+            "source": {
+                "contentMediaType": "text/plain",
+                "select": ""
+            }
+        }))
         .read_only()
         .audience(["cli", "api"])
         .output_schema::<AirconStatusReportOutput>(serde_json::json!({
@@ -962,7 +974,12 @@ pub fn application<C: Send + Sync + 'static>() -> acid_cat_core::App<C> {
                                 "capability": "aircon.status.get"
                             }
                         },
-                        "default": "status"
+                        "default": "status",
+                        "preferredViews": {
+                            "aircon.status.report": [
+                                "source"
+                            ]
+                        }
                     }
                 })),
             },

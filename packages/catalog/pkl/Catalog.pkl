@@ -157,6 +157,8 @@ class Target {
 
 /// The options of the command line of a target (spec/surfaces/cli.md#aliases).
 class CliOptions {
+  preferredViews: Mapping<Id, Listing<ViewName>(!isEmpty, isDistinct)>
+
   /// The aliases, by name.
   aliases: Mapping<String, CliAlias>
 
@@ -183,6 +185,13 @@ class CliAlias {
   extensions: Mapping<String, Any>
 }
 
+typealias ViewName = String(matches(Regex(#"[a-z][a-z0-9-]*"#)))
+
+class OutputView {
+  select: String(matches(Regex(#"(/([^~/]|~[01])*)*"#)))
+  contentMediaType: String
+}
+
 class Capability {
   /// What the capability does for its caller, written for people and agents.
   description: String(!isBlank)
@@ -196,6 +205,7 @@ class Capability {
 
   /// The schema of a successful call's value. Absent means `null`.
   output: Schema?
+  views: Mapping<ViewName, OutputView>
 
   /// The failures, keyed by tag. Each value carries `_tag` with that key.
   failures: Mapping<String(!isEmpty), Schema>

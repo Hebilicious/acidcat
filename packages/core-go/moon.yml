@@ -34,4 +34,5 @@ tasks:
       - "/test-support/check-mcp-skills.ts"
       - "/test-support/server-card-names.json"
       - "/test-support/http-refresh.json"
+      - "/test-support/output-views.json"
     toolchains: ["system"]

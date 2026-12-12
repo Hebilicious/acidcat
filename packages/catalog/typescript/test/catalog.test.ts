@@ -1,3 +1,4 @@
+import { isOutputViews } from "@acid-cat/spec-ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -63,7 +64,7 @@ function buildCatalog(document: Readonly<Record<string, unknown>>): Catalog {
   if (isRecord(document.targets)) {
     for (const [name, target] of Object.entries(document.targets)) {
       if (!isRecord(target) || !isStringArray(target.surfaces)) throw new Error(`Invalid target ${name}`);
-      catalog.target(name, { surfaces: target.surfaces });
+      catalog.target(name, { surfaces: target.surfaces, ...(isRecord(target.options) ? { options: target.options } : {}) });
     }
   }
   if (isRecord(document.$defs)) {
@@ -97,6 +98,7 @@ function buildCatalog(document: Readonly<Record<string, unknown>>): Catalog {
         ...(audience !== undefined ? { audience } : {}),
         ...(input !== undefined ? { input } : {}),
         ...(output !== undefined ? { output } : {}),
+        ...(isOutputViews(entry.views) ? { views: entry.views } : {}),
         ...(state !== undefined ? { state } : {}),
         ...(failures !== undefined ? { failures } : {}),
       };

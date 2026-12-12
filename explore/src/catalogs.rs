@@ -904,6 +904,7 @@ pub fn build_catalog_rust(wire: &Value) -> Result<String, String> {
                     access: c.get("access").cloned(),
                     input: c.get("input").cloned(),
                     output: c.get("output").cloned(),
+                    views: c.get("views").cloned(),
                     failures,
                     read_only: c.get("readOnly").and_then(Value::as_bool).unwrap_or(false),
                     destructive: c.get("destructive").and_then(Value::as_bool),

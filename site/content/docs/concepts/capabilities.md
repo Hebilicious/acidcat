@@ -22,6 +22,7 @@ This is `aircon.mode.set` from the air conditioner, in each source and in the JS
 | `description` | What the capability does, in one sentence, for people and for agents. Required |
 | `audience` | The targets that can use the capability |
 | `input` | The schema of the input. It is an object. With no input schema, the input is an empty object |
+| `views` | Named [output views](/docs/concepts/surfaces/#output-views) that select part or all of the value. |
 | `output` | The schema of the value of a successful call. With no output schema, the value is `null` |
 | `failures` | The failures that the capability can return, by tag |
 | `readOnly`, `destructive`, `idempotent` | Hints for clients |

@@ -1,3 +1,5 @@
+import { viewErrors } from "@acid-cat/spec-ts";
+import type { OutputViews } from "@acid-cat/spec-ts";
 import { byCodePoint, canonicalText } from "./canonical.ts";
 import { isJsonObject, reference, Schemas, type SchemaSource } from "./standard.ts";
 
@@ -26,6 +28,7 @@ export interface CapabilityOptions {
   readonly input?: SchemaSource;
   /** The schema of a successful call's value. Absent means `null`. */
   readonly output?: SchemaSource;
+  readonly views?: OutputViews;
   /** The failures, keyed by tag. */
   readonly failures?: Readonly<Record<string, SchemaSource>>;
   /** `true` when a call changes nothing anyone can observe. A hint for clients. */
@@ -231,6 +234,7 @@ export class Catalog {
         if (schema !== undefined) problems.push(...this.#referenceProblems(schema).map((problem) => `${id} ${problem}`));
       }
     }
+    problems.push(...viewErrors({ targets: Object.fromEntries(this.#targets), capabilities: Object.fromEntries(this.#capabilities), $defs: Object.fromEntries(this.#types) }));
     return problems;
   }
 
@@ -274,6 +278,7 @@ export class Catalog {
             audience: capability.audience ?? [],
             input: capability.input,
             output: capability.output,
+            views: capability.views,
             failures: Object.keys(capability.failures ?? {}).length === 0 ? undefined : capability.failures,
             readOnly: capability.readOnly,
             destructive: capability.destructive,

@@ -25,3 +25,7 @@ The two TypeScript cores share the MCP metadata handler and challenge builder in
 ## Access
 
 The two TypeScript cores use `authorization` to evaluate access and run guards. Each session owns its cache.
+
+## Output views
+
+Both TypeScript cores use `cli-views` to read `--view` and `--json` for commands with views, show the views in `list` and select a view of a validated result. The catalog writer checks the views and the preferred order for each target.

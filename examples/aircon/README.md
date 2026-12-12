@@ -91,6 +91,10 @@ node core-ts/cli.ts export report
 node core-ts/cli.ts list
 node core-ts/cli.ts aircon status get --output human
 node core-effect/cli.ts status --json
+node core-ts/cli.ts status --view power
+node core-effect/cli.ts report --json
+cargo run --manifest-path core-rust/Cargo.toml -- status --view power
+go -C core-go run . -- report --json
 cargo run --manifest-path core-rust/Cargo.toml -- aircon fan set --speed high
 go -C core-go run . -- aircon fan set --speed high
 node core-ts/cli.ts aircon power set --help
@@ -129,6 +133,10 @@ What to look at:
 - `--days` and `--hours` are repeated flags: the command above sets `["mon", "fri"]` and `[7, 18]`. `--days '["mon","fri"]'` does the same. In `list`, a repeated flag ends with `...`.
 - `aircon status --help` prints the command list of the shared prefix `aircon status`. `aircon status` alone prints it to standard error and exits with code 2.
 - Ctrl+C cancels a call or a subscription such as `follow`, with exit code 130.
+
+### Output views
+
+Run `aircon status --view power` to read just the power state as a JSON boolean. Run `aircon report` for the exact report text or `aircon report --json` for the same string as JSON. The CLI target prefers the `source` view of the report. Use `aircon list` to find each view and its media type.
 
 ### Human or JSON output
 

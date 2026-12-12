@@ -680,6 +680,9 @@ func AirconStatusGet[C any](state func(C) *acidcat.Watcher[Status]) *acidcat.Cap
 func airconStatusGetDeclared[C any]() *acidcat.Capability[C, acidcat.NoInput, Status, FailureOffline] {
 	return acidcat.NewCapability[C, acidcat.NoInput, Status, FailureOffline]("aircon.status.get", "Read the unit's power, mode, fan speed, target temperature and room temperature.").
 		Access("public").
+		Views(map[string]acidcat.OutputView{
+			"power": {Select: "/power", ContentMediaType: "application/json"},
+		}).
 		ReadOnly().
 		Audience("app", "taskbar", "cli", "mcp", "api").
 		OutputSchema(schema16()).
@@ -694,6 +697,9 @@ var schema17 = lazySchema("{\"contentMediaType\":\"text/plain\",\"type\":\"strin
 func AirconStatusReport[C any]() *acidcat.Capability[C, acidcat.NoInput, AirconStatusReportOutput, FailureOffline] {
 	return acidcat.NewCapability[C, acidcat.NoInput, AirconStatusReportOutput, FailureOffline]("aircon.status.report", "Give the status as plain text, one setting on each line.").
 		Access("public").
+		Views(map[string]acidcat.OutputView{
+			"source": {Select: "", ContentMediaType: "text/plain"},
+		}).
 		ReadOnly().
 		Audience("cli", "api").
 		OutputSchema(schema17()).
@@ -770,7 +776,7 @@ func (s Scopes[C]) Apply(app *acidcat.App[C]) *acidcat.App[C] {
 	return app
 }
 
-var schema21 = lazySchema("{\"cli\":{\"aliases\":{\"--off\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":false}},\"--on\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":true}},\"aircon power\":{\"capability\":\"aircon.power.set\"},\"export\":{\"arguments\":[\"path\"],\"capability\":\"aircon.status.export\"},\"export report\":{\"capability\":\"aircon.status.report\"},\"fan\":{\"capability\":\"aircon.fan.set\"},\"fan auto\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"auto\"}},\"fan high\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"high\"}},\"follow\":{\"event\":\"aircon.status.changed\"},\"mcp\":{\"capability\":\"aircon.mcp.serve\"},\"readings\":{\"capability\":\"aircon.readings.list\"},\"report\":{\"capability\":\"aircon.status.report\"},\"restore\":{\"capability\":\"aircon.status.restore\"},\"serve\":{\"capability\":\"aircon.server.run\"},\"status\":{\"capability\":\"aircon.status.get\"}},\"default\":\"status\"}}")
+var schema21 = lazySchema("{\"cli\":{\"aliases\":{\"--off\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":false}},\"--on\":{\"capability\":\"aircon.power.set\",\"input\":{\"on\":true}},\"aircon power\":{\"capability\":\"aircon.power.set\"},\"export\":{\"arguments\":[\"path\"],\"capability\":\"aircon.status.export\"},\"export report\":{\"capability\":\"aircon.status.report\"},\"fan\":{\"capability\":\"aircon.fan.set\"},\"fan auto\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"auto\"}},\"fan high\":{\"capability\":\"aircon.fan.set\",\"input\":{\"speed\":\"high\"}},\"follow\":{\"event\":\"aircon.status.changed\"},\"mcp\":{\"capability\":\"aircon.mcp.serve\"},\"readings\":{\"capability\":\"aircon.readings.list\"},\"report\":{\"capability\":\"aircon.status.report\"},\"restore\":{\"capability\":\"aircon.status.restore\"},\"serve\":{\"capability\":\"aircon.server.run\"},\"status\":{\"capability\":\"aircon.status.get\"}},\"default\":\"status\",\"preferredViews\":{\"aircon.status.report\":[\"source\"]}}}")
 
 var schema22 = lazySchema("{\"mcp\":{\"skills\":[\"aircon\"]}}")
 
