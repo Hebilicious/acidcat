@@ -11,7 +11,7 @@ benchmarks/capnp/generate.nu
 git diff --exit-code -- benchmarks/capnp
 moon run benchmarks:capnp-test
 go -C benchmarks/capnp test -v '-run=TestWireSizes|TestPipeliningLatency|TestParcelDispatch' .
-1..5 | each { go -C benchmarks/capnp test '-run=^
+for round in 1..5 { go -C benchmarks/capnp test '-run=^$' '-bench=Unary|Stream' -benchmem -count=1 . }
 ```
 
 ## Payload sizes
