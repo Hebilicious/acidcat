@@ -217,12 +217,6 @@
 
 /* Tabs */
 
-.markdown-content .tabs,
-.markdown-content .code-block {
-  content-visibility: auto;
-  contain-intrinsic-size: auto var(--spacing_fluid-space-3xl);
-}
-
 .tablist-wrapper {
   overflow-x: auto;
 }

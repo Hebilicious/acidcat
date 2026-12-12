@@ -205,6 +205,27 @@ test("the table of contents reads no layout when a docs page starts, and marks t
   }
 });
 
+test("the first table of contents click shows the heading after long code samples", async () => {
+  assert.ok(browser);
+  for (const viewport of viewports) {
+    const page = await openPage(browser, { viewport });
+    await page.goto(`${origin}/docs/guides/serve-with-core-rust/`);
+    await waitForHydration(page);
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const target = "#serve-capn-proto";
+    const toc = viewport === phone ? ".mobile-toc" : ".toc";
+    if (viewport === phone) await page.click(".mobile-toc summary");
+    await page.click(`${toc} a[href="${target}"]`);
+    await page.waitForURL(`**/${target}`);
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    const heading = await page.locator(target).boundingBox();
+    const header = await page.locator(".page > .header").boundingBox();
+    assert.ok(heading && header && heading.y >= header.y + header.height && heading.y + heading.height <= viewport.height,
+      `heading at ${heading?.y}px on a ${viewport.width}px screen`);
+    await page.close();
+  }
+});
+
 test("the homepage passes every rule of axe-core, the experimental rules too", async () => {
   if (browser === undefined) throw new Error("No browser.");
   for (const viewport of viewports) {
