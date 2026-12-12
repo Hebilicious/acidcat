@@ -553,29 +553,40 @@ The default protocol serves any target through the [fixed schema](../../schemas/
 acid-cat generate aircon.acidcat.json --capnp --out aircon.capnp --bindings aircon.bindings.json
 ```
 
-Embed the generated codec in each peer. The target selects its service, such as `ApiService` for `api`. Use direct mode on a trusted connection. The typed service supports calls, cancellation, state reads and events. Use the fixed protocol for gate authentication, discovery, capability watches and attachments.
+Pass the generated JSON to each peer. For example, use `include_str!("aircon.bindings.json")` if the file is next to the Rust source. The target selects its service, such as `ApiService` for `api`. Use direct mode on a trusted connection. The typed service supports calls, cancellation, state reads and events. Use the fixed protocol for gate authentication, discovery, capability watches and attachments.
 
 ```rust
-use acid_cat_core::capnp::{Bindings, CapnpMode, DialOptions, ServeOptions, Server, ServerOptions, dial, serve};
+use std::sync::Arc;
+use acid_cat_core::Application;
 
-let bindings = Bindings::parse(include_str!("aircon.bindings.json"), "api")?;
-let server = Server::new(app, ServerOptions {
-    target: "api".into(),
-    context: Some(context),
-    mode: CapnpMode::Direct,
-    bindings: Some(bindings.clone()),
-    ..Default::default()
-});
-let listener = serve(server, ServeOptions::default()).await?;
-let client = dial(DialOptions {
-    address: Some(listener.address.clone()),
-    mode: CapnpMode::Direct,
-    bindings: Some(bindings),
-    ..Default::default()
-}).await?;
-let status = client.state_value("aircon.status.get").await?;
-client.close().await;
-listener.close().await;
+# #[cfg(feature = "capnp")]
+async fn read_status<C: Send + Sync + 'static>(
+    app: Arc<Application<C>>,
+    context: Arc<C>,
+    source: &str,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    use acid_cat_core::capnp::{Bindings, CapnpMode, DialOptions, ServeOptions, Server, ServerOptions, dial, serve};
+
+    let bindings = Bindings::parse(source, "api")?;
+    let server = Server::new(app, ServerOptions {
+        target: "api".into(),
+        context: Some(context),
+        mode: CapnpMode::Direct,
+        bindings: Some(bindings.clone()),
+        ..Default::default()
+    });
+    let listener = serve(server, ServeOptions::default()).await?;
+    let client = dial(DialOptions {
+        address: Some(listener.address.clone()),
+        mode: CapnpMode::Direct,
+        bindings: Some(bindings),
+        ..Default::default()
+    }).await?;
+    let status = client.state_value("aircon.status.get").await;
+    client.close().await;
+    listener.close().await;
+    Ok(status?)
+}
 ```
 
 Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
