@@ -558,158 +558,158 @@ function checkAirconReadingsListInput(value: unknown, path: Path, issues: Issues
             switch (item5["field"]) {
               case "alerts":
                 {
-                  const issues7: Issues = [];
-                  if (!isJsonObject(item5)) report(issues7, [...path, "where", index4], "must be an object");
+                  let valid7 = true;
+                  if (!isJsonObject(item5)) valid7 = false;
                   if (isJsonObject(item5)) {
-                    if (!Object.hasOwn(item5, "field")) report(issues7, [...path, "where", index4], "must have the property \"field\"");
-                    if (!Object.hasOwn(item5, "op")) report(issues7, [...path, "where", index4], "must have the property \"op\"");
-                    if (!Object.hasOwn(item5, "values")) report(issues7, [...path, "where", index4], "must have the property \"values\"");
+                    if (!Object.hasOwn(item5, "field")) valid7 = false;
+                    if (!Object.hasOwn(item5, "op")) valid7 = false;
+                    if (!Object.hasOwn(item5, "values")) valid7 = false;
                     if (Object.hasOwn(item5, "op")) {
                       const value8 = item5["op"];
-                      if (!(value8 === "=" || value8 === "!=")) report(issues7, [...path, "where", index4, "op"], "must be one of \"=\", \"!=\"");
+                      if (!(value8 === "=" || value8 === "!=")) valid7 = false;
                     }
                     if (Object.hasOwn(item5, "values")) {
                       const value9 = item5["values"];
-                      if (!Array.isArray(value9)) report(issues7, [...path, "where", index4, "values"], "must be an array");
+                      if (!Array.isArray(value9)) valid7 = false;
                       if (Array.isArray(value9)) {
-                        if (value9.length < 1) report(issues7, [...path, "where", index4, "values"], "must have at least 1 items");
-                        for (const [index10, item11] of value9.entries()) {
-                          checkAlert(item11, [...path, "where", index4, "values", index10], issues7);
+                        if (value9.length < 1) valid7 = false;
+                        for (const item11 of value9) {
+                          if (!checkAlert(item11, [], [])) valid7 = false;
                         }
                       }
                     }
                   }
-                  if (issues7.length === 0) matched6 += 1;
+                  if (valid7) matched6 += 1;
                 }
                 break;
               case "at":
                 {
-                  const issues13: Issues = [];
-                  if (!isJsonObject(item5)) report(issues13, [...path, "where", index4], "must be an object");
+                  let valid13 = true;
+                  if (!isJsonObject(item5)) valid13 = false;
                   if (isJsonObject(item5)) {
-                    if (!Object.hasOwn(item5, "field")) report(issues13, [...path, "where", index4], "must have the property \"field\"");
-                    if (!Object.hasOwn(item5, "op")) report(issues13, [...path, "where", index4], "must have the property \"op\"");
-                    if (!Object.hasOwn(item5, "values")) report(issues13, [...path, "where", index4], "must have the property \"values\"");
+                    if (!Object.hasOwn(item5, "field")) valid13 = false;
+                    if (!Object.hasOwn(item5, "op")) valid13 = false;
+                    if (!Object.hasOwn(item5, "values")) valid13 = false;
                     if (Object.hasOwn(item5, "op")) {
                       const value14 = item5["op"];
-                      if (!(value14 === "=" || value14 === "!=")) report(issues13, [...path, "where", index4, "op"], "must be one of \"=\", \"!=\"");
+                      if (!(value14 === "=" || value14 === "!=")) valid13 = false;
                     }
                     if (Object.hasOwn(item5, "values")) {
                       const value15 = item5["values"];
-                      if (!Array.isArray(value15)) report(issues13, [...path, "where", index4, "values"], "must be an array");
+                      if (!Array.isArray(value15)) valid13 = false;
                       if (Array.isArray(value15)) {
-                        if (value15.length < 1) report(issues13, [...path, "where", index4, "values"], "must have at least 1 items");
-                        for (const [index16, item17] of value15.entries()) {
-                          if (!(typeof item17 === "string")) report(issues13, [...path, "where", index4, "values", index16], "must be a string");
+                        if (value15.length < 1) valid13 = false;
+                        for (const item17 of value15) {
+                          if (!(typeof item17 === "string")) valid13 = false;
                         }
                       }
                     }
                   }
-                  if (issues13.length === 0) matched6 += 1;
+                  if (valid13) matched6 += 1;
                 }
                 break;
               case "celsius":
                 {
-                  const issues19: Issues = [];
-                  if (!isJsonObject(item5)) report(issues19, [...path, "where", index4], "must be an object");
+                  let valid19 = true;
+                  if (!isJsonObject(item5)) valid19 = false;
                   if (isJsonObject(item5)) {
-                    if (!Object.hasOwn(item5, "field")) report(issues19, [...path, "where", index4], "must have the property \"field\"");
-                    if (!Object.hasOwn(item5, "op")) report(issues19, [...path, "where", index4], "must have the property \"op\"");
-                    if (!Object.hasOwn(item5, "values")) report(issues19, [...path, "where", index4], "must have the property \"values\"");
+                    if (!Object.hasOwn(item5, "field")) valid19 = false;
+                    if (!Object.hasOwn(item5, "op")) valid19 = false;
+                    if (!Object.hasOwn(item5, "values")) valid19 = false;
                     if (Object.hasOwn(item5, "op")) {
                       const value20 = item5["op"];
-                      if (!(value20 === "=" || value20 === "!=")) report(issues19, [...path, "where", index4, "op"], "must be one of \"=\", \"!=\"");
+                      if (!(value20 === "=" || value20 === "!=")) valid19 = false;
                     }
                     if (Object.hasOwn(item5, "values")) {
                       const value21 = item5["values"];
-                      if (!Array.isArray(value21)) report(issues19, [...path, "where", index4, "values"], "must be an array");
+                      if (!Array.isArray(value21)) valid19 = false;
                       if (Array.isArray(value21)) {
-                        if (value21.length < 1) report(issues19, [...path, "where", index4, "values"], "must have at least 1 items");
-                        for (const [index22, item23] of value21.entries()) {
-                          if (!Number.isFinite(item23)) report(issues19, [...path, "where", index4, "values", index22], "must be a number");
+                        if (value21.length < 1) valid19 = false;
+                        for (const item23 of value21) {
+                          if (!Number.isFinite(item23)) valid19 = false;
                         }
                       }
                     }
                   }
-                  if (issues19.length === 0) matched6 += 1;
+                  if (valid19) matched6 += 1;
                 }
                 break;
               case "fan":
                 {
-                  const issues25: Issues = [];
-                  if (!isJsonObject(item5)) report(issues25, [...path, "where", index4], "must be an object");
+                  let valid25 = true;
+                  if (!isJsonObject(item5)) valid25 = false;
                   if (isJsonObject(item5)) {
-                    if (!Object.hasOwn(item5, "field")) report(issues25, [...path, "where", index4], "must have the property \"field\"");
-                    if (!Object.hasOwn(item5, "op")) report(issues25, [...path, "where", index4], "must have the property \"op\"");
-                    if (!Object.hasOwn(item5, "values")) report(issues25, [...path, "where", index4], "must have the property \"values\"");
+                    if (!Object.hasOwn(item5, "field")) valid25 = false;
+                    if (!Object.hasOwn(item5, "op")) valid25 = false;
+                    if (!Object.hasOwn(item5, "values")) valid25 = false;
                     if (Object.hasOwn(item5, "op")) {
                       const value26 = item5["op"];
-                      if (!(value26 === "=" || value26 === "!=")) report(issues25, [...path, "where", index4, "op"], "must be one of \"=\", \"!=\"");
+                      if (!(value26 === "=" || value26 === "!=")) valid25 = false;
                     }
                     if (Object.hasOwn(item5, "values")) {
                       const value27 = item5["values"];
-                      if (!Array.isArray(value27)) report(issues25, [...path, "where", index4, "values"], "must be an array");
+                      if (!Array.isArray(value27)) valid25 = false;
                       if (Array.isArray(value27)) {
-                        if (value27.length < 1) report(issues25, [...path, "where", index4, "values"], "must have at least 1 items");
-                        for (const [index28, item29] of value27.entries()) {
-                          checkFanSpeed(item29, [...path, "where", index4, "values", index28], issues25);
+                        if (value27.length < 1) valid25 = false;
+                        for (const item29 of value27) {
+                          if (!checkFanSpeed(item29, [], [])) valid25 = false;
                         }
                       }
                     }
                   }
-                  if (issues25.length === 0) matched6 += 1;
+                  if (valid25) matched6 += 1;
                 }
                 break;
               case "mode":
                 {
-                  const issues31: Issues = [];
-                  if (!isJsonObject(item5)) report(issues31, [...path, "where", index4], "must be an object");
+                  let valid31 = true;
+                  if (!isJsonObject(item5)) valid31 = false;
                   if (isJsonObject(item5)) {
-                    if (!Object.hasOwn(item5, "field")) report(issues31, [...path, "where", index4], "must have the property \"field\"");
-                    if (!Object.hasOwn(item5, "op")) report(issues31, [...path, "where", index4], "must have the property \"op\"");
-                    if (!Object.hasOwn(item5, "values")) report(issues31, [...path, "where", index4], "must have the property \"values\"");
+                    if (!Object.hasOwn(item5, "field")) valid31 = false;
+                    if (!Object.hasOwn(item5, "op")) valid31 = false;
+                    if (!Object.hasOwn(item5, "values")) valid31 = false;
                     if (Object.hasOwn(item5, "op")) {
                       const value32 = item5["op"];
-                      if (!(value32 === "=" || value32 === "!=")) report(issues31, [...path, "where", index4, "op"], "must be one of \"=\", \"!=\"");
+                      if (!(value32 === "=" || value32 === "!=")) valid31 = false;
                     }
                     if (Object.hasOwn(item5, "values")) {
                       const value33 = item5["values"];
-                      if (!Array.isArray(value33)) report(issues31, [...path, "where", index4, "values"], "must be an array");
+                      if (!Array.isArray(value33)) valid31 = false;
                       if (Array.isArray(value33)) {
-                        if (value33.length < 1) report(issues31, [...path, "where", index4, "values"], "must have at least 1 items");
-                        for (const [index34, item35] of value33.entries()) {
-                          checkMode(item35, [...path, "where", index4, "values", index34], issues31);
+                        if (value33.length < 1) valid31 = false;
+                        for (const item35 of value33) {
+                          if (!checkMode(item35, [], [])) valid31 = false;
                         }
                       }
                     }
                   }
-                  if (issues31.length === 0) matched6 += 1;
+                  if (valid31) matched6 += 1;
                 }
                 break;
               case "note":
                 {
-                  const issues37: Issues = [];
-                  if (!isJsonObject(item5)) report(issues37, [...path, "where", index4], "must be an object");
+                  let valid37 = true;
+                  if (!isJsonObject(item5)) valid37 = false;
                   if (isJsonObject(item5)) {
-                    if (!Object.hasOwn(item5, "field")) report(issues37, [...path, "where", index4], "must have the property \"field\"");
-                    if (!Object.hasOwn(item5, "op")) report(issues37, [...path, "where", index4], "must have the property \"op\"");
-                    if (!Object.hasOwn(item5, "values")) report(issues37, [...path, "where", index4], "must have the property \"values\"");
+                    if (!Object.hasOwn(item5, "field")) valid37 = false;
+                    if (!Object.hasOwn(item5, "op")) valid37 = false;
+                    if (!Object.hasOwn(item5, "values")) valid37 = false;
                     if (Object.hasOwn(item5, "op")) {
                       const value38 = item5["op"];
-                      if (!(value38 === "=" || value38 === "!=")) report(issues37, [...path, "where", index4, "op"], "must be one of \"=\", \"!=\"");
+                      if (!(value38 === "=" || value38 === "!=")) valid37 = false;
                     }
                     if (Object.hasOwn(item5, "values")) {
                       const value39 = item5["values"];
-                      if (!Array.isArray(value39)) report(issues37, [...path, "where", index4, "values"], "must be an array");
+                      if (!Array.isArray(value39)) valid37 = false;
                       if (Array.isArray(value39)) {
-                        if (value39.length < 1) report(issues37, [...path, "where", index4, "values"], "must have at least 1 items");
-                        for (const [index40, item41] of value39.entries()) {
-                          if (!(typeof item41 === "string" || item41 === null)) report(issues37, [...path, "where", index4, "values", index40], "must be a string or null");
+                        if (value39.length < 1) valid37 = false;
+                        for (const item41 of value39) {
+                          if (!(typeof item41 === "string" || item41 === null)) valid37 = false;
                         }
                       }
                     }
                   }
-                  if (issues37.length === 0) matched6 += 1;
+                  if (valid37) matched6 += 1;
                 }
                 break;
             }

@@ -202,9 +202,10 @@ function groupedFilters(members: readonly unknown[]) {
 }
 
 export function checkWriter(definitionNames: ReadonlyMap<string, string>, needed: Set<string>) {
-  function checks(where: string, schema: unknown, value: string, path: readonly string[], issues: string, fresh: (prefix: string) => string): string[] {
+  function checks(where: string, schema: unknown, value: string, path: readonly string[], issues: string | { valid: string }, fresh: (prefix: string) => string): string[] {
     const pathText = path.length === 0 ? "path" : `[...path, ${path.join(", ")}]`;
     const reported = (message: string) => {
+      if (typeof issues !== "string") return `${issues.valid} = false;`;
       needed.add("report");
       return `report(${issues}, ${pathText}, ${literal(message)});`;
     };
@@ -227,7 +228,10 @@ export function checkWriter(definitionNames: ReadonlyMap<string, string>, needed
     const nested = (child: unknown, childValue: string, childPath: readonly string[], childIssues = issues) =>
       checks(where, child, childValue, childPath, childIssues, fresh).map((line) => `  ${line}`);
 
-    if (schema.$ref !== undefined) lines.push(`${checkName(referencedType(definitionNames, where, schema))}(${value}, ${pathText}, ${issues});`);
+    if (schema.$ref !== undefined) {
+      const check = checkName(referencedType(definitionNames, where, schema));
+      lines.push(typeof issues === "string" ? `${check}(${value}, ${pathText}, ${issues});` : `if (!${check}(${value}, [], [])) ${issues.valid} = false;`);
+    }
     if (schema.type !== undefined) {
       const types = typeNames(schema.type);
       if (types.length === 0 || types.length !== (Array.isArray(schema.type) ? schema.type.length : 1)) invalid("type");
@@ -255,8 +259,10 @@ export function checkWriter(definitionNames: ReadonlyMap<string, string>, needed
       const matched = fresh("matched");
       lines.push(`let ${matched} = 0;`);
       const checkMember = (member: unknown) => {
-        const memberIssues = fresh("issues");
-        return ["{", `  const ${memberIssues}: Issues = [];`, ...nested(member, value, path, memberIssues), `  if (${memberIssues}.length === 0) ${matched} += 1;`, "}"];
+        const valid = fresh("valid");
+        const body = nested(member, value, path, { valid });
+        if (body.length === 0) return [`${matched} += 1;`];
+        return ["{", `  let ${valid} = true;`, ...body, `  if (${valid}) ${matched} += 1;`, "}"];
       };
       const filters = groupedFilters(members);
       if (filters === undefined) {
@@ -415,7 +421,9 @@ export function checkWriter(definitionNames: ReadonlyMap<string, string>, needed
       const index = fresh("index");
       const child = fresh("item");
       const inner = nested(schema.items, child, [...path, index]);
-      const entries = mentions(inner, child) ? `const [${index}, ${child}] of ${value}.entries()` : `const ${index} of ${value}.keys()`;
+      const entries = prefix.length === 0 && !mentions(inner, index)
+        ? `const ${mentions(inner, child) ? child : "_" + child} of ${value}`
+        : mentions(inner, child) ? `const [${index}, ${child}] of ${value}.entries()` : `const ${index} of ${value}.keys()`;
       const body = prefix.length === 0 ? inner.map((line) => `  ${line}`) : [`    if (${index} >= ${prefix.length}) {`, ...inner.map((line) => `    ${line}`), "    }"];
       if (inner.length > 0) arrays.push(`  for (${entries}) {`, ...body, "  }");
     }
