@@ -27,6 +27,7 @@
     "packages/cli": { "release-type": "node", "component": "@acid-cat/cli" },
     "packages/core-effect": { "release-type": "node", "component": "@acid-cat/core-effect" },
     "packages/core-ts": { "release-type": "node", "component": "@acid-cat/core-ts" },
+    "packages/capnp-ts": { "release-type": "node", "component": "@acid-cat/capnp-ts" },
     "packages/shared-ts": { "release-type": "node", "component": "@acid-cat/shared-ts" },
     "packages/catalog/python": {
       "release-type": "python",
@@ -116,7 +117,7 @@
     {
       "type": "linked-versions",
       "groupName": "npm",
-      "components": ["@acid-cat/spec-ts", "@acid-cat/mcp-handshake", "@acid-cat/catalog", "@acid-cat/cli", "@acid-cat/core-effect", "@acid-cat/core-ts", "@acid-cat/shared-ts"]
+      "components": ["@acid-cat/spec-ts", "@acid-cat/mcp-handshake", "@acid-cat/catalog", "@acid-cat/cli", "@acid-cat/core-effect", "@acid-cat/core-ts", "@acid-cat/capnp-ts", "@acid-cat/shared-ts"]
     }
   ]
 }

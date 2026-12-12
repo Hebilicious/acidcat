@@ -4,7 +4,7 @@ import { callFailure, ok } from "@acid-cat/spec-ts";
 import type { Occurrence } from "@acid-cat/spec-ts";
 
 import { CapnpClient } from "../src/capnp/client.ts";
-import { memoryCapnpTransportPair, StreamFrameDecoder } from "../src/capnp/framing.ts";
+import { memoryCapnpTransportPair } from "../src/capnp/framing.ts";
 import { serveCapnpConnection } from "../src/capnp/server.ts";
 import type { CapnpSessionAdapter } from "../src/capnp/server.ts";
 
@@ -71,13 +71,4 @@ test("Bounded ring buffer drops oldest occurrences and marks truncated=true unde
   for await (const occ of sub.stream) received.push(occ);
   assert.ok(received.length > 0);
   assert.ok(received.some((occ) => occ.truncated === true), "expected truncated=true when bufferLimit=3 drops older items");
-});
-
-test("StreamFrameDecoder rejects frames exceeding maxMessageBytes before allocating full payload", () => {
-  const decoder = new StreamFrameDecoder(64);
-  const header = new Uint8Array(8);
-  const view = new DataView(header.buffer);
-  view.setUint32(0, 0, true);
-  view.setUint32(4, 100, true);
-  assert.throws(() => decoder.push(header), /exceeds 64 bytes/u);
 });

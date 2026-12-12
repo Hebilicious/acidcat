@@ -84,7 +84,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           cache-key: node
-      - run: moon run "#npm-package:build" npm-bundles npm-install spec-ts:test spec-ts:typecheck shared-ts:test shared-ts:typecheck mcp-handshake:test mcp-handshake:typecheck catalog-typescript:test catalog-typescript:typecheck
+      - run: moon run "#npm-package:build" npm-bundles npm-install spec-ts:test spec-ts:typecheck capnp-ts:test capnp-ts:typecheck shared-ts:test shared-ts:typecheck mcp-handshake:test mcp-handshake:typecheck catalog-typescript:test catalog-typescript:typecheck
 
   catalog-other:
     name: Pkl & Python catalogs

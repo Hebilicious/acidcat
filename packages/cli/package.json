@@ -71,6 +71,7 @@
     }
   },
   "devDependencies": {
+    "@acid-cat/capnp-ts": "workspace:*",
     "@acid-cat/shared-ts": "workspace:*",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",

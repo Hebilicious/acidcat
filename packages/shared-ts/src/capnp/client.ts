@@ -47,8 +47,8 @@ import type {
   WireHeader,
 } from "./acidcat-schema.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
-import { RpcConnection, RpcExceptionError } from "./rpc.ts";
-import type { RpcCapability, RpcClientRef } from "./rpc.ts";
+import { RpcConnection, RpcExceptionError } from "@acid-cat/capnp-ts/rpc";
+import type { RpcCapability, RpcClientRef } from "@acid-cat/capnp-ts/rpc";
 
 export interface CapnpClientOptions {
   readonly mode?: "gate" | "direct" | undefined;

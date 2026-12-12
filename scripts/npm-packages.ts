@@ -75,8 +75,12 @@ export const npmPackages = [
 
 export type NpmPackage = (typeof npmPackages)[number];
 
-export const sharedPackage = "@acid-cat/shared-ts";
-export const sharedDirectory = "packages/shared-ts";
+export const bundledWorkspacePackages = [
+  { name: "@acid-cat/shared-ts", directory: "packages/shared-ts" },
+  { name: "@acid-cat/capnp-ts", directory: "packages/capnp-ts" },
+] as const;
+
+export const bundledWorkspacePackageNames: ReadonlySet<string> = new Set(bundledWorkspacePackages.map(({ name }) => name));
 
 export interface Packed {
   readonly name: string;

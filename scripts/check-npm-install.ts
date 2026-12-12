@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { dependencies, manifestPaths, npmPackages, pack, parseObject, root, sharedPackage, stringArrayRecord, stringMember } from "./npm-packages.ts";
+import { bundledWorkspacePackageNames, dependencies, manifestPaths, npmPackages, pack, parseObject, root, stringArrayRecord, stringMember } from "./npm-packages.ts";
 
 const project = path.join(root, ".out", "npm-install");
 rmSync(project, { recursive: true, force: true });
@@ -85,10 +85,10 @@ const mentions = packages.flatMap(({ name }) =>
     .filter((file) => {
       const text = readFileSync(file, "utf8");
       const published = path.basename(file) === "package.json" ? JSON.stringify({ ...parseObject(text, file), devDependencies: undefined }) : text;
-      return published.includes(sharedPackage);
+      return [...bundledWorkspacePackageNames].some((name) => published.includes(name));
     }),
 );
-if (mentions.length > 0) throw new Error(`These installed files name ${sharedPackage}, which is not published:\n${mentions.join("\n")}`);
+if (mentions.length > 0) throw new Error(`These installed files name a bundled private workspace package (${[...bundledWorkspacePackageNames].join(", ")}), which is not published:\n${mentions.join("\n")}`);
 
 const listNames = `const names = {};
 for (const specifier of JSON.parse(process.argv[1])) names[specifier] = Object.keys(await import(specifier));
