@@ -218,7 +218,7 @@
 /* Tabs */
 
 .markdown-content .tabs,
-.markdown-content .code-block {
+.markdown-content .code-block:not(.tabs *) {
   content-visibility: auto;
   contain-intrinsic-size: auto var(--spacing_fluid-space-3xl);
 }
