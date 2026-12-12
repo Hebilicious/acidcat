@@ -108,6 +108,7 @@ struct Inner<C> {
 /// poll leases and the webhook subscriptions.
 pub struct McpSurface<C> {
     inner: Arc<Inner<C>>,
+    principal: Option<crate::remote::ContextIdentity<C>>,
     on_response: Option<ResponseHook<C>>,
 }
 
@@ -115,6 +116,7 @@ impl<C> Clone for McpSurface<C> {
     fn clone(&self) -> Self {
         McpSurface {
             inner: self.inner.clone(),
+            principal: self.principal.clone(),
             on_response: self.on_response.clone(),
         }
     }
@@ -232,8 +234,17 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
                 webhooks,
                 card,
             }),
+            principal: None,
             on_response: None,
         }
+    }
+
+    pub fn principal_from_context(
+        mut self,
+        resolve: impl Fn(&C) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.principal = Some(Arc::new(resolve));
+        self
     }
 
     /// Decorate response headers after execution and before the context drops.
@@ -338,10 +349,13 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
             None => message.meta_version.as_ref().and_then(Value::as_str) != Some(PROTOCOL_VERSION),
             Some(version) => HANDSHAKE_VERSIONS.contains(&version),
         };
-        let principal = options
-            .principal
-            .as_ref()
-            .and_then(|principal| principal(&parts.headers));
+        let principal = match &self.principal {
+            Some(resolve) => resolve(context),
+            None => options
+                .principal
+                .as_ref()
+                .and_then(|principal| principal(&parts.headers)),
+        };
         let owner = principal.clone().unwrap_or_else(|| "default".to_owned());
         if options.handshake && handshake {
             return self.handshake(message, context, &owner).await;

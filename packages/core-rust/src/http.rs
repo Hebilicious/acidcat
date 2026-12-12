@@ -147,6 +147,7 @@ pub struct HttpSurface<C> {
     app: Arc<Application<C>>,
     context: Contexts<C>,
     options: Arc<HttpOptions>,
+    attachment_owner: Option<crate::remote::ContextIdentity<C>>,
     on_response: Option<ResponseHook<C>>,
 }
 
@@ -156,6 +157,7 @@ impl<C> Clone for HttpSurface<C> {
             app: self.app.clone(),
             context: self.context.clone(),
             options: self.options.clone(),
+            attachment_owner: self.attachment_owner.clone(),
             on_response: self.on_response.clone(),
         }
     }
@@ -168,6 +170,7 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
             app,
             context: Contexts::Shared(context),
             options: Arc::new(options),
+            attachment_owner: None,
             on_response: None,
         }
     }
@@ -188,8 +191,29 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
             app,
             context: Contexts::per_request(make),
             options: Arc::new(options),
+            attachment_owner: None,
             on_response: None,
         }
+    }
+
+    fn resolve_owner(
+        &self,
+        attachments: &HttpAttachments,
+        headers: &HeaderMap,
+        context: &C,
+    ) -> String {
+        match &self.attachment_owner {
+            Some(resolve) => resolve(context).unwrap_or_else(|| "default".to_owned()),
+            None => attachments.resolve_owner(headers),
+        }
+    }
+
+    pub fn attachment_owner_from_context(
+        mut self,
+        resolve: impl Fn(&C) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.attachment_owner = Some(Arc::new(resolve));
+        self
     }
 
     /// Decorate response headers after execution and before the context drops.
@@ -308,10 +332,11 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
             return no_store(empty_response(413));
         }
         let (parts, body) = request.into_parts();
-        if let Err(refusal) = self.context.open(&parts).await {
-            return refusal.response();
-        }
-        let owner = attachments.resolve_owner(&parts.headers);
+        let context = match self.context.open(&parts).await {
+            Ok(context) => context,
+            Err(refusal) => return refusal.response(),
+        };
+        let owner = self.resolve_owner(attachments, &parts.headers, &context);
         match route {
             AttachmentRoute::Upload => {
                 let expected_sha256 = match header_text(&parts.headers, ATTACHMENT_SHA256_HEADER)
@@ -489,7 +514,7 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
                 context.clone(),
                 options.buffer_limit,
                 attachments.store.clone(),
-                Some(attachments.resolve_owner(&parts.headers)),
+                Some(self.resolve_owner(attachments, &parts.headers, context)),
                 false,
             ),
             None => Session::with_buffer_limit(

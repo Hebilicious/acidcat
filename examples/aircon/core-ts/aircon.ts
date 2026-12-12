@@ -39,6 +39,9 @@ const adminToken = process.env.AIRCON_ADMIN_TOKEN;
 const powerLimitRaw = process.env.AIRCON_POWER_LIMIT;
 const powerLimit = powerLimitRaw !== undefined && /^\d+$/.test(powerLimitRaw) ? Number(powerLimitRaw) : undefined;
 
+export const attachmentOwner = (_request: Request, { unit, role }: Context) =>
+  unit.adminToken !== undefined && role === unit.adminToken ? "admin" : undefined;
+
 const serverRun = capability({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
@@ -53,7 +56,7 @@ const serverRun = capability({
             return httpHandler(aircon, {
               target: "api",
               base: "/api",
-              attachments,
+              attachments: { ...attachments, owner: attachmentOwner },
               createContext,
               onResponse: ({ request, status, headers }) => {
                 const requestId = request.headers.get("X-Request-Id");

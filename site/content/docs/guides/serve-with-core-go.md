@@ -174,6 +174,8 @@ The close ends each open subscription as complete, and answers each call in prog
 
 Each request gets its own session. `httpapi.WithRequestContext` and `mcp.WithRequestContext` build a context for each request, and can refuse a request with a `*remote.Refusal` or resolve optional caller identity for mixed-visibility targets where protected capabilities return `call.FailCall(acidcat.KindUnauthenticated | acidcat.KindForbidden | acidcat.KindRateLimited, ...)` or `acidcat.NewCallFailure(acidcat.KindRateLimited, ...).WithRetryAfterSeconds(seconds)` (HTTP 401/403/429, with `Retry-After` set automatically from `RetryAfterSeconds`) without blocking public capabilities or `tools/list`. Chain `.OnResponse(func(headers http.Header, r *http.Request, status int, ctx C))` on `httpapi.Surface` or `mcp.Surface` to stamp response headers (such as `x-d1-bookmark` or `WWW-Authenticate` on 401) after execution and before writing the response; on `*httpapi.Client`, chain `.DynamicHeaders(...)` and `.OnResponse(...)` for dynamic per-request headers and response header inspection.
 
+Call `PrincipalFromContext(func(C) (string, bool))` on the MCP surface and `AttachmentOwnerFromContext(func(C) string)` on the HTTP surface. These functions take precedence over the header and request callbacks. MCP resolves the principal at most once per request and uses it as the attachment owner.
+
 ## The command line
 
 `cli.CLIMain` runs the command line and exits the process. `AppBuilder.CLIAliases(target, cli.NewAliases()...)` gives the aliases of a target:

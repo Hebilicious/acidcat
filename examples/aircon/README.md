@@ -200,6 +200,8 @@ AIRCON_SOCKET=aircon-go.sock AIRCON_URL=http://localhost/api core-go/.out/aircon
 
 ### Attachments
 
+With an admin token configured, the HTTP and MCP surfaces use the request context to keep admin attachments separate from anonymous attachments. Send the same bearer token to read an admin attachment.
+
 `aircon.diagnostics.attach` and `aircon.diagnostics.capture` demonstrate [attachments](../../spec/extensions/attachments.md) across every core and every API:
 
 ```sh

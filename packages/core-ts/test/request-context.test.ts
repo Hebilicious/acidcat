@@ -141,11 +141,17 @@ const Poll = z.object({ result: z.object({ events: z.array(z.object({ data: Who 
 test("through MCP, a poll lease uses the context of the request that started it, and releases it when the lease ends", async (t) => {
   const { counts, createContext } = bearerContexts();
   const clock = new ManualClock();
-  await using handler = mcpHandler(app, { name: "who", version: "0.0.0", allowedOrigins: [], toJsonSchema, createContext, clock, poll: { leaseMs: 1000 } });
+  const principals: string[] = [];
+  const principal = (_request: Request, context: Services) => {
+    principals.push(context.caller);
+    return context.caller;
+  };
+  await using handler = mcpHandler(app, { name: "who", version: "0.0.0", allowedOrigins: [], toJsonSchema, createContext, principal, clock, poll: { leaseMs: 1000 } });
 
   const started = await readJson(await handler(mcpRequest("ada", "events/poll", { name: "caller.watched" })), Poll);
   assert.deepEqual(counts, { created: 1, released: 0 });
 
+  assert.deepEqual(principals, ["ada"]);
   const read = async () => (await readJson(await handler(mcpRequest("ada", "events/poll", { name: "caller.watched", cursor: started.result.cursor })), Poll)).result.events;
   let events = await read();
   while (events.length === 0) events = await read();

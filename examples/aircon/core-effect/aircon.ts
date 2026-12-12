@@ -43,6 +43,9 @@ const requestAuthLayer = Layer.effect(
   ),
 );
 
+export const requestPrincipal = (token: string | undefined) => () =>
+  RequestAuth.use(({ role }) => Effect.succeed(token !== undefined && role === token ? Option.some("admin") : Option.none<string>()));
+
 const serverRun = Capability.make({
   ...catalog.airconServerRun,
   finishAfterCancel: true,
@@ -69,7 +72,7 @@ const serverRun = Capability.make({
                 target: "api",
                 base: "/api",
                 services: "per-request",
-                attachments,
+                attachments: { ...attachments, owner: requestPrincipal(adminToken) },
                 onResponse: ({ request, status, headers }) =>
                   Effect.sync(() => {
                     const requestId = request.headers.get("X-Request-Id");

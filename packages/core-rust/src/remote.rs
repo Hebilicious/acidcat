@@ -433,6 +433,8 @@ impl Refusal {
     }
 }
 
+pub(crate) type ContextIdentity<C> = Arc<dyn Fn(&C) -> Option<String> + Send + Sync>;
+
 /// Decorates response headers after request execution and before the per-request context drops.
 pub type ResponseHook<C> =
     Arc<dyn Fn(&http::request::Parts, StatusCode, &C, &mut HeaderMap) + Send + Sync>;

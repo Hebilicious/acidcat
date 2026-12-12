@@ -9,6 +9,8 @@ tableOfContents: false
 
 <FileLink file="apis/mcp.ts" /> serves five tools at `/mcp`: `get_status`, `set_controls`, `list_readings` (which takes `limit`, `cursor` and the [filters](/spec/extensions/filters/) in `where`, and gives one page of readings with its `nextCursor`), `attach_diagnostics`, and `capture_diagnostics` (which share binary [attachments](/spec/extensions/attachments/) with the MCP surface). `Mcp.withEvents` from `@acid-cat/core-effect` adds the [MCP events extension](/spec/surfaces/mcp/#events) for `aircon.status.changed`, and the [skill](/spec/surfaces/mcp/#skills) `aircon` of the `mcp` target. The API also serves the MCP surface (including `attachment://` resources) at `/capabilities/mcp` and `/capabilities/mcp-legacy`, and as [text only](/spec/surfaces/mcp/#tools) at `/capabilities/mcp-text`.
 
+When you set `adminToken`, the MCP surface at `/capabilities/mcp` reads the caller from the request context. Only the admin can read attachments that the admin created.
+
 Run it from `examples/aircon` with the name `mcp`. It listens on `http://127.0.0.1:3000`:
 
 <ExampleBlock section="Run an API" match="apis/main.ts" />

@@ -180,6 +180,8 @@ The close ends each open subscription as complete, and answers each call in prog
 
 Each request gets its own session. `HttpSurface::with_request_context` and `McpSurface::with_request_context` build a context for each request, and can refuse a request with a `Refusal` or resolve optional caller identity for mixed-visibility targets where protected capabilities return `fail_call(CallFailure::new(Kind::Unauthenticated | Kind::Forbidden | Kind::RateLimited, ...).with_retry_after_seconds(seconds))` (HTTP 401/403/429, with `Retry-After` set automatically from `retry_after_seconds`) without blocking public capabilities or `tools/list`. Chain `.on_response(|parts, status, context, headers| ...)` on `HttpSurface` or `McpSurface` to stamp response headers (such as `x-d1-bookmark` or `WWW-Authenticate` on 401) after execution and before the context drops; on `HttpClient`, chain `.dynamic_headers(...)` and `.on_response(...)` for dynamic per-request headers and response header inspection.
 
+Chain `.principal_from_context(|ctx| ctx.user_id.clone())` on the MCP surface and `.attachment_owner_from_context(|ctx| ctx.user_id.clone())` on the HTTP surface. Each function returns `Option<String>` and takes precedence over the header callback. MCP resolves the principal at most once per request and uses it as the attachment owner.
+
 ## The command line
 
 `cli_main` runs the command line and exits the process. `App::cli_aliases(target, CliAliases::new()...)` gives the aliases of a target:

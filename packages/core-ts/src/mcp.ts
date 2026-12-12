@@ -40,7 +40,7 @@ import { createSession, isApplication } from "./session.ts";
 import type { Session } from "./session.ts";
 import { textStream } from "./stream.ts";
 
-export type McpOptions<Context> = Omit<McpSettings, "onResponse"> &
+export type McpOptions<Context> = Omit<McpSettings<Context>, "onResponse"> &
   ContextOption<Context> & {
     /** Decorate response headers after execution and before context disposal. */
     readonly onResponse?: ResponseHook<Context> | undefined;
@@ -53,7 +53,7 @@ export interface McpAttachmentsOptions {
   readonly maximumReadBytes?: number | undefined;
 }
 
-export interface McpSettings {
+export interface McpSettings<Context = unknown> {
   readonly name: string;
   readonly version: string;
   /**
@@ -82,7 +82,7 @@ export interface McpSettings {
    * poll lease and of a webhook subscription. `undefined` means that the request has no identity. With no function, no
    * request has an identity.
    */
-  readonly principal?: ((request: Request) => string | undefined | Promise<string | undefined>) | undefined;
+  readonly principal?: ((request: Request, context: Context) => string | undefined | Promise<string | undefined>) | undefined;
   readonly poll?: PollOptions | undefined;
   /**
    * Webhook delivery. It is off when this member is absent. `webhookDelivery` of `@acid-cat/core-ts/node` makes it.
@@ -210,7 +210,7 @@ export function mcpHandler<Context>(
     const id = message.id ?? null;
 
     const context = sharedUntilLastRelease(opened.release);
-    const principal = await options.principal?.(request);
+    const principal = await options.principal?.(request, opened.context);
     const attachmentOwner = principal ?? DEFAULT_ATTACHMENT_OWNER;
     const open: OpenSession = async () => {
       const releaseContext = context.hold();
@@ -258,7 +258,6 @@ export function mcpHandler<Context>(
           return response;
         }
       } else if (servesEvents(session) && message.method !== undefined && LONG_LIVED.has(message.method)) {
-        const principal = await options.principal?.(request);
         const answered = await longLived(message.method, message.params, principal, open, leases, options.webhooks);
         response =
           "error" in answered

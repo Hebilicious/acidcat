@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { decodePollCursor, encodePollCursor } from "@acid-cat/spec-ts";
-import { Cause, Effect, Fiber, Layer, Option, Queue, Sink, Stdio, Stream } from "effect";
+import { Cause, Context, Effect, Fiber, Layer, Option, Queue, Sink, Stdio, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
 import { Mcp } from "../src/index.ts";
@@ -30,6 +30,21 @@ async function poll(handler: Mcp.WebHandler, params: Record<string, unknown>, us
   if (answer.error !== undefined) assert.fail(answer.error.message);
   return decodePollResult(answer.result);
 }
+
+test("a poll resolves its principal once from the request layer", async () => {
+  class Caller extends Context.Service<Caller, string>()("poll/Caller") {}
+  const principals: string[] = [];
+  await using handler = Mcp.toWebHandler(events, Layer.merge(feedLayer, Layer.succeed(Caller, "ada")), {
+    ...base,
+    services: "per-request",
+    principal: () => Caller.use((name) => Effect.sync(() => {
+      principals.push(name);
+      return Option.some(name);
+    })),
+  });
+  await poll(handler, { name: "feed.counted", arguments: { a: 1, b: 2 } });
+  assert.deepEqual(principals, ["ada"]);
+});
 
 test("through HTTP, the same arguments in another key order poll the same lease, nextPollMs is 2000 or the option, and a complete subscription keeps its buffer until the lease ends", async (t) => {
   const feed = feedForPromises();

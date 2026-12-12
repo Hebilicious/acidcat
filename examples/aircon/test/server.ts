@@ -143,6 +143,16 @@ export async function assertMixedVisibilityHttpSurface(send: (request: Request) 
   const status = await send(new Request("http://localhost/api/capabilities/aircon.status.get", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
   assert.equal(status.status, 200);
 
+  const headers = { Authorization: "Bearer admin-secret", "Content-Type": "application/json" };
+  const captured = await send(new Request("http://localhost/api/capabilities/aircon.diagnostics.capture", { method: "POST", headers, body: "{}" }));
+  const result: unknown = await captured.json();
+  assert.ok(typeof result === "object" && result !== null && "value" in result);
+  const value = result.value;
+  assert.ok(typeof value === "object" && value !== null && "file" in value && typeof value.file === "string");
+  const url = "http://localhost/api/attachments/" + encodeURIComponent(value.file);
+  assert.equal((await send(new Request(url))).status, 404);
+  assert.equal((await send(new Request(url, { headers }))).status, 200);
+
   const postPower = (token?: string) =>
     send(
       new Request("http://localhost/api/capabilities/aircon.power.set", {

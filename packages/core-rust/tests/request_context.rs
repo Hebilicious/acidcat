@@ -489,7 +489,14 @@ async fn http_and_mcp_on_response_and_dynamic_client_headers_propagate_bookmarks
 
     let mut mcp_opts = McpOptions::new("bm", "0.0.0");
     mcp_opts.allowed_origins = vec![origin.into()];
+    let principals = Arc::new(Mutex::new(Vec::new()));
+    let captured = principals.clone();
     let mcp = McpSurface::with_request_context(bm_app, make_context, mcp_opts)
+        .principal_from_context(move |ctx| {
+            let identity = ctx.bookmark.lock().unwrap().clone();
+            captured.lock().unwrap().push(identity.clone());
+            Some(identity)
+        })
         .on_response(make_hook(hook_calls.clone(), alive.clone()));
 
     let preflight = http
@@ -639,6 +646,7 @@ async fn http_and_mcp_on_response_and_dynamic_client_headers_propagate_bookmarks
                 .unwrap(),
         ))
         .await;
+    assert_eq!(*principals.lock().unwrap(), ["m1"]);
     assert_eq!(mcp_answer.status(), 200);
     assert_eq!(mcp_answer.headers()["content-type"], "application/json");
     assert_eq!(mcp_answer.headers()["x-d1-bookmark"], "m1-next");

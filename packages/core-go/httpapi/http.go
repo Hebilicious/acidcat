@@ -33,8 +33,12 @@ func (a *AttachmentsOptions) maxBytes() int64 {
 	return facts.AttachmentMaxBytesDefault
 }
 
-func (a *AttachmentsOptions) resolveOwner(r *http.Request) string {
-	if a != nil && a.Owner != nil {
+func (s *Surface[C]) resolveOwner(r *http.Request, ctx C) string {
+	if s.attachmentOwner != nil {
+		if owner := s.attachmentOwner(ctx); owner != "" {
+			return owner
+		}
+	} else if a := s.options.Attachments; a != nil && a.Owner != nil {
 		if owner := a.Owner(r); owner != "" {
 			return owner
 		}
@@ -92,10 +96,11 @@ func normalizeOptions(opts Options) Options {
 }
 
 type Surface[C any] struct {
-	app        *acidcat.Application[C]
-	context    remote.Contexts[C]
-	options    Options
-	onResponse remote.ResponseHook[C]
+	app             *acidcat.Application[C]
+	context         remote.Contexts[C]
+	options         Options
+	attachmentOwner func(C) string
+	onResponse      remote.ResponseHook[C]
 }
 
 func NewSurface[C any](app *acidcat.Application[C], appCtx C, options Options) *Surface[C] {
@@ -112,6 +117,12 @@ func WithRequestContext[C any](app *acidcat.Application[C], makeCtx remote.Reque
 		context: remote.PerRequestContext(makeCtx),
 		options: normalizeOptions(options),
 	}
+}
+
+func (s *Surface[C]) AttachmentOwnerFromContext(resolve func(C) string) *Surface[C] {
+	copied := *s
+	copied.attachmentOwner = resolve
+	return &copied
 }
 
 func (s *Surface[C]) OnResponse(hook remote.ResponseHook[C]) *Surface[C] {
@@ -179,7 +190,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sessionOpts = append(
 			sessionOpts,
 			acidcat.WithAttachmentStore(s.options.Attachments.Store),
-			acidcat.WithAttachmentOwner(s.options.Attachments.resolveOwner(r)),
+			acidcat.WithAttachmentOwner(s.resolveOwner(r, appCtx)),
 			acidcat.WithReleaseAttachmentsOnClose(false),
 		)
 	}
@@ -484,13 +495,13 @@ func (s *Surface[C]) handleAttachment(w http.ResponseWriter, r *http.Request, ro
 			}
 		}
 	}
-	_, release, refusal := s.context.Open(r)
+	appCtx, release, refusal := s.context.Open(r)
 	if refusal != nil {
 		refusal.Write(w)
 		return
 	}
 	defer release()
-	owner := att.resolveOwner(r)
+	owner := s.resolveOwner(r, appCtx)
 
 	if route.isUpload {
 		expectedSHA := strings.TrimSpace(r.Header.Get(facts.AttachmentSHA256Header))

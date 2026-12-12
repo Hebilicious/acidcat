@@ -83,6 +83,7 @@ type Surface[C any] struct {
 	leases       *pollLeases
 	webhooks     *webhooks
 	card         *card
+	principal    func(C) (string, bool)
 	onResponse   remote.ResponseHook[C]
 }
 
@@ -92,6 +93,12 @@ func NewSurface[C any](app *acidcat.Application[C], appCtx C, options Options) *
 
 func WithRequestContext[C any](app *acidcat.Application[C], makeCtx remote.RequestContextFunc[C], options Options) *Surface[C] {
 	return newSurfaceWithContexts(app, remote.PerRequestContext(makeCtx), options)
+}
+
+func (s *Surface[C]) PrincipalFromContext(resolve func(C) (string, bool)) *Surface[C] {
+	copied := *s
+	copied.principal = resolve
+	return &copied
 }
 
 func (s *Surface[C]) OnResponse(hook remote.ResponseHook[C]) *Surface[C] {
@@ -267,12 +274,17 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var principalPtr *string
 	owner := "default"
-	if s.options.Principal != nil {
-		if p, ok := s.options.Principal(r.Header); ok {
-			principalPtr = &p
-			if p != "" {
-				owner = p
-			}
+	var p string
+	var ok bool
+	if s.principal != nil {
+		p, ok = s.principal(appCtx)
+	} else if s.options.Principal != nil {
+		p, ok = s.options.Principal(r.Header)
+	}
+	if ok {
+		principalPtr = &p
+		if p != "" {
+			owner = p
 		}
 	}
 

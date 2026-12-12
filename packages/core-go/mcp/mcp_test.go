@@ -412,13 +412,17 @@ func TestMCPOnResponseDecoratesHeaders(t *testing.T) {
 	origin := "https://app.example.com"
 	opts := NewOptions("bm", "0.0.0")
 	opts.AllowedOrigins = []string{origin}
+	var principals []string
 	surface := WithRequestContext(app, func(r *http.Request) (*bmCtx, *remote.Refusal) {
 		bm := r.Header.Get("x-d1-bookmark")
 		if bm == "" {
 			bm = "m0"
 		}
 		return &bmCtx{bookmark: bm}, nil
-	}, opts).OnResponse(func(h http.Header, r *http.Request, _ int, ctx *bmCtx) {
+	}, opts).PrincipalFromContext(func(ctx *bmCtx) (string, bool) {
+		principals = append(principals, ctx.bookmark)
+		return ctx.bookmark, true
+	}).OnResponse(func(h http.Header, r *http.Request, _ int, ctx *bmCtx) {
 		ctx.mu.Lock()
 		bm := ctx.bookmark
 		ctx.mu.Unlock()
@@ -456,6 +460,9 @@ func TestMCPOnResponseDecoratesHeaders(t *testing.T) {
 	}
 	if rec.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("expected Content-Type application/json, got %q", rec.Header().Get("Content-Type"))
+	}
+	if len(principals) != 1 || principals[0] != "m1" {
+		t.Fatalf("unexpected principals %v", principals)
 	}
 	if rec.Header().Get("x-d1-bookmark") != "m1-next" || rec.Header().Get("X-Request-Id") != "req-mcp-go" {
 		t.Fatalf("unexpected headers: bm=%q reqId=%q", rec.Header().Get("x-d1-bookmark"), rec.Header().Get("X-Request-Id"))

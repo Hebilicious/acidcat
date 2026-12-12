@@ -176,6 +176,10 @@ fn serving(app: App<Unit>) -> App<Unit> {
                             options,
                         )
                     }
+                    .attachment_owner_from_context(|unit| {
+                        (unit.admin_token.is_some() && unit.admin_token == unit.role)
+                            .then(|| "admin".to_owned())
+                    })
                     .on_response(|parts, status, _ctx, headers| {
                         if let Some(id) = parts.headers.get("x-request-id") {
                             headers.insert(HeaderName::from_static("x-request-id"), id.clone());

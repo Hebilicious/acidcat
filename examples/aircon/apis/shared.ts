@@ -1,7 +1,7 @@
 import { createSession, httpHandler, memoryAttachmentStore } from "@acid-cat/core-ts";
 import type { AttachmentStore, Session } from "@acid-cat/core-ts";
 
-import { aircon } from "../core-ts/aircon.ts";
+import { aircon, attachmentOwner } from "../core-ts/aircon.ts";
 import type { Context, Unit } from "../core-ts/aircon.ts";
 
 export interface ApiOptions {
@@ -45,7 +45,7 @@ export const httpSurface = (options: ApiOptions, base: string) => {
       return { unit: options.unit, role: auth.startsWith("Bearer ") ? auth.slice("Bearer ".length) : undefined };
     },
     base,
-    attachments: { store: attachmentStoreOf(options) },
+    attachments: { store: attachmentStoreOf(options), owner: attachmentOwner },
     onResponse: ({ request, status, headers }) => {
       const requestId = request.headers.get("X-Request-Id");
       if (requestId !== null) headers.set("X-Request-Id", requestId);

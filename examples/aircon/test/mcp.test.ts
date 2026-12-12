@@ -344,7 +344,7 @@ test("the MCP surface supports mixed-visibility per-capability auth and rate-lim
           Accept: "application/json, text/event-stream",
           "MCP-Protocol-Version": "2026-07-28",
           "Mcp-Method": method,
-          ...(typeof params.name === "string" ? { "Mcp-Name": params.name } : {}),
+          ...(typeof params.name === "string" ? { "Mcp-Name": params.name } : typeof params.uri === "string" ? { "Mcp-Name": params.uri } : {}),
           ...extraHeaders,
         },
         body: JSON.stringify({
@@ -364,6 +364,13 @@ test("the MCP surface supports mixed-visibility per-capability auth and rate-lim
     const status = await callMcp("tools/call", { name: "aircon.status.get", arguments: {} });
     assert.equal(status.status, 200);
     assert.equal(ToolCallResponse.parse(await status.json()).result.isError, undefined);
+
+    const admin = { Authorization: "Bearer admin-secret" };
+    const captured = await callMcp("tools/call", { name: "aircon.diagnostics.capture", arguments: {} }, admin);
+    const { file } = z.object({ result: z.object({ structuredContent: z.object({ file: z.string() }) }) }).parse(await captured.json()).result.structuredContent;
+    const params = { uri: `attachment://${file}` };
+    assert.partialDeepStrictEqual(await (await callMcp("resources/read", params)).json(), { error: { code: -32602 } });
+    assert.partialDeepStrictEqual(await (await callMcp("resources/read", params, admin)).json(), { result: { contents: [{ uri: params.uri }] } });
 
     const callPower = (token?: string) =>
       callMcp(
