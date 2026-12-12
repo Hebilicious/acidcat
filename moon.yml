@@ -57,9 +57,10 @@ tasks:
       && test -z "$(rustfmt --edition 2024 --check < packages/core-suite/test/rust-harness/src/main.rs)"
       && cargo fmt --check --manifest-path examples/aircon/catalog/rust/Cargo.toml
       && cargo fmt --check --manifest-path examples/aircon/core-rust/Cargo.toml
-      && rustfmt --edition 2024 --check < benchmarks/src/cores/main.rs
+      && rustfmt --edition 2024 --emit stdout < benchmarks/src/cores/main.rs | diff -u benchmarks/src/cores/main.rs -
       && cargo fmt --check --manifest-path explore/Cargo.toml
-      && test -z "$(gofmt -l benchmarks/src/cores packages/catalog/go packages/core-go examples/aircon/catalog/go examples/aircon/core-go)"
+      && unformatted="$(gofmt -l benchmarks/src/cores packages/catalog/go packages/core-go examples/aircon/catalog/go examples/aircon/core-go)"
+      && test -z "$unformatted"
     inputs:
       - "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue}"
       - "**/tsconfig*.json"
