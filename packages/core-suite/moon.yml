@@ -91,8 +91,12 @@ tasks:
 
   capnp-interop:
     description: "Run cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients against core-ts, core-effect, core-go, and core-rust over TCP, Unix, and WebSocket."
-    command: "node"
-    args: ["--test", "test/capnp-interop.test.ts"]
+    script: |
+      set -e
+      mkdir -p .out
+      go -C ../core-go build -o ../core-suite/.out/go-fixture ./cmd/fixture
+      cargo build --locked --manifest-path ../core-rust/Cargo.toml --example fixture
+      node --test test/capnp-interop.test.ts
     inputs:
       - "test/capnp-interop.test.ts"
       - "/schemas/acidcat.capnp"
@@ -106,7 +110,7 @@ tasks:
       - "/packages/core-go/go.mod"
       - "/packages/core-go/go.sum"
       - "/packages/core-rust/src/**/*.rs"
-      - "/packages/core-rust/examples/fixture/main.rs"
+      - "/packages/core-rust/examples/fixture/**/*.rs"
       - "/packages/core-rust/Cargo.toml"
       - "/packages/core-rust/Cargo.lock"
 
