@@ -21,9 +21,15 @@ test("inert paths skip all gated jobs while checks still runs", () => {
   assert.deepEqual(decide(["explore/src/cli.rs", "benchmarks/run.ts", ".agents/skills/quadratique/SKILL.md"]), allFalse);
 });
 
-test("core benchmarks and their native manifests select the job that runs them", () => {
-  for (const file of ["benchmarks/src/cores/driver.ts", "benchmarks/src/cores/main.go", "benchmarks/moon.yml", "examples/aircon/core-rust/Cargo.lock", "examples/aircon/core-go/go.mod"]) {
-    assert.equal(decide([file]).cli_generate, true, file);
+test("benchmark changes need only the unconditional checks", () => {
+  for (const file of ["benchmarks/src/cores/driver.ts", "benchmarks/src/cores/main.go", "benchmarks/moon.yml", "benchmarks/capnp/bench_test.go"]) {
+    assert.deepEqual(decide([file]), allFalse, file);
+  }
+});
+
+test("native example manifests select example and site jobs", () => {
+  for (const file of ["examples/aircon/core-rust/Cargo.lock", "examples/aircon/core-go/go.mod"]) {
+    assert.deepEqual(decide([file]), { ...allFalse, examples: true, site: true, site_browsers: true }, file);
   }
 });
 

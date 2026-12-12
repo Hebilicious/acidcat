@@ -1,11 +1,6 @@
 name: Benchmark
 
 on:
-  pull_request:
-    paths:
-      - "benchmarks/**"
-      - "!benchmarks/README.md"
-      - ".github/workflows/benchmark.yml"
   workflow_dispatch:
     inputs:
       runs:
@@ -143,7 +138,7 @@ jobs:
       - name: Write the tables
         working-directory: benchmarks
         env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
           {
             echo "# Benchmark"
