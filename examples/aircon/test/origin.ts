@@ -6,6 +6,13 @@ import type { Unit } from "../core-ts/aircon.ts";
 
 export const FOREIGN_ORIGIN = "https://example.com";
 
+export const cors = { credentials: true, exposeHeaders: ["*", "X-Request-Id"] };
+
+export function assertCredentialHeaders(response: Response) {
+  assert.equal(response.headers.get("Access-Control-Allow-Credentials"), "true");
+  assert.equal(response.headers.get("Access-Control-Expose-Headers"), "X-Request-Id");
+}
+
 const AIRCON_API_CAPABILITIES = [
   "aircon.status.get",
   "aircon.status.report",

@@ -34,7 +34,7 @@ The deployment chooses a base URL. All paths are relative to it.
 
 - **Cancellation.** When the client closes the request, the call is cancelled.
 - **Rejected requests.** The surface uses 405, 403, 415, 413 and 400 for the problems in [Remote surfaces](README.md#remote-surfaces), in that order. The media type is `application/json`. The surface accepts requests that have no `Origin` header.
-- **CORS.** The surface follows the CORS rules of [Remote surfaces](README.md#remote-surfaces). On an `OPTIONS` preflight from an allowed origin, `Access-Control-Allow-Methods` is `GET, POST` (or `GET, POST, HEAD, DELETE` when [attachments](#attachments) are enabled), the default `Access-Control-Allow-Headers` when `Access-Control-Request-Headers` is absent is `Content-Type, Authorization, Last-Event-ID` (plus `X-Attachment-Name, X-Attachment-SHA256` when attachments are enabled), and `Access-Control-Expose-Headers` is `*`. Normal responses from an allowed origin include `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin`.
+- **CORS.** The surface follows the CORS rules of [Remote surfaces](README.md#remote-surfaces). On an `OPTIONS` preflight from an allowed origin, `Access-Control-Allow-Methods` is `GET, POST` (or `GET, POST, HEAD, DELETE` when [attachments](#attachments) are enabled), the default `Access-Control-Allow-Headers` when `Access-Control-Request-Headers` is absent is `Content-Type, Authorization, Last-Event-ID` (plus `X-Attachment-Name, X-Attachment-SHA256` when attachments are enabled), and `Access-Control-Expose-Headers` defaults to `*` without credentials. Normal responses from an allowed origin include `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers`, and `Vary: Origin`.
 
 ## Attachments
 

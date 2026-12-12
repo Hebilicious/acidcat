@@ -391,6 +391,7 @@ const mcpServerCardMediaType = string(field(facts, "mcpServerCardMediaType"));
 const mcpServerCardSchema = string(field(facts, "mcpServerCardSchema"));
 const mcpServerCardCacheControl = string(field(facts, "mcpServerCardCacheControl"));
 const mcpServerCardCorsHeaders = list(field(facts, "mcpServerCardCorsHeaders")).map(pair).map(([name, value]) => [string(name), string(value)] as const);
+const corsCredentialHeaders = string(field(facts, "corsCredentialHeaders"));
 const corsExposeHeaders = string(field(facts, "corsExposeHeaders"));
 const httpCorsAllowMethods = string(field(facts, "httpCorsAllowMethods"));
 const httpCorsDefaultAllowHeaders = string(field(facts, "httpCorsDefaultAllowHeaders"));
@@ -879,6 +880,7 @@ const specFacts = [
   "",
   typescriptRecord("MCP_SERVER_CARD_CORS_HEADERS", mcpServerCardCorsHeaders.map(([name, value]) => [name, JSON.stringify(value)] as const)),
   "",
+  `export const CORS_CREDENTIAL_HEADERS = ${JSON.stringify(corsCredentialHeaders)};`,
   `export const CORS_EXPOSE_HEADERS = ${JSON.stringify(corsExposeHeaders)};`,
   "",
   `export const HTTP_CORS_ALLOW_METHODS = ${JSON.stringify(httpCorsAllowMethods)};`,
@@ -1095,6 +1097,7 @@ const rustFacts = [
   rustConst("MCP_SERVER_CARD_SCHEMA", "&str", rustString(mcpServerCardSchema)),
   rustConst("MCP_SERVER_CARD_CACHE_CONTROL", "&str", rustString(mcpServerCardCacheControl)),
   rustArray("MCP_SERVER_CARD_CORS_HEADERS", "(&str, &str)", mcpServerCardCorsHeaders.map((header) => rustTuple(header.map(rustString)))),
+  rustConst("CORS_CREDENTIAL_HEADERS", "&str", rustString(corsCredentialHeaders)),
   rustConst("CORS_EXPOSE_HEADERS", "&str", rustString(corsExposeHeaders)),
   rustConst("HTTP_CORS_ALLOW_METHODS", "&str", rustString(httpCorsAllowMethods)),
   rustConst("HTTP_CORS_DEFAULT_ALLOW_HEADERS", "&str", rustString(httpCorsDefaultAllowHeaders)),
@@ -1301,6 +1304,7 @@ const goFacts = [
     ["MCPServerCardMediaType", goString(mcpServerCardMediaType)],
     ["MCPServerCardSchema", goString(mcpServerCardSchema)],
     ["MCPServerCardCacheControl", goString(mcpServerCardCacheControl)],
+    ["CORSCredentialHeaders", goString(corsCredentialHeaders)],
     ["CORSExposeHeaders", goString(corsExposeHeaders)],
     ["HTTPCORSAllowMethods", goString(httpCorsAllowMethods)],
     ["HTTPCORSDefaultAllowHeaders", goString(httpCorsDefaultAllowHeaders)],

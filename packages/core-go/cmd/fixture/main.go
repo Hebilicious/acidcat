@@ -1303,12 +1303,17 @@ func main() {
 		contextApp := buildContextFixture()
 		contextAPIOpts := httpapi.DefaultOptions()
 		contextAPIOpts.Base = "/context-api"
+		contextAPIOpts.AllowedOrigins = allowedOrigins
+		contextAPIOpts.CORS.Credentials = true
 		contextAPISurf := httpapi.WithRequestContext(contextApp, requestContextFactory(), contextAPIOpts)
 
 		oauthOpts := mcp.NewOptions("fixture", "0.0.0")
 		oauthOpts.OAuth = &mcp.OAuth{Resource: "https://mcp.example.org/oauth-mcp", AuthorizationServers: []string{"https://auth.example.org"}}
 		oauthSurf := mcp.WithRequestContext(contextApp, requestContextFactory(), oauthOpts)
-		contextMCPSurf := mcp.WithRequestContext(contextApp, requestContextFactory(), mcp.NewOptions("fixture", "0.0.0"))
+		contextMCPOpts := mcp.NewOptions("fixture", "0.0.0")
+		contextMCPOpts.AllowedOrigins = allowedOrigins
+		contextMCPOpts.CORS = remote.CORS{Credentials: true, ExposeHeaders: []string{"WWW-Authenticate", "X-Request-Id"}}
+		contextMCPSurf := mcp.WithRequestContext(contextApp, requestContextFactory(), contextMCPOpts)
 
 		routes := []remote.Route{
 			{Prefix: "/api", Handler: apiSurf},

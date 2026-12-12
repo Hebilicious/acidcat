@@ -13,7 +13,7 @@ import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 
 import { statusGet, Unit } from "../core-ts/aircon.ts";
-import { assertApiMountAndOrigin, FOREIGN_ORIGIN } from "./origin.ts";
+import { assertApiMountAndOrigin, assertCredentialHeaders, cors, FOREIGN_ORIGIN } from "./origin.ts";
 import { READINGS } from "./server.ts";
 import { graphqlApi, graphqlWebSocket, schema, yoga } from "../apis/graphql.ts";
 import { openSession } from "../apis/shared.ts";
@@ -199,7 +199,7 @@ test("apis/schema.graphql is the schema of the API", () => {
 
 test("the HTTP surface under /api answers CORS preflight and echoes Access-Control-Allow-Origin for an allowed origin", async () => {
   const origin = "https://app.example.com";
-  const api = graphqlApi({ unit: new Unit(), allowedOrigins: [origin] });
+  const api = graphqlApi({ unit: new Unit(), allowedOrigins: [origin], cors });
   const preflight = await api(
     new Request("http://localhost/api/capabilities", {
       method: "OPTIONS",
@@ -211,6 +211,7 @@ test("the HTTP surface under /api answers CORS preflight and echoes Access-Contr
   assert.equal(preflight.headers.get("Access-Control-Allow-Headers"), "Authorization, X-API-Key");
   const listed = await api(new Request("http://localhost/api/capabilities", { headers: { Origin: origin } }));
   assert.equal(listed.status, 200);
+  assertCredentialHeaders(listed);
   assert.equal(listed.headers.get("Access-Control-Allow-Origin"), origin);
   assert.equal(listed.headers.get("Vary"), "Origin");
 });

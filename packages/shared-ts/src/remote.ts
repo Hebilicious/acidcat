@@ -1,5 +1,6 @@
 import {
   callFailureJson,
+  CORS_CREDENTIAL_HEADERS,
   CORS_EXPOSE_HEADERS,
   corsAllowHeaders,
   HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
@@ -9,6 +10,7 @@ import {
   HTTP_STATUS,
   httpRejectionStatus,
   isAllowedOrigin,
+  isHttpToken,
   MCP_CORS_ALLOW_METHODS,
   MCP_CORS_DEFAULT_ALLOW_HEADERS,
   MCP_REJECTIONS,
@@ -41,7 +43,21 @@ export function refusalResponse(refusal: { readonly status: number; readonly mes
   return new Response(JSON.stringify({ message: refusal.message }), { status: refusal.status, headers });
 }
 
+export interface CorsOptions {
+  readonly credentials?: boolean | undefined;
+  readonly exposeHeaders?: readonly string[] | undefined;
+}
+
+function corsHeaders(cors?: CorsOptions): Record<string, string> {
+  const names = cors?.exposeHeaders?.filter((name) => name !== "*" && isHttpToken(name));
+  return {
+    "Access-Control-Expose-Headers": names?.length ? names.join(", ") : cors?.credentials ? CORS_CREDENTIAL_HEADERS : CORS_EXPOSE_HEADERS,
+    ...(cors?.credentials ? { "Access-Control-Allow-Credentials": "true" } : {}),
+  };
+}
+
 export interface Screening {
+  readonly cors?: CorsOptions | undefined;
   readonly allowedOrigins?: AllowedOrigins | undefined;
   readonly maximumBytes?: number | undefined;
 }
@@ -49,13 +65,13 @@ export interface Screening {
 export function corsPreflight(
   surface: "http" | "mcp",
   request: Request,
-  allowedOrigins: AllowedOrigins | undefined,
+  settings: Screening,
   options?: { readonly attachments?: boolean | undefined },
 ): Response | undefined {
   if (request.method !== "OPTIONS") return undefined;
   const origin = request.headers.get("Origin");
   if (origin === null) return undefined;
-  const allowed = allowedOrigins ?? [];
+  const allowed = settings.allowedOrigins ?? [];
   if (!isAllowedOrigin(origin, request, allowed)) return new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
   const allowMethods =
     surface === "mcp"
@@ -75,7 +91,7 @@ export function corsPreflight(
       "Access-Control-Allow-Origin": origin,
       "Access-Control-Allow-Methods": allowMethods,
       "Access-Control-Allow-Headers": corsAllowHeaders(request.headers.get("Access-Control-Request-Headers"), defaultHeaders),
-      "Access-Control-Expose-Headers": CORS_EXPOSE_HEADERS,
+      ...corsHeaders(settings.cors),
       Vary: "Origin, Access-Control-Request-Headers",
     },
   });
@@ -89,15 +105,15 @@ export async function applyResponseHook(response: Response, hook: (headers: Head
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-export function withCorsHeaders(request: Request, allowedOrigins: AllowedOrigins | undefined, response: Response): Response {
-  const allowed = allowedOrigins ?? [];
+export function withCorsHeaders(request: Request, settings: Screening, response: Response): Response {
+  const allowed = settings.allowedOrigins ?? [];
   if (typeof allowed !== "function" && allowed.length === 0) return response;
   const origin = request.headers.get("Origin");
   if (origin !== null && !isAllowedOrigin(origin, request, allowed)) return response;
   const headers = new Headers(response.headers);
   if (origin !== null) {
     headers.set("Access-Control-Allow-Origin", origin);
-    headers.set("Access-Control-Expose-Headers", CORS_EXPOSE_HEADERS);
+    for (const [name, value] of Object.entries(corsHeaders(settings.cors))) headers.set(name, value);
   }
   headers.set("Vary", mergeVaryHeader(headers.get("Vary"), ["Origin"]));
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });

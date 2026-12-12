@@ -124,6 +124,7 @@ Tests a running implementation of the [conformance fixture](/spec/conformance/#t
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |
 | `--max-bytes <n>` | `maximumBytes` | The body limit of the remote surfaces, in bytes. The default is 1 048 576 |
+| `--cors-credentials <base>` | `corsCredentials` | Check credentialed HTTP and MCP preflight and refusals on the context fixtures. Give `--allowed-origin`. |
 | `--allowed-origin <origin>` | `allowedOrigin` | An origin that the remote surfaces allow. With it, conform checks CORS preflight and response headers |
 | `--stop-server "<command>"` | `serverStop` | Start a fresh server that writes `{ "http": "...", "mcp": "..." }` to standard output and stops cleanly on `SIGTERM` or `SIGINT`, to test that server stop ends open subscriptions as complete. In code, `serverStop` can also be a function that returns `{ http?, mcp?, stop }` |
 | `--poll-buffer <n>` | `poll.bufferLimit` | The poll buffer size of the deployment, from 1 to 97 |

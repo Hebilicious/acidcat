@@ -271,6 +271,7 @@ const conformCommand = Command.make(
       Flag.withDefault(false),
     ),
     mcpStdio: url("mcp-stdio", "The command that starts the MCP server through standard input and output, for example \"node fixture-mcp-stdio.ts\""),
+    corsCredentials: url("cors-credentials", "The base URL of the context fixtures with credentialed CORS"),
     mcpOAuth: url("mcp-oauth", "The URL of the protected MCP fixture with OAuth discovery"),
     mcpTextOnly: url("mcp-text-only", "The URL of an MCP server mounted with textOnly enabled"),
     mcpStdioTextOnly: url("mcp-stdio-text-only", "The command that starts the MCP stdio server with textOnly enabled"),
@@ -364,6 +365,7 @@ const conformCommand = Command.make(
         mcp: value(options.mcp),
         mcpHandshake: options.mcpHandshake,
         mcpStdio: words(options.mcpStdio),
+        corsCredentials: value(options.corsCredentials),
         mcpOAuth: value(options.mcpOAuth),
         mcpTextOnly: value(options.mcpTextOnly),
         mcpStdioTextOnly: words(options.mcpStdioTextOnly),
@@ -385,7 +387,7 @@ const conformCommand = Command.make(
       });
     });
     if (results.length === 0) {
-      yield* Console.error("Give at least one surface: --mcp, --mcp-oauth, --mcp-stdio, --mcp-text-only, --mcp-stdio-text-only, --http, --capnp, --cli, --webmcp or --stop-server.");
+      yield* Console.error("Give at least one surface: --mcp, --mcp-oauth, --cors-credentials, --mcp-stdio, --mcp-text-only, --mcp-stdio-text-only, --http, --capnp, --cli, --webmcp or --stop-server.");
       return yield* fail;
     }
     const failed = results.filter((result) => !result.passed).length;

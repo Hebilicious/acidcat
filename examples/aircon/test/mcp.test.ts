@@ -10,7 +10,7 @@ import { z } from "zod";
 
 import { mcpApi } from "../apis/mcp.ts";
 import { aircon } from "../core-effect/aircon.ts";
-import { assertForeignOriginRejected } from "./origin.ts";
+import { assertCredentialHeaders, assertForeignOriginRejected, cors } from "./origin.ts";
 import { READINGS } from "./server.ts";
 import { until } from "../../../test-support/until.ts";
 
@@ -301,6 +301,18 @@ test("the server of the application, behind Mcp.withEvents, serves a Server Card
   assert.equal(card.version, "0.1.0");
   assert.deepEqual(card.remotes, [{ url: `${served.url}/mcp`, supportedProtocolVersions: ["2026-07-28"] }]);
   await client.close();
+});
+
+test("the MCP API accepts credentialed CORS calls", async () => {
+  const origin = "https://app.example.com";
+  const api = mcpApi({ allowedOrigins: [origin], cors });
+  try {
+    const response = await mcpCaller("http://localhost/capabilities/mcp", api.handler)("tools/list", {}, { Origin: origin });
+    assert.equal(response.status, 200);
+    assertCredentialHeaders(response);
+  } finally {
+    await api.dispose();
+  }
 });
 
 test("the MCP endpoints answer CORS preflight and echo Access-Control-Allow-Origin for an allowed origin", async () => {

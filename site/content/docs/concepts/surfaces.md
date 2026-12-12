@@ -22,6 +22,10 @@ The specification defines these surfaces:
 | `rust` | Language | The functions of a session in Rust | `Occurrences`, read with `next` |
 | `go` | Language | The methods of a session in Go | `*Occurrences`, read with `Next` |
 
+## Browser credentials
+
+Allow only trusted origins. Enable credentials for browser requests that use cookies. Set the exposed header names to the ones the page reads. If you omit the list, the server exposes the standard AcidCat headers with credentials and `*` without them.
+
 ## OAuth discovery
 
 Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-known/oauth-protected-resource` and that path followed by the resource path to the same MCP handler. Check credentials in the request context. The handler serves public metadata and adds a Bearer challenge to 401 responses. It gets scopes from catalog access.

@@ -1,3 +1,4 @@
+import type { CorsOptions } from "@acid-cat/shared-ts/remote";
 import { mcpOAuth, oauthCard } from "@acid-cat/shared-ts/mcp-oauth";
 import type { McpOAuth } from "@acid-cat/shared-ts/mcp-oauth";
 export type { McpOAuth } from "@acid-cat/shared-ts/mcp-oauth";
@@ -71,6 +72,7 @@ export interface McpSettings<Context = unknown> {
   readonly textOnly?: boolean | undefined;
   /** The origins that can call the server. A request with no `Origin` header is accepted. The default is no origin. */
   readonly allowedOrigins?: AllowedOrigins | undefined;
+  readonly cors?: CorsOptions | undefined;
   readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
   readonly target?: string | undefined;
@@ -289,10 +291,10 @@ export function mcpHandler<Context>(
     const serverUrl = mcpServerUrlOfCardRequest(request);
     if (serverUrl !== undefined && identity !== undefined) return mcpServerCardResponse(request, mcpServerCard(identity, serverUrl, await options.webhooks?.cardInfo?.()));
     if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
-    const preflight = corsPreflight("mcp", request, options.allowedOrigins);
+    const preflight = corsPreflight("mcp", request, options);
     if (preflight !== undefined) return preflight;
     const response = await handleMcp(request);
-    return withCorsHeaders(request, options.allowedOrigins, oauth?.challenge(request, response) ?? response);
+    return withCorsHeaders(request, options, oauth?.challenge(request, response) ?? response);
   };
   return Object.assign(handle, { close: closeAll, [Symbol.asyncDispose]: closeAll });
 }

@@ -122,6 +122,7 @@ const (
 	MCPServerCardMediaType                 = "application/mcp-server-card+json"
 	MCPServerCardSchema                    = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json"
 	MCPServerCardCacheControl              = "public, max-age=3600"
+	CORSCredentialHeaders                  = "Content-Disposition, ETag, Retry-After, WWW-Authenticate, X-Attachment-SHA256, X-Request-Id"
 	CORSExposeHeaders                      = "*"
 	HTTPCORSAllowMethods                   = "GET, POST"
 	HTTPCORSDefaultAllowHeaders            = "Content-Type, Authorization, Last-Event-ID"

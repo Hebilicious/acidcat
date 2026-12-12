@@ -1,3 +1,4 @@
+import type { CorsOptions } from "@acid-cat/shared-ts/remote";
 import { mcpOAuth, oauthCard } from "@acid-cat/shared-ts/mcp-oauth";
 import type { McpOAuth } from "@acid-cat/shared-ts/mcp-oauth";
 export type { McpOAuth } from "@acid-cat/shared-ts/mcp-oauth";
@@ -83,6 +84,7 @@ export interface Options<R = never> {
   readonly textOnly?: boolean | undefined;
   /** The origins that can call the server. A request with no `Origin` header is accepted. The default is no origin. */
   readonly allowedOrigins?: AllowedOrigins | undefined;
+  readonly cors?: CorsOptions | undefined;
   /** The target that the server serves. The default is `"mcp"`. */
   readonly target?: string | undefined;
   /** The URL path. The default is `"/mcp"`. */
@@ -193,14 +195,14 @@ export function toWebHandler<R, E, RO = never>(app: App.App<R>, layer: Layer.Lay
     if (discovery !== undefined) return discovery;
     const card = await Effect.runPromise(answerCard(request, identity, deliveries.webhooks));
     if (card !== undefined) return card;
-    const preflight = corsPreflight("mcp", request, options.allowedOrigins);
+    const preflight = corsPreflight("mcp", request, options);
     if (preflight !== undefined) return preflight;
     const admitted = await admit(request, options);
     const response =
       admitted instanceof Response
         ? admitted
         : await answer(admitted.request, (requestScope, keep) => respond(app, admitted, options, requestScope, { ...deliveries, skills, keep, attachmentStore }));
-    return withCorsHeaders(request, options.allowedOrigins, oauth?.challenge(request, response) ?? response);
+    return withCorsHeaders(request, options, oauth?.challenge(request, response) ?? response);
   };
   const dispose = async () => {
     await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -249,7 +251,7 @@ const answerAdmitted = <R, RO>(app: App.App<R>, request: Request, options: Optio
   const oauth = mcpOAuth(app, options);
   const discovery = oauth?.discover(request);
   if (discovery !== undefined) return Effect.succeed(discovery);
-  const preflight = corsPreflight("mcp", request, options.allowedOrigins);
+  const preflight = corsPreflight("mcp", request, options);
   if (preflight !== undefined) return Effect.succeed(preflight);
   return Effect.flatMap(
     Effect.promise(() => admit(request, options)),
@@ -257,7 +259,7 @@ const answerAdmitted = <R, RO>(app: App.App<R>, request: Request, options: Optio
       if (admitted instanceof Response) return Effect.succeed(admitted);
       return Effect.flatMap(Scope.make(), (scope) => respond(app, admitted, options, scope, state));
     },
-  ).pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, oauth?.challenge(request, response) ?? response)));
+  ).pipe(Effect.map((response) => withCorsHeaders(request, options, oauth?.challenge(request, response) ?? response)));
 };
 
 const cardIdentity = <R, RO>(app: App.App<R>, options: Options<RO>): McpServerCardIdentity | undefined => {
@@ -387,7 +389,7 @@ const answerEvents = <R, RO>(
 
 export type EventsOptions<R = never> = Pick<
   Options<R>,
-  "allowedOrigins" | "target" | "maximumBytes" | "services" | "heartbeatMs" | "eventBuffer" | "principal" | "poll" | "webhooks" | "oauth" | "serverCard" | "closing" | "onResponse"
+  "allowedOrigins" | "cors" | "target" | "maximumBytes" | "services" | "heartbeatMs" | "eventBuffer" | "principal" | "poll" | "webhooks" | "oauth" | "serverCard" | "closing" | "onResponse"
 >;
 
 /**
@@ -475,10 +477,10 @@ export function withEvents<R, E, RO = never>(
     const serverUrl = mcpServerUrlOfCardRequest(request);
     if (serverUrl !== undefined && cardSettings !== undefined) return cardOfServer(app, server, request, serverUrl, cardSettings, deliveries.webhooks);
     if (serverUrl !== undefined && request.method === "GET") return new Response(null, { status: 404 });
-    const preflight = corsPreflight("mcp", request, options.allowedOrigins);
+    const preflight = corsPreflight("mcp", request, options);
     if (preflight !== undefined) return preflight;
     const response = await handleEventsRequest(request);
-    return withCorsHeaders(request, options.allowedOrigins, oauth?.challenge(request, response) ?? response);
+    return withCorsHeaders(request, options, oauth?.challenge(request, response) ?? response);
   };
   const dispose = async () => {
     await Effect.runPromise(Scope.close(scope, Exit.void));

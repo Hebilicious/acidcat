@@ -114,6 +114,7 @@ const makeHandlers = (store: Session.AttachmentStore) =>
   );
 
 export interface McpApiOptions {
+  readonly cors?: Mcp.Options["cors"];
   readonly oauth?: Mcp.McpOAuth | undefined;
   readonly allowedOrigins?: readonly string[] | undefined;
   readonly adminToken?: string | undefined;
@@ -149,11 +150,11 @@ export function mcpApi(options: McpApiOptions = {}) {
       const requestId = request.headers.get("X-Request-Id");
       if (requestId !== null) headers.set("X-Request-Id", requestId);
     });
-  const withEvents = Mcp.withEvents(aircon, unit, application.handler, { allowedOrigins, serverCard, onResponse: decorate });
-  const surface = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp", oauth: options.oauth, serverCard, services: "per-request", principal, onResponse: decorate, attachments: { store } });
-  const textOnly = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-text", serverCard, textOnly: true, services: "per-request", principal, onResponse: decorate, attachments: { store } });
+  const withEvents = Mcp.withEvents(aircon, unit, application.handler, { allowedOrigins, cors: options.cors, serverCard, onResponse: decorate });
+  const surface = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, cors: options.cors, path: "/capabilities/mcp", oauth: options.oauth, serverCard, services: "per-request", principal, onResponse: decorate, attachments: { store } });
+  const textOnly = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, cors: options.cors, path: "/capabilities/mcp-text", serverCard, textOnly: true, services: "per-request", principal, onResponse: decorate, attachments: { store } });
   // For clients that still open the session with the `initialize` handshake of revision 2025-11-25 or 2025-06-18.
-  const beforeHandshake = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, path: "/capabilities/mcp-legacy", serverCard, services: "per-request", principal, onResponse: decorate, attachments: { store } });
+  const beforeHandshake = Mcp.toWebHandler(aircon, perRequestLayer, { name: "aircon", version: "0.1.0", allowedOrigins, cors: options.cors, path: "/capabilities/mcp-legacy", serverCard, services: "per-request", principal, onResponse: decorate, attachments: { store } });
   const legacy = Mcp.withHandshake(beforeHandshake);
 
   return {

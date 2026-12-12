@@ -1,5 +1,6 @@
 import { Checks, DEADLINE, fixture, orStop } from "./check.ts";
 import type { Check } from "./check.ts";
+import { checkCredentials } from "./cors.ts";
 import { checkCapnp } from "./capnp.ts";
 import { checkCli } from "./cli.ts";
 import { checkHttp } from "./http.ts";
@@ -32,6 +33,7 @@ export type { WebhookSettings } from "./webhook.ts";
 export interface ConformOptions {
   /** The URL of the MCP server, for example `http://localhost:8787/mcp`. */
   readonly mcp?: string | undefined;
+  readonly corsCredentials?: string | undefined;
   readonly mcpOAuth?: string | undefined;
   /**
    * Check the `initialize` handshake of revision 2025-11-25 through the MCP server too
@@ -134,6 +136,11 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
       await mcp.close();
     }
     signal?.throwIfAborted();
+  }
+  if (options.corsCredentials !== undefined) {
+    const checks = new Checks("cors", deadline, signal);
+    await checkCredentials(checks, options.corsCredentials, options.allowedOrigin);
+    results.push(...checks.results);
   }
   if (options.mcpOAuth !== undefined) results.push(...(await checkMcpOAuth(options.mcpOAuth, deadline, signal)).results);
   if (options.mcpTextOnly !== undefined) {

@@ -47,6 +47,7 @@ func (s *Surface[C]) resolveOwner(r *http.Request, ctx C) string {
 }
 
 type Options struct {
+	CORS                  remote.CORS
 	AllowedOrigins        []string
 	Target                string
 	Base                  string
@@ -157,10 +158,10 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		allowMethods = facts.HTTPAttachmentsCORSAllowMethods
 		defaultAllowHeaders = facts.HTTPAttachmentsCORSDefaultAllowHeaders
 	}
-	if remote.HandleCORSPreflight(w, r, s.options.AllowedOrigins, allowMethods, defaultAllowHeaders) {
+	if remote.HandleCORSPreflight(w, r, s.options.AllowedOrigins, allowMethods, defaultAllowHeaders, s.options.CORS) {
 		return
 	}
-	remote.ApplyCORSHeaders(w, r, s.options.AllowedOrigins)
+	remote.ApplyCORSHeaders(w, r, s.options.AllowedOrigins, s.options.CORS)
 
 	rawPath := r.URL.EscapedPath()
 	path := stripBase(rawPath, s.options.Base)
@@ -183,7 +184,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	w = remote.WrapResponseWriter(w, r, appCtx, s.onResponse, s.options.AllowedOrigins)
+	w = remote.WrapResponseWriter(w, r, appCtx, s.onResponse, s.options.AllowedOrigins, s.options.CORS)
 
 	sessionOpts := []acidcat.SessionOption{acidcat.WithBufferLimit(s.options.BufferLimit)}
 	if s.options.Attachments != nil && s.options.Attachments.Store != nil {

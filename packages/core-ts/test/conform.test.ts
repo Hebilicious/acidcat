@@ -52,8 +52,8 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
     mcpLease = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [ALLOWED_ORIGIN], ...options(), poll: { leaseMs: POLL_LEASE_MS } });
     mcpTextOnly = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...options(), textOnly: true });
     oauthMcp = mcpHandler(contextFixture, { name: "fixture", oauth: { resource: "https://mcp.example.org/oauth-mcp", authorizationServers: ["https://auth.example.org"] }, version: "0.0.0", allowedOrigins: [], ...requestContextOptions() });
-    contextMcp = mcpHandler(contextFixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...requestContextOptions() });
-    const contextApi = httpHandler(contextFixture, { allowedOrigins: [], base: "/context-api", ...requestContextOptions() });
+    contextMcp = mcpHandler(contextFixture, { name: "fixture", version: "0.0.0", allowedOrigins: [ALLOWED_ORIGIN], cors: { credentials: true, exposeHeaders: ["WWW-Authenticate", "X-Request-Id"] }, ...requestContextOptions() });
+    const contextApi = httpHandler(contextFixture, { allowedOrigins: [ALLOWED_ORIGIN], cors: { credentials: true }, base: "/context-api", ...requestContextOptions() });
     const cli = httpHandler(fixture, { allowedOrigins: [], target: "cli", base: "/cli", ...options(new Holds(fileMarker), new Watchers(fileMarker, { keepAlive: false })), attachments: { store: memoryAttachmentStore() } });
     served = await serve(
       {
@@ -110,6 +110,7 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
   });
 
   test("through HTTP", { timeout }, async (t) => {
+    assertConforms(await conform({ signal: t.signal, corsCredentials: url, allowedOrigin: ALLOWED_ORIGIN }), 2);
     assertConforms(await conform({ signal: t.signal, http: `${url}/api`, allowedOrigin: ALLOWED_ORIGIN }), 20);
   });
 

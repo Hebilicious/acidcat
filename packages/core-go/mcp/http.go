@@ -15,6 +15,7 @@ import (
 type PrincipalFunc func(http.Header) (string, bool)
 
 type Options struct {
+	CORS           remote.CORS
 	Name           string
 	Version        string
 	Instructions   string
@@ -257,10 +258,10 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if remote.HandleCORSPreflight(w, r, s.options.AllowedOrigins, facts.MCPCORSAllowMethods, facts.MCPCORSDefaultAllowHeaders) {
+	if remote.HandleCORSPreflight(w, r, s.options.AllowedOrigins, facts.MCPCORSAllowMethods, facts.MCPCORSDefaultAllowHeaders, s.options.CORS) {
 		return
 	}
-	remote.ApplyCORSHeaders(w, r, s.options.AllowedOrigins)
+	remote.ApplyCORSHeaders(w, r, s.options.AllowedOrigins, s.options.CORS)
 
 	rules := remote.Rules{
 		Methods:        []string{http.MethodPost},
@@ -288,7 +289,7 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			release()
 		}
 	}()
-	w = remote.WrapResponseWriter(w, r, appCtx, s.onResponse, s.options.AllowedOrigins)
+	w = remote.WrapResponseWriter(w, r, appCtx, s.onResponse, s.options.AllowedOrigins, s.options.CORS)
 
 	var principalPtr *string
 	owner := "default"

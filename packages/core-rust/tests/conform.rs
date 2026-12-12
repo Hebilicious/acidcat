@@ -236,6 +236,15 @@ fn through_http() {
     let api = format!("{}/api", server.url);
     let context_http = format!("{}/context-api", server.url);
     let context_mcp = format!("{}/context-mcp", server.url);
+    assert_conforms(
+        &[
+            "--cors-credentials",
+            &server.url,
+            "--allowed-origin",
+            ALLOWED_ORIGIN,
+        ],
+        2,
+    );
     assert_conforms(&["--http", &api, "--allowed-origin", ALLOWED_ORIGIN], 20);
     assert_core_suite(
         &[

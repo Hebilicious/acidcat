@@ -60,6 +60,7 @@ module facts {
 
   pure val SSE_MEDIA_TYPE: str = "text/event-stream"
 
+  pure val CORS_CREDENTIAL_HEADERS: str = "Content-Disposition, ETag, Retry-After, WWW-Authenticate, X-Attachment-SHA256, X-Request-Id"
   pure val CORS_EXPOSE_HEADERS: str = "*"
 
   pure val HTTP_CORS_ALLOW_METHODS: str = "GET, POST"
@@ -323,6 +324,7 @@ module factsData {
     publicAccess: str,
     missingCapabilityMessage: str,
     sseMediaType: str,
+    corsCredentialHeaders: str,
     corsExposeHeaders: str,
     httpCorsAllowMethods: str,
     httpCorsDefaultAllowHeaders: str,
@@ -417,6 +419,7 @@ module factsData {
     publicAccess: "public",
     missingCapabilityMessage: "The server does not serve this capability.",
     sseMediaType: SSE_MEDIA_TYPE,
+    corsCredentialHeaders: CORS_CREDENTIAL_HEADERS,
     corsExposeHeaders: CORS_EXPOSE_HEADERS,
     httpCorsAllowMethods: HTTP_CORS_ALLOW_METHODS,
     httpCorsDefaultAllowHeaders: HTTP_CORS_DEFAULT_ALLOW_HEADERS,

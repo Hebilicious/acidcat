@@ -12,6 +12,10 @@ sidebar:
 `acid-cat conform` tests an implementation of the **conformance fixture**, not of your own catalog. Use it when you write a new core or a new surface. To test your application, test its capabilities through a session, and each surface through its own clients.
 :::
 
+## Credentialed CORS
+
+Use `--cors-credentials <base> --allowed-origin <origin>`. Enable credentials on `/context-api` with the default header list and on `/context-mcp` with `WWW-Authenticate, X-Request-Id`. The checks cover preflight, authentication refusals and disallowed origins.
+
 ## Run the checks
 
 <Steps>

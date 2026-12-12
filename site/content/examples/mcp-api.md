@@ -21,6 +21,10 @@ Follow `aircon.status.changed` through `events/stream`:
 
 <CodeExplorer open="apis/mcp.ts" />
 
+## Browser credentials
+
+Pass `cors: { credentials: true, exposeHeaders: ["X-Request-Id"] }` with `allowedOrigins` to the API. The browser can then send cookies and read the request ID on the AcidCat surface.
+
 ## OAuth discovery
 
 Pass `oauth: { resource: "https://aircon.example.org/capabilities/mcp", authorizationServers: ["https://auth.example.org"] }` to `mcpApi`. The example routes public metadata to the capability surface. The `admin` scope comes from the catalog.
