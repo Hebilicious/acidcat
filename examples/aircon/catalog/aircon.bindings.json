@@ -1,0 +1,1903 @@
+{
+  "services": {
+    "api": {
+      "id": "0x884a1382b74d1ead",
+      "methods": [
+        {
+          "name": "airconDiagnosticsAttach",
+          "id": "aircon.diagnostics.attach",
+          "kind": "call",
+          "input": "AirconDiagnosticsAttachInput",
+          "result": "AirconDiagnosticsAttachOutcome",
+          "iface": "0x922dfa66a2186777",
+          "ordinal": 0
+        },
+        {
+          "name": "airconDiagnosticsCapture",
+          "id": "aircon.diagnostics.capture",
+          "kind": "call",
+          "result": "AirconDiagnosticsCaptureOutcome",
+          "iface": "0xbadc11d518611b72",
+          "ordinal": 1
+        },
+        {
+          "name": "airconFanSet",
+          "id": "aircon.fan.set",
+          "kind": "call",
+          "input": "AirconFanSetInput",
+          "result": "AirconFanSetOutcome",
+          "iface": "0x85653da4de92aed9",
+          "ordinal": 2
+        },
+        {
+          "name": "airconModeSet",
+          "id": "aircon.mode.set",
+          "kind": "call",
+          "input": "AirconModeSetInput",
+          "result": "AirconModeSetOutcome",
+          "iface": "0x9bc8b3c1fe9247f1",
+          "ordinal": 3
+        },
+        {
+          "name": "airconPowerSet",
+          "id": "aircon.power.set",
+          "kind": "call",
+          "input": "AirconPowerSetInput",
+          "result": "AirconPowerSetOutcome",
+          "iface": "0xaeb524da9f37c0cd",
+          "ordinal": 4
+        },
+        {
+          "name": "airconReadingsList",
+          "id": "aircon.readings.list",
+          "kind": "call",
+          "input": "AirconReadingsListInput",
+          "result": "AirconReadingsListOutcome",
+          "iface": "0xe7a06c59854395f0",
+          "ordinal": 5
+        },
+        {
+          "name": "airconScheduleSet",
+          "id": "aircon.schedule.set",
+          "kind": "call",
+          "input": "AirconScheduleSetInput",
+          "result": "AirconScheduleSetOutcome",
+          "iface": "0xfdba3d9491b359a4",
+          "ordinal": 6
+        },
+        {
+          "name": "airconStatusGet",
+          "id": "aircon.status.get",
+          "kind": "call",
+          "result": "AirconStatusGetOutcome",
+          "iface": "0xdce0b3825769de8a",
+          "ordinal": 7
+        },
+        {
+          "name": "airconStatusGetState",
+          "id": "aircon.status.get",
+          "kind": "state",
+          "result": "AirconStatusGetStateResult",
+          "ordinal": 8
+        },
+        {
+          "name": "airconStatusReport",
+          "id": "aircon.status.report",
+          "kind": "call",
+          "result": "AirconStatusReportOutcome",
+          "iface": "0xa9a8afd034b96034",
+          "ordinal": 9
+        },
+        {
+          "name": "airconStatusRestore",
+          "id": "aircon.status.restore",
+          "kind": "call",
+          "input": "AirconStatusRestoreInput",
+          "result": "AirconStatusRestoreOutcome",
+          "iface": "0xe0431489a72c7a16",
+          "ordinal": 10
+        },
+        {
+          "name": "airconTemperatureSet",
+          "id": "aircon.temperature.set",
+          "kind": "call",
+          "input": "AirconTemperatureSetInput",
+          "result": "AirconTemperatureSetOutcome",
+          "iface": "0xa28fe6785b77884f",
+          "ordinal": 11
+        },
+        {
+          "name": "subscribeAirconStatusChanged",
+          "id": "aircon.status.changed",
+          "kind": "event",
+          "input": "AirconStatusChangedInput",
+          "result": "AirconStatusChangedOccurrence",
+          "iface": "0xd8bca2f88edf6c96",
+          "ordinal": 12
+        }
+      ]
+    },
+    "app": {
+      "id": "0xea8ddbbf8c789fa8",
+      "methods": [
+        {
+          "name": "airconDiagnosticsAttach",
+          "id": "aircon.diagnostics.attach",
+          "kind": "call",
+          "input": "AirconDiagnosticsAttachInput",
+          "result": "AirconDiagnosticsAttachOutcome",
+          "iface": "0x922dfa66a2186777",
+          "ordinal": 0
+        },
+        {
+          "name": "airconDiagnosticsCapture",
+          "id": "aircon.diagnostics.capture",
+          "kind": "call",
+          "result": "AirconDiagnosticsCaptureOutcome",
+          "iface": "0xbadc11d518611b72",
+          "ordinal": 1
+        },
+        {
+          "name": "airconFanSet",
+          "id": "aircon.fan.set",
+          "kind": "call",
+          "input": "AirconFanSetInput",
+          "result": "AirconFanSetOutcome",
+          "iface": "0x85653da4de92aed9",
+          "ordinal": 2
+        },
+        {
+          "name": "airconFirmwareUpdate",
+          "id": "aircon.firmware.update",
+          "kind": "call",
+          "result": "AirconFirmwareUpdateOutcome",
+          "iface": "0xb47bb990dab67aa7",
+          "ordinal": 3
+        },
+        {
+          "name": "airconModeSet",
+          "id": "aircon.mode.set",
+          "kind": "call",
+          "input": "AirconModeSetInput",
+          "result": "AirconModeSetOutcome",
+          "iface": "0x9bc8b3c1fe9247f1",
+          "ordinal": 4
+        },
+        {
+          "name": "airconPowerSet",
+          "id": "aircon.power.set",
+          "kind": "call",
+          "input": "AirconPowerSetInput",
+          "result": "AirconPowerSetOutcome",
+          "iface": "0xaeb524da9f37c0cd",
+          "ordinal": 5
+        },
+        {
+          "name": "airconReadingsList",
+          "id": "aircon.readings.list",
+          "kind": "call",
+          "input": "AirconReadingsListInput",
+          "result": "AirconReadingsListOutcome",
+          "iface": "0xe7a06c59854395f0",
+          "ordinal": 6
+        },
+        {
+          "name": "airconScheduleSet",
+          "id": "aircon.schedule.set",
+          "kind": "call",
+          "input": "AirconScheduleSetInput",
+          "result": "AirconScheduleSetOutcome",
+          "iface": "0xfdba3d9491b359a4",
+          "ordinal": 7
+        },
+        {
+          "name": "airconStatusGet",
+          "id": "aircon.status.get",
+          "kind": "call",
+          "result": "AirconStatusGetOutcome",
+          "iface": "0xdce0b3825769de8a",
+          "ordinal": 8
+        },
+        {
+          "name": "airconStatusGetState",
+          "id": "aircon.status.get",
+          "kind": "state",
+          "result": "AirconStatusGetStateResult",
+          "ordinal": 9
+        },
+        {
+          "name": "airconTemperatureSet",
+          "id": "aircon.temperature.set",
+          "kind": "call",
+          "input": "AirconTemperatureSetInput",
+          "result": "AirconTemperatureSetOutcome",
+          "iface": "0xa28fe6785b77884f",
+          "ordinal": 10
+        },
+        {
+          "name": "subscribeAirconStatusChanged",
+          "id": "aircon.status.changed",
+          "kind": "event",
+          "input": "AirconStatusChangedInput",
+          "result": "AirconStatusChangedOccurrence",
+          "iface": "0xd8bca2f88edf6c96",
+          "ordinal": 11
+        }
+      ]
+    },
+    "cli": {
+      "id": "0x8761fed39ca8dd81",
+      "methods": [
+        {
+          "name": "airconDiagnosticsAttach",
+          "id": "aircon.diagnostics.attach",
+          "kind": "call",
+          "input": "AirconDiagnosticsAttachInput",
+          "result": "AirconDiagnosticsAttachOutcome",
+          "iface": "0x922dfa66a2186777",
+          "ordinal": 0
+        },
+        {
+          "name": "airconDiagnosticsCapture",
+          "id": "aircon.diagnostics.capture",
+          "kind": "call",
+          "result": "AirconDiagnosticsCaptureOutcome",
+          "iface": "0xbadc11d518611b72",
+          "ordinal": 1
+        },
+        {
+          "name": "airconFanSet",
+          "id": "aircon.fan.set",
+          "kind": "call",
+          "input": "AirconFanSetInput",
+          "result": "AirconFanSetOutcome",
+          "iface": "0x85653da4de92aed9",
+          "ordinal": 2
+        },
+        {
+          "name": "airconMcpServe",
+          "id": "aircon.mcp.serve",
+          "kind": "call",
+          "input": "AirconMcpServeInput",
+          "result": "AirconMcpServeOutcome",
+          "iface": "0x8b811968de482124",
+          "ordinal": 3
+        },
+        {
+          "name": "airconModeSet",
+          "id": "aircon.mode.set",
+          "kind": "call",
+          "input": "AirconModeSetInput",
+          "result": "AirconModeSetOutcome",
+          "iface": "0x9bc8b3c1fe9247f1",
+          "ordinal": 4
+        },
+        {
+          "name": "airconPowerSet",
+          "id": "aircon.power.set",
+          "kind": "call",
+          "input": "AirconPowerSetInput",
+          "result": "AirconPowerSetOutcome",
+          "iface": "0xaeb524da9f37c0cd",
+          "ordinal": 5
+        },
+        {
+          "name": "airconReadingsList",
+          "id": "aircon.readings.list",
+          "kind": "call",
+          "input": "AirconReadingsListInput",
+          "result": "AirconReadingsListOutcome",
+          "iface": "0xe7a06c59854395f0",
+          "ordinal": 6
+        },
+        {
+          "name": "airconScheduleSet",
+          "id": "aircon.schedule.set",
+          "kind": "call",
+          "input": "AirconScheduleSetInput",
+          "result": "AirconScheduleSetOutcome",
+          "iface": "0xfdba3d9491b359a4",
+          "ordinal": 7
+        },
+        {
+          "name": "airconServerRun",
+          "id": "aircon.server.run",
+          "kind": "call",
+          "input": "AirconServerRunInput",
+          "result": "AirconServerRunOutcome",
+          "iface": "0x90245e5e9ceb56e4",
+          "ordinal": 8
+        },
+        {
+          "name": "airconStatusExport",
+          "id": "aircon.status.export",
+          "kind": "call",
+          "input": "AirconStatusExportInput",
+          "result": "AirconStatusExportOutcome",
+          "iface": "0x990adac1b68bc5ac",
+          "ordinal": 9
+        },
+        {
+          "name": "airconStatusGet",
+          "id": "aircon.status.get",
+          "kind": "call",
+          "result": "AirconStatusGetOutcome",
+          "iface": "0xdce0b3825769de8a",
+          "ordinal": 10
+        },
+        {
+          "name": "airconStatusGetState",
+          "id": "aircon.status.get",
+          "kind": "state",
+          "result": "AirconStatusGetStateResult",
+          "ordinal": 11
+        },
+        {
+          "name": "airconStatusReport",
+          "id": "aircon.status.report",
+          "kind": "call",
+          "result": "AirconStatusReportOutcome",
+          "iface": "0xa9a8afd034b96034",
+          "ordinal": 12
+        },
+        {
+          "name": "airconStatusRestore",
+          "id": "aircon.status.restore",
+          "kind": "call",
+          "input": "AirconStatusRestoreInput",
+          "result": "AirconStatusRestoreOutcome",
+          "iface": "0xe0431489a72c7a16",
+          "ordinal": 13
+        },
+        {
+          "name": "airconTemperatureSet",
+          "id": "aircon.temperature.set",
+          "kind": "call",
+          "input": "AirconTemperatureSetInput",
+          "result": "AirconTemperatureSetOutcome",
+          "iface": "0xa28fe6785b77884f",
+          "ordinal": 14
+        },
+        {
+          "name": "subscribeAirconStatusChanged",
+          "id": "aircon.status.changed",
+          "kind": "event",
+          "input": "AirconStatusChangedInput",
+          "result": "AirconStatusChangedOccurrence",
+          "iface": "0xd8bca2f88edf6c96",
+          "ordinal": 15
+        }
+      ]
+    },
+    "mcp": {
+      "id": "0xdde1b03e043c1067",
+      "methods": [
+        {
+          "name": "airconDiagnosticsAttach",
+          "id": "aircon.diagnostics.attach",
+          "kind": "call",
+          "input": "AirconDiagnosticsAttachInput",
+          "result": "AirconDiagnosticsAttachOutcome",
+          "iface": "0x922dfa66a2186777",
+          "ordinal": 0
+        },
+        {
+          "name": "airconDiagnosticsCapture",
+          "id": "aircon.diagnostics.capture",
+          "kind": "call",
+          "result": "AirconDiagnosticsCaptureOutcome",
+          "iface": "0xbadc11d518611b72",
+          "ordinal": 1
+        },
+        {
+          "name": "airconFanSet",
+          "id": "aircon.fan.set",
+          "kind": "call",
+          "input": "AirconFanSetInput",
+          "result": "AirconFanSetOutcome",
+          "iface": "0x85653da4de92aed9",
+          "ordinal": 2
+        },
+        {
+          "name": "airconModeSet",
+          "id": "aircon.mode.set",
+          "kind": "call",
+          "input": "AirconModeSetInput",
+          "result": "AirconModeSetOutcome",
+          "iface": "0x9bc8b3c1fe9247f1",
+          "ordinal": 3
+        },
+        {
+          "name": "airconPowerSet",
+          "id": "aircon.power.set",
+          "kind": "call",
+          "input": "AirconPowerSetInput",
+          "result": "AirconPowerSetOutcome",
+          "iface": "0xaeb524da9f37c0cd",
+          "ordinal": 4
+        },
+        {
+          "name": "airconReadingsList",
+          "id": "aircon.readings.list",
+          "kind": "call",
+          "input": "AirconReadingsListInput",
+          "result": "AirconReadingsListOutcome",
+          "iface": "0xe7a06c59854395f0",
+          "ordinal": 5
+        },
+        {
+          "name": "airconScheduleSet",
+          "id": "aircon.schedule.set",
+          "kind": "call",
+          "input": "AirconScheduleSetInput",
+          "result": "AirconScheduleSetOutcome",
+          "iface": "0xfdba3d9491b359a4",
+          "ordinal": 6
+        },
+        {
+          "name": "airconStatusGet",
+          "id": "aircon.status.get",
+          "kind": "call",
+          "result": "AirconStatusGetOutcome",
+          "iface": "0xdce0b3825769de8a",
+          "ordinal": 7
+        },
+        {
+          "name": "airconStatusGetState",
+          "id": "aircon.status.get",
+          "kind": "state",
+          "result": "AirconStatusGetStateResult",
+          "ordinal": 8
+        },
+        {
+          "name": "airconTemperatureSet",
+          "id": "aircon.temperature.set",
+          "kind": "call",
+          "input": "AirconTemperatureSetInput",
+          "result": "AirconTemperatureSetOutcome",
+          "iface": "0xa28fe6785b77884f",
+          "ordinal": 9
+        },
+        {
+          "name": "subscribeAirconStatusChanged",
+          "id": "aircon.status.changed",
+          "kind": "event",
+          "input": "AirconStatusChangedInput",
+          "result": "AirconStatusChangedOccurrence",
+          "iface": "0xd8bca2f88edf6c96",
+          "ordinal": 10
+        }
+      ]
+    },
+    "taskbar": {
+      "id": "0xee50ccacb5ffd19c",
+      "methods": [
+        {
+          "name": "airconPowerSet",
+          "id": "aircon.power.set",
+          "kind": "call",
+          "input": "AirconPowerSetInput",
+          "result": "AirconPowerSetOutcome",
+          "iface": "0xaeb524da9f37c0cd",
+          "ordinal": 0
+        },
+        {
+          "name": "airconStatusGet",
+          "id": "aircon.status.get",
+          "kind": "call",
+          "result": "AirconStatusGetOutcome",
+          "iface": "0xdce0b3825769de8a",
+          "ordinal": 1
+        },
+        {
+          "name": "airconStatusGetState",
+          "id": "aircon.status.get",
+          "kind": "state",
+          "result": "AirconStatusGetStateResult",
+          "ordinal": 2
+        },
+        {
+          "name": "subscribeAirconStatusChanged",
+          "id": "aircon.status.changed",
+          "kind": "event",
+          "input": "AirconStatusChangedInput",
+          "result": "AirconStatusChangedOccurrence",
+          "iface": "0xd8bca2f88edf6c96",
+          "ordinal": 3
+        }
+      ]
+    }
+  },
+  "handle": "0xbc5c0cb5cd93f2cb",
+  "types": {
+    "AcidCatJsonValue": {
+      "words": 2,
+      "pointers": 1,
+      "mode": "json",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "isNull",
+          "type": "Void",
+          "key": "isNull",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "boolean",
+          "type": "Bool",
+          "key": "boolean",
+          "offset": 16,
+          "arm": 1
+        },
+        {
+          "name": "number",
+          "type": "Float64",
+          "key": "number",
+          "offset": 1,
+          "arm": 2
+        },
+        {
+          "name": "text",
+          "type": "Text",
+          "key": "text",
+          "offset": 0,
+          "arm": 3
+        },
+        {
+          "name": "array",
+          "type": "List(AcidCatJsonValue)",
+          "key": "array",
+          "offset": 0,
+          "arm": 4
+        },
+        {
+          "name": "object",
+          "type": "List(AcidCatJsonEntry)",
+          "key": "object",
+          "offset": 0,
+          "arm": 5
+        }
+      ]
+    },
+    "AcidCatJsonEntry": {
+      "words": 0,
+      "pointers": 2,
+      "fields": [
+        {
+          "name": "key",
+          "type": "Text",
+          "key": "key",
+          "offset": 0
+        },
+        {
+          "name": "value",
+          "type": "AcidCatJsonValue",
+          "key": "value",
+          "offset": 1
+        }
+      ]
+    },
+    "Offline": {
+      "words": 0,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "since",
+          "type": "Text",
+          "key": "since",
+          "optional": true,
+          "offset": 0
+        }
+      ]
+    },
+    "Reading": {
+      "words": 2,
+      "pointers": 3,
+      "fields": [
+        {
+          "name": "alerts",
+          "type": "List(Alert)",
+          "key": "alerts",
+          "offset": 0
+        },
+        {
+          "name": "at",
+          "type": "Text",
+          "key": "at",
+          "offset": 1
+        },
+        {
+          "name": "celsius",
+          "type": "Float64",
+          "key": "celsius",
+          "offset": 0
+        },
+        {
+          "name": "fan",
+          "type": "FanSpeed",
+          "key": "fan",
+          "offset": 4
+        },
+        {
+          "name": "mode",
+          "type": "Mode",
+          "key": "mode",
+          "offset": 5
+        },
+        {
+          "name": "note",
+          "type": "Text",
+          "key": "note",
+          "nullable": true,
+          "offset": 2
+        }
+      ]
+    },
+    "Schedule": {
+      "words": 0,
+      "pointers": 2,
+      "fields": [
+        {
+          "name": "days",
+          "type": "List(Day)",
+          "key": "days",
+          "offset": 0
+        },
+        {
+          "name": "hours",
+          "type": "List(Int64)",
+          "key": "hours",
+          "offset": 1
+        }
+      ]
+    },
+    "Status": {
+      "words": 3,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "fan",
+          "type": "FanSpeed",
+          "key": "fan",
+          "offset": 0
+        },
+        {
+          "name": "mode",
+          "type": "Mode",
+          "key": "mode",
+          "offset": 1
+        },
+        {
+          "name": "power",
+          "type": "Bool",
+          "key": "power",
+          "offset": 32
+        },
+        {
+          "name": "roomCelsius",
+          "type": "Float64",
+          "key": "roomCelsius",
+          "offset": 1
+        },
+        {
+          "name": "targetCelsius",
+          "type": "Float64",
+          "key": "targetCelsius",
+          "offset": 2
+        }
+      ]
+    },
+    "AirconDiagnosticsAttachInput": {
+      "words": 0,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "file",
+          "type": "Text",
+          "key": "file",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconDiagnosticsAttachOutput": {
+      "words": 1,
+      "pointers": 3,
+      "fields": [
+        {
+          "name": "mediaType",
+          "type": "Text",
+          "key": "mediaType",
+          "offset": 0
+        },
+        {
+          "name": "name",
+          "type": "Text",
+          "key": "name",
+          "offset": 1
+        },
+        {
+          "name": "sha256",
+          "type": "Text",
+          "key": "sha256",
+          "offset": 2
+        },
+        {
+          "name": "size",
+          "type": "Int64",
+          "key": "size",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconDiagnosticsAttachFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "attachmentUnavailable",
+          "key": "AttachmentUnavailable",
+          "type": "List(AcidCatJsonEntry)",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconDiagnosticsAttachOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "AirconDiagnosticsAttachOutput",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconDiagnosticsAttachFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconDiagnosticsCaptureOutput": {
+      "words": 0,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "file",
+          "type": "Text",
+          "key": "file",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconDiagnosticsCaptureFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconDiagnosticsCaptureOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "AirconDiagnosticsCaptureOutput",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconDiagnosticsCaptureFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconFanSetInput": {
+      "words": 1,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "speed",
+          "type": "FanSpeed",
+          "key": "speed",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconFanSetFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconFanSetOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Void",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconFanSetFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconFirmwareUpdateFailureUpToDate": {
+      "words": 0,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "version",
+          "type": "Text",
+          "key": "version",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconFirmwareUpdateFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "upToDate",
+          "key": "UpToDate",
+          "type": "AirconFirmwareUpdateFailureUpToDate",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconFirmwareUpdateOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Void",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconFirmwareUpdateFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconMcpServeInput": {
+      "words": 1,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "textOnly",
+          "type": "Bool",
+          "key": "textOnly",
+          "presence": 1,
+          "optional": true,
+          "offset": 0
+        }
+      ]
+    },
+    "AirconMcpServeOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Void",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconModeSetInput": {
+      "words": 1,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "mode",
+          "type": "Mode",
+          "key": "mode",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconModeSetFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "poweredOff",
+          "key": "PoweredOff",
+          "type": "List(AcidCatJsonEntry)",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconModeSetOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Void",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconModeSetFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconPowerSetInput": {
+      "words": 1,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "onValue",
+          "type": "Bool",
+          "key": "on",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconPowerSetFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconPowerSetOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Void",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconPowerSetFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconReadingsListInputWhereFilterAlerts": {
+      "words": 1,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "op",
+          "type": "AirconReadingsListInputWhereFilterOp",
+          "key": "op",
+          "offset": 0
+        },
+        {
+          "name": "values",
+          "type": "List(Alert)",
+          "key": "values",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconReadingsListInputWhereFilterAt": {
+      "words": 1,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "op",
+          "type": "AirconReadingsListInputWhereFilterOp",
+          "key": "op",
+          "offset": 0
+        },
+        {
+          "name": "values",
+          "type": "List(Text)",
+          "key": "values",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconReadingsListInputWhereFilterCelsius": {
+      "words": 1,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "op",
+          "type": "AirconReadingsListInputWhereFilterOp",
+          "key": "op",
+          "offset": 0
+        },
+        {
+          "name": "values",
+          "type": "List(Float64)",
+          "key": "values",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconReadingsListInputWhereFilterFan": {
+      "words": 1,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "op",
+          "type": "AirconReadingsListInputWhereFilterOp",
+          "key": "op",
+          "offset": 0
+        },
+        {
+          "name": "values",
+          "type": "List(FanSpeed)",
+          "key": "values",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconReadingsListInputWhereFilterMode": {
+      "words": 1,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "op",
+          "type": "AirconReadingsListInputWhereFilterOp",
+          "key": "op",
+          "offset": 0
+        },
+        {
+          "name": "values",
+          "type": "List(Mode)",
+          "key": "values",
+          "offset": 0
+        }
+      ]
+    },
+    "OptionalText": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "optional",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "none",
+          "type": "Void",
+          "key": "none",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "some",
+          "type": "Text",
+          "key": "some",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconReadingsListInputWhereFilterNote": {
+      "words": 1,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "op",
+          "type": "AirconReadingsListInputWhereFilterOp",
+          "key": "op",
+          "offset": 0
+        },
+        {
+          "name": "values",
+          "type": "List(OptionalText)",
+          "key": "values",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconReadingsListInputWhereFilter": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "filter",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "alerts",
+          "type": "AirconReadingsListInputWhereFilterAlerts",
+          "key": "alerts",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "at",
+          "type": "AirconReadingsListInputWhereFilterAt",
+          "key": "at",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "celsius",
+          "type": "AirconReadingsListInputWhereFilterCelsius",
+          "key": "celsius",
+          "offset": 0,
+          "arm": 2
+        },
+        {
+          "name": "fan",
+          "type": "AirconReadingsListInputWhereFilterFan",
+          "key": "fan",
+          "offset": 0,
+          "arm": 3
+        },
+        {
+          "name": "mode",
+          "type": "AirconReadingsListInputWhereFilterMode",
+          "key": "mode",
+          "offset": 0,
+          "arm": 4
+        },
+        {
+          "name": "note",
+          "type": "AirconReadingsListInputWhereFilterNote",
+          "key": "note",
+          "offset": 0,
+          "arm": 5
+        }
+      ]
+    },
+    "AirconReadingsListInput": {
+      "words": 2,
+      "pointers": 2,
+      "fields": [
+        {
+          "name": "cursor",
+          "type": "Text",
+          "key": "cursor",
+          "optional": true,
+          "offset": 0
+        },
+        {
+          "name": "limit",
+          "type": "Int64",
+          "key": "limit",
+          "presence": 64,
+          "optional": true,
+          "offset": 0
+        },
+        {
+          "name": "where",
+          "type": "List(AirconReadingsListInputWhereFilter)",
+          "key": "where",
+          "optional": true,
+          "offset": 1
+        }
+      ]
+    },
+    "AirconReadingsListOutput": {
+      "words": 0,
+      "pointers": 2,
+      "fields": [
+        {
+          "name": "items",
+          "type": "List(Reading)",
+          "key": "items",
+          "offset": 0
+        },
+        {
+          "name": "nextCursor",
+          "type": "Text",
+          "key": "nextCursor",
+          "nullable": true,
+          "offset": 1
+        }
+      ]
+    },
+    "AirconReadingsListOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "AirconReadingsListOutput",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconScheduleSetInput": {
+      "words": 0,
+      "pointers": 2,
+      "fields": [
+        {
+          "name": "days",
+          "type": "List(Day)",
+          "key": "days",
+          "offset": 0
+        },
+        {
+          "name": "hours",
+          "type": "List(Int64)",
+          "key": "hours",
+          "optional": true,
+          "offset": 1
+        }
+      ]
+    },
+    "AirconScheduleSetFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconScheduleSetOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Schedule",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconScheduleSetFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconServerRunInput": {
+      "words": 3,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "capnp",
+          "type": "Int64",
+          "key": "capnp",
+          "presence": 65,
+          "optional": true,
+          "offset": 2
+        },
+        {
+          "name": "port",
+          "type": "Int64",
+          "key": "port",
+          "presence": 64,
+          "optional": true,
+          "offset": 0
+        }
+      ]
+    },
+    "AirconServerRunOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Void",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconStatusExportInput": {
+      "words": 0,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "path",
+          "type": "Text",
+          "key": "path",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconStatusExportFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "writeFailed",
+          "key": "WriteFailed",
+          "type": "List(AcidCatJsonEntry)",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconStatusExportOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Void",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconStatusExportFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconStatusGetFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconStatusGetOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Status",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconStatusGetFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconStatusGetStateResult": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Status",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconStatusReportFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconStatusReportOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Text",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconStatusReportFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconStatusRestoreInput": {
+      "words": 0,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "status",
+          "type": "Status",
+          "key": "status",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconStatusRestoreFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconStatusRestoreOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Void",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconStatusRestoreFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconTemperatureSetInput": {
+      "words": 1,
+      "pointers": 0,
+      "fields": [
+        {
+          "name": "celsius",
+          "type": "Float64",
+          "key": "celsius",
+          "offset": 0
+        }
+      ]
+    },
+    "AirconTemperatureSetFailure": {
+      "words": 1,
+      "pointers": 1,
+      "mode": "failure",
+      "tag": 0,
+      "fields": [
+        {
+          "name": "other",
+          "type": "AcidCatJsonValue",
+          "key": "other",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "offline",
+          "key": "Offline",
+          "type": "Offline",
+          "offset": 0,
+          "arm": 1
+        }
+      ]
+    },
+    "AirconTemperatureSetOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "Void",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "failure",
+          "type": "AirconTemperatureSetFailure",
+          "key": "failure",
+          "offset": 0,
+          "arm": 1
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 2
+        }
+      ]
+    },
+    "AirconStatusChangedInput": {
+      "words": 0,
+      "pointers": 0,
+      "fields": []
+    },
+    "AirconStatusChangedOccurrence": {
+      "words": 1,
+      "pointers": 5,
+      "fields": [
+        {
+          "name": "eventId",
+          "type": "Text",
+          "key": "eventId",
+          "offset": 0
+        },
+        {
+          "name": "name",
+          "type": "Text",
+          "key": "name",
+          "offset": 1
+        },
+        {
+          "name": "timestamp",
+          "type": "Text",
+          "key": "timestamp",
+          "offset": 2
+        },
+        {
+          "name": "data",
+          "type": "Status",
+          "key": "data",
+          "offset": 3
+        },
+        {
+          "name": "cursor",
+          "type": "Text",
+          "key": "cursor",
+          "offset": 4
+        },
+        {
+          "name": "truncated",
+          "type": "Bool",
+          "key": "truncated",
+          "offset": 0
+        }
+      ]
+    }
+  },
+  "enums": {
+    "Alert": [
+      "filter",
+      "frost"
+    ],
+    "Day": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat",
+      "sun"
+    ],
+    "FanSpeed": [
+      "auto",
+      "low",
+      "medium",
+      "high"
+    ],
+    "Mode": [
+      "cool",
+      "heat",
+      "dry",
+      "fan",
+      "auto"
+    ],
+    "AirconReadingsListInputWhereFilterOp": [
+      "=",
+      "!="
+    ]
+  }
+}

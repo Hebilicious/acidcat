@@ -838,6 +838,29 @@ Capabilities exchange large binary data out of band with opaque string handles w
 
 The package runs everywhere, browsers included; only `/node`, `/NodeServer` and `/NodeWebhook` need Node.js. Each module also has its own entry point (`@acid-cat/core-effect/Session`). The package has no side effects, so a page that imports `Session`, `Handles` and `WebMcp` bundles no `Cli`, `Mcp`, `effect/cli` or `effect/ai`. Only `/Skill` and the Node.js entries bundle the YAML parser. `moon run npm-bundles` bundles each other entry for the browser, and fails when one of them holds a Node.js module or the YAML parser.
 
+## Cap'n Proto
+
+Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. Direct mode requires a trusted connection.
+
+With the [air conditioner](../../examples/aircon/README.md) application and the generated bindings:
+
+```ts
+import * as NodeCapnp from "@acid-cat/core-effect/NodeCapnp";
+import { Effect } from "effect";
+import bindings from "./aircon.bindings.json" with { type: "json" };
+
+const options = { bindings, mode: "direct", target: "api" } as const;
+const status = Effect.gen(function* () {
+  const server = yield* NodeCapnp.serve(aircon, unitLayer, { ...options, port: 0 });
+  const client = yield* NodeCapnp.connect({ ...options, host: "127.0.0.1", port: server.port });
+  return yield* Effect.promise(() => client.invoke("aircon.status.get", {}));
+}).pipe(Effect.scoped);
+```
+
+Use `startCall` for cancellation, `subscribe` for events and `getState` for state. For bindings stored as text, use `parseCapnpBindings` from `@acid-cat/core-effect/Capnp`. The generated service has no Gate, discovery or attachment methods.
+
+Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
+
 ## Examples and tests
 
 - [`examples/aircon/core-effect`](../../examples/aircon/README.md): an air conditioner with its command line. [`examples/aircon/apis/mcp.ts`](../../examples/aircon/apis/mcp.ts) adds its own MCP tools beside the surface.
@@ -846,5 +869,3 @@ The package runs everywhere, browsers included; only `/node`, `/NodeServer` and 
   - [`test/events-fixture.ts`](test/events-fixture.ts): one event per subscription behavior (filters, cursors, a defect, a bad payload, an event outside the target). CLI: [`test/events-cli.ts`](test/events-cli.ts).
   - [`test/lamp.ts`](test/lamp.ts): a smart lamp with shared types, failures, state and availability. CLI: [`test/lamp-cli.ts`](test/lamp-cli.ts), run as a separate process.
 - The heartbeats, poll leases and webhook timers of `Mcp.toWebHandler` (lifetimes, retries and the wait for each answer) use the `Clock` of its layer. A test gives a `TestClock` in the layer and moves it with `adjust`, as [`test/test-clock.ts`](test/test-clock.ts) does.
-
-Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.

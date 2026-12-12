@@ -8,7 +8,7 @@ These packages work with an implementation in any language.
 
 | Package | Directory | Registry name | Use |
 | --- | --- | --- | --- |
-| Command line | [`cli/`](cli) | npm `@acid-cat/cli` | Check and format catalogs, print the catalog of a target, generate declarations for core-effect, core-ts, core-rust, core-go or Cap'n Proto (`--capnp`) with `acid-cat generate`, and test implementations with `acid-cat conform` |
+| Command line | [`cli/`](cli) | npm `@acid-cat/cli` | Check and format catalogs, print the catalog of a target, generate declarations for core-effect, core-ts, core-rust, core-go or Cap'n Proto (`--capnp` for schemas, `--bindings` for shared RPC codecs) with `acid-cat generate`, and test implementations with `acid-cat conform` |
 | Catalog library for TypeScript | [`catalog/typescript/`](catalog/typescript) | npm `@acid-cat/catalog` | Write a catalog in TypeScript |
 | Catalog library for Python | [`catalog/python/`](catalog/python) | PyPI `acid-cat-catalog` | Write a catalog in Python |
 | Catalog library for Go | [`catalog/go/`](catalog/go) | Go `github.com/Hebilicious/acidcat/packages/catalog/go` | Write a catalog in Go |

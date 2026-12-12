@@ -261,12 +261,26 @@ func TestCLIAliasesAndHumanOutput(t *testing.T) {
 }
 
 func TestAirconCapnpSurface(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(airconDir(t), "catalog", "aircon.bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := capnpapi.ParseBindings(data, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("session", func(t *testing.T) { testAirconCapnp(t, nil) })
+	t.Run("typed", func(t *testing.T) { testAirconCapnp(t, bindings) })
+}
+
+func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings) {
 	app, _ := buildAircon()
 	unit := newUnit(false)
 	srv := capnpapi.NewServer(app, capnpapi.ServerOptions[*Unit]{
-		Target:  "api",
-		Mode:    capnpapi.ModeDirect,
-		Context: unit,
+		Bindings: bindings,
+		Target:   "api",
+		Mode:     capnpapi.ModeDirect,
+		Context:  unit,
 	})
 	served, err := capnpapi.Serve(srv, capnpapi.ServeOptions{Address: "127.0.0.1:0"})
 	if err != nil {
@@ -275,8 +289,9 @@ func TestAirconCapnpSurface(t *testing.T) {
 	defer served.Close(context.Background())
 
 	client, err := capnpapi.Dial(context.Background(), capnpapi.DialOptions{
-		Address: served.Address,
-		Mode:    capnpapi.ModeDirect,
+		Bindings: bindings,
+		Address:  served.Address,
+		Mode:     capnpapi.ModeDirect,
 	})
 	if err != nil {
 		t.Fatalf("dial capnp: %v", err)

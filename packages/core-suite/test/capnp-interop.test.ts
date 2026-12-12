@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -9,11 +9,14 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { parseCapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
+import type { CapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import { CapnpClient } from "@acid-cat/shared-ts/capnp/client";
 import { connectCapnpTransportNode } from "@acid-cat/shared-ts/capnp/node-transport";
-import { isCallFailure } from "@acid-cat/spec-ts";
+import { isCallFailure, isJsonObject } from "@acid-cat/spec-ts";
 import { Effect, Exit, Layer, Scope } from "effect";
 
+import { EVEN_FILTER, isEven, pageItems, until } from "../../cli/src/conform/check.ts";
 import * as CoreEffect from "../../core-effect/src/index.ts";
 import * as NodeCapnp from "../../core-effect/src/NodeCapnp.ts";
 import { fixture as effectFixture } from "../../core-effect/test/fixture-skills.ts";
@@ -64,7 +67,7 @@ async function startFixtureServer(bin: string, args: readonly string[]): Promise
   };
 }
 
-async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", token: string, packed = false): Promise<void> {
+async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", token: string, packed = false, bindings?: CapnpBindings): Promise<void> {
   const connectOpts = endpoint.startsWith("ws://") || endpoint.startsWith("wss://")
     ? { websocketUrl: endpoint, packed }
     : endpoint.startsWith("unix://")
@@ -76,7 +79,7 @@ async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", toke
         })();
 
   const transport = await connectCapnpTransportNode(connectOpts);
-  const client = new CapnpClient(transport, { mode, bearerToken: token });
+  const client = new CapnpClient(transport, { mode, bearerToken: token, bindings });
   try {
     const out = await client.invoke("fixture.echo", { text: "from-ts" });
     assert.ok(!isCallFailure(out) && out.ok, `TS client echo failed: ${JSON.stringify(out)}`);
@@ -87,6 +90,25 @@ async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", toke
     let count = 0;
     for await (const _occ of sub.stream) count += 1;
     assert.equal(count, 3);
+    if (bindings !== undefined) {
+      assert.partialDeepStrictEqual(await client.invoke("fixture.refuse", {}), { ok: false, error: { _tag: "Refused" } });
+      assert.partialDeepStrictEqual(await client.invoke("fixture.pages", { count: 25, limit: 0 }), { kind: "invalid-input" });
+      assert.deepEqual(await client.invoke("fixture.pages", { count: 6, where: EVEN_FILTER }), {
+        ok: true, value: { items: pageItems(1, 6, isEven), nextCursor: null },
+      });
+      assert.deepEqual(await client.invoke("fixture.switch.set", { on: true }), { ok: true, value: null });
+      assert.deepEqual(await client.getState("fixture.switch.set"), { ok: true, value: { on: true } });
+      const key = crypto.randomUUID();
+      const active = client.startCall("fixture.finish", { key });
+      await until(
+        "typed call entered handler", () => client.invoke("fixture.held", {}),
+        (outcome) => !isCallFailure(outcome) && outcome.ok && isJsonObject(outcome.value)
+          && Array.isArray(outcome.value.keys) && outcome.value.keys.includes(key),
+        AbortSignal.timeout(5000),
+      );
+      await active.cancel();
+      assert.deepEqual(await active.wait(), { ok: true, value: { key } });
+    }
   } finally {
     await client.close();
   }
@@ -99,6 +121,10 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
   try {
     const rustBin = join(ROOT, "packages/core-rust/target/debug/examples/fixture");
 
+    const bindingPath = join(ROOT, "packages/core-suite/.out/fixture.bindings.json");
+    const bindings = parseCapnpBindings(readFileSync(bindingPath, "utf8"));
+    const typedOptions = { mode: "direct", target: "api", hostname: "127.0.0.1", port: 0, bindings } as const;
+    const tsTyped = await serveCapnp(tsFixture, { ...tsFixtureOptions(), ...typedOptions });
     const tsCtx = tsFixtureOptions();
     const tsTcp = await serveCapnp(tsFixture, {
       toJsonSchema: tsCtx.toJsonSchema,
@@ -169,6 +195,12 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
       }).pipe(Scope.provide(effectScope)),
     );
 
+    const effectTyped = await Effect.runPromise(
+      NodeCapnp.serve(effectFixture, sharedEffectLayer, typedOptions).pipe(Scope.provide(effectScope)),
+    );
+    const typedArgs = ["serve-capnp", "--bindings", bindingPath];
+    const goTyped = await startFixtureServer(goBin, typedArgs);
+    const rustTyped = await startFixtureServer(rustBin, typedArgs);
     const goTcp = await startFixtureServer(goBin, ["serve-capnp"]);
     const goTcpPacked = await startFixtureServer(goBin, ["serve-capnp", "--packed"]);
     const goWs = await startFixtureServer(goBin, ["serve-capnp", "--ws"]);
@@ -182,7 +214,11 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
     const rustUnix = await startFixtureServer(rustBin, ["serve-capnp", "--unix", join(workDir, "rust.sock")]);
 
     try {
-      const targets: ReadonlyArray<{ readonly label: string; readonly endpoint: string; readonly mode: "gate" | "direct"; readonly token: string; readonly packed?: boolean }> = [
+      const targets: ReadonlyArray<{ readonly label: string; readonly endpoint: string; readonly mode: "gate" | "direct"; readonly token: string; readonly packed?: boolean; readonly typed?: boolean }> = [
+        { label: "core-ts typed", endpoint: tsTyped.address, mode: "direct", token: "", typed: true },
+        { label: "core-effect typed", endpoint: effectTyped.address, mode: "direct", token: "", typed: true },
+        { label: "core-go typed", endpoint: goTyped.endpoint, mode: "direct", token: "", typed: true },
+        { label: "core-rust typed", endpoint: rustTyped.endpoint, mode: "direct", token: "", typed: true },
         { label: "core-ts TCP+Gate", endpoint: tsTcp.address, mode: "gate", token: "conform-token" },
         { label: "core-ts TCP+Direct+Packed", endpoint: tsTcpPacked.address, mode: "direct", token: "", packed: true },
         { label: "core-ts WS+Direct", endpoint: tsWs.url ?? "", mode: "direct", token: "" },
@@ -202,8 +238,8 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
       ];
 
       for (const target of targets) {
-        const extra = target.packed === true ? ["--packed"] : [];
-        await probeWithTsClient(target.endpoint, target.mode, target.token, target.packed === true);
+        const extra = target.typed ? ["--bindings", bindingPath] : target.packed === true ? ["--packed"] : [];
+        await probeWithTsClient(target.endpoint, target.mode, target.token, target.packed === true, target.typed ? bindings : undefined);
         const goOut = await runBinary(goBin, ["capnp-probe", target.endpoint, target.mode, target.token, ...extra]);
         assert.equal(goOut, "OK", `Go client failed against ${target.label}`);
         const rustOut = await runBinary(rustBin, ["capnp-probe", target.endpoint, target.mode, target.token, ...extra]);
@@ -211,6 +247,9 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
       }
     } finally {
       await Promise.all([
+        tsTyped.close(),
+        goTyped.stop(),
+        rustTyped.stop(),
         tsTcp.close(),
         tsTcpPacked.close(),
         tsWs.close(),

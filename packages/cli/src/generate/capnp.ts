@@ -60,6 +60,7 @@ export interface GenerateCapnpOptions extends GenerateOptions {
 
 export interface GenerateCapnpResult {
   readonly schema: string;
+  readonly declarations: readonly DeclSpec[];
   readonly lockfile: CapnpLockfile;
   readonly lockfileText: string;
 }
@@ -180,6 +181,11 @@ export function parseCapnpLockfile(text: string, source = "lockfile"): CapnpLock
 }
 
 interface StructFieldSpec {
+  readonly extra?: boolean;
+  readonly key?: string;
+  readonly presence?: string;
+  readonly optional?: boolean;
+  readonly nullable?: boolean;
   readonly name: string;
   readonly type: string;
 }
@@ -189,12 +195,19 @@ interface InterfaceMethodSpec {
   readonly params: string;
   readonly result: string;
   readonly stream?: true;
+  readonly binding?: {
+    readonly id: string;
+    readonly kind: "call" | "state" | "event";
+    readonly input?: string | undefined;
+    readonly result: string;
+    readonly iface?: string;
+  };
 }
 
 type DeclSpec =
-  | { readonly kind: "struct" | "union"; readonly name: string; readonly fields: readonly StructFieldSpec[] }
-  | { readonly kind: "enum"; readonly name: string; readonly enumerants: readonly string[] }
-  | { readonly kind: "interface"; readonly name: string; readonly methods: readonly InterfaceMethodSpec[] };
+  | { readonly kind: "struct" | "union"; readonly name: string; readonly fields: readonly StructFieldSpec[]; readonly mode?: string }
+  | { readonly kind: "enum"; readonly name: string; readonly enumerants: readonly string[]; readonly values: readonly string[] }
+  | { readonly kind: "interface"; readonly name: string; readonly methods: readonly InterfaceMethodSpec[]; readonly target?: string };
 
 function serializeLockfile(lockfile: CapnpLockfile): string {
   const sortedTypes: Record<string, CapnpLockedType> = {};
@@ -241,6 +254,24 @@ function protocolRefs(acidcatImport: string | undefined) {
   };
 }
 
+export const jsonTypes = [
+  {
+    name: "AcidCatJsonValue", kind: "union", mode: "json",
+    fields: [
+      { name: "isNull", type: "Void" },
+      { name: "boolean", type: "Bool" },
+      { name: "number", type: "Float64" },
+      { name: "text", type: "Text" },
+      { name: "array", type: "List(AcidCatJsonValue)" },
+      { name: "object", type: "List(AcidCatJsonEntry)" },
+    ],
+  },
+  {
+    name: "AcidCatJsonEntry", kind: "struct",
+    fields: [{ name: "key", type: "Text" }, { name: "value", type: "AcidCatJsonValue" }],
+  },
+] satisfies DeclSpec[];
+
 function inlineProtocolLines(): readonly string[] {
   return [
     "enum AcidCatCallFailureKind {",
@@ -284,21 +315,14 @@ function inlineProtocolLines(): readonly string[] {
     "  }",
     "}",
     "",
-    "struct AcidCatJsonValue {",
-    "  union {",
-    "    isNull @0 :Void;",
-    "    boolean @1 :Bool;",
-    "    number @2 :Float64;",
-    "    text @3 :Text;",
-    "    array @4 :List(AcidCatJsonValue);",
-    "    object @5 :List(AcidCatJsonEntry);",
-    "  }",
-    "}",
-    "",
-    "struct AcidCatJsonEntry {",
-    "  key @0 :Text;",
-    "  value @1 :AcidCatJsonValue;",
-    "}",
+    ...jsonTypes.flatMap(({ name, kind, fields }) => [
+      `struct ${name} {`,
+      ...(kind === "union" ? ["  union {"] : []),
+      ...fields.map((field, ordinal) => `${kind === "union" ? "    " : "  "}${field.name} @${ordinal} :${field.type};`),
+      ...(kind === "union" ? ["  }"] : []),
+      "}",
+      "",
+    ]).slice(0, -1),
   ];
 }
 
@@ -391,6 +415,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
     registerDecl({
       kind: "union",
       name: boxName,
+      mode: "optional",
       fields: [
         { name: "none", type: "Void" },
         { name: "some", type: innerType },
@@ -415,10 +440,15 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       const effectiveSchema = nullable ?? propSchema;
       const fieldName = usedFieldNames(capnpCamel(propName, "field"));
       const fieldType = resolveType(effectiveSchema, `${ownerName}${capnpPascal(propName, "Field")}`, true);
-      fields.push({ name: fieldName, type: fieldType });
-      if (isOptional && isCapnpScalarType(fieldType)) {
-        const hasName = usedFieldNames(`has${upperFirst(fieldName)}`);
-        fields.push({ name: hasName, type: "Bool" });
+      const presence = isOptional && isCapnpScalarType(fieldType) ? usedFieldNames(`has${upperFirst(fieldName)}`) : undefined;
+      fields.push({
+        name: fieldName, type: fieldType, key: propName,
+        ...(presence === undefined ? {} : { presence }),
+        ...(requiredSet.has(propName) ? {} : { optional: true }),
+        ...(nullable === undefined ? {} : { nullable: true }),
+      });
+      if (presence !== undefined) {
+        fields.push({ name: presence, type: "Bool" });
       }
     }
     if (extraAdditional !== undefined) {
@@ -433,7 +463,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
         ],
       });
       const extraField = usedFieldNames("extra");
-      fields.push({ name: extraField, type: `List(${entryName})` });
+      fields.push({ name: extraField, extra: true, type: `List(${entryName})` });
     }
     return fields;
   };
@@ -457,8 +487,8 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       const fields: StructFieldSpec[] = [];
       const usedArms = uniqueNames([]);
       const opEnum = uniqueType(`${filterStruct}Op`);
-      registerDecl({ kind: "enum", name: opEnum, enumerants: ["eq", "neq"] });
-      for (const [variant, , valuesSchema] of filterBranches) {
+      registerDecl({ kind: "enum", name: opEnum, enumerants: ["eq", "neq"], values: ["=", "!="] });
+      for (const [variant, field, valuesSchema] of filterBranches) {
         const itemSchema = isJsonObject(valuesSchema) ? valuesSchema : {};
         const itemType = resolveType(itemSchema, `${filterStruct}${variant}Item`, false);
         const branchStruct = uniqueType(`${filterStruct}${variant}`);
@@ -470,12 +500,12 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
             { name: "values", type: `List(${itemType})` },
           ],
         });
-        fields.push({ name: usedArms(capnpCamel(variant, "field")), type: branchStruct });
+        fields.push({ name: usedArms(capnpCamel(variant, "field")), type: branchStruct, key: field });
       }
       if (fields.length === 1) {
         fields.push({ name: usedArms("other"), type: proto.jsonValue });
       }
-      registerDecl({ kind: "union", name: filterStruct, fields });
+      registerDecl({ kind: "union", name: filterStruct, mode: "filter", fields });
       return `List(${filterStruct})`;
     }
 
@@ -486,7 +516,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       registerDecl({
         kind: "enum",
         name: enumName,
-        enumerants: variants.map(([, value]) => usedEnum(capnpCamel(value, "v"))),
+        values: variants.map(([, value]) => value), enumerants: variants.map(([, value]) => usedEnum(capnpCamel(value, "v"))),
       });
       return enumName;
     }
@@ -498,7 +528,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       registerDecl({
         kind: "enum",
         name: enumName,
-        enumerants: rawEnum.map((value) => usedEnum(capnpCamel(value, "v"))),
+        values: rawEnum, enumerants: rawEnum.map((value) => usedEnum(capnpCamel(value, "v"))),
       });
       return enumName;
     }
@@ -519,6 +549,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       registerDecl({
         kind: "struct",
         name: mapName,
+        mode: "map",
         fields: [{ name: "entries", type: `List(${entryName})` }],
       });
       return mapName;
@@ -569,7 +600,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
           const armType = resolveType(branch, `${unionName}${capnpPascal(armName, "Variant")}`, true);
           fields.push({ name: armName, type: armType });
         }
-        registerDecl({ kind: "union", name: unionName, fields });
+        registerDecl({ kind: "union", name: unionName, mode: "union", fields });
         return unionName;
       }
     }
@@ -628,13 +659,13 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
     const variants = variantsOf(schema);
     if (variants !== undefined) {
       const usedEnum = uniqueNames([]);
-      registerDecl({ kind: "enum", name: capnpName, enumerants: variants.map(([, value]) => usedEnum(capnpCamel(value, "v"))) });
+      registerDecl({ kind: "enum", name: capnpName, values: variants.map(([, value]) => value), enumerants: variants.map(([, value]) => usedEnum(capnpCamel(value, "v"))) });
       continue;
     }
     const rawEnum = isStringEnumValues(schema);
     if (rawEnum !== undefined) {
       const usedEnum = uniqueNames([]);
-      registerDecl({ kind: "enum", name: capnpName, enumerants: rawEnum.map((value) => usedEnum(capnpCamel(value, "v"))) });
+      registerDecl({ kind: "enum", name: capnpName, values: rawEnum, enumerants: rawEnum.map((value) => usedEnum(capnpCamel(value, "v"))) });
       continue;
     }
     const mapVal = mapValueSchema(schema);
@@ -649,7 +680,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
           { name: "value", type: valType },
         ],
       });
-      registerDecl({ kind: "struct", name: capnpName, fields: [{ name: "entries", type: `List(${entryName})` }] });
+      registerDecl({ kind: "struct", name: capnpName, mode: "map", fields: [{ name: "entries", type: `List(${entryName})` }] });
       continue;
     }
     const shape = objectShape(schema);
@@ -681,17 +712,18 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
         const armType = resolveType(branch, `${capnpName}${capnpPascal(armName, "Variant")}`, true);
         fields.push({ name: armName, type: armType });
       }
-      registerDecl({ kind: "union", name: capnpName, fields });
+      registerDecl({ kind: "union", name: capnpName, mode: "union", fields });
       continue;
     }
     const innerType = resolveType(schema, `${capnpName}Inner`, true);
-    registerDecl({ kind: "struct", name: capnpName, fields: [{ name: "value", type: innerType }] });
+    registerDecl({ kind: "struct", name: capnpName, mode: "wrapper", fields: [{ name: "value", type: innerType }] });
   }
 
   interface CapBinding {
     readonly id: string;
     readonly methodName: string;
     readonly inputType: string | undefined;
+    readonly outcomeName: string;
     readonly callInterface: string;
     readonly stateResultStruct: string | undefined;
     readonly audience: readonly string[];
@@ -714,9 +746,9 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       for (const [tag, failSchema] of failureEntries) {
         const armName = usedArms(capnpCamel(tag, "failure"));
         const failType = resolveType(failSchema, `${base}Failure${capnpPascal(tag, "Detail")}`, true);
-        fields.push({ name: armName, type: failType });
+        fields.push({ name: armName, key: tag, type: failType });
       }
-      registerDecl({ kind: "union", name: failureUnionName, fields });
+      registerDecl({ kind: "union", name: failureUnionName, mode: "failure", fields });
       failureType = failureUnionName;
     }
 
@@ -762,6 +794,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       id,
       methodName: capnpCamel(id, "call"),
       inputType,
+      outcomeName,
       callInterface,
       stateResultStruct,
       audience: cap.audience ?? [],
@@ -772,6 +805,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
     readonly id: string;
     readonly methodName: string;
     readonly inputType: string | undefined;
+    readonly occurrenceStruct: string;
     readonly sinkInterface: string;
     readonly audience: readonly string[];
   }
@@ -812,6 +846,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       id,
       methodName: capnpCamel(`subscribe.${id}`, "subscribe"),
       inputType,
+      occurrenceStruct,
       sinkInterface,
       audience: ev.audience ?? [],
     });
@@ -825,12 +860,14 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       if (!cap.audience.includes(targetName)) continue;
       methods.push({
         name: usedMethods(cap.methodName),
+        binding: { id: cap.id, kind: "call", input: cap.inputType, result: cap.outcomeName, iface: cap.callInterface },
         params: cap.inputType === undefined ? "" : `input :${cap.inputType}`,
         result: `call :${cap.callInterface}`,
       });
       if (cap.stateResultStruct !== undefined) {
         methods.push({
           name: usedMethods(`${cap.methodName}State`),
+          binding: { id: cap.id, kind: "state", result: cap.stateResultStruct },
           params: "",
           result: `result :${cap.stateResultStruct}`,
         });
@@ -847,11 +884,12 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       ];
       methods.push({
         name: usedMethods(ev.methodName),
+        binding: { id: ev.id, kind: "event", input: ev.inputType, result: ev.occurrenceStruct, iface: ev.sinkInterface },
         params: paramParts.join(", "),
         result: `result :${proto.subscribeResult}`,
       });
     }
-    registerDecl({ kind: "interface", name: serviceName, methods });
+    registerDecl({ kind: "interface", name: serviceName, target: targetName, methods });
   }
 
   const fileSeed = catalog.title ?? (Object.keys(catalog.targets).sort().join(",") || "acidcat");
@@ -1025,5 +1063,5 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
 
   const schema = `${[headerLines.join("\n"), ...renderedBlocks].join("\n\n")}\n`;
   const lockfileText = serializeLockfile(lockfile);
-  return { schema, lockfile, lockfileText };
+  return { schema, lockfile, lockfileText, declarations };
 }

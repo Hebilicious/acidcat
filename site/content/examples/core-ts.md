@@ -28,3 +28,5 @@ The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, whi
 <CodeExplorer open="core-ts/aircon.ts" />
 
 See [Serve with the TypeScript core](/docs/guides/serve-with-core-ts/).
+
+The Cap'n Proto tests also use the generated `ApiService` directly. Import the generated JSON and pass `{ bindings, mode: "direct", target: "api" }` to both `serveCapnp` and `connectCapnp`.

@@ -266,6 +266,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           tools: "pkl python uv rust go"
+          capnp: "true"
           cache-key: pkl-python-uv-rust-go
           rust-workspaces: |
             examples/aircon/catalog/rust

@@ -1,3 +1,5 @@
+mod bindings;
+pub use bindings::Bindings;
 #[rustfmt::skip]
 #[allow(dead_code, unused_parens, unused_imports, clippy::all)]
 pub(crate) mod acidcat_capnp;
@@ -103,6 +105,7 @@ impl Default for AttachmentsOptions {
 
 pub struct ServerOptions<C: Send + Sync + 'static> {
     pub target: String,
+    pub bindings: Option<Bindings>,
     pub mode: CapnpMode,
     pub context: Option<Arc<C>>,
     pub authenticate: Option<AuthCallback<C>>,
@@ -117,6 +120,7 @@ impl<C: Send + Sync + 'static> Default for ServerOptions<C> {
     fn default() -> Self {
         Self {
             target: "api".to_string(),
+            bindings: None,
             mode: CapnpMode::Gate,
             context: None,
             authenticate: None,

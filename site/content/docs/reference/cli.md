@@ -11,7 +11,7 @@ The `acid-cat` command comes from the npm package `@acid-cat/cli`. It checks cat
 ```sh
 acid-cat check [--strict] [--output json] <catalog.json ...>
 acid-cat format [--write] <catalog.json ...>
-acid-cat generate <catalog.json> (--core effect|ts|rust|go|capnp | --capnp) --out <file> [--lock <file>] [--target <name> ...] [--check]
+acid-cat generate <catalog.json> (--core effect|ts|rust|go|capnp | --capnp) --out <file> [--lock <file>] [--bindings <file>] [--target <name> ...] [--check]
 acid-cat target <catalog.json> <target>
 acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] \
   --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> \
@@ -77,7 +77,8 @@ acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 | `--core rust` | Write the module for `acid-cat-core`. Each schema is a Rust type with `serde`, or `serde_json::Value` when it has no Rust form. The core checks each value against the JSON Schema |
 | `--core go` | Write the package `catalog` for `core-go`. Each schema is a Go type with `encoding/json` tags, or `any` when it has no Go form. The core checks each value against the JSON Schema |
 | `--core capnp` / `--capnp` | Write a typed Layer 2 Cap'n Proto schema (`.capnp`) and deterministic ordinal/ID lockfile (`*.capnp.lock.json`) for the catalog |
-| `--lock <file>` | Override the lockfile path for `--capnp` (defaults to `<out>.lock.json` beside `--out`, with `.capnp` stripped when present) |
+| `--bindings <file>` | Run `capnp compile` to write the RPC codec bindings. Use with `--capnp` and embedded protocol types. Use `--check` to check the bindings too. |
+| `--lock <file>` | Override the lockfile path for `--capnp` (defaults to `<out>.lock.json`) |
 | `--out <file>` | The file to write |
 | `--target <name>` | Keep only the capabilities, events, targets and transitively referenced `$defs` of these targets. Repeat the flag to include more than one target |
 | `--check` | Write nothing. The exit code is 0 when the file is up to date, and 1 when it is not |

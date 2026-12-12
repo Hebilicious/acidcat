@@ -7,6 +7,8 @@ import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
 
+import airconBindings from "../catalog/aircon.bindings.json" with { type: "json" };
+
 import { checkMcpSkills } from "@acid-cat/cli";
 import { App, Cli, Handles, Http, Mcp, Session } from "@acid-cat/core-effect";
 import * as NodeCapnp from "@acid-cat/core-effect/NodeCapnp";
@@ -320,38 +322,40 @@ test("aircon serve enforces per-capability auth (401/403) and rate-limit (429) w
   await assertMixedVisibilityAuthAndRateLimit(context, [process.execPath, cliPath]);
 });
 
-test("aircon serves the api target over Cap'n Proto with state and status.changed events", async () => {
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      const served = yield* NodeCapnp.serve(aircon, Layer.fresh(unitLayer), {
-        target: "api",
-        mode: "direct",
-        hostname: "127.0.0.1",
-        port: 0,
-      });
-      const client = yield* NodeCapnp.connect({
-        host: "127.0.0.1",
-        port: served.port ?? 0,
-        mode: "direct",
-      });
-      yield* Effect.promise(async () => {
-        const initial = await client.invoke("aircon.status.get", {});
-        assert.deepEqual(initial, { ok: true, value: OFF });
+for (const bindings of [undefined, airconBindings]) {
+  test(`aircon serves the api target over ${bindings ? "typed" : "generic"} Cap'n Proto with state and status.changed events`, async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const served = yield* NodeCapnp.serve(aircon, Layer.fresh(unitLayer), {
+          target: "api",
+          bindings, mode: "direct",
+          hostname: "127.0.0.1",
+          port: 0,
+        });
+        const client = yield* NodeCapnp.connect({
+          host: "127.0.0.1",
+          port: served.port ?? 0,
+          bindings, mode: "direct",
+        });
+        yield* Effect.promise(async () => {
+          const initial = await client.invoke("aircon.status.get", {});
+          assert.deepEqual(initial, { ok: true, value: OFF });
 
-        const sub = await client.subscribe("aircon.status.changed", {}, {});
-        assert.equal(sub.ok, true);
-        if (!sub.ok) return;
-        const iter = sub.stream[Symbol.asyncIterator]();
-        assert.deepEqual(await client.invoke("aircon.power.set", { on: true }), { ok: true, value: null });
-        const next = await iter.next();
-        assert.equal(next.done, false);
-        assert.deepEqual(next.value.data, { ...OFF, power: true });
-        await sub.cancel();
+          const sub = await client.subscribe("aircon.status.changed", {}, {});
+          assert.equal(sub.ok, true);
+          if (!sub.ok) return;
+          const iter = sub.stream[Symbol.asyncIterator]();
+          assert.deepEqual(await client.invoke("aircon.power.set", { on: true }), { ok: true, value: null });
+          const next = await iter.next();
+          assert.equal(next.done, false);
+          assert.deepEqual(next.value.data, { ...OFF, power: true });
+          await sub.cancel();
 
-        const state = await client.getState("aircon.status.get");
-        assert.equal(state.ok, true);
-        if (state.ok) assert.deepEqual(state.value, { ...OFF, power: true });
-      });
-    }).pipe(Effect.scoped),
-  );
-});
+          const state = await client.getState("aircon.status.get");
+          assert.equal(state.ok, true);
+          if (state.ok) assert.deepEqual(state.value, { ...OFF, power: true });
+        });
+      }).pipe(Effect.scoped),
+    );
+  });
+}

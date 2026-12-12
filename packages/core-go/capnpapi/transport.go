@@ -194,6 +194,9 @@ func (s *Served) Close(ctx context.Context) error {
 }
 
 func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
+	if b := handler.options.Bindings; b != nil && (handler.options.Mode != ModeDirect || b.target != handler.options.Target) {
+		return nil, errors.New("typed bindings require direct mode and a matching target")
+	}
 	var ln net.Listener
 	var err error
 	unixPath := opts.UnixPath
@@ -325,6 +328,7 @@ func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
 }
 
 type DialOptions struct {
+	Bindings     *Bindings
 	Address      string
 	UnixPath     string
 	TLSConfig    *tls.Config
@@ -338,6 +342,9 @@ type DialOptions struct {
 }
 
 func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
+	if opts.Bindings != nil && opts.Mode != ModeDirect {
+		return nil, errors.New("typed bindings require direct mode")
+	}
 	if opts.WebSocketURL != "" {
 		var httpClient *http.Client
 		if opts.TLSConfig != nil {

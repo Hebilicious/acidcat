@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
+use super::bindings::{Bindings, Endpoint, Method};
 use bytes::Bytes;
-use capnp::capability::Rc as CapnpRc;
+use capnp::any_pointer::Owned;
+use capnp::capability::{Client as RpcClient, Promise, Rc as CapnpRc};
 use capnp_rpc::{RpcSystem, rpc_twoparty_capnp, twoparty};
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt};
@@ -32,14 +34,14 @@ enum ClientCmd {
     },
     StartCall {
         id: String,
-        input: Vec<u8>,
+        input: Value,
         cancel_rx: oneshot::Receiver<()>,
         drop_rx: oneshot::Receiver<()>,
         reply: oneshot::Sender<Outcome>,
     },
     Subscribe {
         id: String,
-        input: Vec<u8>,
+        input: Value,
         cursor: Option<String>,
         max_age_ms: Option<i64>,
         cancel_rx: oneshot::Receiver<()>,
@@ -144,6 +146,47 @@ struct ClientEventSink {
     tx: mpsc::UnboundedSender<Result<Occurrence, CallFailure>>,
 }
 
+fn rpc_failure(e: capnp::Error) -> CallFailure {
+    CallFailure::new(Kind::Unavailable, e.to_string())
+}
+
+impl ClientEventSink {
+    fn typed(self, b: Bindings, m: Method) -> RpcClient {
+        capnp_rpc::new_client(Endpoint {
+            id: m.iface,
+            stream: true,
+            handler: Box::new(move |method, params, _| {
+                let result = (|| {
+                    match method {
+                        0 => {
+                            let _ = self.tx.send(Ok(b.occurrence(&m, params.get()?)?));
+                        }
+                        1 => {
+                            self.finish(
+                                params
+                                    .get()?
+                                    .get_as::<event_sink::end_params::Reader>()?
+                                    .get_result()?,
+                            );
+                        }
+                        _ => {
+                            return Err(capnp::Error::unimplemented("Unknown sink method.".into()));
+                        }
+                    }
+                    Ok(())
+                })();
+                Promise::from(result)
+            }),
+        })
+    }
+
+    fn finish(&self, res: proto::subscription_end::Reader<'_>) {
+        if let Ok(proto::subscription_end::Which::CallFailure(Ok(cf))) = res.which() {
+            let _ = self.tx.send(Err(read_call_failure(cf)));
+        }
+    }
+}
+
 impl event_sink::Server for ClientEventSink {
     async fn occurrence(
         self: CapnpRc<Self>,
@@ -190,13 +233,7 @@ impl event_sink::Server for ClientEventSink {
         params: event_sink::EndParams,
         _results: event_sink::EndResults,
     ) -> Result<(), ::capnp::Error> {
-        let res = params.get()?.get_result()?;
-        match res.which() {
-            Ok(proto::subscription_end::Which::CallFailure(Ok(cf))) => {
-                let _ = self.tx.send(Err(read_call_failure(cf)));
-            }
-            _ => {}
-        }
+        self.finish(params.get()?.get_result()?);
         Ok(())
     }
 }
@@ -439,35 +476,12 @@ impl Client {
                                 reply,
                             } => {
                                 let sess = session.clone();
+                                let bindings=opts.bindings.clone();
                                 tokio::task::spawn_local(async move {
-                                    let mut req = sess.start_call_request();
-                                    req.get().set_id(&id);
-                                    req.get().set_input(&input);
-                                    let resp = req.send();
-                                    let call_cap = resp.pipeline.get_call();
-                                    let wait_promise = call_cap.wait_request().send().promise;
-
-                                    let cancel_cap = call_cap.clone();
-                                    tokio::task::spawn_local(async move {
-                                        if cancel_rx.await.is_ok() {
-                                            let _ = cancel_cap.cancel_request().send().promise.await;
-                                        }
-                                    });
-
-                                    tokio::select! {
-                                        _ = drop_rx => {
-                                            drop(call_cap);
-                                        }
-                                        wait_res = wait_promise => {
-                                            let outcome = match wait_res {
-                                                Ok(r) => decode_outcome_response(&r),
-                                                Err(err) => Outcome::CallFailure(CallFailure::new(
-                                                    Kind::Unavailable,
-                                                    err.to_string(),
-                                                )),
-                                            };
-                                            let _ = reply.send(outcome);
-                                        }
+                                    let call=invoke_remote(&sess,bindings.as_ref(),&id,input,cancel_rx);
+                                    tokio::select!{
+                                        _=drop_rx=>{},
+                                        res=call=>{let _=reply.send(res.unwrap_or_else(Outcome::CallFailure));}
                                     }
                                 });
                             }
@@ -481,63 +495,31 @@ impl Client {
                                 reply,
                             } => {
                                 let sess = session.clone();
+                                let bindings=opts.bindings.clone();
                                 tokio::task::spawn_local(async move {
-                                    let sink_client: event_sink::Client =
-                                        capnp_rpc::new_client(ClientEventSink { tx: occ_tx });
-                                    let mut req = sess.subscribe_request();
-                                    {
-                                        let mut p = req.get();
-                                        p.set_id(&id);
-                                        p.set_input(&input);
-                                        if let Some(ref cur) = cursor {
-                                            if !cur.is_empty() {
-                                                p.set_cursor(cur);
-                                            }
-                                        }
-                                        if let Some(ms) = max_age_ms {
-                                            p.set_has_max_age_ms(true);
-                                            p.set_max_age_ms(ms);
-                                        }
-                                        p.set_sink(sink_client);
-                                    }
-                                    match req.send().promise.await {
-                                        Ok(r) => match r.get().and_then(|g| g.get_result()) {
-                                            Ok(sr) => match sr.which() {
-                                                Ok(proto::subscribe_result::Which::Handle(Ok(handle))) => {
-                                                    let _ = reply.send(Ok(()));
-                                                    tokio::task::spawn_local(async move {
-                                                        let _ = cancel_rx.await;
-                                                        let _ = handle.cancel_request().send().promise.await;
-                                                    });
-                                                }
-                                                Ok(proto::subscribe_result::Which::CallFailure(Ok(cf))) => {
-                                                    let _ = reply.send(Err(read_call_failure(cf)));
-                                                }
-                                                _ => {
-                                                    let _ = reply.send(Err(CallFailure::new(
-                                                        Kind::Internal,
-                                                        "Malformed SubscribeResult.",
-                                                    )));
-                                                }
-                                            },
-                                            Err(err) => {
-                                                let _ = reply.send(Err(CallFailure::new(
-                                                    Kind::Internal,
-                                                    err.to_string(),
-                                                )));
-                                            }
-                                        },
-                                        Err(err) => {
-                                            let _ = reply.send(Err(CallFailure::new(
-                                                Kind::Unavailable,
-                                                err.to_string(),
-                                            )));
+                                    let sink=ClientEventSink{tx:occ_tx};
+                                    match subscribe_remote(&sess,bindings.as_ref(),&id,input,cursor,max_age_ms,sink).await{
+                                        Err(cf)=>{let _=reply.send(Err(cf));}
+                                        Ok(handle)=>{
+                                            let _=reply.send(Ok(()));
+                                            let _=cancel_rx.await;
+                                            let req=match bindings{
+                                                Some(b)=>handle.client.new_call(b.handle,0,None),
+                                                None=>handle.cancel_request()
+                                            };
+                                            let _=req.send().promise.await;
                                         }
                                     }
                                 });
                             }
                             ClientCmd::GetState { id, reply } => {
                                 let sess = session.clone();
+                                if let Some(bindings)=opts.bindings.clone(){
+                                    tokio::task::spawn_local(async move{
+                                        let _=reply.send(typed_state(&sess,&bindings,&id).await);
+                                    });
+                                    continue;
+                                }
                                 tokio::task::spawn_local(async move {
                                     let mut req = sess.get_state_request();
                                     req.get().set_id(&id);
@@ -778,7 +760,7 @@ impl Client {
                                 });
                             }
                             ClientCmd::Close { reply } => {
-                                let _ = session.close_request().send().promise.await;
+                                if opts.bindings.is_none(){let _ = session.close_request().send().promise.await;}
                                 let _ = disconnector.await;
                                 let _ = reply.send(());
                                 break;
@@ -835,8 +817,6 @@ impl Client {
     }
 
     pub fn start_call(&self, id: &str, input: Value) -> Result<ActiveCall, CallFailure> {
-        let encoded = serde_json::to_vec(&input)
-            .map_err(|e| CallFailure::new(Kind::InvalidInput, e.to_string()))?;
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let (drop_tx, drop_rx) = oneshot::channel();
         let (reply_tx, reply_rx) = oneshot::channel();
@@ -844,7 +824,7 @@ impl Client {
             .cmd_tx
             .send(ClientCmd::StartCall {
                 id: id.to_string(),
-                input: encoded,
+                input,
                 cancel_rx,
                 drop_rx,
                 reply: reply_tx,
@@ -901,8 +881,6 @@ impl Client {
         input: Value,
         options: SubscribeOptions,
     ) -> Result<Subscription, CallFailure> {
-        let encoded = serde_json::to_vec(&input)
-            .map_err(|e| CallFailure::new(Kind::InvalidInput, e.to_string()))?;
         let (occ_tx, occ_rx) = mpsc::unbounded_channel();
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let (reply_tx, reply_rx) = oneshot::channel();
@@ -911,7 +889,7 @@ impl Client {
             .cmd_tx
             .send(ClientCmd::Subscribe {
                 id: id.to_string(),
-                input: encoded,
+                input,
                 cursor: options.cursor,
                 max_age_ms,
                 cancel_rx,
@@ -1043,6 +1021,143 @@ impl Client {
         if self.cmd_tx.send(ClientCmd::Close { reply: tx }).is_ok() {
             let _ = rx.await;
         }
+    }
+}
+
+async fn invoke_remote(
+    sess: &session::Client,
+    bindings: Option<&Bindings>,
+    id: &str,
+    input: Value,
+    cancel_rx: oneshot::Receiver<()>,
+) -> Result<Outcome, CallFailure> {
+    let (resp, typed) = if let Some(b) = bindings {
+        let m = b.method(id, "call")?;
+        let mut req = sess
+            .client
+            .new_call::<Owned, session::start_call_results::Owned>(b.service.id, m.ordinal, None);
+        b.params(m, req.get(), &input)?;
+        (req.send(), Some((b, m)))
+    } else {
+        let mut req = sess.start_call_request();
+        req.get().set_id(id);
+        req.get().set_input(
+            &serde_json::to_vec(&input)
+                .map_err(|e| CallFailure::new(Kind::InvalidInput, e.to_string()))?,
+        );
+        (req.send(), None)
+    };
+    let call = resp.pipeline.get_call();
+    let iface = typed.map(|(_, m)| m.iface);
+    let cancel = call.clone();
+    tokio::task::spawn_local(async move {
+        if cancel_rx.await.is_ok() {
+            let req = match iface {
+                Some(id) => cancel.client.new_call(id, 1, None),
+                None => cancel.cancel_request(),
+            };
+            let _ = req.send().promise.await;
+        }
+    });
+    if let Some((b, m)) = typed {
+        let response = call
+            .client
+            .new_call::<Owned, Owned>(m.iface, 0, None)
+            .send()
+            .promise
+            .await
+            .map_err(rpc_failure)?;
+        b.outcome(m, response.get().map_err(rpc_failure)?)
+            .map_err(|_| CallFailure::new(Kind::Internal, "Invalid typed outcome."))
+    } else {
+        let r = call
+            .wait_request()
+            .send()
+            .promise
+            .await
+            .map_err(rpc_failure)?;
+        Ok(decode_outcome_response(&r))
+    }
+}
+
+async fn typed_state(sess: &session::Client, b: &Bindings, id: &str) -> Result<Value, CallFailure> {
+    let m = b.method(id, "state")?;
+    let response = sess
+        .client
+        .new_call::<Owned, Owned>(b.service.id, m.ordinal, None)
+        .send()
+        .promise
+        .await
+        .map_err(rpc_failure)?;
+    match b
+        .outcome(m, response.get().map_err(rpc_failure)?)
+        .map_err(rpc_failure)?
+    {
+        Outcome::Value(v) => Ok(v),
+        Outcome::CallFailure(cf) => Err(cf),
+        Outcome::Failure(_) => Err(CallFailure::new(Kind::Internal, "Invalid state.")),
+    }
+}
+
+async fn subscribe_remote(
+    sess: &session::Client,
+    bindings: Option<&Bindings>,
+    id: &str,
+    input: Value,
+    cursor: Option<String>,
+    max_age_ms: Option<i64>,
+    sink: ClientEventSink,
+) -> Result<proto::subscription_handle::Client, CallFailure> {
+    let resp = if let Some(b) = bindings {
+        let m = b.method(id, "event")?;
+        let mut req = sess
+            .client
+            .new_call::<Owned, session::subscribe_results::Owned>(b.service.id, m.ordinal, None);
+        let mut p = b.params(m, req.get(), &input)?;
+        let i = usize::from(m.input.is_some());
+        if let Some(cur) = cursor {
+            p.reborrow()
+                .get_pointer_field(i)
+                .set_text(cur.as_str().into());
+        }
+        if let Some(ms) = max_age_ms {
+            p.set_bool_field(0, true);
+            p.set_data_field(1, ms);
+        }
+        p.get_pointer_field(i + 1)
+            .set_capability(sink.typed(b.clone(), m.clone()).hook);
+        req.send()
+    } else {
+        let mut req = sess.subscribe_request();
+        let mut p = req.get();
+        p.set_id(id);
+        p.set_input(
+            &serde_json::to_vec(&input)
+                .map_err(|e| CallFailure::new(Kind::InvalidInput, e.to_string()))?,
+        );
+        if let Some(cur) = cursor {
+            p.set_cursor(cur.as_str());
+        }
+        if let Some(ms) = max_age_ms {
+            p.set_has_max_age_ms(true);
+            p.set_max_age_ms(ms);
+        }
+        p.set_sink(capnp_rpc::new_client(sink));
+        req.send()
+    };
+    let r = resp.promise.await.map_err(rpc_failure)?;
+    match r
+        .get()
+        .and_then(|g| g.get_result())
+        .map_err(rpc_failure)?
+        .which()
+    {
+        Ok(proto::subscribe_result::Which::Handle(Ok(handle))) => Ok(handle),
+        Ok(proto::subscribe_result::Which::CallFailure(Ok(cf))) => Err(read_call_failure(cf)),
+        _ => Err(CallFailure::new(
+            Kind::Internal,
+            "Malformed SubscribeResult.",
+        )),
     }
 }
 

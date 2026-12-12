@@ -20,6 +20,7 @@ type AuthStatus struct {
 }
 
 type Client struct {
+	bindings   *Bindings
 	conn       *rpc.Conn
 	bootstrap  capnp.Client
 	session    proto.Session
@@ -52,7 +53,11 @@ func NewClient(tr rpc.Transport, opts DialOptions) *Client {
 		mode = ModeGate
 	}
 	if mode == ModeDirect {
-		c.session = proto.Session(boot.AddRef())
+		if opts.Bindings != nil {
+			c.bindings = opts.Bindings
+		} else {
+			c.session = proto.Session(boot.AddRef())
+		}
 		close(c.authDone)
 		return c
 	}
@@ -155,6 +160,7 @@ func (c *Client) ListEvents(ctx context.Context) ([]string, *acidcat.CallFailure
 }
 
 type ActiveCall struct {
+	typed    *boundMethod
 	call     proto.ActiveCall
 	waitFut  proto.ActiveCall_wait_Results_Future
 	waitRel  capnp.ReleaseFunc
@@ -175,6 +181,9 @@ func (a *ActiveCall) Wait(ctx context.Context) acidcat.Outcome {
 	res, err := a.waitFut.Struct()
 	if err != nil {
 		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+	}
+	if a.typed != nil {
+		return a.typed.readOutcome(capnp.Struct(res))
 	}
 	out, err := res.Outcome()
 	if err != nil {
@@ -217,6 +226,12 @@ func (a *ActiveCall) Wait(ctx context.Context) acidcat.Outcome {
 }
 
 func (a *ActiveCall) Cancel(ctx context.Context) error {
+	if m := a.typed; m != nil {
+		fut, rel := capnp.Client(a.call).SendCall(ctx, capnp.Send{Method: capnp.Method{InterfaceID: m.ifaceID, MethodID: 1}})
+		defer rel()
+		_, err := fut.Struct()
+		return err
+	}
 	fut, rel := a.call.Cancel(ctx, nil)
 	defer rel()
 	_, err := fut.Struct()
@@ -228,6 +243,9 @@ func (a *ActiveCall) Drop() {
 }
 
 func (c *Client) StartCall(id string, input any) (*ActiveCall, error) {
+	if c.bindings != nil {
+		return c.startTyped(id, input)
+	}
 	var encoded []byte
 	var err error
 	if input != nil {
@@ -258,6 +276,9 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 	}
 	active, err := c.StartCall(id, input)
 	if err != nil {
+		if cf, ok := err.(*acidcat.CallFailure); ok {
+			return acidcat.CallFailureOutcome(cf)
+		}
 		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error()))
 	}
 	stop := context.AfterFunc(ctx, func() {
@@ -268,6 +289,7 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 }
 
 type clientEventSink struct {
+	typed  *boundMethod
 	ch     chan acidcat.Occurrence
 	mu     sync.Mutex
 	closed bool
@@ -283,10 +305,21 @@ func (s *clientEventSink) Occurrence(_ context.Context, call proto.EventSink_occ
 	eventID, _ := occ.EventId()
 	name, _ := occ.Name()
 	ts, _ := occ.Timestamp()
-	raw, _ := occ.Data()
 	var data any
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &data)
+	if m := s.typed; m != nil {
+		for _, f := range m.types[m.Result].Fields {
+			if f.Name == "data" {
+				data, err = m.readField(capnp.Struct(occ), f)
+				if err != nil {
+					return err
+				}
+			}
+		}
+	} else {
+		raw, _ := occ.Data()
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &data)
+		}
 	}
 	cursor := ""
 	if occ.HasCursor() {
@@ -362,7 +395,11 @@ func (s *Subscription) Cancel(ctx context.Context) error {
 	var err error
 	s.once.Do(func() {
 		if s.handle.IsValid() {
-			fut, rel := s.handle.Cancel(ctx, nil)
+			iface := uint64(proto.SubscriptionHandle_TypeID)
+			if s.sink.typed != nil {
+				iface = s.sink.typed.handle
+			}
+			fut, rel := capnp.Client(s.handle).SendCall(ctx, capnp.Send{Method: capnp.Method{InterfaceID: iface}})
 			_, err = fut.Struct()
 			rel()
 			s.handle.Release()
@@ -373,6 +410,13 @@ func (s *Subscription) Cancel(ctx context.Context) error {
 }
 
 func (c *Client) Subscribe(ctx context.Context, id string, input any, opts acidcat.SubscribeOptions) (*Subscription, *acidcat.CallFailure) {
+	sink := &clientEventSink{
+		ch:     make(chan acidcat.Occurrence, 256),
+		doneCh: make(chan struct{}),
+	}
+	if c.bindings != nil {
+		return c.subscribeTyped(ctx, id, input, opts, sink)
+	}
 	var encoded []byte
 	var err error
 	if input != nil {
@@ -380,10 +424,6 @@ func (c *Client) Subscribe(ctx context.Context, id string, input any, opts acidc
 		if err != nil {
 			return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error())
 		}
-	}
-	sink := &clientEventSink{
-		ch:     make(chan acidcat.Occurrence, 256),
-		doneCh: make(chan struct{}),
 	}
 	fut, rel := c.session.Subscribe(ctx, func(p proto.Session_subscribe_Params) error {
 		if err := p.SetId(id); err != nil {
@@ -404,6 +444,10 @@ func (c *Client) Subscribe(ctx context.Context, id string, input any, opts acidc
 		return p.SetSink(proto.EventSink_ServerToClient(sink))
 	})
 	defer rel()
+	return sink.subscription(fut)
+}
+
+func (sink *clientEventSink) subscription(fut proto.Session_subscribe_Results_Future) (*Subscription, *acidcat.CallFailure) {
 	res, err := fut.Struct()
 	if err != nil {
 		return nil, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
@@ -421,6 +465,9 @@ func (c *Client) Subscribe(ctx context.Context, id string, input any, opts acidc
 }
 
 func (c *Client) StateValue(ctx context.Context, id string) (any, *acidcat.CallFailure) {
+	if c.bindings != nil {
+		return c.typedState(ctx, id)
+	}
 	fut, rel := c.session.GetState(ctx, func(p proto.Session_getState_Params) error {
 		return p.SetId(id)
 	})

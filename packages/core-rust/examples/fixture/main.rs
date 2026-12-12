@@ -287,13 +287,15 @@ async fn main() {
                     idx += 1;
                 }
             }
-            let mode = if unix_path.is_some() || ws_mode {
+            let bindings = fixture_bindings(&args);
+            let mode = if bindings.is_some() || unix_path.is_some() || ws_mode {
                 CapnpMode::Direct
             } else {
                 CapnpMode::Gate
             };
             let ctx = context.clone();
             let mut srv_opts = ServerOptions {
+                bindings,
                 target: "api".to_string(),
                 mode,
                 context: Some(context.clone()),
@@ -352,7 +354,10 @@ async fn main() {
             };
             let token = args.get(3).cloned().unwrap_or_default();
             let packed = args.iter().any(|arg| arg == "--packed");
+            let bindings = fixture_bindings(&args);
+            let typed = bindings.is_some();
             let mut opts = DialOptions {
+                bindings,
                 mode,
                 bearer_token: token,
                 packed,
@@ -410,23 +415,25 @@ async fn main() {
                 count += 1;
             }
             assert_eq!(count, 3);
-            let payload = b"rust-client-interop-attachment-payload".to_vec();
-            let meta = client
-                .register_attachment(
-                    "probe.txt",
-                    "text/plain",
-                    None,
-                    bytes_stream(payload.clone()),
-                )
-                .await
-                .expect("register");
-            let opened = client.open_attachment(&meta.handle).await.expect("open");
-            let got = read_all_bytes(opened.body).await.expect("read");
-            assert_eq!(got.as_ref(), payload.as_slice());
-            client
-                .release_attachment(&meta.handle)
-                .await
-                .expect("release");
+            if !typed {
+                let payload = b"rust-client-interop-attachment-payload".to_vec();
+                let meta = client
+                    .register_attachment(
+                        "probe.txt",
+                        "text/plain",
+                        None,
+                        bytes_stream(payload.clone()),
+                    )
+                    .await
+                    .expect("register");
+                let opened = client.open_attachment(&meta.handle).await.expect("open");
+                let got = read_all_bytes(opened.body).await.expect("read");
+                assert_eq!(got.as_ref(), payload.as_slice());
+                client
+                    .release_attachment(&meta.handle)
+                    .await
+                    .expect("release");
+            }
             client.close().await;
             println!("OK");
         }
@@ -1053,4 +1060,17 @@ async fn run_language_adapter(app: Arc<Application<Fixture>>, context: Arc<Fixtu
     }
     drop(out_tx);
     let _ = writer.await;
+}
+
+#[cfg(feature = "capnp")]
+fn fixture_bindings(args: &[String]) -> Option<acid_cat_core::capnp::Bindings> {
+    args.windows(2)
+        .find(|pair| pair[0] == "--bindings")
+        .map(|pair| {
+            acid_cat_core::capnp::Bindings::parse(
+                &std::fs::read_to_string(&pair[1]).expect("read bindings"),
+                "api",
+            )
+            .expect("generated bindings")
+        })
 }

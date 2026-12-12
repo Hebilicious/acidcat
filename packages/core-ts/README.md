@@ -686,6 +686,26 @@ Capabilities exchange large binary data out of band with opaque string handles w
 - **CLI.** Attachment input flags display `<file>`, stream a local path or raw binary standard input (`-`) into the session or forwarded HTTP server, and exit with code 3 when a file is unreadable.
 - **MCP.** Pass `attachments: { store, owner, maximumReadBytes }` to `mcpHandler` or `runMcpStdio` to serve `attachment://<handle>` through `resources/read`.
 
+## Cap'n Proto
+
+Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. Direct mode requires a trusted connection.
+
+With the [air conditioner](../../examples/aircon/README.md) application and the generated bindings:
+
+```ts
+import { connectCapnp, serveCapnp } from "@acid-cat/core-ts/node-capnp";
+import bindings from "./aircon.bindings.json" with { type: "json" };
+
+const options = { bindings, mode: "direct", target: "api" } as const;
+await using server = await serveCapnp(aircon, { ...options, context: { unit: new Unit() }, port: 0 });
+await using client = await connectCapnp({ ...options, host: "127.0.0.1", port: server.port });
+const status = await client.invoke("aircon.status.get", {});
+```
+
+Use `startCall` for cancellation, `subscribe` for events and `getState` for state. For bindings stored as text, use `parseCapnpBindings` from `@acid-cat/core-ts/capnp`. The generated service has no Gate, discovery or attachment methods.
+
+Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
+
 ## Examples and tests
 
 - [`examples/aircon/core-ts`](../../examples/aircon/README.md) is an air conditioner built with this package. [`examples/aircon/apis`](../../examples/aircon/README.md#apis) builds GraphQL, Cap'n Web and Elysia APIs on it.
@@ -693,5 +713,3 @@ Capabilities exchange large binary data out of band with opaque string handles w
   - [`test/fixture.ts`](test/fixture.ts) has one capability per behavior that `acid-cat conform` tests.
   - [`test/kettle.ts`](test/kettle.ts) is an in-memory kettle: catalog, named types, state, availability and typed handles.
   - [`test/sensors.ts`](test/sensors.ts) is a set of in-memory sensors: events through each surface, slow clients, cursors, and a GraphQL subscription.
-
-Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
