@@ -94,6 +94,12 @@ for (const engine of [chromium, firefox, webkit] satisfies BrowserType[]) {
       await mcp.click();
       await selects(".surface-tabs", "mcp");
       assert.ok((await announced()).includes("mcp"), "a hover tells the hero its surface");
+      for (const panel of await home.locator(".surface-panel").all()) {
+        const code = panel.locator(".sample pre");
+        await code.waitFor({ state: "attached" });
+        const colors = await code.evaluate((block) => new Set([...block.querySelectorAll(".line span")].map((token) => getComputedStyle(token).color)).size);
+        assert.ok(colors > 1, `syntax highlighting for ${await panel.locator("h3").textContent()}`);
+      }
       const float = await home.locator(".surface-panel:not([hidden]) .specimen img").evaluate((image) => getComputedStyle(image).animationName);
       assert.match(float, /specimen-float/, "the render of the selected surface floats");
       const tops = await home.locator(".surface-panel").evaluateAll((panels) => new Set(panels.map((panel) => panel.getBoundingClientRect().top)).size);
