@@ -1,0 +1,75 @@
+[
+  {
+    "id": "mixed.me",
+    "initial": "",
+    "refreshed": "user",
+    "retry": true,
+    "hooks": 1,
+    "statuses": [
+      401,
+      200
+    ]
+  },
+  {
+    "id": "mixed.me",
+    "initial": "",
+    "refreshed": "",
+    "retry": true,
+    "hooks": 1,
+    "statuses": [
+      401,
+      401
+    ]
+  },
+  {
+    "id": "mixed.admin",
+    "initial": "",
+    "refreshed": "admin",
+    "retry": false,
+    "hooks": 1,
+    "statuses": [
+      401
+    ]
+  },
+  {
+    "id": "mixed.admin",
+    "initial": "",
+    "refreshed": "user",
+    "retry": true,
+    "hooks": 1,
+    "statuses": [
+      401,
+      403
+    ]
+  },
+  {
+    "id": "mixed.admin",
+    "initial": "user",
+    "refreshed": "admin",
+    "retry": true,
+    "hooks": 0,
+    "statuses": [
+      403
+    ]
+  },
+  {
+    "id": "mixed.public",
+    "initial": "",
+    "refreshed": "user",
+    "retry": true,
+    "hooks": 0,
+    "statuses": [
+      200
+    ]
+  },
+  {
+    "id": "mixed.limited",
+    "initial": "",
+    "refreshed": "user",
+    "retry": true,
+    "hooks": 0,
+    "statuses": [
+      429
+    ]
+  }
+]

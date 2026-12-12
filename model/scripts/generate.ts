@@ -289,9 +289,10 @@ async function modelState(file: string, main: string): Promise<unknown> {
   }
 }
 
-const [state, accessState, factsState, aliasState, filterState] = await Promise.all([
+const [state, accessState, refreshState, factsState, aliasState, filterState] = await Promise.all([
   modelState("cli-output-cases.qnt", "cliOutputCases"),
   modelState("access-cases.qnt", "accessCases"),
+  modelState("http-refresh.qnt", "httpRefresh"),
   modelState("facts.qnt", "factsData"),
   modelState("cli-alias-cases.qnt", "cliAliasCases"),
   modelState("cli-filter-cases.qnt", "cliFilterCases"),
@@ -1362,6 +1363,15 @@ const tlaFacts = [
   "",
 ].join("\n");
 
+const refreshCases = list(field(refreshState, "cases")).map((item) => ({
+  id: string(field(item, "id")),
+  initial: string(field(item, "initial")),
+  refreshed: string(field(item, "refreshed")),
+  retry: boolean(field(item, "retry")),
+  hooks: integer(field(item, "hooks")),
+  statuses: list(field(item, "statuses")).map(integer),
+}));
+
 const accessCases = JSON.stringify({
   access: { all: ["member", { any: ["editor", "owner"] }, "member"] },
   cases: list(field(accessState, "cases")).map((each) => ({
@@ -1371,6 +1381,7 @@ const accessCases = JSON.stringify({
 }, null, 2) + "\n";
 
 const outputs: readonly (readonly [string, string])[] = [
+  ["test-support/http-refresh.json", JSON.stringify(refreshCases, null, 2) + "\n"],
   ["packages/shared-ts/test/fixtures/access-cases.json", accessCases],
   ["packages/core-rust/tests/fixtures/access_cases.json", accessCases],
   ["packages/shared-ts/src/cli-output.generated.ts", typescript],

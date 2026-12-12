@@ -4,6 +4,10 @@ The Go core for AcidCat. Declare capabilities and events once in Go, write the c
 
 `core-go` has no WebMCP surface, because WebMCP runs in a web page.
 
+## HTTP client credential refresh
+
+Chain `DynamicHeaders(readHeaders).OnUnauthorized(renew)` on the client. Give `renew` the signature `func(context.Context, string) bool`. Use the call context for renewal. The hook gets the capability id after a 401. Return false for sign-in and renewal calls. Otherwise refresh the credentials and return true to retry once with the same input. The client reads the headers again. A second 401 ends the call. If concurrent calls share credentials, the hook can wait for the same renewal.
+
 ## Browser credentials
 
 Pass `CORS: remote.CORS{Credentials: true, ExposeHeaders: []string{"X-Request-Id"}}` in the HTTP or MCP server options. Allow only trusted origins. Enable credentials for browser requests that use cookies. Set the exposed header names to the ones the page reads. If you omit the list, the server exposes the standard AcidCat headers with credentials and `*` without them.

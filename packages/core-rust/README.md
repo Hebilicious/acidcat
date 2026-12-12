@@ -8,6 +8,10 @@ cargo add acid-cat-core
 
 The core runs on [Tokio](https://tokio.rs) by default, and also builds for `wasm32-unknown-unknown` with `default-features = false` (see [Cargo features and WebAssembly](#cargo-features-and-webassembly)). Each input, value, failure and payload is a Rust type that derives `serde` and `schemars::JsonSchema`, and the core checks each one against that type's schema. A whole number with a zero fraction, such as `2.0`, decodes into an integer type such as `i64`, as JSON Schema counts it as an integer.
 
+## HTTP client credential refresh
+
+Chain `.dynamic_headers(read_headers).on_unauthorized(renew)` on the client. The closure takes an owned `String` and returns a future with a `bool` output. The hook gets the capability id after a 401. Return false for sign-in and renewal calls. Otherwise refresh the credentials and return true to retry once with the same input. The client reads the headers again. A second 401 ends the call. If concurrent calls share credentials, the hook can wait for the same renewal.
+
 ## Browser credentials
 
 Pass `cors: remote::Cors { credentials: true, expose_headers: vec!["X-Request-Id".into()] }` in the HTTP or MCP server options. Allow only trusted origins. Enable credentials for browser requests that use cookies. Set the exposed header names to the ones the page reads. If you omit the list, the server exposes the standard AcidCat headers with credentials and `*` without them.

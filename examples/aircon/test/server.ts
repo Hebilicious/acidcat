@@ -179,6 +179,20 @@ export async function assertMixedVisibilityHttpSurface(send: (request: Request) 
   assert.equal((await schedule("guest")).status, 403);
   assert.equal((await schedule("admin-secret")).status, 200);
 
+  let authenticated = false;
+  const attempts: number[] = [];
+  const client = httpClient("http://localhost/api", {
+    fetch: (url, init) => send(new Request(url, init)),
+    headers: () => authenticated ? { Authorization: headers.Authorization } : {},
+    onUnauthorized: (id) => {
+      authenticated = id === "aircon.schedule.set";
+      return authenticated;
+    },
+    onResponse: ({ status }) => void attempts.push(status),
+  });
+  assert.partialDeepStrictEqual(await client.invoke("aircon.schedule.set", { days: [] }), { ok: true });
+  assert.deepEqual(attempts, [401, 200]);
+
   const postPower = (token?: string) =>
     send(
       new Request("http://localhost/api/capabilities/aircon.power.set", {

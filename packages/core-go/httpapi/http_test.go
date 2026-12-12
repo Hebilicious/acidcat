@@ -2,11 +2,14 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -783,6 +786,43 @@ func TestHTTPMixedVisibilityAuthAndRateLimit(t *testing.T) {
 	}
 	if lastStatus != http.StatusUnauthorized || lastHeaders.Get("WWW-Authenticate") != `Bearer realm="api"` {
 		t.Fatalf("expected 401 with WWW-Authenticate, got %d %q", lastStatus, lastHeaders.Get("WWW-Authenticate"))
+	}
+
+	data, err := os.ReadFile("../../../test-support/http-refresh.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		ID, Initial, Refreshed string
+		Retry                  bool
+		Hooks                  int
+		Statuses               []int
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range cases {
+		role = test.Initial
+		var statuses []int
+		hooks := 0
+		refreshing := client.OnResponse(func(_ context.Context, status int, _ http.Header) {
+			statuses = append(statuses, status)
+		}).OnUnauthorized(func(_ context.Context, id string) bool {
+			if id != test.ID {
+				t.Fatalf("refresh for %s, expected %s", id, test.ID)
+			}
+			hooks++
+			role = test.Refreshed
+			return test.Retry
+		})
+		out := refreshing.Invoke(context.Background(), test.ID, map[string]any{})
+		status := http.StatusOK
+		if out.CallFailure != nil {
+			status = out.CallFailure.Kind.HTTPStatus()
+		}
+		if hooks != test.Hooks || !slices.Equal(statuses, test.Statuses) || status != statuses[len(statuses)-1] {
+			t.Fatalf("%+v: hooks=%d statuses=%v outcome=%+v", test, hooks, statuses, out)
+		}
 	}
 
 	mu.Lock()

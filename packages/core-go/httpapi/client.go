@@ -35,6 +35,7 @@ type Client struct {
 	base                string
 	headers             []remote.Header
 	dynamicHeaders      func(context.Context) http.Header
+	onUnauthorized      func(context.Context, string) bool
 	onResponse          func(context.Context, int, http.Header)
 	trustedCertificates []string
 	unixSocket          string
@@ -104,6 +105,12 @@ func (c *Client) Header(name, value string) (*Client, error) {
 func (c *Client) DynamicHeaders(fn func(context.Context) http.Header) *Client {
 	copied := c.cloneConfig()
 	copied.dynamicHeaders = fn
+	return copied
+}
+
+func (c *Client) OnUnauthorized(fn func(context.Context, string) bool) *Client {
+	copied := c.cloneConfig()
+	copied.onUnauthorized = fn
 	return copied
 }
 
@@ -507,7 +514,15 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 	if err != nil {
 		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error()))
 	}
-	resp, cf := c.send(ctx, http.MethodPost, "/capabilities/"+pathSegment(id), rawBody, "")
+	path := "/capabilities/" + pathSegment(id)
+	resp, cf := c.send(ctx, http.MethodPost, path, rawBody, "")
+	if cf == nil && resp.StatusCode == http.StatusUnauthorized && c.onUnauthorized != nil && ctx.Err() == nil && c.onUnauthorized(ctx, id) {
+		resp.Body.Close()
+		if ctx.Err() != nil {
+			return acidcat.CallFailureOutcome(acidcat.CancelledCallFailure())
+		}
+		resp, cf = c.send(ctx, http.MethodPost, path, rawBody, "")
+	}
 	if cf != nil {
 		return acidcat.CallFailureOutcome(cf)
 	}

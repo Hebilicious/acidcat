@@ -8,6 +8,7 @@ import {
   callFailure,
   HTTP_CAPABILITIES_STREAM_PATH,
   HTTP_CAPABILITY_STATE_SUFFIX,
+  HTTP_STATUS,
   isOccurrence,
   normalizeCallFailure,
   parseCallFailure,
@@ -56,6 +57,7 @@ export interface ClientOptions {
    * failures.
    */
   readonly headers?: ClientHeaders | undefined;
+  readonly onUnauthorized?: ((id: string) => Effect.Effect<boolean>) | undefined;
   /** Inspect each HTTP response status and headers before the call returns. */
   readonly onResponse?: ((response: ClientResponse) => Effect.Effect<void>) | undefined;
   /**
@@ -95,7 +97,7 @@ export function make(base: string, options: ClientOptions = {}): Client {
       : undefined;
   const unreachable = callFailure("unavailable", `The server at ${root} does not answer.`);
 
-  const send = (method: "GET" | "POST", path: string, body: unknown, extra: Readonly<Record<string, string>> = {}) =>
+  const send = (method: "GET" | "POST", path: string, body: string | undefined, extra: Readonly<Record<string, string>> = {}) =>
     Effect.gen(function* () {
       const requestHeaders = new Headers(staticHeaders);
       if (dynamicHeaders !== undefined) {
@@ -107,7 +109,7 @@ export function make(base: string, options: ClientOptions = {}): Client {
       let request = HttpClientRequest.make(method)(`${root}${path}`, {
         headers: { ...Object.fromEntries(requestHeaders), Accept: `application/json, ${SSE_MEDIA_TYPE}`, ...extra },
       });
-      if (method === "POST") request = HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json");
+      if (body !== undefined) request = HttpClientRequest.bodyText(request, body, "application/json");
       const answer = yield* http.execute(request).pipe(Effect.mapError(() => new CallFailed(unreachable)));
       if (onResponse !== undefined) {
         yield* onResponse({ status: answer.status, headers: new Headers(answer.headers) });
@@ -127,14 +129,19 @@ export function make(base: string, options: ClientOptions = {}): Client {
   );
 
   const invoke = (id: string, input: unknown): Effect.Effect<Outcome<unknown, unknown>> =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const answer = yield* send("POST", `/capabilities/${encodeURIComponent(id)}`, input);
-        const body = yield* readJson(answer);
-        if (answer.status !== 200) return failureOf(body, answer.headers["retry-after"]);
-        return Option.getOrElse(Schema.decodeUnknownOption(CallResult)(body), () => notAnAnswer);
-      }),
-    ).pipe(Effect.catch((failed) => Effect.succeed(normalizeCallFailure(failed))));
+    Effect.gen(function* () {
+      const request = send("POST", `/capabilities/${encodeURIComponent(id)}`, JSON.stringify(input));
+      const attempt = (refresh?: ClientOptions["onUnauthorized"]) =>
+        Effect.scoped(Effect.gen(function* () {
+          const answer = yield* request;
+          if (answer.status === HTTP_STATUS.unauthenticated && refresh && (yield* refresh(id))) return undefined;
+          const body = yield* readJson(answer);
+          if (answer.status !== 200) return failureOf(body, answer.headers["retry-after"]);
+          return Option.getOrElse(Schema.decodeUnknownOption(CallResult)(body), () => notAnAnswer);
+        }));
+      const first = yield* attempt(options.onUnauthorized);
+      return first ?? (yield* attempt()) ?? notAnAnswer;
+    }).pipe(Effect.catch((failed) => Effect.succeed(normalizeCallFailure(failed))));
 
   const openSse = <A>(
     method: "GET" | "POST",
@@ -144,7 +151,7 @@ export function make(base: string, options: ClientOptions = {}): Client {
     parse: (stream: Stream.Stream<Uint8Array, unknown>) => Stream.Stream<A, CallFailed>,
   ): Effect.Effect<Stream.Stream<A, CallFailed>, CallFailed, Scope.Scope> =>
     Effect.gen(function* () {
-      const answer = yield* send(method, path, body, extra);
+      const answer = yield* send(method, path, JSON.stringify(body), extra);
       if (answer.status !== 200) return yield* new CallFailed(failureOf(yield* readJson(answer), answer.headers["retry-after"]));
       const mediaType = (answer.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
       if (mediaType !== SSE_MEDIA_TYPE) return yield* new CallFailed(notAnAnswer);

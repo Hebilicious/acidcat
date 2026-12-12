@@ -22,6 +22,10 @@ The specification defines these surfaces:
 | `rust` | Language | The functions of a session in Rust | `Occurrences`, read with `next` |
 | `go` | Language | The methods of a session in Go | `*Occurrences`, read with `Next` |
 
+## HTTP client credential refresh
+
+Pair dynamic request headers with `onUnauthorized` in TypeScript and Effect, `OnUnauthorized` in Go or `on_unauthorized` in Rust. The hook gets the capability id after a 401. Return false for sign-in and renewal calls. Otherwise refresh the credentials and return true to retry once with the same input. The client reads the headers again. A second 401 ends the call. If concurrent calls share credentials, the hook can wait for the same renewal.
+
 ## Browser credentials
 
 Allow only trusted origins. Enable credentials for browser requests that use cookies. Set the exposed header names to the ones the page reads. If you omit the list, the server exposes the standard AcidCat headers with credentials and `*` without them.

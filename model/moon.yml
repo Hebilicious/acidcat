@@ -54,6 +54,7 @@ tasks:
       - "/packages/core-go/internal/facts/cli_output_generated.go"
       - "/packages/core-go/internal/facts/facts_generated.go"
       - "/packages/shared-ts/test/fixtures/access-cases.json"
+      - "/test-support/http-refresh.json"
       - "/packages/shared-ts/test/fixtures/cli-output-cases.json"
       - "/packages/core-rust/tests/fixtures/access_cases.json"
       - "/packages/core-rust/tests/fixtures/cli_output_cases.json"

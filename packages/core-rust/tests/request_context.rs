@@ -858,6 +858,42 @@ async fn mixed_visibility_target_returns_401_403_429_per_capability_without_bloc
         "Bearer realm=\"api\""
     );
 
+    #[derive(serde::Deserialize)]
+    struct RefreshCase {
+        id: String,
+        initial: String,
+        refreshed: String,
+        retry: bool,
+        hooks: usize,
+        statuses: Vec<u16>,
+    }
+    let cases: Vec<RefreshCase> =
+        serde_json::from_str(include_str!("../../../test-support/http-refresh.json")).unwrap();
+    for case in cases {
+        let role = |value: String| (!value.is_empty()).then_some(value);
+        *token.lock().unwrap() = role(case.initial);
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let observed = statuses.clone();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let hooks = calls.clone();
+        let credentials = token.clone();
+        let refreshing = client
+            .clone()
+            .on_response(move |status, _| observed.lock().unwrap().push(status.as_u16()))
+            .on_unauthorized(move |id| {
+                hooks.lock().unwrap().push(id);
+                *credentials.lock().unwrap() = role(case.refreshed.clone());
+                std::future::ready(case.retry)
+            });
+        let outcome = refreshing.invoke(&case.id, &json!({})).await;
+        assert_eq!(*calls.lock().unwrap(), vec![case.id; case.hooks]);
+        assert_eq!(*statuses.lock().unwrap(), case.statuses);
+        assert_eq!(
+            matches!(outcome, acid_cat_core::Outcome::Value(_)),
+            case.statuses.last() == Some(&200)
+        );
+    }
+
     *token.lock().unwrap() = Some("user".into());
     assert_eq!(
         client.invoke("mixed.me", &json!({})).await,
