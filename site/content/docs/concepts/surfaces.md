@@ -40,7 +40,7 @@ Both peers use unpacked framing by default. Enable packed framing on both peers 
 
 The Cap'n Proto surface serves the catalog of a target over binary Level 1 two-party Cap'n Proto RPC (`schemas/acidcat.capnp`) over TCP (TLS 1.3 for remote hosts), Unix domain sockets, or WebSocket binary framing (`acidcat.capnp.v1`). Every call uses a 1-RTT pipelined `ActiveCall` capability (`startCall` -> `wait` and `cancel`) so `finishAfterCancel: true` delivers its final outcome cleanly. Events push occurrences into a client-supplied `EventSink` with a bounded slow-client ring buffer (`truncated: true` when occurrences drop), and attachments stream through `AttachmentWriter` and `AttachmentReader` capabilities. For typed schemas without JSON envelopes, `acid-cat generate --capnp` generates a catalog-specific `.capnp` schema with a deterministic `*.capnp.lock.json` ordinal and ID lockfile. See the [Cap'n Proto surface](/spec/surfaces/capnp/).
 
-Add `--bindings api.bindings.json` to generate the RPC codecs for all four cores. Direct connections can use the generated service for typed calls, cancellation, state reads and events. Use the generic protocol for Gate authentication, discovery, watches and attachment transfers.
+Add `--bindings api.bindings.json` to generate the RPC codec bindings that each core uses. Direct connections can use the generated service for typed calls, cancellation, state reads and events. Use the generic protocol for Gate authentication, discovery, watches and attachment transfers.
 
 ## WebMCP
 
