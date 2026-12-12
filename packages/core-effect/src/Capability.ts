@@ -1,4 +1,4 @@
-import type { Access } from "@acid-cat/spec-ts";
+import type { Access, InputAudience } from "@acid-cat/spec-ts";
 import { derivedFrom } from "@acid-cat/shared-ts/forward";
 import { normalizeCallFailure } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure } from "@acid-cat/spec-ts";
@@ -58,6 +58,7 @@ export interface Capability<
   readonly description: string;
   /** The targets that can use the capability. With no audience, no target can use it. */
   readonly audience: readonly string[];
+  readonly inputAudience?: InputAudience | undefined;
   readonly access?: Access | undefined;
   readonly readOnly?: boolean | undefined;
   /** `true` when a call can delete or overwrite something that a client can see, `false` when a call only adds. */
@@ -113,6 +114,7 @@ export interface Any<R = unknown> {
   readonly id: string;
   readonly description: string;
   readonly audience: readonly string[];
+  readonly inputAudience?: InputAudience | undefined;
   readonly access?: Access | undefined;
   readonly readOnly?: boolean | undefined;
   readonly destructive?: boolean | undefined;
@@ -163,6 +165,7 @@ export interface Target<
   readonly id: string;
   readonly description: string;
   readonly audience: readonly string[];
+  readonly inputAudience?: InputAudience | undefined;
   readonly access?: Access | undefined;
   readonly input?: Input | undefined;
   readonly output?: Output | undefined;
@@ -177,6 +180,7 @@ export interface Declaration<Output extends AnySchema, Failure extends AnySchema
   readonly id: Id;
   readonly description: string;
   readonly audience: readonly string[];
+  readonly inputAudience?: InputAudience | undefined;
   readonly access?: Access | undefined;
   readonly readOnly?: boolean | undefined;
   readonly destructive?: boolean | undefined;
@@ -258,6 +262,7 @@ export function make<
     id: definition.id,
     description: definition.description,
     audience: definition.audience,
+    inputAudience: definition.inputAudience,
     access: definition.access,
     readOnly: definition.readOnly,
     destructive: definition.destructive,

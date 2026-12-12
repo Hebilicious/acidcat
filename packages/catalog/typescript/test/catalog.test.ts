@@ -92,7 +92,15 @@ function buildCatalog(document: Readonly<Record<string, unknown>>): Catalog {
           failures[tag] = schema;
         }
       }
+      const inputAudience: Record<string, readonly string[]> = {};
+      if (isRecord(entry.inputAudience)) {
+        for (const [field, targets] of Object.entries(entry.inputAudience)) {
+          if (!isStringArray(targets)) throw new Error(`Invalid audience for ${field}`);
+          inputAudience[field] = targets;
+        }
+      }
       const options = {
+        inputAudience,
         description: entry.description,
         ...(audience !== undefined ? { audience } : {}),
         ...(input !== undefined ? { input } : {}),

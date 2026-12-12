@@ -19,7 +19,7 @@ use crate::attachments::{
 };
 use crate::facts_generated::{ATTACHMENT_DEFAULT_MEDIA_TYPE, ATTACHMENT_DEFAULT_NAME};
 use crate::outcome::{Availability, CallFailure, Kind, Outcome};
-use crate::schema::{cli_input_schema, resolve};
+use crate::schema::{cli_input_schema, resolve, without_properties};
 use crate::session::{Session, SubscribeOptions};
 use crate::subscription::Occurrence;
 
@@ -2033,39 +2033,6 @@ fn alias_schema(input: &Value, fixed: Option<&Map<String, Value>>) -> Value {
         Some(fixed) => without_properties(input, &fixed.keys().cloned().collect::<Vec<_>>()),
         None => input.clone(),
     }
-}
-
-fn without_properties(input: &Value, names: &[String]) -> Value {
-    let Some(properties) = input
-        .get("properties")
-        .and_then(Value::as_object)
-        .filter(|_| !names.is_empty())
-    else {
-        return input.clone();
-    };
-    let kept: Map<String, Value> = properties
-        .iter()
-        .filter(|(name, _)| !names.contains(name))
-        .map(|(name, property)| (name.clone(), property.clone()))
-        .collect();
-    let required: Vec<Value> = input
-        .get("required")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|name| {
-            name.as_str()
-                .is_some_and(|name| !names.iter().any(|each| each == name))
-        })
-        .cloned()
-        .collect();
-    let mut schema = input.as_object().cloned().unwrap_or_default();
-    schema.remove("required");
-    schema.insert("properties".into(), Value::Object(kept));
-    if !required.is_empty() {
-        schema.insert("required".into(), Value::Array(required));
-    }
-    Value::Object(schema)
 }
 
 fn alias_usage(program: &str, alias: &Alias, input: Option<&Value>) -> String {

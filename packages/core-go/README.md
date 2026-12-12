@@ -4,6 +4,10 @@ The Go core for AcidCat. Declare capabilities and events once in Go, write the c
 
 `core-go` has no WebMCP surface, because WebMCP runs in a web page.
 
+## Input fields by target
+
+Use `.Audience("cli", "mcp").InputAudience("strict", "cli")` on a capability to give only the CLI target the optional `strict` field. Use a pointer or a JSON tag with `omitempty` for this field in a Go input struct. The MCP tool omits the field. A call that supplies it on MCP fails with `invalid-input` before the handler runs. Other fields keep the audience of the capability.
+
 ## HTTP client credential refresh
 
 Chain `DynamicHeaders(readHeaders).OnUnauthorized(renew)` on the client. Give `renew` the signature `func(context.Context, string) bool`. Use the call context for renewal. The hook gets the capability id after a 401. Return false for sign-in and renewal calls. Otherwise refresh the credentials and return true to retry once with the same input. The client reads the headers again. A second 401 ends the call. If concurrent calls share credentials, the hook can wait for the same renewal.

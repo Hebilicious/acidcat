@@ -756,11 +756,10 @@ export function cliAliases(catalog: CatalogDocument, target: string): CliAliases
   const members = declaredAliases === undefined ? {} : declaredAliases;
   if (!isJsonObject(members)) return { ...none, errors: [...errors, filled(ALIAS_MESSAGES.aliasesNotObject, { where })] };
 
-  const types = catalog.$defs ?? {};
-  const inTarget = (entries: { readonly [id: string]: { readonly audience?: readonly string[]; readonly input?: JsonObject } } | undefined) =>
-    Object.entries(entries ?? {}).filter(([, entry]) => (entry.audience ?? []).includes(target));
-  const capabilities = new Map(inTarget(catalog.capabilities).map(([id, capability]) => [id, capability.input]));
-  const events = new Map(inTarget(catalog.events).map(([id, event]) => [id, event.input]));
+  const projected = targetCatalog(catalog, target);
+  const types = projected.$defs ?? {};
+  const capabilities = new Map(Object.entries(projected.capabilities).map(([id, capability]) => [id, capability.input]));
+  const events = new Map(Object.entries(projected.events ?? {}).map(([id, event]) => [id, event.input]));
   const paths = new Set([...capabilities.keys()].map((id) => commandPath(id).join(" ")));
   const aliases: CliAlias[] = [];
   for (const name of Object.keys(members).sort(byCodePoint)) {
@@ -836,7 +835,7 @@ export function cliAliases(catalog: CatalogDocument, target: string): CliAliases
   }
   if (fallback === undefined) return { aliases, default: undefined, errors };
   if ((fallback.arguments ?? []).length > 0) errors.push(filled(ALIAS_MESSAGES.defaultArguments, { where, name: fallback.name }));
-  const flags = cliAliasFlagNames(catalog, fallback);
+  const flags = cliAliasFlagNames(projected, fallback);
   for (const reserved of CLI_RESERVED_FLAGS) {
     if (flags.includes(reserved.slice(2))) errors.push(filled(ALIAS_MESSAGES.defaultHasReservedFlag, { where, name: fallback.name, flag: reserved }));
   }
@@ -2148,9 +2147,12 @@ export function* accessScopes(access: Access): Generator<string> {
   for (const child of "all" in access ? access.all : access.any) yield* accessScopes(child);
 }
 
+export type InputAudience = Readonly<Record<string, readonly string[]>>;
+
 export interface CatalogCapability extends JsonObject {
   readonly description: string;
   readonly audience?: readonly string[];
+  readonly inputAudience?: InputAudience;
   readonly access?: Access;
   readonly input?: JsonObject;
   readonly output?: JsonObject;
@@ -2343,13 +2345,51 @@ export function cliInputSchema(schema: JsonObject, types: { readonly [name: stri
   return bundle(resolveType(schema, types), types);
 }
 
+export function inputAudienceErrors(id: string, capability: CatalogCapability, types: Readonly<Record<string, JsonObject>>): string[] {
+  if (capability.inputAudience === undefined) return [];
+  const schema = resolveType(capability.input ?? {}, types);
+  const errors: string[] = [];
+  for (const [field, targets] of Object.entries(capability.inputAudience)) {
+    const where = `${id} inputAudience.${field}`;
+    if (!Object.hasOwn(objectOrEmpty(schema.properties), field)) errors.push(`${where}: no such input property`);
+    if (stringsOf(schema.required).includes(field)) errors.push(`${where}: a required property cannot have an audience`);
+    if (new Set(targets).size !== targets.length) errors.push(`${where}: repeated target`);
+    for (const target of targets) {
+      if (!capability.audience?.includes(target)) errors.push(`${where}: ${target} is outside the capability audience`);
+    }
+  }
+  return errors;
+}
+
+function hiddenFields(inputAudience: InputAudience, target: string): string[] {
+  return Object.keys(inputAudience).filter((field) => !inputAudience[field]?.includes(target));
+}
+
+export function inputAudienceFailure(inputAudience: InputAudience | undefined, target: string, input: unknown): CallFailure | undefined {
+  if (inputAudience === undefined || !isJsonObject(input)) return undefined;
+  return hiddenFields(inputAudience, target).some((field) => Object.hasOwn(input, field))
+    ? callFailure("invalid-input", "Unexpected input property.")
+    : undefined;
+}
+
+function projectCapability(capability: CatalogCapability, target: string, types: Readonly<Record<string, JsonObject>>): CatalogCapability {
+  const { inputAudience, ...rest } = capability;
+  const projected = { ...rest, audience: [target] };
+  if (inputAudience === undefined || rest.input === undefined) return projected;
+  const hidden = hiddenFields(inputAudience, target);
+  if (hidden.length === 0) return projected;
+  const input = withoutProperties(resolveType(rest.input, types), hidden);
+  const description = rest.input.description;
+  return { ...projected, input: typeof description === "string" ? { ...input, description } : input };
+}
+
 /** The catalog of a target (spec/catalog.md#the-catalog-of-a-target). */
 export function targetCatalog(catalog: CatalogDocument, target: string): CatalogDocument {
   const types = catalog.$defs ?? {};
   const capabilities = Object.fromEntries(
     Object.entries(catalog.capabilities)
       .filter(([, capability]) => (capability.audience ?? []).includes(target))
-      .map(([id, capability]) => [id, { ...capability, audience: [target] }]),
+      .map(([id, capability]) => [id, projectCapability(capability, target, types)]),
   );
   const events = Object.fromEntries(
     Object.entries(catalog.events ?? {})

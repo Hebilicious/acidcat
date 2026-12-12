@@ -355,6 +355,15 @@ export async function checkTools(checks: Checks, mcp: Client): Promise<void> {
     expectEqual(memberOf(memberOf(memberOf(inspect?.inputSchema, "properties"), "file"), "format"), "acidcat-attachment", "attachment format in tools/list");
   });
 
+  await checks.run("a CLI-only input property is absent and rejected on MCP", "spec/catalog.md#input-audience", async (signal) => {
+    const { tools } = await mcp.listTools(undefined, { signal });
+    const note = tools.find((tool) => tool.name === "fixture.note");
+    expectEqual(Object.keys(note?.inputSchema.properties ?? {}), ["text"], "note input properties");
+    expectEqual((await call(signal, "fixture.note", { text: "hi" })).structuredContent, { text: "hi" }, "shared field");
+    const hidden = await call(signal, "fixture.note", { text: "hi", loud: false });
+    expectEqual(memberOf(textOf(hidden), "kind"), "invalid-input", "hidden field");
+  });
+
   await checks.run("a value is a tool result with structured content", `${RULE}#tools`, async (signal) => {
     const result = await call(signal, "fixture.echo", { text: "hello" });
     expect(result.isError !== true, "a value must not be an error result");

@@ -36,6 +36,8 @@ Pass `oauth: { resource: "https://aircon.example.org/capabilities/mcp", authoriz
 
 ## Access
 
+The `inputAudience` of `aircon.schedule.set` lets the app, CLI and HTTP API set `hours`. MCP clients set only `days`. The unit uses the default hour 7 for them. The output includes the actual hours on every target.
+
 With `AIRCON_ADMIN_TOKEN` set, the `admin` scope protects `aircon.schedule.set` and `aircon.status.changed`. The power tool stays visible. Its guard checks the caller on each call and the handler limits power changes.
 
 ## The catalog

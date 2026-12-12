@@ -75,3 +75,5 @@ A target with three aliases and a default:
 `moon run catalog-pkl:test` packages the module into `.out/`, then evaluates the example and [`../testdata/where.pkl`](../testdata/where.pkl), which checks their catalog rules. The package does not contain them. Then the task evaluates each catalog in [`rejected/`](rejected). Each one breaks one catalog rule, and its first line names the error that Pkl must give.
 
 The root `moon run check` renders each `.pkl` catalog that has an `.acidcat.json` file beside it and compares the two. Thus it compares the output of `module.where` with [`../testdata/where.acidcat.json`](../testdata/where.acidcat.json), byte for byte. It also checks that each committed catalog file is in canonical form.
+
+Use `inputAudience { ["strict"] { "cli" } }` on a capability to let only the `cli` target supply the optional property `strict`. See [Input audience](../../../spec/catalog.md#input-audience).

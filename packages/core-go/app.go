@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -110,6 +111,7 @@ type CapabilityDefinition[C any] struct {
 	id                string
 	description       string
 	audience          []string
+	inputAudience     map[string][]string
 	readOnly          bool
 	destructive       *bool
 	idempotent        *bool
@@ -210,6 +212,14 @@ func (c *Capability[C, I, O, F]) Access(access any) *Capability[C, I, O, F] {
 
 func (c *Capability[C, I, O, F]) Audience(targets ...string) *Capability[C, I, O, F] {
 	c.def.audience = append([]string{}, targets...)
+	return c
+}
+
+func (c *Capability[C, I, O, F]) InputAudience(field string, targets ...string) *Capability[C, I, O, F] {
+	if c.def.inputAudience == nil {
+		c.def.inputAudience = map[string][]string{}
+	}
+	c.def.inputAudience[field] = slices.Clone(targets)
 	return c
 }
 
@@ -702,10 +712,11 @@ func (e *BuildError) Error() string {
 }
 
 type servedCapability[C any] struct {
-	definition *CapabilityDefinition[C]
-	input      *Validator
-	output     *Validator
-	failures   map[string]*failureValidator
+	definition      *CapabilityDefinition[C]
+	inputProperties map[string]any
+	input           *Validator
+	output          *Validator
+	failures        map[string]*failureValidator
 }
 
 type servedEvent[C any] struct {
@@ -812,6 +823,7 @@ func (a *App[C]) Build() (*Application[C], error) {
 	for i, c := range a.capabilities {
 		copied := *c
 		copied.input = DeepCopyMap(c.input)
+		copied.inputAudience = maps.Clone(c.inputAudience)
 		copied.output = DeepCopyMap(c.output)
 		copied.stateSchema = DeepCopyMap(c.stateSchema)
 		copied.failures = make(map[string]map[string]any, len(c.failures))
@@ -900,16 +912,17 @@ func (a *App[C]) Build() (*Application[C], error) {
 			failures[tag] = s
 		}
 		doc.Capability(c.id, catalog.Capability{
-			Description: c.description,
-			Audience:    c.audience,
-			Access:      c.access,
-			Input:       c.input,
-			Output:      c.output,
-			Failures:    failures,
-			ReadOnly:    c.readOnly,
-			Destructive: c.destructive,
-			Idempotent:  c.idempotent,
-			State:       c.stateSchema,
+			Description:   c.description,
+			Audience:      c.audience,
+			InputAudience: c.inputAudience,
+			Access:        c.access,
+			Input:         c.input,
+			Output:        c.output,
+			Failures:      failures,
+			ReadOnly:      c.readOnly,
+			Destructive:   c.destructive,
+			Idempotent:    c.idempotent,
+			State:         c.stateSchema,
 		})
 	}
 	for _, e := range evs {
@@ -962,11 +975,13 @@ func (a *App[C]) Build() (*Application[C], error) {
 				}
 			}
 		}
+		properties, _ := Resolve(def.input, types)["properties"].(map[string]any)
 		servedCaps = append(servedCaps, &servedCapability[C]{
-			definition: def,
-			input:      inVal,
-			output:     outVal,
-			failures:   failVals,
+			inputProperties: properties,
+			definition:      def,
+			input:           inVal,
+			output:          outVal,
+			failures:        failVals,
 		})
 	}
 

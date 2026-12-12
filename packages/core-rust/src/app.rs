@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -257,6 +257,7 @@ pub struct Capability<C, I = (), O = (), F = NoFailure, X = NoInput> {
     id: String,
     description: String,
     audience: Vec<String>,
+    input_audience: BTreeMap<String, Vec<String>>,
     access: Option<Value>,
     read_only: bool,
     destructive: Option<bool>,
@@ -280,6 +281,7 @@ impl<C> Capability<C> {
             id: id.into(),
             description: description.into(),
             audience: Vec::new(),
+            input_audience: BTreeMap::new(),
             access: None,
             read_only: false,
             destructive: None,
@@ -305,6 +307,7 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
             id: self.id,
             description: self.description,
             audience: self.audience,
+            input_audience: self.input_audience,
             access: self.access,
             read_only: self.read_only,
             destructive: self.destructive,
@@ -343,6 +346,16 @@ impl<C, I, O, F, X> Capability<C, I, O, F, X> {
     /// The targets that can use the capability.
     pub fn audience<S: Into<String>>(mut self, targets: impl IntoIterator<Item = S>) -> Self {
         self.audience = targets.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn input_audience<'a>(
+        mut self,
+        field: impl Into<String>,
+        targets: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        self.input_audience
+            .insert(field.into(), targets.into_iter().map(Into::into).collect());
         self
     }
 
@@ -546,6 +559,7 @@ where
             id: self.id,
             description: self.description,
             audience: self.audience,
+            input_audience: self.input_audience,
             access: self.access,
             read_only: self.read_only,
             destructive: self.destructive,
@@ -598,6 +612,7 @@ pub struct CapabilityDefinition<C, X = NoInput, O = (), F = NoFailure> {
     pub(crate) id: String,
     pub(crate) description: String,
     pub(crate) audience: Vec<String>,
+    pub(crate) input_audience: BTreeMap<String, Vec<String>>,
     pub(crate) access: Option<Value>,
     pub(crate) read_only: bool,
     pub(crate) destructive: Option<bool>,
@@ -635,6 +650,7 @@ impl<C, X, O, F> CapabilityDefinition<C, X, O, F> {
             id: self.id,
             description: self.description,
             audience: self.audience,
+            input_audience: self.input_audience,
             access: self.access,
             read_only: self.read_only,
             destructive: self.destructive,
@@ -1217,6 +1233,7 @@ impl<C: Send + Sync + 'static> App<C> {
                 catalog::Capability {
                     description: capability.description.clone(),
                     audience: capability.audience.clone(),
+                    input_audience: capability.input_audience.clone(),
                     access: capability.access.clone(),
                     input: capability.input.clone(),
                     output: capability.output.clone(),

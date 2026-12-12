@@ -431,7 +431,8 @@ export const fixture = defineApp<Context>({
     defineCapability({
       id: "fixture.note",
       description: "Return the input. The input schema is a $ref with a description beside it.",
-      audience: ["cli"],
+      audience: ["cli", "mcp"],
+      inputAudience: { loud: ["cli"] },
       input: Note.describe("The note."),
       output: Note,
       run: (input) => ok(input),

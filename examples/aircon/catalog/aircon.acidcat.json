@@ -719,7 +719,14 @@
         }
       },
       "destructive": true,
-      "idempotent": true
+      "idempotent": true,
+      "inputAudience": {
+        "hours": [
+          "app",
+          "cli",
+          "api"
+        ]
+      }
     },
     "aircon.server.run": {
       "description": "Serve the unit to the command lines of other machines, until the program stops.",

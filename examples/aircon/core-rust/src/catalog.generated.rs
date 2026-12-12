@@ -673,6 +673,7 @@ pub fn aircon_schedule_set<C>() -> acid_cat_core::Capability<C, AirconScheduleSe
         .access(serde_json::json!("admin"))
         .destructive(true)
         .idempotent(true)
+        .input_audience("hours", ["app", "cli", "api"])
         .audience(["app", "cli", "mcp", "api"])
         .input_schema::<AirconScheduleSetInput>(serde_json::json!({
             "properties": {

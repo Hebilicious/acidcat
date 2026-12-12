@@ -847,3 +847,56 @@ fn websocket_protocol_framing_and_header_merging_are_transport_agnostic() {
     headers.insert("sec-websocket-protocol", HeaderValue::from_static("other"));
     assert_eq!(ws::selected_subprotocol(&headers), None);
 }
+
+#[test]
+fn input_audience() {
+    #[derive(Deserialize)]
+    struct Case {
+        restricted: bool,
+        listed: bool,
+        visible: bool,
+    }
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("../../../test-support/input-audience.json")).unwrap();
+    run_async(async {
+        for case in cases {
+            let mut check = Capability::new("project.check", "Check a project.")
+                .audience(["cli", "app"])
+                .input_schema::<Value>(json!({"$ref": "#/$defs/Request"}));
+            if case.restricted {
+                check = check.input_audience("strict", if case.listed { ["app"] } else { ["cli"] });
+            }
+            let app = App::new()
+                .target("cli", ["cli"])
+                .target("app", ["rust"])
+                .r#type(
+                    "Request",
+                    json!({"type": "object", "properties": {"strict": {"type": "boolean"}}}),
+                )
+                .capability(check.run(|_, _| async { Ok(()) }))
+                .build()
+                .unwrap();
+            let session = Session::open(&app, "app", Arc::new(()));
+            let catalog = session.catalog();
+            let input = &catalog["capabilities"]["project.check"]["input"];
+            let schema = if input.get("$ref").is_some() {
+                &catalog["$defs"]["Request"]
+            } else {
+                input
+            };
+            assert_eq!(schema["properties"].get("strict").is_some(), case.visible);
+            let outcome = session
+                .invoke(
+                    "project.check",
+                    json!({"strict": false}),
+                    &CancellationToken::new(),
+                )
+                .await;
+            if case.visible {
+                assert_eq!(outcome, Outcome::Value(Value::Null));
+            } else {
+                assert!(matches!(outcome, Outcome::CallFailure(f) if f.kind == Kind::InvalidInput));
+            }
+        }
+    });
+}

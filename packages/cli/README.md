@@ -203,3 +203,5 @@ The command line is an [Effect](https://effect.website) program built on `effect
 | `test/` | Tests. Run them with `moon run cli:test` |
 | `test/fixtures/` | The test catalog: a bakery, in canonical form, with capabilities and an event |
 | `../catalog/testdata/invalid.json` | Invalid catalogs that `check` and the catalog libraries must reject |
+
+`acid-cat check` checks each [input audience](../../spec/catalog.md#input-audience) against the resolved input properties and capability targets. `acid-cat target` omits hidden properties. Generated declarations keep the rules so that the core can reject hidden keys before decoding.

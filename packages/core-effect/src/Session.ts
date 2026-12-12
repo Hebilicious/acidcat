@@ -4,7 +4,7 @@ import { createSessionAttachmentRegistry, DEFAULT_ATTACHMENT_OWNER, memoryAttach
 import type { AttachmentStore, CallAttachments, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { derivedFrom, isServedFrom } from "@acid-cat/shared-ts/forward";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
-import { AVAILABLE, callFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, occurrenceOf, sameAvailability, unavailable } from "@acid-cat/spec-ts";
+import { AVAILABLE, callFailure, inputAudienceFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, occurrenceOf, sameAvailability, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, FiberSet, Option, Queue, Ref, Result, Schema, Scope, Stream, SubscriptionRef } from "effect";
 
@@ -456,7 +456,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         return callFailure("internal", "The capability failed.");
       });
 
-    const admit = (id: string, object?: { readonly id: string }) =>
+    const admit = (id: string, input: unknown, object?: { readonly id: string }) =>
       Effect.gen(function* () {
         if (yield* Ref.get(closed)) return callFailure("cancelled", "The session is closed.");
         const entry = served.get(id);
@@ -467,15 +467,18 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
           const current = yield* availabilityOf(id);
           if (!current.available) return callFailure("unavailable", current.reason);
         }
+        const refusal = inputAudienceFailure(entry.capability.inputAudience, options.target, input);
+        if (refusal !== undefined) return refusal;
         return entry.capability;
       });
 
     const throughPipeline = (
       id: string,
+      input: unknown,
       use: (pipeline: Capability.Pipeline<R>) => Effect.Effect<unknown, Capability.PipelineError, R>,
     ): Effect.Effect<Outcome<unknown, unknown>> =>
       Effect.gen(function* () {
-        const admitted = yield* admit(id);
+        const admitted = yield* admit(id, input);
         if ("kind" in admitted) return admitted;
         const outcome = yield* call(use(admitted.pipeline), admitted.finishAfterCancel);
         if ("kind" in outcome) return outcome;
@@ -493,14 +496,15 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       });
 
     const invoke = (id: string, input: unknown): Effect.Effect<Outcome<unknown, unknown>> =>
-      throughPipeline(id, (pipeline) => pipeline.invoke(input));
+      throughPipeline(id, input, (pipeline) => pipeline.invoke(input));
 
     const perform = <A, E>(
       capability: { readonly id: string },
+      input: unknown,
       prepare: (admitted: Capability.Any<R>) => Effect.Effect<Effect.Effect<A, E | CallFailed, R>, string>,
     ) =>
       Effect.gen(function* () {
-        const admitted = yield* admit(capability.id, capability);
+        const admitted = yield* admit(capability.id, input, capability);
         if ("kind" in admitted) return admitted;
         const program = yield* Effect.interruptible(Effect.result(prepare(admitted)));
         if (program._tag === "Failure") return callFailure("invalid-input", program.failure);
@@ -535,7 +539,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       },
       input: Input["Type"],
     ): Effect.Effect<Outcome<unknown, unknown>> {
-      return perform(capability, (admitted) => {
+      return perform(capability, input, (admitted) => {
         if (admitted.forwardedTo !== undefined) {
           const source = admitted.forwardedTo;
           return Effect.map(encodeForwardedInput(capability.input, input), (wire) => invokeForwarded(capability, source, wire));
@@ -562,7 +566,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
       input: unknown,
     ): Effect.Effect<unknown, unknown> {
       return lift(
-        perform(capability, (admitted) => {
+        perform(capability, input, (admitted) => {
           if (admitted.forwardedTo !== undefined) {
             const source = admitted.forwardedTo;
             const validated = Schema.decodeUnknownEffect(capability.input ?? AnyObject)(input).pipe(Effect.mapError((error) => describe(error.issue)));
@@ -804,7 +808,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
         if (entry?.forwardedState === undefined || entry.forwardedObserver === undefined) return undefined;
         return { ref: readable(entry.forwardedState), lifecycle: entry.forwardedObserver.lifecycle };
       },
-      execute: (id, input) => throughPipeline(id, (pipeline) => pipeline.execute(input)),
+      execute: (id, input) => throughPipeline(id, input, (pipeline) => pipeline.execute(input)),
       serves: (capability) => isServedFrom(served.get(capability.id)?.capability, capability),
       servesEvent: (event) => isServedFrom(events.get(event.id), event),
     });

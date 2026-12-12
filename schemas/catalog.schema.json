@@ -227,6 +227,14 @@
         "input": {
           "$ref": "#/$defs/objectSchema"
         },
+        "inputAudience": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/targetName" },
+            "uniqueItems": true
+          }
+        },
         "output": {
           "$ref": "#/$defs/schema"
         },
