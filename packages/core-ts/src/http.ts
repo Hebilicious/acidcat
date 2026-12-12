@@ -4,7 +4,7 @@ import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { handleAttachmentDelete, handleAttachmentRead, handleAttachmentUpload, matchAttachmentRoute, screenAttachmentRequest } from "@acid-cat/shared-ts/http-attachments";
 import { createHttpWebSocket } from "@acid-cat/shared-ts/http-ws";
 import type { HttpWebSocket, HttpWebSocketUpgrade, WsSession } from "@acid-cat/shared-ts/http-ws";
-import { admitted, applyResponseHook, callFailureResponse, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
+import { admitted, applyResponseHook, callFailureResponse, catalogResponse, corsPreflight, jsonResponse, pathUnder, refusalResponse, withCorsHeaders } from "@acid-cat/shared-ts/remote";
 import {
   CallFailureError,
   callFailure,
@@ -180,7 +180,7 @@ export function httpHandler<Context>(
         } else if (request.method === "GET" && path === "/events") {
           response = jsonResponse(200, [...session.eventHandles.keys()].map((id) => ({ id })));
         } else if (request.method === "GET" && path === "/catalog" && resolved.serveCatalog !== false) {
-          response = jsonResponse(200, session.catalog);
+          response = catalogResponse(session.catalog);
         } else {
           const route = request.method === "POST" && path !== undefined ? postRoute(path) : undefined;
           const id = route === undefined ? undefined : decodedId(route.id);

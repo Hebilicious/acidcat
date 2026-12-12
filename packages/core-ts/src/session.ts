@@ -1,10 +1,11 @@
+import { sessionCatalog } from "@acid-cat/shared-ts/catalog";
 import { authorization } from "@acid-cat/shared-ts/access";
 import { createSessionAttachmentRegistry, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { isServedFrom } from "@acid-cat/shared-ts/forward";
 import { capabilityOutsideTarget, constant, detached, eventOutsideTarget } from "@acid-cat/shared-ts/handles";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
-import { AVAILABLE, CallFailureError, callFailure, isCallFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, sameAvailability, targetCatalog, unavailable } from "@acid-cat/spec-ts";
+import { AVAILABLE, CallFailureError, callFailure, isCallFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, sameAvailability, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, ListedCapability, Outcome, Result } from "@acid-cat/spec-ts";
 
 import { catalogOf } from "./app.ts";
@@ -918,7 +919,7 @@ export function createSession<Context>(app: App<Context>, options: SessionOption
   return {
     target: options.target,
     get catalog() {
-      return (catalog ??= targetCatalog(catalogOf(app, { toJsonSchema: options.toJsonSchema }), options.target));
+      return (catalog ??= sessionCatalog(catalogOf(app, { toJsonSchema: options.toJsonSchema }), options.target));
     },
     get handles() { return handles ??= makeHandles(); },
     handle,

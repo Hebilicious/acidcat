@@ -13,80 +13,51 @@ const CAPABILITY_ORDER = ["description", "audience", "access", "input", "output"
 const EVENT_ORDER = ["description", "audience", "access", "input", "payload"];
 
 export function canonicalText(catalog: unknown): string {
-  return `${write(canonicalCatalog(catalog), "")}\n`;
+  return `${write(catalog, "", CATALOG_ORDER)}\n`;
 }
 
-/**
- * Put a catalog's members in canonical order. Each object becomes a `Map`, not a plain object, because a plain object
- * puts integer-like keys such as "9" and "10" first, in numeric order, whatever order they were added in.
- */
-function canonicalCatalog(catalog: unknown): unknown {
-  return ordered(catalog, CATALOG_ORDER, (key, value) => {
-    if (key === "targets") return byKey(value, (target) => ordered(target, TARGET_ORDER, sortedMember));
-    if (key === "$defs") return byKey(value, sorted);
-    if (key === "capabilities") {
-      return byKey(value, (capability) =>
-        ordered(capability, CAPABILITY_ORDER, (member, inner) => (member === "failures" ? byKey(inner, sorted) : sortedMember(member, inner))),
-      );
-    }
-    if (key === "events") return byKey(value, (event) => ordered(event, EVENT_ORDER, sortedMember));
-    return sortedMember(key, value);
-  });
+function memberOrder(key: string) {
+  if (key === "targets") return TARGET_ORDER;
+  if (key === "capabilities") return CAPABILITY_ORDER;
+  if (key === "events") return EVENT_ORDER;
+  return undefined;
 }
 
-function ordered(value: unknown, order: readonly string[], each: (key: string, value: unknown) => unknown): unknown {
-  if (!isObject(value) || Array.isArray(value)) return sorted(value);
+function keysOf(value: JsonObject, order: readonly string[] | undefined) {
+  const keys = Object.keys(value);
+  if (order === undefined) return keys.sort(byCodePoint);
   const known = order.filter((key) => Object.hasOwn(value, key));
-  const others = Object.keys(value)
-    .filter((key) => !order.includes(key))
-    .sort(byCodePoint);
-  return new Map([...known, ...others].map((key) => [key, each(key, value[key])]));
-}
-
-function byKey(value: unknown, each: (inner: unknown) => unknown): unknown {
-  if (!isObject(value) || Array.isArray(value)) return sorted(value);
-  return new Map(
-    Object.keys(value)
-      .sort(byCodePoint)
-      .map((key) => [key, each(value[key])]),
-  );
-}
-
-function sortedMember(_key: string, value: unknown): unknown {
-  return sorted(value);
-}
-
-function sorted(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((item: unknown) => sorted(item));
-  if (isObject(value)) return byKey(value, sorted);
-  return value;
+  const others = keys.filter((key) => !order.includes(key)).sort(byCodePoint);
+  return [...known, ...others];
 }
 
 /** Order strings by Unicode code point, as Python, Go and Rust compare them. */
 export function byCodePoint(left: string, right: string): number {
-  const a = Array.from(left, (character) => character.codePointAt(0));
-  const b = Array.from(right, (character) => character.codePointAt(0));
-  for (let i = 0; i < Math.min(a.length, b.length); i += 1) {
-    const [first, second] = [a[i], b[i]];
-    if (first !== undefined && second !== undefined && first !== second) return first - second;
+  for (let i = 0; i < left.length && i < right.length; i++) {
+    const first = left.codePointAt(i) ?? 0;
+    const second = right.codePointAt(i) ?? 0;
+    if (first !== second) return first - second;
+    if (first > 0xffff) i++;
   }
-  return a.length - b.length;
+  return left.length - right.length;
 }
 
-function write(value: unknown, indent: string): string {
+function write(value: unknown, indent: string, order?: readonly string[], entriesOrder?: readonly string[]): string {
   if (Array.isArray(value)) {
     if (value.length === 0) return "[]";
     const inner = `${indent}  `;
     return `[\n${value.map((item: unknown) => inner + write(item, inner)).join(",\n")}\n${indent}]`;
   }
-  if (value instanceof Map) {
-    const entries: [unknown, unknown][] = [...value];
-    if (entries.length === 0) return "{}";
+  if (isObject(value)) {
+    const keys = keysOf(value, order);
+    if (keys.length === 0) return "{}";
     const inner = `${indent}  `;
-    const members = entries.map(([key, member]) => `${inner}${JSON.stringify(key)}: ${write(member, inner)}`);
+    const members = keys.map((key) => {
+      const entries = order === CATALOG_ORDER ? memberOrder(key) : undefined;
+      return `${inner}${JSON.stringify(key)}: ${write(value[key], inner, entriesOrder, entries)}`;
+    });
     return `{\n${members.join(",\n")}\n${indent}}`;
   }
-  if (isObject(value)) return write(sorted(value), indent);
   if (typeof value === "number" && !Number.isFinite(value)) throw new TypeError("A catalog holds only finite numbers");
   return JSON.stringify(value);
 }

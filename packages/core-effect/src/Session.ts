@@ -1,9 +1,10 @@
+import { sessionCatalog } from "@acid-cat/shared-ts/catalog";
 import { authorization } from "@acid-cat/shared-ts/access";
 import { createSessionAttachmentRegistry, DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore, CallAttachments, ClientAttachments } from "@acid-cat/shared-ts/attachments";
 import { derivedFrom, isServedFrom } from "@acid-cat/shared-ts/forward";
 import { isRetryableObserveFailure, OBSERVE_RETRY_BASE_MS, OBSERVE_RETRY_MAX_MS } from "@acid-cat/shared-ts/http-client";
-import { AVAILABLE, callFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, occurrenceOf, sameAvailability, targetCatalog, unavailable } from "@acid-cat/spec-ts";
+import { AVAILABLE, callFailure, MISSING_CAPABILITY_MESSAGE, normalizeCallFailure, occurrenceOf, sameAvailability, unavailable } from "@acid-cat/spec-ts";
 import type { Availability, CallFailure, CapabilityUpdate, CatalogDocument, Emitted, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
 import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, FiberSet, Option, Queue, Ref, Result, Schema, Scope, Stream, SubscriptionRef } from "effect";
 
@@ -777,7 +778,7 @@ export const make = <R>(app: App.App<R>, options: Options): Effect.Effect<Sessio
     const session: Session<R> = {
       target: options.target,
       get catalog() {
-        return (catalog ??= targetCatalog(App.document(app), options.target));
+        return (catalog ??= sessionCatalog(App.document(app), options.target));
       },
       attachments: attachmentRegistry.client,
       availability: availabilityOf,

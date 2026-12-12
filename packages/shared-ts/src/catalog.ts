@@ -1,5 +1,33 @@
-import { isJsonObject, ownMember } from "@acid-cat/spec-ts";
+import { isJsonObject, ownMember, targetCatalog } from "@acid-cat/spec-ts";
 import type { CatalogCapability, CatalogDocument, CatalogEvent, JsonObject } from "@acid-cat/spec-ts";
+
+export function perCatalog<T>(cache: WeakMap<CatalogDocument, T>, catalog: CatalogDocument, make: (catalog: CatalogDocument) => T): T {
+  let result = cache.get(catalog);
+  if (result === undefined) {
+    result = make(catalog);
+    cache.set(catalog, result);
+  }
+  return result;
+}
+
+export function toolCache<T>() {
+  const full = new WeakMap<CatalogDocument, Map<string, T>>();
+  const text = new WeakMap<CatalogDocument, Map<string, T>>();
+  return (catalog: CatalogDocument, textOnly: boolean) => perCatalog(textOnly ? text : full, catalog, () => new Map<string, T>());
+}
+
+const targets = new WeakMap<CatalogDocument, Map<string, CatalogDocument>>();
+
+export function sessionCatalog(catalog: CatalogDocument, target: string): CatalogDocument {
+  if (!Object.hasOwn(catalog.targets, target)) return targetCatalog(catalog, target);
+  const views = perCatalog(targets, catalog, () => new Map<string, CatalogDocument>());
+  let view = views.get(target);
+  if (view === undefined) {
+    view = targetCatalog(catalog, target);
+    views.set(target, view);
+  }
+  return view;
+}
 
 interface Alias {
   readonly member: "capability" | "event";
@@ -34,7 +62,7 @@ export function moveDefinitions(schema: JsonObject, types: Record<string, JsonOb
   for (const [name, definition] of Object.entries(isJsonObject($defs) ? $defs : {})) {
     if (!isJsonObject(definition)) throw new Error(`${where}: the type ${name} is not an object. Give each type as an object.`);
     const existing = ownMember(types, name);
-    if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(definition)) {
+    if (existing !== undefined && existing !== definition && JSON.stringify(existing) !== JSON.stringify(definition)) {
       throw new Error(`${where}: two different schemas have the name ${name}. Give each one its own name.`);
     }
     types[name] = definition;

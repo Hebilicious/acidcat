@@ -29,8 +29,12 @@ test("a session and its handles open without writing JSON Schema, and the catalo
   assert.ok(written > 0);
   assert.equal(session.catalog, session.catalog);
 
+  const same = createSession(fixture, { target: "app", ...options(), toJsonSchema });
+  assert.equal(same.catalog, session.catalog);
+  await same.dispose();
   const other = createSession(fixture, { target: "mcp", ...options(), toJsonSchema });
   assert.ok("fixture.echo" in other.catalog.capabilities);
+  assert.notEqual(other.catalog, session.catalog);
   assert.equal(counts.writes, written);
   await Promise.all([session.dispose(), other.dispose()]);
 });
