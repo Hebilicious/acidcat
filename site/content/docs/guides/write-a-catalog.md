@@ -193,6 +193,28 @@ acid-cat format --write greenhouse.acidcat.json
 </TabItem>
 </EcosystemTabs>
 
+## Standard JSON Schema in TypeScript
+
+With `@acid-cat/catalog`, you can pass a schema that implements `StandardJSONSchemaV1` wherever you declare a schema. You can also use plain JSON Schema in the same catalog.
+
+For example, with Zod 4, register a shared type before you use it.
+
+```ts
+import { Catalog } from "@acid-cat/catalog";
+import { z } from "zod";
+
+const catalog = new Catalog();
+const book = z.object({ title: z.string(), copies: z.number().default(1) });
+catalog.type("Book", book);
+catalog.capability("library.book.add", {
+  description: "Add a book.",
+  input: book,
+  output: book,
+});
+```
+
+Capability and event inputs use the input schema. The caller can omit `copies`. Shared types, outputs, failures, state, event payloads and items in `where()` use the output schema. The output requires `copies` and refers to `#/$defs/Book`. The library moves nested definitions to the catalog's `$defs`.
+
 ## Filters
 
 A capability that returns a collection can take [filters](/spec/extensions/filters/) on the fields of its items, in the input property `where`. Each catalog library writes the schema of `where` from the item schema, with the same bytes in every language: the step "Write the filters of an item schema" in the table above. Do not write it by hand.

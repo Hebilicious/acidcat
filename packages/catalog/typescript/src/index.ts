@@ -1,4 +1,5 @@
 import { byCodePoint, canonicalText } from "./canonical.ts";
+import { isJsonObject, reference, Schemas, type SchemaSource } from "./standard.ts";
 
 export { canonicalText } from "./canonical.ts";
 
@@ -19,11 +20,11 @@ export interface CapabilityOptions {
   /** The targets the capability is offered to. Empty means no target. */
   readonly audience?: readonly string[];
   /** The input schema. It must describe an object. Absent means an empty object. */
-  readonly input?: Schema;
+  readonly input?: SchemaSource;
   /** The schema of a successful call's value. Absent means `null`. */
-  readonly output?: Schema;
+  readonly output?: SchemaSource;
   /** The failures, keyed by tag. */
-  readonly failures?: Readonly<Record<string, Schema>>;
+  readonly failures?: Readonly<Record<string, SchemaSource>>;
   /** `true` when a call changes nothing anyone can observe. A hint for clients. */
   readonly readOnly?: boolean;
   /** `true` when a call can delete or overwrite something that a client can see, `false` when a call only adds. A hint for clients. */
@@ -31,7 +32,7 @@ export interface CapabilityOptions {
   /** `true` when a second call with the same input has no further effect that a client can see. A hint for clients. */
   readonly idempotent?: boolean;
   /** The schema of a value that clients can observe. */
-  readonly state?: Schema;
+  readonly state?: SchemaSource;
 }
 
 export interface EventOptions {
@@ -40,9 +41,9 @@ export interface EventOptions {
   /** The targets the event is offered to. Empty means no target. */
   readonly audience?: readonly string[];
   /** The input schema of a subscription, for example a filter. It must describe an object. Absent means an empty object. */
-  readonly input?: Schema;
+  readonly input?: SchemaSource;
   /** The schema of the data of each occurrence. It must describe an object. Absent means an empty object. */
-  readonly payload?: Schema;
+  readonly payload?: SchemaSource;
 }
 
 const ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*(\.[a-z][a-z0-9]*(-[a-z0-9]+)*)+$/;
@@ -56,7 +57,8 @@ export class Catalog {
   readonly #title: string | undefined;
   readonly #description: string | undefined;
   readonly #targets = new Map<string, TargetOptions>();
-  readonly #types = new Map<string, Schema>();
+  readonly #schemas = new Schemas();
+  readonly #types = this.#schemas.types;
   readonly #capabilities = new Map<string, CapabilityOptions>();
   readonly #events = new Map<string, EventOptions>();
 
@@ -72,10 +74,10 @@ export class Catalog {
   }
 
   /** Declare a shared type, and get the schema that references it. */
-  type(name: string, schema: Schema): Schema {
+  type(name: string, schema: SchemaSource): Schema {
     if (this.#types.has(name)) throw new Error(`The type ${name} is declared twice`);
-    this.#types.set(name, schema);
-    return { $ref: `#/$defs/${name}` };
+    this.#types.set(name, this.#schemas.convert(schema, "output", name));
+    return reference(name);
   }
 
   /**
@@ -83,8 +85,8 @@ export class Catalog {
    * of the item schema, in code point order. The item schema, and each of its properties, can reference a declared
    * type. Throws when the item schema has no filterable field.
    */
-  where(item: Schema): Schema {
-    const properties = this.#resolve(item).properties;
+  where(item: SchemaSource): Schema {
+    const properties = this.#resolve(this.#schemas.convert(item, "output")).properties;
     const fields = isJsonObject(properties)
       ? Object.keys(properties)
           .sort(byCodePoint)
@@ -159,13 +161,27 @@ export class Catalog {
 
   capability(id: string, options: CapabilityOptions): this {
     if (this.#capabilities.has(id)) throw new Error(`The capability ${id} is declared twice`);
-    this.#capabilities.set(id, options);
+    const { input, output, state, failures, ...rest } = options;
+    this.#capabilities.set(id, {
+      ...rest,
+      ...(input === undefined ? {} : { input: this.#schemas.convert(input, "input") }),
+      ...(output === undefined ? {} : { output: this.#schemas.convert(output, "output") }),
+      ...(state === undefined ? {} : { state: this.#schemas.convert(state, "output") }),
+      ...(failures === undefined ? {} : {
+        failures: Object.fromEntries(Object.entries(failures).map(([tag, schema]) => [tag, this.#schemas.convert(schema, "output")])),
+      }),
+    });
     return this;
   }
 
   event(id: string, options: EventOptions): this {
     if (this.#events.has(id)) throw new Error(`The event ${id} is declared twice`);
-    this.#events.set(id, options);
+    const { input, payload, ...rest } = options;
+    this.#events.set(id, {
+      ...rest,
+      ...(input === undefined ? {} : { input: this.#schemas.convert(input, "input") }),
+      ...(payload === undefined ? {} : { payload: this.#schemas.convert(payload, "output") }),
+    });
     return this;
   }
 
@@ -307,14 +323,10 @@ function compact(value: Record<string, unknown>): Schema {
   return Object.fromEntries(Object.entries(value).filter(([, member]) => member !== undefined));
 }
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => value !== null && typeof value === "object";
-
-const isJsonObject = (value: unknown): value is Schema => isRecord(value) && !Array.isArray(value);
-
 function visit(value: unknown, onObject: (node: Readonly<Record<string, unknown>>) => void): void {
   if (Array.isArray(value)) {
     value.forEach((item: unknown) => visit(item, onObject));
-  } else if (isRecord(value)) {
+  } else if (isJsonObject(value)) {
     onObject(value);
     Object.values(value).forEach((item) => visit(item, onObject));
   }

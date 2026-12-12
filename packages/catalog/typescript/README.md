@@ -37,6 +37,36 @@ await writeFile("acidcat.catalog.json", catalog.render());
 
 The full example, a lending library, is [`examples/library.ts`](examples/library.ts).
 
+## Standard JSON Schema
+
+You can mix plain JSON Schema with schemas that implement `StandardJSONSchemaV1`. For example, install Zod 4 in your project and pass its schemas directly.
+
+```ts
+import { Catalog } from "@acid-cat/catalog";
+import { z } from "zod";
+
+const catalog = new Catalog();
+const book = z.object({
+  title: z.string(),
+  shelf: z.string().nullable().meta({ description: "Shelf code" }),
+  copies: z.number().default(1),
+});
+catalog.type("Book", book);
+catalog.capability("library.book.add", {
+  description: "Add a book.",
+  input: book,
+  output: book,
+});
+catalog.event("library.book.added", {
+  description: "The library added a book.",
+  payload: book,
+});
+```
+
+The library requests JSON Schema 2020-12 from `~standard.jsonSchema`. It calls `input()` for capability and event inputs. It calls `output()` for shared types, outputs, failures, state, payloads and the item in `where(book)`.
+
+Declare shared types before use. The output and payload above refer to `#/$defs/Book`. The input can omit `copies`, so it keeps its own schema. The library also replaces matching nested schemas with references and moves definitions from the converter to the catalog's `$defs`.
+
 ## API
 
 - `event()` declares an [event](../../../spec/events.md). Clients subscribe to it and get its payload in each occurrence. A payload is an object, or a reference to a type that is an object.
