@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { isOccurrence } from "@acid-cat/spec-ts";
 
-import { CallFailureError, catalogOf, createSession, defineApp, defineCapability, defineEvent, ok, renderCatalog } from "../src/index.ts";
+import { CallFailureError, catalogOf, createSession, defineApp, defineCapability, defineEvent, verdict, renderCatalog } from "../src/index.ts";
 import type { Occurrences } from "../src/index.ts";
 import { broken, hidden, readingChanged, sensorOptions, Sensors, sensorsApp, ticks, toJsonSchema } from "./sensors.ts";
 import { until } from "../../../test-support/until.ts";
@@ -45,7 +45,7 @@ test("the catalog has the events, after the capabilities, and each event has its
 test("an id that is both a capability and an event stops the catalog and the session", () => {
   const app = defineApp({
     targets: { app: { surfaces: ["typescript"] } },
-    capabilities: [defineCapability({ id: "probe.same", description: "A capability.", audience: ["app"], run: () => ok(null) })],
+    capabilities: [defineCapability({ id: "probe.same", description: "A capability.", audience: ["app"], run: () => verdict.positive(null) })],
     events: [defineEvent({ id: "probe.same", description: "An event.", audience: ["app"], async *subscribe() {} })],
   });
   assert.throws(() => catalogOf(app, { toJsonSchema }), /probe\.same/);

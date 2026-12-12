@@ -46,7 +46,7 @@ Declare each capability in code: its schemas, its targets and the function that 
 
 ```ts
 // aircon.ts
-import { defineApp, defineCapability, fail, ok } from "@acid-cat/core-ts";
+import { defineApp, defineCapability, fail, verdict } from "@acid-cat/core-ts";
 import type { ToJsonSchema } from "@acid-cat/core-ts";
 import { z } from "zod";
 
@@ -63,7 +63,7 @@ const powerSet = defineCapability({
   run: ({ on }) => {
     if (!unit.online) return fail({ _tag: "Offline" });
     unit.on = on;
-    return ok(null);
+    return verdict.positive(null);
   },
 });
 

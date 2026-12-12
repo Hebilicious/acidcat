@@ -162,10 +162,8 @@ export type Result<Value, Failure> =
 
 export type Outcome<Value, Failure> = Result<Value, Failure> | CallFailure;
 
-export const ok = <Value>(value: Value): Result<Value, never> => ({ ok: true, value });
-
 export const verdict = {
-  positive: ok,
+  positive: <Value>(value: Value): Result<Value, never> => ({ ok: true, value }),
   negative: <Value>(value: Value): Result<Value, never> => ({ ok: true, value, verdict: "negative" }),
 } as const;
 

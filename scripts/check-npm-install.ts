@@ -34,7 +34,7 @@ const lockedVersions = Object.fromEntries(
 
 const specifiers = packages.flatMap(({ name, file, manifest }) => Object.keys(manifestPaths(manifest, "exports", file)).map((subpath) => name + subpath.slice(1)));
 
-const program = `import { defineApp, defineCapability, httpHandler, ok } from "@acid-cat/core-ts";
+const program = `import { defineApp, defineCapability, httpHandler, verdict } from "@acid-cat/core-ts";
 import { serve } from "@acid-cat/core-ts/node";
 import { App, Capability, Http } from "@acid-cat/core-effect";
 import { Effect } from "effect";
@@ -42,7 +42,7 @@ import { Effect } from "effect";
 const plain = defineApp({
   title: "Plain",
   targets: { api: { surfaces: ["http"] } },
-  capabilities: [defineCapability({ id: "plain.ping", description: "Answer a ping.", audience: ["api"], run: () => ok(null) })],
+  capabilities: [defineCapability({ id: "plain.ping", description: "Answer a ping.", audience: ["api"], run: () => verdict.positive(null) })],
 });
 
 const effect = App.make({

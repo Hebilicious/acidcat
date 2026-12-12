@@ -9,9 +9,9 @@ pnpm add @acid-cat/spec-ts
 ```
 
 ```ts
-import { callFailure, fail, isCallFailure, ok } from "@acid-cat/spec-ts";
+import { callFailure, fail, isCallFailure, verdict } from "@acid-cat/spec-ts";
 
-const outcomes = [ok({ power: true }), fail({ _tag: "Offline" }), callFailure("unavailable", "The unit does not answer.")];
+const outcomes = [verdict.positive({ power: true }), fail({ _tag: "Offline" }), callFailure("unavailable", "The unit does not answer.")];
 
 for (const outcome of outcomes) {
   if (isCallFailure(outcome)) console.log(`call failure: ${outcome.kind}`);
@@ -36,7 +36,7 @@ Use `isAccess` to check the shape of an access expression. `accessScopes` visits
 
 | Export | Use |
 | --- | --- |
-| `ok`, `fail`, `callFailure`, `isCallFailure` | Make and test [outcomes](../../spec/invocation.md#outcomes). `fail` takes the whole failure: `fail({ _tag: "Offline", since })` |
+| `verdict.positive`, `verdict.negative`, `fail`, `callFailure`, `isCallFailure` | Make and test [outcomes](../../spec/invocation.md#outcomes). `fail` takes the whole failure: `fail({ _tag: "Offline", since })` |
 | `isJsonObject` | Tell whether a value is a JSON object: not `null` and not an array |
 | `CALL_FAILURE_KINDS`, `CallFailureError` | The call failure kinds, and the JavaScript error for one call failure |
 | `AVAILABLE`, `unavailable` | Make [availability](../../spec/invocation.md#availability) values |

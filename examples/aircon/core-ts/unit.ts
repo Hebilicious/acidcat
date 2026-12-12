@@ -1,4 +1,4 @@
-import { AVAILABLE, callFailure, capabilitiesFor, defineApp, eventsFor, fail, verdict, ok, unavailable, whereMatches } from "@acid-cat/core-ts";
+import { AVAILABLE, callFailure, capabilitiesFor, defineApp, eventsFor, fail, verdict, unavailable, whereMatches } from "@acid-cat/core-ts";
 import type { App, Availability, Observable } from "@acid-cat/core-ts";
 
 import * as catalog from "./catalog.generated.ts";
@@ -95,7 +95,7 @@ const event = eventsFor<Context>();
 const change = (unit: Unit, update: Partial<State>) => {
   if (!unit.state.online) return fail({ _tag: "Offline" });
   unit.change(update);
-  return ok(null);
+  return verdict.positive(null);
 };
 
 export const statusGet = capability({
@@ -103,7 +103,7 @@ export const statusGet = capability({
   state: { ...catalog.airconStatusGet.state, source: (context) => context.unit.status },
   run: (_, { context }) => {
     const { online, firmware: _firmware, ...status } = context.unit.state;
-    return online ? ok(status) : fail({ _tag: "Offline" });
+    return online ? verdict.positive(status) : fail({ _tag: "Offline" });
   },
 });
 
@@ -114,7 +114,7 @@ export const statusReport = capability({
   ...catalog.airconStatusReport,
   run: (_, { context }) => {
     const { online, firmware: _firmware, ...status } = context.unit.state;
-    return online ? ok(report(status)) : fail({ _tag: "Offline" });
+    return online ? verdict.positive(report(status)) : fail({ _tag: "Offline" });
   },
 });
 
@@ -136,7 +136,7 @@ export const readingsList = capability({
     const first = Number(cursor);
     const matching = READINGS.filter((reading) => whereMatches(where, reading));
     const items = matching.slice(first, first + limit);
-    return ok({ items, nextCursor: first + limit < matching.length ? String(first + limit) : null });
+    return verdict.positive({ items, nextCursor: first + limit < matching.length ? String(first + limit) : null });
   },
 });
 
@@ -196,7 +196,7 @@ export const scheduleSet = capability({
   run: ({ days, hours = [7] }, { context }) => {
     if (!context.unit.state.online) return fail({ _tag: "Offline" });
     context.unit.schedule = { days, hours };
-    return ok(context.unit.schedule);
+    return verdict.positive(context.unit.schedule);
   },
 });
 
@@ -213,7 +213,7 @@ export const diagnosticsAttach = capability({
     const attachment = await attachments.get(file, { signal });
     if (attachment === undefined) return fail({ _tag: "AttachmentUnavailable" });
     const bytes = new Uint8Array(await new Response(attachment.body).arrayBuffer());
-    return ok({ name: attachment.name, mediaType: attachment.mediaType, size: bytes.byteLength, sha256: attachment.sha256 ?? "" });
+    return verdict.positive({ name: attachment.name, mediaType: attachment.mediaType, size: bytes.byteLength, sha256: attachment.sha256 ?? "" });
   },
 });
 
@@ -228,7 +228,7 @@ export const diagnosticsCapture = capability({
       body: new TextEncoder().encode(report(status)),
       signal,
     });
-    return ok({ file: meta.handle });
+    return verdict.positive({ file: meta.handle });
   },
 });
 

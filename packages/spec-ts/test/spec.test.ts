@@ -63,7 +63,6 @@ import {
   objectInput,
   occurrenceOf,
   verdict,
-  ok,
   targetCatalog,
   webMcpOutputSchema,
   type CatalogDocument,
@@ -116,7 +115,7 @@ test("the help of a command, and the command list of a shared prefix, in the ord
 });
 
 test("a value of a tool with no output schema has no structured content", () => {
-  assert.deepEqual(mcpToolResult(ok(null), false), { content: [{ type: "text", text: "null" }] });
+  assert.deepEqual(mcpToolResult(verdict.positive(null), false), { content: [{ type: "text", text: "null" }] });
 });
 
 test("the model of diagnostic verdicts agrees with CLI and MCP", () => {

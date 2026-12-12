@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 
-import { capabilitiesFor, cliFormat, defineApp, fail, forwardRest, httpHandler, memoryAttachmentStore, ok, runMcpStdio } from "@acid-cat/core-ts";
+import { capabilitiesFor, cliFormat, defineApp, fail, forwardRest, httpHandler, memoryAttachmentStore, verdict, runMcpStdio } from "@acid-cat/core-ts";
 import type { App, CliOutput, CliUi, Provider } from "@acid-cat/core-ts";
 import { readSkill, serveUntilCancelled } from "@acid-cat/core-ts/node";
 import { serveCapnp } from "@acid-cat/core-ts/node-capnp";
@@ -18,7 +18,7 @@ const socket = process.env.AIRCON_SOCKET;
 
 const written = (path: string, status: unknown) =>
   writeFile(path, JSON.stringify(status)).then(
-    () => ok(null),
+    () => verdict.positive(null),
     () => fail({ _tag: "WriteFailed" }),
   );
 
@@ -98,7 +98,7 @@ const mcpServe = capability({
   ...catalog.airconMcpServe,
   run: async ({ textOnly }, { application }) => {
     await runMcpStdio(application, { name: "aircon", version: "0.1.0", textOnly, attachments: { store: memoryAttachmentStore() } });
-    return ok(null);
+    return verdict.positive(null);
   },
 });
 

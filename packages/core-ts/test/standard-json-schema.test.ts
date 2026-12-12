@@ -5,7 +5,7 @@ import { check } from "@acid-cat/cli";
 import type { JsonObject } from "@acid-cat/spec-ts";
 import { z } from "zod";
 
-import { catalogOf, createSession, defineApp, defineCapability, defineEvent, ok, renderCatalog } from "../src/index.ts";
+import { catalogOf, createSession, defineApp, defineCapability, defineEvent, verdict, renderCatalog } from "../src/index.ts";
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "../src/index.ts";
 
 function splitSchema<Value>(inputSchema: JsonObject, outputSchema: JsonObject) {
@@ -57,7 +57,7 @@ test("catalogOf uses jsonSchema.input for input schemas and jsonSchema.output fo
           schema: stateSchema.schema,
           source: () => ({ getSnapshot: () => ({ ready: true }), subscribe: () => ({ unsubscribe: () => {} }) }),
         },
-        run: () => ok({ count: 0 }),
+        run: () => verdict.positive({ count: 0 }),
       }),
     ],
     events: [
@@ -112,7 +112,7 @@ test("Zod input schemas with .transform() and .default() emit input JSON Schema 
           schema: z.object({ ready: z.boolean().default(true) }),
           source: () => ({ getSnapshot: () => ({ ready: true }), subscribe: () => ({ unsubscribe: () => {} }) }),
         },
-        run: ({ id, limit }) => ok({ id, limit }),
+        run: ({ id, limit }) => verdict.positive({ id, limit }),
       }),
     ],
     events: [

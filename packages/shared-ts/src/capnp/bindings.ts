@@ -2,7 +2,7 @@ import {
   BoolList, CompositeList, Float64List, Int64List, List, ObjectSize, PointerList, Struct, TextList, Uint16List, utils,
 } from "capnp-es";
 import type { ListCtor, Pointer } from "capnp-es";
-import { callFailure, isCallFailure, isJsonObject, ok } from "@acid-cat/spec-ts";
+import { callFailure, isCallFailure, isJsonObject, verdict } from "@acid-cat/spec-ts";
 import type { JsonObject, Occurrence, Outcome } from "@acid-cat/spec-ts";
 
 import {
@@ -326,7 +326,7 @@ export class BoundMethod {
       const field = selectedField(this.result, source);
       if (field.name === "callFailure") return readCallFailure(readChildStruct(source, field.offset));
       const value = readField(this.bindings, source, field.offset, field.type);
-      if (field.name === "value") return ok(value);
+      if (field.name === "value") return verdict.positive(value);
       if (field.name === "failure") return { ok: false, error: value };
     } catch {
       return callFailure("internal", "Invalid typed outcome.");

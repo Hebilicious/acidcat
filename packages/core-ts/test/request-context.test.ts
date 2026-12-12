@@ -5,7 +5,7 @@ import { checkHttpRefresh } from "../../../test-support/http-refresh.ts";
 
 import { z } from "zod";
 
-import { callFailure, capabilitiesFor, createSession, defineApp, eventsFor, httpClient, httpHandler, isRefusal, mcpHandler, mcpHandshake, ok, refuse } from "../src/index.ts";
+import { callFailure, capabilitiesFor, createSession, defineApp, eventsFor, httpClient, httpHandler, isRefusal, mcpHandler, mcpHandshake, verdict, refuse } from "../src/index.ts";
 import type { Application, Refusal } from "../src/index.ts";
 import { serve, webhookDelivery } from "../src/node.ts";
 import { readJson, toJsonSchema } from "./fixture.ts";
@@ -29,7 +29,7 @@ const callerGet = capability({
   audience: ["api", "mcp"],
   readOnly: true,
   output: Who,
-  run: (_input, { context, target }) => ok({ caller: context.caller, target }),
+  run: (_input, { context, target }) => verdict.positive({ caller: context.caller, target }),
 });
 
 const askCaller = (handler: ReturnType<typeof httpHandler>, headers: Record<string, string> = {}) =>
@@ -105,7 +105,7 @@ test("a capability and the provider of an event serve another target of the appl
         description: "Ask the HTTP surface of the application who calls.",
         audience: ["app"],
         output: Who,
-        run: async (_input, { application }) => ok(await askApi(application)),
+        run: async (_input, { application }) => verdict.positive(await askApi(application)),
       }),
     ],
     events: [
@@ -278,7 +278,7 @@ test("HTTP and MCP onResponse decorates headers after execution and before conte
         run: (_input, { context }) => {
           const seen = context.bookmark;
           context.bookmark = `${seen}-next`;
-          return ok({ seen, next: context.bookmark });
+          return verdict.positive({ seen, next: context.bookmark });
         },
       }),
     ],
@@ -458,14 +458,14 @@ test("mixed-visibility target returns 401/403/429 per capability without blockin
         audience: ["api", "mcp"],
         readOnly: true,
         output: Ok,
-        run: () => ok({ ok: true }),
+        run: () => verdict.positive({ ok: true }),
       }),
       cap({
         id: "mixed.me",
         description: "Authenticated capability.",
         audience: ["api", "mcp"],
         output: Ok,
-        run: (_input, { context }) => (context.role === undefined ? callFailure("unauthenticated", "Authentication required.") : ok({ ok: true })),
+        run: (_input, { context }) => (context.role === undefined ? callFailure("unauthenticated", "Authentication required.") : verdict.positive({ ok: true })),
       }),
       cap({
         id: "mixed.admin",
@@ -475,7 +475,7 @@ test("mixed-visibility target returns 401/403/429 per capability without blockin
         run: (_input, { context }) => {
           if (context.role === undefined) return callFailure("unauthenticated", "Authentication required.");
           if (context.role !== "admin") return callFailure("forbidden", "Admin role required.");
-          return ok({ ok: true });
+          return verdict.positive({ ok: true });
         },
       }),
       cap({

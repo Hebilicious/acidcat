@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 
-import { defineApp, defineCapability, ok } from "../src/index.ts";
+import { defineApp, defineCapability, verdict } from "../src/index.ts";
 import type { ToJsonSchema } from "../src/index.ts";
 import { connectCapnp, serveCapnp } from "../src/node-capnp.ts";
 import { testCertificate } from "./webhook-receiver.ts";
@@ -18,7 +18,7 @@ test("core-ts serveCapnp and connectCapnp enforce TLS 1.3 and reject TLS 1.2", a
     description: "Ping over TLS 1.3.",
     audience: ["api"],
     output: z.object({ pong: z.boolean() }),
-    run: () => ok({ pong: true }),
+    run: () => verdict.positive({ pong: true }),
   });
   const app = defineApp({
     title: "Capnp TLS 1.3 test",

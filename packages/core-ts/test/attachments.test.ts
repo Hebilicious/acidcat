@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { z } from "zod";
 
-import { createSession, defineApp, defineCapability, fail, ok, streamWithLimits } from "../src/index.ts";
+import { createSession, defineApp, defineCapability, fail, verdict, streamWithLimits } from "../src/index.ts";
 import type { AttachmentStore, ToJsonSchema } from "../src/index.ts";
 
 const toJsonSchema: ToJsonSchema = (schema) => {
@@ -35,7 +35,7 @@ function makeApp() {
       }
       if (keep === true) await call.attachments.keep(file);
       else await call.attachments.release(file);
-      return ok({ name: opened.name, mediaType: opened.mediaType, size, sha256: hash.digest("hex") });
+      return verdict.positive({ name: opened.name, mediaType: opened.mediaType, size, sha256: hash.digest("hex") });
     },
   });
 
@@ -47,7 +47,7 @@ function makeApp() {
     output: z.object({ file: attachmentHandleSchema }),
     run: async ({ text }, call) => {
       const stored = await call.attachments.put({ name: "out.txt", mediaType: "text/plain", body: new TextEncoder().encode(text) });
-      return ok({ file: stored.handle });
+      return verdict.positive({ file: stored.handle });
     },
   });
 

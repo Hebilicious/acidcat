@@ -2,7 +2,7 @@ import { test } from "node:test";
 
 import { z } from "zod";
 
-import { createSession, defineApp, defineEvent, eventsFor, forwardEvent, forwardRest, ok } from "../src/index.ts";
+import { createSession, defineApp, defineEvent, eventsFor, forwardEvent, forwardRest, verdict } from "../src/index.ts";
 import type { EmptyInput, EventHandleOf, InputOf, Occurrence, PayloadOf, Provider } from "../src/index.ts";
 import { toJsonSchema } from "./sensors.ts";
 
@@ -66,7 +66,7 @@ test("EventHandleOf, InputOf and PayloadOf handle forwarded event declarations w
   type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
   const ping = { id: "probe.ping", description: "A ping.", audience: ["app"] } as const;
   const reading = { id: "probe.reading", description: "A reading.", audience: ["app"], input: z.object({ room: z.string() }), payload: z.object({ celsius: z.number() }) } as const;
-  const provider: Provider = { capabilities: async () => new Map(), invoke: async () => ok(null), subscribe: async () => (async function* () {})() };
+  const provider: Provider = { capabilities: async () => new Map(), invoke: async () => verdict.positive(null), subscribe: async () => (async function* () {})() };
   const forwardedPing = forwardEvent(ping, () => provider);
   const forwardedReading = forwardEvent(reading, () => provider);
 

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { z } from "zod";
 
 import { cliLayout } from "../src/cli-human.ts";
-import { cliAlias, cliFormat, defineApp, defineCapability, defineEvent, fail, ok, runCli } from "../src/index.ts";
+import { cliAlias, cliFormat, defineApp, defineCapability, defineEvent, fail, verdict, runCli } from "../src/index.ts";
 import type { CliForm, CliFormat, CliOutput, ToJsonSchema } from "../src/index.ts";
 
 const Probe = z.object({ name: z.string(), celsius: z.number() });
@@ -16,14 +16,14 @@ const read = defineCapability({
   input: z.object({ broken: z.boolean().optional() }),
   output: Probe,
   failures: { Broken },
-  run: ({ broken }) => (broken === true ? fail({ _tag: "Broken", part: "sensor" }) : ok({ name: "attic", celsius: 21 })),
+  run: ({ broken }) => (broken === true ? fail({ _tag: "Broken", part: "sensor" }) : verdict.positive({ name: "attic", celsius: 21 })),
 });
 
-const clock = defineCapability({ id: "probe.clock", description: "Read the clock of the probe.", audience: ["cli"], output: z.date(), run: () => ok(new Date(0)) });
+const clock = defineCapability({ id: "probe.clock", description: "Read the clock of the probe.", audience: ["cli"], output: z.date(), run: () => verdict.positive(new Date(0)) });
 
-const reset = defineCapability({ id: "probe.reset", description: "Reset the probe.", audience: ["cli"], run: () => ok(null) });
+const reset = defineCapability({ id: "probe.reset", description: "Reset the probe.", audience: ["cli"], run: () => verdict.positive(null) });
 
-const last = defineCapability({ id: "probe.last", description: "Give the last reading, or null.", audience: ["cli"], output: Probe.nullable(), run: () => ok(null) });
+const last = defineCapability({ id: "probe.last", description: "Give the last reading, or null.", audience: ["cli"], output: Probe.nullable(), run: () => verdict.positive(null) });
 
 const report = defineCapability({
   id: "probe.report",
@@ -31,10 +31,10 @@ const report = defineCapability({
   audience: ["cli"],
   input: z.object({ text: z.string() }),
   output: z.string().meta({ contentMediaType: "text/plain" }),
-  run: ({ text }) => ok(text),
+  run: ({ text }) => verdict.positive(text),
 });
 
-const quote = defineCapability({ id: "probe.quote", description: "Give the text.", audience: ["cli"], input: z.object({ text: z.string() }), output: z.string(), run: ({ text }) => ok(text) });
+const quote = defineCapability({ id: "probe.quote", description: "Give the text.", audience: ["cli"], input: z.object({ text: z.string() }), output: z.string(), run: ({ text }) => verdict.positive(text) });
 
 const tick = defineEvent({
   id: "probe.tick",

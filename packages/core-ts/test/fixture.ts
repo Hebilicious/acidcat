@@ -1,7 +1,7 @@
 import { checkReport } from "../../../test-support/check-report.ts";
 import { z } from "zod";
 
-import { AVAILABLE, callFailure, capabilitiesFor, defineApp, defineCapability, eventsFor, fail, forwardCapability, forwardEvent, verdict, ok, refuse, unavailable, whereMatches } from "../src/index.ts";
+import { AVAILABLE, callFailure, capabilitiesFor, defineApp, defineCapability, eventsFor, fail, forwardCapability, forwardEvent, verdict, refuse, unavailable, whereMatches } from "../src/index.ts";
 import type { App, Availability, Observable, Provider, Refusal } from "../src/index.ts";
 
 export class Switch implements Observable<Availability> {
@@ -340,7 +340,7 @@ export const fixture = defineApp<Context>({
       output: Text,
       run: (input, { context }) => {
         context.starts.echo += 1;
-        return ok(input);
+        return verdict.positive(input);
       },
     }),
     defineCapability({
@@ -374,7 +374,7 @@ export const fixture = defineApp<Context>({
       output: Key,
       run: async ({ key, marker }, { signal, context }) => {
         await context.holds.hold(key, marker, signal);
-        return ok({ key });
+        return verdict.positive({ key });
       },
     }),
     capability({
@@ -386,7 +386,7 @@ export const fixture = defineApp<Context>({
       output: Key,
       run: async ({ key }, { signal, context }) => {
         await context.holds.hold(key, undefined, signal);
-        return ok({ key });
+        return verdict.positive({ key });
       },
     }),
     capability({
@@ -395,7 +395,7 @@ export const fixture = defineApp<Context>({
       audience: everywhere,
       readOnly: true,
       output: Keys,
-      run: (_, { context }) => ok({ keys: context.holds.held() }),
+      run: (_, { context }) => verdict.positive({ keys: context.holds.held() }),
     }),
     capability({
       id: "fixture.release",
@@ -404,14 +404,14 @@ export const fixture = defineApp<Context>({
       input: Key,
       run: ({ key }, { context }) => {
         context.holds.release(key);
-        return ok(null);
+        return verdict.positive(null);
       },
     }),
     defineCapability({
       id: "fixture.hidden",
       description: "Only the app target can use this capability.",
       audience: ["app"],
-      run: () => ok(null),
+      run: () => verdict.positive(null),
     }),
     capability({
       id: "fixture.toggle",
@@ -419,7 +419,7 @@ export const fixture = defineApp<Context>({
       audience: everywhere,
       input: z.object({}),
       availability: (context) => context.switch,
-      run: () => ok(null),
+      run: () => verdict.positive(null),
     }),
     capability({
       id: "fixture.switch.set",
@@ -431,7 +431,7 @@ export const fixture = defineApp<Context>({
       state: { schema: z.object({ on: z.boolean() }), source: (context) => context.switch.state },
       run: ({ on }, { context }) => {
         context.switch.set(on);
-        return ok(null);
+        return verdict.positive(null);
       },
     }),
     defineCapability({
@@ -440,7 +440,7 @@ export const fixture = defineApp<Context>({
       audience: ["cli"],
       input: Flags,
       output: Flags,
-      run: (input) => ok(input),
+      run: (input) => verdict.positive(input),
     }),
     defineCapability({
       id: "fixture.note",
@@ -449,7 +449,7 @@ export const fixture = defineApp<Context>({
       inputPropertyAudience: { loud: ["cli"] },
       input: Note.describe("The note."),
       output: Note,
-      run: (input) => ok(input),
+      run: (input) => verdict.positive(input),
     }),
     defineCapability({
       id: "fixture.raw",
@@ -457,7 +457,7 @@ export const fixture = defineApp<Context>({
       audience: ["cli"],
       input: z.record(z.string(), z.unknown()),
       output: z.record(z.string(), z.unknown()),
-      run: (input) => ok(input),
+      run: (input) => verdict.positive(input),
     }),
     defineCapability({
       id: "fixture.document",
@@ -466,7 +466,7 @@ export const fixture = defineApp<Context>({
       readOnly: true,
       input: Text,
       output: z.string().meta({ contentMediaType: "text/plain" }),
-      run: ({ text }) => ok(text),
+      run: ({ text }) => verdict.positive(text),
     }),
     defineCapability({
       id: "fixture.read",
@@ -475,7 +475,7 @@ export const fixture = defineApp<Context>({
       readOnly: true,
       input: Reading,
       output: Reading,
-      run: (input) => ok(input),
+      run: (input) => verdict.positive(input),
     }),
     defineCapability({
       id: "fixture.pages",
@@ -484,7 +484,7 @@ export const fixture = defineApp<Context>({
       readOnly: true,
       input: Pages,
       output: Page,
-      run: (input) => ok(page(input)),
+      run: (input) => verdict.positive(page(input)),
     }),
     capability({
       id: "fixture.signal",
@@ -494,7 +494,7 @@ export const fixture = defineApp<Context>({
       idempotent: false,
       input: Watched,
       output: z.object({ delivered: z.number().int() }),
-      run: ({ key, value }, { context }) => ok({ delivered: context.watchers.signal(key, value) }),
+      run: ({ key, value }, { context }) => verdict.positive({ delivered: context.watchers.signal(key, value) }),
     }),
     capability({
       id: "fixture.watching",
@@ -502,7 +502,7 @@ export const fixture = defineApp<Context>({
       audience: everywhere,
       readOnly: true,
       output: Keys,
-      run: (_, { context }) => ok({ keys: context.watchers.watching() }),
+      run: (_, { context }) => verdict.positive({ keys: context.watchers.watching() }),
     }),
     capability({
       id: "fixture.attachment.inspect",
@@ -517,7 +517,7 @@ export const fixture = defineApp<Context>({
         if (attachment === undefined) return fail({ _tag: "AttachmentUnavailable" });
         const bytes = new Uint8Array(await new Response(attachment.body).arrayBuffer());
         if (keep === true) await attachments.keep(file);
-        return ok({ name: attachment.name, mediaType: attachment.mediaType, size: bytes.byteLength, sha256: attachment.sha256 ?? "" });
+        return verdict.positive({ name: attachment.name, mediaType: attachment.mediaType, size: bytes.byteLength, sha256: attachment.sha256 ?? "" });
       },
     }),
     capability({
@@ -533,7 +533,7 @@ export const fixture = defineApp<Context>({
           body: new TextEncoder().encode(text),
           signal,
         });
-        return ok({ file: meta.handle });
+        return verdict.positive({ file: meta.handle });
       },
     }),
     capability({
@@ -542,7 +542,7 @@ export const fixture = defineApp<Context>({
       audience: everywhere,
       readOnly: true,
       output: StartsOutput,
-      run: (_, { context }) => ok({ echo: context.starts.echo, ticks: context.starts.ticks }),
+      run: (_, { context }) => verdict.positive({ echo: context.starts.echo, ticks: context.starts.ticks }),
     }),
     defineCapability({
       id: "fixture.repeat",
@@ -550,7 +550,7 @@ export const fixture = defineApp<Context>({
       audience: ["cli"],
       input: Repeat,
       output: Repeat,
-      run: (input) => ok(input),
+      run: (input) => verdict.positive(input),
     }),
   ],
   events: [
@@ -655,7 +655,7 @@ export const contextFixture: App<RequestContext> = defineApp<RequestContext>({
       readOnly: true,
       output: ContextOutput,
       run: (_input, { context, target }) =>
-        ok({
+        verdict.positive({
           caller: context.caller,
           target,
           acquired: context.contextCounts.acquired,

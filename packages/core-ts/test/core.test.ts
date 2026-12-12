@@ -6,7 +6,7 @@ import conformanceFixture from "@acid-cat/cli/conformance/fixture.acidcat.json" 
 import { isJsonObject } from "@acid-cat/spec-ts";
 import { z } from "zod";
 
-import { AVAILABLE, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, fail, httpHandler, installWebMcp, mcpHandler, ok, renderCatalog, runCli } from "../src/index.ts";
+import { AVAILABLE, catalogOf, cliAlias, cliAliasDefault, createSession, defineApp, defineCapability, fail, httpHandler, installWebMcp, mcpHandler, verdict, renderCatalog, runCli } from "../src/index.ts";
 import type { App, CliAlias, CliOptions, ModelContextTool } from "../src/index.ts";
 import { Holds, options, readJson, Starts, Switch, toJsonSchema, Watchers } from "./fixture.ts";
 import { fixture } from "./fixture-skills.ts";
@@ -40,7 +40,7 @@ test("an input that is a union of objects is an object schema, and the catalog c
         description: "Find a record by name or by id.",
         audience: ["mcp"],
         input: z.union([z.object({ name: z.string() }), ById]),
-        run: () => ok(null),
+        run: () => verdict.positive(null),
       }),
     ],
   });
@@ -60,7 +60,7 @@ test("a call of a capability that finishes after a cancellation, cancelled throu
     run: async (_input, { signal }) => {
       serving();
       if (!signal.aborted) await new Promise((resolve) => signal.addEventListener("abort", resolve));
-      return ok({ closed: true });
+      return verdict.positive({ closed: true });
     },
   });
   await using session = createSession(defineApp({ targets: { typescript: { surfaces: ["typescript"] } }, capabilities: [serve] }), { target: "typescript", toJsonSchema, context: {} });
@@ -88,7 +88,7 @@ test("an input schema that throws is internal, with no internal data, and the ca
         input: z.object({ n: z.number() }).refine(() => {
           throw new Error("secret");
         }),
-        run: () => ok(null),
+        run: () => verdict.positive(null),
       }),
     ],
   });
@@ -117,7 +117,7 @@ test("an abort during input validation cancels the call, and the provider does n
         }),
         run: () => {
           runs += 1;
-          return ok(null);
+          return verdict.positive(null);
         },
       }),
     ],
@@ -152,7 +152,7 @@ test("an abort while the session reads the availability cancels the call", async
         }),
         run: (_input, { signal }) => {
           abortedInRun = signal.aborted;
-          return ok(null);
+          return verdict.positive(null);
         },
       }),
     ],
@@ -314,7 +314,7 @@ test("the command line calls a page output once for each page that --limit needs
           limits.push(limit);
           if (cursor === refuse) return fail({ _tag: "Busy" });
           const last = Number(cursor) + limit;
-          return ok({ items: Array.from({ length: limit }, (_, index) => last - limit + index + 1), nextCursor: String(last) });
+          return verdict.positive({ items: Array.from({ length: limit }, (_, index) => last - limit + index + 1), nextCursor: String(last) });
         },
       }),
     ],
@@ -346,7 +346,7 @@ test("a repeated flag with a $ref enum item parses its value and shows the enum 
         audience: ["cli"],
         input: z.object({ days: z.array(Day), hours: z.array(z.number().int()).optional() }),
         output: z.object({ days: z.array(Day), hours: z.array(z.number().int()).optional() }),
-        run: (input) => ok(input),
+        run: (input) => verdict.positive(input),
       }),
     ],
   });
@@ -364,7 +364,7 @@ test("the help gives the description of the options, else the description of the
 });
 
 test("the path of a capability must not start with a generic command", async () => {
-  const watchCapability = defineApp({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [defineCapability({ id: "watch.start", description: "Start.", audience: ["cli"], run: () => ok(null) })] });
+  const watchCapability = defineApp({ targets: { cli: { surfaces: ["cli"] } }, capabilities: [defineCapability({ id: "watch.start", description: "Start.", audience: ["cli"], run: () => verdict.positive(null) })] });
   await assert.rejects(commandLine(watchCapability, { name: "probe", version: "0.0.0", ...options() }, "list"), /watch start/);
 });
 
@@ -389,7 +389,7 @@ test("a flag is a property of the input itself, not a name that every object inh
         output: Name,
         run: (input) => {
           calls.push(input);
-          return ok(input);
+          return verdict.positive(input);
         },
       }),
     ],
@@ -407,7 +407,7 @@ test("the command line stops when it starts if an alias breaks a rule", async ()
   const app = (aliases: { readonly [name: string]: unknown }) =>
     defineApp<Context>({
       targets: { cli: { surfaces: ["cli"], options: { cli: { aliases } } } },
-      capabilities: [defineCapability({ id: "probe.ping", description: "Ping.", audience: ["cli"], run: () => ok(null) })],
+      capabilities: [defineCapability({ id: "probe.ping", description: "Ping.", audience: ["cli"], run: () => verdict.positive(null) })],
     });
   const run = (aliases: { readonly [name: string]: unknown }) => commandLine(app(aliases), { name: "probe", version: "0.0.0", ...options() }, "list");
   await assert.rejects(run({ list: { capability: "probe.ping" } }), /the alias list has the name of a command/);
@@ -418,7 +418,7 @@ test("the command line stops when it starts if an alias breaks a rule", async ()
 });
 
 test("cliAlias writes options.cli, with one default command alias at most", () => {
-  const ping = defineCapability({ id: "probe.ping", description: "Ping.", audience: ["cli"], run: () => ok(null) });
+  const ping = defineCapability({ id: "probe.ping", description: "Ping.", audience: ["cli"], run: () => verdict.positive(null) });
   const write = (aliases: Record<string, CliAlias>) =>
     catalogOf(defineApp({ targets: { cli: { surfaces: ["cli"], cli: { aliases } } }, capabilities: [ping] }), { toJsonSchema }).targets.cli?.options;
   assert.deepEqual(write({ ping: cliAliasDefault(ping), "--ping": cliAlias(ping) }), {
@@ -429,7 +429,7 @@ test("cliAlias writes options.cli, with one default command alias at most", () =
 });
 
 test("the command line stops when it starts if the path of a capability is the start of the path of another", async () => {
-  const probe = (id: string) => defineCapability({ id, description: "A probe.", audience: ["cli"], run: () => ok(null) });
+  const probe = (id: string) => defineCapability({ id, description: "A probe.", audience: ["cli"], run: () => verdict.positive(null) });
   const app = (...ids: string[]) => defineApp<Context>({ targets: { cli: { surfaces: ["cli"] } }, capabilities: ids.map(probe) });
   const run = (...ids: string[]) => commandLine(app(...ids), { name: "probe", version: "0.0.0", ...options() }, "list");
   await assert.rejects(run("aircon.status", "aircon.status.get"), {

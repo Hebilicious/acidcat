@@ -1,4 +1,4 @@
-import { CallFailureError, ok } from "@acid-cat/core-ts";
+import { CallFailureError, verdict } from "@acid-cat/core-ts";
 import type { FailureOf, Result, Session } from "@acid-cat/core-ts";
 import { HTTP_STATUS } from "@acid-cat/spec-ts";
 import { Elysia, sse } from "elysia";
@@ -26,7 +26,7 @@ const Settings = z.object({
 type ChangeFailure = FailureOf<{ Offline: FailureOffline; PoweredOff: FailurePoweredOff }>;
 
 async function change(session: Session<Context>, { power, mode, fan, targetCelsius }: z.infer<typeof Settings>) {
-  let result: Result<null, ChangeFailure> = ok(null);
+  let result: Result<null, ChangeFailure> = verdict.positive(null);
   if (result.ok && power !== undefined) result = await session.call(powerSet, { on: power });
   if (result.ok && mode !== undefined) result = await session.call(modeSet, { mode });
   if (result.ok && fan !== undefined) result = await session.call(fanSet, { speed: fan });
