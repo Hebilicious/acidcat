@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.14.1](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.14.0...packages/core-go/v0.14.1) (2026-12-12)
+
+
+### Performance Improvements
+
+* **capnp:** return typed outcomes directly and batch queued events ([#479](https://github.com/Hebilicious/acidcat/issues/479)) ([67d8b69](https://github.com/Hebilicious/acidcat/commit/67d8b69f39016b7c00d80632cde4e1d98318b941))
+* **core-go:** reuse HTTP connections across requests ([#478](https://github.com/Hebilicious/acidcat/issues/478)) ([40ec2cc](https://github.com/Hebilicious/acidcat/commit/40ec2cc5bac25ba262d9b1baa912086af919f161))
+
 ## [0.14.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.13.0...packages/core-go/v0.14.0) (2026-12-12)
 
 
