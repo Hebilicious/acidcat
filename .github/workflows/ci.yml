@@ -70,7 +70,7 @@ jobs:
           tools: "pkl rust go"
           cache-key: pkl-rust-go
           save-pnpm-store: "true"
-      - run: moon run check lint conflict-markers commit-message npm-packages go-modules typecheck ci-verify
+      - run: moon run check lint conflict-markers commit-message npm-packages go-modules typecheck ci-verify benchmarks:typecheck
 
   npm:
     name: TS libraries & npm packaging
@@ -135,6 +135,7 @@ jobs:
           rust-shared-key: cli-generate
           go-cache: "true"
       - run: moon run cli:test cli:typecheck core-suite:generate-conform core-suite:capnp-interop
+      - run: moon run benchmarks:cores -- --capnp
 
   core-suite-self:
     name: Core-suite self-tests ${{ matrix.shard }}
