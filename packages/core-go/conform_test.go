@@ -247,6 +247,7 @@ func TestConformMCPOverStdio(t *testing.T) {
 
 func TestConformHTTP(t *testing.T) {
 	server := startFixtureServer(t, "--allowed-origin", conformAllowedOrigin)
+	assertConforms(t, []string{"--cors-credentials", server.url, "--allowed-origin", conformAllowedOrigin}, 2)
 	assertConforms(t, []string{"--http", server.url + "/api", "--allowed-origin", conformAllowedOrigin}, 20)
 	assertCoreSuite(t, []string{
 		"--context-http", server.url + "/context-api",

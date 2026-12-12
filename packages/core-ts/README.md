@@ -8,6 +8,10 @@ Use it if you want AcidCat without Effect. A capability is an async function, an
 pnpm add @acid-cat/core-ts
 ```
 
+## Browser credentials
+
+Pass `cors: { credentials: true, exposeHeaders: ["X-Request-Id"] }` in the HTTP or MCP server options. Allow only trusted origins. Enable credentials for browser requests that use cookies. Set the exposed header names to the ones the page reads. If you omit the list, the server exposes the standard AcidCat headers with credentials and `*` without them.
+
 ## OAuth discovery
 
 Set `oauth: { resource, authorizationServers }` on the MCP HTTP surface. Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-known/oauth-protected-resource` and that path followed by the resource path to the same MCP handler. Check credentials in the request context. The handler serves public metadata and adds a Bearer challenge to 401 responses. It gets scopes from catalog access.
@@ -371,7 +375,7 @@ const server = await serve({ "/mcp": mcp, "/": http }, { port: 3000 });
 console.log(server.url); // http://127.0.0.1:3000
 ```
 
-- `allowedOrigins` of `mcpHandler` and `httpHandler` accepts a list of origins or a predicate `(origin, request) => boolean`. When configured, both handlers answer `OPTIONS` preflight requests from an allowed origin with 204 and `Access-Control-*` / `Vary` headers (echoing valid `Access-Control-Request-Headers` tokens before authentication), emit `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers: *`, and `Vary: Origin` on responses for allowed origins, and reject disallowed origins with 403. A request with no `Origin` header is accepted. The default is no origin.
+- `allowedOrigins` of `mcpHandler` and `httpHandler` accepts a list of origins or a predicate `(origin, request) => boolean`. When configured, both handlers answer `OPTIONS` preflight requests from an allowed origin with 204 and `Access-Control-*` / `Vary` headers (echoing valid `Access-Control-Request-Headers` tokens before authentication), emit `Access-Control-Allow-Origin`, `Access-Control-Expose-Headers`, and `Vary: Origin` on responses for allowed origins, and reject disallowed origins with 403. A request with no `Origin` header is accepted. The default is no origin.
 - `closing` of `mcpHandler` and `httpHandler` takes an `AbortSignal` for embedded runtimes. When it aborts, open SSE, WebSocket, and `events/stream` subscriptions end as complete.
 
 Set `principal: (_, context) => context.userId` for MCP and `attachments.owner` to the same function for HTTP. Both callbacks receive the request and its resolved context. MCP resolves the principal at most once per request and uses it as the attachment owner.

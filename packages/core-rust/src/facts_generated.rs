@@ -160,6 +160,8 @@ pub(crate) const MCP_SERVER_CARD_CORS_HEADERS: [(&str, &str); 4] = [
     ),
     ("Access-Control-Expose-Headers", "ETag"),
 ];
+pub(crate) const CORS_CREDENTIAL_HEADERS: &str =
+    "Content-Disposition, ETag, Retry-After, WWW-Authenticate, X-Attachment-SHA256, X-Request-Id";
 pub(crate) const CORS_EXPOSE_HEADERS: &str = "*";
 pub(crate) const HTTP_CORS_ALLOW_METHODS: &str = "GET, POST";
 pub(crate) const HTTP_CORS_DEFAULT_ALLOW_HEADERS: &str =

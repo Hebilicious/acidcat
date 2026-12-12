@@ -1,10 +1,11 @@
 import { createSession, httpHandler, memoryAttachmentStore } from "@acid-cat/core-ts";
-import type { AttachmentStore, Session } from "@acid-cat/core-ts";
+import type { AttachmentStore, HttpSettings, Session } from "@acid-cat/core-ts";
 
 import { aircon, attachmentOwner } from "../core-ts/aircon.ts";
 import type { Context, Unit } from "../core-ts/aircon.ts";
 
 export interface ApiOptions {
+  readonly cors?: HttpSettings["cors"];
   readonly unit: Unit;
   readonly allowedOrigins?: readonly string[] | undefined;
   readonly adminToken?: string | undefined;
@@ -39,6 +40,7 @@ export const httpSurface = (options: ApiOptions, base: string) => {
     options.unit.powerLimit = options.powerLimit;
   }
   return httpHandler(aircon, {
+    cors: options.cors,
     allowedOrigins: options.allowedOrigins ?? [],
     createContext: (request): Context => {
       const auth = request.headers.get("Authorization") ?? "";

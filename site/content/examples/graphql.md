@@ -20,3 +20,7 @@ Follow the changes in one terminal, and change the unit in another:
 <ExampleBlock section="Run an API" match="3000/graphql" />
 
 <CodeExplorer open="apis/graphql.ts" />
+
+## Browser credentials
+
+Pass `cors: { credentials: true, exposeHeaders: ["X-Request-Id"] }` with `allowedOrigins` to the API. The browser can then send cookies and read the request ID on the AcidCat surface.

@@ -244,11 +244,44 @@ fn merge_vary(headers: &mut HeaderMap, additions: &[&str]) {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Cors {
+    pub credentials: bool,
+    pub expose_headers: Vec<String>,
+}
+
+impl Cors {
+    fn apply(&self, headers: &mut HeaderMap) {
+        let fallback = if self.credentials {
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+                HeaderValue::from_static("true"),
+            );
+            crate::facts_generated::CORS_CREDENTIAL_HEADERS
+        } else {
+            crate::facts_generated::CORS_EXPOSE_HEADERS
+        };
+        let names = self
+            .expose_headers
+            .iter()
+            .map(String::as_str)
+            .filter(|name| *name != "*" && is_http_token(name))
+            .collect::<Vec<_>>();
+        let value = if names.is_empty() {
+            HeaderValue::from_static(fallback)
+        } else {
+            HeaderValue::from_str(&names.join(", ")).expect("header name tokens")
+        };
+        headers.insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, value);
+    }
+}
+
 pub(crate) fn cors_preflight<B>(
     request: &Request<B>,
     allowed_origins: &[String],
     allow_methods: &'static str,
     default_allow_headers: &'static str,
+    cors: &Cors,
 ) -> Option<Response<ResponseBody>> {
     if request.method() != Method::OPTIONS {
         return None;
@@ -285,10 +318,7 @@ pub(crate) fn cors_preflight<B>(
     if let Ok(value) = HeaderValue::from_str(&allow_headers) {
         headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, value);
     }
-    headers.insert(
-        header::ACCESS_CONTROL_EXPOSE_HEADERS,
-        HeaderValue::from_static(crate::facts_generated::CORS_EXPOSE_HEADERS),
-    );
+    cors.apply(headers);
     headers.insert(
         header::VARY,
         HeaderValue::from_static("Origin, Access-Control-Request-Headers"),
@@ -300,6 +330,7 @@ pub(crate) fn apply_cors_headers(
     response: &mut Response<ResponseBody>,
     origin: &RequestOrigin,
     allowed_origins: &[String],
+    cors: &Cors,
 ) {
     if allowed_origins.is_empty() {
         return;
@@ -316,10 +347,7 @@ pub(crate) fn apply_cors_headers(
             }
             let headers = response.headers_mut();
             headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
-            headers.insert(
-                header::ACCESS_CONTROL_EXPOSE_HEADERS,
-                HeaderValue::from_static(crate::facts_generated::CORS_EXPOSE_HEADERS),
-            );
+            cors.apply(headers);
         }
     }
     merge_vary(response.headers_mut(), &["Origin"]);

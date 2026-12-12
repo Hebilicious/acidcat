@@ -6,6 +6,10 @@ Conformance is a test from outside. It uses the catalog and the behavior of each
 
 `acid-cat check` tests a catalog. `acid-cat conform` tests a provider and its surfaces. Both come from [`@acid-cat/cli`](../packages/cli/README.md).
 
+## Credentialed CORS
+
+Use `--cors-credentials <base> --allowed-origin <origin>`. Enable credentials on `/context-api` with the default header list and on `/context-mcp` with `WWW-Authenticate, X-Request-Id`. The checks cover preflight, authentication refusals and disallowed origins.
+
 ## Catalog
 
 A catalog conforms if:

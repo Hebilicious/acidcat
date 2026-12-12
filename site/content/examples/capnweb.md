@@ -20,3 +20,7 @@ A client:
 <ExampleBlock section="Run an API" language="ts" />
 
 <CodeExplorer open="apis/capnweb.ts" />
+
+## Browser credentials
+
+Pass `cors: { credentials: true, exposeHeaders: ["X-Request-Id"] }` with `allowedOrigins` to the API. The browser can then send cookies and read the request ID on the AcidCat surface.

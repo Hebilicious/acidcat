@@ -14,6 +14,10 @@ The package is in the npm group of `linked-versions` in [`release-please-config.
 
 `moon run npm-install` installs the packed npm packages into a new project, and fails when an installed file names this package, or when a file cannot be imported or type-checked there.
 
+## Browser credentials
+
+The HTTP and MCP handlers use `CorsOptions` for preflight and actual responses. Allow only trusted origins. Enable credentials for browser requests that use cookies. Set the exposed header names to the ones the page reads. If you omit the list, the server exposes the standard AcidCat headers with credentials and `*` without them.
+
 ## OAuth discovery
 
 The two TypeScript cores share the MCP metadata handler and challenge builder in `mcp-oauth`.

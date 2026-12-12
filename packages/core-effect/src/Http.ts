@@ -1,3 +1,4 @@
+import type { CorsOptions } from "@acid-cat/shared-ts/remote";
 import { DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { handleAttachmentDelete, handleAttachmentRead, handleAttachmentUpload, matchAttachmentRoute, screenAttachmentRequest } from "@acid-cat/shared-ts/http-attachments";
@@ -43,6 +44,7 @@ export interface AttachmentsOptions<R = never> {
 export interface Options<R = never> {
   /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
   readonly allowedOrigins?: AllowedOrigins | undefined;
+  readonly cors?: CorsOptions | undefined;
   /** The target that the API serves. The default is `"api"`. */
   readonly target?: string | undefined;
   /**
@@ -152,7 +154,7 @@ function webHandler<R, E, RO>(app: App.App<R>, layer: Layer.Layer<R | RO, E, Inc
 
   const handleRequest = async (request: Request): Promise<Response> => {
     if (isHttpWsUpgrade(request)) return ws.handleUpgrade(request);
-    const preflight = corsPreflight("http", request, options.allowedOrigins, { attachments: attachmentStore !== undefined });
+    const preflight = corsPreflight("http", request, options, { attachments: attachmentStore !== undefined });
     if (preflight !== undefined) return preflight;
     const url = new URL(request.url);
     const path = pathUnder(url.pathname, options.base ?? "");
@@ -166,14 +168,14 @@ function webHandler<R, E, RO>(app: App.App<R>, layer: Layer.Layer<R | RO, E, Inc
         screened !== undefined
           ? screened
           : await answer(request, (scope) => answerAttachment(request, attachmentRoute, attachmentStore, options, scope));
-      return withCorsHeaders(request, options.allowedOrigins, response);
+      return withCorsHeaders(request, options, response);
     }
     const body = await admitted("http", request, options);
     const response =
       body instanceof Response
         ? body
         : await answer(request, (scope) => respond(app, request, body.text, options, scope, attachmentStore));
-    return withCorsHeaders(request, options.allowedOrigins, response);
+    return withCorsHeaders(request, options, response);
   };
 
   return Object.assign(handleRequest, { screenWebSocket: ws.screenWebSocket, webSocket: ws.serve });
@@ -287,7 +289,7 @@ const openWsSession = <R, RO = never>(app: App.App<R>, options: Options<RO>, rel
  */
 export const handle = <R, RO = never>(app: App.App<R>, request: Request, options: Options<RO>): Effect.Effect<Response, never, R | RO> => {
   const attachmentStore = options.attachments?.store;
-  const preflight = corsPreflight("http", request, options.allowedOrigins, { attachments: attachmentStore !== undefined });
+  const preflight = corsPreflight("http", request, options, { attachments: attachmentStore !== undefined });
   if (preflight !== undefined) return Effect.succeed(preflight);
   const url = new URL(request.url);
   const path = pathUnder(url.pathname, options.base ?? "");
@@ -301,12 +303,12 @@ export const handle = <R, RO = never>(app: App.App<R>, request: Request, options
       screened !== undefined
         ? Effect.succeed(screened)
         : Effect.flatMap(Scope.make(), (scope) => answerAttachment(request, attachmentRoute, attachmentStore, options, scope));
-    return result.pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, response)));
+    return result.pipe(Effect.map((response) => withCorsHeaders(request, options, response)));
   }
   return Effect.flatMap(
     Effect.promise(() => admitted("http", request, options)),
     (body) => (body instanceof Response ? Effect.succeed(body) : Effect.flatMap(Scope.make(), (scope) => respond(app, request, body.text, options, scope, attachmentStore))),
-  ).pipe(Effect.map((response) => withCorsHeaders(request, options.allowedOrigins, response)));
+  ).pipe(Effect.map((response) => withCorsHeaders(request, options, response)));
 };
 
 const ownerOf = <RO>(request: Request, options: Options<RO>): Effect.Effect<string, never, RO> =>

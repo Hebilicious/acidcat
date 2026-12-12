@@ -1,4 +1,4 @@
-import { CORS_EXPOSE_HEADERS } from "@acid-cat/spec-ts";
+import { CORS_CREDENTIAL_HEADERS, CORS_EXPOSE_HEADERS } from "@acid-cat/spec-ts";
 
 import { expect, expectEqual, FORBIDDEN_ORIGIN } from "./check.ts";
 import type { Checks } from "./check.ts";
@@ -84,6 +84,7 @@ export async function checkCors(checks: Checks, options: CorsCheckOptions): Prom
     expectEqual(response.headers.get("Access-Control-Allow-Methods"), options.allowMethods, "Access-Control-Allow-Methods");
     expectEqual(response.headers.get("Access-Control-Allow-Headers"), options.requestedHeaders, "Access-Control-Allow-Headers");
     expectEqual(response.headers.get("Access-Control-Expose-Headers"), CORS_EXPOSE_HEADERS, "Access-Control-Expose-Headers");
+    expectEqual(response.headers.get("Access-Control-Allow-Credentials"), null, "default credentials");
     expectVaryIncludes(response, ["Origin", "Access-Control-Request-Headers"], "preflight");
   });
 
@@ -109,6 +110,7 @@ export async function checkCors(checks: Checks, options: CorsCheckOptions): Prom
         expectEqual(response.status, entry.status, `status of ${entry.name}`);
         expectEqual(response.headers.get("Access-Control-Allow-Origin"), allowedOrigin, `Access-Control-Allow-Origin of ${entry.name}`);
         expectEqual(response.headers.get("Access-Control-Expose-Headers"), CORS_EXPOSE_HEADERS, `Access-Control-Expose-Headers of ${entry.name}`);
+        expectEqual(response.headers.get("Access-Control-Allow-Credentials"), null, "default credentials");
         expectVaryIncludes(response, ["Origin"], entry.name);
       } finally {
         await response.body?.cancel();
@@ -125,4 +127,29 @@ export async function checkCors(checks: Checks, options: CorsCheckOptions): Prom
       await response.body?.cancel();
     }
   });
+}
+
+export async function checkCredentials(checks: Checks, base: string, origin: string | undefined) {
+  for (const [path, exposed] of [["/context-api/capabilities/fixture.context", CORS_CREDENTIAL_HEADERS], ["/context-mcp", "WWW-Authenticate, X-Request-Id"]] as const) {
+    await checks.run(`credentialed preflight and refusal at ${path} expose explicit headers`, "spec/surfaces/README.md#remote-surfaces", async (signal) => {
+      expect(origin !== undefined, "give --allowed-origin for --cors-credentials");
+      for (const method of ["OPTIONS", "POST"]) {
+        const response = await fetch(new URL(path, base), {
+          method, signal,
+          headers: { Origin: origin, "Content-Type": "application/json", "Access-Control-Request-Method": "POST" },
+          ...(method === "POST" ? { body: JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 1 }) } : {}),
+        });
+        await response.body?.cancel();
+        expectEqual(response.status, method === "OPTIONS" ? 204 : 401, method);
+        expectEqual(response.headers.get("Access-Control-Allow-Origin"), origin, method);
+        expectEqual(response.headers.get("Access-Control-Allow-Credentials"), "true", method);
+        expectEqual(response.headers.get("Access-Control-Expose-Headers"), exposed, method);
+        expectVaryIncludes(response, ["Origin"], method);
+      }
+      const refused = await fetch(new URL(path, base), { method: "OPTIONS", headers: { Origin: FORBIDDEN_ORIGIN }, signal });
+      await refused.body?.cancel();
+      expectEqual(refused.status, 403, "disallowed origin");
+      expectEqual(refused.headers.get("Access-Control-Allow-Credentials"), null, "disallowed credentials");
+    });
+  }
 }

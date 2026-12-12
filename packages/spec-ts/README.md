@@ -20,6 +20,10 @@ for (const outcome of outcomes) {
 }
 ```
 
+## Browser credentials
+
+`CORS_CREDENTIAL_HEADERS` lists the default exposed headers for credentialed CORS requests.
+
 ## OAuth discovery
 
 `MCP_OAUTH_PATH` gives the well-known path prefix for MCP protected resource metadata.

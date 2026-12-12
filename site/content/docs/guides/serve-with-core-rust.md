@@ -16,6 +16,10 @@ Each input, value, failure and payload is a Rust type that derives `serde` and `
 
 The Rust core has no WebMCP surface, because WebMCP runs in a web page. Rust code in the same process opens a `Session` with `Session::open(&app, target, context)`, which serves the Rust surface.
 
+## Browser credentials
+
+Pass `cors: remote::Cors { credentials: true, expose_headers: vec!["X-Request-Id".into()] }` in the HTTP or MCP server options. Allow only trusted origins. Enable credentials for browser requests that use cookies. Set the exposed header names to the ones the page reads. If you omit the list, the server exposes the standard AcidCat headers with credentials and `*` without them.
+
 ## OAuth discovery
 
 Set `McpOptions.oauth` to `Some(OAuth { resource, authorization_servers })` on the MCP HTTP surface. Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-known/oauth-protected-resource` and that path followed by the resource path to the same MCP handler. Check credentials in the request context. The handler serves public metadata and adds a Bearer challenge to 401 responses. It gets scopes from catalog access.

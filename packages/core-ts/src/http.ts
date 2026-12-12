@@ -1,3 +1,4 @@
+import type { CorsOptions } from "@acid-cat/shared-ts/remote";
 import { DEFAULT_ATTACHMENT_OWNER, memoryAttachmentStore } from "@acid-cat/shared-ts/attachments";
 import type { AttachmentStore } from "@acid-cat/shared-ts/attachments";
 import { handleAttachmentDelete, handleAttachmentRead, handleAttachmentUpload, matchAttachmentRoute, screenAttachmentRequest } from "@acid-cat/shared-ts/http-attachments";
@@ -48,6 +49,7 @@ export interface HttpAttachmentsOptions<Context = unknown> {
 export interface HttpSettings<Context = unknown> {
   /** The origins that can call the API. A request with no `Origin` header is accepted. The default is no origin. */
   readonly allowedOrigins?: AllowedOrigins | undefined;
+  readonly cors?: CorsOptions | undefined;
   readonly toJsonSchema?: ToJsonSchema | undefined;
   /** The target that the API serves. The default is `"api"`. */
   readonly target?: string | undefined;
@@ -219,9 +221,9 @@ export function httpHandler<Context>(
 
   const handle = async (request: Request): Promise<Response> => {
     if (isHttpWsUpgrade(request)) return ws.handleUpgrade(request);
-    const preflight = corsPreflight("http", request, resolved.allowedOrigins, { attachments: attachmentStore !== undefined });
+    const preflight = corsPreflight("http", request, resolved, { attachments: attachmentStore !== undefined });
     if (preflight !== undefined) return preflight;
-    return withCorsHeaders(request, resolved.allowedOrigins, await handleHttp(request));
+    return withCorsHeaders(request, resolved, await handleHttp(request));
   };
 
   return Object.assign(handle, { screenWebSocket: ws.screenWebSocket, webSocket: ws.serve });

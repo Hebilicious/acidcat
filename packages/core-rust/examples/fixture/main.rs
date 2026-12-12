@@ -197,7 +197,7 @@ async fn main() {
                 app.clone(),
                 context.clone(),
                 McpOptions {
-                    allowed_origins,
+                    allowed_origins: allowed_origins.clone(),
                     poll: poll(),
                     principal: Some(principal),
                     webhooks,
@@ -230,6 +230,11 @@ async fn main() {
                 request_context_factory(),
                 HttpOptions {
                     base: "/context-api".into(),
+                    allowed_origins: allowed_origins.clone(),
+                    cors: acid_cat_core::remote::Cors {
+                        credentials: true,
+                        ..Default::default()
+                    },
                     ..HttpOptions::default()
                 },
             );
@@ -247,7 +252,14 @@ async fn main() {
             let context_mcp = McpSurface::with_request_context(
                 context_app,
                 request_context_factory(),
-                McpOptions::new("fixture", "0.0.0"),
+                McpOptions {
+                    allowed_origins,
+                    cors: acid_cat_core::remote::Cors {
+                        credentials: true,
+                        expose_headers: vec!["WWW-Authenticate".into(), "X-Request-Id".into()],
+                    },
+                    ..McpOptions::new("fixture", "0.0.0")
+                },
             );
             let cli = HttpSurface::new(
                 app.clone(),

@@ -22,6 +22,10 @@ The [Examples](https://acidcat.hebilicious.workers.dev/examples/) pages of the s
 
 Run the commands below from `examples/aircon` unless a section says otherwise. Build the Rust program once with `cargo build --manifest-path core-rust/Cargo.toml` before you use `core-rust/target/debug/aircon`, and build the Go program once with `(cd core-go && go build -o .out/aircon .)` before you use `core-go/.out/aircon`.
 
+## Browser credentials
+
+Pass `cors: { credentials: true, exposeHeaders: ["X-Request-Id"] }` with `allowedOrigins` to the API. The browser can then send cookies and read the request ID on the AcidCat surface.
+
 ## OAuth discovery
 
 Pass `oauth: { resource: "https://aircon.example.org/capabilities/mcp", authorizationServers: ["https://auth.example.org"] }` to `mcpApi`. The example routes public metadata to the capability surface. The `admin` scope comes from the catalog.

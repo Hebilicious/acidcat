@@ -48,6 +48,7 @@ pub struct McpOptions {
     pub text_only: bool,
     /// The origins that can call the server. A request with no `Origin` header is accepted.
     pub allowed_origins: Vec<String>,
+    pub cors: crate::remote::Cors,
     /// The target that the server serves. The default is `mcp`.
     pub target: String,
     /// The maximum size of a request body, in bytes. The default is 1 MiB.
@@ -81,6 +82,7 @@ impl McpOptions {
             instructions: None,
             text_only: false,
             allowed_origins: Vec::new(),
+            cors: Default::default(),
             target: "mcp".into(),
             maximum_bytes: DEFAULT_MAXIMUM_BYTES,
             heartbeat: KEEPALIVE,
@@ -331,12 +333,18 @@ impl<C: Send + Sync + 'static> McpSurface<C> {
             &options.allowed_origins,
             MCP_CORS_ALLOW_METHODS,
             MCP_CORS_DEFAULT_ALLOW_HEADERS,
+            &options.cors,
         ) {
             return preflight;
         }
         let origin = request_origin(request.headers());
         let mut response = self.handle_mcp(request).await;
-        apply_cors_headers(&mut response, &origin, &options.allowed_origins);
+        apply_cors_headers(
+            &mut response,
+            &origin,
+            &options.allowed_origins,
+            &options.cors,
+        );
         response
     }
 

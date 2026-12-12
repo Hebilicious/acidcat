@@ -106,6 +106,7 @@ impl std::fmt::Debug for HttpAttachments {
 pub struct HttpOptions {
     /// The origins that can call the API. A request with no `Origin` header is accepted.
     pub allowed_origins: Vec<String>,
+    pub cors: crate::remote::Cors,
     /// The target that the API serves. The default is `api`.
     pub target: String,
     /// The path before `/capabilities`, for example `/api`. The default is empty.
@@ -130,6 +131,7 @@ impl Default for HttpOptions {
     fn default() -> Self {
         HttpOptions {
             allowed_origins: Vec::new(),
+            cors: Default::default(),
             target: "api".into(),
             base: String::new(),
             serve_catalog: true,
@@ -276,6 +278,7 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
             &options.allowed_origins,
             allow_methods,
             default_allow_headers,
+            &options.cors,
         ) {
             return preflight;
         }
@@ -287,7 +290,12 @@ impl<C: Send + Sync + 'static> HttpSurface<C> {
         } else {
             self.handle_http(request, &rules).await
         };
-        apply_cors_headers(&mut response, &origin, &options.allowed_origins);
+        apply_cors_headers(
+            &mut response,
+            &origin,
+            &options.allowed_origins,
+            &options.cors,
+        );
         response
     }
 

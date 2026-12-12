@@ -184,7 +184,34 @@ func appendVary(h http.Header, additions ...string) {
 	h.Set("Vary", strings.Join(values, ", "))
 }
 
-func HandleCORSPreflight(w http.ResponseWriter, r *http.Request, allowedOrigins []string, allowMethods, defaultAllowHeaders string) bool {
+type CORS struct {
+	Credentials   bool
+	ExposeHeaders []string
+}
+
+func setExposure(h http.Header, options []CORS) {
+	var cors CORS
+	if len(options) > 0 {
+		cors = options[0]
+	}
+	fallback := facts.CORSExposeHeaders
+	if cors.Credentials {
+		h.Set("Access-Control-Allow-Credentials", "true")
+		fallback = facts.CORSCredentialHeaders
+	}
+	var headers []string
+	for _, name := range cors.ExposeHeaders {
+		if name != "*" && IsHTTPToken(name) {
+			headers = append(headers, name)
+		}
+	}
+	if len(headers) > 0 {
+		fallback = strings.Join(headers, ", ")
+	}
+	h.Set("Access-Control-Expose-Headers", fallback)
+}
+
+func HandleCORSPreflight(w http.ResponseWriter, r *http.Request, allowedOrigins []string, allowMethods, defaultAllowHeaders string, cors ...CORS) bool {
 	if r.Method != http.MethodOptions {
 		return false
 	}
@@ -200,13 +227,13 @@ func HandleCORSPreflight(w http.ResponseWriter, r *http.Request, allowedOrigins 
 	w.Header().Set("Access-Control-Allow-Origin", origins[0])
 	w.Header().Set("Access-Control-Allow-Methods", allowMethods)
 	w.Header().Set("Access-Control-Allow-Headers", corsAllowHeaders(r.Header, defaultAllowHeaders))
-	w.Header().Set("Access-Control-Expose-Headers", facts.CORSExposeHeaders)
+	setExposure(w.Header(), cors)
 	appendVary(w.Header(), "Origin", "Access-Control-Request-Headers")
 	WriteEmpty(w, http.StatusNoContent)
 	return true
 }
 
-func ApplyCORSHeaders(w http.ResponseWriter, r *http.Request, allowedOrigins []string) {
+func ApplyCORSHeaders(w http.ResponseWriter, r *http.Request, allowedOrigins []string, cors ...CORS) {
 	if len(allowedOrigins) == 0 {
 		return
 	}
@@ -216,7 +243,7 @@ func ApplyCORSHeaders(w http.ResponseWriter, r *http.Request, allowedOrigins []s
 			return
 		}
 		w.Header().Set("Access-Control-Allow-Origin", origins[0])
-		w.Header().Set("Access-Control-Expose-Headers", facts.CORSExposeHeaders)
+		setExposure(w.Header(), cors)
 	}
 	appendVary(w.Header(), "Origin")
 }
@@ -291,10 +318,11 @@ type decoratedResponseWriter[C any] struct {
 	ctx            C
 	hook           ResponseHook[C]
 	allowedOrigins []string
+	cors           []CORS
 	wroteHeader    bool
 }
 
-func WrapResponseWriter[C any](w http.ResponseWriter, r *http.Request, ctx C, hook ResponseHook[C], allowedOrigins []string) http.ResponseWriter {
+func WrapResponseWriter[C any](w http.ResponseWriter, r *http.Request, ctx C, hook ResponseHook[C], allowedOrigins []string, cors ...CORS) http.ResponseWriter {
 	if hook == nil {
 		return w
 	}
@@ -304,6 +332,7 @@ func WrapResponseWriter[C any](w http.ResponseWriter, r *http.Request, ctx C, ho
 		ctx:            ctx,
 		hook:           hook,
 		allowedOrigins: allowedOrigins,
+		cors:           cors,
 	}
 }
 
@@ -322,7 +351,7 @@ func (d *decoratedResponseWriter[C]) WriteHeader(status int) {
 	if hasCT {
 		d.w.Header().Set("Content-Type", ct)
 	}
-	ApplyCORSHeaders(d.w, d.r, d.allowedOrigins)
+	ApplyCORSHeaders(d.w, d.r, d.allowedOrigins, d.cors...)
 	d.w.WriteHeader(status)
 }
 

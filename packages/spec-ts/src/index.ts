@@ -80,6 +80,7 @@ export {
   CLI_RESERVED_FLAGS,
   CLI_RESUME_FLAGS,
   CLI_WATCH_EXIT_CODES,
+  CORS_CREDENTIAL_HEADERS,
   CORS_EXPOSE_HEADERS,
   HTTP_ATTACHMENTS_CORS_ALLOW_METHODS,
   HTTP_ATTACHMENTS_CORS_DEFAULT_ALLOW_HEADERS,
@@ -1432,6 +1433,8 @@ export function mcpHeaderProperties(inputSchema: unknown): readonly McpHeaderPro
   visit(inputSchema, []);
   return found;
 }
+
+export const isHttpToken = (name: string): boolean => HTTP_TOKEN.test(name);
 
 const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const MCP_HEADER_TYPES: ReadonlySet<unknown> = new Set(["string", "integer", "boolean"]);
