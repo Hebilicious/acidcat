@@ -26,6 +26,7 @@ type Bindings struct {
 type boundMethod struct {
 	ID, Kind, Name, Input, Result, Iface string
 	Ordinal                              uint16
+	data                                 field
 	method                               capnp.Method
 	ifaceID                              uint64
 	*Bindings
@@ -36,6 +37,7 @@ type layout struct {
 	Tag             *uint16
 	Mode            string
 	Fields          []field
+	keys            map[string]struct{}
 }
 
 type field struct {
@@ -47,7 +49,8 @@ type field struct {
 }
 
 func (l layout) declares(key string) bool {
-	return slices.ContainsFunc(l.Fields, func(f field) bool { return !f.Extra && f.Key == key })
+	_, ok := l.keys[key]
+	return ok
 }
 
 func (l layout) size() capnp.ObjectSize {
@@ -81,14 +84,34 @@ func ParseBindings(data []byte, target string) (*Bindings, error) {
 		return nil, err
 	}
 	b := &Bindings{target: target, handle: handle, methods: svc.Methods, types: file.Types, enums: file.Enums}
+	for name, l := range b.types {
+		l.keys = make(map[string]struct{}, len(l.Fields))
+		for _, f := range l.Fields {
+			if !f.Extra {
+				l.keys[f.Key] = struct{}{}
+			}
+		}
+		b.types[name] = l
+	}
 	for i := range b.methods {
 		m := &b.methods[i]
 		m.Bindings = b
 		m.method = capnp.Method{InterfaceID: serviceID, MethodID: m.Ordinal, MethodName: m.Name}
-		if m.Kind != "state" {
+		if m.Kind != "state" && m.Kind != "invoke" {
 			m.ifaceID, err = strconv.ParseUint(m.Iface, 0, 64)
 			if err != nil {
 				return nil, err
+			}
+		}
+		if m.Kind == "event" || m.Kind == "batch" {
+			for _, f := range b.types[m.Result].Fields {
+				if f.Name == "data" {
+					m.data = f
+					break
+				}
+			}
+			if m.data.Type == "" {
+				return nil, fmt.Errorf("missing occurrence data for %s", m.Result)
 			}
 		}
 		if _, ok := b.types[m.Result]; !ok {
@@ -435,7 +458,7 @@ func objectOf(items []any) (map[string]any, error) {
 }
 
 func (b *Bindings) readStruct(s capnp.Struct, l layout) (any, error) {
-	obj := map[string]any{}
+	obj := make(map[string]any, len(l.Fields))
 	for _, f := range l.Fields {
 		if f.Arm != nil && s.Uint16(capnp.DataOffset(*l.Tag)*2) != *f.Arm {
 			continue

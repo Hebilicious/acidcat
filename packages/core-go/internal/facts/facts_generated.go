@@ -71,6 +71,7 @@ const (
 	CapnpNestingLimitDefault         = 64
 	CapnpAttachmentChunkBytesDefault = 65536
 	CapnpEventBufferLimitDefault     = 256
+	CapnpMaxBatchSize                = 32
 	CapnpAuthTimeoutMsDefault        = 5000
 )
 

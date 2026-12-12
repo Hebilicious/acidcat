@@ -221,7 +221,7 @@ struct ShipmentRouteOutcome @0xe6289dae7a6ef0ed {
 }
 
 interface ShipmentRouteCall @0xf576f6052c26c4c6 {
-  wait @0 () -> (outcome :ShipmentRouteOutcome);
+  wait @0 () -> (outcome :ShipmentRouteOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -237,7 +237,7 @@ struct SorterStatusGetOutcome @0xa3bf7c1a313c8e7b {
 }
 
 interface SorterStatusGetCall @0xa7a3e77b121def6d {
-  wait @0 () -> (outcome :SorterStatusGetOutcome);
+  wait @0 () -> (outcome :SorterStatusGetOutcome, negative :Bool);
   cancel @1 () -> ();
 }
 
@@ -257,10 +257,14 @@ struct TrackingUpdatedOccurrence @0xb30620bffb372e9f {
 interface TrackingUpdatedSink @0xef00931a6c6233c5 {
   occurrence @0 (occurrence :TrackingUpdatedOccurrence) -> stream;
   end @1 (result :AcidCatSubscriptionEnd) -> ();
+  occurrences @2 (items :List(TrackingUpdatedOccurrence)) -> stream;
 }
 
 interface ApiService @0xebb711549217f382 {
   shipmentRoute @0 (input :ShipmentRouteInput) -> (call :ShipmentRouteCall);
   sorterStatusGet @1 (input :SorterStatusGetInput) -> (call :SorterStatusGetCall);
   subscribeTrackingUpdated @2 (input :TrackingUpdatedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :TrackingUpdatedSink) -> (result :AcidCatSubscribeResult);
+  shipmentRouteInvoke @3 (input :ShipmentRouteInput) -> (outcome :ShipmentRouteOutcome, negative :Bool);
+  sorterStatusGetInvoke @4 (input :SorterStatusGetInput) -> (outcome :SorterStatusGetOutcome, negative :Bool);
+  subscribeTrackingUpdatedBatch @5 (input :TrackingUpdatedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :TrackingUpdatedSink) -> (result :AcidCatSubscribeResult);
 }

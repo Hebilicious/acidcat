@@ -3,6 +3,7 @@ package acidcat
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,15 +109,16 @@ type Occurrences struct {
 
 func newOccurrences(cancel context.CancelFunc) *Occurrences {
 	return &Occurrences{
-		notify: make(chan struct{}),
 		cancel: cancel,
 		ended:  make(chan struct{}),
 	}
 }
 
 func (o *Occurrences) signalLocked() {
-	close(o.notify)
-	o.notify = make(chan struct{})
+	if o.notify != nil {
+		close(o.notify)
+		o.notify = nil
+	}
 }
 
 func (o *Occurrences) push(occ Occurrence, limit int) {
@@ -188,6 +190,9 @@ func (o *Occurrences) Next(ctx context.Context) (Occurrence, bool, error) {
 				return Occurrence{}, false, failure
 			}
 			return Occurrence{}, false, nil
+		}
+		if o.notify == nil {
+			o.notify = make(chan struct{})
 		}
 		ch := o.notify
 		o.mu.Unlock()
@@ -353,7 +358,7 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 				EventID:   eventID,
 				Name:      parts.name,
 				Timestamp: ts,
-				Data:      DeepCopy(em.data),
+				Data:      em.data,
 				Cursor:    cursor,
 				Truncated: em.truncated,
 			}, parts.limit)
@@ -393,8 +398,14 @@ func newUUIDv4() string {
 	_, _ = rand.Read(b[:])
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+	var dst [36]byte
+	hex.Encode(dst[:8], b[:4])
+	dst[8], dst[13], dst[18], dst[23] = '-', '-', '-', '-'
+	hex.Encode(dst[9:13], b[4:6])
+	hex.Encode(dst[14:18], b[6:8])
+	hex.Encode(dst[19:23], b[8:10])
+	hex.Encode(dst[24:], b[10:])
+	return string(dst[:])
 }
 
 func NewOccurrencesFromForward(cancel context.CancelFunc) (*Occurrences, func(Occurrence, int), func(*CallFailure), func()) {
