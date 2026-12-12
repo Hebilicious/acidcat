@@ -286,7 +286,7 @@ On external calls and subscriptions, the client gets the outcome and occurrences
 
 ## Serve Cap'n Proto
 
-For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Import the generated JSON and pass `{ bindings, mode: "direct", target: "api" }` to both `serveCapnp` and `connectCapnp`.
+For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Import the generated JSON and pass `{ bindings, mode: "direct", target: "api" }` to both `serveCapnp` and `connectCapnp`. With generated bindings, `invoke` uses one RPC without an abort signal. Pass a signal or use `startCall` for graceful cancellation. A subscription can receive up to 32 queued events per delivery.
 
 `@acid-cat/core-ts/capnp` serves the binary [Cap'n Proto surface](/spec/surfaces/capnp/) over Level 1 two-party Cap'n Proto RPC (`serveCapnpTransport`, `capnpClient`, and `capnpProvider`), and `@acid-cat/core-ts/node-capnp` provides `serveCapnp` and `connectCapnp` over TCP, TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`). Both subpath entries use `capnp-es` as an optional peer dependency so applications that do not use Cap'n Proto pay zero bundle or install cost.
 

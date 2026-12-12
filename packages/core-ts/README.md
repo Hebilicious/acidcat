@@ -710,7 +710,7 @@ Capabilities exchange large binary data out of band with opaque string handles w
 
 ## Cap'n Proto
 
-Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. Direct mode requires a trusted connection.
+Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. Direct mode requires a trusted connection. With generated bindings, `invoke` uses one RPC without an abort signal. Pass a signal or use `startCall` for graceful cancellation. A subscription can receive up to 32 queued events per delivery.
 
 With the [air conditioner](../../examples/aircon/README.md) application and the generated bindings:
 

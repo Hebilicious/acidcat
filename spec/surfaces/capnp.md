@@ -13,9 +13,14 @@ Every implementation of the `capnp` surface MUST implement Layer 1. An applicati
 
 ### Generated service
 
-The generated service for a target can serve as the direct bootstrap capability on a separate connection. Each method identifies one capability, state read or event of the target. A call returns a capability with `wait` and `cancel`. An event method accepts a typed sink. The rules for validation, cancellation and slow clients apply to both layers. Typed methods carry the declared values in Cap'n Proto fields. A failure union arm identifies the failure tag.
+The generated service for a target can serve as the direct bootstrap capability on a separate connection. Each method identifies one capability, state read or event of the target. A cancellable call returns a capability with `wait` and `cancel`. An event method accepts a typed sink. The rules for validation, cancellation and slow clients apply to both layers. Typed methods carry the declared values in Cap'n Proto fields. A failure union arm identifies the failure tag.
 
-A generator can write codec bindings with the schema. The bindings map catalog ids to interface ids and method ordinals, and catalog properties to field offsets. Use the bindings for the same schema and target on both peers. Use Layer 1 for the Gate, listings, capability watches and attachment transfers.
+A generated service can add two methods without changing existing ordinals.
+
+- `invoke` takes the same input as the call and returns the same outcome as `wait` in one RPC. Use it when the caller does not need graceful cancellation. A hard drop cancels the operation. A caller that needs the final outcome after cancellation uses the call handle.
+- `batch` takes the same subscription parameters as the event method. It permits the server to send either `occurrence @0` or `occurrences @2 (items :List(…)) -> stream` on the typed sink. The server takes up to 32 queued occurrences without waiting for more. It preserves order, cursors and truncation flags. The ring limit counts occurrences. The server sends `end @1` after the last delivery. The original event method delivers one occurrence at a time.
+
+The client selects these methods only if the bindings declare them. A generator can write codec bindings with the schema. The bindings map catalog ids to interface ids and method ordinals, and catalog properties to field offsets. Use the bindings for the same schema and target on both peers. Use Layer 1 for the Gate, listings, capability watches and attachment transfers.
 
 ## Names
 

@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -348,6 +349,52 @@ func TestAccessModel(t *testing.T) {
 		}
 		if failure := s.authorize("change", fixture.Access); failure == nil || failure.Kind != expected || calls != item.Calls {
 			t.Fatalf("%+v: failure %v, calls %d", item, failure, calls)
+		}
+	}
+}
+
+func TestStructResultConversion(t *testing.T) {
+	type result struct {
+		Detail testTick `json:"detail"`
+		Label  *string  `json:"label,omitempty"`
+		Rate   float64  `json:"rate"`
+	}
+	invalid := string([]byte{0xff})
+	encode := jsonConverter[result]()
+	for _, value := range []result{{Detail: testTick{N: 1<<54 + 1}}, {Label: &invalid}, {Rate: math.Inf(1)}} {
+		got, err := encode(value)
+		want, refErr := toJSONValue(value)
+		if (err == nil) != (refErr == nil) || !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %v (%v), want %v (%v)", got, err, want, refErr)
+		}
+	}
+}
+
+func TestResultValidation(t *testing.T) {
+	type result struct {
+		Detail testTick `json:"detail"`
+		Note   *string  `json:"note,omitempty"`
+	}
+	schema, defs := SchemaOf[result]()
+	for _, constrained := range []bool{false, true} {
+		if constrained {
+			schema["maxProperties"] = 1
+		}
+		v, err := buildValidator(schema, defs, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (v.accept != nil) == constrained {
+			t.Fatalf("wrong validator for %v", schema)
+		}
+		for _, raw := range []string{`{}`, `{"detail":{"n":2}}`, `{"detail":{"n":2.5}}`, `{"detail":{"n":1},"note":5}`, `{"detail":{"n":1},"note":"a"}`} {
+			var value any
+			if err := json.Unmarshal([]byte(raw), &value); err != nil {
+				t.Fatal(err)
+			}
+			if (v.Issues(value) == "") != (v.compiled.Validate(value) == nil) {
+				t.Fatalf("validation disagrees for %s against %v", raw, schema)
+			}
 		}
 	}
 }

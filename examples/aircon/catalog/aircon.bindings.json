@@ -114,6 +114,100 @@
           "result": "AirconStatusChangedOccurrence",
           "iface": "0xd8bca2f88edf6c96",
           "ordinal": 12
+        },
+        {
+          "name": "airconDiagnosticsAttachInvoke",
+          "id": "aircon.diagnostics.attach",
+          "kind": "invoke",
+          "input": "AirconDiagnosticsAttachInput",
+          "result": "AirconDiagnosticsAttachOutcome",
+          "ordinal": 13
+        },
+        {
+          "name": "airconDiagnosticsCaptureInvoke",
+          "id": "aircon.diagnostics.capture",
+          "kind": "invoke",
+          "result": "AirconDiagnosticsCaptureOutcome",
+          "ordinal": 14
+        },
+        {
+          "name": "airconFanSetInvoke",
+          "id": "aircon.fan.set",
+          "kind": "invoke",
+          "input": "AirconFanSetInput",
+          "result": "AirconFanSetOutcome",
+          "ordinal": 15
+        },
+        {
+          "name": "airconModeSetInvoke",
+          "id": "aircon.mode.set",
+          "kind": "invoke",
+          "input": "AirconModeSetInput",
+          "result": "AirconModeSetOutcome",
+          "ordinal": 16
+        },
+        {
+          "name": "airconPowerSetInvoke",
+          "id": "aircon.power.set",
+          "kind": "invoke",
+          "input": "AirconPowerSetInput",
+          "result": "AirconPowerSetOutcome",
+          "ordinal": 17
+        },
+        {
+          "name": "airconReadingsListInvoke",
+          "id": "aircon.readings.list",
+          "kind": "invoke",
+          "input": "AirconReadingsListInput",
+          "result": "AirconReadingsListOutcome",
+          "ordinal": 18
+        },
+        {
+          "name": "airconScheduleSetInvoke",
+          "id": "aircon.schedule.set",
+          "kind": "invoke",
+          "input": "AirconScheduleSetInput",
+          "result": "AirconScheduleSetOutcome",
+          "ordinal": 19
+        },
+        {
+          "name": "airconStatusGetInvoke",
+          "id": "aircon.status.get",
+          "kind": "invoke",
+          "result": "AirconStatusGetOutcome",
+          "ordinal": 20
+        },
+        {
+          "name": "airconStatusReportInvoke",
+          "id": "aircon.status.report",
+          "kind": "invoke",
+          "result": "AirconStatusReportOutcome",
+          "ordinal": 21
+        },
+        {
+          "name": "airconStatusRestoreInvoke",
+          "id": "aircon.status.restore",
+          "kind": "invoke",
+          "input": "AirconStatusRestoreInput",
+          "result": "AirconStatusRestoreOutcome",
+          "ordinal": 22
+        },
+        {
+          "name": "airconTemperatureSetInvoke",
+          "id": "aircon.temperature.set",
+          "kind": "invoke",
+          "input": "AirconTemperatureSetInput",
+          "result": "AirconTemperatureSetOutcome",
+          "ordinal": 23
+        },
+        {
+          "name": "subscribeAirconStatusChangedBatch",
+          "id": "aircon.status.changed",
+          "kind": "batch",
+          "input": "AirconStatusChangedInput",
+          "result": "AirconStatusChangedOccurrence",
+          "iface": "0xd8bca2f88edf6c96",
+          "ordinal": 24
         }
       ]
     },
@@ -222,6 +316,92 @@
           "result": "AirconStatusChangedOccurrence",
           "iface": "0xd8bca2f88edf6c96",
           "ordinal": 11
+        },
+        {
+          "name": "airconDiagnosticsAttachInvoke",
+          "id": "aircon.diagnostics.attach",
+          "kind": "invoke",
+          "input": "AirconDiagnosticsAttachInput",
+          "result": "AirconDiagnosticsAttachOutcome",
+          "ordinal": 12
+        },
+        {
+          "name": "airconDiagnosticsCaptureInvoke",
+          "id": "aircon.diagnostics.capture",
+          "kind": "invoke",
+          "result": "AirconDiagnosticsCaptureOutcome",
+          "ordinal": 13
+        },
+        {
+          "name": "airconFanSetInvoke",
+          "id": "aircon.fan.set",
+          "kind": "invoke",
+          "input": "AirconFanSetInput",
+          "result": "AirconFanSetOutcome",
+          "ordinal": 14
+        },
+        {
+          "name": "airconFirmwareUpdateInvoke",
+          "id": "aircon.firmware.update",
+          "kind": "invoke",
+          "result": "AirconFirmwareUpdateOutcome",
+          "ordinal": 15
+        },
+        {
+          "name": "airconModeSetInvoke",
+          "id": "aircon.mode.set",
+          "kind": "invoke",
+          "input": "AirconModeSetInput",
+          "result": "AirconModeSetOutcome",
+          "ordinal": 16
+        },
+        {
+          "name": "airconPowerSetInvoke",
+          "id": "aircon.power.set",
+          "kind": "invoke",
+          "input": "AirconPowerSetInput",
+          "result": "AirconPowerSetOutcome",
+          "ordinal": 17
+        },
+        {
+          "name": "airconReadingsListInvoke",
+          "id": "aircon.readings.list",
+          "kind": "invoke",
+          "input": "AirconReadingsListInput",
+          "result": "AirconReadingsListOutcome",
+          "ordinal": 18
+        },
+        {
+          "name": "airconScheduleSetInvoke",
+          "id": "aircon.schedule.set",
+          "kind": "invoke",
+          "input": "AirconScheduleSetInput",
+          "result": "AirconScheduleSetOutcome",
+          "ordinal": 19
+        },
+        {
+          "name": "airconStatusGetInvoke",
+          "id": "aircon.status.get",
+          "kind": "invoke",
+          "result": "AirconStatusGetOutcome",
+          "ordinal": 20
+        },
+        {
+          "name": "airconTemperatureSetInvoke",
+          "id": "aircon.temperature.set",
+          "kind": "invoke",
+          "input": "AirconTemperatureSetInput",
+          "result": "AirconTemperatureSetOutcome",
+          "ordinal": 21
+        },
+        {
+          "name": "subscribeAirconStatusChangedBatch",
+          "id": "aircon.status.changed",
+          "kind": "batch",
+          "input": "AirconStatusChangedInput",
+          "result": "AirconStatusChangedOccurrence",
+          "iface": "0xd8bca2f88edf6c96",
+          "ordinal": 22
         }
       ]
     },
@@ -366,6 +546,124 @@
           "result": "AirconStatusChangedOccurrence",
           "iface": "0xd8bca2f88edf6c96",
           "ordinal": 15
+        },
+        {
+          "name": "airconDiagnosticsAttachInvoke",
+          "id": "aircon.diagnostics.attach",
+          "kind": "invoke",
+          "input": "AirconDiagnosticsAttachInput",
+          "result": "AirconDiagnosticsAttachOutcome",
+          "ordinal": 16
+        },
+        {
+          "name": "airconDiagnosticsCaptureInvoke",
+          "id": "aircon.diagnostics.capture",
+          "kind": "invoke",
+          "result": "AirconDiagnosticsCaptureOutcome",
+          "ordinal": 17
+        },
+        {
+          "name": "airconFanSetInvoke",
+          "id": "aircon.fan.set",
+          "kind": "invoke",
+          "input": "AirconFanSetInput",
+          "result": "AirconFanSetOutcome",
+          "ordinal": 18
+        },
+        {
+          "name": "airconMcpServeInvoke",
+          "id": "aircon.mcp.serve",
+          "kind": "invoke",
+          "input": "AirconMcpServeInput",
+          "result": "AirconMcpServeOutcome",
+          "ordinal": 19
+        },
+        {
+          "name": "airconModeSetInvoke",
+          "id": "aircon.mode.set",
+          "kind": "invoke",
+          "input": "AirconModeSetInput",
+          "result": "AirconModeSetOutcome",
+          "ordinal": 20
+        },
+        {
+          "name": "airconPowerSetInvoke",
+          "id": "aircon.power.set",
+          "kind": "invoke",
+          "input": "AirconPowerSetInput",
+          "result": "AirconPowerSetOutcome",
+          "ordinal": 21
+        },
+        {
+          "name": "airconReadingsListInvoke",
+          "id": "aircon.readings.list",
+          "kind": "invoke",
+          "input": "AirconReadingsListInput",
+          "result": "AirconReadingsListOutcome",
+          "ordinal": 22
+        },
+        {
+          "name": "airconScheduleSetInvoke",
+          "id": "aircon.schedule.set",
+          "kind": "invoke",
+          "input": "AirconScheduleSetInput",
+          "result": "AirconScheduleSetOutcome",
+          "ordinal": 23
+        },
+        {
+          "name": "airconServerRunInvoke",
+          "id": "aircon.server.run",
+          "kind": "invoke",
+          "input": "AirconServerRunInput",
+          "result": "AirconServerRunOutcome",
+          "ordinal": 24
+        },
+        {
+          "name": "airconStatusExportInvoke",
+          "id": "aircon.status.export",
+          "kind": "invoke",
+          "input": "AirconStatusExportInput",
+          "result": "AirconStatusExportOutcome",
+          "ordinal": 25
+        },
+        {
+          "name": "airconStatusGetInvoke",
+          "id": "aircon.status.get",
+          "kind": "invoke",
+          "result": "AirconStatusGetOutcome",
+          "ordinal": 26
+        },
+        {
+          "name": "airconStatusReportInvoke",
+          "id": "aircon.status.report",
+          "kind": "invoke",
+          "result": "AirconStatusReportOutcome",
+          "ordinal": 27
+        },
+        {
+          "name": "airconStatusRestoreInvoke",
+          "id": "aircon.status.restore",
+          "kind": "invoke",
+          "input": "AirconStatusRestoreInput",
+          "result": "AirconStatusRestoreOutcome",
+          "ordinal": 28
+        },
+        {
+          "name": "airconTemperatureSetInvoke",
+          "id": "aircon.temperature.set",
+          "kind": "invoke",
+          "input": "AirconTemperatureSetInput",
+          "result": "AirconTemperatureSetOutcome",
+          "ordinal": 29
+        },
+        {
+          "name": "subscribeAirconStatusChangedBatch",
+          "id": "aircon.status.changed",
+          "kind": "batch",
+          "input": "AirconStatusChangedInput",
+          "result": "AirconStatusChangedOccurrence",
+          "iface": "0xd8bca2f88edf6c96",
+          "ordinal": 30
         }
       ]
     },
@@ -466,6 +764,85 @@
           "result": "AirconStatusChangedOccurrence",
           "iface": "0xd8bca2f88edf6c96",
           "ordinal": 10
+        },
+        {
+          "name": "airconDiagnosticsAttachInvoke",
+          "id": "aircon.diagnostics.attach",
+          "kind": "invoke",
+          "input": "AirconDiagnosticsAttachInput",
+          "result": "AirconDiagnosticsAttachOutcome",
+          "ordinal": 11
+        },
+        {
+          "name": "airconDiagnosticsCaptureInvoke",
+          "id": "aircon.diagnostics.capture",
+          "kind": "invoke",
+          "result": "AirconDiagnosticsCaptureOutcome",
+          "ordinal": 12
+        },
+        {
+          "name": "airconFanSetInvoke",
+          "id": "aircon.fan.set",
+          "kind": "invoke",
+          "input": "AirconFanSetInput",
+          "result": "AirconFanSetOutcome",
+          "ordinal": 13
+        },
+        {
+          "name": "airconModeSetInvoke",
+          "id": "aircon.mode.set",
+          "kind": "invoke",
+          "input": "AirconModeSetInput",
+          "result": "AirconModeSetOutcome",
+          "ordinal": 14
+        },
+        {
+          "name": "airconPowerSetInvoke",
+          "id": "aircon.power.set",
+          "kind": "invoke",
+          "input": "AirconPowerSetInput",
+          "result": "AirconPowerSetOutcome",
+          "ordinal": 15
+        },
+        {
+          "name": "airconReadingsListInvoke",
+          "id": "aircon.readings.list",
+          "kind": "invoke",
+          "input": "AirconReadingsListInput",
+          "result": "AirconReadingsListOutcome",
+          "ordinal": 16
+        },
+        {
+          "name": "airconScheduleSetInvoke",
+          "id": "aircon.schedule.set",
+          "kind": "invoke",
+          "input": "AirconScheduleSetInput",
+          "result": "AirconScheduleSetOutcome",
+          "ordinal": 17
+        },
+        {
+          "name": "airconStatusGetInvoke",
+          "id": "aircon.status.get",
+          "kind": "invoke",
+          "result": "AirconStatusGetOutcome",
+          "ordinal": 18
+        },
+        {
+          "name": "airconTemperatureSetInvoke",
+          "id": "aircon.temperature.set",
+          "kind": "invoke",
+          "input": "AirconTemperatureSetInput",
+          "result": "AirconTemperatureSetOutcome",
+          "ordinal": 19
+        },
+        {
+          "name": "subscribeAirconStatusChangedBatch",
+          "id": "aircon.status.changed",
+          "kind": "batch",
+          "input": "AirconStatusChangedInput",
+          "result": "AirconStatusChangedOccurrence",
+          "iface": "0xd8bca2f88edf6c96",
+          "ordinal": 20
         }
       ]
     },
@@ -504,6 +881,30 @@
           "result": "AirconStatusChangedOccurrence",
           "iface": "0xd8bca2f88edf6c96",
           "ordinal": 3
+        },
+        {
+          "name": "airconPowerSetInvoke",
+          "id": "aircon.power.set",
+          "kind": "invoke",
+          "input": "AirconPowerSetInput",
+          "result": "AirconPowerSetOutcome",
+          "ordinal": 4
+        },
+        {
+          "name": "airconStatusGetInvoke",
+          "id": "aircon.status.get",
+          "kind": "invoke",
+          "result": "AirconStatusGetOutcome",
+          "ordinal": 5
+        },
+        {
+          "name": "subscribeAirconStatusChangedBatch",
+          "id": "aircon.status.changed",
+          "kind": "batch",
+          "input": "AirconStatusChangedInput",
+          "result": "AirconStatusChangedOccurrence",
+          "iface": "0xd8bca2f88edf6c96",
+          "ordinal": 6
         }
       ]
     }

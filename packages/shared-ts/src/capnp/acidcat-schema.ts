@@ -51,7 +51,7 @@ export const SESSION_METHOD = {
 } as const;
 
 export const ACTIVE_CALL_METHOD = { wait: 0, cancel: 1 } as const;
-export const EVENT_SINK_METHOD = { occurrence: 0, end: 1 } as const;
+export const EVENT_SINK_METHOD = { occurrence: 0, end: 1, occurrences: 2 } as const;
 export const SUBSCRIPTION_HANDLE_METHOD = { cancel: 0 } as const;
 export const CAPABILITY_WATCH_SINK_METHOD = { update: 0, end: 1 } as const;
 export const ATTACHMENT_WRITER_METHOD = { write: 0, finish: 1, abort: 2 } as const;

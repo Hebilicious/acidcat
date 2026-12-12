@@ -48,10 +48,10 @@ import type {
   WireHeader,
 } from "./acidcat-schema.ts";
 import { bindService } from "./bindings.ts";
-import type { BindingOptions, BoundService } from "./bindings.ts";
+import type { BindingOptions, BoundMethod, BoundService } from "./bindings.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
 import { RpcConnection, RpcExceptionError } from "@acid-cat/capnp-ts/rpc";
-import type { RpcCapability, RpcClientRef } from "@acid-cat/capnp-ts/rpc";
+import type { RpcCapability, RpcClientRef, RpcQuestionHandle } from "@acid-cat/capnp-ts/rpc";
 
 export interface CapnpClientOptions extends BindingOptions {
   readonly bearerToken?: string | undefined;
@@ -142,6 +142,20 @@ function fromWireOutcome(wire: ReturnType<typeof readOutcome>): Outcome<unknown,
   if (wire.tag === "value") return ok(decoded.value);
   if (isTaggedFailure(decoded.value)) return fail(decoded.value);
   return { ok: false, error: decoded.value };
+}
+
+async function callOutcome(question: RpcQuestionHandle, bound?: BoundMethod): Promise<Outcome<unknown, unknown>> {
+  try {
+    const answer = await question.promise;
+    try {
+      const outcome = readChildStruct(readRootStruct(answer.content), 0);
+      return bound ? bound.readOutcome(outcome) : fromWireOutcome(readOutcome(outcome));
+    } finally {
+      answer.release();
+    }
+  } catch (error) {
+    return callFailure("internal", error instanceof Error ? error.message : String(error));
+  }
 }
 
 export class CapnpClient implements AsyncDisposable {
@@ -266,23 +280,7 @@ export class CapnpClient implements AsyncDisposable {
       callRef.release();
     };
 
-    const outcomePromise = waitQ.promise.then(
-      (answer) => {
-        try {
-          const r = readRootStruct(answer.content);
-          const outcome = readChildStruct(r, 0);
-          return bound ? bound.readOutcome(outcome) : fromWireOutcome(readOutcome(outcome));
-        } finally {
-          answer.release();
-          releaseCall();
-        }
-      },
-      (error: unknown) => {
-        releaseCall();
-        const message = error instanceof Error ? error.message : String(error);
-        return callFailure("internal", message);
-      },
-    );
+    const outcomePromise = callOutcome(waitQ, bound).finally(releaseCall);
     outcomePromise.catch(() => {});
 
     return {
@@ -307,6 +305,16 @@ export class CapnpClient implements AsyncDisposable {
 
   async invoke(id: string, input: unknown = {}, signal?: AbortSignal): Promise<Outcome<unknown, unknown>> {
     if (signal?.aborted) return callFailure("cancelled", "Call cancelled.");
+    if (signal === undefined && this.service) {
+      const bound = this.service.find("invoke", id);
+      if (bound) {
+        try {
+          return callOutcome(this.sessionRef.call(this.service.id, bound.method.ordinal, (root) => bound.initParams(root, input)), bound);
+        } catch {
+          return callFailure("invalid-input", "Invalid typed input.");
+        }
+      }
+    }
     const active = this.startCall(id, input);
     const onAbort = () => {
       void active.cancel();
@@ -330,22 +338,23 @@ export class CapnpClient implements AsyncDisposable {
     | { readonly ok: false; readonly failure: CallFailure }
   > {
     if (signal?.aborted) return { ok: false, failure: callFailure("cancelled", "Subscription cancelled.") };
-    const bound = this.service?.find("event", id);
+    const bound = this.service?.find("batch", id) ?? this.service?.find("event", id);
     if (this.service && !bound) return { ok: false, failure: callFailure("unknown-capability", "Unknown event.") };
     const queue = new AsyncQueue<Occurrence>();
     const sinkCap: RpcCapability = {
-      call: (ifaceId, methodId, params) => {
+      call: async (ifaceId, methodId, params) => {
         if (ifaceId !== (bound?.iface ?? ACIDCAT_IFACE.EventSink)) {
           throw new RpcExceptionError("Unimplemented interface on EventSink.", Exception_Type.UNIMPLEMENTED);
         }
-        if (methodId === EVENT_SINK_METHOD.occurrence) {
+        const batch = methodId === EVENT_SINK_METHOD.occurrences && bound?.method.kind === "batch";
+        if (methodId === EVENT_SINK_METHOD.occurrence || batch) {
           const p = readRootStruct(params);
-          const source = readChildStruct(p, 0);
-          const occ = bound ? bound.readOccurrence(source) : readOccurrence(source);
-          queue.push(occ);
-          const ack = hooks?.beforeAck?.(occ);
-          if (ack !== undefined) {
-            return Promise.resolve(ack).then(() => ({ build: (root) => { initStructAtPtr(root, SIZE.Empty); } }));
+          const items = batch ? bound.readOccurrences(p) :
+            [bound ? bound.readOccurrence(readChildStruct(p, 0)) : readOccurrence(readChildStruct(p, 0))];
+          for (const occ of items) {
+            queue.push(occ);
+            const ack = hooks?.beforeAck?.(occ);
+            if (ack !== undefined) await ack;
           }
           return { build: (root) => { initStructAtPtr(root, SIZE.Empty); } };
         }

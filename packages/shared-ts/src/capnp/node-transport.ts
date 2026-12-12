@@ -64,12 +64,19 @@ export async function serveCapnpNode(
   const active = new Set<CapnpServedConnection>();
 
   const attachTransport = (transport: CapnpConnectionTransport) => {
-    const served = serveCapnpConnection(transport, {
+    const listeners: ((error?: Error) => void)[] = [];
+    const served = serveCapnpConnection({
+      ...transport,
+      onClose: (handler) => listeners.push(handler),
+    }, {
       ...connectionOptions,
       closing: closing.signal,
     });
     active.add(served);
-    transport.onClose(() => active.delete(served));
+    transport.onClose((error) => {
+      active.delete(served);
+      for (const notify of listeners) notify(error);
+    });
   };
 
   if (serveOptions.websocket === true) {

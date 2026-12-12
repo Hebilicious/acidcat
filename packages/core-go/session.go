@@ -58,8 +58,8 @@ type Session[C any] struct {
 	app           *Application[C]
 	target        string
 	context       C
-	catalog       map[string]any
-	closing       chan struct{}
+	lifetime      context.Context
+	shutdown      context.CancelFunc
 	closeOnce     sync.Once
 	capabilities  map[string]*servedInSession[C]
 	events        map[string]*servedEvent[C]
@@ -112,12 +112,13 @@ func OpenSession[C any](app *Application[C], target string, appCtx C, options ..
 		releaseOnClose = cfg.releaseAttachmentsFlag
 	}
 
+	lifetime, shutdown := context.WithCancel(context.Background())
 	return &Session[C]{
 		app:           app,
 		target:        target,
 		context:       appCtx,
-		catalog:       app.TargetCatalog(target),
-		closing:       make(chan struct{}),
+		lifetime:      lifetime,
+		shutdown:      shutdown,
 		capabilities:  capabilities,
 		events:        events,
 		capabilityIDs: capabilityIDs,
@@ -132,7 +133,7 @@ func (s *Session[C]) Target() string {
 }
 
 func (s *Session[C]) Catalog() map[string]any {
-	return DeepCopyMap(s.catalog)
+	return s.app.TargetCatalog(s.target)
 }
 
 func (s *Session[C]) Application() *Application[C] {
@@ -181,7 +182,7 @@ func (s *Session[C]) State(id string) *StateWatch {
 	if served.capability.definition.stateSource == nil || s.checkAccess(served.capability.definition.access) != nil {
 		return nil
 	}
-	return &StateWatch{source: served.capability.definition.stateSource(s.context), closing: s.closing}
+	return &StateWatch{source: served.capability.definition.stateSource(s.context), closing: s.lifetime.Done()}
 }
 
 func (s *Session[C]) StateValue(ctx context.Context, id string) (any, *CallFailure) {
@@ -210,7 +211,7 @@ func (s *Session[C]) StateValue(ctx context.Context, id string) (any, *CallFailu
 		callCtx, cancel := context.WithCancel(ctx)
 		go func() {
 			select {
-			case <-s.closing:
+			case <-s.lifetime.Done():
 				cancel()
 			case <-callCtx.Done():
 			}
@@ -341,7 +342,7 @@ func (s *Session[C]) Observe(ctx context.Context) (*CapabilityUpdates, *CallFail
 
 	go func() {
 		select {
-		case <-s.closing:
+		case <-s.lifetime.Done():
 			streamCancel()
 			end(nil)
 		case <-streamCtx.Done():
@@ -404,12 +405,12 @@ func (s *Session[C]) Observe(ctx context.Context) (*CapabilityUpdates, *CallFail
 }
 
 func (s *Session[C]) Closing() <-chan struct{} {
-	return s.closing
+	return s.lifetime.Done()
 }
 
 func (s *Session[C]) isClosing() bool {
 	select {
-	case <-s.closing:
+	case <-s.lifetime.Done():
 		return true
 	default:
 		return false
@@ -445,7 +446,7 @@ func (s *Session[C]) ForwardedAttachmentStore(id string) AttachmentStore {
 
 func (s *Session[C]) Close() {
 	s.closeOnce.Do(func() {
-		close(s.closing)
+		s.shutdown()
 		s.attachments.close()
 	})
 }
@@ -463,19 +464,13 @@ func (s *Session[C]) AvailabilityChanges() <-chan struct{} {
 		return ch
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		<-s.closing
-		cancel()
-	}()
-
 	var wg sync.WaitGroup
 	for _, w := range watchers {
 		watcher := w
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for watcher.Changed(ctx) {
+			for watcher.Changed(s.lifetime) {
 				select {
 				case ch <- struct{}{}:
 				default:
@@ -485,7 +480,6 @@ func (s *Session[C]) AvailabilityChanges() <-chan struct{} {
 	}
 	go func() {
 		wg.Wait()
-		cancel()
 		close(ch)
 	}()
 	return ch
@@ -586,21 +580,12 @@ func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 		return CallFailureOutcome(NewCallFailure(KindInvalidInput, "input: Expected an object."))
 	}
 
-	callCtx, cancelCall := context.WithCancel(context.Background())
-	stopBridge := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			cancelCall()
-		case <-s.closing:
-			cancelCall()
-		case <-stopBridge:
-		}
-	}()
-	defer func() {
-		close(stopBridge)
-		cancelCall()
-	}()
+	callCtx, cancelCall := context.WithCancel(s.lifetime)
+	defer cancelCall()
+	if ctx.Done() != nil {
+		stop := context.AfterFunc(ctx, cancelCall)
+		defer stop()
+	}
 
 	type workResult struct {
 		outcome   Outcome
@@ -705,7 +690,7 @@ func (s *Session[C]) OpenSubscription(ctx context.Context, id string, input any,
 		select {
 		case <-ctx.Done():
 			return nil, CancelledCallFailure()
-		case <-s.closing:
+		case <-s.lifetime.Done():
 			return nil, CancelledCallFailure()
 		case res := <-openCh:
 			if res.panic != nil {
@@ -809,7 +794,7 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 				return "the event has no payload schema, so the data must be an empty object"
 			},
 			limit:   s.bufferLimit,
-			closing: s.closing,
+			closing: s.lifetime.Done(),
 			onDefect: func(defect Defect) {
 				s.app.defect(id, defect)
 			},

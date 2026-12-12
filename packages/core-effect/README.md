@@ -862,7 +862,7 @@ The package runs everywhere, browsers included; only `/node`, `/NodeServer` and 
 
 ## Cap'n Proto
 
-Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. Direct mode requires a trusted connection.
+Install the optional peer `capnp-es`. Use the generic protocol for any catalog. To serve the generated service, use [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) at build time. Pass the generated bindings and the same target to both peers. Direct mode requires a trusted connection. The generated service can return an outcome in one RPC when the caller does not need graceful cancellation. A typed sink can receive up to 32 queued events in order.
 
 With the [air conditioner](../../examples/aircon/README.md) application and the generated bindings:
 

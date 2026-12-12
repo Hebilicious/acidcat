@@ -5,6 +5,7 @@ import {
   CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT,
   CAPNP_AUTH_TIMEOUT_MS_DEFAULT,
   CAPNP_EVENT_BUFFER_LIMIT_DEFAULT,
+  CAPNP_MAX_BATCH_SIZE,
   callFailure,
   isCallFailure,
   normalizeAttachmentMediaType,
@@ -50,6 +51,7 @@ import type {
   WireSubscriptionEnd,
 } from "./acidcat-schema.ts";
 import type { BoundMethod, BoundService } from "./bindings.ts";
+import { resolveCapnpLimits } from "./framing.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
 import { RpcConnection, RpcExceptionError } from "@acid-cat/capnp-ts/rpc";
 import type { RpcCapability, RpcClientRef } from "@acid-cat/capnp-ts/rpc";
@@ -167,7 +169,8 @@ function toWireAttachmentMeta(meta: AttachmentMeta): WireAttachmentMeta {
 
 class RingStreamPump<Item> {
   private readonly limit: number;
-  private readonly sendItem: (item: Item, truncated: boolean) => Promise<void>;
+  private readonly sendItem: (item: Item, truncated: boolean, more?: Item[]) => Promise<void>;
+  private readonly batchSize: number;
   private readonly sendEnd: (end: WireSubscriptionEnd) => Promise<void>;
   private readonly queue: Item[] = [];
   private pendingTruncated = false;
@@ -178,12 +181,14 @@ class RingStreamPump<Item> {
 
   constructor(
     limit: number,
-    sendItem: (item: Item, truncated: boolean) => Promise<void>,
+    sendItem: (item: Item, truncated: boolean, more?: Item[]) => Promise<void>,
     sendEnd: (end: WireSubscriptionEnd) => Promise<void>,
+    batchSize = 1,
   ) {
     this.limit = Math.max(1, limit);
     this.sendItem = sendItem;
     this.sendEnd = sendEnd;
+    this.batchSize = batchSize;
     this.donePromise = this.drain();
   }
 
@@ -235,7 +240,8 @@ class RingStreamPump<Item> {
           const wasTruncated = this.pendingTruncated;
           this.pendingTruncated = false;
           if (item !== undefined) {
-            await this.sendItem(item, wasTruncated);
+            const more = this.batchSize > 1 && this.queue.length > 0 ? this.queue.splice(0, this.batchSize - 1) : undefined;
+            await this.sendItem(item, wasTruncated, more);
           }
           continue;
         }
@@ -265,15 +271,18 @@ class SessionController {
   private readonly activeWriters = new Set<() => void>();
   private readonly bufferLimit: number;
   private readonly attachmentChunkBytes: number;
+  private readonly maxMessageBytes: number;
 
   constructor(
     adapter: CapnpSessionAdapter,
     bufferLimit: number,
     attachmentChunkBytes: number,
+    limits?: CapnpLimits,
   ) {
     this.adapter = adapter;
     this.bufferLimit = bufferLimit;
     this.attachmentChunkBytes = attachmentChunkBytes;
+    this.maxMessageBytes = Math.min(resolveCapnpLimits(limits).maxMessageBytes, 64 * 1024);
   }
 
   createWiredCapability(service?: BoundService): RpcCapability {
@@ -286,7 +295,9 @@ class SessionController {
           }
           switch (bound.method.kind) {
             case "call": return this.handleStartCall(params, bound);
+            case "invoke": return this.handleStartCall(params, bound, context.signal);
             case "state": return this.handleGetState(params, bound);
+            case "batch":
             case "event": return this.handleSubscribeWithSink(params, context.getCap, bound);
             default: throw new RpcExceptionError("Unknown method kind.", Exception_Type.UNIMPLEMENTED);
           }
@@ -373,7 +384,7 @@ class SessionController {
     };
   }
 
-  private handleStartCall(params: Pointer, bound?: BoundMethod) {
+  private handleStartCall(params: Pointer, bound?: BoundMethod, directSignal?: AbortSignal) {
     const p = readRootStruct(params);
     const id = bound?.method.id ?? utils.getText(0, p);
     const ac = new AbortController();
@@ -391,33 +402,33 @@ class SessionController {
       settled = true;
     });
 
+    const wait = async (signal: AbortSignal) => {
+      const onHardDrop = () => {
+        if (!settled) ac.abort();
+      };
+      if (signal.aborted) onHardDrop();
+      else signal.addEventListener("abort", onHardDrop, { once: true });
+      try {
+        const outcome = await outcomePromise;
+        return {
+          build: (root: Pointer) => {
+            const res = initStructAtPtr(root, SIZE.OnePtr);
+            if (bound) bound.writeOutcome(res, outcome);
+            else writeOutcome(initChildStruct(res, 0, SIZE.Outcome), toWireOutcome(outcome));
+          },
+        };
+      } finally {
+        signal.removeEventListener("abort", onHardDrop);
+      }
+    };
+    if (directSignal) return wait(directSignal);
+
     const activeCallCap: RpcCapability = {
       call: async (ifaceId, methodId, _params, ctx) => {
         if (ifaceId !== (bound?.iface ?? ACIDCAT_IFACE.ActiveCall)) {
           throw new RpcExceptionError("Unimplemented interface on ActiveCall.", Exception_Type.UNIMPLEMENTED);
         }
-        if (methodId === ACTIVE_CALL_METHOD.wait) {
-          const onHardDrop = () => {
-            if (!settled) ac.abort();
-          };
-          if (ctx.signal.aborted) {
-            onHardDrop();
-          } else {
-            ctx.signal.addEventListener("abort", onHardDrop, { once: true });
-          }
-          try {
-            const outcome = await outcomePromise;
-            return {
-              build: (root) => {
-                const res = initStructAtPtr(root, SIZE.OnePtr);
-                if (bound) bound.writeOutcome(res, outcome);
-                else writeOutcome(initChildStruct(res, 0, SIZE.Outcome), toWireOutcome(outcome));
-              },
-            };
-          } finally {
-            ctx.signal.removeEventListener("abort", onHardDrop);
-          }
-        }
+        if (methodId === ACTIVE_CALL_METHOD.wait) return wait(ctx.signal);
         if (methodId === ACTIVE_CALL_METHOD.cancel) {
           ac.abort();
           return { build: (root) => { initStructAtPtr(root, SIZE.Empty); } };
@@ -489,23 +500,38 @@ class SessionController {
       return failSubscribe(started.failure);
     }
 
-    const pump = new RingStreamPump<Occurrence>(
-      this.bufferLimit,
-      async (occ, wasTruncated) => {
-        const effective: Occurrence = wasTruncated ? { ...occ, truncated: true } : occ;
+    const tooLarge = new RangeError("Occurrence batch exceeds the message limit.");
+    const send = async (occ: Occurrence, more?: Occurrence[]): Promise<void> => {
+      try {
         const q = sinkRef.call(
           bound?.iface ?? ACIDCAT_IFACE.EventSink,
-          EVENT_SINK_METHOD.occurrence,
+          more ? EVENT_SINK_METHOD.occurrences : EVENT_SINK_METHOD.occurrence,
           (root) => {
             const pStruct = initStructAtPtr(root, SIZE.OnePtr);
-            if (bound) bound.writeOccurrence(pStruct, effective);
-            else writeOccurrence(initChildStruct(pStruct, 0, SIZE.Occurrence), effective);
+            if (bound && more) {
+              bound.writeOccurrences(pStruct, [occ, ...more]);
+              const segments = root.segment.message._capnp.segments;
+              const header = Math.ceil((segments.length + 1) / 2) * 8;
+              if (segments.reduce((n, s) => n + s.byteLength, header) > this.maxMessageBytes) throw tooLarge;
+            } else if (bound) bound.writeOccurrence(pStruct, occ);
+            else writeOccurrence(initChildStruct(pStruct, 0, SIZE.Occurrence), occ);
           },
           { stream: true },
         );
         const answer = await q.promise;
         answer.release();
-      },
+      } catch (error) {
+        if (error !== tooLarge || !more) throw error;
+        const mid = Math.floor(more.length / 2);
+        const next = more[mid];
+        if (!next) throw error;
+        await send(occ, mid === 0 ? undefined : more.slice(0, mid));
+        await send(next, mid + 1 === more.length ? undefined : more.slice(mid + 1));
+      }
+    };
+    const pump = new RingStreamPump<Occurrence>(
+      this.bufferLimit,
+      (occ, wasTruncated, more) => send(wasTruncated ? { ...occ, truncated: true } : occ, more),
       async (end) => {
         const q = sinkRef.call(
           bound?.iface ?? ACIDCAT_IFACE.EventSink,
@@ -519,6 +545,7 @@ class SessionController {
         const answer = await q.promise;
         answer.release();
       },
+      bound?.method.kind === "batch" ? CAPNP_MAX_BATCH_SIZE : 1,
     );
 
     let stopped = false;
@@ -994,7 +1021,7 @@ export function serveCapnpConnection(
       .then(() => options.openDirectSession?.())
       .then((adapter) => {
         if (adapter === undefined) throw new RpcExceptionError("Direct session opener returned undefined.");
-        const ctrl = new SessionController(adapter, bufferLimit, attachmentChunkBytes);
+        const ctrl = new SessionController(adapter, bufferLimit, attachmentChunkBytes, options.limits);
         sessionController = ctrl;
         return ctrl;
       });

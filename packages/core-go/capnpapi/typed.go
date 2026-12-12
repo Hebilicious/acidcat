@@ -10,6 +10,7 @@ import (
 	"capnproto.org/go/capnp/v3/server"
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/proto"
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
 )
 
 func rebind(id uint64, methods []server.Method, handler server.Shutdowner) capnp.Client {
@@ -38,7 +39,20 @@ func (h *sessionHandler[C]) typedService(b *Bindings) capnp.Client {
 			case "call":
 				input, cf := m.input(c.Args())
 				return h.startCall(proto.Session_startCall{Call: c}, m.ID, input, cf, m)
-			case "event":
+			case "invoke":
+				input, cf := m.input(c.Args())
+				c.Go()
+				result, err := c.AllocResults(capnp.ObjectSize{PointerCount: 1})
+				if err != nil {
+					return err
+				}
+				ac, callCtx, running := h.beginCall(ctx, m)
+				if running {
+					defer h.endCall(ac)
+					ac.outcome = h.runCall(callCtx, m.ID, input, cf)
+				}
+				return m.writeOutcome(result, ac.outcome)
+			case "event", "batch":
 				args := c.Args()
 				input, cf := m.input(args)
 				cursor, err := args.Ptr(m.inputs())
@@ -124,7 +138,7 @@ func (m *boundMethod) send(ctx context.Context, client capnp.Client, input any, 
 		}
 	}
 	size := capnp.ObjectSize{PointerCount: m.inputs()}
-	if m.Kind == "event" {
+	if m.Kind == "event" || m.Kind == "batch" {
 		size.DataSize = 16
 		size.PointerCount += 2
 	}
@@ -165,7 +179,10 @@ func (c *Client) startTyped(id string, input any) (*ActiveCall, error) {
 }
 
 func (c *Client) subscribeTyped(ctx context.Context, id string, input any, opts acidcat.SubscribeOptions, sink *clientEventSink) (*Subscription, *acidcat.CallFailure) {
-	m := c.bindings.find("event", id)
+	m := c.bindings.find("batch", id)
+	if m == nil {
+		m = c.bindings.find("event", id)
+	}
 	if m == nil {
 		return nil, acidcat.NewCallFailure(acidcat.KindUnknownCapability, "Unknown event.")
 	}
@@ -178,7 +195,11 @@ func (c *Client) subscribeTyped(ctx context.Context, id string, input any, opts 
 			s.SetBit(0, true)
 			s.SetUint64(8, uint64(int64(*opts.MaxAgeMs)))
 		}
-		client := rebind(m.ifaceID, proto.EventSink_Methods(nil, sink), sink)
+		methods := proto.EventSink_Methods(nil, sink)
+		if m.Kind == "batch" {
+			methods = append(methods, server.Method{Method: capnp.Method{MethodID: 2}, Impl: sink.occurrences})
+		}
+		client := rebind(m.ifaceID, methods, sink)
 		ref := capnp.NewInterface(s.Segment(), s.Message().CapTable().Add(client))
 		return s.SetPtr(m.inputs()+1, ref.ToPtr())
 	})
@@ -194,12 +215,76 @@ func (c *Client) typedState(ctx context.Context, id string) (any, *acidcat.CallF
 	if m == nil {
 		return nil, acidcat.NewCallFailure(acidcat.KindUnknownCapability, "Unknown state.")
 	}
-	ans, release := c.bootstrap.SendCall(ctx, capnp.Send{Method: m.method})
+	out := c.invokeTyped(ctx, m, nil)
+	return out.Value, out.CallFailure
+}
+
+func (c *Client) invokeTyped(ctx context.Context, m *boundMethod, input any) acidcat.Outcome {
+	ans, release, err := m.send(ctx, c.bootstrap, input, nil)
+	if err != nil {
+		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error()))
+	}
 	defer release()
 	res, err := ans.Struct()
 	if err != nil {
-		return nil, acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error())
+		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error()))
 	}
-	out := m.readOutcome(res)
-	return out.Value, out.CallFailure
+	return m.readOutcome(res)
+}
+
+func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {
+	ptr, err := c.Args().Ptr(0)
+	if err != nil {
+		return err
+	}
+	items := ptr.List()
+	if items.Len() < 1 || items.Len() > facts.CapnpMaxBatchSize {
+		return errors.New("invalid occurrence batch size")
+	}
+	for i := range items.Len() {
+		if err := s.deliver(proto.Occurrence(items.Struct(i))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *boundMethod) sendOccurrences(sink capnp.Client, items []acidcat.Occurrence, limit int) error {
+	method := capnp.Method{InterfaceID: m.ifaceID}
+	if len(items) == 1 {
+		return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
+			o, err := proto.EventSink_occurrence_Params(s).NewOccurrence()
+			if err != nil {
+				return err
+			}
+			return writeOccurrence(o, items[0], m)
+		}})
+	}
+	msg, seg := capnp.NewSingleSegmentMessage(nil)
+	defer msg.Release()
+	list, err := proto.NewOccurrence_List(seg, int32(len(items)))
+	if err != nil {
+		return err
+	}
+	for i, occ := range items {
+		if err := writeOccurrence(list.At(i), occ, m); err != nil {
+			return err
+		}
+	}
+	n, err := msg.TotalSize()
+	if err != nil {
+		return err
+	}
+	const envelopeBytes = 256
+	if n+envelopeBytes > uint64(min(limit, eventWindow)) {
+		mid := len(items) / 2
+		if err := m.sendOccurrences(sink, items[:mid], limit); err != nil {
+			return err
+		}
+		return m.sendOccurrences(sink, items[mid:], limit)
+	}
+	method.MethodID = 2
+	return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
+		return s.SetPtr(0, list.ToPtr())
+	}})
 }
