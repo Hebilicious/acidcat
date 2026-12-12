@@ -222,8 +222,8 @@ test("maps recursive JSONValue, NonFiniteNumber, additionalProperties maps, null
   const folder = folderOf(t);
   const raw: unknown = {
     acidcat: "0.1",
-    title: "Observatory sample",
-    targets: { "device-host": { surfaces: ["capnp"] } },
+    title: "Parcel sorting",
+    targets: { "sorting-hub": { surfaces: ["capnp"] } },
     $defs: {
       JSONValue: {
         anyOf: [
@@ -250,36 +250,36 @@ test("maps recursive JSONValue, NonFiniteNumber, additionalProperties maps, null
         required: ["token"],
         properties: {
           token: { type: "string" },
-          airmass: { type: ["number", "null"] },
+          weightKg: { type: ["number", "null"] },
           extra: { $ref: "#/$defs/Metadata" },
           metric: { $ref: "#/$defs/NonFiniteNumber" },
         },
       },
     },
     capabilities: {
-      "mount.slew.start": {
-        description: "Start slewing the mount.",
-        audience: ["device-host"],
+      "parcel.sort.start": {
+        description: "Start sorting a parcel.",
+        audience: ["sorting-hub"],
         input: {
           type: "object",
-          required: ["ra", "dec"],
+          required: ["width", "height"],
           properties: {
-            ra: { type: "number" },
-            dec: { type: "number" },
+            width: { type: "number" },
+            height: { type: "number" },
             session: { $ref: "#/$defs/Session" },
           },
         },
         output: { $ref: "#/$defs/Session" },
         failures: {
-          DeviceNotConnected: { type: "object", properties: { reason: { type: "string" } } },
+          SorterOffline: { type: "object", properties: { reason: { type: "string" } } },
           InvalidState: { type: "object" },
         },
       },
     },
     events: {
-      "device.events.stream": {
-        description: "Stream device events.",
-        audience: ["device-host"],
+      "parcel.sorted": {
+        description: "A parcel leaves the sorter.",
+        audience: ["sorting-hub"],
         payload: {
           type: "object",
           required: ["sequence"],
@@ -297,11 +297,11 @@ test("maps recursive JSONValue, NonFiniteNumber, additionalProperties maps, null
   assert.match(result.schema, /struct NonFiniteNumber @0x/u);
   assert.match(result.schema, /struct Metadata @0x/u);
   assert.match(result.schema, /struct Session @0x/u);
-  assert.match(result.schema, /interface DeviceHostService @0x/u);
-  assert.match(result.schema, /hasAirmass @/u);
-  assert.match(result.schema, /struct MountSlewStartFailure @0x/u);
+  assert.match(result.schema, /interface SortingHubService @0x/u);
+  assert.match(result.schema, /hasWeightKg @/u);
+  assert.match(result.schema, /struct ParcelSortStartFailure @0x/u);
 
-  const schemaPath = join(folder, "observatory-sample.capnp");
+  const schemaPath = join(folder, "parcel-sample.capnp");
   writeFileSync(schemaPath, result.schema);
   assertCapnpCompiles(schemaPath);
 });
