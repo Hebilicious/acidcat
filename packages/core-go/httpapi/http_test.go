@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"slices"
 	"strings"
@@ -893,5 +894,19 @@ func TestHTTPClientTLS(t *testing.T) {
 	out = trusted.Invoke(context.Background(), "test.ping", map[string]any{})
 	if out.Kind != acidcat.OutcomeValue || out.Value.(map[string]any)["pong"] != true {
 		t.Fatalf("expected pong=true with trusted CA, got %+v", out)
+	}
+	var reused atomic.Bool
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { reused.Store(info.Reused) },
+	})
+	next, err := trusted.Header("X-Request", "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := next.Invoke(ctx, "test.ping", map[string]any{}); out.Kind != acidcat.OutcomeValue || !reused.Load() {
+		t.Fatalf("expected connection reuse across header changes, got %+v", out)
+	}
+	if out := trusted.UnixSocket("missing.sock").Invoke(t.Context(), "test.ping", map[string]any{}); out.Kind != acidcat.OutcomeCallFailure || out.CallFailure.Kind != acidcat.KindUnavailable {
+		t.Fatalf("socket change reused the TCP connection: %+v", out)
 	}
 }
