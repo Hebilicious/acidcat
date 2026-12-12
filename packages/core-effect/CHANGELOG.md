@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.46.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.45.0...@acid-cat/core-effect@0.46.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* **surfaces:** let handlers return a negative verdict with a validated report ([#476](https://github.com/Hebilicious/acidcat/issues/476))
+
+### Features
+
+* **catalog:** restrict optional input fields by target ([#475](https://github.com/Hebilicious/acidcat/issues/475)) ([fe75f2d](https://github.com/Hebilicious/acidcat/commit/fe75f2db6e1a9541733252f18ecb90ad8f8496ae))
+* **cli:** project named output views from validated results ([#483](https://github.com/Hebilicious/acidcat/issues/483)) ([7fe1496](https://github.com/Hebilicious/acidcat/commit/7fe149671760da4da358a9bf3a6a5df1931001cf))
+* **surfaces:** let handlers return a negative verdict with a validated report ([#476](https://github.com/Hebilicious/acidcat/issues/476)) ([eb6b405](https://github.com/Hebilicious/acidcat/commit/eb6b40507e7b92ea093a55d00b55f24f037c16a2))
+
 ## [0.45.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.44.0...@acid-cat/core-effect@0.45.0) (2026-12-12)
 
 

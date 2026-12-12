@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0](https://github.com/Hebilicious/acidcat/compare/pypi/v0.9.0...pypi/v0.10.0) (2026-12-12)
+
+
+### Features
+
+* **catalog:** restrict optional input fields by target ([#475](https://github.com/Hebilicious/acidcat/issues/475)) ([fe75f2d](https://github.com/Hebilicious/acidcat/commit/fe75f2db6e1a9541733252f18ecb90ad8f8496ae))
+* **cli:** project named output views from validated results ([#483](https://github.com/Hebilicious/acidcat/issues/483)) ([7fe1496](https://github.com/Hebilicious/acidcat/commit/7fe149671760da4da358a9bf3a6a5df1931001cf))
+
 ## [0.9.0](https://github.com/Hebilicious/acidcat/compare/pypi/v0.8.0...pypi/v0.9.0) (2026-12-12)
 
 
