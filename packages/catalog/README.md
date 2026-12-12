@@ -27,6 +27,8 @@ Use these libraries at build time to write `acidcat.catalog.json`. An applicatio
 
 A schema is a plain JSON Schema object in every language. Declaring a shared type returns the schema that refers to it, so a reference always points at a type that exists.
 
+The [TypeScript library](typescript/README.md#standard-json-schema) also accepts Standard JSON Schema. It converts each schema to JSON Schema 2020-12 when you declare it.
+
 The libraries check the [catalog rules](../../spec/conformance.md#catalog) that need no schema validator: the form of ids and names, audiences, inputs and payloads, ids that are both a capability and an event, references, and nested `$defs`. `acid-cat check` from [`@acid-cat/cli`](../cli/README.md) does the full check.
 
 ## How the libraries stay byte-identical
