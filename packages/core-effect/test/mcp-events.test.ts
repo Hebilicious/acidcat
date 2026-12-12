@@ -124,16 +124,24 @@ test("through HTTP, events/stream with no name in the body is a header mismatch"
   assert.equal((await json(noName)).error?.code, -32020);
 });
 
-test("through HTTP, a stream with nothing to send gets heartbeats with the last cursor", async () => {
+test("through HTTP, a stream with nothing to send gets heartbeats with the last cursor", async (t) => {
   const feed = feedForPromises();
-  const handler = Mcp.toWebHandler(events, feed.layer, { name: "feed", version: "0.0.0", allowedOrigins: [ORIGIN], heartbeatMs: 30 });
+  const clock = testClock();
+  const heartbeatMs = 30;
+  const handler = Mcp.toWebHandler(events, Layer.merge(feed.layer, clock.layer), { name: "feed", version: "0.0.0", allowedOrigins: [ORIGIN], heartbeatMs });
   const controller = new AbortController();
+  t.after(async () => {
+    await handler.dispose();
+    await clock.close();
+  });
   const next = sseMessages(await handler(mcpRequest("events/stream", { name: "feed.ticked" }, { signal: controller.signal })));
   assert.equal((await next())?.method, "notifications/events/active");
   await feed.following(1);
   await feed.publish({ room: "a", count: 4 });
   assert.equal((await next())?.params?.cursor, "4");
-  const heartbeat = await next();
+  const pending = next();
+  await clock.adjust(heartbeatMs);
+  const heartbeat = await pending;
   assert.equal(heartbeat?.method, "notifications/events/heartbeat");
   assert.deepEqual(heartbeat?.params, { cursor: "4", _meta: { [SUBSCRIPTION_ID]: 1 } });
   controller.abort();
