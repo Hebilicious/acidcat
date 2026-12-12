@@ -440,7 +440,7 @@ test("generate --core ts and --core effect type the filters of where as a union 
     capabilities: { "rooms.count": {
       description: "Count the rooms that match where.",
       audience: ["app"],
-      input: { type: "object", properties: { where: { type: "array", items: { anyOf: [filter("mode", { $ref: "#/$defs/Mode" }), filter("floor", { type: "integer" })] } } } },
+      input: { type: "object", properties: { where: { type: "array", items: { anyOf: [filter("mode", { $ref: "#/$defs/Mode" }), filter("floor", { type: "integer" }), filter("level", { type: "integer" })] } } } },
       output: { type: "integer" },
     } },
   }));
@@ -456,6 +456,17 @@ export const wrongValue: RoomsCountInput = { where: [{ field: "mode", op: "=", v
 export const wrongOp: RoomsCountInput = { where: [{ field: "floor", op: ">=", values: [1] }] };
 `);
   }
+  const program = runInExample(readFileSync(join(folder, "ts.ts"), "utf8") + `
+import assert from "node:assert/strict";
+const validate = (field, value) => RoomsCountInput["~standard"].validate({ where: [{ field, op: "=", values: [value] }] });
+for (const field of ["level", "floor"]) {
+  assert.ok("value" in validate(field, 2));
+  assert.ok("issues" in validate(field, "cool"));
+}
+assert.ok("issues" in validate("mode", 2));
+assert.ok("issues" in validate("unknown", 2));
+`);
+  assert.equal(program.status, 0, program.stderr);
   symlinkSync(fileURLToPath(new URL("../../../examples/aircon/node_modules", import.meta.url)), join(folder, "node_modules"));
   writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ extends: fileURLToPath(new URL("../../../tsconfig.base.json", import.meta.url)), include: ["ts.ts", "effect.ts", "use-ts.ts", "use-effect.ts"] }));
   const compiler = spawnSync(process.execPath, [fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)), "-p", folder], { encoding: "utf-8" });
@@ -1190,6 +1201,7 @@ test("generate gives each capability and event its own stable schema type name w
     capabilities: {
       "frame.presign": { description: "Presign a frame upload.", audience: ["app"], input: uidSchema },
       ...base.capabilities,
+      "task.repeat": { description: "Enqueue a task.", audience: ["app"], output: uidSchema },
     },
   };
 
@@ -1202,6 +1214,7 @@ test("generate gives each capability and event its own stable schema type name w
     assert.match(after, /\bTaskEnqueueOutput\b/u, `${core} after TaskEnqueueOutput`);
     assert.match(after, /\bAuditLoggedPayload\b/u, `${core} after AuditLoggedPayload`);
     if (core === "ts" || core === "effect") {
+      assert.match(after, /taskRepeat = \{ \.\.\.taskEnqueue, id: "task\.repeat" \}/u, core);
       assert.match(after, /taskEnqueue = \{\n[\s\S]*?output: TaskEnqueueOutput,/u, core);
       assert.match(after, /framePresign = \{\n[\s\S]*?input: FramePresignInput,/u, core);
       assert.match(after, /auditLogged = \{\n[\s\S]*?payload: AuditLoggedPayload,/u, core);

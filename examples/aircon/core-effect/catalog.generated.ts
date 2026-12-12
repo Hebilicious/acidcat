@@ -1,5 +1,5 @@
 import * as app from "@acid-cat/core-effect/App";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 
 const $def_Alert = {
   "enum": [

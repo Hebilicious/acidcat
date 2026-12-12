@@ -13,7 +13,7 @@ const defBinding = (name: string) => `$def_${name}`;
 
 export function sharedSchemas(model: Declarations) {
   const names = new Map<string, string>();
-  const aliases: string[] = [];
+  const aliases = new Map<string, string>();
   const schemas = model.schemas.filter(({ name, schema, definition, tag }) => {
     if (definition !== undefined || tag !== undefined) return true;
     const key = JSON.stringify(schema);
@@ -22,7 +22,7 @@ export function sharedSchemas(model: Declarations) {
       names.set(key, name);
       return true;
     }
-    aliases.push(`export type ${name} = ${previous};\nexport const ${name} = ${previous};`);
+    aliases.set(name, previous);
     return false;
   });
   return { schemas, aliases };
@@ -47,7 +47,21 @@ export function carried({ definitions }: Declarations, schema: JsonObject): stri
   return `{ ${body}${body.length > 0 ? ", " : ""}${refs} }`;
 }
 
-export function declarationBlock({ id, name, metadata, members, failures }: Declaration, failuresOf: (failures: Declaration["failures"]) => string): string {
+export function declarationBlocks(model: Declarations, aliases: ReadonlyMap<string, string>, failuresOf: (failures: Declaration["failures"]) => string) {
+  const shapes = new Map<string, string>();
+  const declarations = model.declarations.map((declaration) => {
+    const { member, id, name, metadata, members, failures } = declaration;
+    const fields = members.map(([key, schema]) => [key, aliases.get(schema) ?? schema]);
+    const shape = JSON.stringify([member, metadata, fields, failures]);
+    const first = shapes.get(shape);
+    if (first !== undefined) return `export const ${name} = { ...${first}, id: ${literal(id)} } as const;`;
+    shapes.set(shape, name);
+    return declarationBlock(declaration, failuresOf);
+  });
+  return [...Array.from(aliases, ([name, first]) => `export type ${name} = ${first};\nexport const ${name} = ${first};`), ...declarations];
+}
+
+function declarationBlock({ id, name, metadata, members, failures }: Declaration, failuresOf: (failures: Declaration["failures"]) => string): string {
   const fields = [`  id: ${literal(id)},`];
   for (const [key, value] of Object.entries(metadata)) fields.push(`  ${literal(key)}: ${literal(value)},`);
   for (const [member, schema] of members) fields.push(`  ${member}: ${member === "state" ? `{ schema: ${schema} }` : schema},`);
@@ -164,6 +178,24 @@ export function typeNames(type: unknown): readonly string[] {
   return Array.isArray(type) ? type.filter((each) => typeof each === "string") : typeof type === "string" ? [type] : [];
 }
 
+function groupedFilters(members: readonly unknown[]): readonly unknown[] {
+  const groups = new Map<string, { schema: { properties: JsonObject }; fields: string[] }>();
+  for (const member of members) {
+    if (!isJsonObject(member) || !isJsonObject(member.properties)) return members;
+    const { field, ...properties } = member.properties;
+    if (!isJsonObject(field) || typeof field.const !== "string" || Object.keys(field).length !== 1) return members;
+    const schema = { ...member, properties };
+    const key = JSON.stringify(schema);
+    const group = groups.get(key) ?? { schema, fields: [] };
+    group.fields.push(field.const);
+    groups.set(key, group);
+  }
+  if (groups.size === members.length) return members;
+  return Array.from(groups.values(), ({ schema, fields }) => ({
+    ...schema, properties: { ...schema.properties, field: { enum: fields } },
+  }));
+}
+
 export function checkWriter(definitionNames: ReadonlyMap<string, string>, needed: Set<string>) {
   function checks(where: string, schema: unknown, value: string, path: readonly string[], issues: string, fresh: (prefix: string) => string): string[] {
     const pathText = path.length === 0 ? "path" : `[...path, ${path.join(", ")}]`;
@@ -215,7 +247,7 @@ export function checkWriter(definitionNames: ReadonlyMap<string, string>, needed
       const members = Array.isArray(union) && union.length > 0 ? union : invalid(keyword);
       const matched = fresh("matched");
       lines.push(`let ${matched} = 0;`);
-      for (const member of members) {
+      for (const member of keyword === "anyOf" ? groupedFilters(members) : members) {
         const memberIssues = fresh("issues");
         lines.push("{", `  const ${memberIssues}: Issues = [];`, ...nested(member, value, path, memberIssues), `  if (${memberIssues}.length === 0) ${matched} += 1;`, "}");
       }

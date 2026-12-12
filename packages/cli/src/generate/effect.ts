@@ -6,7 +6,7 @@ import { readSchemas } from "../catalog.ts";
 import { declarationsOf, scopeCatalog } from "./model.ts";
 import type { GenerateOptions, NamedSchema } from "./model.ts";
 import {
-  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlock, declarationsBlock, declaresTag, definitionNamesOf,
+  applicationBlock, carried, CHECK_HELPERS, checkName, checkWriter, declarationBlocks, declarationsBlock, declaresTag, definitionNamesOf,
   definitionsBlock, helperCode, ownSchema, placesOf, sharedSchemas, sourceOf,
 } from "./typescript.ts";
 import type { Helper } from "./typescript.ts";
@@ -154,11 +154,8 @@ export function generateEffect(catalog: CatalogDocument, options?: GenerateOptio
     }
     blocks.push(`export const ${root.name} = ${expression(root, runtime)};\nexport type ${root.name} = typeof ${root.name}.Type;`);
   }
-  blocks.push(...aliases);
-  for (const declaration of model.declarations) {
-    blocks.push(declarationBlock(declaration, (failures) => `[${failures.map(([, name]) => name).join(", ")}]`));
-  }
+  blocks.push(...declarationBlocks(model, aliases, (failures) => `[${failures.map(([, name]) => name).join(", ")}]`));
   blocks.push(declarationsBlock(model), applicationBlock(model));
-  const imports = schemas.length === 0 ? [] : ['import * as app from "@acid-cat/core-effect/App";', 'import { Schema } from "effect";', ...finalized.imports];
+  const imports = schemas.length === 0 ? [] : ['import * as app from "@acid-cat/core-effect/App";', 'import * as Schema from "effect/Schema";', ...finalized.imports];
   return sourceOf(imports, [helperCode(HELPERS, needed).code, ...blocks]);
 }
