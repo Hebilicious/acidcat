@@ -130,8 +130,10 @@ describe("acid-cat conform fails isolated surface faults, and returns", () => {
         mcpStdioTextOnly: server.mcpStdioTextOnlyArgs("text-only-keeps-schema"),
       });
       assertFailedChecks(results, [
+        "mcp text-only: textOnly keeps a negative verdict and the report text",
         "mcp text-only: with textOnly, tools/call gives no structuredContent and returns JSON text",
         "mcp text-only: with textOnly, tools/list gives no outputSchema",
+        "mcp-stdio text-only: textOnly keeps a negative verdict and the report text",
         "mcp-stdio text-only: with textOnly, tools/call gives no structuredContent and returns JSON text",
         "mcp-stdio text-only: with textOnly, tools/list gives no outputSchema",
       ]);

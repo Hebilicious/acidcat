@@ -22,6 +22,7 @@ const AIRCON_API_CAPABILITIES = [
   "aircon.diagnostics.capture",
   "aircon.power.set",
   "aircon.mode.set",
+  "aircon.temperature.check",
   "aircon.temperature.set",
   "aircon.fan.set",
   "aircon.schedule.set",

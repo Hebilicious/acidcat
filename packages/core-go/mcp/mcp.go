@@ -340,15 +340,14 @@ func toolResult(outcome acidcat.Outcome, hasOutputSchema bool) map[string]any {
 			"isError": true,
 		}
 	case acidcat.OutcomeValue:
+		result := map[string]any{"content": textContent(outcome.Value)}
 		if hasOutputSchema {
-			return map[string]any{
-				"content":           textContent(outcome.Value),
-				"structuredContent": outcome.Value,
-			}
+			result["structuredContent"] = outcome.Value
 		}
-		return map[string]any{
-			"content": textContent(outcome.Value),
+		if outcome.Negative {
+			result["isError"] = true
 		}
+		return result
 	default:
 		return map[string]any{
 			"content": textContent(map[string]any{"kind": "internal", "message": "The capability failed."}),

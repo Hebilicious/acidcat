@@ -225,7 +225,7 @@ fn forwarded_to(provider: Arc<dyn Provider>) -> Arc<Application<Unit>> {
             async move {
                 let id = "aircon.status.get";
                 match provider.invoke(id, json!({}), call.cancel_token()).await {
-                    Outcome::Value(status) => written(call.context(), path, &status),
+                    Outcome::Value(status) | Outcome::Negative(status) => written(call.context(), path, &status),
                     Outcome::Failure(_) => fail(OFFLINE.into()),
                     Outcome::CallFailure(failure) => fail_call(failure),
                 }

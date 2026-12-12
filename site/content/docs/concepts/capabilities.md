@@ -52,6 +52,21 @@ An unexpected error in your code becomes the call failure `internal`. Its detail
 
 A program can [forward](/spec/invocation/#forwarding) a capability to another provider, for example to the HTTP surface of a server. The client gets the outcome of that provider without change.
 
+## Report a verdict
+
+A checker can complete and find a problem. Declare the report as the output. The handler decides the verdict. In TypeScript, import `verdict` from `@acid-cat/core-ts`. Both helpers return a value. Use `fail(error)` when the operation cannot complete for a declared reason.
+
+```ts
+const report = { diagnostics }
+return diagnostics.length > 0 ? verdict.negative(report) : verdict.positive(report)
+```
+
+The core validates the same report in both cases. A negative verdict makes the CLI write the report to standard output and exit with code 1. MCP returns the report with `isError: true`. An invalid report gives `internal`.
+
+The air conditioner reports the temperature and whether it is in range. The handler decides when to return a negative verdict. The `passed` property is part of this application's report.
+
+<CatalogExample capability="aircon.temperature.check" />
+
 ## Hints
 
 The hints tell a client what a call does. They do not change the behavior of a call.

@@ -41,6 +41,7 @@ Use `isAccess` to check the shape of an access expression. `accessScopes` visits
 | `CALL_FAILURE_KINDS`, `CallFailureError` | The call failure kinds, and the JavaScript error for one call failure |
 | `AVAILABLE`, `unavailable` | Make [availability](../../spec/invocation.md#availability) values |
 | `targetCatalog`, `bundle`, `webMcpOutputSchema` | A target's [catalog](../../spec/catalog.md#the-catalog-of-a-target), a schema together with its shared types, and a capability's bundled WebMCP `outputSchema` for its outcome envelope ([Tools](../../spec/surfaces/webmcp.md#tools)) |
+| `verdict.positive`, `verdict.negative`, `cliExitCode`, `mcpToolResult` | Return a validated report with a positive or [negative verdict](../../spec/invocation.md#verdicts). For a negative verdict, the CLI exits with code 1 and MCP sets `isError`. Both keep the report. |
 | `inputPropertyAudienceErrors`, `inputPropertyAudienceFailure` | Check the audiences of optional input properties and reject a call that supplies a hidden property. `targetCatalog` removes hidden properties from the input schema. |
 | `resolveType` | The type that a schema's `$ref` points to, whatever other keys the schema has |
 | `ownMember` | An object's member for a key, or `undefined`. Inherited names, such as `constructor`, are not members |

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use acid_cat_core::http::{HttpAttachments, HttpOptions, HttpSurface};
 use acid_cat_core::{
     AttachmentPutInput, Availability, CallFailure, Defect, Emitted, Kind, MemoryAttachmentStore,
-    Skill, fail, fail_call,
+    Skill, Verdict, fail, fail_call,
 };
 use catalog::{
     FailureAttachmentUnavailable, FailureRefused, FixtureAttachmentInspectInput,
@@ -195,6 +195,21 @@ async fn main() {
                 Ok(FixtureAttachmentProduceOutput { file: meta.handle })
             },
         ))
+        .capability(
+            catalog::fixture_check::<State>().check(|input, _| async move {
+                let report = catalog::FixtureCheckOutput {
+                    passed: input.path == "good"
+                        || (input.path == "warning" && !input.strict.unwrap_or(false)),
+                    line: if input.path == "invalid" { 0 } else { 1 },
+                    path: input.path,
+                };
+                Ok(if report.passed || report.path == "ordinary" {
+                    Verdict::Positive(report)
+                } else {
+                    Verdict::Negative(report)
+                })
+            }),
+        )
         .capability(
             catalog::fixture_crash::<State>()
                 .run(|(), _| async move { Err(Defect::new("secret internal detail").into()) }),

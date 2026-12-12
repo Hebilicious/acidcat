@@ -14,6 +14,18 @@ A value and a failure are both **results**. A failure is data. A surface MUST se
 
 A surface MAY show outcomes in its own form, for example as exit codes, HTTP status codes or exceptions. A client MUST be able to identify each outcome and each kind of call failure. If a surface has no form of its own, it uses the JSON forms above. [`schemas/outcome.schema.json`](../schemas/outcome.schema.json) defines them.
 
+## Verdicts
+
+A check can complete and find a problem. The handler gives the complete report as a value. For a negative verdict, it adds `"verdict": "negative"` to the value outcome. For a positive verdict or an ordinary value, it omits `verdict`.
+
+```json
+{ "ok": true, "value": { "diagnostics": [{ "line": 3, "message": "Unknown component" }] }, "verdict": "negative" }
+```
+
+The core MUST validate the report against the output schema before it uses the verdict. An invalid report gives the call failure `internal`. The properties of the report have no effect on the verdict. Failures and call failures MUST omit `verdict`.
+
+A negative verdict changes the [CLI exit code](surfaces/cli.md#outcomes) and the [MCP tool result](surfaces/mcp.md#tools). HTTP returns status 200. A provider that forwards a call MUST preserve both the report and the verdict.
+
 ## Call failures
 
 | Kind | When |

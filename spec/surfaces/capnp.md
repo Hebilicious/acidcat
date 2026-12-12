@@ -82,7 +82,7 @@ A declared failure MUST use the `failure` arm and MUST NOT use `callFailure` or 
 
 The client invokes a capability with `Session.startCall(id, input)`, which returns an `ActiveCall` capability. Because `call` is a top-level capability field, the client pipelines `call.wait()` onto the promised `ActiveCall` in one round trip.
 
-- **`ActiveCall.wait()`** resolves once with the `Outcome` of the call. Calling `wait()` again returns the same `Outcome`.
+- **`ActiveCall.wait()`** resolves once with the `Outcome` of the call. The result of `wait()` also has a `negative` bit on both layers. Set it only for a value with a [negative verdict](../invocation.md#verdicts). Calling `wait()` again returns the same outcome and verdict.
 - **Immediate call failures.** If `id` is unknown, the input is invalid, the capability is unavailable, the caller is not authorized, or the session is closing, `startCall` still returns an `ActiveCall` whose `wait()` resolves to `Outcome.callFailure` with the corresponding `CallFailure`.
 - **Graceful cancellation (`ActiveCall.cancel()`).** Calling `ActiveCall.cancel()` signals server-side cancellation for only that call without sending a Cap'n Proto RPC `Finish` on `wait()`.
   - If the capability allows finishing after cancellation (`finishAfterCancel: true`) or has already finished, the handler finishes cleanly and `wait()` resolves with the handler's final `value`, `failure` or `callFailure`.

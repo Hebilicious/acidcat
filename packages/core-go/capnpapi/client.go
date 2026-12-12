@@ -183,7 +183,9 @@ func (a *ActiveCall) Wait(ctx context.Context) acidcat.Outcome {
 		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
 	}
 	if a.typed != nil {
-		return a.typed.readOutcome(capnp.Struct(res))
+		outcome := a.typed.readOutcome(capnp.Struct(res))
+		outcome.Negative = outcome.Kind == acidcat.OutcomeValue && res.Negative()
+		return outcome
 	}
 	out, err := res.Outcome()
 	if err != nil {
@@ -201,7 +203,7 @@ func (a *ActiveCall) Wait(ctx context.Context) acidcat.Outcome {
 				return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
 			}
 		}
-		return acidcat.ValueOutcome(val)
+		return acidcat.Outcome{Kind: acidcat.OutcomeValue, Value: val, Negative: res.Negative()}
 	case proto.Outcome_Which_failure:
 		raw, err := out.Failure()
 		if err != nil {

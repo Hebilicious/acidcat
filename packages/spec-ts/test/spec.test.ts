@@ -7,6 +7,7 @@ import {
   byCodePoint,
   callFailure,
   canonicalJson,
+  cliExitCode,
   cliFlags,
   corsAllowHeaders,
   mergeVaryHeader,
@@ -61,6 +62,7 @@ import {
   mcpToolResult,
   objectInput,
   occurrenceOf,
+  verdict,
   ok,
   targetCatalog,
   webMcpOutputSchema,
@@ -115,6 +117,18 @@ test("the help of a command, and the command list of a shared prefix, in the ord
 
 test("a value of a tool with no output schema has no structured content", () => {
   assert.deepEqual(mcpToolResult(ok(null), false), { content: [{ type: "text", text: "null" }] });
+});
+
+test("the model of diagnostic verdicts agrees with CLI and MCP", () => {
+  const cases: unknown = JSON.parse(readFileSync(new URL("../../../test-support/verdict.json", import.meta.url), "utf8"));
+  assert.ok(Array.isArray(cases) && cases.length > 0);
+  for (const row of cases) {
+    assert.ok(isJsonObject(row) && typeof row.negative === "boolean" && typeof row.exitCode === "number" && typeof row.isError === "boolean");
+    const report = { diagnostics: ["unknown component"] };
+    const result = row.negative ? verdict.negative(report) : verdict.positive(report);
+    assert.equal(cliExitCode(result), row.exitCode);
+    assert.equal(mcpToolResult(result, false).isError === true, row.isError);
+  }
 });
 
 test("the model of input property audiences agrees with discovery and calls", () => {
@@ -181,7 +195,7 @@ test("webMcpOutputSchema builds the bundled outcome envelope with value, optiona
   assert.deepEqual(webMcpOutputSchema({}, defs), {
     type: "object",
     oneOf: [
-      { type: "object", required: ["ok", "value"], properties: { ok: { const: true }, value: { type: "null" } }, additionalProperties: false },
+      { type: "object", required: ["ok", "value"], properties: { ok: { const: true }, verdict: { const: "negative" }, value: { type: "null" } }, additionalProperties: false },
       callFailureBranch,
     ],
   });
@@ -196,7 +210,7 @@ test("webMcpOutputSchema builds the bundled outcome envelope with value, optiona
     {
       type: "object",
       oneOf: [
-        { type: "object", required: ["ok", "value"], properties: { ok: { const: true }, value: { $ref: "#/$defs/Status" } }, additionalProperties: false },
+        { type: "object", required: ["ok", "value"], properties: { ok: { const: true }, verdict: { const: "negative" }, value: { $ref: "#/$defs/Status" } }, additionalProperties: false },
         {
           type: "object",
           required: ["ok", "error"],

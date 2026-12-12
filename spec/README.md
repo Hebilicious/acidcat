@@ -41,6 +41,7 @@ Every document uses these terms with these meanings.
 | **Guard** | A check that can stop a call or subscription before the provider starts |
 | **Id** | The name of a capability or an event: segments with dots between them. Each surface makes its names from the id, for example a command or a tool name |
 | **Namespace** | The first segment of an id |
+| **Verdict** | The decision of a handler that a check passed or found a problem. See [Verdicts](invocation.md#verdicts) |
 | **Failure** | A result that says why a capability did not do the operation, for example `Offline` |
 | **Target** | A group of clients, and what they can use: for example `app`, `cli` or `mcp`. The catalog lists the surfaces of each target. The **catalog of a target** is the part of the catalog that the target can use. It is itself a catalog. See [Targets](catalog.md#targets) and [The catalog of a target](catalog.md#the-catalog-of-a-target) |
 | **Audience** | The targets that can use a capability, an optional input property or an event. A capability or an event with no audience is available to no target |

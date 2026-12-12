@@ -6,6 +6,7 @@ import {
   callFailure,
   fail,
   isCallFailure,
+  verdict,
   ok,
 } from "@acid-cat/spec-ts";
 import type { CallFailure, Occurrence, Outcome, Resume } from "@acid-cat/spec-ts";
@@ -271,7 +272,8 @@ export class CapnpClient implements AsyncDisposable {
         try {
           const r = readRootStruct(answer.content);
           const outcome = readChildStruct(r, 0);
-          return bound ? bound.readOutcome(outcome) : fromWireOutcome(readOutcome(outcome));
+          const result = bound ? bound.readOutcome(outcome) : fromWireOutcome(readOutcome(outcome));
+          return !isCallFailure(result) && result.ok && utils.getSize(r).dataByteLength > 0 && utils.getBit(0, r) ? verdict.negative(result.value) : result;
         } finally {
           answer.release();
           releaseCall();

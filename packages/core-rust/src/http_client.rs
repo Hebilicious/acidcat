@@ -248,9 +248,17 @@ impl HttpClient {
         if status != 200 {
             return Outcome::CallFailure(call_failure(&body, retry_after.as_deref()));
         }
-        match (body.get("ok"), body.get("value"), body.get("error")) {
-            (Some(Value::Bool(true)), Some(value), _) => Outcome::Value(value.clone()),
-            (Some(Value::Bool(false)), _, Some(error)) => Outcome::Failure(error.clone()),
+        match (
+            body.get("ok"),
+            body.get("value"),
+            body.get("error"),
+            body.get("verdict"),
+        ) {
+            (Some(Value::Bool(true)), Some(value), _, None) => Outcome::Value(value.clone()),
+            (Some(Value::Bool(true)), Some(value), _, Some(verdict)) if verdict == "negative" => {
+                Outcome::Negative(value.clone())
+            }
+            (Some(Value::Bool(false)), _, Some(error), None) => Outcome::Failure(error.clone()),
             _ => Outcome::CallFailure(not_an_answer()),
         }
     }

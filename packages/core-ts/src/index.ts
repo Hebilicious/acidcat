@@ -65,5 +65,5 @@ export type { HttpClient, HttpClientHeaders, HttpClientOptions, HttpClientRespon
 export { findHost, installWebMcp } from "./webmcp.ts";
 export type { Installation, ModelContext, ModelContextTool, Phase, Status } from "./webmcp.ts";
 export type { StandardJSONSchemaV1, StandardSchemaV1 } from "./standard-schema.ts";
-export { AVAILABLE, CallFailureError, callFailure, fail, ok, unavailable, whereMatches } from "@acid-cat/spec-ts";
+export { AVAILABLE, CallFailureError, callFailure, fail, verdict, ok, unavailable, whereMatches } from "@acid-cat/spec-ts";
 export type { AllowedOrigins, Availability, CallFailure, CallFailureKind, CallFailureOptions, CapabilityUpdate, Emitted, Filter, ListedCapability, McpServerCardSettings, McpToolAnnotations, Occurrence, Outcome, Result, WebhookSigningJwk } from "@acid-cat/spec-ts";

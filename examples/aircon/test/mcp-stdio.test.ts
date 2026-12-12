@@ -32,7 +32,10 @@ for (const core of ["core-ts", "core-effect", "core-rust", "core-go"] as const) 
     const client = await connect(core);
     try {
       const { tools } = await client.listTools();
-      assert.deepEqual(tools.map((tool) => tool.name).sort(), ["aircon.diagnostics.attach", "aircon.diagnostics.capture", "aircon.fan.set", "aircon.mode.set", "aircon.power.set", "aircon.readings.list", "aircon.schedule.set", "aircon.status.get", "aircon.temperature.set"]);
+      assert.deepEqual(tools.map((tool) => tool.name).sort(), ["aircon.diagnostics.attach", "aircon.diagnostics.capture", "aircon.fan.set", "aircon.mode.set", "aircon.power.set", "aircon.readings.list", "aircon.schedule.set", "aircon.status.get", "aircon.temperature.check", "aircon.temperature.set"]);
+      const report = await client.callTool({ name: "aircon.temperature.check", arguments: { celsius: 40 } });
+      assert.equal(report.isError, true);
+      assert.deepEqual(report.structuredContent, { celsius: 40, passed: false });
       const powerSet = tools.find((tool) => tool.name === "aircon.power.set");
       assert.equal(powerSet?.annotations?.destructiveHint, true);
       assert.deepEqual(powerSet?.inputSchema.properties?.["on"], { type: "boolean", "x-mcp-header": "On" });

@@ -112,6 +112,8 @@ test("reordering object properties preserves @N field ordinals and adding/removi
   };
 
   const first = generateCapnp(baseCatalog);
+  const previous = parseCapnpLockfile(JSON.stringify(first.lockfile).replaceAll(", negative :Bool)", ")"), "previous.lock.json");
+  assert.deepEqual(generateCapnp(baseCatalog, { lockfile: previous }).lockfile, first.lockfile);
   const firstLock = first.lockfile.types.Reading;
   assert.ok(firstLock !== undefined && firstLock.kind === "struct");
   assert.equal(firstLock.fields.alpha?.ordinal, 0);

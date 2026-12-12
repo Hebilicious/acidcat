@@ -145,6 +145,7 @@ const TS_SERVER = `import {
   fail,
   httpHandler,
   memoryAttachmentStore,
+  verdict,
   ok,
   unavailable,
   whereMatches,
@@ -152,6 +153,7 @@ const TS_SERVER = `import {
 import type { Availability, Observable } from "@acid-cat/core-ts";
 import { serve } from "@acid-cat/core-ts/node";
 import * as catalog from "./declarations.ts";
+import { checkReport } from "../../test-support/check-report.ts";
 
 class Switch implements Observable<Availability> {
   #on = true;
@@ -320,6 +322,7 @@ const app = defineApp<Context>({
         throw new Error("secret internal detail");
       },
     }),
+    defineCapability({ ...catalog.fixtureCheck, run: (input) => { const result = checkReport(input); return result.negative ? verdict.negative(result.report) : verdict.positive(result.report); } }),
     defineCapability({ ...catalog.fixtureDocument, run: ({ text }) => ok(text) }),
     capability({
       ...catalog.fixtureEcho,
@@ -452,12 +455,13 @@ process.once("SIGTERM", stop);
 process.once("SIGINT", stop);
 `;
 
-const EFFECT_SERVER = `import { App, Capability, Event, Http, Session } from "@acid-cat/core-effect";
+const EFFECT_SERVER = `import { App, Capability, Event, Http, Session, Verdict } from "@acid-cat/core-effect";
 import * as NodeServer from "@acid-cat/core-effect/NodeServer";
 import { AVAILABLE, callFailure, unavailable, whereMatches } from "@acid-cat/spec-ts";
 import type { Availability } from "@acid-cat/spec-ts";
 import { Deferred, Effect, Exit, Layer, PubSub, Scope, Stream, SubscriptionRef } from "effect";
 import * as catalog from "./declarations.ts";
+import { checkReport } from "../../test-support/check-report.ts";
 
 const after = (cursor: string | undefined): number => {
   const position = Number(cursor);
@@ -534,6 +538,7 @@ const served = await Effect.runPromise(
           ...catalog.fixtureCrash,
           run: () => Effect.die(new Error("secret internal detail")),
         }),
+        Capability.make({ ...catalog.fixtureCheck, run: (input) => { const result = checkReport(input); return Effect.succeed(result.negative ? Verdict.negative(result.report) : Verdict.positive(result.report)); } }),
         Capability.make({ ...catalog.fixtureDocument, run: ({ text }) => Effect.succeed(text) }),
         Capability.make({
           ...catalog.fixtureEcho,
@@ -698,6 +703,7 @@ import (
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/remote"
 	"generated/catalog"
+	"github.com/Hebilicious/acidcat/packages/core-go/verdict"
 )
 
 type holdEntry struct {
@@ -888,6 +894,16 @@ func main() {
 				return catalog.FixtureAttachmentProduceOutput{}, err
 			}
 			return catalog.FixtureAttachmentProduceOutput{File: meta.Handle}, nil
+		})).
+		Capability(catalog.FixtureCheck[*state]().Run(func(_ context.Context, in catalog.FixtureCheckInput, _ *acidcat.Call[*state, acidcat.NoFailure]) (catalog.FixtureCheckOutput, error) {
+			out := catalog.FixtureCheckOutput{Path: in.Path, Passed: in.Path == "good" || (in.Path == "warning" && (in.Strict == nil || !*in.Strict)), Line: 1}
+			if in.Path == "invalid" {
+				out.Line = 0
+			}
+			if !out.Passed && in.Path != "ordinary" {
+				return verdict.Negative(out)
+			}
+			return verdict.Positive(out)
 		})).
 		Capability(catalog.FixtureCrash[*state]().Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[*state, acidcat.NoFailure]) (acidcat.NoOutput, error) {
 			return acidcat.NoOutput{}, acidcat.NewDefect("secret internal detail")

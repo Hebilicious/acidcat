@@ -157,12 +157,17 @@ export function parseRetryAfterHeader(value: string | null | undefined): number 
 }
 
 export type Result<Value, Failure> =
-  | { readonly ok: true; readonly value: Value }
+  | { readonly ok: true; readonly value: Value; readonly verdict?: "negative" }
   | { readonly ok: false; readonly error: Failure };
 
 export type Outcome<Value, Failure> = Result<Value, Failure> | CallFailure;
 
 export const ok = <Value>(value: Value): Result<Value, never> => ({ ok: true, value });
+
+export const verdict = {
+  positive: ok,
+  negative: <Value>(value: Value): Result<Value, never> => ({ ok: true, value, verdict: "negative" }),
+} as const;
 
 export const fail = <const Failure extends { readonly _tag: string }>(failure: Failure): Result<never, Failure> => ({ ok: false, error: failure });
 
@@ -293,7 +298,7 @@ export const isId = (id: string): boolean => id.length <= 128 && ID_PATTERN.test
 export const commandPath = (id: string): readonly string[] => id.split(".");
 
 export const cliExitCode = (outcome: Outcome<unknown, unknown>): number =>
-  isCallFailure(outcome) ? CLI_EXIT_CODES[outcome.kind] : outcome.ok ? CLI_EXIT_CODES.value : CLI_EXIT_CODES.failure;
+  isCallFailure(outcome) ? CLI_EXIT_CODES[outcome.kind] : outcome.ok && outcome.verdict !== "negative" ? CLI_EXIT_CODES.value : CLI_EXIT_CODES.failure;
 
 export type CliOutputKind = { readonly kind: "none" } | { readonly kind: "document"; readonly mediaType: string } | { readonly kind: "other" };
 
@@ -2108,9 +2113,11 @@ export function mcpToolResult(outcome: Outcome<unknown, unknown>, hasOutputSchem
   const text = (value: unknown) => [{ type: "text", text: JSON.stringify(value) }] as const;
   if (isCallFailure(outcome)) return { content: text(callFailureJson(outcome)), isError: true };
   if (!outcome.ok) return { content: text({ ok: false, error: outcome.error }), isError: true };
-  return hasOutputSchema
-    ? { content: text(outcome.value), structuredContent: outcome.value }
-    : { content: text(outcome.value) };
+  return {
+    content: text(outcome.value),
+    ...(hasOutputSchema ? { structuredContent: outcome.value } : {}),
+    ...(outcome.verdict === "negative" ? { isError: true } : {}),
+  };
 }
 
 export interface McpToolAnnotations {
@@ -2306,6 +2313,7 @@ export function webMcpOutputSchema(
     properties: {
       ok: { const: true },
       value: capability.output ?? { type: "null" },
+      verdict: { const: "negative" },
     },
     additionalProperties: false,
   };

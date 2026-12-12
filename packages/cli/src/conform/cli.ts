@@ -10,7 +10,7 @@ import { CLI_EXIT_CODES, CLI_WATCH_EXIT_CODES } from "@acid-cat/spec-ts";
 
 import { isArrayOf, isObject, memberOf, parseJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { abortable, Checks, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, idsOf, isEven, isFour, isThreeOrFive, NON_NULL_NOTE_FILTER, NULL_NOTE_FILTER, orStop, pageItems, sorted, until } from "./check.ts";
+import { abortable, Checks, checkCases, negativeReport, EVEN_FILTER, eventIdsOf, expect, expectEqual, expectOccurrence, idsOf, isEven, isFour, isThreeOrFive, NON_NULL_NOTE_FILTER, NULL_NOTE_FILTER, orStop, pageItems, sorted, until } from "./check.ts";
 import type { Define } from "./check.ts";
 import { Sessions } from "./lifecycle.ts";
 import type { SessionMode } from "./lifecycle.ts";
@@ -20,6 +20,7 @@ const RULE = "spec/surfaces/cli.md";
 const USAGES: { readonly [id: string]: string } = {
   "fixture.attachment.inspect": "fixture attachment inspect --file <file> [--keep]",
   "fixture.attachment.produce": "fixture attachment produce --text <string> [--mediaType <string>]",
+  "fixture.check": "fixture check --path <string> [--strict]",
   "fixture.crash": "fixture crash",
   "fixture.document": "fixture document --text <string>",
   "fixture.echo": "fixture echo --text <string>",
@@ -50,6 +51,7 @@ const EVENT_USAGES: { readonly [id: string]: string } = {
 };
 
 const ALIAS_USAGES: { readonly [id: string]: readonly string[] } = {
+  "fixture.check": ["check <path> [--strict]"],
   "fixture.document": ["page <text>"],
   "fixture.echo": ["--hello", "review record <text>", "say --text <string>", "shout hello"],
   "fixture.flags": [
@@ -335,6 +337,20 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const result = await call(signal, "fixture", "refuse");
       expectEqual(result.code, 1, "exit code");
       expectEqual(memberOf(parseJson(result.stdout), "_tag"), "Refused", "_tag");
+    });
+    check("a verdict sets the exit code and keeps the complete report on stdout", `${RULE}#outcomes`, async (signal) => {
+      for (const { report, negative } of checkCases) {
+        const args = [["check", report.path], ["fixture", "check", "--path", report.path], ["call", "fixture.check", JSON.stringify({ path: report.path })]];
+        for (const result of await Promise.all(args.map((argv) => call(signal, ...argv)))) {
+          expectEqual(result.code, negative ? 1 : 0, "verdict exit code");
+          expectEqual(parseJson(result.stdout), report, "report");
+          expectEqual(result.stderr, "", "standard error");
+        }
+      }
+      const strict = await call(signal, "check", "warning", "--strict");
+      expectEqual(strict.code, 1, "strict exit code");
+      expectEqual(parseJson(strict.stdout), { ...negativeReport, path: "warning" }, "strict report");
+      await expectUsageError(call(signal, "check", "invalid"), 5);
     });
     check("a defect goes to standard error with exit code 5", `${RULE}#outcomes`, async (signal) => {
       const result = await call(signal, "fixture", "crash");

@@ -1,4 +1,4 @@
-import { AVAILABLE, callFailure, capabilitiesFor, defineApp, eventsFor, fail, ok, unavailable, whereMatches } from "@acid-cat/core-ts";
+import { AVAILABLE, callFailure, capabilitiesFor, defineApp, eventsFor, fail, verdict, ok, unavailable, whereMatches } from "@acid-cat/core-ts";
 import type { App, Availability, Observable } from "@acid-cat/core-ts";
 
 import * as catalog from "./catalog.generated.ts";
@@ -173,6 +173,14 @@ export const modeSet = capability({
     context.unit.state.power ? change(context.unit, { mode }) : fail({ _tag: "PoweredOff" }),
 });
 
+export const temperatureCheck = capability({
+  ...catalog.airconTemperatureCheck,
+  run: ({ celsius }) => {
+    const report = { passed: celsius >= 16 && celsius <= 31, celsius };
+    return report.passed ? verdict.positive(report) : verdict.negative(report);
+  },
+});
+
 export const temperatureSet = capability({
   ...catalog.airconTemperatureSet,
   run: ({ celsius }, { context }) => change(context.unit, { targetCelsius: celsius }),
@@ -235,6 +243,6 @@ export const unitApp: App<Context> = defineApp<Context>({
   ...catalog.application,
   resolveScopes,
   guards: { [powerSet.id]: [requireAdmin(" to change power")] },
-  capabilities: [statusGet, statusReport, statusRestore, readingsList, diagnosticsAttach, diagnosticsCapture, powerSet, modeSet, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
+  capabilities: [statusGet, statusReport, statusRestore, readingsList, diagnosticsAttach, diagnosticsCapture, powerSet, modeSet, temperatureCheck, temperatureSet, fanSet, scheduleSet, firmwareUpdate],
   events: [statusChanged],
 });

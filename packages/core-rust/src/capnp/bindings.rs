@@ -196,23 +196,28 @@ impl Bindings {
         outcome: &Outcome,
     ) -> Result<()> {
         let layout = self.codec.layout(&m.result)?;
-        let mut out = init(dst, 0, 1)
+        let mut result = init(dst, u16::from(m.kind == "call"), 1);
+        let mut out = result
+            .reborrow()
             .get_pointer_field(0)
             .init_struct(layout.size());
         let invalid_outcome = CallFailure::new(Kind::Internal, "Invalid typed outcome.");
         let failure = match outcome {
             Outcome::CallFailure(cf) => cf,
-            Outcome::Value(value) | Outcome::Failure(value) => {
-                let arm = if matches!(outcome, Outcome::Value(_)) {
-                    "value"
-                } else {
+            Outcome::Value(value) | Outcome::Negative(value) | Outcome::Failure(value) => {
+                let arm = if matches!(outcome, Outcome::Failure(_)) {
                     "failure"
+                } else {
+                    "value"
                 };
                 if layout
                     .select(&out, arm)
                     .and_then(|f| self.codec.write_field(f, &mut out, value))
                     .is_ok()
                 {
+                    if outcome.is_negative() {
+                        result.set_bool_field(0, true);
+                    }
                     return Ok(());
                 }
                 &invalid_outcome
@@ -227,10 +232,11 @@ impl Bindings {
     }
 
     pub(super) fn outcome(&self, m: &Method, src: any_pointer::Reader<'_>) -> Result<Outcome> {
-        let out = root(src)?.get_pointer_field(0).get_struct(None)?;
+        let result = root(src)?;
+        let out = result.get_pointer_field(0).get_struct(None)?;
         let f = self.codec.layout(&m.result)?.selected(out)?;
         Ok(match f.name.as_str() {
-            "value" => Outcome::Value(self.codec.read_field(f, out)?),
+            "value" => Outcome::reported(self.codec.read_field(f, out)?, result.get_bool_field(0)),
             "failure" => Outcome::Failure(self.codec.read_field(f, out)?),
             "callFailure" => Outcome::CallFailure(read_call_failure(
                 proto::call_failure::Reader::get_from_pointer(

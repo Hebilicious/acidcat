@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use acid_cat_core::{
     App, Application, AttachmentPutInput, Availability, CallFailure, CapabilityDefinition, Defect,
-    Emitted, EventDefinition, FilterOp, Kind, Provider, Skill, Target, fail, fail_call,
+    Emitted, EventDefinition, FilterOp, Kind, Provider, Skill, Target, Verdict, fail, fail_call,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -301,6 +301,20 @@ struct GuardInput {
     kind: GuardKind,
     #[serde(rename = "retryAfterSeconds", default)]
     retry_after_seconds: Option<u64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Check {
+    path: String,
+    strict: Option<bool>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Report {
+    passed: bool,
+    path: String,
+    #[schemars(range(min = 1))]
+    line: i64,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -648,6 +662,7 @@ pub fn fixture_forwarded_to(
                 options: Some(json!({
                     "cli": {
                         "aliases": {
+                            "check": { "capability": "fixture.check", "arguments": ["path"] },
                             "say": { "capability": "fixture.echo" },
                             "raw": { "capability": "fixture.raw" },
                             "release": { "capability": "fixture.release" },
@@ -681,6 +696,26 @@ pub fn fixture_forwarded_to(
         )
         .target("api", ["http", "capnp"])
         .on_defect(|_, _| {})
+        .capability_forwarded_when_given(
+            &provider,
+            Capability::new("fixture.check", "Check a file and report the line of the finding.")
+                .audience(EVERYWHERE)
+                .input_property_audience("strict", ["cli"])
+                .input::<Check>()
+                .output::<Report>()
+                .check(|Check { path, strict }, _| async move {
+                    let report = Report {
+                        passed: path == "good" || (path == "warning" && !strict.unwrap_or(false)),
+                        line: if path == "invalid" { 0 } else { 1 },
+                        path,
+                    };
+                    Ok(if report.passed || report.path == "ordinary" {
+                        Verdict::Positive(report)
+                    } else {
+                        Verdict::Negative(report)
+                    })
+                }),
+        )
         .capability_forwarded_when_given(
             &provider,
             Capability::new("fixture.echo", "Return the input text.")

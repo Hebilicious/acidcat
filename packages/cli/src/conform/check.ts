@@ -27,7 +27,8 @@ export const fixture: CatalogDocument = fixtureJson;
 
 export const isOutcome = (value: unknown): value is Outcome<unknown, unknown> => {
   if (!isObject(value)) return false;
-  if (value.ok === true) return "value" in value;
+  if (value.ok === true) return "value" in value && (value.verdict === undefined || value.verdict === "negative");
+  if ("verdict" in value) return false;
   if (value.ok === false) return "error" in value;
   return !("ok" in value) && CALL_FAILURE_KINDS.some((kind) => kind === value.kind) && typeof value.message === "string";
 };
@@ -72,6 +73,13 @@ export const WHOLE_DECIMAL_PAGES = '{"count": 25.0, "limit": 1.0, "where": [{"fi
 export const WHOLE_NUMBER_PAGE = { items: pageItems(2, 2), nextCursor: "2" } as const;
 
 export const FRACTION_PAGES = '{"count": 25, "limit": 2.5}';
+
+export const negativeReport = { path: "bad", passed: false, line: 1 } as const;
+export const checkCases = [
+  { report: { path: "good", passed: true, line: 1 }, negative: false },
+  { report: negativeReport, negative: true },
+  { report: { ...negativeReport, path: "ordinary" }, negative: false },
+] as const;
 
 export const idsOf = (target: string): string[] => Object.keys(targetCatalog(fixture, target).capabilities).sort();
 

@@ -91,6 +91,7 @@ export const aircon = App.make({
 `Capability.make` options:
 
 - `input`: a `Schema.Struct`, or a `Schema.Union` of structs (written as an object schema). With no `input`, `run` gets the raw object as a `Capability.NoInput`.
+- For a checker, import `Verdict` from `@acid-cat/core-effect`. Return `Effect.succeed(Verdict.positive(report))` when the check passes and `Effect.succeed(Verdict.negative(report))` when it finds a problem. Both use the declared output schema. Read the [verdict](../../spec/invocation.md#verdicts) with `session.outcome` for decoded input or `session.callOutcome` for external input.
 - With `input: Schema.Struct({ path: Schema.String, strict: Schema.optionalKey(Schema.Boolean) })`, set `inputPropertyAudience: { strict: ["cli"] }` to offer `strict` only to the `cli` target. Every target of the capability can send `path`. Other targets omit `strict`. A call that supplies a hidden property fails with `invalid-input` before decoding.
 - For numbers, use `Schema.Finite` or `Schema.Int`. `Schema.Number` accepts `Infinity` and `NaN`, which JSON cannot hold.
 - `failures`: `Schema.TaggedStruct`s. The tag is the catalog's failure tag.
