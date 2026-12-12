@@ -35,7 +35,7 @@ HTTP/JSON, generic Cap'n Proto and typed Cap'n Proto use the same Go application
 Each case runs one untimed warm-up operation. The timer excludes server startup and parsing the bindings. Each AcidCat server has space for 1,000 updates.
 
 - **Fresh** opens a loopback TCP connection for each call or stream and includes client teardown. The benchmark disables HTTP keep-alive, closes idle Connect connections and dials Cap'n Proto for each operation.
-- **Persistent** reuses the connection from the warm-up. Each stream opens a new subscription on that connection. The Go HTTP client creates a transport for each request and closes an idle WebSocket after its last subscription, so it appears only in the fresh cases.
+- **Persistent** reuses the connection from the warm-up. Each stream opens a new subscription on that connection. The Go HTTP client reuses idle connections for calls. It closes an idle WebSocket after its last subscription, so WebSocket streams appear only in the fresh cases.
 
 The separate pipelining test adds 5 ms in each direction and uses gate authentication.
 
@@ -43,11 +43,12 @@ The separate pipelining test adds 5 ms in each direction and uses gate authentic
 
 | Client | Connection | µs/call | Calls/s | Bytes/call | Allocations/call |
 | --- | --- | ---: | ---: | ---: | ---: |
-| AcidCat HTTP/JSON | Fresh | 348.9 | 2,866 | 129,627 | 1,042 |
+| AcidCat HTTP/JSON | Fresh | 333.5 | 2,998 | 94,686 | 895 |
 | AcidCat generic Cap'n Proto | Fresh | 449.5 | 2,225 | 127,437 | 1,419 |
 | AcidCat typed Cap'n Proto | Fresh | 391.6 | 2,553 | 115,540 | 1,175 |
 | Connect reference, HTTP/1.1 | Fresh | 196.3 | 5,095 | 86,676 | 204 |
 | Connect reference, HTTP/2 h2c | Fresh | 316.7 | 3,158 | 199,222 | 433 |
+| AcidCat HTTP/JSON | Persistent | 207.4 | 4,823 | 78,998 | 825 |
 | AcidCat generic Cap'n Proto | Persistent | 201.3 | 4,968 | 43,561 | 777 |
 | AcidCat typed Cap'n Proto | Persistent | 190.1 | 5,259 | 42,168 | 645 |
 | Connect reference, HTTP/1.1 | Persistent | 81.7 | 12,246 | 40,286 | 138 |
