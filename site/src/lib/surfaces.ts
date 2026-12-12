@@ -67,7 +67,7 @@ export const surfaces: readonly Surface[] = [
     output: 'startCall("aircon.power.set", input)',
     name: "Cap'n Proto",
     who: "RPC clients",
-    text: "A client calls a capability by id over a binary connection. It can send wait() before the server returns the call handle, so one round trip gives the outcome.",
+    text: "A client calls a capability by id over a binary connection. Typed services can return the outcome directly or batch queued events. A client can send wait() before the server returns the call handle, so one round trip gives the outcome.",
     language: "typescript",
     code: 'call = session.startCall(\n  "aircon.power.set",\n  { on: true }\n)\noutcome = call.wait()',
     spec: "spec/surfaces/capnp.md",

@@ -84,7 +84,7 @@ acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 | `--core ts` | Write the module for `@acid-cat/core-ts`. The module holds the check of each schema as code |
 | `--core rust` | Write the module for `acid-cat-core`. Each schema is a Rust type with `serde`, or `serde_json::Value` when it has no Rust form. The core checks each value against the JSON Schema |
 | `--core go` | Write the package `catalog` for `core-go`. Each schema is a Go type with `encoding/json` tags, or `any` when it has no Go form. The core checks each value against the JSON Schema |
-| `--core capnp` / `--capnp` | Write a typed Layer 2 Cap'n Proto schema (`.capnp`) and deterministic ordinal/ID lockfile (`*.capnp.lock.json`) for the catalog |
+| `--core capnp` / `--capnp` | Write a typed Layer 2 schema for single calls, call handles and batched events. Generate a Cap'n Proto schema (`.capnp`) and deterministic ordinal/ID lockfile (`*.capnp.lock.json`) for the catalog |
 | `--bindings <file>` | Run `capnp compile` to write the RPC codec bindings. Use with `--capnp` and embedded protocol types. Use `--check` to check the bindings too. |
 | `--lock <file>` | Override the lockfile path for `--capnp` (defaults to `<out>.lock.json`) |
 | `--out <file>` | The file to write |

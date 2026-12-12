@@ -29,6 +29,31 @@
           "result": "TrackingUpdatedOccurrence",
           "iface": "0xef00931a6c6233c5",
           "ordinal": 2
+        },
+        {
+          "name": "shipmentRouteInvoke",
+          "id": "shipment.route",
+          "kind": "invoke",
+          "input": "ShipmentRouteInput",
+          "result": "ShipmentRouteOutcome",
+          "ordinal": 3
+        },
+        {
+          "name": "sorterStatusGetInvoke",
+          "id": "sorter.status.get",
+          "kind": "invoke",
+          "input": "SorterStatusGetInput",
+          "result": "SorterStatusGetOutcome",
+          "ordinal": 4
+        },
+        {
+          "name": "subscribeTrackingUpdatedBatch",
+          "id": "tracking.updated",
+          "kind": "batch",
+          "input": "TrackingUpdatedInput",
+          "result": "TrackingUpdatedOccurrence",
+          "iface": "0xef00931a6c6233c5",
+          "ordinal": 5
         }
       ]
     }

@@ -76,7 +76,11 @@ test("typed bindings retain catalog keys, locked ordinals and compiler offsets, 
       AirconPowerSetInput: { fields: [{ name: "onValue", key: "on", type: "Bool", offset: 0 }] },
       AirconReadingsListInput: { fields: [{ key: "limit", presence: 64 }] },
     },
-    services: { api: { methods: [{ id: "aircon.power.set", ordinal: 4, kind: "call" }] } },
+    services: { api: { methods: [
+      { id: "aircon.power.set", ordinal: 4, kind: "call" },
+      { id: "aircon.power.set", kind: "invoke" },
+      { id: "aircon.status.changed", kind: "batch" },
+    ] } },
   });
   const check = runCli(...args, "--check");
   assert.equal(check.status, 0, check.stderr);

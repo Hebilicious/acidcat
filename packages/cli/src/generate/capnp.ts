@@ -197,7 +197,7 @@ interface InterfaceMethodSpec {
   readonly stream?: true;
   readonly binding?: {
     readonly id: string;
-    readonly kind: "call" | "state" | "event";
+    readonly kind: "call" | "invoke" | "state" | "event" | "batch";
     readonly input?: string | undefined;
     readonly result: string;
     readonly iface?: string;
@@ -839,6 +839,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       methods: [
         { name: "occurrence", params: `occurrence :${occurrenceStruct}`, result: "", stream: true },
         { name: "end", params: `result :${proto.subscriptionEnd}`, result: "" },
+        { name: "occurrences", params: `items :List(${occurrenceStruct})`, result: "", stream: true },
       ],
     });
 
@@ -888,6 +889,16 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
         params: paramParts.join(", "),
         result: `result :${proto.subscribeResult}`,
       });
+    }
+    for (const { name, binding, params, result } of methods.slice()) {
+      if (binding?.kind === "call") {
+        methods.push({
+          name: usedMethods(`${name}Invoke`), params, result: `outcome :${binding.result}, negative :Bool`,
+          binding: { id: binding.id, kind: "invoke", input: binding.input, result: binding.result },
+        });
+      } else if (binding?.kind === "event") {
+        methods.push({ name: usedMethods(`${name}Batch`), params, result, binding: { ...binding, kind: "batch" } });
+      }
     }
     registerDecl({ kind: "interface", name: serviceName, target: targetName, methods });
   }
@@ -1016,7 +1027,7 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
         const signature = method.stream === true ? `(${method.params}) -> stream` : `(${method.params}) -> (${method.result})`;
         const existing = prevIface?.methods[method.name];
         if (existing !== undefined) {
-          const addsVerdict = method.name === "wait" && existing.signature === signature.replace(", negative :Bool)", ")");
+          const addsVerdict = (method.name === "wait" || method.binding?.kind === "invoke") && existing.signature === signature.replace(", negative :Bool)", ")");
           if (existing.signature !== signature && !addsVerdict) {
             throw new GenerateError(
               `capnp lockfile conflict in ${decl.name}.${method.name}: incompatible method signature change from ${existing.signature} to ${signature}`,

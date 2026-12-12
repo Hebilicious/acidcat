@@ -792,7 +792,7 @@ func BenchmarkUnaryRPC_SorterStatus_ConnectRPC(b *testing.B) {
 			b.Cleanup(stop)
 			b.Cleanup(hc.CloseIdleConnections)
 			client := connect.NewClient[parcelpb.GetSorterStatusRequest, parcelpb.SorterStatus](hc, url+"/parcel.v1.ParcelService/GetSorterStatus")
-			ctx := b.Context()
+			ctx := context.Background()
 			req := connect.NewRequest(&parcelpb.GetSorterStatusRequest{Uid: sampleSorterJSON.UID})
 			return func() {
 				resp, err := client.CallUnary(ctx, req)
@@ -812,7 +812,7 @@ func BenchmarkUnaryRPC_SorterStatus_ConnectRPC(b *testing.B) {
 
 const eventCount = 1000
 
-var transports = []string{"HTTP", "CapnpGeneric", "CapnpTyped"}
+var transports = []string{"HTTP", "CapnpGeneric", "CapnpTyped", "CapnpTypedActiveCall"}
 
 type parcelClient struct {
 	invoke func(context.Context, string, any) acidcat.Outcome
@@ -848,7 +848,7 @@ func startParcelServer(tb testing.TB, transport string, app *acidcat.Application
 		}}
 	}
 	var bindings *capnpapi.Bindings
-	if transport == "CapnpTyped" {
+	if transport == "CapnpTyped" || transport == "CapnpTypedActiveCall" {
 		data, err := os.ReadFile("parcel.bindings.json")
 		if err != nil {
 			tb.Fatal(err)
@@ -889,6 +889,9 @@ func startParcelServer(tb testing.TB, transport string, app *acidcat.Application
 		invoke: func(ctx context.Context, id string, input any) acidcat.Outcome {
 			c, release := acquire(ctx)
 			defer release()
+			if transport == "CapnpTypedActiveCall" {
+				ctx = tb.Context()
+			}
 			return c.Invoke(ctx, id, input)
 		},
 		stream: func(ctx context.Context, receive func(acidcat.Occurrence)) {
@@ -946,7 +949,7 @@ func TestParcelDispatch(t *testing.T) {
 		t.Run(transport, func(t *testing.T) {
 			var calls atomic.Int64
 			client := startParcelServer(t, transport, buildParcelApp(eventCount, &calls), true)
-			ctx := t.Context()
+			ctx := context.Background()
 			bad := client.invoke(ctx, "sorter.status.get", map[string]any{"uid": ""})
 			if bad.Kind != acidcat.OutcomeCallFailure || bad.CallFailure.Kind != acidcat.KindInvalidInput || calls.Load() != 0 {
 				t.Fatalf("invalid request: %+v, calls %d", bad, calls.Load())
@@ -958,6 +961,9 @@ func TestParcelDispatch(t *testing.T) {
 				t.Fatalf("valid request: %+v, calls %d", out, calls.Load())
 			}
 			checkPayload(t, out.Value, payload(t, want))
+			if transport == "CapnpTypedActiveCall" {
+				return
+			}
 			update := payload(t, sampleTrackingUpdateJSON)
 			count := 0
 			client.stream(ctx, func(occ acidcat.Occurrence) {
@@ -979,7 +985,7 @@ func BenchmarkUnaryRPC_SorterStatus_AcidCat(b *testing.B) {
 		benchmarkConnections(b, transport, 0, func(b *testing.B, persistent bool) func() {
 			client := startParcelServer(b, transport, buildParcelApp(0, nil), persistent)
 			input := map[string]any{"uid": sampleSorterJSON.UID}
-			ctx := b.Context()
+			ctx := context.Background()
 			return func() {
 				out := client.invoke(ctx, "sorter.status.get", input)
 				if out.Kind != acidcat.OutcomeValue {
@@ -995,6 +1001,9 @@ func BenchmarkUnaryRPC_SorterStatus_AcidCat(b *testing.B) {
 
 func BenchmarkStream1000_AcidCat(b *testing.B) {
 	for _, transport := range transports {
+		if transport == "CapnpTypedActiveCall" {
+			continue
+		}
 		benchmarkConnections(b, transport, eventCount, func(b *testing.B, persistent bool) func() {
 			client := startParcelServer(b, transport, buildParcelApp(eventCount, nil), persistent)
 			ctx := b.Context()

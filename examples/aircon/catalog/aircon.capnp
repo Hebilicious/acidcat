@@ -563,6 +563,7 @@ struct AirconStatusChangedOccurrence @0x8a9905f406c1fe1b {
 interface AirconStatusChangedSink @0xd8bca2f88edf6c96 {
   occurrence @0 (occurrence :AirconStatusChangedOccurrence) -> stream;
   end @1 (result :AcidCatSubscriptionEnd) -> ();
+  occurrences @2 (items :List(AirconStatusChangedOccurrence)) -> stream;
 }
 
 interface ApiService @0x884a1382b74d1ead {
@@ -580,6 +581,19 @@ interface ApiService @0x884a1382b74d1ead {
   airconTemperatureSet @11 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @12 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
   airconTemperatureCheck @13 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
+  airconDiagnosticsAttachInvoke @14 (input :AirconDiagnosticsAttachInput) -> (outcome :AirconDiagnosticsAttachOutcome, negative :Bool);
+  airconDiagnosticsCaptureInvoke @15 () -> (outcome :AirconDiagnosticsCaptureOutcome, negative :Bool);
+  airconFanSetInvoke @16 (input :AirconFanSetInput) -> (outcome :AirconFanSetOutcome, negative :Bool);
+  airconModeSetInvoke @17 (input :AirconModeSetInput) -> (outcome :AirconModeSetOutcome, negative :Bool);
+  airconPowerSetInvoke @18 (input :AirconPowerSetInput) -> (outcome :AirconPowerSetOutcome, negative :Bool);
+  airconReadingsListInvoke @19 (input :AirconReadingsListInput) -> (outcome :AirconReadingsListOutcome, negative :Bool);
+  airconScheduleSetInvoke @20 (input :AirconScheduleSetInput) -> (outcome :AirconScheduleSetOutcome, negative :Bool);
+  airconStatusGetInvoke @21 () -> (outcome :AirconStatusGetOutcome, negative :Bool);
+  airconStatusReportInvoke @22 () -> (outcome :AirconStatusReportOutcome, negative :Bool);
+  airconStatusRestoreInvoke @23 (input :AirconStatusRestoreInput) -> (outcome :AirconStatusRestoreOutcome, negative :Bool);
+  airconTemperatureCheckInvoke @24 (input :AirconTemperatureCheckInput) -> (outcome :AirconTemperatureCheckOutcome, negative :Bool);
+  airconTemperatureSetInvoke @25 (input :AirconTemperatureSetInput) -> (outcome :AirconTemperatureSetOutcome, negative :Bool);
+  subscribeAirconStatusChangedBatch @26 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
 }
 
 interface AppService @0xea8ddbbf8c789fa8 {
@@ -596,6 +610,18 @@ interface AppService @0xea8ddbbf8c789fa8 {
   airconTemperatureSet @10 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @11 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
   airconTemperatureCheck @12 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
+  airconDiagnosticsAttachInvoke @13 (input :AirconDiagnosticsAttachInput) -> (outcome :AirconDiagnosticsAttachOutcome, negative :Bool);
+  airconDiagnosticsCaptureInvoke @14 () -> (outcome :AirconDiagnosticsCaptureOutcome, negative :Bool);
+  airconFanSetInvoke @15 (input :AirconFanSetInput) -> (outcome :AirconFanSetOutcome, negative :Bool);
+  airconFirmwareUpdateInvoke @16 () -> (outcome :AirconFirmwareUpdateOutcome, negative :Bool);
+  airconModeSetInvoke @17 (input :AirconModeSetInput) -> (outcome :AirconModeSetOutcome, negative :Bool);
+  airconPowerSetInvoke @18 (input :AirconPowerSetInput) -> (outcome :AirconPowerSetOutcome, negative :Bool);
+  airconReadingsListInvoke @19 (input :AirconReadingsListInput) -> (outcome :AirconReadingsListOutcome, negative :Bool);
+  airconScheduleSetInvoke @20 (input :AirconScheduleSetInput) -> (outcome :AirconScheduleSetOutcome, negative :Bool);
+  airconStatusGetInvoke @21 () -> (outcome :AirconStatusGetOutcome, negative :Bool);
+  airconTemperatureCheckInvoke @22 (input :AirconTemperatureCheckInput) -> (outcome :AirconTemperatureCheckOutcome, negative :Bool);
+  airconTemperatureSetInvoke @23 (input :AirconTemperatureSetInput) -> (outcome :AirconTemperatureSetOutcome, negative :Bool);
+  subscribeAirconStatusChangedBatch @24 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
 }
 
 interface CliService @0x8761fed39ca8dd81 {
@@ -616,6 +642,22 @@ interface CliService @0x8761fed39ca8dd81 {
   airconTemperatureSet @14 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @15 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
   airconTemperatureCheck @16 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
+  airconDiagnosticsAttachInvoke @17 (input :AirconDiagnosticsAttachInput) -> (outcome :AirconDiagnosticsAttachOutcome, negative :Bool);
+  airconDiagnosticsCaptureInvoke @18 () -> (outcome :AirconDiagnosticsCaptureOutcome, negative :Bool);
+  airconFanSetInvoke @19 (input :AirconFanSetInput) -> (outcome :AirconFanSetOutcome, negative :Bool);
+  airconMcpServeInvoke @20 (input :AirconMcpServeInput) -> (outcome :AirconMcpServeOutcome, negative :Bool);
+  airconModeSetInvoke @21 (input :AirconModeSetInput) -> (outcome :AirconModeSetOutcome, negative :Bool);
+  airconPowerSetInvoke @22 (input :AirconPowerSetInput) -> (outcome :AirconPowerSetOutcome, negative :Bool);
+  airconReadingsListInvoke @23 (input :AirconReadingsListInput) -> (outcome :AirconReadingsListOutcome, negative :Bool);
+  airconScheduleSetInvoke @24 (input :AirconScheduleSetInput) -> (outcome :AirconScheduleSetOutcome, negative :Bool);
+  airconServerRunInvoke @25 (input :AirconServerRunInput) -> (outcome :AirconServerRunOutcome, negative :Bool);
+  airconStatusExportInvoke @26 (input :AirconStatusExportInput) -> (outcome :AirconStatusExportOutcome, negative :Bool);
+  airconStatusGetInvoke @27 () -> (outcome :AirconStatusGetOutcome, negative :Bool);
+  airconStatusReportInvoke @28 () -> (outcome :AirconStatusReportOutcome, negative :Bool);
+  airconStatusRestoreInvoke @29 (input :AirconStatusRestoreInput) -> (outcome :AirconStatusRestoreOutcome, negative :Bool);
+  airconTemperatureCheckInvoke @30 (input :AirconTemperatureCheckInput) -> (outcome :AirconTemperatureCheckOutcome, negative :Bool);
+  airconTemperatureSetInvoke @31 (input :AirconTemperatureSetInput) -> (outcome :AirconTemperatureSetOutcome, negative :Bool);
+  subscribeAirconStatusChangedBatch @32 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
 }
 
 interface McpService @0xdde1b03e043c1067 {
@@ -631,6 +673,17 @@ interface McpService @0xdde1b03e043c1067 {
   airconTemperatureSet @9 (input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall);
   subscribeAirconStatusChanged @10 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
   airconTemperatureCheck @11 (input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall);
+  airconDiagnosticsAttachInvoke @12 (input :AirconDiagnosticsAttachInput) -> (outcome :AirconDiagnosticsAttachOutcome, negative :Bool);
+  airconDiagnosticsCaptureInvoke @13 () -> (outcome :AirconDiagnosticsCaptureOutcome, negative :Bool);
+  airconFanSetInvoke @14 (input :AirconFanSetInput) -> (outcome :AirconFanSetOutcome, negative :Bool);
+  airconModeSetInvoke @15 (input :AirconModeSetInput) -> (outcome :AirconModeSetOutcome, negative :Bool);
+  airconPowerSetInvoke @16 (input :AirconPowerSetInput) -> (outcome :AirconPowerSetOutcome, negative :Bool);
+  airconReadingsListInvoke @17 (input :AirconReadingsListInput) -> (outcome :AirconReadingsListOutcome, negative :Bool);
+  airconScheduleSetInvoke @18 (input :AirconScheduleSetInput) -> (outcome :AirconScheduleSetOutcome, negative :Bool);
+  airconStatusGetInvoke @19 () -> (outcome :AirconStatusGetOutcome, negative :Bool);
+  airconTemperatureCheckInvoke @20 (input :AirconTemperatureCheckInput) -> (outcome :AirconTemperatureCheckOutcome, negative :Bool);
+  airconTemperatureSetInvoke @21 (input :AirconTemperatureSetInput) -> (outcome :AirconTemperatureSetOutcome, negative :Bool);
+  subscribeAirconStatusChangedBatch @22 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
 }
 
 interface TaskbarService @0xee50ccacb5ffd19c {
@@ -638,4 +691,7 @@ interface TaskbarService @0xee50ccacb5ffd19c {
   airconStatusGet @1 () -> (call :AirconStatusGetCall);
   airconStatusGetState @2 () -> (result :AirconStatusGetStateResult);
   subscribeAirconStatusChanged @3 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
+  airconPowerSetInvoke @4 (input :AirconPowerSetInput) -> (outcome :AirconPowerSetOutcome, negative :Bool);
+  airconStatusGetInvoke @5 () -> (outcome :AirconStatusGetOutcome, negative :Bool);
+  subscribeAirconStatusChangedBatch @6 (input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult);
 }

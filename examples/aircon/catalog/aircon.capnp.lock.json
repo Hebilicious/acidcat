@@ -801,7 +801,7 @@
     "AirconStatusChangedSink": {
       "id": "0xd8bca2f88edf6c96",
       "kind": "interface",
-      "nextOrdinal": 2,
+      "nextOrdinal": 3,
       "methods": {
         "end": {
           "ordinal": 1,
@@ -810,6 +810,10 @@
         "occurrence": {
           "ordinal": 0,
           "signature": "(occurrence :AirconStatusChangedOccurrence) -> stream"
+        },
+        "occurrences": {
+          "ordinal": 2,
+          "signature": "(items :List(AirconStatusChangedOccurrence)) -> stream"
         }
       }
     },
@@ -1182,39 +1186,71 @@
     "ApiService": {
       "id": "0x884a1382b74d1ead",
       "kind": "interface",
-      "nextOrdinal": 14,
+      "nextOrdinal": 27,
       "methods": {
         "airconDiagnosticsAttach": {
           "ordinal": 0,
           "signature": "(input :AirconDiagnosticsAttachInput) -> (call :AirconDiagnosticsAttachCall)"
         },
+        "airconDiagnosticsAttachInvoke": {
+          "ordinal": 14,
+          "signature": "(input :AirconDiagnosticsAttachInput) -> (outcome :AirconDiagnosticsAttachOutcome, negative :Bool)"
+        },
         "airconDiagnosticsCapture": {
           "ordinal": 1,
           "signature": "() -> (call :AirconDiagnosticsCaptureCall)"
+        },
+        "airconDiagnosticsCaptureInvoke": {
+          "ordinal": 15,
+          "signature": "() -> (outcome :AirconDiagnosticsCaptureOutcome, negative :Bool)"
         },
         "airconFanSet": {
           "ordinal": 2,
           "signature": "(input :AirconFanSetInput) -> (call :AirconFanSetCall)"
         },
+        "airconFanSetInvoke": {
+          "ordinal": 16,
+          "signature": "(input :AirconFanSetInput) -> (outcome :AirconFanSetOutcome, negative :Bool)"
+        },
         "airconModeSet": {
           "ordinal": 3,
           "signature": "(input :AirconModeSetInput) -> (call :AirconModeSetCall)"
+        },
+        "airconModeSetInvoke": {
+          "ordinal": 17,
+          "signature": "(input :AirconModeSetInput) -> (outcome :AirconModeSetOutcome, negative :Bool)"
         },
         "airconPowerSet": {
           "ordinal": 4,
           "signature": "(input :AirconPowerSetInput) -> (call :AirconPowerSetCall)"
         },
+        "airconPowerSetInvoke": {
+          "ordinal": 18,
+          "signature": "(input :AirconPowerSetInput) -> (outcome :AirconPowerSetOutcome, negative :Bool)"
+        },
         "airconReadingsList": {
           "ordinal": 5,
           "signature": "(input :AirconReadingsListInput) -> (call :AirconReadingsListCall)"
+        },
+        "airconReadingsListInvoke": {
+          "ordinal": 19,
+          "signature": "(input :AirconReadingsListInput) -> (outcome :AirconReadingsListOutcome, negative :Bool)"
         },
         "airconScheduleSet": {
           "ordinal": 6,
           "signature": "(input :AirconScheduleSetInput) -> (call :AirconScheduleSetCall)"
         },
+        "airconScheduleSetInvoke": {
+          "ordinal": 20,
+          "signature": "(input :AirconScheduleSetInput) -> (outcome :AirconScheduleSetOutcome, negative :Bool)"
+        },
         "airconStatusGet": {
           "ordinal": 7,
           "signature": "() -> (call :AirconStatusGetCall)"
+        },
+        "airconStatusGetInvoke": {
+          "ordinal": 21,
+          "signature": "() -> (outcome :AirconStatusGetOutcome, negative :Bool)"
         },
         "airconStatusGetState": {
           "ordinal": 8,
@@ -1224,20 +1260,40 @@
           "ordinal": 9,
           "signature": "() -> (call :AirconStatusReportCall)"
         },
+        "airconStatusReportInvoke": {
+          "ordinal": 22,
+          "signature": "() -> (outcome :AirconStatusReportOutcome, negative :Bool)"
+        },
         "airconStatusRestore": {
           "ordinal": 10,
           "signature": "(input :AirconStatusRestoreInput) -> (call :AirconStatusRestoreCall)"
+        },
+        "airconStatusRestoreInvoke": {
+          "ordinal": 23,
+          "signature": "(input :AirconStatusRestoreInput) -> (outcome :AirconStatusRestoreOutcome, negative :Bool)"
         },
         "airconTemperatureCheck": {
           "ordinal": 13,
           "signature": "(input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall)"
         },
+        "airconTemperatureCheckInvoke": {
+          "ordinal": 24,
+          "signature": "(input :AirconTemperatureCheckInput) -> (outcome :AirconTemperatureCheckOutcome, negative :Bool)"
+        },
         "airconTemperatureSet": {
           "ordinal": 11,
           "signature": "(input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall)"
         },
+        "airconTemperatureSetInvoke": {
+          "ordinal": 25,
+          "signature": "(input :AirconTemperatureSetInput) -> (outcome :AirconTemperatureSetOutcome, negative :Bool)"
+        },
         "subscribeAirconStatusChanged": {
           "ordinal": 12,
+          "signature": "(input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult)"
+        },
+        "subscribeAirconStatusChangedBatch": {
+          "ordinal": 26,
           "signature": "(input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult)"
         }
       }
@@ -1245,43 +1301,79 @@
     "AppService": {
       "id": "0xea8ddbbf8c789fa8",
       "kind": "interface",
-      "nextOrdinal": 13,
+      "nextOrdinal": 25,
       "methods": {
         "airconDiagnosticsAttach": {
           "ordinal": 0,
           "signature": "(input :AirconDiagnosticsAttachInput) -> (call :AirconDiagnosticsAttachCall)"
         },
+        "airconDiagnosticsAttachInvoke": {
+          "ordinal": 13,
+          "signature": "(input :AirconDiagnosticsAttachInput) -> (outcome :AirconDiagnosticsAttachOutcome, negative :Bool)"
+        },
         "airconDiagnosticsCapture": {
           "ordinal": 1,
           "signature": "() -> (call :AirconDiagnosticsCaptureCall)"
+        },
+        "airconDiagnosticsCaptureInvoke": {
+          "ordinal": 14,
+          "signature": "() -> (outcome :AirconDiagnosticsCaptureOutcome, negative :Bool)"
         },
         "airconFanSet": {
           "ordinal": 2,
           "signature": "(input :AirconFanSetInput) -> (call :AirconFanSetCall)"
         },
+        "airconFanSetInvoke": {
+          "ordinal": 15,
+          "signature": "(input :AirconFanSetInput) -> (outcome :AirconFanSetOutcome, negative :Bool)"
+        },
         "airconFirmwareUpdate": {
           "ordinal": 3,
           "signature": "() -> (call :AirconFirmwareUpdateCall)"
+        },
+        "airconFirmwareUpdateInvoke": {
+          "ordinal": 16,
+          "signature": "() -> (outcome :AirconFirmwareUpdateOutcome, negative :Bool)"
         },
         "airconModeSet": {
           "ordinal": 4,
           "signature": "(input :AirconModeSetInput) -> (call :AirconModeSetCall)"
         },
+        "airconModeSetInvoke": {
+          "ordinal": 17,
+          "signature": "(input :AirconModeSetInput) -> (outcome :AirconModeSetOutcome, negative :Bool)"
+        },
         "airconPowerSet": {
           "ordinal": 5,
           "signature": "(input :AirconPowerSetInput) -> (call :AirconPowerSetCall)"
+        },
+        "airconPowerSetInvoke": {
+          "ordinal": 18,
+          "signature": "(input :AirconPowerSetInput) -> (outcome :AirconPowerSetOutcome, negative :Bool)"
         },
         "airconReadingsList": {
           "ordinal": 6,
           "signature": "(input :AirconReadingsListInput) -> (call :AirconReadingsListCall)"
         },
+        "airconReadingsListInvoke": {
+          "ordinal": 19,
+          "signature": "(input :AirconReadingsListInput) -> (outcome :AirconReadingsListOutcome, negative :Bool)"
+        },
         "airconScheduleSet": {
           "ordinal": 7,
           "signature": "(input :AirconScheduleSetInput) -> (call :AirconScheduleSetCall)"
         },
+        "airconScheduleSetInvoke": {
+          "ordinal": 20,
+          "signature": "(input :AirconScheduleSetInput) -> (outcome :AirconScheduleSetOutcome, negative :Bool)"
+        },
         "airconStatusGet": {
           "ordinal": 8,
           "signature": "() -> (call :AirconStatusGetCall)"
+        },
+        "airconStatusGetInvoke": {
+          "ordinal": 21,
+          "signature": "() -> (outcome :AirconStatusGetOutcome, negative :Bool)"
         },
         "airconStatusGetState": {
           "ordinal": 9,
@@ -1291,12 +1383,24 @@
           "ordinal": 12,
           "signature": "(input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall)"
         },
+        "airconTemperatureCheckInvoke": {
+          "ordinal": 22,
+          "signature": "(input :AirconTemperatureCheckInput) -> (outcome :AirconTemperatureCheckOutcome, negative :Bool)"
+        },
         "airconTemperatureSet": {
           "ordinal": 10,
           "signature": "(input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall)"
         },
+        "airconTemperatureSetInvoke": {
+          "ordinal": 23,
+          "signature": "(input :AirconTemperatureSetInput) -> (outcome :AirconTemperatureSetOutcome, negative :Bool)"
+        },
         "subscribeAirconStatusChanged": {
           "ordinal": 11,
+          "signature": "(input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult)"
+        },
+        "subscribeAirconStatusChangedBatch": {
+          "ordinal": 24,
           "signature": "(input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult)"
         }
       }
@@ -1304,51 +1408,95 @@
     "CliService": {
       "id": "0x8761fed39ca8dd81",
       "kind": "interface",
-      "nextOrdinal": 17,
+      "nextOrdinal": 33,
       "methods": {
         "airconDiagnosticsAttach": {
           "ordinal": 0,
           "signature": "(input :AirconDiagnosticsAttachInput) -> (call :AirconDiagnosticsAttachCall)"
         },
+        "airconDiagnosticsAttachInvoke": {
+          "ordinal": 17,
+          "signature": "(input :AirconDiagnosticsAttachInput) -> (outcome :AirconDiagnosticsAttachOutcome, negative :Bool)"
+        },
         "airconDiagnosticsCapture": {
           "ordinal": 1,
           "signature": "() -> (call :AirconDiagnosticsCaptureCall)"
+        },
+        "airconDiagnosticsCaptureInvoke": {
+          "ordinal": 18,
+          "signature": "() -> (outcome :AirconDiagnosticsCaptureOutcome, negative :Bool)"
         },
         "airconFanSet": {
           "ordinal": 2,
           "signature": "(input :AirconFanSetInput) -> (call :AirconFanSetCall)"
         },
+        "airconFanSetInvoke": {
+          "ordinal": 19,
+          "signature": "(input :AirconFanSetInput) -> (outcome :AirconFanSetOutcome, negative :Bool)"
+        },
         "airconMcpServe": {
           "ordinal": 3,
           "signature": "(input :AirconMcpServeInput) -> (call :AirconMcpServeCall)"
+        },
+        "airconMcpServeInvoke": {
+          "ordinal": 20,
+          "signature": "(input :AirconMcpServeInput) -> (outcome :AirconMcpServeOutcome, negative :Bool)"
         },
         "airconModeSet": {
           "ordinal": 4,
           "signature": "(input :AirconModeSetInput) -> (call :AirconModeSetCall)"
         },
+        "airconModeSetInvoke": {
+          "ordinal": 21,
+          "signature": "(input :AirconModeSetInput) -> (outcome :AirconModeSetOutcome, negative :Bool)"
+        },
         "airconPowerSet": {
           "ordinal": 5,
           "signature": "(input :AirconPowerSetInput) -> (call :AirconPowerSetCall)"
+        },
+        "airconPowerSetInvoke": {
+          "ordinal": 22,
+          "signature": "(input :AirconPowerSetInput) -> (outcome :AirconPowerSetOutcome, negative :Bool)"
         },
         "airconReadingsList": {
           "ordinal": 6,
           "signature": "(input :AirconReadingsListInput) -> (call :AirconReadingsListCall)"
         },
+        "airconReadingsListInvoke": {
+          "ordinal": 23,
+          "signature": "(input :AirconReadingsListInput) -> (outcome :AirconReadingsListOutcome, negative :Bool)"
+        },
         "airconScheduleSet": {
           "ordinal": 7,
           "signature": "(input :AirconScheduleSetInput) -> (call :AirconScheduleSetCall)"
+        },
+        "airconScheduleSetInvoke": {
+          "ordinal": 24,
+          "signature": "(input :AirconScheduleSetInput) -> (outcome :AirconScheduleSetOutcome, negative :Bool)"
         },
         "airconServerRun": {
           "ordinal": 8,
           "signature": "(input :AirconServerRunInput) -> (call :AirconServerRunCall)"
         },
+        "airconServerRunInvoke": {
+          "ordinal": 25,
+          "signature": "(input :AirconServerRunInput) -> (outcome :AirconServerRunOutcome, negative :Bool)"
+        },
         "airconStatusExport": {
           "ordinal": 9,
           "signature": "(input :AirconStatusExportInput) -> (call :AirconStatusExportCall)"
         },
+        "airconStatusExportInvoke": {
+          "ordinal": 26,
+          "signature": "(input :AirconStatusExportInput) -> (outcome :AirconStatusExportOutcome, negative :Bool)"
+        },
         "airconStatusGet": {
           "ordinal": 10,
           "signature": "() -> (call :AirconStatusGetCall)"
+        },
+        "airconStatusGetInvoke": {
+          "ordinal": 27,
+          "signature": "() -> (outcome :AirconStatusGetOutcome, negative :Bool)"
         },
         "airconStatusGetState": {
           "ordinal": 11,
@@ -1358,20 +1506,40 @@
           "ordinal": 12,
           "signature": "() -> (call :AirconStatusReportCall)"
         },
+        "airconStatusReportInvoke": {
+          "ordinal": 28,
+          "signature": "() -> (outcome :AirconStatusReportOutcome, negative :Bool)"
+        },
         "airconStatusRestore": {
           "ordinal": 13,
           "signature": "(input :AirconStatusRestoreInput) -> (call :AirconStatusRestoreCall)"
+        },
+        "airconStatusRestoreInvoke": {
+          "ordinal": 29,
+          "signature": "(input :AirconStatusRestoreInput) -> (outcome :AirconStatusRestoreOutcome, negative :Bool)"
         },
         "airconTemperatureCheck": {
           "ordinal": 16,
           "signature": "(input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall)"
         },
+        "airconTemperatureCheckInvoke": {
+          "ordinal": 30,
+          "signature": "(input :AirconTemperatureCheckInput) -> (outcome :AirconTemperatureCheckOutcome, negative :Bool)"
+        },
         "airconTemperatureSet": {
           "ordinal": 14,
           "signature": "(input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall)"
         },
+        "airconTemperatureSetInvoke": {
+          "ordinal": 31,
+          "signature": "(input :AirconTemperatureSetInput) -> (outcome :AirconTemperatureSetOutcome, negative :Bool)"
+        },
         "subscribeAirconStatusChanged": {
           "ordinal": 15,
+          "signature": "(input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult)"
+        },
+        "subscribeAirconStatusChangedBatch": {
+          "ordinal": 32,
           "signature": "(input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult)"
         }
       }
@@ -1426,39 +1594,71 @@
     "McpService": {
       "id": "0xdde1b03e043c1067",
       "kind": "interface",
-      "nextOrdinal": 12,
+      "nextOrdinal": 23,
       "methods": {
         "airconDiagnosticsAttach": {
           "ordinal": 0,
           "signature": "(input :AirconDiagnosticsAttachInput) -> (call :AirconDiagnosticsAttachCall)"
         },
+        "airconDiagnosticsAttachInvoke": {
+          "ordinal": 12,
+          "signature": "(input :AirconDiagnosticsAttachInput) -> (outcome :AirconDiagnosticsAttachOutcome, negative :Bool)"
+        },
         "airconDiagnosticsCapture": {
           "ordinal": 1,
           "signature": "() -> (call :AirconDiagnosticsCaptureCall)"
+        },
+        "airconDiagnosticsCaptureInvoke": {
+          "ordinal": 13,
+          "signature": "() -> (outcome :AirconDiagnosticsCaptureOutcome, negative :Bool)"
         },
         "airconFanSet": {
           "ordinal": 2,
           "signature": "(input :AirconFanSetInput) -> (call :AirconFanSetCall)"
         },
+        "airconFanSetInvoke": {
+          "ordinal": 14,
+          "signature": "(input :AirconFanSetInput) -> (outcome :AirconFanSetOutcome, negative :Bool)"
+        },
         "airconModeSet": {
           "ordinal": 3,
           "signature": "(input :AirconModeSetInput) -> (call :AirconModeSetCall)"
+        },
+        "airconModeSetInvoke": {
+          "ordinal": 15,
+          "signature": "(input :AirconModeSetInput) -> (outcome :AirconModeSetOutcome, negative :Bool)"
         },
         "airconPowerSet": {
           "ordinal": 4,
           "signature": "(input :AirconPowerSetInput) -> (call :AirconPowerSetCall)"
         },
+        "airconPowerSetInvoke": {
+          "ordinal": 16,
+          "signature": "(input :AirconPowerSetInput) -> (outcome :AirconPowerSetOutcome, negative :Bool)"
+        },
         "airconReadingsList": {
           "ordinal": 5,
           "signature": "(input :AirconReadingsListInput) -> (call :AirconReadingsListCall)"
+        },
+        "airconReadingsListInvoke": {
+          "ordinal": 17,
+          "signature": "(input :AirconReadingsListInput) -> (outcome :AirconReadingsListOutcome, negative :Bool)"
         },
         "airconScheduleSet": {
           "ordinal": 6,
           "signature": "(input :AirconScheduleSetInput) -> (call :AirconScheduleSetCall)"
         },
+        "airconScheduleSetInvoke": {
+          "ordinal": 18,
+          "signature": "(input :AirconScheduleSetInput) -> (outcome :AirconScheduleSetOutcome, negative :Bool)"
+        },
         "airconStatusGet": {
           "ordinal": 7,
           "signature": "() -> (call :AirconStatusGetCall)"
+        },
+        "airconStatusGetInvoke": {
+          "ordinal": 19,
+          "signature": "() -> (outcome :AirconStatusGetOutcome, negative :Bool)"
         },
         "airconStatusGetState": {
           "ordinal": 8,
@@ -1468,12 +1668,24 @@
           "ordinal": 11,
           "signature": "(input :AirconTemperatureCheckInput) -> (call :AirconTemperatureCheckCall)"
         },
+        "airconTemperatureCheckInvoke": {
+          "ordinal": 20,
+          "signature": "(input :AirconTemperatureCheckInput) -> (outcome :AirconTemperatureCheckOutcome, negative :Bool)"
+        },
         "airconTemperatureSet": {
           "ordinal": 9,
           "signature": "(input :AirconTemperatureSetInput) -> (call :AirconTemperatureSetCall)"
         },
+        "airconTemperatureSetInvoke": {
+          "ordinal": 21,
+          "signature": "(input :AirconTemperatureSetInput) -> (outcome :AirconTemperatureSetOutcome, negative :Bool)"
+        },
         "subscribeAirconStatusChanged": {
           "ordinal": 10,
+          "signature": "(input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult)"
+        },
+        "subscribeAirconStatusChangedBatch": {
+          "ordinal": 22,
           "signature": "(input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult)"
         }
       }
@@ -1602,15 +1814,23 @@
     "TaskbarService": {
       "id": "0xee50ccacb5ffd19c",
       "kind": "interface",
-      "nextOrdinal": 4,
+      "nextOrdinal": 7,
       "methods": {
         "airconPowerSet": {
           "ordinal": 0,
           "signature": "(input :AirconPowerSetInput) -> (call :AirconPowerSetCall)"
         },
+        "airconPowerSetInvoke": {
+          "ordinal": 4,
+          "signature": "(input :AirconPowerSetInput) -> (outcome :AirconPowerSetOutcome, negative :Bool)"
+        },
         "airconStatusGet": {
           "ordinal": 1,
           "signature": "() -> (call :AirconStatusGetCall)"
+        },
+        "airconStatusGetInvoke": {
+          "ordinal": 5,
+          "signature": "() -> (outcome :AirconStatusGetOutcome, negative :Bool)"
         },
         "airconStatusGetState": {
           "ordinal": 2,
@@ -1618,6 +1838,10 @@
         },
         "subscribeAirconStatusChanged": {
           "ordinal": 3,
+          "signature": "(input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult)"
+        },
+        "subscribeAirconStatusChangedBatch": {
+          "ordinal": 6,
           "signature": "(input :AirconStatusChangedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :AirconStatusChangedSink) -> (result :AcidCatSubscribeResult)"
         }
       }
