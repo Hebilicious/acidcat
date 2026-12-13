@@ -579,3 +579,29 @@ func TestFlatPayloadSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkNestedResultValidation(b *testing.B) {
+	type stop struct {
+		Code     string   `json:"code"`
+		Position testTick `json:"position"`
+	}
+	type route struct {
+		Stops []stop `json:"stops"`
+	}
+	schema, defs := SchemaOf[route]()
+	validator, err := buildValidator(schema, defs, true)
+	if err != nil {
+		b.Fatal(err)
+	}
+	value := route{Stops: make([]stop, 1024)}
+	for i := range value.Stops {
+		value.Stops[i] = stop{Code: "parcel", Position: testTick{N: int64(i)}}
+	}
+	result := reflect.ValueOf(value)
+	b.ReportAllocs()
+	for b.Loop() {
+		if !validator.accept(result) {
+			b.Fatal("valid route rejected")
+		}
+	}
+}
