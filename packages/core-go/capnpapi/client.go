@@ -403,6 +403,16 @@ func (s *clientEventSink) deliver(occ proto.Occurrence, block *listText) error {
 		Truncated: occ.Truncated(),
 	}
 	select {
+	case <-s.doneCh:
+		return nil
+	default:
+	}
+	select {
+	case s.ch <- item:
+		return nil
+	default:
+	}
+	select {
 	case s.ch <- item:
 	case <-s.doneCh:
 	}
@@ -441,6 +451,14 @@ type Subscription struct {
 }
 
 func (s *Subscription) Next(ctx context.Context) (acidcat.Occurrence, bool) {
+	if ctx.Err() == nil {
+		select {
+		case occ := <-s.sink.ch:
+			return occ, true
+		default:
+		}
+	}
+
 	select {
 	case occ := <-s.sink.ch:
 		return occ, true
