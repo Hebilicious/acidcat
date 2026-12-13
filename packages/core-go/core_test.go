@@ -498,6 +498,34 @@ func TestNestedResultValidation(t *testing.T) {
 		if (v.accept == nil) != fallback {
 			t.Fatalf("wrong validation path: %v", schema)
 		}
+		if v.accept != nil {
+			type reversed struct {
+				Stop testTick `json:"stop"`
+				Kind string   `json:"kind"`
+			}
+			for _, value := range []any{
+				trip{Legs: []leg{{Kind: "air"}}},
+				struct {
+					Legs []reversed `json:"legs"`
+				}{[]reversed{{Kind: "rail"}}},
+				struct {
+					Legs  []leg `json:"legs"`
+					Extra int   `json:"extra"`
+				}{Legs: []leg{{Kind: "air"}}},
+				struct {
+					Extra int `json:"extra"`
+				}{},
+				trip{Legs: []leg{{Kind: "air"}, {Kind: "bad"}}},
+			} {
+				raw, err := toJSONValue(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if v.accept(reflect.ValueOf(value)) != (v.compiled.Validate(raw) == nil) {
+					t.Fatalf("struct validation disagrees for %#v", value)
+				}
+			}
+		}
 		for _, raw := range []string{
 			`{"legs":[{"kind":"air","stop":{"n":1}}]}`,
 			`{"legs":[{"kind":"rail","stop":{"n":1}},{"kind":"rail","stop":{"n":1}}]}`,

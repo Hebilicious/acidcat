@@ -1586,6 +1586,134 @@ func (x *AuthenticateResponse) GetSessionToken() string {
 	return ""
 }
 
+type TrackingOccurrence struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,proto3" json:"event_id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Timestamp     string                 `protobuf:"bytes,3,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
+	Data          *TrackingUpdate        `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
+	Cursor        string                 `protobuf:"bytes,5,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Truncated     bool                   `protobuf:"varint,6,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TrackingOccurrence) Reset() {
+	*x = TrackingOccurrence{}
+	mi := &file_parcel_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TrackingOccurrence) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TrackingOccurrence) ProtoMessage() {}
+
+func (x *TrackingOccurrence) ProtoReflect() protoreflect.Message {
+	mi := &file_parcel_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TrackingOccurrence.ProtoReflect.Descriptor instead.
+func (*TrackingOccurrence) Descriptor() ([]byte, []int) {
+	return file_parcel_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *TrackingOccurrence) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *TrackingOccurrence) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *TrackingOccurrence) GetTimestamp() string {
+	if x != nil {
+		return x.Timestamp
+	}
+	return ""
+}
+
+func (x *TrackingOccurrence) GetData() *TrackingUpdate {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *TrackingOccurrence) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *TrackingOccurrence) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+type TrackingBatch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*TrackingOccurrence  `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TrackingBatch) Reset() {
+	*x = TrackingBatch{}
+	mi := &file_parcel_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TrackingBatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TrackingBatch) ProtoMessage() {}
+
+func (x *TrackingBatch) ProtoReflect() protoreflect.Message {
+	mi := &file_parcel_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TrackingBatch.ProtoReflect.Descriptor instead.
+func (*TrackingBatch) Descriptor() ([]byte, []int) {
+	return file_parcel_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *TrackingBatch) GetItems() []*TrackingOccurrence {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
 var File_parcel_proto protoreflect.FileDescriptor
 
 const file_parcel_proto_rawDesc = "" +
@@ -1690,7 +1818,16 @@ const file_parcel_proto_rawDesc = "" +
 	"\x13AuthenticateRequest\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\"<\n" +
 	"\x14AuthenticateResponse\x12$\n" +
-	"\rsession_token\x18\x01 \x01(\tR\rsession_token*k\n" +
+	"\rsession_token\x18\x01 \x01(\tR\rsession_token\"\xc7\x01\n" +
+	"\x12TrackingOccurrence\x12\x1a\n" +
+	"\bevent_id\x18\x01 \x01(\tR\bevent_id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1c\n" +
+	"\ttimestamp\x18\x03 \x01(\tR\ttimestamp\x12-\n" +
+	"\x04data\x18\x04 \x01(\v2\x19.parcel.v1.TrackingUpdateR\x04data\x12\x16\n" +
+	"\x06cursor\x18\x05 \x01(\tR\x06cursor\x12\x1c\n" +
+	"\ttruncated\x18\x06 \x01(\bR\ttruncated\"D\n" +
+	"\rTrackingBatch\x123\n" +
+	"\x05items\x18\x01 \x03(\v2\x1d.parcel.v1.TrackingOccurrenceR\x05items*k\n" +
 	"\bSortMode\x12\x19\n" +
 	"\x15SORT_MODE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eSORT_MODE_ZONE\x10\x01\x12\x15\n" +
@@ -1752,7 +1889,7 @@ func file_parcel_proto_rawDescGZIP() []byte {
 }
 
 var file_parcel_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_parcel_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_parcel_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_parcel_proto_goTypes = []any{
 	(SortMode)(0),                  // 0: parcel.v1.SortMode
 	(SorterState)(0),               // 1: parcel.v1.SorterState
@@ -1778,6 +1915,8 @@ var file_parcel_proto_goTypes = []any{
 	(*WatchTrackingRequest)(nil),   // 21: parcel.v1.WatchTrackingRequest
 	(*AuthenticateRequest)(nil),    // 22: parcel.v1.AuthenticateRequest
 	(*AuthenticateResponse)(nil),   // 23: parcel.v1.AuthenticateResponse
+	(*TrackingOccurrence)(nil),     // 24: parcel.v1.TrackingOccurrence
+	(*TrackingBatch)(nil),          // 25: parcel.v1.TrackingBatch
 }
 var file_parcel_proto_depIdxs = []int32{
 	17, // 0: parcel.v1.ShipmentList.items:type_name -> parcel.v1.Shipment
@@ -1796,11 +1935,13 @@ var file_parcel_proto_depIdxs = []int32{
 	5,  // 13: parcel.v1.RouteShipmentRequest.urgency:type_name -> parcel.v1.Urgency
 	6,  // 14: parcel.v1.RouteShipmentRequest.network:type_name -> parcel.v1.Network
 	7,  // 15: parcel.v1.TrackingUpdate.status:type_name -> parcel.v1.TrackingUpdateStatus
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	20, // 16: parcel.v1.TrackingOccurrence.data:type_name -> parcel.v1.TrackingUpdate
+	24, // 17: parcel.v1.TrackingBatch.items:type_name -> parcel.v1.TrackingOccurrence
+	18, // [18:18] is the sub-list for method output_type
+	18, // [18:18] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_parcel_proto_init() }
@@ -1815,7 +1956,7 @@ func file_parcel_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_parcel_proto_rawDesc), len(file_parcel_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   16,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -563,15 +563,16 @@ func (s *subHandleServer) Shutdown() {
 }
 
 type ringPump[T any] struct {
-	mu         sync.Mutex
-	cond       *sync.Cond
-	limit      int
-	items      []T
-	truncated  bool
-	ended      bool
-	endFailure *acidcat.CallFailure
-	cancelled  bool
-	done       chan struct{}
+	mu          sync.Mutex
+	cond        *sync.Cond
+	limit       int
+	items       []T
+	head, count int
+	truncated   bool
+	ended       bool
+	endFailure  *acidcat.CallFailure
+	cancelled   bool
+	done        chan struct{}
 }
 
 func newRingPump[T any](limit, batch int, sendItem func([]T, bool) error, sendEnd func(*acidcat.CallFailure) error) *ringPump[T] {
@@ -585,25 +586,30 @@ func newRingPump[T any](limit, batch int, sendItem func([]T, bool) error, sendEn
 	p.cond = sync.NewCond(&p.mu)
 	go func() {
 		defer close(p.done)
+		var items []T
 		for {
 			p.mu.Lock()
-			for !p.cancelled && len(p.items) == 0 && !p.ended {
+			for !p.cancelled && p.count == 0 && !p.ended {
 				p.cond.Wait()
 			}
 			if p.cancelled {
 				p.mu.Unlock()
 				return
 			}
-			if len(p.items) > 0 {
-				n := min(len(p.items), batch)
-				items := p.items[:n:n]
-				p.items = p.items[n:]
+			if p.count > 0 {
+				if items == nil {
+					items = make([]T, min(batch, p.limit))
+				}
+				items = items[:min(p.count, batch)]
+				p.take(items)
 				trunc := p.truncated
 				p.truncated = false
 				p.mu.Unlock()
 				if err := sendItem(items, trunc); err != nil {
+					p.cancel()
 					return
 				}
+				clear(items)
 				continue
 			}
 			endFail := p.endFailure
@@ -615,14 +621,33 @@ func newRingPump[T any](limit, batch int, sendItem func([]T, bool) error, sendEn
 	return p
 }
 
+func (p *ringPump[T]) take(dst []T) {
+	n := copy(dst, p.items[p.head:])
+	clear(p.items[p.head : p.head+n])
+	tail := copy(dst[n:], p.items)
+	clear(p.items[:tail])
+	p.head = (p.head + len(dst)) % len(p.items)
+	p.count -= len(dst)
+}
+
 func (p *ringPump[T]) push(item T) {
 	p.mu.Lock()
 	if !p.cancelled && !p.ended {
-		if len(p.items) >= p.limit {
-			p.items = p.items[1:]
+		if p.count == p.limit {
+			p.items[p.head] = item
+			p.head = (p.head + 1) % p.limit
 			p.truncated = true
+		} else {
+			if p.count == len(p.items) {
+				items := make([]T, min(p.limit, max(8, 2*p.count)))
+				n := copy(items, p.items[p.head:])
+				copy(items[n:], p.items[:p.head])
+				p.items = items
+				p.head = 0
+			}
+			p.items[(p.head+p.count)%len(p.items)] = item
+			p.count++
 		}
-		p.items = append(p.items, item)
 		p.cond.Signal()
 	}
 	p.mu.Unlock()
@@ -643,6 +668,7 @@ func (p *ringPump[T]) cancel() {
 	if !p.cancelled {
 		p.cancelled = true
 		p.items = nil
+		p.head, p.count = 0, 0
 		p.cond.Signal()
 	}
 	p.mu.Unlock()

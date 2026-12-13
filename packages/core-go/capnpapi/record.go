@@ -5,6 +5,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	capnp "capnproto.org/go/capnp/v3"
@@ -193,10 +194,28 @@ func (c *recordCodec) readPointer(s capnp.Struct, v reflect.Value) error {
 	if err != nil {
 		return err
 	}
-	return c.read(p.Struct(), v)
+	return c.read(p.Struct(), v, nil)
 }
 
-func (c *recordCodec) read(s capnp.Struct, v reflect.Value) error {
+type listText struct {
+	buf  strings.Builder
+	size int
+}
+
+func (b *listText) copy(src []byte) string {
+	if b == nil || len(src) < 2 || len(src) > b.size {
+		return string(src)
+	}
+	if b.buf.Cap()-b.buf.Len() < len(src) {
+		b.buf.Reset()
+		b.buf.Grow(b.size)
+	}
+	start := b.buf.Len()
+	b.buf.Write(src)
+	return b.buf.String()[start:]
+}
+
+func (c *recordCodec) read(s capnp.Struct, v reflect.Value, block *listText) error {
 	if !s.IsValid() {
 		return errors.New("missing record")
 	}
@@ -233,13 +252,13 @@ func (c *recordCodec) read(s capnp.Struct, v reflect.Value) error {
 			}
 			switch x.Kind() {
 			case reflect.String:
-				text := p.Text()
-				if !utf8.ValidString(text) {
+				text := p.TextBytes()
+				if !utf8.Valid(text) {
 					return errors.New("invalid text")
 				}
-				x.SetString(text)
+				x.SetString(block.copy(text))
 			case reflect.Struct:
-				if err = f.child.read(p.Struct(), x); err != nil {
+				if err = f.child.read(p.Struct(), x, block); err != nil {
 					return err
 				}
 			case reflect.Slice:
@@ -248,8 +267,12 @@ func (c *recordCodec) read(s capnp.Struct, v reflect.Value) error {
 					return errors.New("missing list record")
 				}
 				items := reflect.MakeSlice(x.Type(), list.Len(), list.Len())
+				text := block
+				if list.Len() > 1 {
+					text = &listText{size: min(128, list.Len()) * 8}
+				}
 				for j := range list.Len() {
-					if err = f.child.read(list.Struct(j), items.Index(j)); err != nil {
+					if err = f.child.read(list.Struct(j), items.Index(j), text); err != nil {
 						return err
 					}
 				}
