@@ -344,6 +344,8 @@ func (c *Client) invoke(ctx context.Context, id string, input, dst any) acidcat.
 
 type clientEventSink struct {
 	typed   *boundMethod
+	payload reflect.Type
+	codec   *recordCodec
 	ch      chan acidcat.Occurrence
 	endOnce sync.Once
 	endErr  error
@@ -355,19 +357,33 @@ func (s *clientEventSink) Occurrence(_ context.Context, call proto.EventSink_occ
 	if err != nil {
 		return err
 	}
-	return s.deliver(occ)
+	return s.deliver(occ, nil)
 }
 
-func (s *clientEventSink) deliver(occ proto.Occurrence) error {
-	eventID, _ := occ.EventId()
-	name, _ := occ.Name()
-	ts, _ := occ.Timestamp()
+func (s *clientEventSink) deliver(occ proto.Occurrence, block *listText) error {
+	eventID, _ := occ.EventIdBytes()
+	name, _ := occ.NameBytes()
+	ts, _ := occ.TimestampBytes()
 	var data any
 	var err error
 	if m := s.typed; m != nil {
-		data, err = m.readField(capnp.Struct(occ), m.data)
-		if err != nil {
-			return err
+		if s.codec != nil {
+			p, err := capnp.Struct(occ).Ptr(uint16(m.data.Offset))
+			if err != nil {
+				s.finish(err)
+				return err
+			}
+			v := reflect.New(s.payload)
+			if err := s.codec.read(p.Struct(), v.Elem(), block); err != nil {
+				s.finish(err)
+				return err
+			}
+			data = v.Interface()
+		} else {
+			data, err = m.readField(capnp.Struct(occ), m.data)
+			if err != nil {
+				return err
+			}
 		}
 	} else {
 		raw, _ := occ.Data()
@@ -375,16 +391,13 @@ func (s *clientEventSink) deliver(occ proto.Occurrence) error {
 			_ = json.Unmarshal(raw, &data)
 		}
 	}
-	cursor := ""
-	if occ.HasCursor() {
-		cursor, _ = occ.Cursor()
-	}
+	cursor, _ := occ.CursorBytes()
 	item := acidcat.Occurrence{
-		EventID:   eventID,
-		Name:      name,
-		Timestamp: ts,
+		EventID:   block.copy(eventID),
+		Name:      block.copy(name),
+		Timestamp: block.copy(ts),
 		Data:      data,
-		Cursor:    cursor,
+		Cursor:    block.copy(cursor),
 		Truncated: occ.Truncated(),
 	}
 	select {
@@ -450,6 +463,12 @@ func (s *Subscription) Cancel(ctx context.Context) error {
 	var err error
 	s.once.Do(func() {
 		if s.handle.IsValid() {
+			select {
+			case <-s.sink.doneCh:
+				s.handle.Release()
+				return
+			default:
+			}
 			iface := uint64(proto.SubscriptionHandle_TypeID)
 			if s.sink.typed != nil {
 				iface = s.sink.typed.handle
@@ -464,10 +483,22 @@ func (s *Subscription) Cancel(ctx context.Context) error {
 	return err
 }
 
+func SubscribeAs[P any](ctx context.Context, c *Client, id string, input any, opts acidcat.SubscribeOptions) (*Subscription, *acidcat.CallFailure) {
+	if c.bindings == nil {
+		return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, "Typed subscriptions require generated bindings.")
+	}
+	return c.subscribe(ctx, id, input, opts, reflect.TypeFor[P]())
+}
+
 func (c *Client) Subscribe(ctx context.Context, id string, input any, opts acidcat.SubscribeOptions) (*Subscription, *acidcat.CallFailure) {
+	return c.subscribe(ctx, id, input, opts, nil)
+}
+
+func (c *Client) subscribe(ctx context.Context, id string, input any, opts acidcat.SubscribeOptions, payload reflect.Type) (*Subscription, *acidcat.CallFailure) {
 	sink := &clientEventSink{
-		ch:     make(chan acidcat.Occurrence, 256),
-		doneCh: make(chan struct{}),
+		payload: payload,
+		ch:      make(chan acidcat.Occurrence, 256),
+		doneCh:  make(chan struct{}),
 	}
 	if c.bindings != nil {
 		return c.subscribeTyped(ctx, id, input, opts, sink)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -649,7 +650,9 @@ func (p *ringPump[T]) push(item T) {
 			p.items[(p.head+p.count)%len(p.items)] = item
 			p.count++
 		}
-		p.cond.Signal()
+		if p.count == 1 {
+			p.cond.Signal()
+		}
 	}
 	p.mu.Unlock()
 }
@@ -808,7 +811,11 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 		},
 	)
 
-	occs, startFail := h.session.Subscribe(subCtx, id, record.Stream[acidcat.Occurrence]{Input: input, Push: pump.push}, subOpts)
+	stream := record.Stream[acidcat.Occurrence]{Input: input, Push: pump.push}
+	if m != nil {
+		stream.Supports = m.supportsPayload
+	}
+	occs, startFail := h.session.Subscribe(subCtx, id, stream, subOpts)
 	if startFail != nil {
 		pump.cancel()
 		subCancel()
@@ -1564,6 +1571,9 @@ func writeOccurrence(dst proto.Occurrence, occ acidcat.Occurrence, m *boundMetho
 	}
 	dst.SetTruncated(occ.Truncated)
 	if m != nil {
+		if codec := m.codec(m.data.Type, reflect.TypeOf(occ.Data)); codec != nil {
+			return codec.writePointer(capnp.Struct(dst), uint16(m.data.Offset), reflect.ValueOf(occ.Data))
+		}
 		return m.writeField(capnp.Struct(dst), m.data, occ.Data)
 	}
 	b, err := json.Marshal(occ.Data)

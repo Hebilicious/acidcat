@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -144,6 +145,10 @@ func gateTracking(t *testing.T, cert *httptest.Server, updates []acidcat.Emitted
 	if err != nil {
 		t.Fatal(err)
 	}
+	mode, typed := strings.CutPrefix(framing, "GateTyped")
+	if typed {
+		framing = "Gate" + mode
+	}
 	dial := parcelDialer(t, cert, app, trackingBindings(t, batch), len(updates), framing)
 	client, err := dial(t.Context())
 	if err != nil {
@@ -151,7 +156,14 @@ func gateTracking(t *testing.T, cert *httptest.Server, updates []acidcat.Emitted
 	}
 	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	return func(ctx context.Context, check bool) error {
-		sub, fail := client.Subscribe(ctx, "tracking.updated", trackingUpdatedInput{ShipmentUID: sampleTrackingUpdateJSON.ShipmentUID}, acidcat.SubscribeOptions{})
+		input := trackingUpdatedInput{ShipmentUID: sampleTrackingUpdateJSON.ShipmentUID}
+		var sub *capnpapi.Subscription
+		var fail *acidcat.CallFailure
+		if typed {
+			sub, fail = capnpapi.SubscribeAs[trackingUpdateJSON](ctx, client, "tracking.updated", input, acidcat.SubscribeOptions{})
+		} else {
+			sub, fail = client.Subscribe(ctx, "tracking.updated", input, acidcat.SubscribeOptions{})
+		}
 		if fail != nil {
 			return fail
 		}
@@ -170,7 +182,13 @@ func gateTracking(t *testing.T, cert *httptest.Server, updates []acidcat.Emitted
 				if item.Name != "tracking.updated" || item.EventID != *want.EventIDVal || item.Timestamp != *want.TimestampVal {
 					return fmt.Errorf("wrong tracking metadata at %d", n)
 				}
-				checkPayload(t, item.Data, payload(t, want.Data))
+				if typed {
+					if !reflect.DeepEqual(item.Data, &want.Data) {
+						return fmt.Errorf("wrong typed payload at %d", n)
+					}
+				} else {
+					checkPayload(t, item.Data, payload(t, want.Data))
+				}
 			}
 			n++
 		}
@@ -205,7 +223,7 @@ func TestTrackingLoad(t *testing.T) {
 	updates, events := trackingEvents()
 	var run trackingRun
 	switch cfg.Client {
-	case "Gate", "GateZstd", "GatePacked":
+	case "Gate", "GateZstd", "GatePacked", "GateTyped", "GateTypedZstd", "GateTypedPacked":
 		run = gateTracking(t, parcelTLS(t, nil, false), updates, cfg.Batch, cfg.Client)
 	case "Connect", "ConnectSession", "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd":
 		session := strings.HasPrefix(cfg.Client, "ConnectSession")
@@ -228,4 +246,17 @@ func TestTrackingLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	measureLoad(t, cfg.Count, 1, func() error { return call(false) })
+}
+
+func TestTrackingRecords(t *testing.T) {
+	updates, _ := trackingEvents()
+	empty := ""
+	updates[0].Data.Error = &empty
+	updates[0].Data.DepartedAt = nil
+	updates[1].Data.DeliveredAt = int64Ptr(1<<54 + 1)
+	updates[2].Data.DeliveredAt = int64Ptr(0)
+	run := gateTracking(t, parcelTLS(t, nil, false), updates, 32, "GateTyped")
+	if err := run(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
 }

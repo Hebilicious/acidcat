@@ -18,7 +18,13 @@ func TestFlatBatchBudget(t *testing.T) {
 			EventID: "id", Name: "updated", Timestamp: "2026-01-01T00:00:00.000Z", Cursor: "next",
 			Data: map[string]any{"name": strings.Repeat("x", size), "index": 1},
 		}
-		items := []acidcat.Occurrence{occ, occ}
+		type update struct {
+			Name  string `json:"name"`
+			Index int    `json:"index"`
+		}
+		typed := occ
+		typed.Data = update{strings.Repeat("x", size), 1}
+		items := []acidcat.Occurrence{occ, typed}
 		msg, seg := capnp.NewSingleSegmentMessage(nil)
 		if _, err := m.occurrenceList(seg, items); err != nil {
 			t.Fatal(err)

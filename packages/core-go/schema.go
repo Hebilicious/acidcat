@@ -842,8 +842,9 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 		fields = append(fields, property{name, slices.Contains(required, any(name)), check})
 	}
 	type structField struct {
-		index  int
-		accept resultTest
+		index    int
+		required bool
+		accept   resultTest
 	}
 	var plans sync.Map
 	return func(v reflect.Value) bool {
@@ -858,7 +859,7 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 				plan := make([]structField, 0, len(fields))
 				for _, f := range fields {
 					if i, present := index[f.name]; present {
-						plan = append(plan, structField{i, f.accept})
+						plan = append(plan, structField{i, f.required, f.accept})
 					} else if f.required {
 						return false
 					}
@@ -870,7 +871,17 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 				cached = plan
 			}
 			for _, f := range cached.([]structField) {
-				if !f.accept(v.Field(f.index)) {
+				x := v.Field(f.index)
+				if x.Kind() == reflect.Pointer {
+					if x.IsNil() {
+						if f.required {
+							return false
+						}
+						continue
+					}
+					x = x.Elem()
+				}
+				if !f.accept(x) {
 					return false
 				}
 			}

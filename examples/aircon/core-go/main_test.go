@@ -344,7 +344,13 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied, compress
 		t.Fatalf("expected initial power=false, got %+v", initial)
 	}
 
-	sub, cf := client.Subscribe(context.Background(), "aircon.status.changed", map[string]any{}, acidcat.SubscribeOptions{})
+	var sub *capnpapi.Subscription
+	var cf *acidcat.CallFailure
+	if bindings != nil {
+		sub, cf = capnpapi.SubscribeAs[catalog.Status](t.Context(), client, "aircon.status.changed", map[string]any{}, acidcat.SubscribeOptions{})
+	} else {
+		sub, cf = client.Subscribe(context.Background(), "aircon.status.changed", map[string]any{}, acidcat.SubscribeOptions{})
+	}
 	if cf != nil {
 		t.Fatalf("subscribe status.changed: %v", cf)
 	}
@@ -355,7 +361,15 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied, compress
 		t.Fatalf("power.set failed: %+v", setOut)
 	}
 	occ, ok := sub.Next(context.Background())
-	if !ok || occ.Data.(map[string]any)["power"] != true {
+	if !ok {
+		t.Fatal("missing status event")
+	}
+	if bindings != nil {
+		status := occ.Data.(*catalog.Status)
+		if !status.Power || *status != unit.status.Get() {
+			t.Fatalf("wrong typed status event: %+v", status)
+		}
+	} else if occ.Data.(map[string]any)["power"] != true {
 		t.Fatalf("expected power=true occurrence, got ok=%v occ=%+v", ok, occ)
 	}
 

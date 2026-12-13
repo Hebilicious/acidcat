@@ -547,3 +547,35 @@ func TestNestedResultValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestFlatPayloadSnapshot(t *testing.T) {
+	type update struct {
+		Kind     *string `json:"kind,omitempty" acidcat:"enum=air|rail"`
+		Position *int64  `json:"position,omitempty"`
+	}
+	schema, defs := SchemaOf[update]()
+	validator, err := buildValidator(schema, defs, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := snapshotPayload[update]()
+	kind, pos := "rail", int64(1<<54+1)
+	value, err := snapshot(update{Kind: &kind, Position: &pos})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, pos = "bad", 0
+	got := value.(update)
+	if *got.Kind != "rail" || *got.Position != 1<<54+1 {
+		t.Fatal("queued payload changed after emit")
+	}
+	for _, v := range []update{{}, got, {Kind: &kind, Position: &pos}} {
+		raw, err := toJSONValue(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if validator.accept == nil || validator.accept(reflect.ValueOf(v)) != (validator.compiled.Validate(raw) == nil) {
+			t.Fatalf("optional field validation disagrees for %+v", raw)
+		}
+	}
+}

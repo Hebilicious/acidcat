@@ -7,8 +7,9 @@ import (
 )
 
 type Stream[T any] struct {
-	Input any
-	Push  func(T)
+	Input    any
+	Push     func(T)
+	Supports func(reflect.Type) bool
 }
 
 type Call struct {
@@ -36,6 +37,13 @@ func inspect(t reflect.Type) map[string]int {
 	for i := range t.NumField() {
 		f := t.Field(i)
 		name := f.Tag.Get("json")
+		if f.Type.Kind() == reflect.Pointer {
+			var ok bool
+			name, ok = strings.CutSuffix(name, ",omitempty")
+			if !ok {
+				return nil
+			}
+		}
 		if !f.IsExported() || f.Anonymous || name == "" || name == "-" || strings.Contains(name, ",") {
 			return nil
 		}

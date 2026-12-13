@@ -231,6 +231,12 @@ func (c *Client) subscribeTyped(ctx context.Context, id string, input any, opts 
 		return nil, acidcat.NewCallFailure(acidcat.KindUnknownCapability, "Unknown event.")
 	}
 	sink.typed = m
+	if sink.payload != nil {
+		sink.codec = m.codec(m.data.Type, sink.payload)
+		if sink.codec == nil {
+			return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, "Go payload type does not match the event binding.")
+		}
+	}
 	ans, release, err := m.send(ctx, capnp.Client(c.session), input, func(s capnp.Struct) error {
 		if err := s.SetText(m.inputs(), opts.Cursor); err != nil {
 			return err
@@ -288,8 +294,9 @@ func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {
 	if items.Len() < 1 || items.Len() > facts.CapnpMaxBatchSize {
 		return errors.New("invalid occurrence batch size")
 	}
+	block := listText{size: items.Len() * 64}
 	for i := range items.Len() {
-		if err := s.deliver(proto.Occurrence(items.Struct(i))); err != nil {
+		if err := s.deliver(proto.Occurrence(items.Struct(i)), &block); err != nil {
 			return err
 		}
 	}
@@ -355,6 +362,19 @@ func (m *boundMethod) occurrenceList(seg *capnp.Segment, items []acidcat.Occurre
 	return list, nil
 }
 
+func (m *boundMethod) supportsPayload(t reflect.Type) bool {
+	codec := m.codec(m.data.Type, t)
+	if codec == nil {
+		return false
+	}
+	for _, f := range codec.fields {
+		if f.child != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *boundMethod) flatBatchFits(items []acidcat.Occurrence, limit uint64) bool {
 	l, ok := m.types[m.data.Type]
 	if !ok || l.Mode != "" || l.Tag != nil {
@@ -378,14 +398,25 @@ func (m *boundMethod) flatBatchFits(items []acidcat.Occurrence, limit uint64) bo
 	textBytes := func(s string) uint64 { return (uint64(len(s)) + 8) &^ 7 }
 	for _, occ := range items {
 		obj, ok := occ.Data.(map[string]any)
-		if !ok {
-			return false
-		}
 		size += textBytes(occ.EventID) + textBytes(occ.Timestamp) + textBytes(occ.Cursor) + textBytes(occ.Name)
-		for _, f := range l.Fields {
-			if f.Type == "Text" {
-				s, _ := obj[f.Key].(string)
-				size += textBytes(s)
+		if ok {
+			for _, f := range l.Fields {
+				if f.Type == "Text" {
+					s, _ := obj[f.Key].(string)
+					size += textBytes(s)
+				}
+			}
+		} else {
+			v := reflect.ValueOf(occ.Data)
+			codec := m.codec(m.data.Type, reflect.TypeOf(occ.Data))
+			if codec == nil {
+				return false
+			}
+			for _, i := range codec.text {
+				x := reflect.Indirect(v.Field(i))
+				if x.IsValid() {
+					size += textBytes(x.String())
+				}
 			}
 		}
 		if size > limit {
