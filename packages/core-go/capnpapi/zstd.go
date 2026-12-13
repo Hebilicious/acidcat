@@ -17,9 +17,14 @@ import (
 
 const zstdHeader = facts.CapnpZstdHeaderBytes
 
-var frameCompressor = sync.OnceValues(func() (*zstd.Encoder, error) {
-	return zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(4), zstd.WithSingleSegment(true))
-})
+var frameCompressor = newFrameCompressor(false)
+var shortFrameCompressor = newFrameCompressor(true)
+
+func newFrameCompressor(rawLiterals bool) func() (*zstd.Encoder, error) {
+	return sync.OnceValues(func() (*zstd.Encoder, error) {
+		return zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(4), zstd.WithSingleSegment(true), zstd.WithNoEntropyCompression(rawLiterals))
+	})
+}
 
 type zstdCodec struct {
 	io.ReadWriteCloser
@@ -60,7 +65,11 @@ func (c *zstdCodec) Encode(msg *capnp.Message) error {
 	wire := c.plain.Bytes()
 	plain := uint32(size)
 	if size >= 512 {
-		encoder, err := frameCompressor()
+		compressor := frameCompressor
+		if size <= 16<<10 {
+			compressor = shortFrameCompressor
+		}
+		encoder, err := compressor()
 		if err != nil {
 			return err
 		}

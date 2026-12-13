@@ -13,6 +13,7 @@ from statistics import median
 COMPRESSION_CLIENTS = (
     "Gate", "GatePacked", "GateZstd", "Connect", "ConnectSession",
     "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd",
+    "ConnectRawLitZstd", "ConnectSessionRawLitZstd",
 )
 
 TYPED_CLIENTS = ("GateTyped", "GateTypedPacked", "GateTypedZstd")
