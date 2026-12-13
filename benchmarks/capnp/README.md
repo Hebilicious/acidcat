@@ -11,6 +11,7 @@ See [Go word prediction cost](predictor.md) for isolated filter timings and a re
 See [Go stream acknowledgements](acks.md) for a local RPC experiment with the stock dependency as a control.
 See [Go event queue](queue.md) for isolated delivery costs and stock TLS stream comparisons.
 See [Go stream delivery](delivery.md) for a local patch with single-event and batched controls.
+See [Go batch queue](batches.md) for stock and patched clients on both revisions.
 See [Go RPC with compression](compression.md) for gzip and Zstandard. See [word prediction](prediction.md) for the cost and size of the reversible filter.
 
 ## Reproduce

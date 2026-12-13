@@ -343,13 +343,21 @@ func (c *Client) invoke(ctx context.Context, id string, input, dst any) acidcat.
 }
 
 type clientEventSink struct {
-	typed   *boundMethod
-	payload reflect.Type
-	codec   *recordCodec
-	ch      chan acidcat.Occurrence
-	endOnce sync.Once
-	endErr  error
-	doneCh  chan struct{}
+	typed        *boundMethod
+	payload      reflect.Type
+	codec        *recordCodec
+	mu           sync.Mutex
+	items        *[facts.CapnpEventBufferLimitDefault]acidcat.Occurrence
+	head, count  int
+	ready, space chan struct{}
+	closed       bool
+
+	endErr error
+	doneCh chan struct{}
+}
+
+func newEventSink(payload reflect.Type) *clientEventSink {
+	return &clientEventSink{payload: payload, ready: make(chan struct{}, 1), space: make(chan struct{}, 1), doneCh: make(chan struct{})}
 }
 
 func (s *clientEventSink) Occurrence(_ context.Context, call proto.EventSink_occurrence) error {
@@ -361,6 +369,16 @@ func (s *clientEventSink) Occurrence(_ context.Context, call proto.EventSink_occ
 }
 
 func (s *clientEventSink) deliver(occ proto.Occurrence, block *listText) error {
+	var item acidcat.Occurrence
+	if err := s.decode(occ, block, reflect.Value{}, 0, &item); err != nil {
+		s.finish(err)
+		return err
+	}
+	s.publish([]acidcat.Occurrence{item})
+	return nil
+}
+
+func (s *clientEventSink) decode(occ proto.Occurrence, block *listText, batch reflect.Value, i int, item *acidcat.Occurrence) error {
 	eventID, _ := occ.EventIdBytes()
 	name, _ := occ.NameBytes()
 	ts, _ := occ.TimestampBytes()
@@ -370,12 +388,15 @@ func (s *clientEventSink) deliver(occ proto.Occurrence, block *listText) error {
 		if s.codec != nil {
 			p, err := capnp.Struct(occ).Ptr(uint16(m.data.Offset))
 			if err != nil {
-				s.finish(err)
 				return err
 			}
-			v := reflect.New(s.payload)
+			var v reflect.Value
+			if batch.IsValid() {
+				v = batch.Index(i).Addr()
+			} else {
+				v = reflect.New(s.payload)
+			}
 			if err := s.codec.read(p.Struct(), v.Elem(), block); err != nil {
-				s.finish(err)
 				return err
 			}
 			data = v.Interface()
@@ -394,7 +415,7 @@ func (s *clientEventSink) deliver(occ proto.Occurrence, block *listText) error {
 		}
 	}
 	cursor, _ := occ.CursorBytes()
-	item := acidcat.Occurrence{
+	*item = acidcat.Occurrence{
 		EventID:   block.copy(eventID),
 		Name:      block.copy(name),
 		Timestamp: block.copy(ts),
@@ -402,21 +423,56 @@ func (s *clientEventSink) deliver(occ proto.Occurrence, block *listText) error {
 		Cursor:    block.copy(cursor),
 		Truncated: occ.Truncated(),
 	}
-	select {
-	case <-s.doneCh:
-		return nil
-	default:
-	}
-	select {
-	case s.ch <- item:
-		return nil
-	default:
-	}
-	select {
-	case s.ch <- item:
-	case <-s.doneCh:
-	}
 	return nil
+}
+
+func notifyEvent(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+func (s *clientEventSink) publish(items []acidcat.Occurrence) {
+	for len(items) > 0 {
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
+		if s.items == nil {
+			s.items, _ = occurrencePool.buffers.Get().(*[facts.CapnpEventBufferLimitDefault]acidcat.Occurrence)
+			if s.items == nil {
+				s.items = new([facts.CapnpEventBufferLimitDefault]acidcat.Occurrence)
+			}
+		}
+		if s.count == len(s.items) {
+			s.mu.Unlock()
+			select {
+			case <-s.space:
+				continue
+			case <-s.doneCh:
+				return
+			}
+		}
+		n := min(len(items), len(s.items)-s.count)
+		tail := (s.head + s.count) % len(s.items)
+		first := copy(s.items[tail:], items[:n])
+		copy(s.items[:], items[first:n])
+		if s.count == 0 {
+			notifyEvent(s.ready)
+		}
+		s.count += n
+		s.mu.Unlock()
+		items = items[n:]
+	}
+}
+
+func (s *clientEventSink) releaseEmpty() {
+	if s.closed && s.count == 0 && s.items != nil {
+		occurrencePool.buffers.Put(s.items)
+		s.items = nil
+	}
 }
 
 func (s *clientEventSink) End(_ context.Context, call proto.EventSink_end) error {
@@ -438,10 +494,14 @@ func (s *clientEventSink) Shutdown() {
 }
 
 func (s *clientEventSink) finish(err error) {
-	s.endOnce.Do(func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		s.closed = true
+		s.releaseEmpty()
 		s.endErr = err
 		close(s.doneCh)
-	})
+	}
 }
 
 type Subscription struct {
@@ -451,26 +511,36 @@ type Subscription struct {
 }
 
 func (s *Subscription) Next(ctx context.Context) (acidcat.Occurrence, bool) {
-	if ctx.Err() == nil {
-		select {
-		case occ := <-s.sink.ch:
-			return occ, true
-		default:
+	q := s.sink
+	for {
+		q.mu.Lock()
+		if q.count > 0 {
+			item := q.items[q.head]
+			q.items[q.head] = acidcat.Occurrence{}
+			q.head = (q.head + 1) % len(q.items)
+			if q.count == len(q.items) {
+				notifyEvent(q.space)
+			}
+			q.count--
+			if q.count > 0 {
+				notifyEvent(q.ready)
+			} else {
+				q.releaseEmpty()
+			}
+			q.mu.Unlock()
+			return item, true
 		}
-	}
-
-	select {
-	case occ := <-s.sink.ch:
-		return occ, true
-	case <-s.sink.doneCh:
-		select {
-		case occ := <-s.sink.ch:
-			return occ, true
-		default:
+		closed := q.closed
+		q.mu.Unlock()
+		if closed {
 			return acidcat.Occurrence{}, false
 		}
-	case <-ctx.Done():
-		return acidcat.Occurrence{}, false
+		select {
+		case <-q.ready:
+		case <-q.doneCh:
+		case <-ctx.Done():
+			return acidcat.Occurrence{}, false
+		}
 	}
 }
 
@@ -515,11 +585,7 @@ func (c *Client) Subscribe(ctx context.Context, id string, input any, opts acidc
 }
 
 func (c *Client) subscribe(ctx context.Context, id string, input any, opts acidcat.SubscribeOptions, payload reflect.Type) (*Subscription, *acidcat.CallFailure) {
-	sink := &clientEventSink{
-		payload: payload,
-		ch:      make(chan acidcat.Occurrence, 256),
-		doneCh:  make(chan struct{}),
-	}
+	sink := newEventSink(payload)
 	if c.bindings != nil {
 		return c.subscribeTyped(ctx, id, input, opts, sink)
 	}

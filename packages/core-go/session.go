@@ -852,6 +852,13 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 					return ""
 				}
 				if ev.payload != nil {
+					if supports != nil && reflect.ValueOf(data).Kind() == reflect.Pointer {
+						value := reflect.ValueOf(data).Elem()
+						if ev.payload.accept(value) {
+							return ""
+						}
+						return ev.payload.validate(value.Interface())
+					}
 					return ev.payload.Issues(data)
 				}
 				if obj, ok := data.(map[string]any); ok && len(obj) == 0 {

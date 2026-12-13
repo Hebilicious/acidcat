@@ -565,7 +565,7 @@ func TestFlatPayloadSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	kind, pos = "bad", 0
-	got := value.(update)
+	got := *value.(*update)
 	if *got.Kind != "rail" || *got.Position != 1<<54+1 {
 		t.Fatal("queued payload changed after emit")
 	}
