@@ -1,6 +1,7 @@
 package capnpapi
 
 import (
+	"encoding/binary"
 	"errors"
 	"math"
 	"reflect"
@@ -143,13 +144,13 @@ func (c *recordCodec) writePointer(dst capnp.Struct, i uint16, v reflect.Value) 
 	if err != nil {
 		return err
 	}
-	if err = c.write(s, v); err != nil {
+	if err = c.write(s, v, len(s.Segment().Data())-int(c.size.PointerCount)*8); err != nil {
 		return err
 	}
 	return dst.SetPtr(i, s.ToPtr())
 }
 
-func (c *recordCodec) write(s capnp.Struct, v reflect.Value) error {
+func (c *recordCodec) write(s capnp.Struct, v reflect.Value, pointerBase int) error {
 	for _, f := range c.fields {
 		x := v.Field(f.index)
 		i := f.offset
@@ -175,8 +176,10 @@ func (c *recordCodec) write(s capnp.Struct, v reflect.Value) error {
 			if err != nil {
 				return err
 			}
+			stride := int(f.child.size.DataSize) + int(f.child.size.PointerCount)*8
+			start := len(list.Segment().Data()) - stride*x.Len() + int(f.child.size.DataSize)
 			for j := range x.Len() {
-				if err = f.child.write(list.Struct(j), x.Index(j)); err != nil {
+				if err = f.child.write(list.Struct(j), x.Index(j), start+j*stride); err != nil {
 					return err
 				}
 			}
@@ -194,7 +197,7 @@ func (c *recordCodec) write(s capnp.Struct, v reflect.Value) error {
 					return errors.New("unknown enum value")
 				}
 				s.SetUint16(capnp.DataOffset(i)*2, uint16(n))
-			} else if err := s.SetNewText(i, str); err != nil {
+			} else if err := writeRecordText(s, pointerBase, i, str); err != nil {
 				return err
 			}
 		case reflect.Int, reflect.Int64:
@@ -314,5 +317,33 @@ func (c *recordCodec) read(s capnp.Struct, v reflect.Value, block *listText) err
 			}
 		}
 	}
+	return nil
+}
+
+func writeRecordText(s capnp.Struct, pointerBase int, i uint16, text string) error {
+	if len(text) >= (1<<29)-1 {
+		return errors.New("text too large")
+	}
+	if i >= s.Size().PointerCount {
+		return errors.New("invalid pointer field")
+	}
+	seg := s.Segment()
+	arena, ok := seg.Message().Arena.(*capnp.SingleSegmentArena)
+	if !ok {
+		return s.SetNewText(i, text)
+	}
+	n := (len(text) + 8) &^ 7
+	_, addr, err := arena.Allocate(capnp.Size(n), seg.Message(), seg)
+	if err != nil {
+		return err
+	}
+	p := pointerBase + int(i)*8
+	buf := seg.Data()
+	// https://capnproto.org/encoding.html#lists encodes Text as a byte list including the NUL.
+	const byteList = 1 | 2<<32
+	offsetWords := (int(addr)-p)/8 - 1
+	binary.LittleEndian.PutUint64(buf[p:], byteList|uint64(offsetWords)<<2|uint64(len(text)+1)<<35)
+	copy(buf[addr:], text)
+	clear(buf[int(addr)+len(text) : int(addr)+n])
 	return nil
 }
