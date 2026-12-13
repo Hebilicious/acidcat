@@ -564,7 +564,13 @@ func (s *subHandleServer) Shutdown() {
 	s.cancelFn()
 }
 
+type ringPool[T any] struct{ buffers sync.Pool }
+
+var occurrencePool ringPool[acidcat.Occurrence]
+var updatePool ringPool[acidcat.CapabilityUpdate]
+
 type ringPump[T any] struct {
+	pool        *ringPool[T]
 	mu          sync.Mutex
 	cond        *sync.Cond
 	limit       int
@@ -577,11 +583,12 @@ type ringPump[T any] struct {
 	done        chan struct{}
 }
 
-func newRingPump[T any](limit, batch int, sendItem func([]T, bool) error, sendEnd func(*acidcat.CallFailure) error) *ringPump[T] {
+func newRingPump[T any](pool *ringPool[T], limit, batch int, sendItem func([]T, bool) error, sendEnd func(*acidcat.CallFailure) error) *ringPump[T] {
 	if limit < 1 {
 		limit = 1
 	}
 	p := &ringPump[T]{
+		pool:  pool,
 		limit: limit,
 		done:  make(chan struct{}),
 	}
@@ -614,6 +621,7 @@ func newRingPump[T any](limit, batch int, sendItem func([]T, bool) error, sendEn
 				clear(items)
 				continue
 			}
+			p.releaseItems()
 			endFail := p.endFailure
 			p.mu.Unlock()
 			_ = sendEnd(endFail)
@@ -632,6 +640,30 @@ func (p *ringPump[T]) take(dst []T) {
 	p.count -= len(dst)
 }
 
+func (p *ringPump[T]) releaseItems() {
+	if cap(p.items) == facts.CapnpEventBufferLimitDefault {
+		clear(p.items)
+		p.pool.buffers.Put((*[facts.CapnpEventBufferLimitDefault]T)(p.items[:cap(p.items)]))
+	}
+	p.items = nil
+}
+
+func (p *ringPump[T]) grow() {
+	if p.count == 0 && p.limit >= facts.CapnpEventBufferLimitDefault {
+		if buf, ok := p.pool.buffers.Get().(*[facts.CapnpEventBufferLimitDefault]T); ok {
+			p.items = buf[:]
+			return
+		}
+	}
+	size := min(p.limit, max(8, 2*p.count))
+	items := make([]T, size)
+	n := copy(items, p.items[p.head:])
+	copy(items[n:], p.items[:p.head])
+	p.releaseItems()
+	p.items = items
+	p.head = 0
+}
+
 func (p *ringPump[T]) push(item T) {
 	p.mu.Lock()
 	if !p.cancelled && !p.ended {
@@ -641,11 +673,7 @@ func (p *ringPump[T]) push(item T) {
 			p.truncated = true
 		} else {
 			if p.count == len(p.items) {
-				items := make([]T, min(p.limit, max(8, 2*p.count)))
-				n := copy(items, p.items[p.head:])
-				copy(items[n:], p.items[:p.head])
-				p.items = items
-				p.head = 0
+				p.grow()
 			}
 			p.items[(p.head+p.count)%len(p.items)] = item
 			p.count++
@@ -671,7 +699,7 @@ func (p *ringPump[T]) cancel() {
 	p.mu.Lock()
 	if !p.cancelled {
 		p.cancelled = true
-		p.items = nil
+		p.releaseItems()
 		p.head, p.count = 0, 0
 		p.cond.Signal()
 	}
@@ -762,7 +790,7 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 	if m != nil && m.Kind == "batch" {
 		batch = facts.CapnpMaxBatchSize
 	}
-	pump := newRingPump[acidcat.Occurrence](
+	pump := newRingPump(&occurrencePool,
 		h.server.options.BufferLimit,
 		batch, func(items []acidcat.Occurrence, wasTruncated bool) error {
 			occ := &items[0]
@@ -777,7 +805,7 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 				if err != nil {
 					return err
 				}
-				return writeOccurrence(o, *occ, nil)
+				return writeOccurrence(o, *occ, nil, structPointers(capnp.Struct(o)))
 			})
 		},
 		func(failure *acidcat.CallFailure) error {
@@ -971,7 +999,7 @@ func (h *sessionHandler[C]) WatchCapabilities(_ context.Context, call proto.Sess
 	}
 	catalogCaps, _ := h.session.Catalog()["capabilities"].(map[string]any)
 
-	pump := newRingPump[acidcat.CapabilityUpdate](
+	pump := newRingPump(&updatePool,
 		h.server.options.BufferLimit,
 		1, func(items []acidcat.CapabilityUpdate, _ bool) error {
 			u := items[0]
@@ -1562,12 +1590,13 @@ func writeCapabilityInfo(dst proto.CapabilityInfo, item acidcat.CapabilityAvaila
 	}
 }
 
-func writeOccurrence(dst proto.Occurrence, occ acidcat.Occurrence, m *boundMethod) error {
-	_ = dst.SetEventId(occ.EventID)
-	_ = dst.SetName(occ.Name)
-	_ = dst.SetTimestamp(occ.Timestamp)
-	if occ.Cursor != "" {
-		_ = dst.SetCursor(occ.Cursor)
+func writeOccurrence(dst proto.Occurrence, occ acidcat.Occurrence, m *boundMethod, pointerBase int) error {
+	for i, text := range [...]string{occ.EventID, occ.Name, occ.Timestamp, "", occ.Cursor} {
+		if text != "" {
+			if err := writeRecordText(capnp.Struct(dst), pointerBase, uint16(i), text); err != nil {
+				return err
+			}
+		}
 	}
 	dst.SetTruncated(occ.Truncated)
 	if m != nil {

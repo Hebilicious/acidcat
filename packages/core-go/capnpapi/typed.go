@@ -311,7 +311,7 @@ func (m *boundMethod) sendOccurrences(sink capnp.Client, items []acidcat.Occurre
 			if err != nil {
 				return err
 			}
-			return writeOccurrence(o, items[0], m)
+			return writeOccurrence(o, items[0], m, structPointers(capnp.Struct(o)))
 		}})
 	}
 	method.MethodID = 2
@@ -354,8 +354,12 @@ func (m *boundMethod) occurrenceList(seg *capnp.Segment, items []acidcat.Occurre
 	if err != nil {
 		return list, err
 	}
+	if len(items) == 0 {
+		return list, nil
+	}
+	start, stride := listPointers(capnp.List(list), capnp.Struct(list.At(0)).Size())
 	for i, occ := range items {
-		if err := writeOccurrence(list.At(i), occ, m); err != nil {
+		if err := writeOccurrence(list.At(i), occ, m, start+i*stride); err != nil {
 			return list, err
 		}
 	}

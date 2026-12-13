@@ -5,6 +5,7 @@ The [catalog](parcel.acidcat.json) describes a synthetic sorting hub. The sorter
 See [RPC under load](load.md) for concurrency, network limits, cancellation and matched streaming. See [unpacked RPC](segments.md) for the single-segment comparison and bandwidth limit. See [typed echo](crosscore/README.md) for the four-core comparison.
 See [Go event payloads](events.md) for typed and map clients with the same event stream.
 See [Go record text encoding](records.md) for concurrent calls and large responses.
+See [Go RPC and event buffers](buffers.md) for the full matrix with typed stream controls on both revisions.
 See [Go RPC with compression](compression.md) for gzip and Zstandard. See [word prediction](prediction.md) for the cost and size of the reversible filter.
 
 ## Reproduce
