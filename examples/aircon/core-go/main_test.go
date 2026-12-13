@@ -278,12 +278,13 @@ func TestAirconCapnpSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Run("session", func(t *testing.T) { testAirconCapnp(t, nil, false) })
-	t.Run("typed", func(t *testing.T) { testAirconCapnp(t, bindings, false) })
-	t.Run("typed denied", func(t *testing.T) { testAirconCapnp(t, bindings, true) })
+	t.Run("session", func(t *testing.T) { testAirconCapnp(t, nil, false, false) })
+	t.Run("typed", func(t *testing.T) { testAirconCapnp(t, bindings, false, false) })
+	t.Run("typed zstd", func(t *testing.T) { testAirconCapnp(t, bindings, false, true) })
+	t.Run("typed denied", func(t *testing.T) { testAirconCapnp(t, bindings, true, false) })
 }
 
-func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied bool) {
+func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied, compressed bool) {
 	builder, _ := airconApp()
 	var resolutions, reached atomic.Int32
 	probe := func(*Unit) *acidcat.CallFailure { reached.Add(1); return nil }
@@ -303,13 +304,13 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied bool) {
 			return unit.withRequest("admin", 0, req.BearerToken), nil, nil
 		},
 	})
-	served, err := capnpapi.Serve(srv, capnpapi.ServeOptions{Address: "127.0.0.1:0"})
+	served, err := capnpapi.Serve(srv, capnpapi.ServeOptions{Zstd: compressed, Address: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatalf("serve capnp: %v", err)
 	}
 	defer served.Close(context.Background())
 
-	client, err := capnpapi.Dial(context.Background(), capnpapi.DialOptions{
+	client, err := capnpapi.Dial(context.Background(), capnpapi.DialOptions{Zstd: compressed,
 		Bindings:    bindings,
 		Address:     served.Address,
 		BearerToken: token,

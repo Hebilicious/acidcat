@@ -190,6 +190,21 @@ The Cap'n Proto surface runs standard Cap'n Proto stream framing (unpacked segme
 
 Deployments MAY enable **packed Cap'n Proto framing** (`packed: true`) on any of the three transports to compress zero-heavy messages on the wire with the standard Cap'n Proto packing algorithm. Both server and client MUST agree on the framing mode for a connection. Packed framing MUST still enforce the deployment's maximum unpacked message size before allocating the full message buffer.
 
+### Zstandard framing
+
+Peers MAY agree before connection setup to use Zstandard on TCP (including TLS) or Unix sockets. Both peers MUST use the same mode. A peer MUST reject a configuration that combines Zstandard with packed framing or WebSocket. The default remains unpacked. There is no negotiation on the connection.
+
+Each message starts with two unsigned 32-bit little-endian integers. The first gives the body length in bytes. The second gives the length of the complete unpacked Cap'n Proto stream message, including its segment table. Neither includes the eight-byte prefix.
+
+- Before allocating the body, the receiver MUST check that the unpacked length is a multiple of eight, at least 16 and at most the configured message limit. The body length MUST be positive and at most the unpacked length.
+- Equal lengths indicate an unpacked message. Otherwise the body MUST contain exactly one [Zstandard frame](https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1) with no dictionary or history from other messages. The window MUST fit the configured message limit or the 1 KiB minimum window, whichever is larger.
+- The receiver MUST bound decompression by the declared unpacked length. The result MUST have exactly that length and contain one complete Cap'n Proto message. The receiver MUST close the connection on invalid framing.
+- The sender MAY send any message uncompressed. The cores send small messages uncompressed and use compressed bytes only when they reduce the body size.
+
+Compression can expose information through message lengths even with TLS. Leave compression off when a message can combine secrets with text that an untrusted caller controls.
+
+### Message limits
+
 All transports MUST enforce the binary stream screening limits of [Remote surfaces](README.md#remote-surfaces):
 
 - **Maximum message size:** 8 MiB (8,388,608 bytes) by default. Messages exceeding the limit MUST be rejected before allocation and the connection closed.

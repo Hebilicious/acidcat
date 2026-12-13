@@ -335,11 +335,13 @@ export function decodeCapnpMessage(frame: Uint8Array, limits?: CapnpLimits): Mes
 
 export class StreamFrameDecoder {
   private readonly maxMessageBytes: number;
+  private readonly inspect: typeof inspectCapnpFrameLength;
   private readonly chunks: Uint8Array[] = [];
   private bufferedBytes = 0;
   private expectedLength: number | undefined;
 
-  constructor(maxMessageBytes: number = DEFAULT_CAPNP_LIMITS.maxMessageBytes) {
+  constructor(maxMessageBytes: number = DEFAULT_CAPNP_LIMITS.maxMessageBytes, inspect = inspectCapnpFrameLength) {
+    this.inspect = inspect;
     this.maxMessageBytes = maxMessageBytes;
   }
 
@@ -353,7 +355,7 @@ export class StreamFrameDecoder {
       if (this.expectedLength === undefined) {
         if (this.bufferedBytes < 4) break;
         const headerProbe = this.peekPrefix(Math.min(this.bufferedBytes, (MAX_SEGMENTS + 2) * 4));
-        const len = inspectCapnpFrameLength(headerProbe, this.maxMessageBytes);
+        const len = this.inspect(headerProbe, this.maxMessageBytes);
         if (len === undefined) break;
         this.expectedLength = len;
       }

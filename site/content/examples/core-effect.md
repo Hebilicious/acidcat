@@ -33,6 +33,8 @@ See [Serve with the Effect core](/docs/guides/serve-with-core-effect/).
 
 The Cap'n Proto tests also use the generated `ApiService` through Gate. Import the generated JSON and pass `{ bindings, mode: "gate", target: "api" }` to the server and client.
 
+The TCP tests also exercise Zstandard with `zstd: true` on the listener and client. The command uses unpacked framing by default.
+
 ## HTTP client credential refresh
 
 The HTTP example test calls `aircon.schedule.set` without a token. Its `onUnauthorized` hook checks the capability id and supplies the test credentials through dynamic headers. The client sees 401 and then 200 for the same schedule.

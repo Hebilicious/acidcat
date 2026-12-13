@@ -961,10 +961,11 @@ mod tests {
             "api",
         )
         .expect("generated bindings");
-        for (bindings, denied) in [
-            (None, false),
-            (Some(bindings.clone()), false),
-            (Some(bindings), true),
+        for (bindings, denied, zstd) in [
+            (None, false, false),
+            (Some(bindings.clone()), false, false),
+            (Some(bindings.clone()), false, true),
+            (Some(bindings), true, false),
         ] {
             let unit = Unit::default();
             let resolutions = Arc::new(AtomicUsize::new(0));
@@ -1003,12 +1004,19 @@ mod tests {
                     ..Default::default()
                 },
             );
-            let served = serve(srv, ServeOptions::default())
-                .await
-                .expect("serve capnp");
+            let served = serve(
+                srv,
+                ServeOptions {
+                    zstd,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("serve capnp");
             let client = dial(DialOptions {
                 address: Some(served.address.clone()),
                 bindings,
+                zstd,
                 bearer_token: if denied { "" } else { "admin" }.into(),
                 ..Default::default()
             })

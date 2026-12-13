@@ -6,6 +6,7 @@ require (
 	capnproto.org/go/capnp/v3 v3.1.0-alpha.2
 	connectrpc.com/connect v1.21.1
 	github.com/Hebilicious/acidcat/packages/core-go v0.0.0-00010101000000-000000000000
+	github.com/klauspost/compress v1.20.5
 	golang.org/x/net v0.65.0
 	google.golang.org/protobuf v1.36.12
 )

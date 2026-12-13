@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -85,6 +84,7 @@ pub struct ServeOptions {
     pub websocket_path: String,
     pub allowed_origins: Option<OriginFilter>,
     pub packed: bool,
+    pub zstd: bool,
 }
 
 impl Default for ServeOptions {
@@ -97,6 +97,7 @@ impl Default for ServeOptions {
             websocket_path: "/capnp".to_string(),
             allowed_origins: None,
             packed: false,
+            zstd: false,
         }
     }
 }
@@ -138,6 +139,7 @@ pub struct DialOptions {
     pub limits: CapnpLimits,
     pub chunk_bytes: usize,
     pub packed: bool,
+    pub zstd: bool,
 }
 
 impl Default for DialOptions {
@@ -155,6 +157,7 @@ impl Default for DialOptions {
             limits: CapnpLimits::default(),
             chunk_bytes: capnp_facts::ATTACHMENT_CHUNK_BYTES_DEFAULT,
             packed: false,
+            zstd: false,
         }
     }
 }
@@ -572,27 +575,136 @@ fn unpack_capnp_frame(packed: &[u8], max_message_bytes: usize) -> io::Result<Vec
     Ok(frames.remove(0))
 }
 
-pub(crate) fn split_stream_transport<S>(
+#[derive(Clone, Copy)]
+enum StreamFraming {
+    Unpacked,
+    Packed,
+    Zstd,
+}
+
+impl StreamFraming {
+    fn resolve(packed: bool, zstd: bool, websocket: bool) -> io::Result<Self> {
+        match (packed, zstd, websocket) {
+            (false, true, false) => Ok(Self::Zstd),
+            (_, true, _) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Zstandard framing cannot be combined with packing or WebSocket.",
+            )),
+            (true, false, _) => Ok(Self::Packed),
+            (false, false, _) => Ok(Self::Unpacked),
+        }
+    }
+}
+
+fn encode_zstd_frame(
+    encoder: &mut zstd::bulk::Compressor<'_>,
+    frame: &[u8],
+    wire: &mut Vec<u8>,
+) -> io::Result<()> {
+    let plain = u32::try_from(frame.len()).map_err(io::Error::other)?;
+    wire.clear();
+    let header = capnp_facts::ZSTD_HEADER_BYTES;
+    if frame.len() >= 512 {
+        wire.reserve(header + zstd::compress_bound(frame.len()));
+        let mut body = io::Cursor::new(&mut *wire);
+        body.set_position(header as u64);
+        encoder.compress_to_buffer(frame, &mut body)?;
+    }
+    if wire.is_empty() || wire.len() >= header + frame.len() {
+        wire.resize(header, 0);
+        wire.extend_from_slice(frame);
+    }
+    let stored = (wire.len() - header) as u32;
+    wire[..4].copy_from_slice(&stored.to_le_bytes());
+    wire[4..header].copy_from_slice(&plain.to_le_bytes());
+    Ok(())
+}
+
+async fn read_zstd_stream<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+    output: &mpsc::Sender<io::Result<Vec<u8>>>,
+) -> io::Result<()> {
+    use tokio::io::AsyncReadExt;
+    use zstd::zstd_safe::{FrameHeaderStatus, find_frame_compressed_size, get_frame_header};
+
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid Zstandard RPC frame.");
+    let mut decoder = zstd::bulk::Decompressor::new()?;
+    let mut header = [0u8; capnp_facts::ZSTD_HEADER_BYTES];
+    let mut body = Vec::new();
+    loop {
+        let n = reader.read(&mut header).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        reader.read_exact(&mut header[n..]).await?;
+        let stored = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
+        let plain = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+        if !(16..=max_bytes).contains(&plain) || plain % 8 != 0 || !(1..=plain).contains(&stored) {
+            return Err(invalid());
+        }
+        body.resize(stored, 0);
+        reader.read_exact(&mut body).await?;
+        let frame = if stored == plain {
+            std::mem::take(&mut body)
+        } else {
+            let Ok(FrameHeaderStatus::Complete(h)) = get_frame_header(&body) else {
+                return Err(invalid());
+            };
+            if h.windowSize > max_bytes.max(1024) as u64
+                || h.dictID != 0
+                || find_frame_compressed_size(&body) != Ok(stored)
+            {
+                return Err(invalid());
+            }
+            decoder.decompress(&body, plain)?
+        };
+        if frame.len() != plain || complete_capnp_frame_len(&frame) != Some(plain) {
+            return Err(invalid());
+        }
+        if output.send(Ok(frame)).await.is_err() {
+            return Ok(());
+        }
+    }
+}
+
+fn split_stream_transport<S>(
     stream: S,
     limits: CapnpLimits,
-    packed: bool,
+    framing: StreamFraming,
 ) -> (BoxedRead, BoxedWrite)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
 {
     let (mut rh, mut wh) = tokio::io::split(stream);
-    if !packed {
+    if matches!(framing, StreamFraming::Unpacked) {
         let reader = BoundedCapnpReader::new(rh.compat(), limits.max_message_bytes);
         let writer = wh.compat_write();
         return (Box::pin(reader), Box::pin(writer));
     }
 
-    let (in_tx, in_rx) = mpsc::channel::<io::Result<Vec<u8>>>(64);
-    let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(64);
+    let capacity = if matches!(framing, StreamFraming::Zstd) {
+        1
+    } else {
+        64
+    };
+    let (in_tx, in_rx) = mpsc::channel::<io::Result<Vec<u8>>>(capacity);
+    let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(capacity);
     let max_bytes = limits.max_message_bytes;
 
     tokio::spawn(async move {
         use tokio::io::AsyncReadExt;
+        if matches!(framing, StreamFraming::Zstd) {
+            tokio::select! {
+                _ = in_tx.closed() => {}
+                result = read_zstd_stream(&mut rh, max_bytes, &in_tx) => {
+                    if let Err(err) = result {
+                        let _ = in_tx.send(Err(err)).await;
+                    }
+                }
+            }
+            return;
+        }
         let mut unpacker = PackedStreamUnpacker::new(max_bytes);
         let mut buf = [0u8; 8192];
         loop {
@@ -621,9 +733,25 @@ where
 
     tokio::spawn(async move {
         use tokio::io::AsyncWriteExt;
+        let mut compressor = if matches!(framing, StreamFraming::Zstd) {
+            let Ok(compressor) = zstd::bulk::Compressor::new(1) else {
+                return;
+            };
+            Some(compressor)
+        } else {
+            None
+        };
+        let mut wire = Vec::new();
         while let Some(frame) = out_rx.recv().await {
-            let packed_bytes = pack_capnp_frame(&frame);
-            if wh.write_all(&packed_bytes).await.is_err() {
+            if let Some(encoder) = &mut compressor {
+                if frame.len() > max_bytes || encode_zstd_frame(encoder, &frame, &mut wire).is_err()
+                {
+                    break;
+                }
+            } else {
+                wire = pack_capnp_frame(&frame);
+            }
+            if wh.write_all(&wire).await.is_err() {
                 break;
             }
             if wh.flush().await.is_err() {
@@ -636,7 +764,7 @@ where
     (
         Box::pin(ChannelAsyncRead {
             rx: in_rx,
-            buf: VecDeque::new(),
+            buf: io::Cursor::default(),
         }),
         Box::pin(CapnpFrameWsWriter {
             tx: out_tx,
@@ -765,7 +893,7 @@ where
     (
         Box::pin(ChannelAsyncRead {
             rx: in_rx,
-            buf: VecDeque::new(),
+            buf: io::Cursor::default(),
         }),
         Box::pin(CapnpFrameWsWriter {
             tx: out_tx,
@@ -777,7 +905,7 @@ where
 
 struct ChannelAsyncRead {
     rx: mpsc::Receiver<io::Result<Vec<u8>>>,
-    buf: VecDeque<u8>,
+    buf: io::Cursor<Vec<u8>>,
 }
 
 impl AsyncRead for ChannelAsyncRead {
@@ -786,32 +914,13 @@ impl AsyncRead for ChannelAsyncRead {
         cx: &mut Context<'_>,
         out: &mut [u8],
     ) -> Poll<io::Result<usize>> {
-        if !self.buf.is_empty() {
-            let n = self.buf.len().min(out.len());
-            for slot in out.iter_mut().take(n) {
-                if let Some(b) = self.buf.pop_front() {
-                    *slot = b;
-                }
-            }
-            return Poll::Ready(Ok(n));
+        while self.buf.position() == self.buf.get_ref().len() as u64 {
+            let Some(frame) = std::task::ready!(self.rx.poll_recv(cx)) else {
+                return Poll::Ready(Ok(0));
+            };
+            self.buf = io::Cursor::new(frame?);
         }
-        match self.rx.poll_recv(cx) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(None) => Poll::Ready(Ok(0)),
-            Poll::Ready(Some(Err(err))) => Poll::Ready(Err(err)),
-            Poll::Ready(Some(Ok(bytes))) => {
-                if bytes.is_empty() {
-                    cx.waker().wake_by_ref();
-                    return Poll::Pending;
-                }
-                let n = bytes.len().min(out.len());
-                out[..n].copy_from_slice(&bytes[..n]);
-                if n < bytes.len() {
-                    self.buf.extend(&bytes[n..]);
-                }
-                Poll::Ready(Ok(n))
-            }
-        }
+        Poll::Ready(io::Read::read(&mut self.buf, out))
     }
 }
 
@@ -825,19 +934,24 @@ fn complete_capnp_frame_len(buf: &[u8]) -> Option<usize> {
     if buf.len() < 8 {
         return None;
     }
-    let seg_count = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize + 1;
+    let count_minus_one = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
+    let seg_count = (count_minus_one as usize).checked_add(1)?;
     let header_words = (seg_count / 2) + 1;
-    let header_bytes = header_words * 8;
+    let header_bytes = header_words.checked_mul(8)?;
     if buf.len() < header_bytes {
         return None;
     }
     let mut payload_words: usize = 0;
     for i in 0..seg_count {
         let off = 4 + i * 4;
-        payload_words +=
-            u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]) as usize;
+        payload_words = payload_words.checked_add(u32::from_le_bytes([
+            buf[off],
+            buf[off + 1],
+            buf[off + 2],
+            buf[off + 3],
+        ]) as usize)?;
     }
-    let total = header_bytes + payload_words * 8;
+    let total = header_bytes.checked_add(payload_words.checked_mul(8)?)?;
     if buf.len() >= total {
         Some(total)
     } else {
@@ -979,6 +1093,7 @@ pub async fn serve<C: Send + Sync + 'static>(
     let limits = server.limits();
     let ws_mode = opts.websocket;
     let packed = opts.packed;
+    let framing = StreamFraming::resolve(packed, opts.zstd, ws_mode)?;
     let ws_path = opts.websocket_path.clone();
     let allowed_origins = opts.allowed_origins.clone();
     let tls_acceptor = opts.tls.clone().map(tokio_rustls::TlsAcceptor::from);
@@ -1008,7 +1123,7 @@ pub async fn serve<C: Send + Sync + 'static>(
                                         srv.serve_transport(r, w);
                                     }
                                 } else {
-                                    let (r, w) = split_stream_transport(tls_stream, limits, packed);
+                                    let (r, w) = split_stream_transport(tls_stream, limits, framing);
                                     srv.serve_transport(r, w);
                                 }
                             } else if ws_mode {
@@ -1017,7 +1132,7 @@ pub async fn serve<C: Send + Sync + 'static>(
                                     srv.serve_transport(r, w);
                                 }
                             } else {
-                                let (r, w) = split_stream_transport(stream, limits, packed);
+                                let (r, w) = split_stream_transport(stream, limits, framing);
                                 srv.serve_transport(r, w);
                             }
                         });
@@ -1069,7 +1184,7 @@ pub async fn serve<C: Send + Sync + 'static>(
                                     srv.serve_transport(r, w);
                                 }
                             } else {
-                                let (r, w) = split_stream_transport(tls_stream, limits, packed);
+                                let (r, w) = split_stream_transport(tls_stream, limits, framing);
                                 srv.serve_transport(r, w);
                             }
                         } else if ws_mode {
@@ -1078,7 +1193,7 @@ pub async fn serve<C: Send + Sync + 'static>(
                                 srv.serve_transport(r, w);
                             }
                         } else {
-                            let (r, w) = split_stream_transport(stream, limits, packed);
+                            let (r, w) = split_stream_transport(stream, limits, framing);
                             srv.serve_transport(r, w);
                         }
                     });
@@ -1100,6 +1215,7 @@ pub async fn serve<C: Send + Sync + 'static>(
 }
 
 pub async fn dial(opts: DialOptions) -> io::Result<Client> {
+    let framing = StreamFraming::resolve(opts.packed, opts.zstd, opts.websocket_url.is_some())?;
     if let Some(ref ws_url) = opts.websocket_url {
         let parsed = url::Url::parse(ws_url)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
@@ -1157,7 +1273,7 @@ pub async fn dial(opts: DialOptions) -> io::Result<Client> {
     #[cfg(unix)]
     if let Some(ref unix_path) = opts.unix_path {
         let stream = tokio::net::UnixStream::connect(unix_path).await?;
-        let (r, w) = split_stream_transport(stream, opts.limits, opts.packed);
+        let (r, w) = split_stream_transport(stream, opts.limits, framing);
         return Ok(Client::from_transport(r, w, opts));
     }
 
@@ -1180,10 +1296,10 @@ pub async fn dial(opts: DialOptions) -> io::Result<Client> {
         let tls_stream = tokio_rustls::TlsConnector::from(tls_cfg.clone())
             .connect(sni, tcp)
             .await?;
-        let (r, w) = split_stream_transport(tls_stream, opts.limits, opts.packed);
+        let (r, w) = split_stream_transport(tls_stream, opts.limits, framing);
         return Ok(Client::from_transport(r, w, opts));
     }
 
-    let (r, w) = split_stream_transport(tcp, opts.limits, opts.packed);
+    let (r, w) = split_stream_transport(tcp, opts.limits, framing);
     Ok(Client::from_transport(r, w, opts))
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,8 +40,9 @@ func trackingEvents() ([]acidcat.Emitted[trackingUpdateJSON], []*parcelpb.Tracki
 	return updates, messages
 }
 
-func connectTracking[M any](t *testing.T, session bool, events []*parcelpb.TrackingOccurrence, batch int, pack func([]*parcelpb.TrackingOccurrence) *M) trackingRun {
+func connectTracking[M any](t *testing.T, session bool, compression string, events []*parcelpb.TrackingOccurrence, batch int, pack func([]*parcelpb.TrackingOccurrence) *M) trackingRun {
 	const route = "/parcel.v1.ParcelService/WatchTracking"
+	handlers, options := responseCompression(compression)
 	handler := connect.NewServerStreamHandler(route, func(ctx context.Context, req *connect.Request[parcelpb.WatchTrackingRequest], stream *connect.ServerStream[M]) error {
 		if err := parcelAuth(ctx, req.Header(), session); err != nil {
 			return err
@@ -59,9 +61,9 @@ func connectTracking[M any](t *testing.T, session bool, events []*parcelpb.Track
 			}
 		}
 		return nil
-	})
+	}, handlers...)
 	s := parcelTLS(t, handler, session)
-	client := connect.NewClient[parcelpb.WatchTrackingRequest, M](s.Client(), s.URL+route, connect.WithAcceptCompression("gzip", nil, nil))
+	client := connect.NewClient[parcelpb.WatchTrackingRequest, M](s.Client(), s.URL+route, options...)
 	return func(ctx context.Context, check bool) error {
 		req := connect.NewRequest(&parcelpb.WatchTrackingRequest{ShipmentUid: sampleTrackingUpdatePB.ShipmentUid})
 		if check || !session {
@@ -126,7 +128,7 @@ func trackingBindings(t *testing.T, batch int) *capnpapi.Bindings {
 	return bindings
 }
 
-func gateTracking(t *testing.T, cert *httptest.Server, updates []acidcat.Emitted[trackingUpdateJSON], batch int) trackingRun {
+func gateTracking(t *testing.T, cert *httptest.Server, updates []acidcat.Emitted[trackingUpdateJSON], batch int, framing string) trackingRun {
 	app, err := acidcat.NewApp[struct{}]().Title("Parcel").Target("api", "capnp").Event(
 		acidcat.NewEvent[struct{}, trackingUpdatedInput, trackingUpdateJSON]("tracking.updated", "A tracking update arrives when a shipment is scanned.").Audience("api").Subscribe(func(ctx context.Context, _ trackingUpdatedInput, _ *acidcat.Subscription[struct{}], emit func(acidcat.Emitted[trackingUpdateJSON]) error) error {
 			for _, event := range updates {
@@ -142,7 +144,7 @@ func gateTracking(t *testing.T, cert *httptest.Server, updates []acidcat.Emitted
 	if err != nil {
 		t.Fatal(err)
 	}
-	dial := parcelDialer(t, cert, app, trackingBindings(t, batch), len(updates), false)
+	dial := parcelDialer(t, cert, app, trackingBindings(t, batch), len(updates), framing)
 	client, err := dial(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -203,14 +205,14 @@ func TestTrackingLoad(t *testing.T) {
 	updates, events := trackingEvents()
 	var run trackingRun
 	switch cfg.Client {
-	case "Gate":
-		run = gateTracking(t, parcelTLS(t, nil, false), updates, cfg.Batch)
-	case "Connect", "ConnectSession":
-		session := cfg.Client == "ConnectSession"
+	case "Gate", "GateZstd", "GatePacked":
+		run = gateTracking(t, parcelTLS(t, nil, false), updates, cfg.Batch, cfg.Client)
+	case "Connect", "ConnectSession", "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd":
+		session := strings.HasPrefix(cfg.Client, "ConnectSession")
 		if cfg.Batch == 1 {
-			run = connectTracking(t, session, events, 1, func(items []*parcelpb.TrackingOccurrence) *parcelpb.TrackingOccurrence { return items[0] })
+			run = connectTracking(t, session, cfg.Client, events, 1, func(items []*parcelpb.TrackingOccurrence) *parcelpb.TrackingOccurrence { return items[0] })
 		} else {
-			run = connectTracking(t, session, events, cfg.Batch, func(items []*parcelpb.TrackingOccurrence) *parcelpb.TrackingBatch {
+			run = connectTracking(t, session, cfg.Client, events, cfg.Batch, func(items []*parcelpb.TrackingOccurrence) *parcelpb.TrackingBatch {
 				return &parcelpb.TrackingBatch{Items: items}
 			})
 		}

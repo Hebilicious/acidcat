@@ -62,7 +62,7 @@ func (p *cancelProbe) wait(ctx context.Context) {
 }
 
 func connectShipments(tb testing.TB, list *parcelpb.ShipmentList, session bool) (*httptest.Server, func(context.Context) *parcelpb.ShipmentList) {
-	s, call := shipmentEndpoint(tb, list, session, false, nil)
+	s, call := shipmentEndpoint(tb, list, session, "", nil)
 	first := true
 	return s, func(ctx context.Context) *parcelpb.ShipmentList {
 		got, err := call(ctx, first || !session)
@@ -104,8 +104,9 @@ func parcelTLS(tb testing.TB, handler http.Handler, session bool) *httptest.Serv
 	return s
 }
 
-func shipmentEndpoint(tb testing.TB, list *parcelpb.ShipmentList, session, gzip bool, probe *cancelProbe) (*httptest.Server, func(context.Context, bool) (*parcelpb.ShipmentList, error)) {
+func shipmentEndpoint(tb testing.TB, list *parcelpb.ShipmentList, session bool, compression string, probe *cancelProbe) (*httptest.Server, func(context.Context, bool) (*parcelpb.ShipmentList, error)) {
 	const route = "/parcel.v1.ParcelService/ListShipments"
+	handlers, options := responseCompression(compression)
 	handler := connect.NewUnaryHandler(route, func(ctx context.Context, req *connect.Request[parcelpb.GetSorterStatusRequest]) (*connect.Response[parcelpb.ShipmentList], error) {
 		if err := parcelAuth(ctx, req.Header(), session); err != nil {
 			return nil, err
@@ -126,12 +127,8 @@ func shipmentEndpoint(tb testing.TB, list *parcelpb.ShipmentList, session, gzip 
 			}
 		}
 		return connect.NewResponse(list), nil
-	})
+	}, handlers...)
 	s := parcelTLS(tb, handler, session)
-	var options []connect.ClientOption
-	if !gzip {
-		options = append(options, connect.WithAcceptCompression("gzip", nil, nil))
-	}
 	client := connect.NewClient[parcelpb.GetSorterStatusRequest, parcelpb.ShipmentList](s.Client(), s.URL+route, options...)
 	return s, func(ctx context.Context, auth bool) (*parcelpb.ShipmentList, error) {
 		req := connect.NewRequest(&parcelpb.GetSorterStatusRequest{Uid: "hub"})
@@ -147,7 +144,7 @@ func shipmentEndpoint(tb testing.TB, list *parcelpb.ShipmentList, session, gzip 
 }
 
 func gateShipments(tb testing.TB, cert *httptest.Server, list shipmentList) *capnpapi.Client {
-	client, err := shipmentDialer(tb, cert, list, false, false, nil)(tb.Context())
+	client, err := shipmentDialer(tb, cert, list, false, "", nil)(tb.Context())
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -155,7 +152,7 @@ func gateShipments(tb testing.TB, cert *httptest.Server, list shipmentList) *cap
 	return client
 }
 
-func shipmentDialer(tb testing.TB, cert *httptest.Server, list shipmentList, finish, packed bool, probe *cancelProbe) func(context.Context) (*capnpapi.Client, error) {
+func shipmentDialer(tb testing.TB, cert *httptest.Server, list shipmentList, finish bool, framing string, probe *cancelProbe) func(context.Context) (*capnpapi.Client, error) {
 	data, err := os.ReadFile("parcel.bindings.json")
 	if err != nil {
 		tb.Fatal(err)
@@ -183,24 +180,24 @@ func shipmentDialer(tb testing.TB, cert *httptest.Server, list shipmentList, fin
 	if err != nil {
 		tb.Fatal(err)
 	}
-	return parcelDialer(tb, cert, app, bindings, 0, packed)
+	return parcelDialer(tb, cert, app, bindings, 0, framing)
 }
 
-func parcelDialer(tb testing.TB, cert *httptest.Server, app *acidcat.Application[struct{}], bindings *capnpapi.Bindings, buffer int, packed bool) func(context.Context) (*capnpapi.Client, error) {
+func parcelDialer(tb testing.TB, cert *httptest.Server, app *acidcat.Application[struct{}], bindings *capnpapi.Bindings, buffer int, framing string) func(context.Context) (*capnpapi.Client, error) {
 	server := capnpapi.NewServer(app, capnpapi.ServerOptions[struct{}]{BufferLimit: buffer, Bindings: bindings, Authenticate: func(_ context.Context, req capnpapi.AuthRequest) (struct{}, *capnpapi.AuthRefusal, error) {
 		if req.BearerToken != parcelToken {
 			return struct{}{}, &capnpapi.AuthRefusal{Status: 401, Message: "invalid bearer"}, nil
 		}
 		return struct{}{}, nil, nil
 	}})
-	served, err := capnpapi.Serve(server, capnpapi.ServeOptions{Packed: packed, Address: "127.0.0.1:0", TLSConfig: &tls.Config{Certificates: cert.TLS.Certificates, MinVersion: tls.VersionTLS13}})
+	served, err := capnpapi.Serve(server, capnpapi.ServeOptions{Packed: framing == "GatePacked", Zstd: framing == "GateZstd", Address: "127.0.0.1:0", TLSConfig: &tls.Config{Certificates: cert.TLS.Certificates, MinVersion: tls.VersionTLS13}})
 	if err != nil {
 		tb.Fatal(err)
 	}
 	tb.Cleanup(func() { _ = served.Close(context.Background()) })
 	pool := x509.NewCertPool()
 	pool.AddCert(cert.Certificate())
-	opts := capnpapi.DialOptions{Packed: packed, Address: served.Address, Bindings: bindings, BearerToken: parcelToken, TLSConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}}
+	opts := capnpapi.DialOptions{Packed: framing == "GatePacked", Zstd: framing == "GateZstd", Address: served.Address, Bindings: bindings, BearerToken: parcelToken, TLSConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}}
 	return func(ctx context.Context) (*capnpapi.Client, error) {
 		client, err := capnpapi.Dial(ctx, opts)
 		if err != nil {

@@ -141,6 +141,7 @@ module facts {
 
   pure val CAPNP_EVENT_BUFFER_LIMIT_DEFAULT: int = 256
   pure val CAPNP_MAX_BATCH_SIZE: int = 32
+  pure val CAPNP_ZSTD_HEADER_BYTES: int = 8
 
   pure val CAPNP_AUTH_TIMEOUT_MS_DEFAULT: int = 5000
 
@@ -363,6 +364,7 @@ module factsData {
     capnpAttachmentChunkBytesDefault: int,
     capnpEventBufferLimitDefault: int,
     capnpMaxBatchSize: int,
+    capnpZstdHeaderBytes: int,
     capnpAuthTimeoutMsDefault: int,
     capnpWsCloseCodes: List[(str, int)],
     mcpProtocolVersion: str,
@@ -459,6 +461,7 @@ module factsData {
     capnpAttachmentChunkBytesDefault: CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT,
     capnpEventBufferLimitDefault: CAPNP_EVENT_BUFFER_LIMIT_DEFAULT,
     capnpMaxBatchSize: CAPNP_MAX_BATCH_SIZE,
+    capnpZstdHeaderBytes: CAPNP_ZSTD_HEADER_BYTES,
     capnpAuthTimeoutMsDefault: CAPNP_AUTH_TIMEOUT_MS_DEFAULT,
     capnpWsCloseCodes: CAPNP_WS_CLOSE_CODES,
     mcpProtocolVersion: MCP_PROTOCOL_VERSION,

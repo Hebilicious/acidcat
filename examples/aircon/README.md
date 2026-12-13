@@ -67,6 +67,8 @@ pnpm exec acid-cat generate catalog/aircon.acidcat.json --capnp --out catalog/ai
 
 Install the Cap'n Proto compiler for the last command. The four programs use the same [bindings](catalog/aircon.bindings.json) in their tests. The [TypeScript test](test/core-ts.test.ts) passes the bearer to Gate. Calls and events on `ApiService` share the resulting session. The [Go test](core-go/main_test.go) reads the full status into `catalog.Status` with `InvokeInto`. On a trusted connection, both peers can also use direct mode. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. A typed sink can receive up to 32 queued events in order.
 
+The four cores also test [Zstandard framing](../../spec/surfaces/capnp.md#zstandard-framing) on TCP. The example command uses unpacked framing by default.
+
 ```ts
 import bindings from "./catalog/aircon.bindings.json" with { type: "json" };
 import { connectCapnp, serveCapnp } from "@acid-cat/core-ts/node-capnp";

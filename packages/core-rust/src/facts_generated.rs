@@ -107,6 +107,7 @@ pub(crate) mod capnp_facts {
     pub const ATTACHMENT_CHUNK_BYTES_DEFAULT: usize = 65536;
     pub const EVENT_BUFFER_LIMIT_DEFAULT: usize = 256;
     pub const MAX_BATCH_SIZE: usize = 32;
+    pub const ZSTD_HEADER_BYTES: usize = 8;
     pub const AUTH_TIMEOUT_MS_DEFAULT: u64 = 5000;
 
     pub mod ws_close_codes {

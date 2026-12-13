@@ -33,6 +33,8 @@ See [Serve with the Go core](/docs/guides/serve-with-core-go/).
 
 The Cap'n Proto tests also use the generated `ApiService` through Gate. Call `capnpapi.ParseBindings(data, "api")`. Set `Bindings` and `Mode: capnpapi.ModeGate` in the server and dial options. The test calls `InvokeInto` to read the full status into `catalog.Status`.
 
+The TCP tests also exercise Zstandard with `Zstd: true` on the listener and client. The command uses unpacked framing by default.
+
 ## HTTP client credential refresh
 
 The HTTP example test calls `aircon.schedule.set` without a token. Its `onUnauthorized` hook checks the capability id and supplies the test credentials through dynamic headers. The client sees 401 and then 200 for the same schedule.

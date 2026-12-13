@@ -358,6 +358,7 @@ const capnpNestingLimitDefault = integer(field(facts, "capnpNestingLimitDefault"
 const capnpAttachmentChunkBytesDefault = integer(field(facts, "capnpAttachmentChunkBytesDefault"));
 const capnpEventBufferLimitDefault = integer(field(facts, "capnpEventBufferLimitDefault"));
 const capnpMaxBatchSize = integer(field(facts, "capnpMaxBatchSize"));
+const capnpZstdHeaderBytes = integer(field(facts, "capnpZstdHeaderBytes"));
 const capnpAuthTimeoutMsDefault = integer(field(facts, "capnpAuthTimeoutMsDefault"));
 const capnpWsCloseCodes = numbered(field(facts, "capnpWsCloseCodes"));
 const mcpProtocolVersion = string(field(facts, "mcpProtocolVersion"));
@@ -827,6 +828,7 @@ const specFacts = [
   "",
   `export const CAPNP_EVENT_BUFFER_LIMIT_DEFAULT = ${capnpEventBufferLimitDefault};`,
   `export const CAPNP_MAX_BATCH_SIZE = ${capnpMaxBatchSize};`,
+  `export const CAPNP_ZSTD_HEADER_BYTES = ${capnpZstdHeaderBytes};`,
   "",
   `export const CAPNP_AUTH_TIMEOUT_MS_DEFAULT = ${capnpAuthTimeoutMsDefault};`,
   "",
@@ -1070,6 +1072,7 @@ const rustFacts = [
   rustConst("ATTACHMENT_CHUNK_BYTES_DEFAULT", "usize", String(capnpAttachmentChunkBytesDefault), "    ", "pub"),
   rustConst("EVENT_BUFFER_LIMIT_DEFAULT", "usize", String(capnpEventBufferLimitDefault), "    ", "pub"),
   rustConst("MAX_BATCH_SIZE", "usize", String(capnpMaxBatchSize), "    ", "pub"),
+  rustConst("ZSTD_HEADER_BYTES", "usize", String(capnpZstdHeaderBytes), "    ", "pub"),
   rustConst("AUTH_TIMEOUT_MS_DEFAULT", "u64", String(capnpAuthTimeoutMsDefault), "    ", "pub"),
   "",
   "    pub mod ws_close_codes {",
@@ -1276,6 +1279,7 @@ const goFacts = [
     ["CapnpAttachmentChunkBytesDefault", String(capnpAttachmentChunkBytesDefault)],
     ["CapnpEventBufferLimitDefault", String(capnpEventBufferLimitDefault)],
     ["CapnpMaxBatchSize", String(capnpMaxBatchSize)],
+    ["CapnpZstdHeaderBytes", String(capnpZstdHeaderBytes)],
     ["CapnpAuthTimeoutMsDefault", String(capnpAuthTimeoutMsDefault)],
   ]),
   "",

@@ -327,22 +327,22 @@ test("aircon serve enforces per-capability auth (401/403) and rate-limit (429) w
   await assertMixedVisibilityAuthAndRateLimit(context, [process.execPath, cliPath]);
 });
 
-for (const [bindings, denied] of [[undefined, false], [airconBindings, false], [airconBindings, true]] as const) {
-  test(`aircon serves the api target over ${bindings ? "typed" : "generic"}${denied ? " denied" : ""} Cap'n Proto with state and status.changed events`, async () => {
+for (const [bindings, denied, zstd] of [[undefined, false, false], [airconBindings, false, false], [airconBindings, true, false], [airconBindings, false, true]] as const) {
+  test(`aircon serves the api target over ${bindings ? "typed" : "generic"}${denied ? " denied" : ""}${zstd ? " Zstandard" : ""} Cap'n Proto with state and status.changed events`, async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const probe = probeAccess(resolveScopes.admin);
         const app = { ...aircon, resolveScopes: probe.resolveScopes, guards: { ...aircon.guards, ...probe.guards } };
         const served = yield* NodeCapnp.serve(app, Layer.merge(makeUnitLayer({ adminToken: "admin" }), requestAuthLayer), {
           target: "api",
-          bindings, mode: "gate", services: "per-request",
+          bindings, zstd, mode: "gate", services: "per-request",
           hostname: "127.0.0.1",
           port: 0,
         });
         const client = yield* NodeCapnp.connect({
           host: "127.0.0.1",
           port: served.port ?? 0,
-          bindings, mode: "gate", bearerToken: denied ? "" : "admin",
+          bindings, zstd, mode: "gate", bearerToken: denied ? "" : "admin",
         });
         yield* Effect.promise(async () => {
           probe.check(0);
