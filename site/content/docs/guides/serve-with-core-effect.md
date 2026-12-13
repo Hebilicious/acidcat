@@ -299,7 +299,7 @@ On external calls and subscriptions, the client gets the outcome and occurrences
 
 ## Serve Cap'n Proto
 
-Set `zstd: true` on both peers to enable Zstandard on TCP, TLS or Unix sockets. Leave packed framing off. WebSocket does not support this mode. See [framing and limits](/spec/surfaces/capnp/#zstandard-framing).
+Set `zstd: true` on both peers to enable Zstandard on TCP, TLS or Unix sockets. Large messages use word prediction before compression. Leave packed framing off. WebSocket does not support this mode. See [framing and limits](/spec/surfaces/capnp/#zstandard-framing).
 
 Set `bearerToken` on the client for Gate authentication. For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Import the generated JSON and pass `{ bindings, mode: "gate", target: "api" }` to the server and client. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. A typed sink can receive up to 32 queued events in order.
 

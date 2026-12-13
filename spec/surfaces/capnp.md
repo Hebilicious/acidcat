@@ -194,12 +194,19 @@ Deployments MAY enable **packed Cap'n Proto framing** (`packed: true`) on any of
 
 Peers MAY agree before connection setup to use Zstandard on TCP (including TLS) or Unix sockets. Both peers MUST use the same mode. A peer MUST reject a configuration that combines Zstandard with packed framing or WebSocket. The default remains unpacked. There is no negotiation on the connection.
 
-Each message starts with two unsigned 32-bit little-endian integers. The first gives the body length in bytes. The second gives the length of the complete unpacked Cap'n Proto stream message, including its segment table. Neither includes the eight-byte prefix.
+Each message starts with two unsigned 32-bit little-endian integers. The first gives the body length in bytes. Bit zero of the second integer is the word delta flag. Clear the flag to get the length of the complete unpacked Cap'n Proto stream message, including its segment table. Neither includes the eight-byte prefix.
 
 - Before allocating the body, the receiver MUST check that the unpacked length is a multiple of eight, at least 16 and at most the configured message limit. The body length MUST be positive and at most the unpacked length.
-- Equal lengths indicate an unpacked message. Otherwise the body MUST contain exactly one [Zstandard frame](https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1) with no dictionary or history from other messages. The window MUST fit the configured message limit or the 1 KiB minimum window, whichever is larger.
-- The receiver MUST bound decompression by the declared unpacked length. The result MUST have exactly that length and contain one complete Cap'n Proto message. The receiver MUST close the connection on invalid framing.
+- Equal lengths indicate an unpacked message. The receiver MUST reject the flag on an unpacked message. Otherwise the body MUST contain exactly one [Zstandard frame](https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1) with no dictionary or history from other messages. The window MUST fit the configured message limit or the 1 KiB minimum window, whichever is larger.
+- The receiver MUST bound decompression by the declared unpacked length. The result MUST have exactly that length. If the flag is set, the receiver MUST reverse the word deltas. The result MUST contain one complete Cap'n Proto message. The receiver MUST close the connection on invalid framing.
 - The sender MAY send any message uncompressed. The cores send small messages uncompressed and use compressed bytes only when they reduce the body size.
+
+A sender MAY apply word deltas before Zstandard. The cores use this filter for messages of at least 4,096 bytes. The filter includes the segment table. The sender MUST set the flag only when it sends compressed deltas.
+
+1. Start each message with 64 empty slots and a stride of zero. Read unsigned 64-bit little-endian words in order.
+2. If the stride is zero, predict zero. Otherwise predict the original word one stride back. Subtract the prediction to encode. Add it to decode. Use arithmetic modulo 2⁶⁴.
+3. Take the exclusive OR of the two 32-bit halves of the original word. Multiply by 2654435769 modulo 2³². Use the high six bits as the slot index.
+4. If the original word is nonzero and matches the original word at the position in the slot, set the stride to the distance between the positions. Otherwise keep the stride. Store the current position in the slot in both cases.
 
 Compression can expose information through message lengths even with TLS. Leave compression off when a message can combine secrets with text that an untrusted caller controls.
 

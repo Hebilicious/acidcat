@@ -33,7 +33,7 @@ See [Serve with the Rust core](/docs/guides/serve-with-core-rust/).
 
 The Cap'n Proto tests also use the generated `ApiService` through Gate. Call `Bindings::parse(text, "api")`. Set `bindings: Some(bindings)` and `mode: CapnpMode::Gate` in the server and dial options.
 
-The TCP tests also exercise Zstandard with `zstd: true` on the listener and client. The command uses unpacked framing by default.
+The TCP tests also exercise Zstandard with `zstd: true` on the listener and client. Large messages use word prediction with Zstandard. The command uses unpacked framing by default.
 
 ## HTTP client credential refresh
 

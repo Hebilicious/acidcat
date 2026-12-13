@@ -4,7 +4,7 @@ Use the [Linux setup and workloads](load.md#reproduce). The [189 run summaries](
 
 ## Reproduce
 
-From the repository root, run these commands.
+Use [2537f3b7](https://github.com/Hebilicious/acidcat/commit/2537f3b7) for the measurements without word prediction. See [word prediction](prediction.md) for a comparison with the same controls. From the repository root, run these commands.
 
 ```sh
 mkdir -p .tmp

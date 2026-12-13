@@ -142,6 +142,10 @@ module facts {
   pure val CAPNP_EVENT_BUFFER_LIMIT_DEFAULT: int = 256
   pure val CAPNP_MAX_BATCH_SIZE: int = 32
   pure val CAPNP_ZSTD_HEADER_BYTES: int = 8
+  pure val CAPNP_ZSTD_DELTA_FLAG: int = 1
+  pure val CAPNP_ZSTD_DELTA_MIN_BYTES: int = 4096
+  pure val CAPNP_ZSTD_DELTA_HASH: int = 2654435769
+  pure val CAPNP_ZSTD_DELTA_BITS: int = 6
 
   pure val CAPNP_AUTH_TIMEOUT_MS_DEFAULT: int = 5000
 
@@ -365,6 +369,10 @@ module factsData {
     capnpEventBufferLimitDefault: int,
     capnpMaxBatchSize: int,
     capnpZstdHeaderBytes: int,
+    capnpZstdDeltaFlag: int,
+    capnpZstdDeltaMinBytes: int,
+    capnpZstdDeltaHash: int,
+    capnpZstdDeltaBits: int,
     capnpAuthTimeoutMsDefault: int,
     capnpWsCloseCodes: List[(str, int)],
     mcpProtocolVersion: str,
@@ -462,6 +470,10 @@ module factsData {
     capnpEventBufferLimitDefault: CAPNP_EVENT_BUFFER_LIMIT_DEFAULT,
     capnpMaxBatchSize: CAPNP_MAX_BATCH_SIZE,
     capnpZstdHeaderBytes: CAPNP_ZSTD_HEADER_BYTES,
+    capnpZstdDeltaFlag: CAPNP_ZSTD_DELTA_FLAG,
+    capnpZstdDeltaMinBytes: CAPNP_ZSTD_DELTA_MIN_BYTES,
+    capnpZstdDeltaHash: CAPNP_ZSTD_DELTA_HASH,
+    capnpZstdDeltaBits: CAPNP_ZSTD_DELTA_BITS,
     capnpAuthTimeoutMsDefault: CAPNP_AUTH_TIMEOUT_MS_DEFAULT,
     capnpWsCloseCodes: CAPNP_WS_CLOSE_CODES,
     mcpProtocolVersion: MCP_PROTOCOL_VERSION,

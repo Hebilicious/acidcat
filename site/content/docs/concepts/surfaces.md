@@ -81,7 +81,7 @@ The HTTP surface serves the catalog of a target as JSON through HTTP, for any HT
 
 Both peers use unpacked framing by default. Enable packed framing on both peers to compress runs of zero bytes.
 
-For repetitive data, both peers can enable [Zstandard](/spec/surfaces/capnp/#zstandard-framing) on TCP, TLS or Unix sockets. Use one compression mode per connection. Leave compression off when untrusted input and secrets can share a message.
+For repetitive data, both peers can enable [Zstandard](/spec/surfaces/capnp/#zstandard-framing) on TCP, TLS or Unix sockets. Large messages use word prediction. Use one compression mode per connection. Leave compression off when untrusted input and secrets can share a message.
 
 The Cap'n Proto surface serves the catalog of a target over binary Level 1 two-party Cap'n Proto RPC (`schemas/acidcat.capnp`) over TCP (TLS 1.3 for remote hosts), Unix domain sockets, or WebSocket binary framing (`acidcat.capnp.v1`). Gate lists typed calls that can use one RPC with a deadline. Other cancellable calls use a 1-RTT pipelined `ActiveCall` capability (`startCall` -> `wait` and `cancel`) so `finishAfterCancel: true` delivers its final outcome cleanly. Events push occurrences into a client-supplied `EventSink` with a bounded slow-client ring buffer (`truncated: true` when occurrences drop), and attachments stream through `AttachmentWriter` and `AttachmentReader` capabilities. For typed schemas without JSON envelopes, `acid-cat generate --capnp` generates a catalog-specific `.capnp` schema with a deterministic `*.capnp.lock.json` ordinal and ID lockfile. See the [Cap'n Proto surface](/spec/surfaces/capnp/).
 

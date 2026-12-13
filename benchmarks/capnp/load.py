@@ -76,7 +76,7 @@ def summarize(path):
     print("| Case | Client | Ops/s | p50 | p95 | p99 | p99.9 | CPU µs | Heap B | Allocs | TCP/IP B |")
     print("| --- | --- |" + " ---: |" * len(fields))
     for name in CASES:
-        for client in ("Parent", *COMPRESSION_CLIENTS):
+        for client in ("Parent", "ParentZstd", *COMPRESSION_CLIENTS):
             runs = groups.get((name, client))
             if runs:
                 cells = [str(round(median(r[k] for r in runs))) for k in fields]
@@ -97,8 +97,6 @@ def main():
     if not args.binary or args.rounds < 1:
         parser.error("supply a test binary and a positive number of rounds")
     if args.compression:
-        if args.parent:
-            parser.error("use --compression without --parent")
         supported = ["small", "list", "large", "steady", "limited", "stream1", "stream32"]
         if args.cases is None:
             args.cases = supported
@@ -118,10 +116,12 @@ def main():
                 clients.extend(["GatePacked", "ConnectGzip"])
             if args.compression:
                 clients = list(COMPRESSION_CLIENTS)
+                if args.parent:
+                    clients.append("ParentZstd")
             rng.shuffle(clients)
             for label in clients:
-                binary = args.parent if label == "Parent" else args.binary
-                client = "Gate" if label == "Parent" else label
+                binary = args.parent if label.startswith("Parent") else args.binary
+                client = label.replace("Parent", "Gate")
                 row = run(binary.resolve(), name, client, 221 + n)
                 print(json.dumps(dict(case=name, client=label, round=n+1, **row)), flush=True)
 

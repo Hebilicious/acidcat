@@ -30,7 +30,7 @@ When the cores write the catalog, `catalogDocument` checks that each `inputPrope
 
 ## Cap’n Proto
 
-The Node adapters accept `zstd: true` on TCP, TLS and Unix sockets. Both peers must use the same [framing](../../spec/surfaces/capnp.md#zstandard-framing).
+The Node adapters accept `zstd: true` on TCP, TLS and Unix sockets. Large messages use word prediction. Both peers must use the same [framing](../../spec/surfaces/capnp.md#zstandard-framing).
 
 The client and server preserve a [negative verdict](../../spec/invocation.md#verdicts) in the result of `wait()` for generic and typed calls.
 

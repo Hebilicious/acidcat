@@ -80,7 +80,7 @@ Give the public HTTPS resource URL and the HTTPS issuer URLs. Route `/.well-know
 
 ## Cap'n Proto
 
-- For Zstandard, set `zstd: true` on both peers (`Zstd: true` in Go). Use TCP, TLS or Unix sockets. Keep packing off and use the same framing on both peers. Avoid compression when a message can combine secrets and untrusted input.
+- Zstandard uses word prediction for large messages. Set `zstd: true` on both peers (`Zstd: true` in Go). Use TCP, TLS or Unix sockets. Keep packing off and use the same framing on both peers. Avoid compression when a message can combine secrets and untrusted input.
 
 - Two-tier design ([spec](https://github.com/Hebilicious/acidcat/blob/main/spec/surfaces/capnp.md)): Layer 1 serves the fixed protocol schema [`schemas/acidcat.capnp`](https://github.com/Hebilicious/acidcat/blob/main/schemas/acidcat.capnp) across `core-ts`, `core-effect`, `core-rust`, and `core-go`; Layer 2 generates typed `.capnp` schemas and deterministic `*.capnp.lock.json` ordinal lockfiles via `acid-cat generate --capnp`.
 - In Go, use `client.InvokeInto(ctx, id, input, &result)` to decode a Cap'n Proto result into a struct. Check the outcome before you read the result.
