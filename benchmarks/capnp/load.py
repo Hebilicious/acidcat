@@ -77,8 +77,10 @@ def summarize(path):
               "heap_B", "allocs", "lo_B"]
     print("| Case | Client | Ops/s | p50 | p95 | p99 | p99.9 | CPU µs | Heap B | Allocs | TCP/IP B |")
     print("| --- | --- |" + " ---: |" * len(fields))
+    controls = [name + variant for name in ("Parent", "Reader", "Ack", "Delivery")
+                for variant in ("", "Zstd", "Typed", "TypedZstd")]
     for name in CASES:
-        for client in ("Parent", "ParentZstd", "ParentTyped", "ParentTypedZstd", "Reader", "ReaderZstd", "ReaderTyped", "ReaderTypedZstd", "Ack", "AckZstd", "AckTyped", "AckTypedZstd", *COMPRESSION_CLIENTS, *TYPED_CLIENTS):
+        for client in (*controls, *COMPRESSION_CLIENTS, *TYPED_CLIENTS):
             runs = groups.get((name, client))
             if runs:
                 cells = [str(round(median(r[k] for r in runs))) for k in fields]
@@ -91,6 +93,7 @@ def main():
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--compression", action="store_true")
     parser.add_argument("--parent", type=Path)
+    parser.add_argument("--delivery", type=Path, help="test binary with the experimental delivery path")
     parser.add_argument("--acks", type=Path, help="test binary with experimental stream acknowledgements")
     parser.add_argument("--reader", type=Path, help="test binary with the experimental text reader")
     parser.add_argument("--typed-parent", action="store_true", help="include typed streams from a parent with SubscribeAs")
@@ -129,7 +132,7 @@ def main():
                 clients.extend(TYPED_CLIENTS if args.compression else ["GateTyped"])
                 if args.typed_parent:
                     clients.append("ParentTypedZstd" if args.compression else "ParentTyped")
-            variants = (("Reader", args.reader), ("Ack", args.acks))
+            variants = (("Reader", args.reader), ("Ack", args.acks), ("Delivery", args.delivery))
             for prefix, path in variants:
                 if path:
                     mode = "Typed" if "Batch" in CASES[name][4] else ""
