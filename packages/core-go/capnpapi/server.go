@@ -18,6 +18,7 @@ import (
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/proto"
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/record"
 )
 
 type Mode string
@@ -754,12 +755,6 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 	}
 
 	subCtx, subCancel := context.WithCancel(context.Background())
-	occs, startFail := h.session.Subscribe(subCtx, id, input, subOpts)
-	if startFail != nil {
-		subCancel()
-		return failSub(startFail)
-	}
-
 	batch := 1
 	if m != nil && m.Kind == "batch" {
 		batch = facts.CapnpMaxBatchSize
@@ -813,6 +808,13 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 		},
 	)
 
+	occs, startFail := h.session.Subscribe(subCtx, id, record.Stream[acidcat.Occurrence]{Input: input, Push: pump.push}, subOpts)
+	if startFail != nil {
+		pump.cancel()
+		subCancel()
+		return failSub(startFail)
+	}
+
 	var once sync.Once
 	var entry *activeSub
 	cleanup := func() {
@@ -846,18 +848,7 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 
 	go func() {
 		defer cleanup()
-		var subErr error
-		for {
-			occ, ok, err := occs.Next(subCtx)
-			if err != nil {
-				subErr = err
-				break
-			}
-			if !ok {
-				break
-			}
-			pump.push(occ)
-		}
+		_, _, subErr := occs.Next(subCtx)
 		if subErr != nil {
 			var cfErr *acidcat.CallFailure
 			if errors.As(subErr, &cfErr) {

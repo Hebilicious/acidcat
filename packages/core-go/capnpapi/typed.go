@@ -307,31 +307,90 @@ func (m *boundMethod) sendOccurrences(sink capnp.Client, items []acidcat.Occurre
 			return writeOccurrence(o, items[0], m)
 		}})
 	}
+	method.MethodID = 2
+	maxBytes := uint64(min(limit, eventWindow))
+	if m.flatBatchFits(items, maxBytes) {
+		return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
+			list, err := m.occurrenceList(s.Segment(), items)
+			if err != nil {
+				return err
+			}
+			return s.SetPtr(0, list.ToPtr())
+		}})
+	}
 	msg, seg := capnp.NewSingleSegmentMessage(nil)
 	defer msg.Release()
-	list, err := proto.NewOccurrence_List(seg, int32(len(items)))
+	list, err := m.occurrenceList(seg, items)
 	if err != nil {
 		return err
-	}
-	for i, occ := range items {
-		if err := writeOccurrence(list.At(i), occ, m); err != nil {
-			return err
-		}
 	}
 	n, err := msg.TotalSize()
 	if err != nil {
 		return err
 	}
-	const envelopeBytes = 256
-	if n+envelopeBytes > uint64(min(limit, eventWindow)) {
+	if n+envelopeBytes > maxBytes {
 		mid := len(items) / 2
 		if err := m.sendOccurrences(sink, items[:mid], limit); err != nil {
 			return err
 		}
 		return m.sendOccurrences(sink, items[mid:], limit)
 	}
-	method.MethodID = 2
 	return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
 		return s.SetPtr(0, list.ToPtr())
 	}})
+}
+
+const envelopeBytes = 256
+
+func (m *boundMethod) occurrenceList(seg *capnp.Segment, items []acidcat.Occurrence) (proto.Occurrence_List, error) {
+	list, err := proto.NewOccurrence_List(seg, int32(len(items)))
+	if err != nil {
+		return list, err
+	}
+	for i, occ := range items {
+		if err := writeOccurrence(list.At(i), occ, m); err != nil {
+			return list, err
+		}
+	}
+	return list, nil
+}
+
+func (m *boundMethod) flatBatchFits(items []acidcat.Occurrence, limit uint64) bool {
+	l, ok := m.types[m.data.Type]
+	if !ok || l.Mode != "" || l.Tag != nil {
+		return false
+	}
+	for _, f := range l.Fields {
+		if f.Extra {
+			return false
+		}
+		switch f.Type {
+		case "Text", "Bool", "Int64", "Float64", "Void":
+		default:
+			if m.enums[f.Type] == nil {
+				return false
+			}
+		}
+	}
+	const listHeader = 24
+	const occurrenceBytes = 48
+	size := uint64(envelopeBytes+listHeader) + uint64(len(items))*(occurrenceBytes+8*(uint64(l.Words)+uint64(l.Pointers)))
+	textBytes := func(s string) uint64 { return (uint64(len(s)) + 8) &^ 7 }
+	for _, occ := range items {
+		obj, ok := occ.Data.(map[string]any)
+		if !ok {
+			return false
+		}
+		size += textBytes(occ.EventID) + textBytes(occ.Timestamp) + textBytes(occ.Cursor) + textBytes(occ.Name)
+		for _, f := range l.Fields {
+			if f.Type == "Text" {
+				s, _ := obj[f.Key].(string)
+				size += textBytes(s)
+			}
+		}
+		if size > limit {
+			return false
+		}
+	}
+	return true
 }

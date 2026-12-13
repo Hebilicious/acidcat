@@ -366,22 +366,26 @@ func populateShipmentRouteCapnp(req capnpgen.ShipmentRouteInput) error {
 	if err != nil {
 		return err
 	}
-	shipment.SetDistanceKm(275)
-	shipment.SetPickupAt(1838769000000)
-	shipment.SetPackaging(capnpgen.Packaging_carton)
-	if err := shipment.SetName("Carton of recycled notebooks"); err != nil {
+	return populateShipment(shipment, sampleShipmentJSON.Shipment)
+}
+
+func populateShipment(shipment capnpgen.Shipment, src shipmentJSON) error {
+	shipment.SetDistanceKm(src.DistanceKm)
+	shipment.SetPickupAt(src.PickupAt)
+	shipment.SetPackaging(capnpgen.PackagingFromString(src.Packaging))
+	if err := shipment.SetName(src.Name); err != nil {
 		return err
 	}
-	if err := shipment.SetUid("shipment-2028-0407-NORTH-00000000926"); err != nil {
+	if err := shipment.SetUid(src.UID); err != nil {
 		return err
 	}
 	dest, err := shipment.NewDestination()
 	if err != nil {
 		return err
 	}
-	dest.SetYKm(8.625)
-	dest.SetXKm(2.125)
-	return dest.SetName("Hub Seven")
+	dest.SetYKm(src.Destination.YKm)
+	dest.SetXKm(src.Destination.XKm)
+	return dest.SetName(src.Destination.Name)
 }
 
 func populateTrackingUpdateCapnp(st capnpgen.TrackingUpdate) error {
@@ -415,6 +419,32 @@ func marshalCapnp(packed bool, build func(*capnp.Segment) error) ([]byte, error)
 		return msg.MarshalPacked()
 	}
 	return msg.Marshal()
+}
+
+func TestShipmentWireSizes(t *testing.T) {
+	for _, n := range []int{1, 64, 1024} {
+		list, pb := shipments(n)
+		data, err := marshalCapnp(false, func(seg *capnp.Segment) error {
+			root, err := capnpgen.NewRootShipmentListOutput(seg)
+			if err != nil {
+				return err
+			}
+			items, err := root.NewItems(int32(len(list.Items)))
+			if err != nil {
+				return err
+			}
+			for i, src := range list.Items {
+				if err := populateShipment(items.At(i), src); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%d records: unpacked %d B, protobuf %d B", n, len(data), proto.Size(pb))
+	}
 }
 
 func TestWireSizes(t *testing.T) {

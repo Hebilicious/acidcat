@@ -17,6 +17,7 @@ import (
 	capnp "capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/rpc"
 	"capnproto.org/go/capnp/v3/rpc/transport"
+	rpccp "capnproto.org/go/capnp/v3/std/capnp/rpc"
 	"github.com/coder/websocket"
 
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
@@ -78,7 +79,42 @@ func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed bool) rpc.
 		c.dec = capnp.NewDecoder(br)
 	}
 	c.dec.MaxMessageSize = uint64(res.MaxMessageBytes)
-	return transport.New(c)
+	return singleTransport{transport.New(c), c}
+}
+
+type singleTransport struct {
+	transport.Transport
+	codec *streamCodec
+}
+
+type outgoing struct {
+	root  rpccp.Message
+	codec *streamCodec
+}
+
+func (t singleTransport) NewMessage() (transport.OutgoingMessage, error) {
+	msg, seg := capnp.NewSingleSegmentMessage(nil)
+	root, err := rpccp.NewRootMessage(seg)
+	if err != nil {
+		msg.Release()
+		return nil, err
+	}
+	return &outgoing{root, t.codec}, nil
+}
+
+func (o *outgoing) Send() error {
+	if !o.root.IsValid() {
+		panic("send after release")
+	}
+	return o.codec.Encode(o.root.Message())
+}
+
+func (o *outgoing) Message() rpccp.Message { return o.root }
+func (o *outgoing) Release() {
+	if o.root.IsValid() {
+		o.root.Message().Release()
+		o.root = rpccp.Message{}
+	}
 }
 
 func (c *streamCodec) Encode(msg *capnp.Message) error {
