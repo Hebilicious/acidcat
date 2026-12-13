@@ -78,7 +78,7 @@ def summarize(path):
     print("| Case | Client | Ops/s | p50 | p95 | p99 | p99.9 | CPU µs | Heap B | Allocs | TCP/IP B |")
     print("| --- | --- |" + " ---: |" * len(fields))
     for name in CASES:
-        for client in ("Parent", "ParentZstd", "ParentTyped", "ParentTypedZstd", "Reader", "ReaderZstd", "ReaderTyped", "ReaderTypedZstd", *COMPRESSION_CLIENTS, *TYPED_CLIENTS):
+        for client in ("Parent", "ParentZstd", "ParentTyped", "ParentTypedZstd", "Reader", "ReaderZstd", "ReaderTyped", "ReaderTypedZstd", "Ack", "AckZstd", "AckTyped", "AckTypedZstd", *COMPRESSION_CLIENTS, *TYPED_CLIENTS):
             runs = groups.get((name, client))
             if runs:
                 cells = [str(round(median(r[k] for r in runs))) for k in fields]
@@ -91,6 +91,7 @@ def main():
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--compression", action="store_true")
     parser.add_argument("--parent", type=Path)
+    parser.add_argument("--acks", type=Path, help="test binary with experimental stream acknowledgements")
     parser.add_argument("--reader", type=Path, help="test binary with the experimental text reader")
     parser.add_argument("--typed-parent", action="store_true", help="include typed streams from a parent with SubscribeAs")
     parser.add_argument("--rounds", type=int, default=3)
@@ -128,13 +129,15 @@ def main():
                 clients.extend(TYPED_CLIENTS if args.compression else ["GateTyped"])
                 if args.typed_parent:
                     clients.append("ParentTypedZstd" if args.compression else "ParentTyped")
-            if args.reader:
-                mode = "Typed" if "Batch" in CASES[name][4] else ""
-                clients.append("Reader" + mode + ("Zstd" if args.compression else ""))
+            variants = (("Reader", args.reader), ("Ack", args.acks))
+            for prefix, path in variants:
+                if path:
+                    mode = "Typed" if "Batch" in CASES[name][4] else ""
+                    clients.append(prefix + mode + ("Zstd" if args.compression else ""))
             rng.shuffle(clients)
             for label in clients:
                 binary, client = args.binary, label
-                for prefix, path in (("Parent", args.parent), ("Reader", args.reader)):
+                for prefix, path in (("Parent", args.parent), *variants):
                     if label.startswith(prefix):
                         binary, client = path, "Gate" + label.removeprefix(prefix)
                         break
