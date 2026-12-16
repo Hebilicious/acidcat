@@ -170,24 +170,6 @@
 +		msg, _, err := NewMessage(a)
 +		return msg, err
 +	}
---- a/packages/core-go/capnpapi/client.go
-+++ b/packages/core-go/capnpapi/client.go
-@@ -364,3 +364,3 @@
--	eventID, _ := occ.EventIdBytes()
--	name, _ := occ.NameBytes()
--	ts, _ := occ.TimestampBytes()
-+	eventID, _ := capnp.Struct(occ).ReadTextBytes(0)
-+	name, _ := capnp.Struct(occ).ReadTextBytes(1)
-+	ts, _ := capnp.Struct(occ).ReadTextBytes(2)
-@@ -371 +371 @@
--			p, err := capnp.Struct(occ).Ptr(uint16(m.data.Offset))
-+			p, err := capnp.Struct(occ).ReadStruct(uint16(m.data.Offset))
-@@ -377 +377 @@
--			if err := s.codec.read(p.Struct(), v.Elem(), block); err != nil {
-+			if err := s.codec.read(p, v.Elem(), block); err != nil {
-@@ -396 +396 @@
--	cursor, _ := occ.CursorBytes()
-+	cursor, _ := capnp.Struct(occ).ReadTextBytes(4)
 --- a/packages/core-go/capnpapi/server.go
 +++ b/packages/core-go/capnpapi/server.go
 @@ -744,0 +745,2 @@

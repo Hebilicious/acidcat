@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/record"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -704,22 +705,121 @@ func buildValidator(schema map[string]any, types map[string]map[string]any, resu
 	}
 	root, _ := normalized.(map[string]any)
 	defs, _ := root["$defs"].(map[string]any)
-	return &Validator{compiled: compiled, accept: resultCheck(root, defs, map[string]resultTest{})}, nil
+	return &Validator{compiled: compiled, accept: resultCheck(root, defs, map[string]*resultNode{})}, nil
 }
 
 type resultTest func(reflect.Value) bool
 
-func resultCheck(schema, defs map[string]any, refs map[string]resultTest) resultTest {
+type ptrCheckKind uint8
+
+const (
+	ptrCheckCustom ptrCheckKind = iota
+	ptrCheckUTF8
+	ptrCheckUTF8Min
+	ptrCheckEnum
+	ptrCheckFloat
+	ptrCheckIntFloat
+	ptrCheckNotNil
+)
+
+type ptrField struct {
+	offset   uintptr
+	kind     ptrCheckKind
+	ptr      bool
+	required bool
+	minLen   int
+	values   []string
+	custom   func(unsafe.Pointer) bool
+}
+
+func runPtrFields(fields []ptrField, base unsafe.Pointer) bool {
+	for i := range fields {
+		f := &fields[i]
+		p := unsafe.Add(base, f.offset)
+		if f.ptr {
+			p = *(*unsafe.Pointer)(p)
+			if p == nil {
+				if f.required {
+					return false
+				}
+				continue
+			}
+		}
+		switch f.kind {
+		case ptrCheckNotNil:
+		case ptrCheckUTF8:
+			if !validUTF8(*(*string)(p)) {
+				return false
+			}
+		case ptrCheckUTF8Min:
+			if !validUTF8Min(*(*string)(p), f.minLen) {
+				return false
+			}
+		case ptrCheckEnum:
+			if !slices.Contains(f.values, *(*string)(p)) {
+				return false
+			}
+		case ptrCheckFloat:
+			x := *(*float64)(p)
+			if math.IsNaN(x) || math.IsInf(x, 0) {
+				return false
+			}
+		case ptrCheckIntFloat:
+			x := *(*float64)(p)
+			if math.IsNaN(x) || math.IsInf(x, 0) || x != math.Trunc(x) {
+				return false
+			}
+		default:
+			if !f.custom(p) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+type resultNode struct {
+	check         resultTest
+	compileFields func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool)
+}
+
+func validUTF8(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return utf8.ValidString(s)
+		}
+	}
+	return true
+}
+
+func validUTF8Min(s string, minLen int) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return utf8.ValidString(s) && utf8.RuneCountInString(s) >= minLen
+		}
+	}
+	return len(s) >= minLen
+}
+
+func resultCheck(schema, defs map[string]any, refs map[string]*resultNode) resultTest {
+	node := buildResultNode(schema, defs, refs)
+	if node == nil {
+		return nil
+	}
+	return node.check
+}
+
+func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode) *resultNode {
 	if name, ok := ReferenceName(schema); ok && (len(schema) == 1 || len(schema) == 2 && schema["$defs"] != nil) {
 		if !isTypeName(name) {
 			return nil
 		}
-		if check, seen := refs[name]; seen {
-			return check
+		if node, seen := refs[name]; seen {
+			return node
 		}
 		refs[name] = nil
 		child, _ := defs[name].(map[string]any)
-		refs[name] = resultCheck(child, defs, refs)
+		refs[name] = buildResultNode(child, defs, refs)
 		return refs[name]
 	}
 	if schema["type"] == "array" {
@@ -731,8 +831,8 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 			}
 		}
 		items, _ := schema["items"].(map[string]any)
-		check := resultCheck(items, defs, refs)
-		if check == nil {
+		elemNode := buildResultNode(items, defs, refs)
+		if elemNode == nil {
 			return nil
 		}
 		minLen, maxLen := 0, math.MaxInt
@@ -745,20 +845,99 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 				*dst = n
 			}
 		}
-		return func(v reflect.Value) bool {
+		type slicePlan struct {
+			typ        reflect.Type
+			elemSize   uintptr
+			elemFields []ptrField
+			direct     bool
+		}
+		var firstSlice atomic.Pointer[slicePlan]
+		var otherSlices sync.Map
+		slicePlanFor := func(t reflect.Type) *slicePlan {
+			cur := firstSlice.Load()
+			if cur != nil {
+				if cur.typ == t {
+					return cur
+				}
+				if p, ok := otherSlices.Load(t); ok {
+					return p.(*slicePlan)
+				}
+			}
+			et := t.Elem()
+			ef, ok := elemNode.compileFields(et, 0, false, true)
+			compiled := &slicePlan{typ: t, elemSize: et.Size(), elemFields: ef, direct: ok}
+			if cur != nil || !firstSlice.CompareAndSwap(nil, compiled) {
+				otherSlices.Store(t, compiled)
+			}
+			return compiled
+		}
+		checkSlice := func(v reflect.Value) bool {
 			if v.Kind() != reflect.Slice || v.IsNil() || v.Len() < minLen || v.Len() > maxLen {
 				return false
 			}
-			for i := range v.Len() {
+			n := v.Len()
+			if n == 0 {
+				return true
+			}
+			plan := slicePlanFor(v.Type())
+			if plan.direct {
+				if len(plan.elemFields) == 0 {
+					return true
+				}
+				base := v.UnsafePointer()
+				stride := plan.elemSize
+				for i := range n {
+					if !runPtrFields(plan.elemFields, unsafe.Add(base, uintptr(i)*stride)) {
+						return false
+					}
+				}
+				return true
+			}
+			for i := range n {
 				x := v.Index(i)
 				if x.Kind() == reflect.Interface {
 					x = x.Elem()
 				}
-				if !check(x) {
+				if !elemNode.check(x) {
 					return false
 				}
 			}
 			return true
+		}
+		return &resultNode{
+			check: checkSlice,
+			compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+				if t.Kind() != reflect.Slice {
+					return nil, false
+				}
+				plan := slicePlanFor(t)
+				if !plan.direct {
+					return nil, false
+				}
+				stride := plan.elemSize
+				ef := plan.elemFields
+				fn := func(p unsafe.Pointer) bool {
+					s := reflect.NewAt(t, p).Elem()
+					if s.IsNil() {
+						return false
+					}
+					n := s.Len()
+					if n < minLen || n > maxLen {
+						return false
+					}
+					if n == 0 || len(ef) == 0 {
+						return true
+					}
+					base := s.UnsafePointer()
+					for i := range n {
+						if !runPtrFields(ef, unsafe.Add(base, uintptr(i)*stride)) {
+							return false
+						}
+					}
+					return true
+				}
+				return []ptrField{{offset: baseOffset, kind: ptrCheckCustom, ptr: isPtr, required: required, custom: fn}}, true
+			},
 		}
 	}
 	if schema["type"] == "string" && len(schema) == 2 {
@@ -767,8 +946,16 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 			if err != nil {
 				return nil
 			}
-			return func(v reflect.Value) bool {
-				return v.Kind() == reflect.String && utf8.ValidString(v.String()) && utf8.RuneCountInString(v.String()) >= n
+			return &resultNode{
+				check: func(v reflect.Value) bool {
+					return v.Kind() == reflect.String && validUTF8Min(v.String(), n)
+				},
+				compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+					if t.Kind() != reflect.String {
+						return nil, false
+					}
+					return []ptrField{{offset: baseOffset, kind: ptrCheckUTF8Min, ptr: isPtr, required: required, minLen: n}}, true
+				},
 			}
 		}
 		if enum, ok := schema["enum"].([]any); ok {
@@ -778,28 +965,73 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 					values = append(values, value)
 				}
 			}
-			return func(v reflect.Value) bool {
-				return v.Kind() == reflect.String && slices.Contains(values, v.String())
+			return &resultNode{
+				check: func(v reflect.Value) bool {
+					return v.Kind() == reflect.String && slices.Contains(values, v.String())
+				},
+				compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+					if t.Kind() != reflect.String {
+						return nil, false
+					}
+					return []ptrField{{offset: baseOffset, kind: ptrCheckEnum, ptr: isPtr, required: required, values: values}}, true
+				},
 			}
 		}
 	}
 	if len(schema) == 1 {
 		switch schema["type"] {
 		case "boolean":
-			return func(v reflect.Value) bool { return v.Kind() == reflect.Bool }
+			return &resultNode{
+				check: func(v reflect.Value) bool { return v.Kind() == reflect.Bool },
+				compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+					if t.Kind() != reflect.Bool {
+						return nil, false
+					}
+					if isPtr && required {
+						return []ptrField{{offset: baseOffset, kind: ptrCheckNotNil, ptr: true, required: true}}, true
+					}
+					return nil, true
+				},
+			}
 		case "string":
-			return func(v reflect.Value) bool { return v.Kind() == reflect.String && utf8.ValidString(v.String()) }
+			return &resultNode{
+				check: func(v reflect.Value) bool { return v.Kind() == reflect.String && validUTF8(v.String()) },
+				compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+					if t.Kind() != reflect.String {
+						return nil, false
+					}
+					return []ptrField{{offset: baseOffset, kind: ptrCheckUTF8, ptr: isPtr, required: required}}, true
+				},
+			}
 		case "number", "integer":
 			integer := schema["type"] == "integer"
-			return func(v reflect.Value) bool {
-				if v.Kind() >= reflect.Int && v.Kind() <= reflect.Int64 {
-					return true
-				}
-				if v.Kind() != reflect.Float64 {
-					return false
-				}
-				x := v.Float()
-				return !math.IsNaN(x) && !math.IsInf(x, 0) && (!integer || x == math.Trunc(x))
+			kind := ptrCheckFloat
+			if integer {
+				kind = ptrCheckIntFloat
+			}
+			return &resultNode{
+				check: func(v reflect.Value) bool {
+					if v.Kind() >= reflect.Int && v.Kind() <= reflect.Int64 {
+						return true
+					}
+					if v.Kind() != reflect.Float64 {
+						return false
+					}
+					x := v.Float()
+					return !math.IsNaN(x) && !math.IsInf(x, 0) && (!integer || x == math.Trunc(x))
+				},
+				compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+					if t.Kind() >= reflect.Int && t.Kind() <= reflect.Int64 {
+						if isPtr && required {
+							return []ptrField{{offset: baseOffset, kind: ptrCheckNotNil, ptr: true, required: true}}, true
+						}
+						return nil, true
+					}
+					if t.Kind() != reflect.Float64 {
+						return nil, false
+					}
+					return []ptrField{{offset: baseOffset, kind: kind, ptr: isPtr, required: required}}, true
+				},
 			}
 		}
 	}
@@ -831,16 +1063,16 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 	type property struct {
 		name     string
 		required bool
-		accept   resultTest
+		node     *resultNode
 	}
 	fields := make([]property, 0, len(properties))
 	for name, raw := range properties {
 		child, _ := raw.(map[string]any)
-		check := resultCheck(child, defs, refs)
-		if check == nil {
+		node := buildResultNode(child, defs, refs)
+		if node == nil {
 			return nil
 		}
-		fields = append(fields, property{name, slices.Contains(required, any(name)), check})
+		fields = append(fields, property{name, slices.Contains(required, any(name)), node})
 	}
 	type structField struct {
 		index    int
@@ -848,8 +1080,10 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 		accept   resultTest
 	}
 	type structPlan struct {
-		typ    reflect.Type
-		fields []structField
+		typ       reflect.Type
+		fields    []structField
+		ptrFields []ptrField
+		ptrOK     bool
 	}
 	var first atomic.Pointer[structPlan]
 	var others sync.Map
@@ -868,9 +1102,25 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 			return nil
 		}
 		plan := make([]structField, 0, len(fields))
+		ptrFields := make([]ptrField, 0, len(fields))
+		ptrOK := true
 		for _, f := range fields {
 			if i, present := index[f.name]; present {
-				plan = append(plan, structField{i, f.required, f.accept})
+				plan = append(plan, structField{i, f.required, f.node.check})
+				if ptrOK {
+					sf := t.Field(i)
+					ft := sf.Type
+					isPtr := ft.Kind() == reflect.Pointer
+					if isPtr {
+						ft = ft.Elem()
+					}
+					pf, ok := f.node.compileFields(ft, sf.Offset, isPtr, f.required)
+					if !ok {
+						ptrOK = false
+					} else {
+						ptrFields = append(ptrFields, pf...)
+					}
+				}
 			} else if f.required {
 				return nil
 			}
@@ -879,54 +1129,93 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 			return nil
 		}
 
-		compiled := &structPlan{t, plan}
+		compiled := &structPlan{t, plan, ptrFields, ptrOK}
 		if current != nil || !first.CompareAndSwap(nil, compiled) {
 			others.Store(t, compiled)
 		}
 		return compiled
 	}
-	return func(v reflect.Value) bool {
-		if v.Kind() == reflect.Struct {
-			plan := planFor(v.Type())
-			if plan == nil {
-				return false
-			}
-			for _, f := range plan.fields {
-				x := v.Field(f.index)
-				if x.Kind() == reflect.Pointer {
-					if x.IsNil() {
-						if f.required {
-							return false
-						}
-						continue
-					}
-					x = x.Elem()
-				}
-				if !f.accept(x) {
+	return &resultNode{
+		check: func(v reflect.Value) bool {
+			if v.Kind() == reflect.Struct {
+				plan := planFor(v.Type())
+				if plan == nil {
 					return false
 				}
+				if plan.ptrOK && v.CanAddr() {
+					return runPtrFields(plan.ptrFields, v.Addr().UnsafePointer())
+				}
+				for _, f := range plan.fields {
+					x := v.Field(f.index)
+					if x.Kind() == reflect.Pointer {
+						if x.IsNil() {
+							if f.required {
+								return false
+							}
+							continue
+						}
+						x = x.Elem()
+					}
+					if !f.accept(x) {
+						return false
+					}
+				}
+				return true
 			}
-			return true
-		}
-		if v.Kind() != reflect.Map {
-			return false
-		}
-		obj, _ := v.Interface().(map[string]any)
-		if obj == nil {
-			return false
-		}
-		count := 0
-		for _, f := range fields {
-			x, present := obj[f.name]
-			if !present && !f.required {
-				continue
-			}
-			if !present || !f.accept(reflect.ValueOf(x)) {
+			if v.Kind() != reflect.Map {
 				return false
 			}
-			count++
-		}
-		return !closed || count == len(obj)
+			obj, _ := v.Interface().(map[string]any)
+			if obj == nil {
+				return false
+			}
+			count := 0
+			for _, f := range fields {
+				x, present := obj[f.name]
+				if !present && !f.required {
+					continue
+				}
+				if !present || !f.node.check(reflect.ValueOf(x)) {
+					return false
+				}
+				count++
+			}
+			return !closed || count == len(obj)
+		},
+		compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+			if t.Kind() != reflect.Struct {
+				return nil, false
+			}
+			plan := planFor(t)
+			if plan == nil || !plan.ptrOK {
+				return nil, false
+			}
+			if !isPtr {
+				if len(plan.ptrFields) == 0 {
+					return nil, true
+				}
+				out := make([]ptrField, len(plan.ptrFields))
+				for i, f := range plan.ptrFields {
+					f.offset += baseOffset
+					out[i] = f
+				}
+				return out, true
+			}
+			if len(plan.ptrFields) == 0 {
+				if required {
+					return []ptrField{{offset: baseOffset, kind: ptrCheckNotNil, ptr: true, required: true}}, true
+				}
+				return nil, true
+			}
+			sub := plan.ptrFields
+			return []ptrField{{
+				offset:   baseOffset,
+				kind:     ptrCheckCustom,
+				ptr:      true,
+				required: required,
+				custom:   func(p unsafe.Pointer) bool { return runPtrFields(sub, p) },
+			}}, true
+		},
 	}
 }
 
