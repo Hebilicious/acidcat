@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -558,7 +559,9 @@ func TestFlatPayloadSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := snapshotPayload[update]()
+	storage := snapshotStorage[update]{pool: new(sync.Pool)}
+	defer storage.release()
+	snapshot := storage.snapshotPayload()
 	kind, pos := "rail", int64(1<<54+1)
 	value, err := snapshot(update{Kind: &kind, Position: &pos})
 	if err != nil {

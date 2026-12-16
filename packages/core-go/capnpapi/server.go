@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	capnp "capnproto.org/go/capnp/v3"
@@ -66,9 +67,11 @@ type ServerOptions[C any] struct {
 }
 
 type Server[C any] struct {
-	app     *acidcat.Application[C]
-	options ServerOptions[C]
-	store   acidcat.AttachmentStore
+	app                *acidcat.Application[C]
+	options            ServerOptions[C]
+	store              acidcat.AttachmentStore
+	cancellableInvokes []string
+	sessionOpts        []acidcat.SessionOption
 
 	mu       sync.Mutex
 	closing  bool
@@ -100,12 +103,27 @@ func NewServer[C any](app *acidcat.Application[C], options ServerOptions[C]) *Se
 			store = acidcat.NewMemoryAttachmentStore()
 		}
 	}
+	var cancellable []string
+	if b := options.Bindings; b != nil {
+		for i := range b.methods {
+			m := &b.methods[i]
+			if m.Kind == "invoke" && app.CanDropResult(options.Target, m.ID) {
+				cancellable = append(cancellable, m.ID)
+			}
+		}
+	}
+	sessionOpts := []acidcat.SessionOption{acidcat.WithBufferLimit(options.BufferLimit)}
+	if store != nil {
+		sessionOpts = append(sessionOpts, acidcat.WithAttachmentStore(store), acidcat.WithReleaseAttachmentsOnClose(true))
+	}
 	return &Server[C]{
-		app:      app,
-		options:  options,
-		store:    store,
-		sessions: map[*sessionHandler[C]]struct{}{},
-		conns:    map[*rpc.Conn]struct{}{},
+		app:                app,
+		options:            options,
+		store:              store,
+		cancellableInvokes: cancellable,
+		sessionOpts:        sessionOpts,
+		sessions:           map[*sessionHandler[C]]struct{}{},
+		conns:              map[*rpc.Conn]struct{}{},
 	}
 }
 
@@ -161,45 +179,36 @@ func (s *Server[C]) serveTransport(tr rpc.Transport) {
 	s.conns[conn] = struct{}{}
 	s.mu.Unlock()
 
+	var authTimer *time.Timer
 	if gate != nil && !s.options.DisableAuthTime && s.options.AuthTimeout > 0 {
-		go func() {
-			timer := time.NewTimer(s.options.AuthTimeout)
-			defer timer.Stop()
-			select {
-			case <-timer.C:
-				if !gate.isAuthenticated() {
-					_ = conn.Close()
-				}
-			case <-conn.Done():
+		authTimer = time.AfterFunc(s.options.AuthTimeout, func() {
+			if !gate.isAuthenticated() {
+				_ = conn.Close()
 			}
-		}()
+		})
 	}
 
 	<-conn.Done()
+	if authTimer != nil {
+		authTimer.Stop()
+	}
 	s.mu.Lock()
 	delete(s.conns, conn)
 	s.mu.Unlock()
 }
 
 func (s *Server[C]) openSession(appCtx C, auth *AuthRequest) *sessionHandler[C] {
-	opts := []acidcat.SessionOption{
-		acidcat.WithBufferLimit(s.options.BufferLimit),
-	}
-	if s.store != nil {
-		opts = append(opts, acidcat.WithAttachmentStore(s.store), acidcat.WithReleaseAttachmentsOnClose(true))
-		if s.options.Attachments != nil && s.options.Attachments.Owner != nil {
-			if owner := s.options.Attachments.Owner(auth); owner != "" {
-				opts = append(opts, acidcat.WithAttachmentOwner(owner))
-			}
+	opts := s.sessionOpts
+	if s.store != nil && s.options.Attachments != nil && s.options.Attachments.Owner != nil {
+		if owner := s.options.Attachments.Owner(auth); owner != "" {
+			opts = append(append([]acidcat.SessionOption(nil), opts...), acidcat.WithAttachmentOwner(owner))
 		}
 	}
 	sess := acidcat.OpenSession(s.app, s.options.Target, appCtx, opts...)
 	sh := &sessionHandler[C]{
-		server:      s,
-		session:     sess,
-		appCtx:      appCtx,
-		activeSubs:  map[*activeSub]struct{}{},
-		activeCalls: map[*activeCallHandler]struct{}{},
+		server:  s,
+		session: sess,
+		appCtx:  appCtx,
 	}
 	s.mu.Lock()
 	s.sessions[sh] = struct{}{}
@@ -236,12 +245,15 @@ func (g *gateHandler[C]) Authenticate(ctx context.Context, call proto.Gate_authe
 	if err != nil {
 		return err
 	}
-	headers := make([]Header, 0, metaList.Len())
-	for i := 0; i < metaList.Len(); i++ {
-		h := metaList.At(i)
-		name, _ := h.Name()
-		val, _ := h.Value()
-		headers = append(headers, Header{Name: name, Value: val})
+	var headers []Header
+	if metaList.Len() > 0 {
+		headers = make([]Header, 0, metaList.Len())
+		for i := 0; i < metaList.Len(); i++ {
+			h := metaList.At(i)
+			name, _ := h.Name()
+			val, _ := h.Value()
+			headers = append(headers, Header{Name: name, Value: val})
+		}
 	}
 	req := AuthRequest{BearerToken: token, Metadata: headers}
 
@@ -271,14 +283,7 @@ func (g *gateHandler[C]) Authenticate(ctx context.Context, call proto.Gate_authe
 
 	sh := g.server.openSession(appCtx, &req)
 	res.SetRefused(false)
-	if b := g.server.options.Bindings; b != nil {
-		var ids []string
-		for i := range b.methods {
-			m := &b.methods[i]
-			if m.Kind == "invoke" && sh.session.CanDropResult(m.ID) {
-				ids = append(ids, m.ID)
-			}
-		}
+	if ids := g.server.cancellableInvokes; len(ids) > 0 {
 		list, err := res.NewCancellableInvokes(int32(len(ids)))
 		if err != nil {
 			sh.closeImmediate()
@@ -503,6 +508,9 @@ func (h *sessionHandler[C]) beginCall(ctx context.Context, m *boundMethod) (*act
 	h.mu.Lock()
 	closing := h.closing
 	if !closing {
+		if h.activeCalls == nil {
+			h.activeCalls = map[*activeCallHandler]struct{}{}
+		}
 		h.activeCalls[ac] = struct{}{}
 		h.closeWG.Add(1)
 	}
@@ -597,11 +605,20 @@ func newRingPump[T any](pool *ringPool[T], limit, batch int, sendItem func([]T, 
 	p.cond = sync.NewCond(&p.mu)
 	go func() {
 		defer close(p.done)
+		var stackBuf [facts.CapnpMaxBatchSize]T
 		var items []T
+		if batch <= len(stackBuf) {
+			items = stackBuf[:]
+		}
 		for {
 			p.mu.Lock()
 			for !p.cancelled && p.count == 0 && !p.ended {
 				p.cond.Wait()
+			}
+			if !p.cancelled && p.batch > 1 && p.count > 0 && p.count < p.batch && !p.ended {
+				p.mu.Unlock()
+				runtime.Gosched()
+				p.mu.Lock()
 			}
 			if p.cancelled {
 				p.mu.Unlock()
@@ -826,7 +843,7 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 			if m != nil {
 				iface = m.ifaceID
 			}
-			fut, rel := sinkClient.SendCall(context.Background(), capnp.Send{Method: capnp.Method{InterfaceID: iface, MethodID: 1}, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
+			err := sinkClient.SendStreamCall(context.Background(), capnp.Send{Method: capnp.Method{InterfaceID: iface, MethodID: 1}, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
 				p := proto.EventSink_end_Params(s)
 				end, err := p.NewResult()
 				if err != nil {
@@ -843,29 +860,22 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 				writeCallFailure(cfOut, failure)
 				return nil
 			}})
-			defer rel()
-			_, err := fut.Struct()
-			return err
+			if err != nil {
+				return err
+			}
+			return sinkClient.WaitStreaming()
 		},
 	)
 
-	stream := record.Stream[acidcat.Occurrence]{Input: input, Push: pump.push}
-	if m != nil {
-		stream.Supports = m.supportsPayload
-	}
-	occs, startFail := h.session.Subscribe(subCtx, id, stream, subOpts)
-	if startFail != nil {
-		pump.cancel()
-		subCancel()
-		return failSub(startFail)
-	}
-
 	var once sync.Once
 	var entry *activeSub
+	var occsPtr atomic.Pointer[acidcat.Occurrences]
 	cleanup := func() {
 		once.Do(func() {
 			subCancel()
-			occs.Cancel()
+			if o := occsPtr.Load(); o != nil {
+				o.Cancel()
+			}
 			h.mu.Lock()
 			delete(h.activeSubs, entry)
 			h.mu.Unlock()
@@ -876,7 +886,9 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 	entry = &activeSub{
 		stopGracefully: func() {
 			subCancel()
-			occs.Cancel()
+			if o := occsPtr.Load(); o != nil {
+				o.Cancel()
+			}
 			pump.finish(nil)
 			pump.wait()
 			cleanup()
@@ -888,24 +900,43 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 	}
 
 	h.mu.Lock()
+	if h.activeSubs == nil {
+		h.activeSubs = map[*activeSub]struct{}{}
+	}
 	h.activeSubs[entry] = struct{}{}
 	h.mu.Unlock()
 
-	go func() {
-		defer cleanup()
-		_, _, subErr := occs.Next(subCtx)
-		if subErr != nil {
-			var cfErr *acidcat.CallFailure
-			if errors.As(subErr, &cfErr) {
-				pump.finish(acidcat.NewCallFailure(acidcat.KindInternal, cfErr.Message))
+	stream := record.Stream[acidcat.Occurrence]{
+		Input: input,
+		Push:  pump.push,
+		OnEnd: func(subErr error) {
+			defer cleanup()
+			if subErr != nil {
+				var cfErr *acidcat.CallFailure
+				if errors.As(subErr, &cfErr) {
+					pump.finish(acidcat.NewCallFailure(acidcat.KindInternal, cfErr.Message))
+				} else {
+					pump.finish(acidcat.NewCallFailure(acidcat.KindInternal, "Subscription failed."))
+				}
 			} else {
-				pump.finish(acidcat.NewCallFailure(acidcat.KindInternal, "Subscription failed."))
+				pump.finish(nil)
 			}
-		} else {
-			pump.finish(nil)
-		}
-		pump.wait()
-	}()
+			pump.wait()
+		},
+	}
+	if m != nil {
+		stream.Supports = m.supportsPayload
+	}
+	occs, startFail := h.session.Subscribe(subCtx, id, stream, subOpts)
+	if startFail != nil {
+		h.mu.Lock()
+		delete(h.activeSubs, entry)
+		h.mu.Unlock()
+		pump.cancel()
+		subCancel()
+		return failSub(startFail)
+	}
+	occsPtr.Store(occs)
 
 	res, err := call.AllocResults()
 	if err != nil {
@@ -1091,6 +1122,9 @@ func (h *sessionHandler[C]) WatchCapabilities(_ context.Context, call proto.Sess
 	}
 
 	h.mu.Lock()
+	if h.activeSubs == nil {
+		h.activeSubs = map[*activeSub]struct{}{}
+	}
 	h.activeSubs[entry] = struct{}{}
 	h.mu.Unlock()
 

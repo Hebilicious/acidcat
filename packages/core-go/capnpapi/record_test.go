@@ -3,6 +3,7 @@ package capnpapi
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"math"
 	"reflect"
 	"strings"
@@ -206,5 +207,40 @@ func TestRecordDirectCodecRoundTripAndBounds(t *testing.T) {
 	root2, _ := capnp.NewRootStruct(seg2, capnp.ObjectSize{PointerCount: 1})
 	if err := codec.writePointer(root2, 0, reflect.ValueOf(badSrc)); err == nil {
 		t.Fatal("expected error for NaN float64")
+	}
+}
+
+func TestStreamReaderLimits(t *testing.T) {
+	for _, mode := range []string{"plain", "packed", "zstd"} {
+		t.Run(mode, func(t *testing.T) {
+			var buf bytes.Buffer
+			wire := struct {
+				*bytes.Buffer
+				io.Closer
+			}{&buf, io.NopCloser(&buf)}
+			limits := Limits{NestingLimit: 7, TraversalLimitWords: 128}
+			tr := newStreamTransport(wire, limits, mode == "packed", mode == "zstd")
+			defer tr.Close()
+			out, err := tr.NewMessage()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Release()
+			if _, err := out.Message().NewCall(); err != nil {
+				t.Fatal(err)
+			}
+			if err := out.Send(); err != nil {
+				t.Fatal(err)
+			}
+			in, err := tr.RecvMessage()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Release()
+			msg := in.Message().Message()
+			if msg.DepthLimit != uint(limits.NestingLimit) || msg.TraverseLimit != 8*uint64(limits.TraversalLimitWords) {
+				t.Fatalf("depth %d, traversal %d", msg.DepthLimit, msg.TraverseLimit)
+			}
+		})
 	}
 }

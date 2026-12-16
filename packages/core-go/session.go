@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unsafe"
 
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/record"
@@ -58,19 +59,20 @@ type servedInSession[C any] struct {
 }
 
 type Session[C any] struct {
-	scopeCache    sync.Map
-	app           *Application[C]
-	target        string
-	context       C
-	lifetime      context.Context
-	shutdown      context.CancelFunc
-	closeOnce     sync.Once
-	capabilities  map[string]*servedInSession[C]
-	events        map[string]*servedEvent[C]
-	capabilityIDs []string
-	eventIDs      []string
-	bufferLimit   int
-	attachments   *attachmentRegistry
+	scopeCache      sync.Map
+	app             *Application[C]
+	target          string
+	context         C
+	lifetime        context.Context
+	shutdown        context.CancelFunc
+	closeOnce       sync.Once
+	capabilities    map[string]*servedInSession[C]
+	events          map[string]*servedEvent[C]
+	capabilityIDs   []string
+	eventIDs        []string
+	bufferLimit     int
+	attachments     attachmentRegistry
+	callAttachments CallAttachments
 }
 
 func OpenSession[C any](app *Application[C], target string, appCtx C, options ...SessionOption) *Session[C] {
@@ -84,32 +86,43 @@ func OpenSession[C any](app *Application[C], target string, appCtx C, options ..
 		cfg.bufferLimit = 1
 	}
 
-	capabilities := map[string]*servedInSession[C]{}
-	var capabilityIDs []string
-	for _, cap := range app.capabilities {
-		if !audienceContains(cap.definition.audience, target) {
-			continue
+	var (
+		capabilities  map[string]*servedInSession[C]
+		events        map[string]*servedEvent[C]
+		capabilityIDs []string
+		eventIDs      []string
+	)
+	if tmpl, ok := app.sessionTemplates[target]; ok && !tmpl.dynamicAvail {
+		capabilities = tmpl.capabilities
+		events = tmpl.events
+		capabilityIDs = tmpl.capabilityIDs
+		eventIDs = tmpl.eventIDs
+	} else {
+		capabilities = map[string]*servedInSession[C]{}
+		for _, cap := range app.capabilities {
+			if !audienceContains(cap.definition.audience, target) {
+				continue
+			}
+			var avail *Watcher[Availability]
+			if cap.definition.availability != nil {
+				avail = cap.definition.availability(appCtx)
+			}
+			capabilityIDs = append(capabilityIDs, cap.definition.id)
+			capabilities[cap.definition.id] = &servedInSession[C]{
+				capability:   cap,
+				hiddenFields: hiddenInputFields(cap.definition.inputPropertyAudience, target),
+				availability: avail,
+			}
 		}
-		var avail *Watcher[Availability]
-		if cap.definition.availability != nil {
-			avail = cap.definition.availability(appCtx)
-		}
-		capabilityIDs = append(capabilityIDs, cap.definition.id)
-		capabilities[cap.definition.id] = &servedInSession[C]{
-			capability:   cap,
-			hiddenFields: hiddenInputFields(cap.definition.inputPropertyAudience, target),
-			availability: avail,
-		}
-	}
 
-	events := map[string]*servedEvent[C]{}
-	var eventIDs []string
-	for _, ev := range app.events {
-		if !audienceContains(ev.definition.audience, target) {
-			continue
+		events = map[string]*servedEvent[C]{}
+		for _, ev := range app.events {
+			if !audienceContains(ev.definition.audience, target) {
+				continue
+			}
+			eventIDs = append(eventIDs, ev.definition.id)
+			events[ev.definition.id] = ev
 		}
-		eventIDs = append(eventIDs, ev.definition.id)
-		events[ev.definition.id] = ev
 	}
 
 	releaseOnClose := true
@@ -118,7 +131,7 @@ func OpenSession[C any](app *Application[C], target string, appCtx C, options ..
 	}
 
 	lifetime, shutdown := context.WithCancel(context.Background())
-	return &Session[C]{
+	sess := &Session[C]{
 		app:           app,
 		target:        target,
 		context:       appCtx,
@@ -129,8 +142,14 @@ func OpenSession[C any](app *Application[C], target string, appCtx C, options ..
 		capabilityIDs: capabilityIDs,
 		eventIDs:      eventIDs,
 		bufferLimit:   cfg.bufferLimit,
-		attachments:   newAttachmentRegistry(cfg.attachmentStore, cfg.attachmentOwner, releaseOnClose),
+		attachments: attachmentRegistry{
+			store:          cfg.attachmentStore,
+			owner:          cfg.attachmentOwner,
+			releaseOnClose: releaseOnClose,
+		},
 	}
+	sess.callAttachments.registry = &sess.attachments
+	return sess
 }
 
 func (s *Session[C]) Target() string {
@@ -423,18 +442,20 @@ func (s *Session[C]) isClosing() bool {
 }
 
 func (s *Session[C]) Attachments() *SessionAttachments {
-	return &SessionAttachments{registry: s.attachments}
+	return &SessionAttachments{registry: &s.attachments}
 }
 
 func (s *Session[C]) AttachmentStore() AttachmentStore {
+	store, owner := s.attachments.ensure()
 	return &ownedAttachmentStore{
-		store: s.attachments.store,
-		owner: s.attachments.owner,
+		store: store,
+		owner: owner,
 	}
 }
 
 func (s *Session[C]) AttachmentOwner() string {
-	return s.attachments.owner
+	_, owner := s.attachments.ensure()
+	return owner
 }
 
 func (s *Session[C]) ForwardedAttachmentStore(id string) AttachmentStore {
@@ -665,7 +686,7 @@ func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 			res.outcome = provider.Invoke(callCtx, id, fwdInput)
 			return res
 		}
-		res.outcome, res.decodeErr, res.defect = cap.definition.run(callCtx, input, s.context, s.target, s.app, &CallAttachments{registry: s.attachments}, keep)
+		res.outcome, res.decodeErr, res.defect = cap.definition.run(callCtx, input, s.context, s.target, s.app, &s.callAttachments, keep)
 		return res
 	}
 
@@ -793,8 +814,9 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 	}
 	var supports func(reflect.Type) bool
 	var push func(Occurrence)
+	var onEnd func(error)
 	if stream, ok := input.(record.Stream[Occurrence]); ok {
-		input, push = stream.Input, stream.Push
+		input, push, onEnd = stream.Input, stream.Push, stream.OnEnd
 		if ev.payload != nil && ev.payload.accept != nil {
 			supports = stream.Supports
 		}
@@ -810,6 +832,7 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 	subCtx, subCancel := context.WithCancel(context.Background())
 	sub := &Subscription[C]{
 		supports:    supports,
+		pooled:      push != nil && onEnd != nil,
 		context:     s.context,
 		target:      s.target,
 		application: s.app,
@@ -842,9 +865,16 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 	}
 
 	isForwarded := source.forwarded != nil
+	type eface struct {
+		typ  unsafe.Pointer
+		data unsafe.Pointer
+	}
+	var cachedTyp unsafe.Pointer
+	var cachedFields []ptrField
 	start := func(src eventSource) *Occurrences {
 		return startOccurrences(subscriptionParts{
 			push:   push,
+			onEnd:  onEnd,
 			name:   id,
 			source: src,
 			check: func(data any) string {
@@ -852,12 +882,31 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 					return ""
 				}
 				if ev.payload != nil {
-					if supports != nil && reflect.ValueOf(data).Kind() == reflect.Pointer {
-						value := reflect.ValueOf(data).Elem()
-						if ev.payload.accept(value) {
-							return ""
+					if supports != nil && data != nil {
+						ef := *(*eface)(unsafe.Pointer(&data))
+						if ef.typ == cachedTyp && ef.data != nil {
+							if runPtrFields(cachedFields, ef.data) {
+								return ""
+							}
+							return ev.payload.validate(reflect.ValueOf(data).Elem().Interface())
 						}
-						return ev.payload.validate(value.Interface())
+						if rv := reflect.ValueOf(data); rv.Kind() == reflect.Pointer && !rv.IsNil() {
+							if cachedTyp == nil {
+								if fields, ok := ev.payload.compilePtrFields(rv.Type().Elem()); ok {
+									cachedTyp = ef.typ
+									cachedFields = fields
+									if runPtrFields(fields, ef.data) {
+										return ""
+									}
+									return ev.payload.validate(rv.Elem().Interface())
+								}
+							}
+							value := rv.Elem()
+							if ev.payload.accept(value) {
+								return ""
+							}
+							return ev.payload.validate(value.Interface())
+						}
 					}
 					return ev.payload.Issues(data)
 				}
@@ -866,8 +915,9 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 				}
 				return "the event has no payload schema, so the data must be an empty object"
 			},
-			limit:   s.bufferLimit,
-			closing: s.lifetime.Done(),
+			limit:      s.bufferLimit,
+			closingCtx: s.lifetime,
+			closing:    s.lifetime.Done(),
 			onDefect: func(defect Defect) {
 				s.app.defect(id, defect)
 			},

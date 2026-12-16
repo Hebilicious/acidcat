@@ -82,7 +82,40 @@
 -				return nil
 @@ -607 +624,0 @@
 -
-@@ -1183,0 +1201,25 @@
+@@ -826,0 +844 @@
++		receiver capnp.DeliveryReceiver
+@@ -838,0 +857,10 @@
++		if parseErr == nil && c.lk.optionalFinish != nil && len(c.lk.optionalFinish) < 4096 && p.target.which == rpccp.MessageTarget_Which_importedCap && call.Message().CapTable().Len() == 0 {
++			if ent := c.findExport(p.target.importedCap); ent != nil {
++				receiver = ent.snapshot.DeliveryReceiver()
++				if receiver != nil {
++					c.lk.optionalFinish[id] = true
++					ref := ent.snapshot.AddRef()
++					dq.Defer(ref.Release)
++				}
++			}
++		}
+@@ -848,0 +877 @@
++			delete(c.lk.optionalFinish, id)
+@@ -857,0 +887,13 @@
++	if receiver != nil {
++		if handled, err := receiver.TryRecvDelivery(p.method, p.args); handled {
++			if err == nil {
++				in.Release()
++				ret.SetNoFinishNeeded(true)
++				c.withLocked(func(*lockedConn) { send() })
++				retReleaser.Decr()
++				return nil
++			}
++			parseErr = err
++		}
++	}
++
+@@ -868,0 +911,3 @@
++		if receiver != nil {
++			delete(c.lk.optionalFinish, id)
++		}
+@@ -1183,0 +1229,25 @@
 +		if q.delivery != nil {
 +			dq.Defer(in.Release)
 +			dq.Defer(func() { q.delivery(pr.err) })
@@ -108,7 +141,7 @@
 +			}
 +			return nil
 +		}
-@@ -1487,2 +1529,4 @@
+@@ -1487,2 +1557,4 @@
 -	if ans.promise != nil {
 -		// Still unresolved.
 +	if ans.pcall != nil {
@@ -151,9 +184,7 @@
 -			})
 -		}
 +		c.completeDelivery(err)
-@@ -448,0 +453,9 @@
-+}
-+
+@@ -450,0 +455,9 @@
 +func (c Client) completeDelivery(err error) {
 +	c.state.With(func(st *clientState) {
 +		if err != nil {
@@ -161,6 +192,21 @@
 +		}
 +		st.stream.wg.Done()
 +	})
++}
++
+@@ -654,0 +668,12 @@
++}
++
++type DeliveryReceiver interface {
++	TryRecvDelivery(Method, Struct) (bool, error)
++}
++
++func (cs ClientSnapshot) DeliveryReceiver() DeliveryReceiver {
++	if !cs.IsValid() || cs.IsPromise() {
++		return nil
++	}
++	h, _ := cs.hook.Value().ClientHook.(DeliveryReceiver)
++	return h
 --- a/capnp/codec.go
 +++ b/capnp/codec.go
 @@ -83,0 +84,6 @@
@@ -172,15 +218,27 @@
 +	}
 --- a/packages/core-go/capnpapi/server.go
 +++ b/packages/core-go/capnpapi/server.go
-@@ -744,0 +745,2 @@
+@@ -761,0 +762,2 @@
 +
 +func (eventLimiter) DeliveryWindow() {}
 --- a/packages/core-go/capnpapi/transport.go
 +++ b/packages/core-go/capnpapi/transport.go
-@@ -486,0 +487,12 @@
+@@ -541,0 +542,24 @@
 +
 +func (t groupedTransport) InterruptRead() func() {
 +	conn, ok := t.stream.rwc.(net.Conn)
++	if !ok {
++		return nil
++	}
++	return func() {
++		if err := conn.SetReadDeadline(time.Now()); err != nil {
++			conn.Close()
++		}
++	}
++}
++
++func (t groupedZstdTransport) InterruptRead() func() {
++	conn, ok := t.zstd.ReadWriteCloser.(net.Conn)
 +	if !ok {
 +		return nil
 +	}

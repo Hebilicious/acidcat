@@ -9,6 +9,7 @@ import (
 type Stream[T any] struct {
 	Input    any
 	Push     func(T)
+	OnEnd    func(error)
 	Supports func(reflect.Type) bool
 }
 

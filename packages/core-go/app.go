@@ -9,6 +9,8 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"sync"
+	"unsafe"
 
 	"github.com/Hebilicious/acidcat/packages/catalog/go"
 	"github.com/Hebilicious/acidcat/packages/core-go/verdict"
@@ -50,6 +52,7 @@ func (c *Call[C, F]) FailCall(kind Kind, message string) error {
 
 type Subscription[C any] struct {
 	supports    func(reflect.Type) bool
+	pooled      bool
 	context     C
 	target      string
 	application *Application[C]
@@ -510,6 +513,7 @@ func (e *Event[C, I, P]) TrySubscribe(fn func(ctx context.Context, input I, sub 
 	inType := reflect.TypeFor[I]()
 	hasNoInput := isNoInputType(inType)
 	encodePayload := jsonConverter[P]()
+	var snapshots sync.Pool
 
 	def.subscribe = func(ctx context.Context, rawInput any, sub *Subscription[C]) (eventSource, *CallFailure) {
 		var typedInput I
@@ -517,10 +521,6 @@ func (e *Event[C, I, P]) TrySubscribe(fn func(ctx context.Context, input I, sub 
 			if err := Decode(rawInput, &typedInput); err != nil {
 				return eventSource{}, NewCallFailure(KindInvalidInput, err.Error())
 			}
-		}
-		encode := encodePayload
-		if sub.supports != nil && sub.supports(reflect.TypeFor[P]()) {
-			encode = snapshotPayload[P]()
 		}
 		runner, err := fn(ctx, typedInput, sub)
 		if err != nil {
@@ -531,9 +531,42 @@ func (e *Event[C, I, P]) TrySubscribe(fn func(ctx context.Context, input I, sub 
 			}
 			return eventSource{}, NewCallFailure(KindInternal, eventInternalMessage)
 		}
+		encode := encodePayload
+		var storage *snapshotStorage[P]
+		var release func()
+		if sub.supports != nil && sub.supports(reflect.TypeFor[P]()) {
+			storage = &snapshotStorage[P]{}
+			if sub.pooled {
+				storage.pool = &snapshots
+				release = storage.release
+			}
+			encode = storage.snapshotPayload()
+		}
 		return eventSource{
+			release: release,
 			ready: func(runCtx context.Context, emit func(erasedEmitted) error) error {
 				return runner(runCtx, func(em Emitted[P]) error {
+					if storage != nil {
+						storage.mu.Lock()
+						if storage.closed {
+							storage.mu.Unlock()
+							return context.Canceled
+						}
+						raw, mErr := encode(em.Data)
+						if mErr != nil {
+							storage.mu.Unlock()
+							return mErr
+						}
+						err := emit(erasedEmitted{
+							data:      raw,
+							eventID:   em.EventIDVal,
+							timestamp: em.TimestampVal,
+							cursor:    em.CursorVal,
+							truncated: em.TruncatedVal,
+						})
+						storage.mu.Unlock()
+						return err
+					}
 					raw, mErr := encode(em.Data)
 					if mErr != nil {
 						return mErr
@@ -742,16 +775,25 @@ type servedEvent[C any] struct {
 	payload    *Validator
 }
 
+type sessionTemplate[C any] struct {
+	capabilities  map[string]*servedInSession[C]
+	events        map[string]*servedEvent[C]
+	capabilityIDs []string
+	eventIDs      []string
+	dynamicAvail  bool
+}
+
 type Application[C any] struct {
-	auth           authorization[C]
-	catalog        map[string]any
-	canonicalText  string
-	targetCatalogs map[string]map[string]any
-	capabilities   []*servedCapability[C]
-	events         []*servedEvent[C]
-	targetSkills   map[string][]string
-	givenSkills    map[string]Skill
-	onDefect       func(id string, defect Defect)
+	auth             authorization[C]
+	catalog          map[string]any
+	canonicalText    string
+	targetCatalogs   map[string]map[string]any
+	sessionTemplates map[string]*sessionTemplate[C]
+	capabilities     []*servedCapability[C]
+	events           []*servedEvent[C]
+	targetSkills     map[string][]string
+	givenSkills      map[string]Skill
+	onDefect         func(id string, defect Defect)
 }
 
 func (a *Application[C]) Catalog() map[string]any {
@@ -767,6 +809,14 @@ func (a *Application[C]) TargetCatalog(target string) map[string]any {
 		return DeepCopyMap(c)
 	}
 	return TargetCatalog(a.catalog, target)
+}
+
+func (a *Application[C]) CanDropResult(target, id string) bool {
+	if tmpl, ok := a.sessionTemplates[target]; ok {
+		served := tmpl.capabilities[id]
+		return served != nil && served.capability.definition.forward == nil && !served.capability.definition.finishAfterCancel
+	}
+	return false
 }
 
 func (a *Application[C]) TargetCapabilityIDs(target string) []string {
@@ -1019,8 +1069,34 @@ func (a *App[C]) Build() (*Application[C], error) {
 	}
 
 	targetCatalogs := make(map[string]map[string]any, len(targets))
+	sessionTemplates := make(map[string]*sessionTemplate[C], len(targets))
 	for _, t := range targets {
 		targetCatalogs[t.name] = TargetCatalog(catalogJSON, t.name)
+		tmpl := &sessionTemplate[C]{
+			capabilities: map[string]*servedInSession[C]{},
+			events:       map[string]*servedEvent[C]{},
+		}
+		for _, cap := range servedCaps {
+			if !audienceContains(cap.definition.audience, t.name) {
+				continue
+			}
+			if cap.definition.availability != nil {
+				tmpl.dynamicAvail = true
+			}
+			tmpl.capabilityIDs = append(tmpl.capabilityIDs, cap.definition.id)
+			tmpl.capabilities[cap.definition.id] = &servedInSession[C]{
+				capability:   cap,
+				hiddenFields: hiddenInputFields(cap.definition.inputPropertyAudience, t.name),
+			}
+		}
+		for _, ev := range servedEvs {
+			if !audienceContains(ev.definition.audience, t.name) {
+				continue
+			}
+			tmpl.eventIDs = append(tmpl.eventIDs, ev.definition.id)
+			tmpl.events[ev.definition.id] = ev
+		}
+		sessionTemplates[t.name] = tmpl
 	}
 
 	onDefect := a.onDefect
@@ -1031,15 +1107,16 @@ func (a *App[C]) Build() (*Application[C], error) {
 	}
 
 	return &Application[C]{
-		auth:           a.auth,
-		catalog:        catalogJSON,
-		canonicalText:  canonicalText,
-		targetCatalogs: targetCatalogs,
-		capabilities:   servedCaps,
-		events:         servedEvs,
-		targetSkills:   targetSkillNames,
-		givenSkills:    givenSkills,
-		onDefect:       onDefect,
+		auth:             a.auth,
+		catalog:          catalogJSON,
+		canonicalText:    canonicalText,
+		targetCatalogs:   targetCatalogs,
+		sessionTemplates: sessionTemplates,
+		capabilities:     servedCaps,
+		events:           servedEvs,
+		targetSkills:     targetSkillNames,
+		givenSkills:      givenSkills,
+		onDefect:         onDefect,
 	}, nil
 }
 
@@ -1178,24 +1255,134 @@ func shareTypes[C any](caps []*CapabilityDefinition[C], evs []*EventDefinition[C
 	}
 }
 
-func snapshotPayload[P any]() func(P) (any, error) {
+type snapshotField struct {
+	offset uintptr
+	kind   reflect.Kind
+	index  int
+}
+
+const snapshotChunk = 32
+
+type snapshotStorage[P any] struct {
+	mu     sync.Mutex
+	closed bool
+	pool   *sync.Pool
+	blocks [DefaultBufferLimit / snapshotChunk]*[snapshotChunk]P
+	count  int
+}
+
+func (s *snapshotStorage[P]) release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	for _, block := range s.blocks[:s.count] {
+		clear(block[:])
+		s.pool.Put(block)
+	}
+	clear(s.blocks[:])
+	s.count = 0
+}
+
+func (s *snapshotStorage[P]) snapshotPayload() func(P) (any, error) {
 	t := reflect.TypeFor[P]()
-	var pointers []int
+	var fields []snapshotField
 	for i := range t.NumField() {
-		if t.Field(i).Type.Kind() == reflect.Pointer {
-			pointers = append(pointers, i)
+		sf := t.Field(i)
+		if sf.Type.Kind() == reflect.Pointer {
+			fields = append(fields, snapshotField{
+				offset: sf.Offset,
+				kind:   sf.Type.Elem().Kind(),
+				index:  i,
+			})
 		}
 	}
+	const chunk = snapshotChunk
+	var values []P
+	var int64s []int64
+	var ints []int
+	var float64s []float64
+	var bools []bool
+	var strings []string
 	return func(value P) (any, error) {
-		v := reflect.ValueOf(&value).Elem()
-		for _, i := range pointers {
-			f := v.Field(i)
-			if !f.IsNil() {
-				ptr := reflect.New(f.Type().Elem())
-				ptr.Elem().Set(f.Elem())
-				f.Set(ptr)
+		if len(values) == 0 {
+			if s.pool != nil && s.count < len(s.blocks) {
+				block, _ := s.pool.Get().(*[chunk]P)
+				if block == nil {
+					block = new([chunk]P)
+				}
+				s.blocks[s.count] = block
+				s.count++
+				values = block[:]
+			} else {
+				if s.pool != nil {
+					clear(s.blocks[:])
+					s.pool = nil
+					s.count = 0
+				}
+				values = make([]P, chunk)
 			}
 		}
-		return &value, nil
+		dst := &values[0]
+		values = values[1:]
+		*dst = value
+		if len(fields) == 0 {
+			return dst, nil
+		}
+		base := unsafe.Pointer(dst)
+		for _, f := range fields {
+			slot := unsafe.Add(base, f.offset)
+			ptr := *(*unsafe.Pointer)(slot)
+			if ptr == nil {
+				continue
+			}
+			switch f.kind {
+			case reflect.Int64:
+				if len(int64s) == 0 {
+					int64s = make([]int64, chunk)
+				}
+				p := &int64s[0]
+				int64s = int64s[1:]
+				*p = *(*int64)(ptr)
+				*(**int64)(slot) = p
+			case reflect.Int:
+				if len(ints) == 0 {
+					ints = make([]int, chunk)
+				}
+				p := &ints[0]
+				ints = ints[1:]
+				*p = *(*int)(ptr)
+				*(**int)(slot) = p
+			case reflect.Float64:
+				if len(float64s) == 0 {
+					float64s = make([]float64, chunk)
+				}
+				p := &float64s[0]
+				float64s = float64s[1:]
+				*p = *(*float64)(ptr)
+				*(**float64)(slot) = p
+			case reflect.Bool:
+				if len(bools) == 0 {
+					bools = make([]bool, chunk)
+				}
+				p := &bools[0]
+				bools = bools[1:]
+				*p = *(*bool)(ptr)
+				*(**bool)(slot) = p
+			case reflect.String:
+				if len(strings) == 0 {
+					strings = make([]string, chunk)
+				}
+				p := &strings[0]
+				strings = strings[1:]
+				*p = *(*string)(ptr)
+				*(**string)(slot) = p
+			default:
+				rv := reflect.ValueOf(dst).Elem().Field(f.index)
+				cp := reflect.New(rv.Type().Elem())
+				cp.Elem().Set(rv.Elem())
+				rv.Set(cp)
+			}
+		}
+		return dst, nil
 	}
 }

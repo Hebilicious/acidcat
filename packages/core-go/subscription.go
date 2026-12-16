@@ -208,20 +208,23 @@ func (o *Occurrences) Next(ctx context.Context) (Occurrence, bool, error) {
 type eventRunner func(ctx context.Context, emit func(erasedEmitted) error) error
 
 type eventSource struct {
+	release   func()
 	ready     eventRunner
 	forwarded func(ctx context.Context) (*Occurrences, *CallFailure)
 }
 
 type subscriptionParts struct {
-	push     func(Occurrence)
-	name     string
-	source   eventSource
-	check    func(any) string
-	limit    int
-	closing  <-chan struct{}
-	onDefect func(Defect)
-	ctx      context.Context
-	cancel   context.CancelFunc
+	push       func(Occurrence)
+	onEnd      func(error)
+	name       string
+	source     eventSource
+	check      func(any) string
+	limit      int
+	closingCtx context.Context
+	closing    <-chan struct{}
+	onDefect   func(Defect)
+	ctx        context.Context
+	cancel     context.CancelFunc
 }
 
 func startOccurrences(parts subscriptionParts) *Occurrences {
@@ -234,15 +237,29 @@ func startOccurrences(parts subscriptionParts) *Occurrences {
 }
 
 func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
+	if parts.source.release != nil {
+		defer parts.source.release()
+	}
 	push := parts.push
 	if push == nil {
 		push = func(item Occurrence) { occ.push(item, parts.limit) }
+	}
+	finish := func(failure *CallFailure) {
+		if parts.onEnd != nil {
+			if failure != nil {
+				parts.onEnd(failure)
+			} else {
+				parts.onEnd(nil)
+			}
+			return
+		}
+		occ.end(failure)
 	}
 	fail := func(defect Defect) {
 		if parts.onDefect != nil {
 			parts.onDefect(defect)
 		}
-		occ.end(NewCallFailure(KindInternal, eventInternalMessage))
+		finish(NewCallFailure(KindInternal, eventInternalMessage))
 	}
 
 	if parts.source.forwarded != nil {
@@ -268,7 +285,7 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 		case <-parts.ctx.Done():
 			return
 		case <-parts.closing:
-			occ.end(NewCallFailure(KindCancelled, "The call was cancelled."))
+			finish(NewCallFailure(KindCancelled, "The call was cancelled."))
 			return
 		case res := <-resCh:
 			if res.panic != nil {
@@ -276,7 +293,7 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 				return
 			}
 			if res.fail != nil {
-				occ.end(res.fail)
+				finish(res.fail)
 				return
 			}
 			upstream = res.stream
@@ -285,20 +302,25 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 
 		forwardCtx, forwardCancel := context.WithCancel(parts.ctx)
 		defer forwardCancel()
-		go func() {
-			select {
-			case <-parts.closing:
-				forwardCancel()
-			case <-forwardCtx.Done():
-			}
-		}()
+		if parts.closingCtx != nil {
+			stopClose := context.AfterFunc(parts.closingCtx, forwardCancel)
+			defer stopClose()
+		} else {
+			go func() {
+				select {
+				case <-parts.closing:
+					forwardCancel()
+				case <-forwardCtx.Done():
+				}
+			}()
+		}
 
 		for {
 			item, ok, err := upstream.Next(forwardCtx)
 			if err != nil {
 				var cf *CallFailure
 				if errors.As(err, &cf) {
-					occ.end(NewCallFailure(KindInternal, cf.Message))
+					finish(NewCallFailure(KindInternal, cf.Message))
 				} else {
 					fail(Defect{Err: err})
 				}
@@ -307,9 +329,12 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 			if !ok {
 				select {
 				case <-parts.ctx.Done():
+					if parts.onEnd != nil {
+						parts.onEnd(nil)
+					}
 					return
 				default:
-					occ.end(nil)
+					finish(nil)
 					return
 				}
 			}
@@ -319,13 +344,18 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 
 	runCtx, runCancel := context.WithCancel(parts.ctx)
 	defer runCancel()
-	go func() {
-		select {
-		case <-parts.closing:
-			runCancel()
-		case <-runCtx.Done():
-		}
-	}()
+	if parts.closingCtx != nil {
+		stopClose := context.AfterFunc(parts.closingCtx, runCancel)
+		defer stopClose()
+	} else {
+		go func() {
+			select {
+			case <-parts.closing:
+				runCancel()
+			case <-runCtx.Done():
+			}
+		}()
+	}
 
 	runSource := func() (err error) {
 		defer func() {
@@ -376,21 +406,24 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 
 	err := runSource()
 	if parts.ctx.Err() != nil {
+		if parts.onEnd != nil {
+			parts.onEnd(nil)
+		}
 		return
 	}
 	select {
 	case <-parts.closing:
-		occ.end(nil)
+		finish(nil)
 		return
 	default:
 	}
 	if err == nil {
-		occ.end(nil)
+		finish(nil)
 		return
 	}
 	var cf *CallFailure
 	if errors.As(err, &cf) {
-		occ.end(NewCallFailure(KindInternal, cf.Message))
+		finish(NewCallFailure(KindInternal, cf.Message))
 		return
 	}
 	var defect Defect
