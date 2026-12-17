@@ -78,7 +78,7 @@ def summarize(path):
     print("| Case | Client | Ops/s | p50 | p95 | p99 | p99.9 | CPU µs | Heap B | Allocs | TCP/IP B |")
     print("| --- | --- |" + " ---: |" * len(fields))
     for name in CASES:
-        for client in ("Parent", "ParentZstd", *COMPRESSION_CLIENTS, *TYPED_CLIENTS):
+        for client in ("Parent", "ParentZstd", "ParentTyped", "ParentTypedZstd", *COMPRESSION_CLIENTS, *TYPED_CLIENTS):
             runs = groups.get((name, client))
             if runs:
                 cells = [str(round(median(r[k] for r in runs))) for k in fields]
@@ -91,11 +91,14 @@ def main():
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--compression", action="store_true")
     parser.add_argument("--parent", type=Path)
+    parser.add_argument("--typed-parent", action="store_true", help="include typed streams from a parent with SubscribeAs")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--cases", nargs="+", choices=CASES)
     args = parser.parse_args()
     if args.summary:
         return summarize(args.summary)
+    if args.typed_parent and not args.parent:
+        parser.error("--typed-parent requires --parent")
     if not args.binary or args.rounds < 1:
         parser.error("supply a test binary and a positive number of rounds")
     if args.compression:
@@ -122,6 +125,8 @@ def main():
                     clients.append("ParentZstd")
             if "Batch" in CASES[name][4]:
                 clients.extend(TYPED_CLIENTS if args.compression else ["GateTyped"])
+                if args.typed_parent:
+                    clients.append("ParentTypedZstd" if args.compression else "ParentTyped")
             rng.shuffle(clients)
             for label in clients:
                 binary = args.parent if label.startswith("Parent") else args.binary

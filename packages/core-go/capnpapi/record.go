@@ -144,7 +144,7 @@ func (c *recordCodec) writePointer(dst capnp.Struct, i uint16, v reflect.Value) 
 	if err != nil {
 		return err
 	}
-	if err = c.write(s, v, len(s.Segment().Data())-int(c.size.PointerCount)*8); err != nil {
+	if err = c.write(s, v, structPointers(s)); err != nil {
 		return err
 	}
 	return dst.SetPtr(i, s.ToPtr())
@@ -176,8 +176,7 @@ func (c *recordCodec) write(s capnp.Struct, v reflect.Value, pointerBase int) er
 			if err != nil {
 				return err
 			}
-			stride := int(f.child.size.DataSize) + int(f.child.size.PointerCount)*8
-			start := len(list.Segment().Data()) - stride*x.Len() + int(f.child.size.DataSize)
+			start, stride := listPointers(list, f.child.size)
 			for j := range x.Len() {
 				if err = f.child.write(list.Struct(j), x.Index(j), start+j*stride); err != nil {
 					return err
@@ -306,7 +305,7 @@ func (c *recordCodec) read(s capnp.Struct, v reflect.Value, block *listText) err
 				items := reflect.MakeSlice(x.Type(), list.Len(), list.Len())
 				text := block
 				if list.Len() > 1 {
-					text = &listText{size: min(128, list.Len()) * 8}
+					text = &listText{size: min(512, list.Len()) * 32}
 				}
 				for j := range list.Len() {
 					if err = f.child.read(list.Struct(j), items.Index(j), text); err != nil {
@@ -318,6 +317,15 @@ func (c *recordCodec) read(s capnp.Struct, v reflect.Value, block *listText) err
 		}
 	}
 	return nil
+}
+
+func structPointers(s capnp.Struct) int {
+	return len(s.Segment().Data()) - int(s.Size().PointerCount)*8
+}
+
+func listPointers(list capnp.List, size capnp.ObjectSize) (int, int) {
+	stride := int(size.DataSize) + int(size.PointerCount)*8
+	return len(list.Segment().Data()) - stride*list.Len() + int(size.DataSize), stride
 }
 
 func writeRecordText(s capnp.Struct, pointerBase int, i uint16, text string) error {

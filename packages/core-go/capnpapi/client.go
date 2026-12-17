@@ -388,7 +388,9 @@ func (s *clientEventSink) deliver(occ proto.Occurrence, block *listText) error {
 	} else {
 		raw, _ := occ.Data()
 		if len(raw) > 0 {
-			_ = json.Unmarshal(raw, &data)
+			var decoded any
+			_ = json.Unmarshal(raw, &decoded)
+			data = decoded
 		}
 	}
 	cursor, _ := occ.CursorBytes()
