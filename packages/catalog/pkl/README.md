@@ -12,8 +12,6 @@ Set `scopes { "admin" }` and use `access = "admin"` for protected operations. Se
 
 ## Example
 
-<!-- x-release-please-start-version -->
-
 ```pkl
 amends "package://pkg.pkl-lang.org/github.com/Hebilicious/acidcat/acid-cat-catalog@0.10.0#/Catalog.pkl"
 
@@ -39,8 +37,6 @@ events {
   }
 }
 ```
-
-<!-- x-release-please-end -->
 
 Render it and format it:
 

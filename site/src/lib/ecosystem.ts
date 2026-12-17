@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { readKazixPackages, readPackageVersion } from "./packages.ts";
 
 export type Install =
   | { readonly kind: "node"; readonly packages: readonly string[]; readonly dev: boolean }
@@ -203,13 +203,10 @@ export const repositoryRoot = join(process.cwd(), "..");
 
 export const githubBlob = "https://github.com/Hebilicious/acidcat/blob/main";
 
-const isVersions = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
 export const releasedVersion = async (directory: string, repository = repositoryRoot): Promise<string> => {
-  const manifest: unknown = JSON.parse(await readFile(join(repository, ".release-please-manifest.json"), "utf8"));
-  const version = isVersions(manifest) ? manifest[directory] : undefined;
-  if (typeof version !== "string") throw new Error(`.release-please-manifest.json has no version for ${directory}. Add the package to release-please, or change site/src/lib/ecosystem.ts.`);
-  return version;
+  const entry = readKazixPackages(repository).find((pkg) => pkg.directory === directory);
+  if (entry === undefined) throw new Error(`kazix.pkl has no package for ${directory}. Add the package to kazix.pkl, or change site/src/lib/ecosystem.ts.`);
+  return readPackageVersion(repository, entry.directory, entry.registry);
 };
 
 export const installCode = async (install: Install & { readonly kind: "code" }, directory: string, repository = repositoryRoot): Promise<string> =>

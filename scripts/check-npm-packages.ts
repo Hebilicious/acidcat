@@ -1,22 +1,25 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { bundledWorkspacePackageNames, dependencies, npmPackages, objectArrayMember, parseObject, publishedDependencies, root } from "./npm-packages.ts";
+import { loadConfig } from "@kazix/core/node";
+
+import { bundledWorkspacePackageNames, dependencies, npmPackages, parseObject, publishedDependencies, root } from "./npm-packages.ts";
 
 const isPrivate = (directory: string, name: string) => {
   const file = path.join(root, directory, "node_modules", name, "package.json");
   return parseObject(readFileSync(file, "utf-8"), file).private === true;
 };
 
-const releaseConfig = parseObject(readFileSync(path.join(root, "release-please-config.json"), "utf-8"), "release-please-config.json");
-const npmGroup = objectArrayMember(releaseConfig, "plugins", "release-please-config.json").find(
-  (plugin) => plugin.type === "linked-versions" && plugin.groupName === "npm",
-);
-const linked = new Set(Array.isArray(npmGroup?.components) ? npmGroup.components : []);
+const npmGroup = loadConfig(root).groups["npm"];
+if (npmGroup === undefined) throw new Error('kazix.pkl has no groups["npm"].');
+const linked = new Set(npmGroup.packages);
 
 const problems: string[] = [];
 const published = new Set<string>();
 for (const npmPackage of npmPackages) {
+  if (!linked.has(npmPackage.name)) {
+    problems.push(`${npmPackage.name} is not listed in groups["npm"].packages of kazix.pkl`);
+  }
   const file = path.join(npmPackage.directory, "package.json");
   const manifest = parseObject(readFileSync(path.join(root, file), "utf-8"), file);
   for (const member of publishedDependencies) {
@@ -32,7 +35,7 @@ for (const npmPackage of npmPackages) {
   for (const [name, version] of Object.entries(dependencies(manifest, "devDependencies", file))) {
     if (!version.startsWith("workspace:") || !bundledWorkspacePackageNames.has(name) || linked.has(name)) continue;
     problems.push(
-      `${npmPackage.name} bundles ${name}, which the npm group of linked-versions in release-please-config.json does not list: a change to ${name} alone would release no npm package`,
+      `${npmPackage.name} bundles ${name}, which groups["npm"].packages in kazix.pkl does not list: a change to ${name} alone would release no npm package`,
     );
   }
   if (manifest.bin === undefined && manifest.sideEffects !== false) {

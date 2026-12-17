@@ -78,17 +78,28 @@ tasks:
     options:
       cache: false
 
-  commit-message:
-    description: "Test the check that release-please can parse a squash commit."
-    command: "node"
-    args: ["--test", "scripts/commit-message.test.ts"]
-    inputs: ["scripts/commit-message.ts", "scripts/commit-message.test.ts"]
+  kazix:
+    description: "Verify kazix.pkl and check that all configured version files agree."
+    command: "kazix"
+    args: ["versions", "check"]
+    toolchains: ["system"]
+    inputs:
+      - "kazix.pkl"
+      - "packages/**/package.json"
+      - "packages/**/Cargo.toml"
+      - "packages/**/Cargo.lock"
+      - "packages/**/pyproject.toml"
+      - "packages/catalog/pkl/version.txt"
+      - "packages/catalog/pkl/README.md"
+      - "examples/aircon/**/Cargo.lock"
+      - "packages/core-suite/test/rust-harness/Cargo.lock"
+      - "explore/Cargo.lock"
 
   npm-packages:
-    description: "Check that the npm packages are in publishing order: each package after the workspace packages that it depends on. A private workspace package that a package bundles is a devDependency and is in the npm group of release-please. Each library has `\"sideEffects\": false`."
+    description: "Check that the npm packages are in publishing order: each package after the workspace packages that it depends on. A private workspace package that a package bundles is a devDependency and is in the npm group of kazix.pkl. Each library has `\"sideEffects\": false`."
     command: "node"
     args: ["scripts/check-npm-packages.ts"]
-    inputs: ["scripts/npm-packages.ts", "scripts/check-npm-packages.ts", "packages/**/package.json", "release-please-config.json"]
+    inputs: ["scripts/npm-packages.ts", "scripts/check-npm-packages.ts", "packages/**/package.json", "kazix.pkl"]
 
   npm-bundles:
     description: "Bundle each entry of the npm libraries for the browser with esbuild, from its build. It fails when an entry that is not a Node.js entry (`./node`, `./Node…`) does not bundle, bundles a package that runs only in Node.js, or bundles the YAML parser outside the skill entries."
@@ -140,4 +151,4 @@ tasks:
   verify:
     description: "Every check: the catalogs, the lint, the conflict markers, the toolchain, every catalog library, and every core."
     command: "noop"
-    deps: ["check", "lint", "benchmarks:typecheck", "benchmarks:cores", "conflict-markers", "commit-message", "npm-packages", "npm-bundles", "npm-install", "go-modules", "typecheck", "ci-verify", "model:check", "model:lifecycle", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "capnp-ts:test", "capnp-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-suite:test", "core-suite:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:test-browsers", "site:gpu-parity", "site:typecheck"]
+    deps: ["check", "lint", "benchmarks:typecheck", "benchmarks:cores", "conflict-markers", "kazix", "npm-packages", "npm-bundles", "npm-install", "go-modules", "typecheck", "ci-verify", "model:check", "model:lifecycle", "model:typecheck", "#npm-package:build", "spec-ts:test", "spec-ts:typecheck", "capnp-ts:test", "capnp-ts:typecheck", "shared-ts:test", "shared-ts:typecheck", "mcp-handshake:test", "mcp-handshake:typecheck", "cli:test", "cli:typecheck", "core-suite:test", "core-suite:typecheck", "core-effect:test", "core-effect:test-webmcp", "core-effect:typecheck", "core-ts:test", "core-ts:test-webmcp", "core-ts:typecheck", "example-aircon:test", "example-aircon:test-webmcp", "example-aircon:check-generated", "example-aircon:typecheck", "catalog-typescript:test", "catalog-typescript:typecheck", "catalog-python:test", "catalog-python:package", "catalog-go:test", "catalog-rust:test", "catalog-rust:package", "core-rust:test", "core-rust:wasm", "core-rust:package", "core-go:test", "catalog-pkl:test", "site:test", "site:test-browsers", "site:gpu-parity", "site:typecheck"]

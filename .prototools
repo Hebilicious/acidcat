@@ -2,6 +2,7 @@ moon = "2.5.6"
 node = "26.10.0"
 pnpm = "12.8.1"
 pkl = "0.32.1"
+kazix = "0.6.0"
 python = "3.14.0"
 go = "1.27.2"
 rust = "1.99.0"
@@ -13,6 +14,7 @@ components = ["rustfmt"]
 
 [plugins.tools]
 pkl = "https://raw.githubusercontent.com/milesj/proto-plugins/refs/heads/master/pkl.toml"
+kazix = "https://raw.githubusercontent.com/Hebilicious/kazix/main/proto/kazix.toml"
 
 [settings]
 detect-strategy = "prefer-prototools"

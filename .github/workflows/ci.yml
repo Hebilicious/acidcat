@@ -67,10 +67,10 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-ci
         with:
-          tools: "pkl rust go"
-          cache-key: pkl-rust-go
+          tools: "pkl kazix rust go"
+          cache-key: pkl-kazix-rust-go
           save-pnpm-store: "true"
-      - run: moon run check lint conflict-markers commit-message npm-packages go-modules typecheck ci-verify benchmarks:typecheck
+      - run: moon run check lint conflict-markers kazix npm-packages go-modules typecheck ci-verify benchmarks:typecheck
 
   npm:
     name: TS libraries & npm packaging
