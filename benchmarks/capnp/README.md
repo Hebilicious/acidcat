@@ -2,6 +2,55 @@
 
 The [catalog](parcel.acidcat.json) describes a synthetic sorting hub. The sorter status has 17 feature flags, four enums, belt and scale readings, parcel dimensions and a weight range. The routing request includes a shipment and its destination. Each tracking update has a scan number and optional departure, delivery and error fields.
 
+## Summary: Go Cap'n Proto vs Connect (TLS 1.3)
+
+All measurements run on one Linux host pinned to four distinct performance cores (`taskset -c 1,3,6,8`, `GOMAXPROCS=4`) over persistent TLS 1.3 (except `cold`, which opens and closes a fresh TLS 1.3 connection for each call). Gate authenticates once per session. Connect checks the bearer on each request (`Connect`) or once on a dedicated connection (`ConnectSession`). Both peers validate inputs and outputs and keep cancellation, deadlines and individual event delivery.
+
+The tables below show five-round medians from [Go stream pipeline](pipeline.md) ([uncompressed](rpc-pipeline-uncomp.jsonl), [compressed](rpc-pipeline-comp.jsonl)). The `Delivery` and `DeliveryTyped` entries run the exact Cap'n Proto runtime optimizations now vendored internally in [`packages/core-go/capnpapi/internal/capnp`](../../packages/core-go/capnpapi/internal/capnp/README.md) as the default `capnpapi` implementation. Each AcidCat row compares against the fastest Connect control for that compression configuration (with both default Zstandard and `RawLitZstd` shown on compressed `stream32`).
+
+### Uncompressed workloads
+
+| Workload | AcidCat Go | Best Connect control | Throughput | CPU / op | Heap / op | Allocs / op | Wire bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `small` (1 record) | **23,905/s** | 13,442/s (`ConnectSession`) | **+78%** | 52 vs 93 µs (**−44%**) | 7.8 vs 16.1 KB (**−52%**) | 112 vs 164 | 615 vs 573 B |
+| `list` (64 records) | **13,145/s** | 8,225/s (`Connect`) | **+60%** | 92 vs 165 µs (**−44%**) | 30.9 vs 42.8 KB (**−28%**) | 112 vs 491 (**4.4× less**) | 10,690 vs 8,053 B |
+| `large` (1,024 records) | **2,186/s** | 1,538/s (`ConnectSession`) | **+42%** | 551 vs 898 µs (**−39%**) | 339 vs 405 KB (**−16%**) | 115 vs 5,309 (**46.2× less**) | 172,653 vs 121,013 B |
+| `cold` (fresh TLS 1.3) | **617/s** | 605/s (`Connect`) | **+2%** | 1,807 vs 1,871 µs (**−3%**) | 155 vs 170 KB (**−9%**) | 1,329 vs 1,217 | 6,160 vs 5,998 B |
+| `stream1` (256 single events) | **998/s** | 664/s (`Connect`) | **+50%** | 2,199 vs 2,403 µs (**−8%**) | 470 vs 171 KB | 11,354 vs 4,284 | 129,590 vs 68,406 B |
+| `stream32` (256 events, batch ≤ 32) | **3,120/s** | 2,573/s (`Connect`) | **+21%** | 528 vs 693 µs (**−24%**) | 94.9 vs 147 KB (**−35%**) | 639 vs 2,880 (**4.5× less**) | 79,326 vs 47,424 B |
+
+### Compressed workloads (Zstandard `SpeedDefault`)
+
+Connect includes default Zstandard (`ConnectZstd` / `ConnectSessionZstd`) and Zstandard with `WithNoEntropyCompression(true)` (`RawLitZstd`) to match AcidCat's short-frame literal setting.
+
+| Workload | AcidCat Zstd | Best Connect control | Throughput | CPU / op | Heap / op | Allocs / op | Wire bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `list` (64 records) | **12,166/s** | 8,581/s (`ConnectRawLitZstd`) | **+42%** | 101 vs 145 µs (**−30%**) | 29.9 vs 47.9 KB (**1.6× less**) | 111 vs 492 (**4.4× less**) | **795** vs 906 B (**−12%**) |
+| `large` (1,024 records) | **1,881/s** | 1,589/s (`ConnectSessionRawLitZstd`) | **+18%** | 584 vs 754 µs (**−23%**) | 318 vs 514 KB (**1.6× less**) | 114 vs 5,303 (**46.5× less**) | **1,325** vs 4,888 B (**3.7× less**) |
+| `limited` (64 records, 20 Mbit/s) | **2,973/s** | 2,609/s (`ConnectSessionZstd`) | **+14%** | 149 vs 215 µs (**−31%**) | 33.0 vs 54.7 KB (**1.7× less**) | 111 vs 491 (**4.4× less**) | **806** vs 878 B (**−8%**) |
+| `stream32` vs default Zstd | **2,988/s** | 2,681/s (`ConnectSessionZstd`) | **+11%** | 566 vs 660 µs (**−14%**) | **93.0** vs 230 KB (**2.5× less**) | **632** vs 2,859 (**4.5× less**) | 7,708 vs 4,462 B |
+| `stream32` vs `RawLitZstd` | 2,988/s | **3,053/s** (`ConnectRawLitZstd`) | −2% | 566 vs 564 µs (0%) | **93.0** vs 232 KB (**2.5× less**) | **632** vs 2,867 (**4.5× less**) | 7,708 vs 4,658 B |
+
+Tradeoffs: uncompressed Cap'n Proto sends more wire bytes than Protobuf because structs use fixed 64-bit word headers. Both streaming workloads also send more wire bytes than unidirectional HTTP/2 server streams because Cap'n Proto sends per-delivery `Return` acknowledgements and stateless Zstandard frames (`stream1` also allocates more heap per stream than Connect).
+
+## Manual benchmark runs
+
+Timing benchmarks do not run on normal CI pushes or pull requests so CI stays fast. `moon run benchmarks:capnp-test` runs in CI only to check wire sizes, dispatch validation and pipelining correctness.
+
+- **GitHub Actions (manual trigger):** run [`.github/workflows/benchmark-capnp.yml`](../../.github/workflows/benchmark-capnp.yml) with `gh workflow run benchmark-capnp.yml` (optional inputs: `rounds`, `uncompressed_cases`, `compressed_cases`). The workflow writes the summary tables to the GitHub Actions job summary and uploads the raw JSONL files and `summary.md` as an artifact.
+- **Local Linux:** run `moon run benchmarks:capnp-load` (configured in [`benchmarks/moon.yml`](../moon.yml) with `runInCI: false`).
+
+## Upstream Cap'n Proto Go PRs
+
+`packages/core-go/capnpapi` vendors a minimal internal copy of `capnproto.org/go/capnp/v3` (`v3.1.0-alpha.2`, MIT) under [`packages/core-go/capnpapi/internal/capnp`](../../packages/core-go/capnpapi/internal/capnp/README.md) so `packages/core-go` exposes no `capnp` or `rpc` types and ships these four fixes while waiting for upstream review and release:
+
+- [capnproto/go-capnp#667](https://github.com/capnproto/go-capnp/pull/667) — decode single-segment messages with `SingleSegmentArena`
+- [capnproto/go-capnp#668](https://github.com/capnproto/go-capnp/pull/668) — set `Return.noFinishNeeded` on empty capability-free returns
+- [capnproto/go-capnp#669](https://github.com/capnproto/go-capnp/pull/669) — coalesce queued writes via optional `writeGroup` transport
+- [capnproto/go-capnp#670](https://github.com/capnproto/go-capnp/pull/670) — avoid per-call goroutines in `SendStreamCall`
+
+## Detailed reports
+
 See [RPC under load](load.md) for concurrency, network limits, cancellation and matched streaming. See [unpacked RPC](segments.md) for the single-segment comparison and bandwidth limit. See [typed echo](crosscore/README.md) for the four-core comparison.
 See [Go event payloads](events.md) for typed and map clients with the same event stream.
 See [Go record text encoding](records.md) for concurrent calls and large responses.

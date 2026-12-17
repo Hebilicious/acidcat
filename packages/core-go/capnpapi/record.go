@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
-	capnp "capnproto.org/go/capnp/v3"
+	capnp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp"
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/record"
 )
 

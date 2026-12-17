@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	capnp "capnproto.org/go/capnp/v3"
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	capnp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp"
 )
 
 func TestFlatBatchBudget(t *testing.T) {

@@ -1,0 +1,87 @@
+name: Cap'n Proto Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "Shuffled rounds per workload"
+        default: "5"
+      uncompressed_cases:
+        description: "Space-separated uncompressed cases (empty to skip)"
+        default: "small list large cold stream1 stream32"
+      compressed_cases:
+        description: "Space-separated compressed cases (empty to skip)"
+        default: "list limited large stream32"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-capnp-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: Measure Go Cap'n Proto vs Connect
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
+        with:
+          auto-install: true
+
+      - name: Enable unprivileged network namespaces for netem
+        run: |
+          if ! unshare -Urn true 2>/dev/null; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Build benchmark test binary
+        run: |
+          mkdir -p .tmp/bench
+          go -C benchmarks/capnp test -c -o "$PWD/.tmp/bench/capnp.test" .
+
+      - name: Run uncompressed workloads
+        if: ${{ inputs.uncompressed_cases != '' }}
+        env:
+          ROUNDS: ${{ inputs.rounds || '5' }}
+          CASES: ${{ inputs.uncompressed_cases }}
+        run: |
+          # shellcheck disable=SC2086
+          python3 benchmarks/capnp/load.py "$PWD/.tmp/bench/capnp.test" --rounds "$ROUNDS" --cases $CASES > .tmp/bench/uncompressed.jsonl
+
+      - name: Run compressed workloads
+        if: ${{ inputs.compressed_cases != '' }}
+        env:
+          ROUNDS: ${{ inputs.rounds || '5' }}
+          CASES: ${{ inputs.compressed_cases }}
+        run: |
+          # shellcheck disable=SC2086
+          python3 benchmarks/capnp/load.py "$PWD/.tmp/bench/capnp.test" --compression --rounds "$ROUNDS" --cases $CASES > .tmp/bench/compressed.jsonl
+
+      - name: Write summary
+        run: |
+          {
+            echo "# Go Cap'n Proto vs Connect (${GITHUB_SHA::8})"
+            echo
+            if [ -f .tmp/bench/uncompressed.jsonl ]; then
+              echo "## Uncompressed"
+              echo
+              python3 benchmarks/capnp/load.py --summary .tmp/bench/uncompressed.jsonl
+              echo
+            fi
+            if [ -f .tmp/bench/compressed.jsonl ]; then
+              echo "## Compressed"
+              echo
+              python3 benchmarks/capnp/load.py --summary .tmp/bench/compressed.jsonl
+            fi
+          } | tee .tmp/bench/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capnp-benchmark-results
+          path: |
+            .tmp/bench/*.jsonl
+            .tmp/bench/summary.md

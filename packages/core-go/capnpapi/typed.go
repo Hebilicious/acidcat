@@ -11,9 +11,9 @@ import (
 	"sync"
 	"unsafe"
 
-	capnp "capnproto.org/go/capnp/v3"
-	"capnproto.org/go/capnp/v3/server"
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	capnp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/server"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/proto"
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/record"

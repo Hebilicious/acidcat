@@ -8,8 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	capnp "capnproto.org/go/capnp/v3"
-	"capnproto.org/go/capnp/v3/rpc"
+	capnp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/rpc"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/proto"
@@ -38,7 +38,11 @@ type Client struct {
 	invoking  atomic.Int64
 }
 
-func NewClient(tr rpc.Transport, opts DialOptions) *Client {
+func NewClient(conn io.ReadWriteCloser, opts DialOptions) *Client {
+	return newClient(newStreamTransport(conn, opts.Limits, opts.Packed, opts.Zstd), opts)
+}
+
+func newClient(tr rpc.Transport, opts DialOptions) *Client {
 	chunkBytes := opts.ChunkBytes
 	if chunkBytes <= 0 {
 		chunkBytes = facts.CapnpAttachmentChunkBytesDefault

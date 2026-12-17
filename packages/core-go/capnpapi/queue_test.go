@@ -2,11 +2,12 @@ package capnpapi
 
 import (
 	"context"
+	"net"
 	"reflect"
 	"testing"
 	"testing/synctest"
 
-	capnp "capnproto.org/go/capnp/v3"
+	capnp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/proto"
@@ -146,4 +147,31 @@ func TestQueuedDeliveryKeepsTerminalOrder(t *testing.T) {
 			t.Fatalf("lost terminal failure: %v", err)
 		}
 	})
+}
+
+func TestNewClientReadWriteCloser(t *testing.T) {
+	app, err := acidcat.NewApp[struct{}]().Title("Pipe").Target("api", "capnp").Capability(
+		acidcat.NewCapability[struct{}, acidcat.NoInput, map[string]any, acidcat.NoFailure]("pipe.ping", "Ping the pipe.").Audience("api").Run(func(_ context.Context, _ acidcat.NoInput, _ *acidcat.Call[struct{}, acidcat.NoFailure]) (map[string]any, error) {
+			return map[string]any{"ok": true}, nil
+		}),
+	).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(app, ServerOptions[struct{}]{Mode: ModeDirect})
+	a, b := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.serveTransport(newStreamTransport(b, srv.options.Limits, false, false))
+	}()
+	client := NewClient(a, DialOptions{Mode: ModeDirect})
+	out := client.Invoke(t.Context(), "pipe.ping", map[string]any{})
+	if out.Kind != acidcat.OutcomeValue {
+		t.Fatalf("unexpected outcome: %+v", out)
+	}
+	if err := client.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	<-done
 }
