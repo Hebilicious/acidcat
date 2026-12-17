@@ -418,7 +418,7 @@ func TestVerdictModel(t *testing.T) {
 				}
 				return verdict.Positive(testTick{N: 1})
 			})
-		out, _, defect := check.run(t.Context(), nil, struct{}{}, "app", nil, nil)
+		out, _, defect := check.run(t.Context(), nil, struct{}{}, "app", nil, nil, nil)
 		if defect != nil || out.Kind != OutcomeValue || out.Negative != item.Negative {
 			t.Fatalf("unexpected outcome for %+v: %+v, %v", item, out, defect)
 		}
@@ -471,5 +471,51 @@ func TestInputPropertyAudienceModel(t *testing.T) {
 			}
 		}
 		session.Close()
+	}
+}
+
+func TestNestedResultValidation(t *testing.T) {
+	type leg struct {
+		Kind string   `json:"kind" acidcat:"enum=air|rail"`
+		Stop testTick `json:"stop"`
+	}
+	type trip struct {
+		Legs []leg `json:"legs"`
+	}
+	schema, defs := SchemaOf[trip]()
+	schema["additionalProperties"] = false
+	items := schema["properties"].(map[string]any)["legs"].(map[string]any)
+	items["minItems"] = 1
+	items["maxItems"] = 2
+	for _, fallback := range []bool{false, true} {
+		if fallback {
+			items["uniqueItems"] = true
+		}
+		v, err := buildValidator(schema, defs, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (v.accept == nil) != fallback {
+			t.Fatalf("wrong validation path: %v", schema)
+		}
+		for _, raw := range []string{
+			`{"legs":[{"kind":"air","stop":{"n":1}}]}`,
+			`{"legs":[{"kind":"rail","stop":{"n":1}},{"kind":"rail","stop":{"n":1}}]}`,
+			`{"legs":[{"kind":"rail","stop":{"n":1}},{"kind":"bad","stop":{"n":1}}]}`,
+			`{"legs":[{"kind":"air","stop":{"n":0.5}}]}`,
+			`{"legs":[{"kind":"air","stop":{}}]}`,
+			`{"legs":[null]}`, `{"legs":null}`, `{"legs":[]}`, `{}`,
+			`{"legs":[{"kind":"air","stop":{"n":1}}],"extra":true}`,
+			`{"legs":[{"kind":"air","stop":{"n":1}},{"kind":"rail","stop":{"n":2}},{"kind":"air","stop":{"n":3}}]}`,
+		} {
+			var value any
+			if err := json.Unmarshal([]byte(raw), &value); err != nil {
+				t.Fatal(err)
+			}
+			want := v.compiled.Validate(value) == nil
+			if (v.Issues(value) == "") != want || v.accept != nil && v.accept(reflect.ValueOf(value)) != want {
+				t.Fatalf("validation disagrees for %s", raw)
+			}
+		}
 	}
 }

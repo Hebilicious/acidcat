@@ -172,7 +172,7 @@ export function capnpServerOptions<Context>(
 
   return {
     mode,
-    service: bindService(options),
+    service: bindService(options, app.capabilities),
     limits: options.limits,
     bufferLimit: options.bufferLimit,
     authTimeoutMs: options.authTimeoutMs,

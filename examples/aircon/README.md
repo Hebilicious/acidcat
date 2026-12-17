@@ -65,7 +65,7 @@ pnpm exec acid-cat generate catalog/aircon.acidcat.json --core go --out core-go/
 pnpm exec acid-cat generate catalog/aircon.acidcat.json --capnp --out catalog/aircon.capnp --bindings catalog/aircon.bindings.json
 ```
 
-Install the Cap'n Proto compiler for the last command. The four programs use the same [bindings](catalog/aircon.bindings.json) in their tests. The [TypeScript test](test/core-ts.test.ts) passes the bearer to Gate. Calls and events on `ApiService` share the resulting session. On a trusted connection, both peers can also use direct mode. The generated service can return an outcome in one RPC when the caller does not need graceful cancellation. A typed sink can receive up to 32 queued events in order.
+Install the Cap'n Proto compiler for the last command. The four programs use the same [bindings](catalog/aircon.bindings.json) in their tests. The [TypeScript test](test/core-ts.test.ts) passes the bearer to Gate. Calls and events on `ApiService` share the resulting session. The [Go test](core-go/main_test.go) reads the full status into `catalog.Status` with `InvokeInto`. On a trusted connection, both peers can also use direct mode. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. A typed sink can receive up to 32 queued events in order.
 
 ```ts
 import bindings from "./catalog/aircon.bindings.json" with { type: "json" };

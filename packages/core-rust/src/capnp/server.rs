@@ -312,11 +312,19 @@ impl<C: Send + Sync + 'static> gate::Server for GateServer<C> {
         };
 
         let state = open_session_state(&self.inner, ctx, Some(&req));
-        let session_client: session::Client =
-            SessionServer { state }.service(&self.inner.options.bindings);
         let mut r = results.get();
+        if let Some(bindings) = &self.inner.options.bindings {
+            let ids: Vec<_> = bindings
+                .service
+                .methods
+                .iter()
+                .filter(|m| m.kind == "invoke" && state.session.can_drop_call(&m.id))
+                .map(|m| m.id.as_str())
+                .collect();
+            r.set_cancellable_invokes(ids.as_slice())?;
+        }
         r.set_refused(false);
-        r.set_session(session_client);
+        r.set_session(SessionServer { state }.service(&self.inner.options.bindings));
         Ok(())
     }
 }

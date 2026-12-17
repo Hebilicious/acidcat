@@ -1,4 +1,4 @@
-import { utils } from "capnp-es";
+import { TextList, utils } from "capnp-es";
 import { Exception_Type } from "capnp-es/capnp/rpc";
 import {
   CallFailureError,
@@ -168,6 +168,7 @@ export class CapnpClient implements AsyncDisposable {
   private readonly chunkBytes: number;
   private closed = false;
   private readonly service: BoundService;
+  private readonly cancellableInvokes = new Set<string>();
 
   constructor(transport: CapnpConnectionTransport, options: CapnpClientOptions = {}) {
     try {
@@ -207,6 +208,10 @@ export class CapnpClient implements AsyncDisposable {
               refused: true as const,
               refusal: { status: utils.getUint16(0, ref), message: utils.getText(0, ref) },
             };
+          }
+          if (this.service && utils.getSize(r).pointerLength > 2) {
+            const ids = utils.getList(2, TextList, r);
+            for (const id of ids) this.cancellableInvokes.add(id);
           }
           return { refused: false as const };
         } finally {
@@ -307,11 +312,25 @@ export class CapnpClient implements AsyncDisposable {
 
   async invoke(id: string, input: unknown = {}, signal?: AbortSignal): Promise<Outcome<unknown, unknown>> {
     if (signal?.aborted) return callFailure("cancelled", "Call cancelled.");
-    if (signal === undefined && this.service) {
+    if (this.service && (signal === undefined || this.cancellableInvokes.has(id))) {
       const bound = this.service.find("invoke", id);
       if (bound) {
         try {
-          return callOutcome(this.sessionRef.call(this.service.id, bound.method.ordinal, (root) => bound.initParams(root, input)), bound);
+          const question = this.sessionRef.call(this.service.id, bound.method.ordinal, (root) => bound.initParams(root, input));
+          const outcome = callOutcome(question, bound);
+          if (!signal) return outcome;
+          const cancelled = Promise.withResolvers<CallFailure>();
+          const onAbort = () => {
+            question.cancel();
+            cancelled.resolve(callFailure("cancelled", "Call cancelled."));
+          };
+          if (signal.aborted) onAbort();
+          else signal.addEventListener("abort", onAbort, { once: true });
+          try {
+            return await Promise.race([outcome, cancelled.promise]);
+          } finally {
+            signal.removeEventListener("abort", onAbort);
+          }
         } catch {
           return callFailure("invalid-input", "Invalid typed input.");
         }

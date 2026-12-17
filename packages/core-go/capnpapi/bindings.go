@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	capnp "capnproto.org/go/capnp/v3"
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
@@ -16,6 +17,7 @@ import (
 )
 
 type Bindings struct {
+	codecs  sync.Map
 	target  string
 	handle  uint64
 	methods []boundMethod

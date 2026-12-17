@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 
 	capnp "capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/server"
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/proto"
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/record"
 )
 
 func rebind(id uint64, methods []server.Method, handler server.Shutdowner) capnp.Client {
@@ -40,10 +42,10 @@ func (h *sessionHandler[C]) service(b *Bindings) proto.Session {
 				}
 				return m.writeOutcome(result, acidcat.ValueOutcome(value))
 			case "call":
-				input, cf := m.input(c.Args())
+				input, cf := m.callInput(c.Args(), h.session.InputType(m.ID))
 				return h.startCall(proto.Session_startCall{Call: c}, m.ID, input, cf, m)
 			case "invoke":
-				input, cf := m.input(c.Args())
+				input, cf := m.callInput(c.Args(), h.session.InputType(m.ID))
 				c.Go()
 				result, err := c.AllocResults(capnp.ObjectSize{DataSize: 8, PointerCount: 1})
 				if err != nil {
@@ -93,10 +95,29 @@ func (m *boundMethod) input(s capnp.Struct) (any, *acidcat.CallFailure) {
 	return v, nil
 }
 
+func (m *boundMethod) callInput(s capnp.Struct, t reflect.Type) (any, *acidcat.CallFailure) {
+	if c := m.codec(m.Input, t); c != nil {
+		v := reflect.New(t).Elem()
+		if err := c.readPointer(s, v); err != nil {
+			return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error())
+		}
+		return record.Call{Input: v.Interface(), Typed: true, Supports: m.supportsResult}, nil
+	}
+	v, cf := m.input(s)
+	return record.Call{Input: v, Supports: m.supportsResult}, cf
+}
+
 func (m *boundMethod) writeOutcome(result capnp.Struct, o acidcat.Outcome) error {
 	var obj map[string]any
 	switch o.Kind {
 	case acidcat.OutcomeValue:
+		if codec := m.resultCodec(reflect.TypeOf(o.Value)); codec != nil {
+			if err := codec.writeResult(result, m.types[m.Result].size(), reflect.ValueOf(o.Value)); err == nil {
+				return nil
+			}
+			obj = map[string]any{"callFailure": acidcat.NewCallFailure(acidcat.KindInternal, "Invalid typed outcome.")}
+			break
+		}
 		obj = map[string]any{"value": o.Value}
 	case acidcat.OutcomeFailure:
 		obj = map[string]any{"failure": o.Failure}
@@ -110,7 +131,21 @@ func (m *boundMethod) writeOutcome(result capnp.Struct, o acidcat.Outcome) error
 	return nil
 }
 
-func (m *boundMethod) readOutcome(result capnp.Struct) acidcat.Outcome {
+func (m *boundMethod) readOutcome(result capnp.Struct, dst any) acidcat.Outcome {
+	if dst != nil {
+		target := reflect.ValueOf(dst).Elem()
+		if c := m.resultCodec(target.Type()); c != nil {
+			p, err := result.Ptr(0)
+			if err == nil && p.Struct().IsValid() && p.Struct().Uint16(0) == 0 {
+				value := reflect.New(target.Type()).Elem()
+				if err = c.readPointer(p.Struct(), value); err != nil {
+					return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+				}
+				target.Set(value)
+				return acidcat.Outcome{Kind: acidcat.OutcomeValue, Value: dst, Negative: result.Bit(0)}
+			}
+		}
+	}
 	v, err := m.readField(result, field{Type: m.Result})
 	if err == nil {
 		obj, _ := v.(map[string]any)
@@ -131,7 +166,8 @@ func (m *boundMethod) send(ctx context.Context, client capnp.Client, input any, 
 	if input == nil {
 		input = map[string]any{}
 	}
-	if _, ok := input.(map[string]any); !ok {
+	codec := m.codec(m.Input, reflect.TypeOf(input))
+	if _, ok := input.(map[string]any); !ok && codec == nil {
 		raw, err := json.Marshal(input)
 		if err != nil {
 			return nil, nil, err
@@ -149,7 +185,11 @@ func (m *boundMethod) send(ctx context.Context, client capnp.Client, input any, 
 	var encodeErr error
 	ans, release := client.SendCall(ctx, capnp.Send{Method: m.method, ArgsSize: size, PlaceArgs: func(s capnp.Struct) error {
 		if m.Input != "" {
-			encodeErr = m.writeField(s, field{Type: m.Input, Key: "input"}, input)
+			if codec != nil {
+				encodeErr = codec.writePointer(s, 0, reflect.ValueOf(input))
+			} else {
+				encodeErr = m.writeField(s, field{Type: m.Input, Key: "input"}, input)
+			}
 			if encodeErr != nil {
 				return encodeErr
 			}
@@ -219,11 +259,11 @@ func (c *Client) typedState(ctx context.Context, id string) (any, *acidcat.CallF
 	if m == nil {
 		return nil, acidcat.NewCallFailure(acidcat.KindUnknownCapability, "Unknown state.")
 	}
-	out := c.invokeTyped(ctx, m, nil)
+	out := c.invokeTyped(ctx, m, nil, nil)
 	return out.Value, out.CallFailure
 }
 
-func (c *Client) invokeTyped(ctx context.Context, m *boundMethod, input any) acidcat.Outcome {
+func (c *Client) invokeTyped(ctx context.Context, m *boundMethod, input, dst any) acidcat.Outcome {
 	ans, release, err := m.send(ctx, capnp.Client(c.session), input, nil)
 	if err != nil {
 		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error()))
@@ -231,9 +271,12 @@ func (c *Client) invokeTyped(ctx context.Context, m *boundMethod, input any) aci
 	defer release()
 	res, err := ans.Struct()
 	if err != nil {
+		if ctx.Err() != nil {
+			return acidcat.CallFailureOutcome(acidcat.CancelledCallFailure())
+		}
 		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindUnavailable, err.Error()))
 	}
-	return m.readOutcome(res)
+	return m.readOutcome(res, dst)
 }
 
 func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {

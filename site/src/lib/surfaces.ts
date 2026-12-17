@@ -67,7 +67,7 @@ export const surfaces: readonly Surface[] = [
     output: 'startCall("aircon.power.set", input)',
     name: "Cap'n Proto",
     who: "RPC clients",
-    text: "Gate authenticates one session for generic and typed calls. Typed services can return the outcome directly or batch queued events. A client can send wait() before the server returns the call handle, so one round trip gives the outcome.",
+    text: "Gate authenticates one session for generic and typed calls. Gate lists typed calls that can use one RPC with a deadline. A call that can finish after cancellation uses a handle to deliver its final outcome.",
     language: "typescript",
     code: 'call = session.startCall(\n  "aircon.power.set",\n  { on: true }\n)\noutcome = call.wait()',
     spec: "spec/surfaces/capnp.md",

@@ -1,4 +1,4 @@
-import { Pointer, utils } from "capnp-es";
+import { Pointer, TextList, utils } from "capnp-es";
 import { Exception_Type } from "capnp-es/capnp/rpc";
 import {
   ATTACHMENT_MAX_BYTES_DEFAULT,
@@ -1083,6 +1083,11 @@ export function serveCapnpConnection(
             const refusal = initChildStruct(res, 1, SIZE.AuthRefusal);
             utils.setUint16(0, 0, refusal);
             utils.setText(0, "", refusal);
+            const ids = options.service?.cancellableInvokes;
+            if (ids?.length) {
+              const list = utils.initList(2, TextList, ids.length, res);
+              ids.forEach((id, i) => list.set(i, id));
+            }
           },
         };
       },

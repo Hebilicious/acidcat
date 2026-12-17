@@ -368,13 +368,24 @@ export class BoundMethod {
   }
 }
 
-export function bindService(options: BindingOptions) {
+interface ServiceCapability {
+  readonly id: string;
+  readonly audience: readonly string[];
+  readonly finishAfterCancel?: boolean | undefined;
+  readonly forwardedTo?: unknown;
+}
+
+export function bindService(options: BindingOptions, capabilities: readonly ServiceCapability[] = []) {
   const { bindings, target = "api" } = options;
   if (bindings === undefined) return undefined;
   const service = required(bindings.services[target], target);
   const methods = service.methods.map((method) => new BoundMethod(bindings, method));
+  const ordinary = new Set(capabilities
+    .filter((cap) => cap.audience.includes(target) && cap.forwardedTo === undefined && !cap.finishAfterCancel)
+    .map((cap) => cap.id));
   return {
     id: BigInt(service.id),
+    cancellableInvokes: service.methods.filter((m) => m.kind === "invoke" && ordinary.has(m.id)).map((m) => m.id),
     handle: BigInt(bindings.handle),
     byOrdinal: (ordinal: number) => methods.find((m) => m.method.ordinal === ordinal),
     find: (kind: string, id: string) => methods.find((m) => m.method.kind === kind && m.method.id === id),

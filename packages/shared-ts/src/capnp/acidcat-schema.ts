@@ -80,7 +80,7 @@ export const SIZE = {
   WaitResult: new ObjectSize(8, 1),
   OnePtr: new ObjectSize(0, 1),
   TwoPtrs: new ObjectSize(0, 2),
-  AuthResults: new ObjectSize(8, 2),
+  AuthResults: new ObjectSize(8, 3),
   SubscribeParams: new ObjectSize(16, 4),
   RegisterAttachmentParams: new ObjectSize(0, 3),
   ReadParams: new ObjectSize(8, 0),

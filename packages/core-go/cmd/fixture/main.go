@@ -1504,20 +1504,50 @@ func main() {
 		if mode == capnpapi.ModeGate && !packed && dialOpts.Address != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
+			waitHeld := func(key string, present bool) {
+				for {
+					held := client.Invoke(ctx, "fixture.held", nil)
+					if held.Kind != acidcat.OutcomeValue {
+						panic(fmt.Sprintf("inspect held calls: %+v", held))
+					}
+					if slices.Contains(held.Value.(map[string]any)["keys"].([]any), any(key)) == present {
+						break
+					}
+				}
+			}
+			if dialOpts.Bindings != nil {
+				if status, err := client.Authenticate(ctx); err != nil || status.Refused {
+					panic("typed Gate authentication failed")
+				}
+				for _, id := range []string{"fixture.hold", "fixture.finish"} {
+					key := "go-into-" + id
+					var result keyPayload
+					callCtx, stop := context.WithCancel(ctx)
+					done := make(chan acidcat.Outcome, 1)
+					go func() { done <- client.InvokeInto(callCtx, id, keyPayload{Key: key}, &result) }()
+					waitHeld(key, true)
+					stop()
+					select {
+					case out := <-done:
+						if id == "fixture.hold" {
+							if out.CallFailure == nil || out.CallFailure.Kind != acidcat.KindCancelled {
+								panic(fmt.Sprintf("expected cancelled: %+v", out))
+							}
+						} else if out.Kind != acidcat.OutcomeValue || result.Key != key {
+							panic(fmt.Sprintf("lost final result: %+v", out))
+						}
+					case <-ctx.Done():
+						panic(ctx.Err())
+					}
+					waitHeld(key, false)
+				}
+			}
 			key := "go-client-finish"
 			active, err := client.StartCall("fixture.finish", map[string]any{"key": key})
 			if err != nil {
 				panic(fmt.Errorf("start finish: %w", err))
 			}
-			for {
-				held := client.Invoke(ctx, "fixture.held", nil)
-				if held.Kind != acidcat.OutcomeValue {
-					panic(fmt.Sprintf("wait for finish: %+v", held))
-				}
-				if slices.Contains(held.Value.(map[string]any)["keys"].([]any), any(key)) {
-					break
-				}
-			}
+			waitHeld(key, true)
 			if err := active.Cancel(ctx); err != nil {
 				panic(fmt.Errorf("cancel finish: %w", err))
 			}

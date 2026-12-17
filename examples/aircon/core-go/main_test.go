@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hebilicious/acidcat/examples/aircon/core-go/catalog"
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/cli"
@@ -357,6 +358,11 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied bool) {
 		t.Fatalf("expected power=true occurrence, got ok=%v occ=%+v", ok, occ)
 	}
 
+	var status catalog.Status
+	read := client.InvokeInto(t.Context(), "aircon.status.get", nil, &status)
+	if read.Kind != acidcat.OutcomeValue || status != unit.status.Get() {
+		t.Fatalf("typed status: %+v (%+v)", status, read)
+	}
 	st, cf := client.StateValue(context.Background(), "aircon.status.get")
 	if cf != nil || st.(map[string]any)["power"] != true {
 		t.Fatalf("expected state power=true, got %+v (%v)", st, cf)

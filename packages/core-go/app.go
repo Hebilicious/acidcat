@@ -104,7 +104,7 @@ func (d derivedTypeSlots) mergeInto(merge func(map[string]map[string]any)) {
 	}
 }
 
-type erasedRun[C any] func(ctx context.Context, input any, context C, target string, app *Application[C], attachments *CallAttachments) (outcome Outcome, decodeErr string, defect *Defect)
+type erasedRun[C any] func(ctx context.Context, input any, context C, target string, app *Application[C], attachments *CallAttachments, keep func(any) bool) (outcome Outcome, decodeErr string, defect *Defect)
 
 type erasedSubscribe[C any] func(ctx context.Context, input any, sub *Subscription[C]) (eventSource, *CallFailure)
 
@@ -127,6 +127,7 @@ type CapabilityDefinition[C any] struct {
 	stateSchema           map[string]any
 	stateSource           func(C) stateSource
 	derived               derivedFlags
+	inputType             reflect.Type
 	run                   erasedRun[C]
 	forward               func(C) Provider
 	views                 map[string]OutputView
@@ -336,13 +337,16 @@ func WithStateSource[C, I, O, F, S any](c *Capability[C, I, O, F], source func(C
 func (c *Capability[C, I, O, F]) Run(fn func(ctx context.Context, input I, call *Call[C, F]) (O, error)) *CapabilityDefinition[C] {
 	def := c.def
 	inType := reflect.TypeFor[I]()
+	def.inputType = inType
 	hasNoInput := isNoInputType(inType)
 	hasNoOutput := isNoOutputType(reflect.TypeFor[O]())
 	encodeOutput := jsonConverter[O]()
 
-	def.run = func(ctx context.Context, rawInput any, appCtx C, target string, app *Application[C], attachments *CallAttachments) (Outcome, string, *Defect) {
+	def.run = func(ctx context.Context, rawInput any, appCtx C, target string, app *Application[C], attachments *CallAttachments, keep func(any) bool) (Outcome, string, *Defect) {
 		var typedInput I
-		if !hasNoInput {
+		if value, ok := rawInput.(I); ok && inType.Kind() == reflect.Struct {
+			typedInput = value
+		} else if !hasNoInput {
 			if err := Decode(rawInput, &typedInput); err != nil {
 				return Outcome{}, err.Error(), nil
 			}
@@ -378,6 +382,10 @@ func (c *Capability[C, I, O, F]) Run(fn func(ctx context.Context, input I, call 
 		}
 		result := Outcome{Kind: OutcomeValue, Negative: verdict.IsNegative(err)}
 		if !hasNoOutput {
+			if keep != nil && keep(out) {
+				result.Value = out
+				return result, "", nil
+			}
 			rawOut, mErr := encodeOutput(out)
 			if mErr != nil {
 				d := Defect{Err: mErr}
@@ -969,7 +977,7 @@ func (a *App[C]) Build() (*Application[C], error) {
 
 	servedCaps := make([]*servedCapability[C], 0, len(caps))
 	for _, def := range caps {
-		inVal := validator("the input schema of "+def.id, def.input, false)
+		inVal := validator("the input schema of "+def.id, def.input, true)
 		outVal := validator("the output schema of "+def.id, def.output, true)
 		failVals := make(map[string]*failureValidator, len(def.failures))
 		for tag, s := range def.failures {

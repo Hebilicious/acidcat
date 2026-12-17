@@ -408,10 +408,7 @@ async fn main() {
             assert_eq!(out, Outcome::Value(json!({"text": "from-rust"})));
             if mode == CapnpMode::Gate && !packed && endpoint.starts_with("capnp://") {
                 let input = json!({"key":"rust-client-finish"});
-                let mut call = client
-                    .start_call("fixture.finish", input.clone())
-                    .expect("start");
-                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let wait_held = || async {
                     loop {
                         let held = client.invoke("fixture.held", json!({}), &cancel).await;
                         let Outcome::Value(keys) = held else {
@@ -425,9 +422,28 @@ async fn main() {
                             break;
                         }
                     }
-                })
-                .await
-                .expect("call started");
+                };
+                let timeout = std::time::Duration::from_secs(5);
+                if typed {
+                    let stop = CancellationToken::new();
+                    let invoke = client.invoke("fixture.finish", input.clone(), &stop);
+                    let cancel_when_held = async {
+                        wait_held().await;
+                        stop.cancel();
+                    };
+                    let (out, ()) = tokio::time::timeout(timeout, async {
+                        tokio::join!(invoke, cancel_when_held)
+                    })
+                    .await
+                    .expect("finish after cancellation");
+                    assert_eq!(out, Outcome::Value(input.clone()));
+                }
+                let mut call = client
+                    .start_call("fixture.finish", input.clone())
+                    .expect("start");
+                tokio::time::timeout(timeout, wait_held())
+                    .await
+                    .expect("call started");
                 call.cancel();
                 assert_eq!(call.wait().await, Outcome::Value(input));
             }

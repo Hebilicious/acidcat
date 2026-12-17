@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/record"
 )
 
 const capabilityFailedMessage = "The capability failed."
@@ -568,6 +570,19 @@ func (served *servedInSession[C]) hasHiddenInput(input any) bool {
 	return false
 }
 
+func (s *Session[C]) CanDropResult(id string) bool {
+	served := s.capabilities[id]
+	return served != nil && served.capability.definition.forward == nil && !served.capability.definition.finishAfterCancel
+}
+
+func (s *Session[C]) InputType(id string) reflect.Type {
+	served := s.capabilities[id]
+	if served == nil || len(served.hiddenFields) > 0 || served.capability.definition.forward != nil || served.capability.input == nil || served.capability.input.accept == nil {
+		return nil
+	}
+	return served.capability.definition.inputType
+}
+
 func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 	if ctx == nil {
 		ctx = context.Background()
@@ -588,12 +603,34 @@ func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 		}
 	}
 	cap := served.capability
+	var keep func(any) bool
+	validated := false
+	inputChecked := false
+	if request, ok := input.(record.Call); ok {
+		input = request.Input
+		inputChecked = request.Typed && cap.input.accept(reflect.ValueOf(input))
+		if request.Typed && !inputChecked {
+			raw, err := toJSONValue(input)
+			if err != nil {
+				return CallFailureOutcome(NewCallFailure(KindInvalidInput, err.Error()))
+			}
+			input = raw
+		}
+		if cap.output != nil && cap.output.accept != nil {
+			keep = func(value any) bool {
+				validated = request.Supports(reflect.TypeOf(value)) && cap.output.accept(reflect.ValueOf(value))
+				return validated
+			}
+		}
+	}
 	if cap.input != nil {
 		if served.hasHiddenInput(input) {
 			return CallFailureOutcome(NewCallFailure(KindInvalidInput, "Unexpected input property."))
 		}
-		if issues := cap.input.Issues(input); issues != "" {
-			return CallFailureOutcome(NewCallFailure(KindInvalidInput, issues))
+		if !inputChecked {
+			if issues := cap.input.validate(input); issues != "" {
+				return CallFailureOutcome(NewCallFailure(KindInvalidInput, issues))
+			}
 		}
 	} else if !isJSONObjectInput(input) {
 		return CallFailureOutcome(NewCallFailure(KindInvalidInput, "input: Expected an object."))
@@ -628,7 +665,7 @@ func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 			res.outcome = provider.Invoke(callCtx, id, fwdInput)
 			return res
 		}
-		res.outcome, res.decodeErr, res.defect = cap.definition.run(callCtx, input, s.context, s.target, s.app, &CallAttachments{registry: s.attachments})
+		res.outcome, res.decodeErr, res.defect = cap.definition.run(callCtx, input, s.context, s.target, s.app, &CallAttachments{registry: s.attachments}, keep)
 		return res
 	}
 
@@ -650,7 +687,7 @@ func (s *Session[C]) Invoke(ctx context.Context, id string, input any) Outcome {
 	case OutcomeCallFailure:
 		return res.outcome
 	case OutcomeValue:
-		if cap.output != nil {
+		if cap.output != nil && !validated {
 			if issues := cap.output.Issues(res.outcome.Value); issues != "" {
 				return CallFailureOutcome(s.internal(id, NewDefect("The output does not agree with its schema: "+issues), capabilityFailedMessage))
 			}

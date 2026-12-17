@@ -174,8 +174,12 @@ acid-cat generate aircon.acidcat.json --capnp --out aircon.capnp --bindings airc
 
 Read or embed the generated bindings. Call `bindings, err := capnpapi.ParseBindings(data, "api")` and check the error.
 Set `Bindings: bindings` on both peers for target `"api"`. In Gate mode, set `ServerOptions.Authenticate` and `DialOptions.BearerToken`. The session also serves `ApiService`. Use `context.WithTimeout` for a deadline. Use `ModeDirect` only on a trusted connection.
-Use `Invoke`, `StartCall`, `Subscribe` and `StateValue` as in the [air conditioner test](../../examples/aircon/core-go/main_test.go). With generated bindings, `Invoke` uses one RPC when `ctx.Done()` is nil. A cancellable context or `StartCall` keeps the call handle. A subscription can receive up to 32 queued events per delivery.
+Use `Invoke`, `StartCall`, `Subscribe` and `StateValue` as in the [air conditioner test](../../examples/aircon/core-go/main_test.go). Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `StartCall` to request a handle. A subscription can receive up to 32 queued events per delivery.
 Use the generic protocol for Gate authentication, listing, watches and attachments.
+
+Use `out := client.InvokeInto(ctx, id, input, &result)` to decode a result into a Go value. On success, `out.Value` points to the result. A failure leaves the destination unchanged. `Invoke` still returns JSON-shaped values.
+
+With generated bindings, the codec reads and writes matching structs and slices of structs directly. Use exported fields with explicit JSON names. The codec supports strings, string enums, booleans, `int`, `int64`, `float64` and nested records. It preserves 64-bit integers. Optional fields, nullable values, custom codecs and other unsupported shapes use the general conversion path. The server checks the catalog schema before it sends the result. `Session.InputType` returns the local input type for a candidate direct decode, or nil when the session needs the general input path.
 
 ### MCP (`packages/core-go/mcp`)
 
