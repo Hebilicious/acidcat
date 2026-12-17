@@ -19,7 +19,22 @@ type Call struct {
 	Supports func(reflect.Type) bool
 }
 
-var fields sync.Map
+var (
+	fields      sync.Map
+	corePkgPath = strings.TrimSuffix(reflect.TypeFor[Call]().PkgPath(), "/internal/record")
+)
+
+func NullableLayout(t reflect.Type) (elem reflect.Type, valueOffset, validOffset uintptr, ok bool) {
+	if t == nil || t.Kind() != reflect.Struct || t.PkgPath() != corePkgPath || !strings.HasPrefix(t.Name(), "Nullable[") || t.NumField() != 2 {
+		return nil, 0, 0, false
+	}
+	v := t.Field(0)
+	valid := t.Field(1)
+	if v.Name != "Value" || valid.Name != "Valid" || valid.Type.Kind() != reflect.Bool {
+		return nil, 0, 0, false
+	}
+	return v.Type, v.Offset, valid.Offset, true
+}
 
 func Fields(t reflect.Type) map[string]int {
 	if cached, ok := fields.Load(t); ok {
@@ -44,6 +59,8 @@ func inspect(t reflect.Type) map[string]int {
 			if !ok {
 				return nil
 			}
+		} else if _, _, _, isNullable := NullableLayout(f.Type); isNullable {
+			name = strings.TrimSuffix(name, ",omitempty")
 		}
 		if !f.IsExported() || f.Anonymous || name == "" || name == "-" || strings.Contains(name, ",") {
 			return nil

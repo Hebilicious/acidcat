@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"reflect"
 	"slices"
 	"strconv"
@@ -706,7 +707,7 @@ func buildValidator(schema map[string]any, types map[string]map[string]any, resu
 	}
 	root, _ := normalized.(map[string]any)
 	defs, _ := root["$defs"].(map[string]any)
-	node := buildResultNode(root, defs, map[string]*resultNode{})
+	node := buildResultNode(root, defs, map[string]*resultNode{}, true)
 	var accept resultTest
 	if node != nil {
 		accept = node.check
@@ -732,22 +733,224 @@ const (
 	ptrCheckEnum
 	ptrCheckFloat
 	ptrCheckIntFloat
+	ptrCheckIntBounds
+	ptrCheckInt64Bounds
+	ptrCheckFloatBounds
+	ptrCheckIntFloatBounds
 	ptrCheckNotNil
 )
 
+type numericBounds struct {
+	hasMin  bool
+	minVal  float64
+	minExcl bool
+	minRat  *big.Rat
+	hasMax  bool
+	maxVal  float64
+	maxExcl bool
+	maxRat  *big.Rat
+	minI64  int64
+	maxI64  int64
+}
+
+func (b *numericBounds) checkInt64(x int64) bool {
+	return x >= b.minI64 && x <= b.maxI64
+}
+
+func (b *numericBounds) checkFloat64(x float64) bool {
+	if b.hasMin {
+		if b.minRat != nil {
+			xr, ok := new(big.Rat).SetString(fmt.Sprintf("%v", x))
+			if !ok {
+				return false
+			}
+			cmp := xr.Cmp(b.minRat)
+			if cmp < 0 || (b.minExcl && cmp == 0) {
+				return false
+			}
+		} else if x < b.minVal || (b.minExcl && x == b.minVal) {
+			return false
+		}
+	}
+	if b.hasMax {
+		if b.maxRat != nil {
+			xr, ok := new(big.Rat).SetString(fmt.Sprintf("%v", x))
+			if !ok {
+				return false
+			}
+			cmp := xr.Cmp(b.maxRat)
+			if cmp > 0 || (b.maxExcl && cmp == 0) {
+				return false
+			}
+		} else if x > b.maxVal || (b.maxExcl && x == b.maxVal) {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	bigOne      = big.NewInt(1)
+	bigMinInt64 = big.NewInt(math.MinInt64)
+	bigMaxInt64 = big.NewInt(math.MaxInt64)
+)
+
+func parseSchemaRat(raw any) (*big.Rat, bool) {
+	switch v := raw.(type) {
+	case json.Number:
+		r, ok := new(big.Rat).SetString(string(v))
+		return r, ok
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, false
+		}
+		r, ok := new(big.Rat).SetString(fmt.Sprintf("%v", v))
+		return r, ok
+	case int:
+		return new(big.Rat).SetInt64(int64(v)), true
+	case int64:
+		return new(big.Rat).SetInt64(v), true
+	default:
+		return nil, false
+	}
+}
+
+func ratFloor(r *big.Rat) *big.Int {
+	q, rem := new(big.Int).QuoRem(r.Num(), r.Denom(), new(big.Int))
+	if rem.Sign() < 0 {
+		q.Sub(q, bigOne)
+	}
+	return q
+}
+
+func ratCeil(r *big.Rat) *big.Int {
+	q, rem := new(big.Int).QuoRem(r.Num(), r.Denom(), new(big.Int))
+	if rem.Sign() > 0 {
+		q.Add(q, bigOne)
+	}
+	return q
+}
+
+func ratMatchesFloat64(r *big.Rat, f float64) bool {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return false
+	}
+	roundTrip, ok := new(big.Rat).SetString(fmt.Sprintf("%v", f))
+	return ok && roundTrip.Cmp(r) == 0
+}
+
+func parseNumericBounds(schema map[string]any) (*numericBounds, bool) {
+	var minR, maxR *big.Rat
+	var minExcl, maxExcl bool
+	hasAny := false
+	for _, entry := range []struct {
+		key   string
+		upper bool
+		excl  bool
+	}{
+		{"minimum", false, false},
+		{"exclusiveMinimum", false, true},
+		{"maximum", true, false},
+		{"exclusiveMaximum", true, true},
+	} {
+		raw, ok := schema[entry.key]
+		if !ok {
+			continue
+		}
+		r, ok := parseSchemaRat(raw)
+		if !ok {
+			return nil, false
+		}
+		hasAny = true
+		if !entry.upper {
+			if minR == nil {
+				minR, minExcl = r, entry.excl
+			} else if cmp := r.Cmp(minR); cmp > 0 {
+				minR, minExcl = r, entry.excl
+			} else if cmp == 0 {
+				minExcl = minExcl || entry.excl
+			}
+		} else {
+			if maxR == nil {
+				maxR, maxExcl = r, entry.excl
+			} else if cmp := r.Cmp(maxR); cmp < 0 {
+				maxR, maxExcl = r, entry.excl
+			} else if cmp == 0 {
+				maxExcl = maxExcl || entry.excl
+			}
+		}
+	}
+	if !hasAny {
+		return nil, true
+	}
+	b := &numericBounds{minI64: math.MinInt64, maxI64: math.MaxInt64}
+	intEmpty := false
+	if minR != nil {
+		b.hasMin = true
+		b.minExcl = minExcl
+		b.minVal, _ = minR.Float64()
+		if !ratMatchesFloat64(minR, b.minVal) {
+			b.minRat = minR
+		}
+		var lo *big.Int
+		if minExcl {
+			lo = ratFloor(minR)
+			lo.Add(lo, bigOne)
+		} else {
+			lo = ratCeil(minR)
+		}
+		if lo.Cmp(bigMaxInt64) > 0 {
+			intEmpty = true
+		} else if lo.Cmp(bigMinInt64) > 0 {
+			b.minI64 = lo.Int64()
+		}
+	}
+	if maxR != nil {
+		b.hasMax = true
+		b.maxExcl = maxExcl
+		b.maxVal, _ = maxR.Float64()
+		if !ratMatchesFloat64(maxR, b.maxVal) {
+			b.maxRat = maxR
+		}
+		var hi *big.Int
+		if maxExcl {
+			hi = ratCeil(maxR)
+			hi.Sub(hi, bigOne)
+		} else {
+			hi = ratFloor(maxR)
+		}
+		if hi.Cmp(bigMinInt64) < 0 {
+			intEmpty = true
+		} else if hi.Cmp(bigMaxInt64) < 0 {
+			b.maxI64 = hi.Int64()
+		}
+	}
+	if intEmpty || b.minI64 > b.maxI64 {
+		b.minI64 = 1
+		b.maxI64 = 0
+	}
+	return b, true
+}
+
 type ptrField struct {
-	offset   uintptr
-	kind     ptrCheckKind
-	ptr      bool
-	required bool
-	minLen   int
-	values   []string
-	custom   func(unsafe.Pointer) bool
+	offset      uintptr
+	validOffset uintptr
+	kind        ptrCheckKind
+	ptr         bool
+	nullable    bool
+	required    bool
+	minLen      int
+	values      []string
+	bounds      *numericBounds
+	custom      func(unsafe.Pointer) bool
 }
 
 func runPtrFields(fields []ptrField, base unsafe.Pointer) bool {
 	for i := range fields {
 		f := &fields[i]
+		if f.nullable && !*(*bool)(unsafe.Add(base, f.validOffset)) {
+			continue
+		}
 		p := unsafe.Add(base, f.offset)
 		if f.ptr {
 			p = *(*unsafe.Pointer)(p)
@@ -782,6 +985,24 @@ func runPtrFields(fields []ptrField, base unsafe.Pointer) bool {
 			if math.IsNaN(x) || math.IsInf(x, 0) || x != math.Trunc(x) {
 				return false
 			}
+		case ptrCheckIntBounds:
+			if !f.bounds.checkInt64(int64(*(*int)(p))) {
+				return false
+			}
+		case ptrCheckInt64Bounds:
+			if !f.bounds.checkInt64(*(*int64)(p)) {
+				return false
+			}
+		case ptrCheckFloatBounds:
+			x := *(*float64)(p)
+			if math.IsNaN(x) || math.IsInf(x, 0) || !f.bounds.checkFloat64(x) {
+				return false
+			}
+		case ptrCheckIntFloatBounds:
+			x := *(*float64)(p)
+			if math.IsNaN(x) || math.IsInf(x, 0) || x != math.Trunc(x) || !f.bounds.checkFloat64(x) {
+				return false
+			}
 		default:
 			if !f.custom(p) {
 				return false
@@ -792,6 +1013,7 @@ func runPtrFields(fields []ptrField, base unsafe.Pointer) bool {
 }
 
 type resultNode struct {
+	nullable      bool
 	check         resultTest
 	compileFields func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool)
 }
@@ -808,16 +1030,117 @@ func validUTF8Min(s string, minLen int) bool {
 	return len(s) >= minLen
 }
 
-func resultCheck(schema, defs map[string]any, refs map[string]*resultNode) resultTest {
-	node := buildResultNode(schema, defs, refs)
-	if node == nil {
-		return nil
+func isAnnotationKeyword(k string, isRoot bool) bool {
+	if strings.HasPrefix(k, "x-") {
+		return true
 	}
-	return node.check
+	switch k {
+	case "title", "description", "$comment", "default", "examples",
+		"readOnly", "writeOnly", "deprecated", "format",
+		"contentEncoding", "contentMediaType", "contentSchema":
+		return true
+	case "$defs":
+		return isRoot
+	default:
+		return false
+	}
 }
 
-func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode) *resultNode {
-	if name, ok := ReferenceName(schema); ok && (len(schema) == 1 || len(schema) == 2 && schema["$defs"] != nil) {
+func onlyKeywords(schema map[string]any, isRoot bool, allowed ...string) bool {
+	for k := range schema {
+		if isAnnotationKeyword(k, isRoot) || slices.Contains(allowed, k) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isNullSchema(s map[string]any) bool {
+	if len(s) == 0 {
+		return false
+	}
+	if s["type"] == "null" && onlyKeywords(s, false, "type") {
+		return true
+	}
+	if v, ok := s["const"]; ok && v == nil && onlyKeywords(s, false, "const") {
+		return true
+	}
+	return false
+}
+
+func buildNullableNode(inner *resultNode) *resultNode {
+	return &resultNode{
+		nullable: true,
+		check: func(v reflect.Value) bool {
+			if !v.IsValid() {
+				return true
+			}
+			if _, _, _, isNull := record.NullableLayout(v.Type()); isNull {
+				if !v.Field(1).Bool() {
+					return true
+				}
+				val := v.Field(0)
+				if (val.Kind() == reflect.Slice || val.Kind() == reflect.Map || val.Kind() == reflect.Pointer) && val.IsNil() {
+					return true
+				}
+				return inner.check(val)
+			}
+			return inner.check(v)
+		},
+		compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+			if !isPtr {
+				if elem, valOff, validOff, isNull := record.NullableLayout(t); isNull {
+					if elem.Kind() == reflect.Pointer || elem.Kind() == reflect.Map {
+						return nil, false
+					}
+					sub, ok := inner.compileFields(elem, 0, false, true)
+					if !ok {
+						return nil, false
+					}
+					if len(sub) == 0 {
+						return nil, true
+					}
+					if elem.Kind() == reflect.Slice {
+						return []ptrField{{
+							offset:      baseOffset + valOff,
+							validOffset: baseOffset + validOff,
+							nullable:    true,
+							kind:        ptrCheckCustom,
+							custom: func(p unsafe.Pointer) bool {
+								if reflect.NewAt(elem, p).Elem().IsNil() {
+									return true
+								}
+								return runPtrFields(sub, p)
+							},
+						}}, true
+					}
+					if len(sub) == 1 && !sub[0].nullable {
+						f := sub[0]
+						f.offset += baseOffset + valOff
+						f.validOffset = baseOffset + validOff
+						f.nullable = true
+						return []ptrField{f}, true
+					}
+					return []ptrField{{
+						offset:      baseOffset + valOff,
+						validOffset: baseOffset + validOff,
+						nullable:    true,
+						kind:        ptrCheckCustom,
+						custom:      func(p unsafe.Pointer) bool { return runPtrFields(sub, p) },
+					}}, true
+				}
+			}
+			return inner.compileFields(t, baseOffset, isPtr, required)
+		},
+	}
+}
+
+func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode, isRoot bool) *resultNode {
+	if len(schema) == 0 {
+		return nil
+	}
+	if name, ok := ReferenceName(schema); ok && onlyKeywords(schema, isRoot, "$ref") {
 		if !isTypeName(name) {
 			return nil
 		}
@@ -826,19 +1149,117 @@ func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode) *
 		}
 		refs[name] = nil
 		child, _ := defs[name].(map[string]any)
-		refs[name] = buildResultNode(child, defs, refs)
+		refs[name] = buildResultNode(child, defs, refs, false)
 		return refs[name]
 	}
-	if schema["type"] == "array" {
-		for k := range schema {
-			switch k {
-			case "type", "items", "$defs", "minItems", "maxItems":
-			default:
+	for _, keyword := range []string{"anyOf", "oneOf"} {
+		if branches, ok := schema[keyword].([]any); ok && onlyKeywords(schema, isRoot, keyword) {
+			if len(branches) != 2 {
 				return nil
 			}
+			first, ok1 := branches[0].(map[string]any)
+			second, ok2 := branches[1].(map[string]any)
+			if !ok1 || !ok2 {
+				return nil
+			}
+			var inner map[string]any
+			if isNullSchema(first) && !isNullSchema(second) {
+				inner = second
+			} else if isNullSchema(second) && !isNullSchema(first) {
+				inner = first
+			} else {
+				return nil
+			}
+			innerNode := buildResultNode(inner, defs, refs, false)
+			if innerNode == nil || (keyword == "oneOf" && innerNode.nullable) {
+				return nil
+			}
+			return buildNullableNode(innerNode)
+		}
+	}
+	if types, ok := schema["type"].([]any); ok {
+		if len(types) != 2 || schema["enum"] != nil || (!isRoot && schema["$defs"] != nil) {
+			return nil
+		}
+		var other string
+		hasNull := false
+		for _, item := range types {
+			name, ok := item.(string)
+			if !ok {
+				return nil
+			}
+			if name == "null" {
+				hasNull = true
+			} else {
+				other = name
+			}
+		}
+		if !hasNull || other == "" {
+			return nil
+		}
+		inner := make(map[string]any, len(schema))
+		for k, v := range schema {
+			if k == "$defs" {
+				continue
+			}
+			inner[k] = v
+		}
+		inner["type"] = other
+		innerNode := buildResultNode(inner, defs, refs, false)
+		if innerNode == nil {
+			return nil
+		}
+		return buildNullableNode(innerNode)
+	}
+	if enum, ok := schema["enum"].([]any); ok {
+		typ, hasType := schema["type"]
+		if hasType && typ != "string" {
+			return nil
+		}
+		if !onlyKeywords(schema, isRoot, "enum", "type", "minLength") {
+			return nil
+		}
+		minLen := 0
+		hasMinLen := false
+		if raw, ok := schema["minLength"]; ok {
+			n, err := strconv.Atoi(fmt.Sprint(raw))
+			if err != nil {
+				return nil
+			}
+			minLen = n
+			hasMinLen = true
+		}
+		values := make([]string, 0, len(enum))
+		for _, item := range enum {
+			value, ok := item.(string)
+			if !ok {
+				if !hasType {
+					return nil
+				}
+				continue
+			}
+			if !hasMinLen || validUTF8Min(value, minLen) {
+				values = append(values, value)
+			}
+		}
+		return &resultNode{
+			check: func(v reflect.Value) bool {
+				return v.Kind() == reflect.String && slices.Contains(values, v.String())
+			},
+			compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+				if t.Kind() != reflect.String {
+					return nil, false
+				}
+				return []ptrField{{offset: baseOffset, kind: ptrCheckEnum, ptr: isPtr, required: required, values: values}}, true
+			},
+		}
+	}
+	if schema["type"] == "array" {
+		if !onlyKeywords(schema, isRoot, "type", "items", "minItems", "maxItems") {
+			return nil
 		}
 		items, _ := schema["items"].(map[string]any)
-		elemNode := buildResultNode(items, defs, refs)
+		elemNode := buildResultNode(items, defs, refs, false)
 		if elemNode == nil {
 			return nil
 		}
@@ -947,7 +1368,27 @@ func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode) *
 			},
 		}
 	}
-	if schema["type"] == "string" && len(schema) == 2 {
+	switch schema["type"] {
+	case "boolean":
+		if !onlyKeywords(schema, isRoot, "type") {
+			return nil
+		}
+		return &resultNode{
+			check: func(v reflect.Value) bool { return v.Kind() == reflect.Bool },
+			compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+				if t.Kind() != reflect.Bool {
+					return nil, false
+				}
+				if isPtr && required {
+					return []ptrField{{offset: baseOffset, kind: ptrCheckNotNil, ptr: true, required: true}}, true
+				}
+				return nil, true
+			},
+		}
+	case "string":
+		if !onlyKeywords(schema, isRoot, "type", "minLength") {
+			return nil
+		}
 		if raw, ok := schema["minLength"]; ok {
 			n, err := strconv.Atoi(fmt.Sprint(raw))
 			if err != nil {
@@ -965,53 +1406,25 @@ func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode) *
 				},
 			}
 		}
-		if enum, ok := schema["enum"].([]any); ok {
-			values := make([]string, 0, len(enum))
-			for _, item := range enum {
-				if value, ok := item.(string); ok {
-					values = append(values, value)
+		return &resultNode{
+			check: func(v reflect.Value) bool { return v.Kind() == reflect.String && utf8.ValidString(v.String()) },
+			compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+				if t.Kind() != reflect.String {
+					return nil, false
 				}
-			}
-			return &resultNode{
-				check: func(v reflect.Value) bool {
-					return v.Kind() == reflect.String && slices.Contains(values, v.String())
-				},
-				compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
-					if t.Kind() != reflect.String {
-						return nil, false
-					}
-					return []ptrField{{offset: baseOffset, kind: ptrCheckEnum, ptr: isPtr, required: required, values: values}}, true
-				},
-			}
+				return []ptrField{{offset: baseOffset, kind: ptrCheckUTF8, ptr: isPtr, required: required}}, true
+			},
 		}
-	}
-	if len(schema) == 1 {
-		switch schema["type"] {
-		case "boolean":
-			return &resultNode{
-				check: func(v reflect.Value) bool { return v.Kind() == reflect.Bool },
-				compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
-					if t.Kind() != reflect.Bool {
-						return nil, false
-					}
-					if isPtr && required {
-						return []ptrField{{offset: baseOffset, kind: ptrCheckNotNil, ptr: true, required: true}}, true
-					}
-					return nil, true
-				},
-			}
-		case "string":
-			return &resultNode{
-				check: func(v reflect.Value) bool { return v.Kind() == reflect.String && utf8.ValidString(v.String()) },
-				compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
-					if t.Kind() != reflect.String {
-						return nil, false
-					}
-					return []ptrField{{offset: baseOffset, kind: ptrCheckUTF8, ptr: isPtr, required: required}}, true
-				},
-			}
-		case "number", "integer":
-			integer := schema["type"] == "integer"
+	case "number", "integer":
+		if !onlyKeywords(schema, isRoot, "type", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum") {
+			return nil
+		}
+		bounds, ok := parseNumericBounds(schema)
+		if !ok {
+			return nil
+		}
+		integer := schema["type"] == "integer"
+		if bounds == nil {
 			kind := ptrCheckFloat
 			if integer {
 				kind = ptrCheckIntFloat
@@ -1041,23 +1454,54 @@ func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode) *
 				},
 			}
 		}
-	}
-	if schema["type"] != "object" {
+		floatKind := ptrCheckFloatBounds
+		if integer {
+			floatKind = ptrCheckIntFloatBounds
+		}
+		return &resultNode{
+			check: func(v reflect.Value) bool {
+				if v.Kind() >= reflect.Int && v.Kind() <= reflect.Int64 {
+					return bounds.checkInt64(v.Int())
+				}
+				if v.Kind() != reflect.Float64 {
+					return false
+				}
+				x := v.Float()
+				return !math.IsNaN(x) && !math.IsInf(x, 0) && (!integer || x == math.Trunc(x)) && bounds.checkFloat64(x)
+			},
+			compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
+				switch t.Kind() {
+				case reflect.Int:
+					return []ptrField{{offset: baseOffset, kind: ptrCheckIntBounds, ptr: isPtr, required: required, bounds: bounds}}, true
+				case reflect.Int64:
+					return []ptrField{{offset: baseOffset, kind: ptrCheckInt64Bounds, ptr: isPtr, required: required, bounds: bounds}}, true
+				case reflect.Int8:
+					return []ptrField{{offset: baseOffset, kind: ptrCheckCustom, ptr: isPtr, required: required, custom: func(p unsafe.Pointer) bool { return bounds.checkInt64(int64(*(*int8)(p))) }}}, true
+				case reflect.Int16:
+					return []ptrField{{offset: baseOffset, kind: ptrCheckCustom, ptr: isPtr, required: required, custom: func(p unsafe.Pointer) bool { return bounds.checkInt64(int64(*(*int16)(p))) }}}, true
+				case reflect.Int32:
+					return []ptrField{{offset: baseOffset, kind: ptrCheckCustom, ptr: isPtr, required: required, custom: func(p unsafe.Pointer) bool { return bounds.checkInt64(int64(*(*int32)(p))) }}}, true
+				case reflect.Float64:
+					return []ptrField{{offset: baseOffset, kind: floatKind, ptr: isPtr, required: required, bounds: bounds}}, true
+				default:
+					return nil, false
+				}
+			},
+		}
+	case "object":
+	default:
 		return nil
 	}
 	closed := false
-	for k := range schema {
-		switch k {
-		case "additionalProperties":
-			allow, ok := schema[k].(bool)
-			if !ok {
-				return nil
-			}
-			closed = !allow
-		case "title", "type", "properties", "required", "$defs":
-		default:
+	if !onlyKeywords(schema, isRoot, "type", "properties", "required", "additionalProperties") {
+		return nil
+	}
+	if raw, ok := schema["additionalProperties"]; ok {
+		allow, ok := raw.(bool)
+		if !ok {
 			return nil
 		}
+		closed = !allow
 	}
 	properties, _ := schema["properties"].(map[string]any)
 	required, _ := schema["required"].([]any)
@@ -1075,7 +1519,7 @@ func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode) *
 	fields := make([]property, 0, len(properties))
 	for name, raw := range properties {
 		child, _ := raw.(map[string]any)
-		node := buildResultNode(child, defs, refs)
+		node := buildResultNode(child, defs, refs, false)
 		if node == nil {
 			return nil
 		}

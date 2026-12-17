@@ -849,6 +849,9 @@ func (m *boundMethod) flatBatchFits(items []acidcat.Occurrence, limit uint64) bo
 				base = valuePtr(v)
 			}
 			for _, tf := range codec.textOffsets {
+				if tf.isNullable && !*(*bool)(unsafe.Add(base, tf.validOffset)) {
+					continue
+				}
 				p := unsafe.Add(base, tf.byteOffset)
 				if tf.isPointer {
 					p = *(*unsafe.Pointer)(p)
