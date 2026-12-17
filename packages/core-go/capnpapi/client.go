@@ -361,6 +361,28 @@ func newEventSink(payload reflect.Type) *clientEventSink {
 }
 
 func (s *clientEventSink) Occurrence(_ context.Context, call proto.EventSink_occurrence) error {
+	if s.codec != nil && s.typed != nil {
+		if buf, off, dw, pc, depth, limit, ok := resolveRPCStruct(capnp.Struct(call.Args()), 2); ok && pc >= 1 {
+			oOff, oDW, oPC, fb, err := rawReadStructPtr(buf, off+dw*8, depth, &limit)
+			if err != nil {
+				s.finish(err)
+				return err
+			}
+			if !fb && oOff >= 0 {
+				v := reflect.New(s.payload)
+				var item acidcat.Occurrence
+				fb, err = s.decodeDirectOccurrence(buf, oOff, oDW, oPC, depth-1, &limit, nil, nil, v.UnsafePointer(), v.Interface(), &item)
+				if err != nil {
+					s.finish(err)
+					return err
+				}
+				if !fb {
+					s.publish([]acidcat.Occurrence{item})
+					return nil
+				}
+			}
+		}
+	}
 	occ, err := call.Args().Occurrence()
 	if err != nil {
 		return err

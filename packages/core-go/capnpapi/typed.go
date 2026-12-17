@@ -2,10 +2,12 @@ package capnpapi
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"unsafe"
 
 	capnp "capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/server"
@@ -97,11 +99,30 @@ func (m *boundMethod) input(s capnp.Struct) (any, *acidcat.CallFailure) {
 
 func (m *boundMethod) callInput(s capnp.Struct, t reflect.Type) (any, *acidcat.CallFailure) {
 	if c := m.codec(m.Input, t); c != nil {
-		v := reflect.New(t).Elem()
-		if err := c.readPointer(s, v); err != nil {
+		v := reflect.New(t)
+		if buf, off, dw, pc, depth, limit, ok := resolveRPCStruct(s, 2); ok && pc >= 1 {
+			inOff, inDW, inPC, fb, err := rawReadStructPtr(buf, off+dw*8, depth, &limit)
+			if err != nil {
+				return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error())
+			}
+			if !fb {
+				if inOff < 0 {
+					return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, "missing record")
+				}
+				fb, err = c.readDirect(buf, inOff, inDW, inPC, depth-1, &limit, v.UnsafePointer(), nil, nil)
+				if err != nil {
+					return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error())
+				}
+				if !fb {
+					return record.Call{Input: v.Elem().Interface(), Typed: true, Supports: m.supportsResult}, nil
+				}
+				v = reflect.New(t)
+			}
+		}
+		if err := c.readPointer(s, v.Elem()); err != nil {
 			return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error())
 		}
-		return record.Call{Input: v.Interface(), Typed: true, Supports: m.supportsResult}, nil
+		return record.Call{Input: v.Elem().Interface(), Typed: true, Supports: m.supportsResult}, nil
 	}
 	v, cf := m.input(s)
 	return record.Call{Input: v, Supports: m.supportsResult}, cf
@@ -135,6 +156,29 @@ func (m *boundMethod) readOutcome(result capnp.Struct, dst any) acidcat.Outcome 
 	if dst != nil {
 		target := reflect.ValueOf(dst).Elem()
 		if c := m.resultCodec(target.Type()); c != nil {
+			if buf, off, dw, pc, depth, limit, ok := resolveRPCStruct(result, 3); ok && pc >= 1 {
+				outOff, outDW, outPC, fb, err := rawReadStructPtr(buf, off+dw*8, depth, &limit)
+				if err == nil && !fb && outOff >= 0 && outDW >= 1 && outPC >= 1 && binary.LittleEndian.Uint16(buf[outOff:]) == 0 {
+					valOff, valDW, valPC, fb, err := rawReadStructPtr(buf, outOff+outDW*8, depth-1, &limit)
+					if err != nil {
+						return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+					}
+					if !fb {
+						if valOff < 0 {
+							return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, "missing record"))
+						}
+						value := reflect.New(target.Type())
+						fb, err = c.readDirect(buf, valOff, valDW, valPC, depth-2, &limit, value.UnsafePointer(), nil, nil)
+						if err != nil {
+							return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInternal, err.Error()))
+						}
+						if !fb {
+							target.Set(value.Elem())
+							return acidcat.Outcome{Kind: acidcat.OutcomeValue, Value: dst, Negative: dw >= 1 && buf[off]&1 != 0}
+						}
+					}
+				}
+			}
 			p, err := result.Ptr(0)
 			if err == nil && p.Struct().IsValid() && p.Struct().Uint16(0) == 0 {
 				value := reflect.New(target.Type()).Elem()
@@ -285,7 +329,105 @@ func (c *Client) invokeTyped(ctx context.Context, m *boundMethod, input, dst any
 	return m.readOutcome(res, dst)
 }
 
+func (s *clientEventSink) decodeDirectOccurrence(buf []byte, off, dw, pc, depth int, limit *int64, block *listText, slabs *scalarSlabs, elemPtr unsafe.Pointer, elemData any, item *acidcat.Occurrence) (bool, error) {
+	ptrBase := off + dw*8
+	var eventID, name, ts, cursor []byte
+	var fb bool
+	var err error
+	if pc > 0 {
+		eventID, _, fb, err = rawReadTextBytes(buf, ptrBase, depth, limit)
+		if err != nil || fb {
+			return fb, err
+		}
+	}
+	if pc > 1 {
+		name, _, fb, err = rawReadTextBytes(buf, ptrBase+8, depth, limit)
+		if err != nil || fb {
+			return fb, err
+		}
+	}
+	if pc > 2 {
+		ts, _, fb, err = rawReadTextBytes(buf, ptrBase+16, depth, limit)
+		if err != nil || fb {
+			return fb, err
+		}
+	}
+	dataIdx := int(s.typed.data.Offset)
+	if dataIdx >= pc {
+		return false, errors.New("missing record")
+	}
+	dOff, dDW, dPC, fb, err := rawReadStructPtr(buf, ptrBase+dataIdx*8, depth, limit)
+	if err != nil || fb {
+		return fb, err
+	}
+	if dOff < 0 {
+		return false, errors.New("missing record")
+	}
+	if fb, err := s.codec.readDirect(buf, dOff, dDW, dPC, depth-1, limit, elemPtr, block, slabs); err != nil || fb {
+		return fb, err
+	}
+	if pc > 4 {
+		cursor, _, fb, err = rawReadTextBytes(buf, ptrBase+32, depth, limit)
+		if err != nil || fb {
+			return fb, err
+		}
+	}
+	*item = acidcat.Occurrence{
+		EventID:   block.copy(eventID),
+		Name:      block.copy(name),
+		Timestamp: block.copy(ts),
+		Data:      elemData,
+		Cursor:    block.copy(cursor),
+		Truncated: dw >= 1 && buf[off]&1 != 0,
+	}
+	return false, nil
+}
+
 func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {
+	if s.codec != nil && s.typed != nil {
+		if buf, off, dw, pc, depth, limit, ok := resolveRPCStruct(c.Args(), 2); ok && pc >= 1 {
+			elemAddr, count, elemDW, elemPC, fb, err := rawReadCompositeList(buf, off+dw*8, depth, &limit)
+			if err != nil {
+				return err
+			}
+			if !fb {
+				if count < 1 || count > facts.CapnpMaxBatchSize {
+					return errors.New("invalid occurrence batch size")
+				}
+				var recent [32]string
+				block := listText{size: count * 64, recent: &recent}
+				var slabs *scalarSlabs
+				var localSlabs scalarSlabs
+				if s.codec.hasOptPtrs {
+					localSlabs.init(count, s.codec)
+					slabs = &localSlabs
+				}
+				batch := reflect.MakeSlice(reflect.SliceOf(s.payload), count, count)
+				batchPtr := batch.UnsafePointer()
+				goStride := s.codec.goSize
+				capStride := (elemDW + elemPC) * 8
+				var decoded [facts.CapnpMaxBatchSize]acidcat.Occurrence
+				fellBack := false
+				for i := range count {
+					elemPtr := unsafe.Add(batchPtr, uintptr(i)*goStride)
+					fb, err := s.decodeDirectOccurrence(buf, elemAddr+i*capStride, elemDW, elemPC, depth-1, &limit, &block, slabs, elemPtr, batch.Index(i).Addr().Interface(), &decoded[i])
+					if err != nil {
+						s.publish(decoded[:i])
+						s.finish(err)
+						return err
+					}
+					if fb {
+						fellBack = true
+						break
+					}
+				}
+				if !fellBack {
+					s.publish(decoded[:count])
+					return nil
+				}
+			}
+		}
+	}
 	ptr, err := c.Args().Ptr(0)
 	if err != nil {
 		return err
@@ -294,7 +436,8 @@ func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {
 	if items.Len() < 1 || items.Len() > facts.CapnpMaxBatchSize {
 		return errors.New("invalid occurrence batch size")
 	}
-	block := listText{size: items.Len() * 64, recent: new([32]string)}
+	var recent [32]string
+	block := listText{size: items.Len() * 64, recent: &recent}
 	var batch reflect.Value
 	if s.codec != nil {
 		batch = reflect.MakeSlice(reflect.SliceOf(s.payload), items.Len(), items.Len())
@@ -311,9 +454,167 @@ func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {
 	return nil
 }
 
+func (m *boundMethod) measureTypedBatch(items []acidcat.Occurrence) (*recordCodec, int, bool) {
+	if len(items) == 0 {
+		return nil, 0, false
+	}
+	firstV := reflect.ValueOf(items[0].Data)
+	if !firstV.IsValid() {
+		return nil, 0, false
+	}
+	var elemType reflect.Type
+	isPtr := firstV.Kind() == reflect.Pointer
+	if isPtr {
+		if firstV.IsNil() {
+			return nil, 0, false
+		}
+		elemType = firstV.Type().Elem()
+	} else {
+		elemType = firstV.Type()
+	}
+	codec := m.codec(m.data.Type, elemType)
+	if codec == nil {
+		return nil, 0, false
+	}
+	const occurrenceBytes = 48
+	total := len(items) * occurrenceBytes
+	if len(items) > 1 {
+		total += 8
+	}
+	for i := range items {
+		occ := &items[i]
+		if occ.EventID != "" {
+			if len(occ.EventID) >= (1<<29)-1 {
+				return nil, 0, false
+			}
+			total += alignedTextSize(len(occ.EventID))
+		}
+		if occ.Name != "" {
+			if len(occ.Name) >= (1<<29)-1 {
+				return nil, 0, false
+			}
+			total += alignedTextSize(len(occ.Name))
+		}
+		if occ.Timestamp != "" {
+			if len(occ.Timestamp) >= (1<<29)-1 {
+				return nil, 0, false
+			}
+			total += alignedTextSize(len(occ.Timestamp))
+		}
+		if occ.Cursor != "" {
+			if len(occ.Cursor) >= (1<<29)-1 {
+				return nil, 0, false
+			}
+			total += alignedTextSize(len(occ.Cursor))
+		}
+		v := reflect.ValueOf(occ.Data)
+		if !v.IsValid() || v.Type() != firstV.Type() {
+			return nil, 0, false
+		}
+		var base unsafe.Pointer
+		if isPtr {
+			if v.IsNil() {
+				return nil, 0, false
+			}
+			base = v.UnsafePointer()
+		} else {
+			base = valuePtr(v)
+		}
+		n, err := codec.measure(base)
+		if err != nil {
+			return nil, 0, false
+		}
+		total += n
+	}
+	return codec, total, true
+}
+
+func (m *boundMethod) writeTypedBatchDirect(s capnp.Struct, codec *recordCodec, items []acidcat.Occurrence, totalBytes int) error {
+	seg := s.Segment()
+	arena, ok := seg.Message().Arena.(*capnp.SingleSegmentArena)
+	if !ok {
+		if len(items) == 1 {
+			o, err := proto.EventSink_occurrence_Params(s).NewOccurrence()
+			if err != nil {
+				return err
+			}
+			return writeOccurrence(o, items[0], m, structPointers(capnp.Struct(o)))
+		}
+		list, err := m.occurrenceList(seg, items)
+		if err != nil {
+			return err
+		}
+		return s.SetPtr(0, list.ToPtr())
+	}
+	ptrOff := structPointers(s)
+	_, addr, err := arena.Allocate(capnp.Size(totalBytes), seg.Message(), seg)
+	if err != nil {
+		return err
+	}
+	buf := seg.Data()
+	const occurrenceBytes = 48
+	var elemStart, cur int
+	if len(items) == 1 {
+		elemStart = int(addr)
+		cur = elemStart + occurrenceBytes
+		clear(buf[elemStart:cur])
+		putStructPtr(buf, ptrOff, elemStart, 1, 5)
+	} else {
+		tagOff := int(addr)
+		elemStart = tagOff + 8
+		cur = elemStart + len(items)*occurrenceBytes
+		putCompositeTag(buf, tagOff, len(items), 1, 5)
+		clear(buf[elemStart:cur])
+		putCompositeListPtr(buf, ptrOff, tagOff, len(items)*6)
+	}
+	dataOffset := int(m.data.Offset) * 8
+	for i := range items {
+		occ := &items[i]
+		occOff := elemStart + i*occurrenceBytes
+		occPtrBase := occOff + 8
+		if occ.EventID != "" {
+			cur = writeTextInto(buf, occPtrBase, cur, occ.EventID)
+		}
+		if occ.Name != "" {
+			cur = writeTextInto(buf, occPtrBase+8, cur, occ.Name)
+		}
+		if occ.Timestamp != "" {
+			cur = writeTextInto(buf, occPtrBase+16, cur, occ.Timestamp)
+		}
+		if occ.Cursor != "" {
+			cur = writeTextInto(buf, occPtrBase+32, cur, occ.Cursor)
+		}
+		if occ.Truncated {
+			buf[occOff] |= 1
+		}
+		v := reflect.ValueOf(occ.Data)
+		var base unsafe.Pointer
+		if v.Kind() == reflect.Pointer {
+			base = v.UnsafePointer()
+		} else {
+			base = valuePtr(v)
+		}
+		dataOff := cur
+		cur += codec.structBytes
+		clear(buf[dataOff:cur])
+		cur, err = codec.writeInto(buf, dataOff, cur, base)
+		if err != nil {
+			return err
+		}
+		putStructPtr(buf, occPtrBase+dataOffset, dataOff, codec.dataWords, codec.ptrCount)
+	}
+	return nil
+}
+
 func (m *boundMethod) sendOccurrences(sink capnp.Client, items []acidcat.Occurrence, limit int) error {
 	method := capnp.Method{InterfaceID: m.ifaceID}
+	codec, totalBytes, direct := m.measureTypedBatch(items)
 	if len(items) == 1 {
+		if direct {
+			return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
+				return m.writeTypedBatchDirect(s, codec, items, totalBytes)
+			}})
+		}
 		return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
 			o, err := proto.EventSink_occurrence_Params(s).NewOccurrence()
 			if err != nil {
@@ -324,6 +625,18 @@ func (m *boundMethod) sendOccurrences(sink capnp.Client, items []acidcat.Occurre
 	}
 	method.MethodID = 2
 	maxBytes := uint64(min(limit, eventWindow))
+	if direct {
+		if uint64(totalBytes+envelopeBytes) <= maxBytes {
+			return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
+				return m.writeTypedBatchDirect(s, codec, items, totalBytes)
+			}})
+		}
+		mid := len(items) / 2
+		if err := m.sendOccurrences(sink, items[:mid], limit); err != nil {
+			return err
+		}
+		return m.sendOccurrences(sink, items[mid:], limit)
+	}
 	if m.flatBatchFits(items, maxBytes) {
 		return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
 			list, err := m.occurrenceList(s.Segment(), items)
@@ -431,11 +744,21 @@ func (m *boundMethod) flatBatchFits(items []acidcat.Occurrence, limit uint64) bo
 			if codec == nil {
 				return false
 			}
-			for _, i := range codec.text {
-				x := reflect.Indirect(v.Field(i))
-				if x.IsValid() {
-					size += textBytes(x.String())
+			var base unsafe.Pointer
+			if v.CanAddr() {
+				base = v.Addr().UnsafePointer()
+			} else {
+				base = valuePtr(v)
+			}
+			for _, tf := range codec.textOffsets {
+				p := unsafe.Add(base, tf.byteOffset)
+				if tf.isPointer {
+					p = *(*unsafe.Pointer)(p)
+					if p == nil {
+						continue
+					}
 				}
+				size += textBytes(*(*string)(p))
 			}
 		}
 		if size > limit {

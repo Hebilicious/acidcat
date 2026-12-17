@@ -6,8 +6,10 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
+	"unsafe"
 
 	capnp "capnproto.org/go/capnp/v3"
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/record"
@@ -18,18 +20,69 @@ type codecKey struct {
 	typ  reflect.Type
 }
 
+type fieldKind uint8
+
+const (
+	kindStruct fieldKind = iota
+	kindSlice
+	kindString
+	kindEnum
+	kindBool
+	kindInt
+	kindInt64
+	kindFloat64
+)
+
 type recordCodec struct {
-	size   capnp.ObjectSize
-	fields []recordField
-	text   []int
+	typ         reflect.Type
+	goSize      uintptr
+	size        capnp.ObjectSize
+	dataWords   uint16
+	ptrCount    uint16
+	structBytes int
+	fields      []recordField
+	textOffsets []textFieldOffset
+	optInt64s   int
+	optInts     int
+	optFloat64s int
+	optBools    int
+	optStrings  int
+	hasOptPtrs  bool
+}
+
+type textFieldOffset struct {
+	byteOffset uintptr
+	isPointer  bool
 }
 
 type recordField struct {
-	index    int
-	offset   uint16
-	variants []string
-	presence *capnp.BitOffset
-	child    *recordCodec
+	index      int
+	byteOffset uintptr
+	sliceType  reflect.Type
+	offset     uint16
+	kind       fieldKind
+	isPointer  bool
+	variants   []string
+	presence   *capnp.BitOffset
+	child      *recordCodec
+}
+
+func validUTF8String(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return utf8.ValidString(s)
+		}
+	}
+	return true
+}
+
+func validUTF8Bytes(b []byte) bool {
+	for i := 0; i < len(b); i++ {
+		if b[i] >= utf8.RuneSelf {
+			return utf8.Valid(b)
+		}
+	}
+	return true
 }
 
 func (b *Bindings) codec(name string, t reflect.Type) *recordCodec {
@@ -56,18 +109,34 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 	}
 	seen[t] = true
 	defer delete(seen, t)
-	c := &recordCodec{size: l.size()}
+	sz := l.size()
+	c := &recordCodec{
+		typ:         t,
+		goSize:      t.Size(),
+		size:        sz,
+		dataWords:   l.Words,
+		ptrCount:    l.Pointers,
+		structBytes: int(sz.DataSize) + int(sz.PointerCount)*8,
+	}
 	for _, f := range l.Fields {
 		i, ok := index[f.Key]
 		if !ok || f.Extra || f.Nullable || !f.Optional && f.Presence != nil || f.Offset > math.MaxUint16 {
 			return nil
 		}
-		ft := t.Field(i).Type
-		x := recordField{index: i, offset: uint16(f.Offset), variants: b.enums[f.Type], presence: f.Presence}
+		sf := t.Field(i)
+		ft := sf.Type
+		x := recordField{
+			index:      i,
+			byteOffset: sf.Offset,
+			offset:     uint16(f.Offset),
+			variants:   b.enums[f.Type],
+			presence:   f.Presence,
+		}
 		if f.Optional {
 			if ft.Kind() != reflect.Pointer || (f.Presence == nil) != (f.Type == "Text") {
 				return nil
 			}
+			x.isPointer = true
 			ft = ft.Elem()
 			if ft.Kind() == reflect.Struct || ft.Kind() == reflect.Slice {
 				return nil
@@ -78,39 +147,76 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 		}
 		switch ft.Kind() {
 		case reflect.Slice:
+			x.kind = kindSlice
+			x.sliceType = ft
 			x.child = b.compileRecord(listElement(f.Type), ft.Elem(), seen)
 			if x.child == nil {
 				return nil
 			}
 		case reflect.Struct:
+			x.kind = kindStruct
 			x.child = b.compileRecord(f.Type, ft, seen)
 			if x.child == nil {
 				return nil
 			}
+			c.optInt64s += x.child.optInt64s
+			c.optInts += x.child.optInts
+			c.optFloat64s += x.child.optFloat64s
+			c.optBools += x.child.optBools
+			c.optStrings += x.child.optStrings
 		case reflect.String:
-			if f.Type != "Text" && x.variants == nil {
+			if f.Type == "Text" {
+				x.kind = kindString
+				c.textOffsets = append(c.textOffsets, textFieldOffset{byteOffset: sf.Offset, isPointer: x.isPointer})
+				if x.isPointer {
+					c.optStrings++
+				}
+			} else if x.variants != nil {
+				x.kind = kindEnum
+				if x.isPointer {
+					c.optStrings++
+				}
+			} else {
 				return nil
 			}
 		case reflect.Bool:
 			if f.Type != "Bool" {
 				return nil
 			}
-		case reflect.Int, reflect.Int64:
+			x.kind = kindBool
+			if x.isPointer {
+				c.optBools++
+			}
+		case reflect.Int:
 			if f.Type != "Int64" {
 				return nil
+			}
+			x.kind = kindInt
+			if x.isPointer {
+				c.optInts++
+			}
+		case reflect.Int64:
+			if f.Type != "Int64" {
+				return nil
+			}
+			x.kind = kindInt64
+			if x.isPointer {
+				c.optInt64s++
 			}
 		case reflect.Float64:
 			if f.Type != "Float64" {
 				return nil
 			}
+			x.kind = kindFloat64
+			if x.isPointer {
+				c.optFloat64s++
+			}
 		default:
 			return nil
 		}
-		if f.Type == "Text" {
-			c.text = append(c.text, i)
-		}
 		c.fields = append(c.fields, x)
 	}
+	c.hasOptPtrs = c.optInt64s > 0 || c.optInts > 0 || c.optFloat64s > 0 || c.optBools > 0 || c.optStrings > 0
 	return c
 }
 
@@ -128,8 +234,254 @@ func (m *boundMethod) resultCodec(t reflect.Type) *recordCodec {
 
 func (m *boundMethod) supportsResult(t reflect.Type) bool { return m.resultCodec(t) != nil }
 
+func valuePtr(v reflect.Value) unsafe.Pointer {
+	if v.CanAddr() {
+		return v.Addr().UnsafePointer()
+	}
+	cp := reflect.New(v.Type())
+	cp.Elem().Set(v)
+	return cp.UnsafePointer()
+}
+
+func alignedTextSize(n int) int {
+	return (n + 8) &^ 7
+}
+
+func (c *recordCodec) measure(base unsafe.Pointer) (int, error) {
+	total := c.structBytes
+	for j := range c.fields {
+		f := &c.fields[j]
+		p := unsafe.Add(base, f.byteOffset)
+		if f.isPointer {
+			p = *(*unsafe.Pointer)(p)
+			if p == nil {
+				continue
+			}
+		}
+		switch f.kind {
+		case kindString:
+			s := *(*string)(p)
+			if len(s) >= (1<<29)-1 {
+				return 0, errors.New("text too large")
+			}
+			total += alignedTextSize(len(s))
+		case kindStruct:
+			n, err := f.child.measure(p)
+			if err != nil {
+				return 0, err
+			}
+			total += n
+		case kindSlice:
+			s := reflect.NewAt(f.sliceType, p).Elem()
+			if s.IsNil() || s.Len() > math.MaxInt32 {
+				return 0, errors.New("invalid list")
+			}
+			count := s.Len()
+			total += 8 + count*f.child.structBytes
+			if count > 0 {
+				elemBase := s.UnsafePointer()
+				stride := f.child.goSize
+				for i := range count {
+					n, err := f.child.measureExtra(unsafe.Add(elemBase, uintptr(i)*stride))
+					if err != nil {
+						return 0, err
+					}
+					total += n
+				}
+			}
+		}
+	}
+	return total, nil
+}
+
+func (c *recordCodec) measureExtra(base unsafe.Pointer) (int, error) {
+	total := 0
+	for j := range c.fields {
+		f := &c.fields[j]
+		p := unsafe.Add(base, f.byteOffset)
+		if f.isPointer {
+			p = *(*unsafe.Pointer)(p)
+			if p == nil {
+				continue
+			}
+		}
+		switch f.kind {
+		case kindString:
+			s := *(*string)(p)
+			if len(s) >= (1<<29)-1 {
+				return 0, errors.New("text too large")
+			}
+			total += alignedTextSize(len(s))
+		case kindStruct:
+			n, err := f.child.measure(p)
+			if err != nil {
+				return 0, err
+			}
+			total += n
+		case kindSlice:
+			s := reflect.NewAt(f.sliceType, p).Elem()
+			if s.IsNil() || s.Len() > math.MaxInt32 {
+				return 0, errors.New("invalid list")
+			}
+			count := s.Len()
+			total += 8 + count*f.child.structBytes
+			if count > 0 {
+				elemBase := s.UnsafePointer()
+				stride := f.child.goSize
+				for i := range count {
+					n, err := f.child.measureExtra(unsafe.Add(elemBase, uintptr(i)*stride))
+					if err != nil {
+						return 0, err
+					}
+					total += n
+				}
+			}
+		}
+	}
+	return total, nil
+}
+
+func putStructPtr(buf []byte, ptrOff, targetOff int, dataWords, ptrCount uint16) {
+	offsetWords := (targetOff-ptrOff)/8 - 1
+	binary.LittleEndian.PutUint64(buf[ptrOff:], uint64(uint32(int32(offsetWords))<<2)|uint64(dataWords)<<32|uint64(ptrCount)<<48)
+}
+
+func putTextPtr(buf []byte, ptrOff, targetOff, textLen int) {
+	const byteList = 1 | 2<<32
+	offsetWords := (targetOff-ptrOff)/8 - 1
+	binary.LittleEndian.PutUint64(buf[ptrOff:], byteList|uint64(uint32(int32(offsetWords))<<2)|uint64(textLen+1)<<35)
+}
+
+func putCompositeListPtr(buf []byte, ptrOff, tagOff, wordCount int) {
+	const compList = 1 | 7<<32
+	offsetWords := (tagOff-ptrOff)/8 - 1
+	binary.LittleEndian.PutUint64(buf[ptrOff:], compList|uint64(uint32(int32(offsetWords))<<2)|uint64(wordCount)<<35)
+}
+
+func putCompositeTag(buf []byte, tagOff, count int, dataWords, ptrCount uint16) {
+	binary.LittleEndian.PutUint64(buf[tagOff:], uint64(uint32(int32(count))<<2)|uint64(dataWords)<<32|uint64(ptrCount)<<48)
+}
+
+func writeTextInto(buf []byte, ptrOff, cur int, text string) int {
+	n := alignedTextSize(len(text))
+	putTextPtr(buf, ptrOff, cur, len(text))
+	copy(buf[cur:], text)
+	clear(buf[cur+len(text) : cur+n])
+	return cur + n
+}
+
+func (c *recordCodec) writeInto(buf []byte, structOff, cur int, base unsafe.Pointer) (int, error) {
+	ptrBase := structOff + int(c.dataWords)*8
+	for j := range c.fields {
+		f := &c.fields[j]
+		p := unsafe.Add(base, f.byteOffset)
+		if f.isPointer {
+			p = *(*unsafe.Pointer)(p)
+			if p == nil {
+				continue
+			}
+			if f.presence != nil {
+				bit := int(*f.presence)
+				buf[structOff+bit/8] |= 1 << (uint(bit) & 7)
+			}
+		}
+		switch f.kind {
+		case kindInt64:
+			binary.LittleEndian.PutUint64(buf[structOff+int(f.offset)*8:], uint64(*(*int64)(p)))
+		case kindInt:
+			binary.LittleEndian.PutUint64(buf[structOff+int(f.offset)*8:], uint64(*(*int)(p)))
+		case kindFloat64:
+			n := *(*float64)(p)
+			if math.IsNaN(n) || math.IsInf(n, 0) {
+				return 0, errors.New("nonfinite number")
+			}
+			binary.LittleEndian.PutUint64(buf[structOff+int(f.offset)*8:], math.Float64bits(n))
+		case kindBool:
+			if *(*bool)(p) {
+				bit := int(f.offset)
+				buf[structOff+bit/8] |= 1 << (uint(bit) & 7)
+			}
+		case kindEnum:
+			str := *(*string)(p)
+			n := slices.Index(f.variants, str)
+			if n < 0 {
+				return 0, errors.New("unknown enum value")
+			}
+			binary.LittleEndian.PutUint16(buf[structOff+int(f.offset)*2:], uint16(n))
+		case kindString:
+			str := *(*string)(p)
+			if !validUTF8String(str) {
+				return 0, errors.New("invalid text")
+			}
+			cur = writeTextInto(buf, ptrBase+int(f.offset)*8, cur, str)
+		case kindStruct:
+			childOff := cur
+			cur += f.child.structBytes
+			clear(buf[childOff:cur])
+			var err error
+			cur, err = f.child.writeInto(buf, childOff, cur, p)
+			if err != nil {
+				return 0, err
+			}
+			putStructPtr(buf, ptrBase+int(f.offset)*8, childOff, f.child.dataWords, f.child.ptrCount)
+		case kindSlice:
+			s := reflect.NewAt(f.sliceType, p).Elem()
+			if s.IsNil() || s.Len() > math.MaxInt32 {
+				return 0, errors.New("invalid list")
+			}
+			count := s.Len()
+			tagOff := cur
+			elemStart := tagOff + 8
+			elemBytes := count * f.child.structBytes
+			cur = elemStart + elemBytes
+			putCompositeTag(buf, tagOff, count, f.child.dataWords, f.child.ptrCount)
+			clear(buf[elemStart:cur])
+			if count > 0 {
+				elemBase := s.UnsafePointer()
+				goStride := f.child.goSize
+				capStride := f.child.structBytes
+				for i := range count {
+					var err error
+					cur, err = f.child.writeInto(buf, elemStart+i*capStride, cur, unsafe.Add(elemBase, uintptr(i)*goStride))
+					if err != nil {
+						return 0, err
+					}
+				}
+			}
+			putCompositeListPtr(buf, ptrBase+int(f.offset)*8, tagOff, elemBytes/8)
+		}
+	}
+	return cur, nil
+}
+
 func (c *recordCodec) writeResult(dst capnp.Struct, size capnp.ObjectSize, v reflect.Value) error {
-	outcome, err := capnp.NewStruct(dst.Segment(), size)
+	seg := dst.Segment()
+	if arena, ok := seg.Message().Arena.(*capnp.SingleSegmentArena); ok {
+		ptrOff := structPointers(dst)
+		base := valuePtr(v)
+		payloadBytes, err := c.measure(base)
+		if err != nil {
+			return err
+		}
+		outcomeBytes := int(size.DataSize) + int(size.PointerCount)*8
+		total := outcomeBytes + payloadBytes
+		_, addr, err := arena.Allocate(capnp.Size(total), seg.Message(), seg)
+		if err != nil {
+			return err
+		}
+		buf := seg.Data()
+		outcomeOff := int(addr)
+		valOff := outcomeOff + outcomeBytes
+		cur := valOff + c.structBytes
+		clear(buf[outcomeOff:cur])
+		if _, err := c.writeInto(buf, valOff, cur, base); err != nil {
+			return err
+		}
+		putStructPtr(buf, outcomeOff+int(size.DataSize), valOff, c.dataWords, c.ptrCount)
+		putStructPtr(buf, ptrOff, outcomeOff, uint16(size.DataSize/8), size.PointerCount)
+		return nil
+	}
+	outcome, err := capnp.NewStruct(seg, size)
 	if err != nil {
 		return err
 	}
@@ -140,7 +492,29 @@ func (c *recordCodec) writeResult(dst capnp.Struct, size capnp.ObjectSize, v ref
 }
 
 func (c *recordCodec) writePointer(dst capnp.Struct, i uint16, v reflect.Value) error {
-	s, err := capnp.NewStruct(dst.Segment(), c.size)
+	seg := dst.Segment()
+	if arena, ok := seg.Message().Arena.(*capnp.SingleSegmentArena); ok && i < dst.Size().PointerCount {
+		ptrOff := structPointers(dst) + int(i)*8
+		base := valuePtr(v)
+		total, err := c.measure(base)
+		if err != nil {
+			return err
+		}
+		_, addr, err := arena.Allocate(capnp.Size(total), seg.Message(), seg)
+		if err != nil {
+			return err
+		}
+		buf := seg.Data()
+		childOff := int(addr)
+		cur := childOff + c.structBytes
+		clear(buf[childOff:cur])
+		if _, err := c.writeInto(buf, childOff, cur, base); err != nil {
+			return err
+		}
+		putStructPtr(buf, ptrOff, childOff, c.dataWords, c.ptrCount)
+		return nil
+	}
+	s, err := capnp.NewStruct(seg, c.size)
 	if err != nil {
 		return err
 	}
@@ -188,7 +562,7 @@ func (c *recordCodec) write(s capnp.Struct, v reflect.Value, pointerBase int) er
 			}
 		case reflect.String:
 			str := x.String()
-			if !utf8.ValidString(str) {
+			if !validUTF8String(str) {
 				return errors.New("invalid text")
 			}
 			if f.variants != nil {
@@ -213,6 +587,438 @@ func (c *recordCodec) write(s capnp.Struct, v reflect.Value, pointerBase int) er
 		}
 	}
 	return nil
+}
+
+type scalarSlabs struct {
+	capInt64s   int
+	capInts     int
+	capFloat64s int
+	capBools    int
+	capStrings  int
+	int64s      []int64
+	ints        []int
+	float64s    []float64
+	bools       []bool
+	strings     []string
+}
+
+func (s *scalarSlabs) init(n int, c *recordCodec) {
+	s.capInt64s = n * c.optInt64s
+	s.capInts = n * c.optInts
+	s.capFloat64s = n * c.optFloat64s
+	s.capBools = n * c.optBools
+	s.capStrings = n * c.optStrings
+}
+
+func (s *scalarSlabs) allocInt64(v int64) *int64 {
+	if s != nil && s.capInt64s > 0 {
+		if s.int64s == nil {
+			s.int64s = make([]int64, 0, s.capInt64s)
+		}
+		if len(s.int64s) < cap(s.int64s) {
+			i := len(s.int64s)
+			s.int64s = append(s.int64s, v)
+			return &s.int64s[i]
+		}
+	}
+	p := new(int64)
+	*p = v
+	return p
+}
+
+func (s *scalarSlabs) allocInt(v int) *int {
+	if s != nil && s.capInts > 0 {
+		if s.ints == nil {
+			s.ints = make([]int, 0, s.capInts)
+		}
+		if len(s.ints) < cap(s.ints) {
+			i := len(s.ints)
+			s.ints = append(s.ints, v)
+			return &s.ints[i]
+		}
+	}
+	p := new(int)
+	*p = v
+	return p
+}
+
+func (s *scalarSlabs) allocFloat64(v float64) *float64 {
+	if s != nil && s.capFloat64s > 0 {
+		if s.float64s == nil {
+			s.float64s = make([]float64, 0, s.capFloat64s)
+		}
+		if len(s.float64s) < cap(s.float64s) {
+			i := len(s.float64s)
+			s.float64s = append(s.float64s, v)
+			return &s.float64s[i]
+		}
+	}
+	p := new(float64)
+	*p = v
+	return p
+}
+
+func (s *scalarSlabs) allocBool(v bool) *bool {
+	if s != nil && s.capBools > 0 {
+		if s.bools == nil {
+			s.bools = make([]bool, 0, s.capBools)
+		}
+		if len(s.bools) < cap(s.bools) {
+			i := len(s.bools)
+			s.bools = append(s.bools, v)
+			return &s.bools[i]
+		}
+	}
+	p := new(bool)
+	*p = v
+	return p
+}
+
+func (s *scalarSlabs) allocString(v string) *string {
+	if s != nil && s.capStrings > 0 {
+		if s.strings == nil {
+			s.strings = make([]string, 0, s.capStrings)
+		}
+		if len(s.strings) < cap(s.strings) {
+			i := len(s.strings)
+			s.strings = append(s.strings, v)
+			return &s.strings[i]
+		}
+	}
+	p := new(string)
+	*p = v
+	return p
+}
+
+var (
+	errRawBounds    = errors.New("read pointer: address out of bounds")
+	errRawDepth     = errors.New("read pointer: depth limit reached")
+	errRawReadLimit = errors.New("read pointer: read traversal limit reached")
+)
+
+func rawReadStructPtr(buf []byte, paddr, depth int, limit *int64) (off, dw, pc int, fallback bool, err error) {
+	if paddr < 0 || paddr+8 > len(buf) {
+		return 0, 0, 0, false, errRawBounds
+	}
+	val := binary.LittleEndian.Uint64(buf[paddr:])
+	if val == 0 {
+		return -1, 0, 0, false, nil
+	}
+	if val&3 != 0 {
+		return 0, 0, 0, true, nil
+	}
+	if depth <= 0 {
+		return 0, 0, 0, false, errRawDepth
+	}
+	offWords := int64(int32(val) >> 2)
+	target := int64(paddr) + 8 + offWords*8
+	dw = int(uint16(val >> 32))
+	pc = int(uint16(val >> 48))
+	total := int64(dw+pc) * 8
+	if target < 0 || target+total > int64(len(buf)) {
+		return 0, 0, 0, false, errRawBounds
+	}
+	charge := max(total, 8)
+	*limit -= charge
+	if *limit < 0 {
+		return 0, 0, 0, false, errRawReadLimit
+	}
+	return int(target), dw, pc, false, nil
+}
+
+func rawReadTextBytes(buf []byte, paddr, depth int, limit *int64) (text []byte, present, fallback bool, err error) {
+	if paddr < 0 || paddr+8 > len(buf) {
+		return nil, false, false, errRawBounds
+	}
+	val := binary.LittleEndian.Uint64(buf[paddr:])
+	if val == 0 {
+		return nil, false, false, nil
+	}
+	if val&3 != 1 || (val>>32)&7 != 2 {
+		return nil, true, true, nil
+	}
+	if depth <= 0 {
+		return nil, true, false, errRawDepth
+	}
+	offWords := int64(int32(val) >> 2)
+	target := int64(paddr) + 8 + offWords*8
+	n := int64(val >> 35)
+	if target < 0 || target+n > int64(len(buf)) {
+		return nil, true, false, errRawBounds
+	}
+	*limit -= n
+	if *limit < 0 {
+		return nil, true, false, errRawReadLimit
+	}
+	if n == 0 || buf[target+n-1] != 0 {
+		return nil, true, false, nil
+	}
+	return buf[target : target+n-1], true, false, nil
+}
+
+func rawReadCompositeList(buf []byte, paddr, depth int, limit *int64) (elemAddr, count, elemDW, elemPC int, fallback bool, err error) {
+	if paddr < 0 || paddr+8 > len(buf) {
+		return 0, 0, 0, 0, false, errRawBounds
+	}
+	val := binary.LittleEndian.Uint64(buf[paddr:])
+	if val == 0 {
+		return 0, 0, 0, 0, false, nil
+	}
+	if val&3 != 1 || (val>>32)&7 != 7 {
+		return 0, 0, 0, 0, true, nil
+	}
+	if depth <= 0 {
+		return 0, 0, 0, 0, false, errRawDepth
+	}
+	offWords := int64(int32(val) >> 2)
+	tagAddr := int64(paddr) + 8 + offWords*8
+	wordCount := int64(val >> 35)
+	totalBytes := (wordCount + 1) * 8
+	if tagAddr < 0 || tagAddr+totalBytes > int64(len(buf)) {
+		return 0, 0, 0, 0, false, errRawBounds
+	}
+	tag := binary.LittleEndian.Uint64(buf[tagAddr:])
+	if tag&3 != 0 {
+		return 0, 0, 0, 0, true, nil
+	}
+	count = int(int32(tag) >> 2)
+	elemDW = int(uint16(tag >> 32))
+	elemPC = int(uint16(tag >> 48))
+	stride := int64(elemDW+elemPC) * 8
+	contentAddr := tagAddr + 8
+	if count < 0 || int64(count)*int64(elemDW+elemPC) > wordCount || contentAddr+int64(count)*stride > int64(len(buf)) {
+		return 0, 0, 0, 0, false, errRawBounds
+	}
+	charge := max(int64(count)*max(stride, 8), 8)
+	*limit -= charge
+	if *limit < 0 {
+		return 0, 0, 0, 0, false, errRawReadLimit
+	}
+	return int(contentAddr), count, elemDW, elemPC, false, nil
+}
+
+func resolveRPCStruct(s capnp.Struct, rpcKind uint16) (buf []byte, off, dw, pc, depth int, limit int64, ok bool) {
+	msg := s.Message()
+	if msg == nil || msg.NumSegments() != 1 {
+		return nil, 0, 0, 0, 0, 0, false
+	}
+	seg, err := msg.Segment(0)
+	if err != nil {
+		return nil, 0, 0, 0, 0, 0, false
+	}
+	buf = seg.Data()
+	depth = int(msg.DepthLimit)
+	if depth == 0 {
+		depth = 64
+	}
+	limit = int64(msg.TraverseLimit)
+	if limit == 0 {
+		limit = 64 << 20
+	}
+	mOff, mDW, mPC, fb, err := rawReadStructPtr(buf, 0, depth, &limit)
+	if err != nil || fb || mOff < 0 || mDW < 1 || mPC < 1 {
+		return nil, 0, 0, 0, 0, 0, false
+	}
+	if binary.LittleEndian.Uint16(buf[mOff:]) != rpcKind {
+		return nil, 0, 0, 0, 0, 0, false
+	}
+	depth--
+	innerOff, innerDW, innerPC, fb, err := rawReadStructPtr(buf, mOff+mDW*8, depth, &limit)
+	if err != nil || fb || innerOff < 0 {
+		return nil, 0, 0, 0, 0, 0, false
+	}
+	depth--
+	var payloadPtrIdx int
+	if rpcKind == 3 {
+		if innerDW < 1 || innerPC < 1 || binary.LittleEndian.Uint16(buf[innerOff+6:]) != 0 {
+			return nil, 0, 0, 0, 0, 0, false
+		}
+		payloadPtrIdx = 0
+	} else {
+		if innerPC < 2 {
+			return nil, 0, 0, 0, 0, 0, false
+		}
+		payloadPtrIdx = 1
+	}
+	payOff, payDW, payPC, fb, err := rawReadStructPtr(buf, innerOff+innerDW*8+payloadPtrIdx*8, depth, &limit)
+	if err != nil || fb || payOff < 0 || payPC < 1 {
+		return nil, 0, 0, 0, 0, 0, false
+	}
+	depth--
+	cOff, cDW, cPC, fb, err := rawReadStructPtr(buf, payOff+payDW*8, depth, &limit)
+	if err != nil || fb || cOff < 0 {
+		return nil, 0, 0, 0, 0, 0, false
+	}
+	if cDW*8 != int(s.Size().DataSize) || cPC != int(s.Size().PointerCount) {
+		return nil, 0, 0, 0, 0, 0, false
+	}
+	return buf, cOff, cDW, cPC, depth - 1, limit, true
+}
+
+func (c *recordCodec) readDirect(buf []byte, off, dataWords, ptrCount, depth int, limit *int64, base unsafe.Pointer, block *listText, slabs *scalarSlabs) (bool, error) {
+	dataBytes := dataWords * 8
+	ptrBase := off + dataBytes
+	for j := range c.fields {
+		f := &c.fields[j]
+		dst := unsafe.Add(base, f.byteOffset)
+		if f.isPointer {
+			if f.presence != nil {
+				bit := int(*f.presence)
+				if bit/8 >= dataBytes || buf[off+bit/8]&(1<<(uint(bit)&7)) == 0 {
+					continue
+				}
+			} else if int(f.offset) >= ptrCount || binary.LittleEndian.Uint64(buf[ptrBase+int(f.offset)*8:]) == 0 {
+				continue
+			}
+			switch f.kind {
+			case kindInt64:
+				var n int64
+				if int(f.offset)*8+8 <= dataBytes {
+					n = int64(binary.LittleEndian.Uint64(buf[off+int(f.offset)*8:]))
+				}
+				*(**int64)(dst) = slabs.allocInt64(n)
+			case kindInt:
+				var n int64
+				if int(f.offset)*8+8 <= dataBytes {
+					n = int64(binary.LittleEndian.Uint64(buf[off+int(f.offset)*8:]))
+				}
+				if strconv.IntSize == 32 && (n < math.MinInt32 || n > math.MaxInt32) {
+					return false, errors.New("integer overflow")
+				}
+				*(**int)(dst) = slabs.allocInt(int(n))
+			case kindFloat64:
+				var n float64
+				if int(f.offset)*8+8 <= dataBytes {
+					n = math.Float64frombits(binary.LittleEndian.Uint64(buf[off+int(f.offset)*8:]))
+					if math.IsNaN(n) || math.IsInf(n, 0) {
+						return false, errors.New("nonfinite number")
+					}
+				}
+				*(**float64)(dst) = slabs.allocFloat64(n)
+			case kindBool:
+				bit := int(f.offset)
+				v := bit/8 < dataBytes && buf[off+bit/8]&(1<<(uint(bit)&7)) != 0
+				*(**bool)(dst) = slabs.allocBool(v)
+			case kindEnum:
+				var n uint16
+				if int(f.offset)*2+2 <= dataBytes {
+					n = binary.LittleEndian.Uint16(buf[off+int(f.offset)*2:])
+				}
+				if int(n) >= len(f.variants) {
+					return false, errors.New("invalid enum ordinal")
+				}
+				*(**string)(dst) = slabs.allocString(f.variants[n])
+			case kindString:
+				text, _, fb, err := rawReadTextBytes(buf, ptrBase+int(f.offset)*8, depth, limit)
+				if err != nil || fb {
+					return fb, err
+				}
+				if !validUTF8Bytes(text) {
+					return false, errors.New("invalid text")
+				}
+				*(**string)(dst) = slabs.allocString(block.copy(text))
+			}
+			continue
+		}
+		switch f.kind {
+		case kindInt64:
+			if int(f.offset)*8+8 <= dataBytes {
+				*(*int64)(dst) = int64(binary.LittleEndian.Uint64(buf[off+int(f.offset)*8:]))
+			}
+		case kindInt:
+			if int(f.offset)*8+8 <= dataBytes {
+				n := int64(binary.LittleEndian.Uint64(buf[off+int(f.offset)*8:]))
+				if strconv.IntSize == 32 && (n < math.MinInt32 || n > math.MaxInt32) {
+					return false, errors.New("integer overflow")
+				}
+				*(*int)(dst) = int(n)
+			}
+		case kindFloat64:
+			if int(f.offset)*8+8 <= dataBytes {
+				n := math.Float64frombits(binary.LittleEndian.Uint64(buf[off+int(f.offset)*8:]))
+				if math.IsNaN(n) || math.IsInf(n, 0) {
+					return false, errors.New("nonfinite number")
+				}
+				*(*float64)(dst) = n
+			}
+		case kindBool:
+			bit := int(f.offset)
+			*(*bool)(dst) = bit/8 < dataBytes && buf[off+bit/8]&(1<<(uint(bit)&7)) != 0
+		case kindEnum:
+			var n uint16
+			if int(f.offset)*2+2 <= dataBytes {
+				n = binary.LittleEndian.Uint16(buf[off+int(f.offset)*2:])
+			}
+			if int(n) >= len(f.variants) {
+				return false, errors.New("invalid enum ordinal")
+			}
+			*(*string)(dst) = f.variants[n]
+		case kindString:
+			if int(f.offset) >= ptrCount {
+				*(*string)(dst) = ""
+				continue
+			}
+			text, _, fb, err := rawReadTextBytes(buf, ptrBase+int(f.offset)*8, depth, limit)
+			if err != nil || fb {
+				return fb, err
+			}
+			if !validUTF8Bytes(text) {
+				return false, errors.New("invalid text")
+			}
+			*(*string)(dst) = block.copy(text)
+		case kindStruct:
+			if int(f.offset) >= ptrCount {
+				return false, errors.New("missing record")
+			}
+			cOff, cDW, cPC, fb, err := rawReadStructPtr(buf, ptrBase+int(f.offset)*8, depth, limit)
+			if err != nil || fb {
+				return fb, err
+			}
+			if cOff < 0 {
+				return false, errors.New("missing record")
+			}
+			if fb, err := f.child.readDirect(buf, cOff, cDW, cPC, depth-1, limit, dst, block, slabs); err != nil || fb {
+				return fb, err
+			}
+		case kindSlice:
+			if int(f.offset) >= ptrCount {
+				reflect.NewAt(f.sliceType, dst).Elem().Set(reflect.MakeSlice(f.sliceType, 0, 0))
+				continue
+			}
+			elemAddr, count, elemDW, elemPC, fb, err := rawReadCompositeList(buf, ptrBase+int(f.offset)*8, depth, limit)
+			if err != nil || fb {
+				return fb, err
+			}
+			if count > 0 && elemDW == 0 && elemPC == 0 && len(f.child.fields) > 0 {
+				return false, errors.New("missing list record")
+			}
+			items := reflect.MakeSlice(f.sliceType, count, count)
+			if count > 0 {
+				itemsPtr := items.UnsafePointer()
+				goStride := f.child.goSize
+				capStride := (elemDW + elemPC) * 8
+				text := block
+				var localText listText
+				if count > 1 {
+					localText.size = min(512, count) * 32
+					text = &localText
+				}
+				var childSlabs *scalarSlabs
+				var localSlabs scalarSlabs
+				if count > 1 && f.child.hasOptPtrs {
+					localSlabs.init(count, f.child)
+					childSlabs = &localSlabs
+				}
+				for idx := range count {
+					if fb, err := f.child.readDirect(buf, elemAddr+idx*capStride, elemDW, elemPC, depth-1, limit, unsafe.Add(itemsPtr, uintptr(idx)*goStride), text, childSlabs); err != nil || fb {
+						return fb, err
+					}
+				}
+			}
+			reflect.NewAt(f.sliceType, dst).Elem().Set(items)
+		}
+	}
+	return false, nil
 }
 
 func (c *recordCodec) readPointer(s capnp.Struct, v reflect.Value) error {
@@ -302,7 +1108,7 @@ func (c *recordCodec) read(s capnp.Struct, v reflect.Value, block *listText) err
 			switch x.Kind() {
 			case reflect.String:
 				text := p.TextBytes()
-				if !utf8.Valid(text) {
+				if !validUTF8Bytes(text) {
 					return errors.New("invalid text")
 				}
 				x.SetString(block.copy(text))
@@ -353,17 +1159,14 @@ func writeRecordText(s capnp.Struct, pointerBase int, i uint16, text string) err
 	if !ok {
 		return s.SetNewText(i, text)
 	}
-	n := (len(text) + 8) &^ 7
+	n := alignedTextSize(len(text))
 	_, addr, err := arena.Allocate(capnp.Size(n), seg.Message(), seg)
 	if err != nil {
 		return err
 	}
 	p := pointerBase + int(i)*8
 	buf := seg.Data()
-	// https://capnproto.org/encoding.html#lists encodes Text as a byte list including the NUL.
-	const byteList = 1 | 2<<32
-	offsetWords := (int(addr)-p)/8 - 1
-	binary.LittleEndian.PutUint64(buf[p:], byteList|uint64(offsetWords)<<2|uint64(len(text)+1)<<35)
+	putTextPtr(buf, p, int(addr), len(text))
 	copy(buf[addr:], text)
 	clear(buf[int(addr)+len(text) : int(addr)+n])
 	return nil
