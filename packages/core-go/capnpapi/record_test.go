@@ -10,7 +10,7 @@ import (
 	"testing"
 	"unsafe"
 
-	capnp "capnproto.org/go/capnp/v3"
+	capnp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp"
 )
 
 func TestListTextOwnsDecodedStrings(t *testing.T) {

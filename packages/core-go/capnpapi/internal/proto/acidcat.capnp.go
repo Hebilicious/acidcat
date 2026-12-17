@@ -3,13 +3,13 @@
 package proto
 
 import (
-	capnp "capnproto.org/go/capnp/v3"
-	text "capnproto.org/go/capnp/v3/encoding/text"
-	fc "capnproto.org/go/capnp/v3/flowcontrol"
-	schemas "capnproto.org/go/capnp/v3/schemas"
-	server "capnproto.org/go/capnp/v3/server"
-	stream "capnproto.org/go/capnp/v3/std/capnp/stream"
 	context "context"
+	capnp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp"
+	text "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/encoding/text"
+	fc "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/flowcontrol"
+	schemas "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/schemas"
+	server "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/server"
+	stream "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/std/capnp/stream"
 	math "math"
 	strconv "strconv"
 )

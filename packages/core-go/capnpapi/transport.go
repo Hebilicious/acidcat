@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	capnp "capnproto.org/go/capnp/v3"
-	"capnproto.org/go/capnp/v3/rpc"
-	"capnproto.org/go/capnp/v3/rpc/transport"
-	rpccp "capnproto.org/go/capnp/v3/std/capnp/rpc"
+	capnp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/rpc"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/rpc/transport"
+	rpccp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/std/capnp/rpc"
 	"github.com/coder/websocket"
 
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
@@ -72,6 +72,7 @@ func putBufioReader(br *bufio.Reader) {
 }
 
 type streamCodec struct {
+	group   *frameWriter
 	rwc     io.ReadWriteCloser
 	br      *bufio.Reader
 	writers *sync.Pool
@@ -86,7 +87,7 @@ func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed, zstd bool
 	br := getBufioReader(rwc)
 	if zstd {
 		codec := &zstdCodec{ReadWriteCloser: rwc, limits: res, r: br}
-		return singleTransport{transport.New(codec), codec}
+		return groupedZstdTransport{singleTransport{transport.New(codec), codec}, codec}
 	}
 	c := &streamCodec{rwc: rwc, br: br, limits: res}
 	if packed {
@@ -97,7 +98,7 @@ func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed, zstd bool
 		c.dec = capnp.NewDecoder(br)
 	}
 	c.dec.MaxMessageSize = uint64(res.MaxMessageBytes)
-	return singleTransport{transport.New(c), c}
+	return groupedTransport{singleTransport{transport.New(c), c}, c}
 }
 
 type singleTransport struct {
@@ -135,9 +136,67 @@ func (o *outgoing) Release() {
 	}
 }
 
+type groupedTransport struct {
+	singleTransport
+	stream *streamCodec
+}
+
+func (t groupedTransport) BeginGroup() {
+	c := t.stream
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	c.group = c.writers.Get().(*frameWriter)
+	c.group.buffer.Reset(c.rwc)
+}
+func (t groupedTransport) EndGroup() error {
+	c := t.stream
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	w := c.group
+	c.group = nil
+	err := w.buffer.Flush()
+	w.buffer.Reset(nil)
+	if err == nil {
+		c.writers.Put(w)
+	}
+	return err
+}
+
+type groupedZstdTransport struct {
+	singleTransport
+	zstd *zstdCodec
+}
+
+var zstdGroupWriters = sync.Pool{New: func() any { return bufio.NewWriterSize(nil, 16<<10) }}
+
+func (t groupedZstdTransport) BeginGroup() {
+	c := t.zstd
+	c.writer.Lock()
+	defer c.writer.Unlock()
+	b := zstdGroupWriters.Get().(*bufio.Writer)
+	b.Reset(c.ReadWriteCloser)
+	c.group = b
+}
+func (t groupedZstdTransport) EndGroup() error {
+	c := t.zstd
+	c.writer.Lock()
+	defer c.writer.Unlock()
+	b := c.group
+	c.group = nil
+	err := b.Flush()
+	b.Reset(nil)
+	if err == nil {
+		zstdGroupWriters.Put(b)
+	}
+	return err
+}
+
 func (c *streamCodec) Encode(msg *capnp.Message) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if c.group != nil {
+		return c.group.encoder.Encode(msg)
+	}
 	w := c.writers.Get().(*frameWriter)
 	w.buffer.Reset(c.rwc)
 	if err := w.encoder.Encode(msg); err != nil {
@@ -439,7 +498,7 @@ func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		return NewClient(newWebSocketTransport(ws, opts.Limits, opts.Packed), opts), nil
+		return newClient(newWebSocketTransport(ws, opts.Limits, opts.Packed), opts), nil
 	}
 
 	var conn net.Conn
@@ -470,11 +529,33 @@ func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
 		}
 		conn = tlsConn
 	}
-	return NewClient(newStreamTransport(conn, opts.Limits, opts.Packed, opts.Zstd), opts), nil
+	return NewClient(conn, opts), nil
 }
 
 func (l Limits) apply(msg *capnp.Message) {
 	msg.DepthLimit = uint(l.NestingLimit)
 	msg.TraverseLimit = uint64(l.TraversalLimitWords) * 8
 	msg.ResetReadLimit(msg.TraverseLimit)
+}
+
+func (singleTransport) OptionalFinish() {}
+
+func interruptNetConn(rwc io.ReadWriteCloser) func() {
+	conn, ok := rwc.(net.Conn)
+	if !ok {
+		return nil
+	}
+	return func() {
+		if err := conn.SetReadDeadline(time.Now()); err != nil {
+			conn.Close()
+		}
+	}
+}
+
+func (t groupedTransport) InterruptRead() func() {
+	return interruptNetConn(t.stream.rwc)
+}
+
+func (t groupedZstdTransport) InterruptRead() func() {
+	return interruptNetConn(t.zstd.ReadWriteCloser)
 }

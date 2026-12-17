@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	capnp "capnproto.org/go/capnp/v3"
-	"capnproto.org/go/capnp/v3/flowcontrol"
-	"capnproto.org/go/capnp/v3/rpc"
+	capnp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/flowcontrol"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/rpc"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/proto"
@@ -759,6 +759,8 @@ func (h *sessionHandler[C]) Subscribe(_ context.Context, call proto.Session_subs
 const eventWindow = 64 * 1024
 
 type eventLimiter struct{ flowcontrol.FlowLimiter }
+
+func (eventLimiter) DeliveryWindow() {}
 
 func (l eventLimiter) StartMessage(ctx context.Context, size uint64) (func(), error) {
 	return l.FlowLimiter.StartMessage(ctx, min(size, eventWindow))

@@ -162,7 +162,7 @@ In the air conditioner example, `export report` runs the two-word alias. Other p
 
 ### Cap'n Proto (`packages/core-go/capnpapi`)
 
-The [air conditioner](../../examples/aircon/README.md#serve-the-unit) uses `capnpapi.Serve` with `aircon serve --capnp 0`. It defers `Close` until the HTTP server stops.
+The [air conditioner](../../examples/aircon/README.md#serve-the-unit) uses `capnpapi.Serve` with `aircon serve --capnp 0`. It defers `Close` until the HTTP server stops. Use `capnpapi.Dial` to connect over TCP, TLS 1.3, Unix sockets or WebSocket, or `capnpapi.NewClient(conn, opts)` to wrap any `io.ReadWriteCloser`. The package vendors its Cap'n Proto runtime internally under [`capnpapi/internal/capnp`](capnpapi/internal/capnp/README.md) and exposes no `capnp` or `rpc` types. See [the Go Cap'n Proto benchmarks](../../benchmarks/capnp/README.md) for TLS 1.3 measurements against Connect and links to the upstream `capnproto/go-capnp` pull requests.
 
 Use the same framing on both peers. Set `Packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
 

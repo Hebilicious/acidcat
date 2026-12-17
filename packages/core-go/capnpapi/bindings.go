@@ -11,8 +11,8 @@ import (
 	"strings"
 	"sync"
 
-	capnp "capnproto.org/go/capnp/v3"
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	capnp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/proto"
 )
 
