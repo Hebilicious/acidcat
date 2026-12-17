@@ -9,6 +9,8 @@ This project also measures what a reader sees on a documentation site. It compar
 
 The workflow [`benchmark.yml`](../.github/workflows/benchmark.yml) runs both suites on GitHub's runners. It writes the tables to the summary of the run, and uploads the raw results.
 
+For RPC performance, see [Go under load](capnp/load.md) and [typed echo on four cores](capnp/crosscore/README.md).
+
 ## What each measure means for a reader
 
 | Measure | What the reader sees | How |

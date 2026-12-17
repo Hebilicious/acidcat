@@ -342,13 +342,16 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 					return NewDefect(fmt.Sprintf("The data of an occurrence does not agree with the payload schema: %s", problem))
 				}
 			}
-			eventID := newUUIDv4()
+			var eventID, ts string
 			if em.eventID != nil {
 				eventID = *em.eventID
+			} else {
+				eventID = newUUIDv4()
 			}
-			ts := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 			if em.timestamp != nil {
 				ts = *em.timestamp
+			} else {
+				ts = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 			}
 			cursor := ""
 			if em.cursor != nil {

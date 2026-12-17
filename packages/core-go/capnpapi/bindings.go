@@ -40,6 +40,7 @@ type layout struct {
 	Mode            string
 	Fields          []field
 	keys            map[string]struct{}
+	required        int
 }
 
 type field struct {
@@ -91,6 +92,9 @@ func ParseBindings(data []byte, target string) (*Bindings, error) {
 		for _, f := range l.Fields {
 			if !f.Extra {
 				l.keys[f.Key] = struct{}{}
+				if !f.Optional && f.Arm == nil {
+					l.required++
+				}
 			}
 		}
 		b.types[name] = l
@@ -460,7 +464,7 @@ func objectOf(items []any) (map[string]any, error) {
 }
 
 func (b *Bindings) readStruct(s capnp.Struct, l layout) (any, error) {
-	obj := make(map[string]any, len(l.Fields))
+	obj := make(map[string]any, l.required)
 	for _, f := range l.Fields {
 		if f.Arm != nil && s.Uint16(capnp.DataOffset(*l.Tag)*2) != *f.Arm {
 			continue

@@ -42,45 +42,57 @@ func (l Limits) resolved() Limits {
 	return out
 }
 
+type frameWriter struct {
+	buffer  *bufio.Writer
+	encoder *capnp.Encoder
+}
+
+func newFrameWriter(packed bool) *frameWriter {
+	buffer := bufio.NewWriterSize(nil, 16<<10)
+	if packed {
+		return &frameWriter{buffer, capnp.NewPackedEncoder(buffer)}
+	}
+	return &frameWriter{buffer, capnp.NewEncoder(buffer)}
+}
+
+var frames = sync.Pool{New: func() any { return newFrameWriter(false) }}
+var packedFrames = sync.Pool{New: func() any { return newFrameWriter(true) }}
+
 type streamCodec struct {
-	rwc    io.ReadWriteCloser
-	bw     *bufio.Writer
-	enc    *capnp.Encoder
-	dec    *capnp.Decoder
-	limits Limits
-	wmu    sync.Mutex
+	rwc     io.ReadWriteCloser
+	writers *sync.Pool
+	dec     *capnp.Decoder
+	limits  Limits
+	wmu     sync.Mutex
 }
 
 func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed bool) rpc.Transport {
 	res := limits.resolved()
-	bw := bufio.NewWriter(rwc)
 	br := bufio.NewReader(rwc)
-	var enc *capnp.Encoder
-	var dec *capnp.Decoder
+	c := &streamCodec{rwc: rwc, limits: res}
 	if packed {
-		enc = capnp.NewPackedEncoder(bw)
-		dec = capnp.NewPackedDecoder(br)
+		c.writers = &packedFrames
+		c.dec = capnp.NewPackedDecoder(br)
 	} else {
-		enc = capnp.NewEncoder(bw)
-		dec = capnp.NewDecoder(br)
+		c.writers = &frames
+		c.dec = capnp.NewDecoder(br)
 	}
-	dec.MaxMessageSize = uint64(res.MaxMessageBytes)
-	return transport.New(&streamCodec{
-		rwc:    rwc,
-		bw:     bw,
-		enc:    enc,
-		dec:    dec,
-		limits: res,
-	})
+	c.dec.MaxMessageSize = uint64(res.MaxMessageBytes)
+	return transport.New(c)
 }
 
 func (c *streamCodec) Encode(msg *capnp.Message) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
-	if err := c.enc.Encode(msg); err != nil {
+	w := c.writers.Get().(*frameWriter)
+	w.buffer.Reset(c.rwc)
+	if err := w.encoder.Encode(msg); err != nil {
 		return err
 	}
-	return c.bw.Flush()
+	err := w.buffer.Flush()
+	w.buffer.Reset(nil)
+	c.writers.Put(w)
+	return err
 }
 
 func (c *streamCodec) Decode() (*capnp.Message, error) {

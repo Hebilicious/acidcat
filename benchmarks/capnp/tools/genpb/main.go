@@ -47,6 +47,8 @@ func enumDef(name string, values ...string) *descriptorpb.EnumDescriptorProto {
 func main() {
 	items := field("items", 1, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE, ".parcel.v1.Shipment", false)
 	items.Label = descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum()
+	updates := field("items", 1, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE, ".parcel.v1.TrackingOccurrence", false)
+	updates.Label = descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum()
 	fdp := &descriptorpb.FileDescriptorProto{
 		Name:    strPtr("parcel.proto"),
 		Package: strPtr("parcel.v1"),
@@ -235,6 +237,18 @@ func main() {
 					field("session_token", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", false),
 				},
 			},
+			{
+				Name: strPtr("TrackingOccurrence"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					field("event_id", 1, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", false),
+					field("name", 2, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", false),
+					field("timestamp", 3, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", false),
+					field("data", 4, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE, ".parcel.v1.TrackingUpdate", false),
+					field("cursor", 5, descriptorpb.FieldDescriptorProto_TYPE_STRING, "", false),
+					field("truncated", 6, descriptorpb.FieldDescriptorProto_TYPE_BOOL, "", false),
+				},
+			},
+			{Name: strPtr("TrackingBatch"), Field: []*descriptorpb.FieldDescriptorProto{updates}},
 		},
 	}
 

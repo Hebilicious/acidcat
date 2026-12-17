@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/record"
@@ -770,8 +771,14 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 			}
 		}
 		if enum, ok := schema["enum"].([]any); ok {
+			values := make([]string, 0, len(enum))
+			for _, item := range enum {
+				if value, ok := item.(string); ok {
+					values = append(values, value)
+				}
+			}
 			return func(v reflect.Value) bool {
-				return v.Kind() == reflect.String && slices.Contains(enum, any(v.String()))
+				return v.Kind() == reflect.String && slices.Contains(values, v.String())
 			}
 		}
 	}
@@ -834,47 +841,60 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 		}
 		fields = append(fields, property{name, slices.Contains(required, any(name)), check})
 	}
+	type structField struct {
+		index  int
+		accept resultTest
+	}
+	var plans sync.Map
 	return func(v reflect.Value) bool {
-		var index map[string]int
-		var obj map[string]any
-		switch v.Kind() {
-		case reflect.Struct:
-			index = record.Fields(v.Type())
-			if index == nil {
-				return false
+		if v.Kind() == reflect.Struct {
+			t := v.Type()
+			cached, ok := plans.Load(t)
+			if !ok {
+				index := record.Fields(t)
+				if index == nil {
+					return false
+				}
+				plan := make([]structField, 0, len(fields))
+				for _, f := range fields {
+					if i, present := index[f.name]; present {
+						plan = append(plan, structField{i, f.accept})
+					} else if f.required {
+						return false
+					}
+				}
+				if closed && len(plan) != len(index) {
+					return false
+				}
+				plans.Store(t, plan)
+				cached = plan
 			}
-		case reflect.Map:
-			obj, _ = v.Interface().(map[string]any)
-			if obj == nil {
-				return false
+			for _, f := range cached.([]structField) {
+				if !f.accept(v.Field(f.index)) {
+					return false
+				}
 			}
-		default:
+			return true
+		}
+		if v.Kind() != reflect.Map {
+			return false
+		}
+		obj, _ := v.Interface().(map[string]any)
+		if obj == nil {
 			return false
 		}
 		count := 0
 		for _, f := range fields {
-			var x reflect.Value
-			var present bool
-			if index != nil {
-				var i int
-				i, present = index[f.name]
-				if present {
-					x = v.Field(i)
-				}
-			} else {
-				var raw any
-				raw, present = obj[f.name]
-				x = reflect.ValueOf(raw)
-			}
+			x, present := obj[f.name]
 			if !present && !f.required {
 				continue
 			}
-			if !present || !f.accept(x) {
+			if !present || !f.accept(reflect.ValueOf(x)) {
 				return false
 			}
 			count++
 		}
-		return !closed || count == len(index)+len(obj)
+		return !closed || count == len(obj)
 	}
 }
 
