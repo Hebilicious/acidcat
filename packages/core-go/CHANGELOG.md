@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.15.1...packages/core-go/v0.16.0) (2026-12-17)
+
+
+### Features
+
+* **capnp:** add connection-scoped streaming Zstandard and 128-event batch cap ([#517](https://github.com/Hebilicious/acidcat/issues/517)) ([82742de](https://github.com/Hebilicious/acidcat/commit/82742de7c9d51368d28e9784c579f553465347ea))
+* **capnp:** encode compact Layer-2 typed occurrences across all cores ([#516](https://github.com/Hebilicious/acidcat/issues/516)) ([5b14b82](https://github.com/Hebilicious/acidcat/commit/5b14b8271fb97139a623bb008fe97ca73915d43c))
+
+
+### Performance Improvements
+
+* **core-go:** reorder typed batch metadata for word-delta prediction ([#515](https://github.com/Hebilicious/acidcat/issues/515)) ([bfee0cb](https://github.com/Hebilicious/acidcat/commit/bfee0cb3435b301166148dcb7a1a98958a604380))
+
 ## [0.15.1](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.15.0...packages/core-go/v0.15.1) (2026-12-17)
 
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.48.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.47.0...@acid-cat/cli@0.48.0) (2026-12-17)
+
+
+### Features
+
+* **capnp:** add connection-scoped streaming Zstandard and 128-event batch cap ([#517](https://github.com/Hebilicious/acidcat/issues/517)) ([82742de](https://github.com/Hebilicious/acidcat/commit/82742de7c9d51368d28e9784c579f553465347ea))
+* **capnp:** encode compact Layer-2 typed occurrences across all cores ([#516](https://github.com/Hebilicious/acidcat/issues/516)) ([5b14b82](https://github.com/Hebilicious/acidcat/commit/5b14b8271fb97139a623bb008fe97ca73915d43c))
+
 ## [0.47.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.46.1...@acid-cat/cli@0.47.0) (2026-12-17)
 
 
