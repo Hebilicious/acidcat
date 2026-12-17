@@ -649,11 +649,15 @@
     "TrackingUpdatedOccurrence": {
       "id": "0xb30620bffb372e9f",
       "kind": "struct",
-      "nextOrdinal": 6,
+      "nextOrdinal": 9,
       "fields": {
         "cursor": {
           "ordinal": 4,
           "type": "Text"
+        },
+        "cursorIsEventId": {
+          "ordinal": 8,
+          "type": "Bool"
         },
         "data": {
           "ordinal": 3,
@@ -663,13 +667,22 @@
           "ordinal": 0,
           "type": "Text"
         },
+        "hasTimestampMs": {
+          "ordinal": 7,
+          "type": "Bool"
+        },
         "name": {
           "ordinal": 1,
-          "type": "Text"
+          "type": "Text",
+          "removed": true
         },
         "timestamp": {
           "ordinal": 2,
           "type": "Text"
+        },
+        "timestampMs": {
+          "ordinal": 6,
+          "type": "Int64"
         },
         "truncated": {
           "ordinal": 5,

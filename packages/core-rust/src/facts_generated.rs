@@ -107,6 +107,8 @@ pub(crate) mod capnp_facts {
     pub const ATTACHMENT_CHUNK_BYTES_DEFAULT: usize = 65536;
     pub const EVENT_BUFFER_LIMIT_DEFAULT: usize = 256;
     pub const MAX_BATCH_SIZE: usize = 32;
+    pub const MIN_TIMESTAMP_MS: i64 = -62167219200000;
+    pub const MAX_TIMESTAMP_MS: i64 = 253402300799999;
     pub const ZSTD_HEADER_BYTES: usize = 8;
     pub const ZSTD_DELTA_FLAG: usize = 1;
     pub const ZSTD_DELTA_MIN_BYTES: usize = 4096;

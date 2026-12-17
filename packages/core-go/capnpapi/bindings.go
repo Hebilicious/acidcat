@@ -29,6 +29,7 @@ type boundMethod struct {
 	ID, Kind, Name, Input, Result, Iface string
 	Ordinal                              uint16
 	data                                 field
+	occLayout                            occurrenceLayout
 	method                               capnp.Method
 	ifaceID                              uint64
 	*Bindings
@@ -110,14 +111,8 @@ func ParseBindings(data []byte, target string) (*Bindings, error) {
 			}
 		}
 		if m.Kind == "event" || m.Kind == "batch" {
-			for _, f := range b.types[m.Result].Fields {
-				if f.Name == "data" {
-					m.data = f
-					break
-				}
-			}
-			if m.data.Type == "" {
-				return nil, fmt.Errorf("missing occurrence data for %s", m.Result)
+			if err := m.bindOccurrence(b.types[m.Result]); err != nil {
+				return nil, fmt.Errorf("%s: %w", m.Result, err)
 			}
 		}
 		if _, ok := b.types[m.Result]; !ok {

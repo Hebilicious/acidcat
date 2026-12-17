@@ -72,6 +72,8 @@ const (
 	CapnpAttachmentChunkBytesDefault = 65536
 	CapnpEventBufferLimitDefault     = 256
 	CapnpMaxBatchSize                = 32
+	CapnpMinTimestampMs              = -62167219200000
+	CapnpMaxTimestampMs              = 253402300799999
 	CapnpZstdHeaderBytes             = 8
 	CapnpZstdDeltaFlag               = 1
 	CapnpZstdDeltaMinBytes           = 4096

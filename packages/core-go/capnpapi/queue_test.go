@@ -78,8 +78,7 @@ func TestQueuedDeliveryKeepsTerminalOrder(t *testing.T) {
 		type payload struct {
 			Value int64 `json:"value"`
 		}
-		b := &Bindings{types: map[string]layout{"Payload": {Words: 1, Fields: []field{{Key: "value", Type: "Int64"}}}}}
-		m := &boundMethod{Bindings: b, Kind: "batch", ifaceID: 42, data: field{Type: "Payload", Offset: 3}}
+		m := batchMethod(t, layout{Words: 1, Fields: []field{{Key: "value", Type: "Int64"}}})
 		sink := newEventSink(reflect.TypeFor[payload]())
 		sink.typed, sink.codec = m, m.codec(m.data.Type, sink.payload)
 		h := &eventReceiver{sink: sink}
@@ -104,7 +103,7 @@ func TestQueuedDeliveryKeepsTerminalOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		items := []acidcat.Occurrence{{Data: payload{1}}, {Data: payload{2}}}
+		items := []acidcat.Occurrence{{Timestamp: "1970-01-01T00:00:00.000Z", Data: payload{1}}, {Timestamp: "2026-11-10T09:30:00Z", Data: payload{2}}}
 		codec, n, ok := m.measureTypedBatch(items)
 		if !ok {
 			t.Fatal("not a typed batch")

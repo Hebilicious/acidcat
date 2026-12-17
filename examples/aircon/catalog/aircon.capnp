@@ -553,11 +553,14 @@ struct AirconStatusChangedInput @0xf3cfa5b79c8d9c79 {
 
 struct AirconStatusChangedOccurrence @0x8a9905f406c1fe1b {
   eventId @0 :Text;
-  name @1 :Text;
+  obsolete1 @1 :Text;
   timestamp @2 :Text;
   data @3 :Status;
   cursor @4 :Text;
   truncated @5 :Bool;
+  timestampMs @6 :Int64;
+  hasTimestampMs @7 :Bool;
+  cursorIsEventId @8 :Bool;
 }
 
 interface AirconStatusChangedSink @0xd8bca2f88edf6c96 {

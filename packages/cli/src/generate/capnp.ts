@@ -824,11 +824,13 @@ export function generateCapnp(catalogInput: CatalogDocument, options?: GenerateC
       name: occurrenceStruct,
       fields: [
         { name: "eventId", type: "Text" },
-        { name: "name", type: "Text" },
-        { name: "timestamp", type: "Text" },
+        { name: "timestamp", type: "Text", optional: true },
         { name: "data", type: payloadType },
-        { name: "cursor", type: "Text" },
+        { name: "cursor", type: "Text", optional: true },
         { name: "truncated", type: "Bool" },
+        { name: "timestampMs", type: "Int64", presence: "hasTimestampMs", optional: true },
+        { name: "hasTimestampMs", type: "Bool" },
+        { name: "cursorIsEventId", type: "Bool" },
       ],
     });
 

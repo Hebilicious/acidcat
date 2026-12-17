@@ -267,11 +267,14 @@ struct TrackingUpdatedInput @0xaede36f58533c7ef {
 
 struct TrackingUpdatedOccurrence @0xb30620bffb372e9f {
   eventId @0 :Text;
-  name @1 :Text;
+  obsolete1 @1 :Text;
   timestamp @2 :Text;
   data @3 :TrackingUpdate;
   cursor @4 :Text;
   truncated @5 :Bool;
+  timestampMs @6 :Int64;
+  hasTimestampMs @7 :Bool;
+  cursorIsEventId @8 :Bool;
 }
 
 interface TrackingUpdatedSink @0xef00931a6c6233c5 {

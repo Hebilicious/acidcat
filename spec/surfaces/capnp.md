@@ -123,7 +123,7 @@ Session.subscribe(id, input, cursor, hasMaxAgeMs, maxAgeMs, sink) -> (result :Su
 
 ### Occurrences and slow clients
 
-The server delivers each occurrence by calling `EventSink.occurrence(occurrence) -> stream`. Each `Occurrence` carries:
+In Layer 1, the server delivers each occurrence with `EventSink.occurrence(occurrence) -> stream`. Each `Occurrence` carries:
 
 - `eventId :Text`
 - `name :Text` (the event id)
@@ -133,6 +133,18 @@ The server delivers each occurrence by calling `EventSink.occurrence(occurrence)
 - `truncated :Bool`
 
 Cap'n Proto `-> stream` applies wire flow control between the server drainer and the client sink. To keep slow clients from stalling event producers ([Slow clients](../events.md#slow-clients)), the server MUST place a bounded ring buffer (`BufferLimit`, 256 occurrences by default) between the provider and the `EventSink.occurrence` stream drainer. When the ring buffer is full, the server MUST drop the oldest unread occurrence and set `truncated = true` on the next occurrence it delivers.
+
+### Typed occurrences
+
+In Layer 2, a single occurrence and each item of a batch use the same generated struct. The struct carries `eventId :Text`, the typed `data` and `truncated :Bool`. The receiver MUST use the event id of the subscribed method for `name`. The generator omits `name` and reserves its ordinal if the lockfile has one. With earlier bindings that declare `name`, the sender writes the event id, the timestamp text and the cursor text.
+
+The other fields preserve the exact timestamp and cursor.
+
+- For a valid Gregorian date in the exact 24-byte ASCII form `YYYY-MM-DDTHH:MM:SS.sssZ`, the sender MUST set `hasTimestampMs :Bool` and write the signed number of milliseconds since `1970-01-01T00:00:00.000Z` in `timestampMs :Int64`. It MUST leave the `timestamp :Text` pointer null. Years run from 0000 through 9999, hours from 00 through 23, minutes and seconds from 00 through 59 and milliseconds from 000 through 999.
+- For every other form, the sender MUST clear `hasTimestampMs`, set `timestampMs` to zero and write the original text in `timestamp`. For example, `2026-11-10T09:30:00Z` and `2026-11-10T09:30:00.123456Z` keep their precision.
+- When `hasTimestampMs` is set, the receiver MUST reject values below `-62167219200000` or above `253402300799999`. It MUST restore a value in this range to the exact UTC form above. Otherwise it MUST read `timestamp` and reject empty text.
+- The sender MUST set `cursorIsEventId :Bool` if and only if the cursor is non-empty and equals `eventId`. The sender MUST leave the `cursor :Text` pointer null when the bit is set or the cursor is absent or empty. Otherwise it MUST write the cursor text.
+- When `cursorIsEventId` is set, the receiver MUST use `eventId` as the cursor and reject an empty `eventId`. Otherwise it MUST read `cursor` and treat empty text as no cursor.
 
 ### Ending and cancellation
 

@@ -17,6 +17,7 @@ use super::server::{read_call_failure, write_call_failure};
 use crate::{CallFailure, Kind, Outcome};
 
 mod codec;
+mod timestamp;
 
 pub(super) use crate::facts_generated::capnp_facts::MAX_BATCH_SIZE as MAX_BATCH;
 
@@ -256,10 +257,33 @@ impl Bindings {
         dst: any_pointer::Builder<'_>,
         items: &[crate::Occurrence],
     ) -> Result<()> {
+        let compact = self
+            .codec
+            .layout(&m.result)?
+            .fields
+            .iter()
+            .any(|f| f.name == "timestampMs");
         let encode = |occ: &crate::Occurrence| {
-            let mut data = occ.to_json();
-            data["truncated"] = Value::Bool(occ.truncated);
-            data["cursor"] = Value::String(occ.cursor.clone().unwrap_or_default());
+            if !compact {
+                let mut data = occ.to_json();
+                data["truncated"] = occ.truncated.into();
+                data["cursor"] = occ.cursor.as_deref().unwrap_or_default().into();
+                return data;
+            }
+            let cursor = occ.cursor.as_deref().filter(|s| !s.is_empty());
+            let same = cursor == Some(occ.event_id.as_str());
+            let mut data = json!({
+                "eventId": occ.event_id, "data": occ.data, "truncated": occ.truncated,
+                "cursorIsEventId": same,
+            });
+            if let Some(ms) = timestamp::parse(&occ.timestamp) {
+                data["timestampMs"] = ms.into();
+            } else {
+                data["timestamp"] = occ.timestamp.as_str().into();
+            }
+            if let Some(text) = cursor.filter(|_| !same) {
+                data["cursor"] = text.into();
+            }
             data
         };
         let p = init(dst, 0, 1).get_pointer_field(0);
@@ -288,9 +312,23 @@ impl Bindings {
         };
         values
             .into_iter()
-            .map(|value| {
+            .map(|mut value| {
+                value["name"] = m.id.as_str().into();
+                if let Some(ms) = value["timestampMs"].as_i64() {
+                    value["timestamp"] = timestamp::format(ms).ok_or_else(invalid)?.into();
+                }
+                if value["cursorIsEventId"] == true {
+                    let id = value["eventId"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(invalid)?;
+                    value["cursor"] = id.into();
+                }
                 let mut occ: crate::Occurrence =
                     serde_json::from_value(value).map_err(|_| invalid())?;
+                if occ.timestamp.is_empty() {
+                    return Err(invalid());
+                }
                 occ.cursor = occ.cursor.filter(|s| !s.is_empty());
                 Ok(occ)
             })

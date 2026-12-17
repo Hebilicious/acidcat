@@ -417,14 +417,27 @@ func (s *clientEventSink) deliver(occ proto.Occurrence, block *listText) error {
 }
 
 func (s *clientEventSink) decode(occ proto.Occurrence, block *listText, batch reflect.Value, i int, item *acidcat.Occurrence) error {
-	eventID, _ := occ.EventIdBytes()
-	name, _ := occ.NameBytes()
-	ts, _ := occ.TimestampBytes()
 	var data any
 	var err error
 	if m := s.typed; m != nil {
+		src := capnp.Struct(occ)
+		l := &m.occLayout
+		read := func(i int) ([]byte, bool, error) {
+			p, err := src.Ptr(uint16(i))
+			return p.TextBytes(), false, err
+		}
+		hasMS := l.hasTimestampMsBit >= 0 && src.Bit(capnp.BitOffset(l.hasTimestampMsBit))
+		var ms int64
+		if hasMS {
+			ms = int64(src.Uint64(capnp.DataOffset(l.timestampMsOff)))
+		}
+		cursorIsID := l.cursorIsEventIDBit >= 0 && src.Bit(capnp.BitOffset(l.cursorIsEventIDBit))
+		if _, err = m.readMetadata(item, block, read, hasMS, ms, cursorIsID); err != nil {
+			return err
+		}
+		item.Truncated = src.Bit(capnp.BitOffset(l.truncatedBit))
 		if s.codec != nil {
-			p, err := capnp.Struct(occ).Ptr(uint16(m.data.Offset))
+			p, err := src.Ptr(uint16(l.dataPtr))
 			if err != nil {
 				return err
 			}
@@ -439,18 +452,20 @@ func (s *clientEventSink) decode(occ proto.Occurrence, block *listText, batch re
 			}
 			data = v.Interface()
 		} else {
-			data, err = m.readField(capnp.Struct(occ), m.data)
+			data, err = m.readField(src, m.data)
 			if err != nil {
 				return err
 			}
 		}
-	} else {
-		raw, _ := occ.Data()
-		if len(raw) > 0 {
-			var decoded any
-			_ = json.Unmarshal(raw, &decoded)
-			data = decoded
-		}
+		item.Data = data
+		return nil
+	}
+	eventID, _ := occ.EventIdBytes()
+	name, _ := occ.NameBytes()
+	ts, _ := occ.TimestampBytes()
+	raw, _ := occ.Data()
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &data)
 	}
 	cursor, _ := occ.CursorBytes()
 	*item = acidcat.Occurrence{

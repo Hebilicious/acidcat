@@ -141,6 +141,8 @@ module facts {
 
   pure val CAPNP_EVENT_BUFFER_LIMIT_DEFAULT: int = 256
   pure val CAPNP_MAX_BATCH_SIZE: int = 32
+  pure val CAPNP_MIN_TIMESTAMP_MS: int = -62167219200000
+  pure val CAPNP_MAX_TIMESTAMP_MS: int = 253402300799999
   pure val CAPNP_ZSTD_HEADER_BYTES: int = 8
   pure val CAPNP_ZSTD_DELTA_FLAG: int = 1
   pure val CAPNP_ZSTD_DELTA_MIN_BYTES: int = 4096
@@ -368,6 +370,8 @@ module factsData {
     capnpAttachmentChunkBytesDefault: int,
     capnpEventBufferLimitDefault: int,
     capnpMaxBatchSize: int,
+    capnpMinTimestampMs: int,
+    capnpMaxTimestampMs: int,
     capnpZstdHeaderBytes: int,
     capnpZstdDeltaFlag: int,
     capnpZstdDeltaMinBytes: int,
@@ -469,6 +473,8 @@ module factsData {
     capnpAttachmentChunkBytesDefault: CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT,
     capnpEventBufferLimitDefault: CAPNP_EVENT_BUFFER_LIMIT_DEFAULT,
     capnpMaxBatchSize: CAPNP_MAX_BATCH_SIZE,
+    capnpMinTimestampMs: CAPNP_MIN_TIMESTAMP_MS,
+    capnpMaxTimestampMs: CAPNP_MAX_TIMESTAMP_MS,
     capnpZstdHeaderBytes: CAPNP_ZSTD_HEADER_BYTES,
     capnpZstdDeltaFlag: CAPNP_ZSTD_DELTA_FLAG,
     capnpZstdDeltaMinBytes: CAPNP_ZSTD_DELTA_MIN_BYTES,

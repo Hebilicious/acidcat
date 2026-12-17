@@ -73,6 +73,15 @@ test("typed bindings retain catalog keys, locked ordinals and compiler offsets, 
   const source = readFileSync(bindings, "utf8");
   assert.partialDeepStrictEqual(JSON.parse(source), {
     types: {
+      AirconStatusChangedOccurrence: { words: 2, pointers: 4, fields: [
+        { name: "eventId", offset: 0 },
+        { name: "timestamp", offset: 1, optional: true },
+        { name: "data", offset: 2 },
+        { name: "cursor", offset: 3, optional: true },
+        { name: "truncated", offset: 0 },
+        { name: "timestampMs", type: "Int64", offset: 1, presence: 1, optional: true },
+        { name: "cursorIsEventId", offset: 2 },
+      ] },
       AirconPowerSetInput: { fields: [{ name: "onValue", key: "on", type: "Bool", offset: 0 }] },
       AirconReadingsListInput: { fields: [{ key: "limit", presence: 64 }] },
     },
@@ -87,6 +96,26 @@ test("typed bindings retain catalog keys, locked ordinals and compiler offsets, 
   writeFileSync(bindings, "{}");
   assert.equal(runCli(...args, "--check").status, 1);
   assert.equal(readFileSync(bindings, "utf8"), "{}");
+});
+
+test("typed occurrences reserve the old name ordinal and append compact fields", () => {
+  const catalog: unknown = JSON.parse(readFileSync(AIRCON_CATALOG, "utf8"));
+  assert.ok(isCatalog(catalog));
+  const fresh = generateCapnp(catalog).lockfile;
+  const type = fresh.types.AirconStatusChangedOccurrence;
+  assert.ok(type?.kind === "struct");
+  assert.deepEqual(Object.keys(type.fields), ["eventId", "timestamp", "data", "cursor", "truncated", "timestampMs", "hasTimestampMs", "cursorIsEventId"]);
+  const legacy = {
+    ...type, nextOrdinal: 6, fields: {
+      eventId: { ordinal: 0, type: "Text" }, name: { ordinal: 1, type: "Text" },
+      timestamp: { ordinal: 2, type: "Text" }, data: { ordinal: 3, type: "Status" },
+      cursor: { ordinal: 4, type: "Text" }, truncated: { ordinal: 5, type: "Bool" },
+    },
+  };
+  const lockfile = { ...fresh, types: { ...fresh.types, AirconStatusChangedOccurrence: legacy } };
+  const migrated = generateCapnp(catalog, { lockfile });
+  assert.match(migrated.schema, /obsolete1 @1 :Text;\s+timestamp @2 :Text;\s+data @3 :Status;\s+cursor @4 :Text;\s+truncated @5 :Bool;\s+timestampMs @6 :Int64;\s+hasTimestampMs @7 :Bool;\s+cursorIsEventId @8 :Bool;/u);
+  assert.deepEqual(generateCapnp(catalog, { lockfile: migrated.lockfile }).lockfile, migrated.lockfile);
 });
 
 test("reordering object properties preserves @N field ordinals and adding/removing fields keeps wire layout stable", (t) => {
