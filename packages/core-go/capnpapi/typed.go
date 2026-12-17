@@ -412,8 +412,8 @@ func (h *eventReceiver) TryRecvDelivery(m capnp.Method, args capnp.Struct) (bool
 	if m.MethodID == 0 && room > 0 {
 		return true, s.receiveOccurrence(proto.EventSink_occurrence_Params(args))
 	}
-	if m.MethodID == 2 && s.typed.Kind == "batch" && room >= facts.CapnpMaxBatchSize {
-		return true, s.receiveBatch(args)
+	if m.MethodID == 2 && s.typed.Kind == "batch" && room > 0 {
+		return s.receiveBatch(args, room)
 	}
 	return false, nil
 }
@@ -432,19 +432,23 @@ func (h *eventReceiver) Recv(ctx context.Context, r capnp.Recv) capnp.PipelineCa
 }
 
 func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {
-	return s.receiveBatch(c.Args())
+	_, err := s.receiveBatch(c.Args(), facts.CapnpMaxBatchSize)
+	return err
 }
 
-func (s *clientEventSink) receiveBatch(args capnp.Struct) error {
+func (s *clientEventSink) receiveBatch(args capnp.Struct, room int) (bool, error) {
 	if s.codec != nil && s.typed != nil {
 		if buf, off, dw, pc, depth, limit, ok := resolveRPCStruct(args, 2); ok && pc >= 1 {
 			elemAddr, count, elemDW, elemPC, fb, err := rawReadCompositeList(buf, off+dw*8, depth, &limit)
 			if err != nil {
-				return err
+				return true, err
 			}
 			if !fb {
 				if count < 1 || count > facts.CapnpMaxBatchSize {
-					return errors.New("invalid occurrence batch size")
+					return true, errors.New("invalid occurrence batch size")
+				}
+				if count > room {
+					return false, nil
 				}
 				var recent [32]string
 				block := listText{size: count * 64, recent: &recent}
@@ -466,7 +470,7 @@ func (s *clientEventSink) receiveBatch(args capnp.Struct) error {
 					if err != nil {
 						s.publish(decoded[:i])
 						s.finish(err)
-						return err
+						return true, err
 					}
 					if fb {
 						fellBack = true
@@ -475,18 +479,21 @@ func (s *clientEventSink) receiveBatch(args capnp.Struct) error {
 				}
 				if !fellBack {
 					s.publish(decoded[:count])
-					return nil
+					return true, nil
 				}
 			}
 		}
 	}
+	if room < facts.CapnpMaxBatchSize {
+		return false, nil
+	}
 	ptr, err := args.Ptr(0)
 	if err != nil {
-		return err
+		return true, err
 	}
 	items := ptr.List()
 	if items.Len() < 1 || items.Len() > facts.CapnpMaxBatchSize {
-		return errors.New("invalid occurrence batch size")
+		return true, errors.New("invalid occurrence batch size")
 	}
 	var recent [32]string
 	block := listText{size: items.Len() * 64, recent: &recent}
@@ -499,11 +506,11 @@ func (s *clientEventSink) receiveBatch(args capnp.Struct) error {
 		if err := s.decode(proto.Occurrence(items.Struct(i)), &block, batch, i, &decoded[i]); err != nil {
 			s.publish(decoded[:i])
 			s.finish(err)
-			return err
+			return true, err
 		}
 	}
 	s.publish(decoded[:items.Len()])
-	return nil
+	return true, nil
 }
 
 type anyHeader struct {

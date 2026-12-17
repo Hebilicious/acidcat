@@ -11,12 +11,12 @@ import sys
 from statistics import median
 
 COMPRESSION_CLIENTS = (
-    "Gate", "GatePacked", "GateZstd", "Connect", "ConnectSession",
+    "Gate", "GatePacked", "GateZstd", "GateZstdStream", "Connect", "ConnectSession",
     "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd",
     "ConnectRawLitZstd", "ConnectSessionRawLitZstd",
 )
 
-TYPED_CLIENTS = ("GateTyped", "GateTypedPacked", "GateTypedZstd")
+TYPED_CLIENTS = ("GateTyped", "GateTypedPacked", "GateTypedZstd", "GateTypedZstdStream")
 
 CASES = {
     "small": (1, 1, 10000, "", {}),
@@ -31,6 +31,7 @@ CASES = {
     "limited": (64, 4, 1000, "rate 20mbit", {}),
     "stream1": (256, 1, 1000, "", {"Batch": 1}),
     "stream32": (256, 1, 1000, "", {"Batch": 32}),
+    "stream128": (256, 1, 1000, "", {"Batch": 128}),
     "finish": (1, 1, 5000, "", {"Finish": True}),
     "cancel": (1, 1, 5000, "", {"Cancel": True}),
     "final": (1, 1, 5000, "", {"Finish": True, "Cancel": True}),
@@ -109,7 +110,7 @@ def main():
     if not args.binary or args.rounds < 1:
         parser.error("supply a test binary and a positive number of rounds")
     if args.compression:
-        supported = ["small", "list", "large", "steady", "limited", "stream1", "stream32"]
+        supported = ["small", "list", "large", "steady", "limited", "cold", "stream1", "stream32", "stream128"]
         if args.cases is None:
             args.cases = supported
         elif not set(args.cases) <= set(supported):

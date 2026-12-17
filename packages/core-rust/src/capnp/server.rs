@@ -526,10 +526,10 @@ impl<T> RingBuffer<T> {
         self.notify.notify_one();
     }
 
-    fn fill_batch(&self, batch: &mut Vec<T>) {
+    fn fill_batch(&self, batch: &mut Vec<T>, limit: usize) {
         let mut q = self.inner.lock().unwrap();
         if !q.truncated {
-            let count = q.items.len().min(MAX_BATCH - batch.len());
+            let count = q.items.len().min(limit - batch.len());
             batch.extend(q.items.drain(..count));
         }
     }
@@ -1017,6 +1017,10 @@ impl<C: Send + Sync + 'static> SessionServer<C> {
 
         let handle_id = typed.as_ref().map(|(b, _)| b.handle);
         let ring_drain = ring.clone();
+        let batch_limit = match self.state.inner.options.batch_limit {
+            1..=MAX_BATCH => self.state.inner.options.batch_limit,
+            _ => MAX_BATCH,
+        };
         let max_bytes = self.state.inner.options.limits.max_message_bytes;
         tokio::task::spawn_local(async move {
             let mut batch = Vec::new();
@@ -1030,7 +1034,7 @@ impl<C: Send + Sync + 'static> SessionServer<C> {
                             batch.clear();
                             batch.push(occ);
                             if m.kind == "batch" {
-                                ring_drain.fill_batch(&mut batch);
+                                ring_drain.fill_batch(&mut batch, batch_limit);
                             }
                             send_occurrences(&sink.client, bindings, m, &batch, max_bytes).await
                         } else {

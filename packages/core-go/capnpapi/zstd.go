@@ -371,19 +371,12 @@ func singleZstdFrame(data []byte, size uint32, limit int) bool {
 	}
 	data = data[h.HeaderSize:]
 	for len(data) >= 3 {
-		header := uint32(data[0]) | uint32(data[1])<<8 | uint32(data[2])<<16
-		n := int(header >> 3)
-		switch (header >> 1) & 3 {
-		case 1:
-			n = 1
-		case 3:
-			return false
-		}
-		if len(data) < 3+n {
+		n, last := zstdBlockSize(data)
+		if n < 0 || len(data) < 3+n {
 			return false
 		}
 		data = data[3+n:]
-		if header&1 != 0 {
+		if last {
 			if h.HasCheckSum {
 				return len(data) == 4
 			}
@@ -644,4 +637,187 @@ func decodeDeltaWords(data []byte) {
 		e.word = word
 		e.pos = uintptr(i)
 	}
+}
+
+var (
+	zstdStreamEncoderPool = sync.Pool{New: func() any {
+		e, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(facts.CapnpZstdStreamWindowBytes))
+		if err != nil {
+			return err
+		}
+		return e
+	}}
+	zstdStreamDecoderPool = sync.Pool{New: func() any {
+		d, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(facts.CapnpZstdStreamWindowBytes))
+		if err != nil {
+			return err
+		}
+		return d
+	}}
+	zstdStreamWriterPool = sync.Pool{New: func() any {
+		return bufio.NewWriterSize(nil, 16<<10)
+	}}
+)
+
+type zstdStream struct {
+	input    *bufio.Reader
+	output   *bufio.Writer
+	decoder  *zstd.Decoder
+	encoder  *zstd.Encoder
+	messages *capnp.Encoder
+	group    bool
+	closed   bool
+}
+
+func newZstdStream(input *bufio.Reader, w io.Writer) *zstdStream {
+	out := zstdStreamWriterPool.Get().(*bufio.Writer)
+	out.Reset(w)
+	return &zstdStream{input: input, output: out}
+}
+
+func (s *zstdStream) encode(msg *capnp.Message, limit int, final bool) error {
+	if s.closed || s.output == nil {
+		return io.ErrClosedPipe
+	}
+	size, err := msg.TotalSize()
+	if err != nil {
+		return err
+	}
+	if size > uint64(limit) {
+		return errors.New("Cap'n Proto message exceeds limit")
+	}
+	if s.encoder == nil {
+		v := zstdStreamEncoderPool.Get()
+		if poolErr, ok := v.(error); ok {
+			return poolErr
+		}
+		enc := v.(*zstd.Encoder)
+		enc.Reset(s.output)
+		s.encoder = enc
+		s.messages = capnp.NewEncoder(s.encoder)
+	}
+	if err := s.messages.Encode(msg); err != nil || s.group {
+		return err
+	}
+	if final {
+		if err := s.encoder.Close(); err != nil {
+			return err
+		}
+		return s.output.Flush()
+	}
+	return s.flush()
+}
+
+func (s *zstdStream) flush() error {
+	if s.closed || s.encoder == nil || s.output == nil {
+		return nil
+	}
+	if err := s.encoder.Flush(); err != nil {
+		return err
+	}
+	return s.output.Flush()
+}
+
+func (s *zstdStream) closeWriter() {
+	s.closed = true
+	if s.encoder != nil {
+		s.encoder.Reset(nil)
+		zstdStreamEncoderPool.Put(s.encoder)
+		s.encoder = nil
+		s.messages = nil
+	}
+	if s.output != nil {
+		s.output.Reset(nil)
+		zstdStreamWriterPool.Put(s.output)
+		s.output = nil
+	}
+}
+
+func (s *zstdStream) closeReader() {
+	if s.decoder != nil {
+		if s.decoder.Reset(nil) == nil {
+			zstdStreamDecoderPool.Put(s.decoder)
+		} else {
+			s.decoder.Close()
+		}
+		s.decoder = nil
+	}
+}
+
+func (s *zstdStream) Read(p []byte) (int, error) {
+	if s.decoder == nil {
+		var h zstd.Header
+		for n := 4; ; n++ {
+			b, err := s.input.Peek(n)
+			if err != nil {
+				return 0, err
+			}
+			err = h.Decode(b)
+			if err == io.ErrUnexpectedEOF {
+				continue
+			}
+			if err != nil || h.Skippable || h.DictionaryID != 0 || h.WindowSize > facts.CapnpZstdStreamWindowBytes || h.SingleSegment && h.FrameContentSize > facts.CapnpZstdStreamWindowBytes {
+				return 0, errors.New("invalid Zstandard stream header")
+			}
+			break
+		}
+		frame := &zstdFrameReader{input: s.input, remaining: h.HeaderSize, checksum: h.HasCheckSum}
+		v := zstdStreamDecoderPool.Get()
+		if poolErr, ok := v.(error); ok {
+			return 0, poolErr
+		}
+		d := v.(*zstd.Decoder)
+		if err := d.Reset(frame); err != nil {
+			d.Close()
+			return 0, err
+		}
+		s.decoder = d
+	}
+	return s.decoder.Read(p)
+}
+
+// The decoder accepts concatenated frames. Expose only the first RFC 8878 frame.
+type zstdFrameReader struct {
+	input          *bufio.Reader
+	remaining      int
+	last, checksum bool
+}
+
+func (r *zstdFrameReader) Read(p []byte) (int, error) {
+	if r.remaining == 0 {
+		if r.last {
+			if _, err := r.input.Peek(1); err != nil {
+				return 0, err
+			}
+			return 0, errors.New("data after Zstandard frame")
+		}
+		b, err := r.input.Peek(3)
+		if err != nil {
+			return 0, err
+		}
+		n, last := zstdBlockSize(b)
+		if n < 0 {
+			return 0, errors.New("invalid Zstandard block")
+		}
+		r.remaining = 3 + n
+		r.last = last
+		if last && r.checksum {
+			r.remaining += 4
+		}
+	}
+	n, err := r.input.Read(p[:min(len(p), r.remaining)])
+	r.remaining -= n
+	return n, err
+}
+
+func zstdBlockSize(data []byte) (int, bool) {
+	header := uint32(data[0]) | uint32(data[1])<<8 | uint32(data[2])<<16
+	n := int(header >> 3)
+	switch (header >> 1) & 3 {
+	case 1:
+		n = 1
+	case 3:
+		n = -1
+	}
+	return n, header&1 != 0
 }

@@ -47,3 +47,17 @@ test("typed occurrences preserve timestamp text and omit redundant pointers", ()
   utils.setText(0, "", empty);
   assert.throws(() => method.readOccurrence(empty), /Invalid occurrence/u);
 });
+
+test("typed sinks accept one to 128 occurrences per batch", () => {
+  const name = "aircon.status.changed";
+  const method = bindService({ bindings })?.find("batch", name);
+  assert.ok(method);
+  const data = { fan: "auto", mode: "cool", power: true, roomCelsius: 25, targetCelsius: 22 };
+  for (const length of [0, 1, 128, 129]) {
+    const items = Array.from({ length }, (_, i) => ({ name, eventId: String(i), timestamp: "2026-11-10T09:30:00Z", data }));
+    const parent = initStructAtPtr(new Message().initRoot(RpcMessage), SIZE.OnePtr);
+    method.writeOccurrences(parent, items);
+    if (length === 0 || length > 128) assert.throws(() => method.readOccurrences(parent), /batch size/u);
+    else assert.deepEqual(method.readOccurrences(parent), items);
+  }
+});

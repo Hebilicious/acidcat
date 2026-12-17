@@ -353,7 +353,7 @@ export class CapnpClient implements AsyncDisposable {
     input: unknown = {},
     resume: Resume = {},
     signal?: AbortSignal,
-    hooks?: { readonly beforeAck?: ((occurrence: Occurrence) => Promise<void> | void) | undefined },
+    hooks?: { readonly beforeAck?: ((occurrence: Occurrence, batchSize: number) => Promise<void> | void) | undefined },
   ): Promise<
     | { readonly ok: true; readonly stream: AsyncIterable<Occurrence>; readonly cancel: () => Promise<void> }
     | { readonly ok: false; readonly failure: CallFailure }
@@ -374,7 +374,7 @@ export class CapnpClient implements AsyncDisposable {
             [bound ? bound.readOccurrence(readChildStruct(p, 0)) : readOccurrence(readChildStruct(p, 0))];
           for (const occ of items) {
             queue.push(occ);
-            const ack = hooks?.beforeAck?.(occ);
+            const ack = hooks?.beforeAck?.(occ, items.length);
             if (ack !== undefined) await ack;
           }
           return { build: (root) => { initStructAtPtr(root, SIZE.Empty); } };

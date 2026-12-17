@@ -39,7 +39,10 @@ type Client struct {
 }
 
 func NewClient(conn io.ReadWriteCloser, opts DialOptions) *Client {
-	return newClient(newStreamTransport(conn, opts.Limits, opts.Packed, opts.Zstd), opts)
+	if opts.invalidFraming() {
+		panic("select one Zstandard mode on an unpacked TCP or Unix stream")
+	}
+	return newClient(newStreamTransport(conn, opts.Limits, opts.Packed, opts.Zstd, opts.ZstdStream), opts)
 }
 
 func newClient(tr rpc.Transport, opts DialOptions) *Client {

@@ -24,17 +24,17 @@ import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
 import { serveCapnpConnection } from "./server.ts";
 import type { CapnpConnectionServerOptions, CapnpServedConnection } from "./server.ts";
 import type { TlsOptions } from "../node-server.ts";
-import { zstdFraming } from "./zstd.ts";
+import { zstdDuplex, zstdFraming } from "./zstd.ts";
 
-function checkFraming(packed: boolean, zstd: boolean, websocket: boolean) {
-  if (zstd && (packed || websocket)) {
-    throw new Error("Zstandard requires an unpacked TCP or Unix stream.");
+function checkFraming(packed: boolean, zstd: boolean, streaming: boolean, websocket: boolean) {
+  if ((zstd && streaming) || ((zstd || streaming) && (packed || websocket))) {
+    throw new Error("Select one Zstandard mode on an unpacked TCP or Unix stream.");
   }
 }
 
-export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits, packed = false, zstd = false): CapnpConnectionTransport {
-  checkFraming(packed, zstd, false);
-  return createRawStreamTransport(stream, resolveCapnpLimits(limits), zstd ? zstdFraming : packed);
+export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits, packed = false, zstd = false, zstdStream = false): CapnpConnectionTransport {
+  checkFraming(packed, zstd, zstdStream, false);
+  return createRawStreamTransport(zstdStream ? zstdDuplex(stream) : stream, resolveCapnpLimits(limits), zstd ? zstdFraming : packed);
 }
 
 export function nodeWebSocketCapnpTransport(ws: WebSocket, limits?: CapnpLimits, packed = false): CapnpConnectionTransport {
@@ -51,6 +51,7 @@ export interface NodeCapnpServeOptions {
   readonly allowedOrigins?: AllowedOrigins | undefined;
   readonly packed?: boolean | undefined;
   readonly zstd?: boolean | undefined;
+  readonly zstdStream?: boolean | undefined;
 }
 
 export interface NodeCapnpServed extends AsyncDisposable {
@@ -69,7 +70,7 @@ export async function serveCapnpNode(
   connectionOptions: CapnpConnectionServerOptions,
   serveOptions: NodeCapnpServeOptions = {},
 ): Promise<NodeCapnpServed> {
-  checkFraming(serveOptions.packed === true, serveOptions.zstd === true, serveOptions.websocket === true);
+  checkFraming(serveOptions.packed === true, serveOptions.zstd === true, serveOptions.zstdStream === true, serveOptions.websocket === true);
   const closing = new AbortController();
   const active = new Set<CapnpServedConnection>();
 
@@ -204,7 +205,7 @@ export async function serveCapnpNode(
             socket.destroy();
             return;
           }
-          attachTransport(streamCapnpTransport(socket, connectionOptions.limits, serveOptions.packed, serveOptions.zstd));
+          attachTransport(streamCapnpTransport(socket, connectionOptions.limits, serveOptions.packed, serveOptions.zstd, serveOptions.zstdStream));
         },
       )
     : netCreateServer((socket: Socket) => {
@@ -213,7 +214,7 @@ export async function serveCapnpNode(
           return;
         }
         socket.setNoDelay(true);
-        attachTransport(streamCapnpTransport(socket, connectionOptions.limits, serveOptions.packed, serveOptions.zstd));
+        attachTransport(streamCapnpTransport(socket, connectionOptions.limits, serveOptions.packed, serveOptions.zstd, serveOptions.zstdStream));
       });
 
   await new Promise<void>((resolve, reject) => {
@@ -268,11 +269,12 @@ export interface NodeCapnpConnectOptions {
   readonly limits?: CapnpLimits | undefined;
   readonly packed?: boolean | undefined;
   readonly zstd?: boolean | undefined;
+  readonly zstdStream?: boolean | undefined;
 }
 
 export async function connectCapnpTransportNode(options: NodeCapnpConnectOptions): Promise<CapnpConnectionTransport> {
   const packed = options.packed === true;
-  checkFraming(packed, options.zstd === true, options.websocketUrl !== undefined);
+  checkFraming(packed, options.zstd === true, options.zstdStream === true, options.websocketUrl !== undefined);
   if (options.websocketUrl !== undefined) {
     const ws = new WebSocket(options.websocketUrl, [CAPNP_WS_SUBPROTOCOL], {
       headers: options.websocketHeaders,
@@ -304,7 +306,7 @@ export async function connectCapnpTransportNode(options: NodeCapnpConnectOptions
       });
       conn.once("error", reject);
     });
-    return streamCapnpTransport(socket, options.limits, packed, options.zstd);
+    return streamCapnpTransport(socket, options.limits, packed, options.zstd, options.zstdStream);
   }
 
   const socket = await new Promise<Socket>((resolve, reject) => {
@@ -318,5 +320,5 @@ export async function connectCapnpTransportNode(options: NodeCapnpConnectOptions
     });
     conn.once("error", reject);
   });
-  return streamCapnpTransport(socket, options.limits, packed, options.zstd);
+  return streamCapnpTransport(socket, options.limits, packed, options.zstd, options.zstdStream);
 }

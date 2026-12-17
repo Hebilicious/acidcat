@@ -149,7 +149,7 @@ func gateTracking(t *testing.T, cert *httptest.Server, updates []acidcat.Emitted
 	if typed {
 		framing = "Gate" + mode
 	}
-	dial := parcelDialer(t, cert, app, trackingBindings(t, batch), len(updates), framing)
+	dial := parcelDialer(t, cert, app, trackingBindings(t, batch), len(updates), batch, framing)
 	client, err := dial(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -217,13 +217,13 @@ func TestTrackingLoad(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Batch != 1 && cfg.Batch != 32 {
-		t.Fatal("expected batch 1 or 32")
+	if cfg.Batch != 1 && cfg.Batch != 32 && cfg.Batch != 128 {
+		t.Fatal("expected batch 1, 32 or 128")
 	}
 	updates, events := trackingEvents()
 	var run trackingRun
 	switch cfg.Client {
-	case "Gate", "GateZstd", "GatePacked", "GateTyped", "GateTypedZstd", "GateTypedPacked":
+	case "Gate", "GateZstd", "GatePacked", "GateTyped", "GateTypedZstd", "GateTypedPacked", "GateZstdStream", "GateTypedZstdStream":
 		run = gateTracking(t, parcelTLS(t, nil, false), updates, cfg.Batch, cfg.Client)
 	case "Connect", "ConnectSession", "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd", "ConnectRawLitZstd", "ConnectSessionRawLitZstd":
 		session := strings.HasPrefix(cfg.Client, "ConnectSession")

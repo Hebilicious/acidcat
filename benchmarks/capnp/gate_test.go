@@ -180,24 +180,24 @@ func shipmentDialer(tb testing.TB, cert *httptest.Server, list shipmentList, fin
 	if err != nil {
 		tb.Fatal(err)
 	}
-	return parcelDialer(tb, cert, app, bindings, 0, framing)
+	return parcelDialer(tb, cert, app, bindings, 0, 0, framing)
 }
 
-func parcelDialer(tb testing.TB, cert *httptest.Server, app *acidcat.Application[struct{}], bindings *capnpapi.Bindings, buffer int, framing string) func(context.Context) (*capnpapi.Client, error) {
-	server := capnpapi.NewServer(app, capnpapi.ServerOptions[struct{}]{BufferLimit: buffer, Bindings: bindings, Authenticate: func(_ context.Context, req capnpapi.AuthRequest) (struct{}, *capnpapi.AuthRefusal, error) {
+func parcelDialer(tb testing.TB, cert *httptest.Server, app *acidcat.Application[struct{}], bindings *capnpapi.Bindings, buffer, batch int, framing string) func(context.Context) (*capnpapi.Client, error) {
+	server := capnpapi.NewServer(app, capnpapi.ServerOptions[struct{}]{BufferLimit: buffer, BatchLimit: batch, Bindings: bindings, Authenticate: func(_ context.Context, req capnpapi.AuthRequest) (struct{}, *capnpapi.AuthRefusal, error) {
 		if req.BearerToken != parcelToken {
 			return struct{}{}, &capnpapi.AuthRefusal{Status: 401, Message: "invalid bearer"}, nil
 		}
 		return struct{}{}, nil, nil
 	}})
-	served, err := capnpapi.Serve(server, capnpapi.ServeOptions{Packed: framing == "GatePacked", Zstd: framing == "GateZstd", Address: "127.0.0.1:0", TLSConfig: &tls.Config{Certificates: cert.TLS.Certificates, MinVersion: tls.VersionTLS13}})
+	served, err := capnpapi.Serve(server, capnpapi.ServeOptions{Packed: framing == "GatePacked", Zstd: framing == "GateZstd", ZstdStream: framing == "GateZstdStream", Address: "127.0.0.1:0", TLSConfig: &tls.Config{Certificates: cert.TLS.Certificates, MinVersion: tls.VersionTLS13}})
 	if err != nil {
 		tb.Fatal(err)
 	}
 	tb.Cleanup(func() { _ = served.Close(context.Background()) })
 	pool := x509.NewCertPool()
 	pool.AddCert(cert.Certificate())
-	opts := capnpapi.DialOptions{Packed: framing == "GatePacked", Zstd: framing == "GateZstd", Address: served.Address, Bindings: bindings, BearerToken: parcelToken, TLSConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}}
+	opts := capnpapi.DialOptions{Packed: framing == "GatePacked", Zstd: framing == "GateZstd", ZstdStream: framing == "GateZstdStream", Address: served.Address, Bindings: bindings, BearerToken: parcelToken, TLSConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}}
 	return func(ctx context.Context) (*capnpapi.Client, error) {
 		client, err := capnpapi.Dial(ctx, opts)
 		if err != nil {

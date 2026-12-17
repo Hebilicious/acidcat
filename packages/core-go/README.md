@@ -166,7 +166,7 @@ The [air conditioner](../../examples/aircon/README.md#serve-the-unit) uses `capn
 
 Use the same framing on both peers. Set `Packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
 
-Set `Zstd: true` on both peers to enable Zstandard on TCP, TLS or Unix sockets. Large messages use word prediction before compression. Leave packed framing off. WebSocket does not support this mode. See [framing and limits](../../spec/surfaces/capnp.md#zstandard-framing).
+On TCP, TLS or Unix sockets, set the same Zstandard option on both peers. Use `Zstd: true` for stateless compression with word prediction on large messages. Use `ZstdStream: true` for streaming compression with a 64 KiB window in each direction. Select only one mode. Leave packing off. WebSocket supports neither mode. For an invalid combination, `Serve` and `Dial` return an error. `NewClient` panics. Avoid streaming compression when secrets and untrusted input share a connection. See [framing and limits](../../spec/surfaces/capnp.md#zstandard-framing).
 
 For typed RPC, generate the schema and its bindings at build time.
 
@@ -176,7 +176,7 @@ acid-cat generate aircon.acidcat.json --capnp --out aircon.capnp --bindings airc
 
 Read or embed the generated bindings. Call `bindings, err := capnpapi.ParseBindings(data, "api")` and check the error.
 Set `Bindings: bindings` on both peers for target `"api"`. In Gate mode, set `ServerOptions.Authenticate` and `DialOptions.BearerToken`. The session also serves `ApiService`. Use `context.WithTimeout` for a deadline. Use `ModeDirect` only on a trusted connection.
-Use `Invoke`, `StartCall`, `Subscribe` and `StateValue` as in the [air conditioner test](../../examples/aircon/core-go/main_test.go). Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `StartCall` to request a handle. A subscription can receive up to 32 queued events per delivery. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
+Use `Invoke`, `StartCall`, `Subscribe` and `StateValue` as in the [air conditioner test](../../examples/aircon/core-go/main_test.go). Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `StartCall` to request a handle. Set `BatchLimit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
 Use the generic protocol for Gate authentication, listing, watches and attachments.
 
 Use `out := client.InvokeInto(ctx, id, input, &result)` to decode a result into a Go value. On success, `out.Value` points to the result. A failure leaves the destination unchanged. `Invoke` still returns JSON-shaped values.

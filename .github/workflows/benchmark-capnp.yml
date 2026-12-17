@@ -8,10 +8,10 @@ on:
         default: "5"
       uncompressed_cases:
         description: "Space-separated uncompressed cases (empty to skip)"
-        default: "small list large cold stream1 stream32"
+        default: "small list large cold limited stream1 stream32 stream128"
       compressed_cases:
         description: "Space-separated compressed cases (empty to skip)"
-        default: "list limited large stream32"
+        default: "small list large cold limited stream1 stream32 stream128"
 
 permissions:
   contents: read

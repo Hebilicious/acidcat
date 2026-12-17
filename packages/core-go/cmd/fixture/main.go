@@ -1408,18 +1408,23 @@ func main() {
 		unixPath := ""
 		wsMode := false
 		compressed := slices.Contains(os.Args, "--zstd")
+		streaming := slices.Contains(os.Args, "--zstd-stream")
 		packed := false
-		bufferLimit := 0
+		bufferLimit, batchLimit := 0, 0
 		for i := 2; i < len(os.Args); i++ {
 			if os.Args[i] == "--unix" && i+1 < len(os.Args) {
 				unixPath = os.Args[i+1]
 				i++
-			} else if os.Args[i] == "--buffer-limit" && i+1 < len(os.Args) {
+			} else if (os.Args[i] == "--buffer-limit" || os.Args[i] == "--batch-limit") && i+1 < len(os.Args) {
 				n, err := strconv.Atoi(os.Args[i+1])
 				if err != nil {
 					panic(err)
 				}
-				bufferLimit = n
+				if os.Args[i] == "--batch-limit" {
+					batchLimit = n
+				} else {
+					bufferLimit = n
+				}
 				i++
 			} else if os.Args[i] == "--ws" {
 				wsMode = true
@@ -1437,7 +1442,7 @@ func main() {
 			Target:      "api",
 			Mode:        mode,
 			Context:     appCtx,
-			BufferLimit: bufferLimit,
+			BufferLimit: bufferLimit, BatchLimit: batchLimit,
 			Authenticate: func(_ context.Context, req capnpapi.AuthRequest) (*Fixture, *capnpapi.AuthRefusal, error) {
 				if req.BearerToken != "conform-token" {
 					return nil, &capnpapi.AuthRefusal{Status: http.StatusUnauthorized, Message: "Invalid token."}, nil
@@ -1452,7 +1457,7 @@ func main() {
 			Address:   "127.0.0.1:0",
 			UnixPath:  unixPath,
 			WebSocket: wsMode,
-			Packed:    packed, Zstd: compressed,
+			Packed:    packed, Zstd: compressed, ZstdStream: streaming,
 		})
 		if err != nil {
 			panic(err)
@@ -1480,13 +1485,14 @@ func main() {
 			token = os.Args[4]
 		}
 		compressed := slices.Contains(os.Args, "--zstd")
+		streaming := slices.Contains(os.Args, "--zstd-stream")
 		packed := false
 		for i := 3; i < len(os.Args); i++ {
 			if os.Args[i] == "--packed" {
 				packed = true
 			}
 		}
-		dialOpts := capnpapi.DialOptions{Bindings: capnpBindings(), Mode: mode, BearerToken: token, Packed: packed, Zstd: compressed}
+		dialOpts := capnpapi.DialOptions{Bindings: capnpBindings(), Mode: mode, BearerToken: token, Packed: packed, Zstd: compressed, ZstdStream: streaming}
 		if strings.HasPrefix(endpoint, "ws://") || strings.HasPrefix(endpoint, "wss://") {
 			dialOpts.WebSocketURL = endpoint
 		} else if strings.HasPrefix(endpoint, "unix://") {
@@ -1500,7 +1506,7 @@ func main() {
 		}
 		defer client.Close(context.Background())
 		text := "from-go"
-		if compressed {
+		if compressed || streaming {
 			text = strings.Repeat(text, 650)
 		}
 		out := client.Invoke(context.Background(), "fixture.echo", map[string]any{"text": text})
@@ -1565,7 +1571,11 @@ func main() {
 				panic(fmt.Sprintf("unexpected final value: %#v", final.Value))
 			}
 		}
-		sub, cf := client.Subscribe(context.Background(), "fixture.ticks", map[string]any{"count": 3}, acidcat.SubscribeOptions{})
+		ticks := 3
+		if streaming {
+			ticks = 100
+		}
+		sub, cf := client.Subscribe(context.Background(), "fixture.ticks", map[string]any{"count": ticks}, acidcat.SubscribeOptions{})
 		if cf != nil {
 			panic(fmt.Sprintf("subscribe failed: %+v", cf))
 		}
@@ -1577,8 +1587,8 @@ func main() {
 			}
 			count++
 		}
-		if count != 3 {
-			panic(fmt.Sprintf("expected 3 ticks, got %d", count))
+		if count != ticks {
+			panic(fmt.Sprintf("expected %d ticks, got %d", ticks, count))
 		}
 		if dialOpts.Bindings != nil {
 			fmt.Println("OK")
