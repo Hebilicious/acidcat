@@ -20,8 +20,11 @@ func rebind(id uint64, methods []server.Method, handler server.Shutdowner) capnp
 	return capnp.NewClient(server.New(methods, handler, handler))
 }
 
-func (h *sessionHandler[C]) typedService(b *Bindings) capnp.Client {
-	methods := make([]server.Method, 0, len(b.methods))
+func (h *sessionHandler[C]) service(b *Bindings) proto.Session {
+	if b == nil {
+		return proto.Session_ServerToClient(h)
+	}
+	methods := proto.Session_Methods(nil, h)
 	for i := range b.methods {
 		m := &b.methods[i]
 		methods = append(methods, server.Method{Method: m.method, Impl: func(ctx context.Context, c *server.Call) error {
@@ -69,7 +72,7 @@ func (h *sessionHandler[C]) typedService(b *Bindings) capnp.Client {
 			return errors.New("unknown service method")
 		}})
 	}
-	return capnp.NewClient(server.New(methods, h, h))
+	return proto.Session(capnp.NewClient(server.New(methods, h, h)))
 }
 
 func (m *boundMethod) inputs() uint16 {
@@ -169,7 +172,7 @@ func (c *Client) startTyped(id string, input any) (*ActiveCall, error) {
 		return nil, acidcat.NewCallFailure(acidcat.KindUnknownCapability, fmt.Sprintf("Unknown capability %s.", id))
 	}
 	ctx := context.Background()
-	start, startRel, err := m.send(ctx, c.bootstrap, input, nil)
+	start, startRel, err := m.send(ctx, capnp.Client(c.session), input, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +191,7 @@ func (c *Client) subscribeTyped(ctx context.Context, id string, input any, opts 
 		return nil, acidcat.NewCallFailure(acidcat.KindUnknownCapability, "Unknown event.")
 	}
 	sink.typed = m
-	ans, release, err := m.send(ctx, c.bootstrap, input, func(s capnp.Struct) error {
+	ans, release, err := m.send(ctx, capnp.Client(c.session), input, func(s capnp.Struct) error {
 		if err := s.SetText(m.inputs(), opts.Cursor); err != nil {
 			return err
 		}
@@ -221,7 +224,7 @@ func (c *Client) typedState(ctx context.Context, id string) (any, *acidcat.CallF
 }
 
 func (c *Client) invokeTyped(ctx context.Context, m *boundMethod, input any) acidcat.Outcome {
-	ans, release, err := m.send(ctx, c.bootstrap, input, nil)
+	ans, release, err := m.send(ctx, capnp.Client(c.session), input, nil)
 	if err != nil {
 		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error()))
 	}

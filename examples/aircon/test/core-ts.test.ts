@@ -303,18 +303,18 @@ test("aircon serve enforces per-capability auth (401/403) and rate-limit (429) w
 for (const [bindings, denied] of [[undefined, false], [airconBindings, false], [airconBindings, true]] as const) {
   test(`aircon serves the api target over ${bindings ? "typed" : "generic"}${denied ? " denied" : ""} Cap'n Proto with state and status.changed events`, async () => {
     const unit = new Unit();
-    if (denied) unit.adminToken = "admin";
+    unit.adminToken = "admin";
     const probe = probeAccess(resolveScopes.admin);
     const app = { ...aircon, resolveScopes: probe.resolveScopes, guards: { ...aircon.guards, ...probe.guards } };
     const served = await serveCapnp(app, {
       target: "api",
-      bindings, mode: "direct",
-      context: { unit },
+      bindings, mode: "gate",
+      createContext: (request) => ({ unit, role: bearerToken(request) }),
       hostname: "127.0.0.1",
       port: 0,
     });
     try {
-      const client = await connectCapnp({ host: "127.0.0.1", port: served.port ?? 0, bindings, mode: "direct" });
+      const client = await connectCapnp({ host: "127.0.0.1", port: served.port ?? 0, bindings, mode: "gate", bearerToken: denied ? "" : "admin" });
       try {
         probe.check(0);
           if (denied) {

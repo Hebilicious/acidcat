@@ -102,7 +102,7 @@ type destinationJSON struct {
 type shipmentJSON struct {
 	DistanceKm  int64           `json:"distanceKm"`
 	PickupAt    int64           `json:"pickupAt"`
-	Packaging   string          `json:"packaging"`
+	Packaging   string          `json:"packaging" acidcat:"enum=bag|tube|pallet|crate|carton|pouch|envelope|case"`
 	Name        string          `json:"name"`
 	Destination destinationJSON `json:"destination"`
 	UID         string          `json:"uid"`

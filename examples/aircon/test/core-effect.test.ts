@@ -333,16 +333,16 @@ for (const [bindings, denied] of [[undefined, false], [airconBindings, false], [
       Effect.gen(function* () {
         const probe = probeAccess(resolveScopes.admin);
         const app = { ...aircon, resolveScopes: probe.resolveScopes, guards: { ...aircon.guards, ...probe.guards } };
-        const served = yield* NodeCapnp.serve(app, denied ? makeUnitLayer({ adminToken: "admin" }) : Layer.fresh(unitLayer), {
+        const served = yield* NodeCapnp.serve(app, Layer.merge(makeUnitLayer({ adminToken: "admin" }), requestAuthLayer), {
           target: "api",
-          bindings, mode: "direct",
+          bindings, mode: "gate", services: "per-request",
           hostname: "127.0.0.1",
           port: 0,
         });
         const client = yield* NodeCapnp.connect({
           host: "127.0.0.1",
           port: served.port ?? 0,
-          bindings, mode: "direct",
+          bindings, mode: "gate", bearerToken: denied ? "" : "admin",
         });
         yield* Effect.promise(async () => {
           probe.check(0);

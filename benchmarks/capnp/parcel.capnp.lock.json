@@ -5,8 +5,16 @@
     "ApiService": {
       "id": "0xebb711549217f382",
       "kind": "interface",
-      "nextOrdinal": 6,
+      "nextOrdinal": 8,
       "methods": {
+        "shipmentList": {
+          "ordinal": 6,
+          "signature": "(input :ShipmentListInput) -> (call :ShipmentListCall)"
+        },
+        "shipmentListInvoke": {
+          "ordinal": 7,
+          "signature": "(input :ShipmentListInput) -> (outcome :ShipmentListOutcome, negative :Bool)"
+        },
         "shipmentRoute": {
           "ordinal": 0,
           "signature": "(input :ShipmentRouteInput) -> (call :ShipmentRouteCall)"
@@ -202,6 +210,58 @@
         "uid": {
           "ordinal": 5,
           "type": "Text"
+        }
+      }
+    },
+    "ShipmentListCall": {
+      "id": "0x80a00225ae77a100",
+      "kind": "interface",
+      "nextOrdinal": 2,
+      "methods": {
+        "cancel": {
+          "ordinal": 1,
+          "signature": "() -> ()"
+        },
+        "wait": {
+          "ordinal": 0,
+          "signature": "() -> (outcome :ShipmentListOutcome, negative :Bool)"
+        }
+      }
+    },
+    "ShipmentListInput": {
+      "id": "0x8e6abffdc277a31f",
+      "kind": "struct",
+      "nextOrdinal": 1,
+      "fields": {
+        "uid": {
+          "ordinal": 0,
+          "type": "Text"
+        }
+      }
+    },
+    "ShipmentListOutcome": {
+      "id": "0xcc2cd056720ea26b",
+      "kind": "union",
+      "nextOrdinal": 2,
+      "fields": {
+        "callFailure": {
+          "ordinal": 1,
+          "type": "AcidCatCallFailure"
+        },
+        "value": {
+          "ordinal": 0,
+          "type": "ShipmentListOutput"
+        }
+      }
+    },
+    "ShipmentListOutput": {
+      "id": "0xa4276e194fa6d88b",
+      "kind": "struct",
+      "nextOrdinal": 1,
+      "fields": {
+        "items": {
+          "ordinal": 0,
+          "type": "List(Shipment)"
         }
       }
     },

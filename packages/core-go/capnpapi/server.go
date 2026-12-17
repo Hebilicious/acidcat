@@ -148,11 +148,7 @@ func (s *Server[C]) serveTransport(tr rpc.Transport) {
 	var gate *gateHandler[C]
 	if s.options.Mode == ModeDirect {
 		sh := s.openSession(s.options.Context, nil)
-		if b := s.options.Bindings; b != nil {
-			bootstrap = sh.typedService(b)
-		} else {
-			bootstrap = capnp.Client(proto.Session_ServerToClient(sh))
-		}
+		bootstrap = capnp.Client(sh.service(s.options.Bindings))
 	} else {
 		gate = &gateHandler[C]{server: s}
 		bootstrap = capnp.Client(proto.Gate_ServerToClient(gate))
@@ -273,7 +269,7 @@ func (g *gateHandler[C]) Authenticate(ctx context.Context, call proto.Gate_authe
 
 	sh := g.server.openSession(appCtx, &req)
 	res.SetRefused(false)
-	if err := res.SetSession(proto.Session_ServerToClient(sh)); err != nil {
+	if err := res.SetSession(sh.service(g.server.options.Bindings)); err != nil {
 		sh.closeImmediate()
 		return err
 	}

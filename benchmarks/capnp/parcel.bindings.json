@@ -4,6 +4,15 @@
       "id": "0xebb711549217f382",
       "methods": [
         {
+          "name": "shipmentList",
+          "id": "shipment.list",
+          "kind": "call",
+          "input": "ShipmentListInput",
+          "result": "ShipmentListOutcome",
+          "iface": "0x80a00225ae77a100",
+          "ordinal": 6
+        },
+        {
           "name": "shipmentRoute",
           "id": "shipment.route",
           "kind": "call",
@@ -29,6 +38,14 @@
           "result": "TrackingUpdatedOccurrence",
           "iface": "0xef00931a6c6233c5",
           "ordinal": 2
+        },
+        {
+          "name": "shipmentListInvoke",
+          "id": "shipment.list",
+          "kind": "invoke",
+          "input": "ShipmentListInput",
+          "result": "ShipmentListOutcome",
+          "ordinal": 7
         },
         {
           "name": "shipmentRouteInvoke",
@@ -544,6 +561,51 @@
           "type": "Text",
           "key": "uid",
           "offset": 3
+        }
+      ]
+    },
+    "ShipmentListInput": {
+      "words": 0,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "uid",
+          "type": "Text",
+          "key": "uid",
+          "offset": 0
+        }
+      ]
+    },
+    "ShipmentListOutput": {
+      "words": 0,
+      "pointers": 1,
+      "fields": [
+        {
+          "name": "items",
+          "type": "List(Shipment)",
+          "key": "items",
+          "offset": 0
+        }
+      ]
+    },
+    "ShipmentListOutcome": {
+      "words": 1,
+      "pointers": 1,
+      "tag": 0,
+      "fields": [
+        {
+          "name": "value",
+          "type": "ShipmentListOutput",
+          "key": "value",
+          "offset": 0,
+          "arm": 0
+        },
+        {
+          "name": "callFailure",
+          "type": "AcidCatCallFailure",
+          "key": "callFailure",
+          "offset": 0,
+          "arm": 1
         }
       ]
     },

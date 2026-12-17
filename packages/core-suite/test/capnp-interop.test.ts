@@ -78,6 +78,18 @@ async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", toke
           return { host: bare.slice(0, idx), port: Number(bare.slice(idx + 1)), packed };
         })();
 
+  if (bindings && mode === "gate") {
+    for (const bearerToken of ["", "invalid"]) {
+      const denied = new CapnpClient(await connectCapnpTransportNode(connectOpts), { bindings, bearerToken });
+      try {
+        assert.partialDeepStrictEqual(await denied.authenticate(), { refused: true, refusal: { status: 401 } });
+        assert.ok(isCallFailure(await denied.invoke("fixture.echo", { text: "denied" })));
+        await assert.rejects(denied.subscribe("fixture.ticks", { count: 1 }), /null capability/iu);
+      } finally {
+        await denied.close();
+      }
+    }
+  }
   const transport = await connectCapnpTransportNode(connectOpts);
   const client = new CapnpClient(transport, { mode, bearerToken: token, bindings });
   try {
@@ -109,6 +121,21 @@ async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", toke
       assert.deepEqual(await client.invoke("fixture.switch.set", { on: true }), { ok: true, value: null });
       assert.deepEqual(await client.getState("fixture.switch.set"), { ok: true, value: { on: true } });
       const key = crypto.randomUUID();
+      if (mode === "gate") {
+        assert.deepEqual(await client.authenticate(), { refused: false });
+        assert.partialDeepStrictEqual(await client.invoke("fixture.hold", { key }, AbortSignal.timeout(100)), { kind: "cancelled" });
+        const watch = await client.subscribe("fixture.watch", { key });
+        assert.ok(watch.ok);
+        const watching = (present: boolean) => until(
+          "typed subscription registration", () => client.invoke("fixture.watching", {}),
+          (result) => !isCallFailure(result) && result.ok && isJsonObject(result.value)
+            && Array.isArray(result.value.keys) && result.value.keys.includes(key) === present,
+          AbortSignal.timeout(5000),
+        );
+        await watching(true);
+        await watch.cancel();
+        await watching(false);
+      }
       const active = client.startCall("fixture.finish", { key });
       await until(
         "typed call entered handler", () => client.invoke("fixture.held", {}),
@@ -118,6 +145,13 @@ async function probeWithTsClient(endpoint: string, mode: "gate" | "direct", toke
       );
       await active.cancel();
       assert.deepEqual(await active.wait(), { ok: true, value: { key } });
+      if (mode === "gate") {
+        const open = await client.subscribe("fixture.watch", { key });
+        assert.ok(open.ok);
+        const end = open.stream[Symbol.asyncIterator]().next();
+        await client.close();
+        assert.equal((await end).done, true);
+      }
     }
   } finally {
     await client.close();
@@ -139,7 +173,7 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
     const tsTcp = await serveCapnp(tsFixture, {
       toJsonSchema: tsCtx.toJsonSchema,
       target: "api",
-      mode: "gate",
+      mode: "gate", bindings,
       createContext: (req) => (req.headers.get("authorization") === "Bearer conform-token" ? tsCtx.context : refuse(401, "Invalid token.")),
       attachments: { store: memoryAttachmentStore() },
       hostname: "127.0.0.1",
@@ -187,7 +221,7 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
     const effectTcp = await Effect.runPromise(
       NodeCapnp.serve(effectFixture, gateEffectLayer, {
         target: "api",
-        mode: "gate",
+        mode: "gate", bindings,
         services: "per-request",
         attachments: { store: CoreEffect.Session.memoryAttachmentStore() },
         hostname: "127.0.0.1",
@@ -208,16 +242,16 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
     const effectTyped = await Effect.runPromise(
       NodeCapnp.serve(effectFixture, sharedEffectLayer, typedOptions).pipe(Scope.provide(effectScope)),
     );
-    const typedArgs = ["serve-capnp", "--bindings", bindingPath];
+    const typedArgs = ["serve-capnp", "--direct", "--bindings", bindingPath];
     const goTyped = await startFixtureServer(goBin, typedArgs);
     const rustTyped = await startFixtureServer(rustBin, typedArgs);
-    const goTcp = await startFixtureServer(goBin, ["serve-capnp"]);
+    const goTcp = await startFixtureServer(goBin, ["serve-capnp", "--bindings", bindingPath]);
     const goTcpPacked = await startFixtureServer(goBin, ["serve-capnp", "--packed"]);
     const goWs = await startFixtureServer(goBin, ["serve-capnp", "--ws"]);
     const goWsPacked = await startFixtureServer(goBin, ["serve-capnp", "--ws", "--packed"]);
     const goUnix = await startFixtureServer(goBin, ["serve-capnp", "--unix", join(workDir, "go.sock")]);
 
-    const rustTcp = await startFixtureServer(rustBin, ["serve-capnp"]);
+    const rustTcp = await startFixtureServer(rustBin, ["serve-capnp", "--bindings", bindingPath]);
     const rustTcpPacked = await startFixtureServer(rustBin, ["serve-capnp", "--packed"]);
     const rustWs = await startFixtureServer(rustBin, ["serve-capnp", "--ws"]);
     const rustWsPacked = await startFixtureServer(rustBin, ["serve-capnp", "--ws", "--packed"]);
@@ -247,7 +281,8 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
         { label: "core-rust Unix+Direct", endpoint: rustUnix.endpoint, mode: "direct", token: "" },
       ];
 
-      for (const target of targets) {
+      const gates = targets.filter((target) => target.mode === "gate" && !target.packed);
+      for (const target of [...targets, ...gates.map((gate) => ({ ...gate, typed: true }))]) {
         const extra = target.typed ? ["--bindings", bindingPath] : target.packed === true ? ["--packed"] : [];
         await probeWithTsClient(target.endpoint, target.mode, target.token, target.packed === true, target.typed ? bindings : undefined);
         const goOut = await runBinary(goBin, ["capnp-probe", target.endpoint, target.mode, target.token, ...extra]);

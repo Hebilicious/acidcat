@@ -31,7 +31,7 @@ The MCP server also serves the [skill](/spec/surfaces/mcp/#skills) `aircon`, whi
 
 See [Serve with the Effect core](/docs/guides/serve-with-core-effect/).
 
-The Cap'n Proto tests also use the generated `ApiService` directly. Import the generated JSON and pass `{ bindings, mode: "direct", target: "api" }` to the server and client.
+The Cap'n Proto tests also use the generated `ApiService` through Gate. Import the generated JSON and pass `{ bindings, mode: "gate", target: "api" }` to the server and client.
 
 ## HTTP client credential refresh
 

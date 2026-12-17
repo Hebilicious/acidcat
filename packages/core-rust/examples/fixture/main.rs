@@ -317,7 +317,8 @@ async fn main() {
                 }
             }
             let bindings = fixture_bindings(&args);
-            let mode = if bindings.is_some() || unix_path.is_some() || ws_mode {
+            let mode = if args.iter().any(|arg| arg == "--direct") || unix_path.is_some() || ws_mode
+            {
                 CapnpMode::Direct
             } else {
                 CapnpMode::Gate

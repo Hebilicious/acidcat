@@ -458,6 +458,50 @@ func (TrackingUpdateStatus) EnumDescriptor() ([]byte, []int) {
 	return file_parcel_proto_rawDescGZIP(), []int{7}
 }
 
+type ShipmentList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*Shipment            `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShipmentList) Reset() {
+	*x = ShipmentList{}
+	mi := &file_parcel_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShipmentList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShipmentList) ProtoMessage() {}
+
+func (x *ShipmentList) ProtoReflect() protoreflect.Message {
+	mi := &file_parcel_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShipmentList.ProtoReflect.Descriptor instead.
+func (*ShipmentList) Descriptor() ([]byte, []int) {
+	return file_parcel_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *ShipmentList) GetItems() []*Shipment {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
 type BeltMetrics struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SpeedMps      float64                `protobuf:"fixed64,1,opt,name=speed_mps,proto3" json:"speed_mps,omitempty"`
@@ -468,7 +512,7 @@ type BeltMetrics struct {
 
 func (x *BeltMetrics) Reset() {
 	*x = BeltMetrics{}
-	mi := &file_parcel_proto_msgTypes[0]
+	mi := &file_parcel_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -480,7 +524,7 @@ func (x *BeltMetrics) String() string {
 func (*BeltMetrics) ProtoMessage() {}
 
 func (x *BeltMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[0]
+	mi := &file_parcel_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -493,7 +537,7 @@ func (x *BeltMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeltMetrics.ProtoReflect.Descriptor instead.
 func (*BeltMetrics) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{0}
+	return file_parcel_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *BeltMetrics) GetSpeedMps() float64 {
@@ -520,7 +564,7 @@ type ScaleMetrics struct {
 
 func (x *ScaleMetrics) Reset() {
 	*x = ScaleMetrics{}
-	mi := &file_parcel_proto_msgTypes[1]
+	mi := &file_parcel_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -532,7 +576,7 @@ func (x *ScaleMetrics) String() string {
 func (*ScaleMetrics) ProtoMessage() {}
 
 func (x *ScaleMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[1]
+	mi := &file_parcel_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -545,7 +589,7 @@ func (x *ScaleMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScaleMetrics.ProtoReflect.Descriptor instead.
 func (*ScaleMetrics) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{1}
+	return file_parcel_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ScaleMetrics) GetGrossKg() float64 {
@@ -573,7 +617,7 @@ type ParcelSize struct {
 
 func (x *ParcelSize) Reset() {
 	*x = ParcelSize{}
-	mi := &file_parcel_proto_msgTypes[2]
+	mi := &file_parcel_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -585,7 +629,7 @@ func (x *ParcelSize) String() string {
 func (*ParcelSize) ProtoMessage() {}
 
 func (x *ParcelSize) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[2]
+	mi := &file_parcel_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -598,7 +642,7 @@ func (x *ParcelSize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ParcelSize.ProtoReflect.Descriptor instead.
 func (*ParcelSize) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{2}
+	return file_parcel_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ParcelSize) GetLengthCm() float64 {
@@ -647,7 +691,7 @@ type SorterCapabilities struct {
 
 func (x *SorterCapabilities) Reset() {
 	*x = SorterCapabilities{}
-	mi := &file_parcel_proto_msgTypes[3]
+	mi := &file_parcel_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -659,7 +703,7 @@ func (x *SorterCapabilities) String() string {
 func (*SorterCapabilities) ProtoMessage() {}
 
 func (x *SorterCapabilities) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[3]
+	mi := &file_parcel_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -672,7 +716,7 @@ func (x *SorterCapabilities) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SorterCapabilities.ProtoReflect.Descriptor instead.
 func (*SorterCapabilities) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{3}
+	return file_parcel_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *SorterCapabilities) GetSupportsBatchSort() bool {
@@ -804,7 +848,7 @@ type SorterWeightRange struct {
 
 func (x *SorterWeightRange) Reset() {
 	*x = SorterWeightRange{}
-	mi := &file_parcel_proto_msgTypes[4]
+	mi := &file_parcel_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -816,7 +860,7 @@ func (x *SorterWeightRange) String() string {
 func (*SorterWeightRange) ProtoMessage() {}
 
 func (x *SorterWeightRange) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[4]
+	mi := &file_parcel_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -829,7 +873,7 @@ func (x *SorterWeightRange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SorterWeightRange.ProtoReflect.Descriptor instead.
 func (*SorterWeightRange) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{4}
+	return file_parcel_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *SorterWeightRange) GetMinimumKg() float64 {
@@ -869,7 +913,7 @@ type SorterStatus struct {
 
 func (x *SorterStatus) Reset() {
 	*x = SorterStatus{}
-	mi := &file_parcel_proto_msgTypes[5]
+	mi := &file_parcel_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -881,7 +925,7 @@ func (x *SorterStatus) String() string {
 func (*SorterStatus) ProtoMessage() {}
 
 func (x *SorterStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[5]
+	mi := &file_parcel_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -894,7 +938,7 @@ func (x *SorterStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SorterStatus.ProtoReflect.Descriptor instead.
 func (*SorterStatus) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{5}
+	return file_parcel_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SorterStatus) GetUid() string {
@@ -1011,7 +1055,7 @@ type GetSorterStatusRequest struct {
 
 func (x *GetSorterStatusRequest) Reset() {
 	*x = GetSorterStatusRequest{}
-	mi := &file_parcel_proto_msgTypes[6]
+	mi := &file_parcel_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1023,7 +1067,7 @@ func (x *GetSorterStatusRequest) String() string {
 func (*GetSorterStatusRequest) ProtoMessage() {}
 
 func (x *GetSorterStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[6]
+	mi := &file_parcel_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1036,7 +1080,7 @@ func (x *GetSorterStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSorterStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetSorterStatusRequest) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{6}
+	return file_parcel_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GetSorterStatusRequest) GetUid() string {
@@ -1057,7 +1101,7 @@ type Destination struct {
 
 func (x *Destination) Reset() {
 	*x = Destination{}
-	mi := &file_parcel_proto_msgTypes[7]
+	mi := &file_parcel_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1069,7 +1113,7 @@ func (x *Destination) String() string {
 func (*Destination) ProtoMessage() {}
 
 func (x *Destination) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[7]
+	mi := &file_parcel_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1082,7 +1126,7 @@ func (x *Destination) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Destination.ProtoReflect.Descriptor instead.
 func (*Destination) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{7}
+	return file_parcel_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Destination) GetName() string {
@@ -1120,7 +1164,7 @@ type Shipment struct {
 
 func (x *Shipment) Reset() {
 	*x = Shipment{}
-	mi := &file_parcel_proto_msgTypes[8]
+	mi := &file_parcel_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1132,7 +1176,7 @@ func (x *Shipment) String() string {
 func (*Shipment) ProtoMessage() {}
 
 func (x *Shipment) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[8]
+	mi := &file_parcel_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1145,7 +1189,7 @@ func (x *Shipment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Shipment.ProtoReflect.Descriptor instead.
 func (*Shipment) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{8}
+	return file_parcel_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Shipment) GetName() string {
@@ -1201,7 +1245,7 @@ type RouteShipmentRequest struct {
 
 func (x *RouteShipmentRequest) Reset() {
 	*x = RouteShipmentRequest{}
-	mi := &file_parcel_proto_msgTypes[9]
+	mi := &file_parcel_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1213,7 +1257,7 @@ func (x *RouteShipmentRequest) String() string {
 func (*RouteShipmentRequest) ProtoMessage() {}
 
 func (x *RouteShipmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[9]
+	mi := &file_parcel_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1226,7 +1270,7 @@ func (x *RouteShipmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteShipmentRequest.ProtoReflect.Descriptor instead.
 func (*RouteShipmentRequest) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{9}
+	return file_parcel_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RouteShipmentRequest) GetShipment() *Shipment {
@@ -1259,7 +1303,7 @@ type RouteShipmentResponse struct {
 
 func (x *RouteShipmentResponse) Reset() {
 	*x = RouteShipmentResponse{}
-	mi := &file_parcel_proto_msgTypes[10]
+	mi := &file_parcel_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1271,7 +1315,7 @@ func (x *RouteShipmentResponse) String() string {
 func (*RouteShipmentResponse) ProtoMessage() {}
 
 func (x *RouteShipmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[10]
+	mi := &file_parcel_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1284,7 +1328,7 @@ func (x *RouteShipmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteShipmentResponse.ProtoReflect.Descriptor instead.
 func (*RouteShipmentResponse) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{10}
+	return file_parcel_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RouteShipmentResponse) GetUid() string {
@@ -1312,7 +1356,7 @@ type TrackingUpdate struct {
 
 func (x *TrackingUpdate) Reset() {
 	*x = TrackingUpdate{}
-	mi := &file_parcel_proto_msgTypes[11]
+	mi := &file_parcel_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1324,7 +1368,7 @@ func (x *TrackingUpdate) String() string {
 func (*TrackingUpdate) ProtoMessage() {}
 
 func (x *TrackingUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[11]
+	mi := &file_parcel_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1337,7 +1381,7 @@ func (x *TrackingUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrackingUpdate.ProtoReflect.Descriptor instead.
 func (*TrackingUpdate) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{11}
+	return file_parcel_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *TrackingUpdate) GetUid() string {
@@ -1419,7 +1463,7 @@ type WatchTrackingRequest struct {
 
 func (x *WatchTrackingRequest) Reset() {
 	*x = WatchTrackingRequest{}
-	mi := &file_parcel_proto_msgTypes[12]
+	mi := &file_parcel_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1431,7 +1475,7 @@ func (x *WatchTrackingRequest) String() string {
 func (*WatchTrackingRequest) ProtoMessage() {}
 
 func (x *WatchTrackingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[12]
+	mi := &file_parcel_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1444,7 +1488,7 @@ func (x *WatchTrackingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchTrackingRequest.ProtoReflect.Descriptor instead.
 func (*WatchTrackingRequest) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{12}
+	return file_parcel_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *WatchTrackingRequest) GetShipmentUid() string {
@@ -1463,7 +1507,7 @@ type AuthenticateRequest struct {
 
 func (x *AuthenticateRequest) Reset() {
 	*x = AuthenticateRequest{}
-	mi := &file_parcel_proto_msgTypes[13]
+	mi := &file_parcel_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1475,7 +1519,7 @@ func (x *AuthenticateRequest) String() string {
 func (*AuthenticateRequest) ProtoMessage() {}
 
 func (x *AuthenticateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[13]
+	mi := &file_parcel_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1488,7 +1532,7 @@ func (x *AuthenticateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticateRequest.ProtoReflect.Descriptor instead.
 func (*AuthenticateRequest) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{13}
+	return file_parcel_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *AuthenticateRequest) GetToken() string {
@@ -1507,7 +1551,7 @@ type AuthenticateResponse struct {
 
 func (x *AuthenticateResponse) Reset() {
 	*x = AuthenticateResponse{}
-	mi := &file_parcel_proto_msgTypes[14]
+	mi := &file_parcel_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1519,7 +1563,7 @@ func (x *AuthenticateResponse) String() string {
 func (*AuthenticateResponse) ProtoMessage() {}
 
 func (x *AuthenticateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_parcel_proto_msgTypes[14]
+	mi := &file_parcel_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1532,7 +1576,7 @@ func (x *AuthenticateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticateResponse.ProtoReflect.Descriptor instead.
 func (*AuthenticateResponse) Descriptor() ([]byte, []int) {
-	return file_parcel_proto_rawDescGZIP(), []int{14}
+	return file_parcel_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AuthenticateResponse) GetSessionToken() string {
@@ -1546,7 +1590,9 @@ var File_parcel_proto protoreflect.FileDescriptor
 
 const file_parcel_proto_rawDesc = "" +
 	"\n" +
-	"\fparcel.proto\x12\tparcel.v1\"C\n" +
+	"\fparcel.proto\x12\tparcel.v1\"9\n" +
+	"\fShipmentList\x12)\n" +
+	"\x05items\x18\x01 \x03(\v2\x13.parcel.v1.ShipmentR\x05items\"C\n" +
 	"\vBeltMetrics\x12\x1c\n" +
 	"\tspeed_mps\x18\x01 \x01(\x01R\tspeed_mps\x12\x16\n" +
 	"\x06loadKg\x18\x02 \x01(\x01R\x06loadKg\"@\n" +
@@ -1706,7 +1752,7 @@ func file_parcel_proto_rawDescGZIP() []byte {
 }
 
 var file_parcel_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_parcel_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_parcel_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_parcel_proto_goTypes = []any{
 	(SortMode)(0),                  // 0: parcel.v1.SortMode
 	(SorterState)(0),               // 1: parcel.v1.SorterState
@@ -1716,43 +1762,45 @@ var file_parcel_proto_goTypes = []any{
 	(Urgency)(0),                   // 5: parcel.v1.Urgency
 	(Network)(0),                   // 6: parcel.v1.Network
 	(TrackingUpdateStatus)(0),      // 7: parcel.v1.TrackingUpdateStatus
-	(*BeltMetrics)(nil),            // 8: parcel.v1.BeltMetrics
-	(*ScaleMetrics)(nil),           // 9: parcel.v1.ScaleMetrics
-	(*ParcelSize)(nil),             // 10: parcel.v1.ParcelSize
-	(*SorterCapabilities)(nil),     // 11: parcel.v1.SorterCapabilities
-	(*SorterWeightRange)(nil),      // 12: parcel.v1.SorterWeightRange
-	(*SorterStatus)(nil),           // 13: parcel.v1.SorterStatus
-	(*GetSorterStatusRequest)(nil), // 14: parcel.v1.GetSorterStatusRequest
-	(*Destination)(nil),            // 15: parcel.v1.Destination
-	(*Shipment)(nil),               // 16: parcel.v1.Shipment
-	(*RouteShipmentRequest)(nil),   // 17: parcel.v1.RouteShipmentRequest
-	(*RouteShipmentResponse)(nil),  // 18: parcel.v1.RouteShipmentResponse
-	(*TrackingUpdate)(nil),         // 19: parcel.v1.TrackingUpdate
-	(*WatchTrackingRequest)(nil),   // 20: parcel.v1.WatchTrackingRequest
-	(*AuthenticateRequest)(nil),    // 21: parcel.v1.AuthenticateRequest
-	(*AuthenticateResponse)(nil),   // 22: parcel.v1.AuthenticateResponse
+	(*ShipmentList)(nil),           // 8: parcel.v1.ShipmentList
+	(*BeltMetrics)(nil),            // 9: parcel.v1.BeltMetrics
+	(*ScaleMetrics)(nil),           // 10: parcel.v1.ScaleMetrics
+	(*ParcelSize)(nil),             // 11: parcel.v1.ParcelSize
+	(*SorterCapabilities)(nil),     // 12: parcel.v1.SorterCapabilities
+	(*SorterWeightRange)(nil),      // 13: parcel.v1.SorterWeightRange
+	(*SorterStatus)(nil),           // 14: parcel.v1.SorterStatus
+	(*GetSorterStatusRequest)(nil), // 15: parcel.v1.GetSorterStatusRequest
+	(*Destination)(nil),            // 16: parcel.v1.Destination
+	(*Shipment)(nil),               // 17: parcel.v1.Shipment
+	(*RouteShipmentRequest)(nil),   // 18: parcel.v1.RouteShipmentRequest
+	(*RouteShipmentResponse)(nil),  // 19: parcel.v1.RouteShipmentResponse
+	(*TrackingUpdate)(nil),         // 20: parcel.v1.TrackingUpdate
+	(*WatchTrackingRequest)(nil),   // 21: parcel.v1.WatchTrackingRequest
+	(*AuthenticateRequest)(nil),    // 22: parcel.v1.AuthenticateRequest
+	(*AuthenticateResponse)(nil),   // 23: parcel.v1.AuthenticateResponse
 }
 var file_parcel_proto_depIdxs = []int32{
-	1,  // 0: parcel.v1.SorterStatus.state:type_name -> parcel.v1.SorterState
-	2,  // 1: parcel.v1.SorterStatus.feed_side:type_name -> parcel.v1.FeedSide
-	3,  // 2: parcel.v1.SorterStatus.service_class:type_name -> parcel.v1.ServiceClass
-	0,  // 3: parcel.v1.SorterStatus.sort_mode:type_name -> parcel.v1.SortMode
-	8,  // 4: parcel.v1.SorterStatus.belt:type_name -> parcel.v1.BeltMetrics
-	9,  // 5: parcel.v1.SorterStatus.scale:type_name -> parcel.v1.ScaleMetrics
-	10, // 6: parcel.v1.SorterStatus.size:type_name -> parcel.v1.ParcelSize
-	11, // 7: parcel.v1.SorterStatus.capabilities:type_name -> parcel.v1.SorterCapabilities
-	12, // 8: parcel.v1.SorterStatus.weightRange:type_name -> parcel.v1.SorterWeightRange
-	15, // 9: parcel.v1.Shipment.destination:type_name -> parcel.v1.Destination
-	4,  // 10: parcel.v1.Shipment.packaging:type_name -> parcel.v1.Packaging
-	16, // 11: parcel.v1.RouteShipmentRequest.shipment:type_name -> parcel.v1.Shipment
-	5,  // 12: parcel.v1.RouteShipmentRequest.urgency:type_name -> parcel.v1.Urgency
-	6,  // 13: parcel.v1.RouteShipmentRequest.network:type_name -> parcel.v1.Network
-	7,  // 14: parcel.v1.TrackingUpdate.status:type_name -> parcel.v1.TrackingUpdateStatus
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	17, // 0: parcel.v1.ShipmentList.items:type_name -> parcel.v1.Shipment
+	1,  // 1: parcel.v1.SorterStatus.state:type_name -> parcel.v1.SorterState
+	2,  // 2: parcel.v1.SorterStatus.feed_side:type_name -> parcel.v1.FeedSide
+	3,  // 3: parcel.v1.SorterStatus.service_class:type_name -> parcel.v1.ServiceClass
+	0,  // 4: parcel.v1.SorterStatus.sort_mode:type_name -> parcel.v1.SortMode
+	9,  // 5: parcel.v1.SorterStatus.belt:type_name -> parcel.v1.BeltMetrics
+	10, // 6: parcel.v1.SorterStatus.scale:type_name -> parcel.v1.ScaleMetrics
+	11, // 7: parcel.v1.SorterStatus.size:type_name -> parcel.v1.ParcelSize
+	12, // 8: parcel.v1.SorterStatus.capabilities:type_name -> parcel.v1.SorterCapabilities
+	13, // 9: parcel.v1.SorterStatus.weightRange:type_name -> parcel.v1.SorterWeightRange
+	16, // 10: parcel.v1.Shipment.destination:type_name -> parcel.v1.Destination
+	4,  // 11: parcel.v1.Shipment.packaging:type_name -> parcel.v1.Packaging
+	17, // 12: parcel.v1.RouteShipmentRequest.shipment:type_name -> parcel.v1.Shipment
+	5,  // 13: parcel.v1.RouteShipmentRequest.urgency:type_name -> parcel.v1.Urgency
+	6,  // 14: parcel.v1.RouteShipmentRequest.network:type_name -> parcel.v1.Network
+	7,  // 15: parcel.v1.TrackingUpdate.status:type_name -> parcel.v1.TrackingUpdateStatus
+	16, // [16:16] is the sub-list for method output_type
+	16, // [16:16] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_parcel_proto_init() }
@@ -1760,14 +1808,14 @@ func file_parcel_proto_init() {
 	if File_parcel_proto != nil {
 		return
 	}
-	file_parcel_proto_msgTypes[11].OneofWrappers = []any{}
+	file_parcel_proto_msgTypes[12].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_parcel_proto_rawDesc), len(file_parcel_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   15,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

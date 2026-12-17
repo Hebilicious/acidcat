@@ -52,12 +52,9 @@ func NewClient(tr rpc.Transport, opts DialOptions) *Client {
 	if mode == "" {
 		mode = ModeGate
 	}
+	c.bindings = opts.Bindings
 	if mode == ModeDirect {
-		if opts.Bindings != nil {
-			c.bindings = opts.Bindings
-		} else {
-			c.session = proto.Session(boot.AddRef())
-		}
+		c.session = proto.Session(boot.AddRef())
 		close(c.authDone)
 		return c
 	}

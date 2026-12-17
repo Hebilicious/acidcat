@@ -203,6 +203,26 @@ enum Urgency @0xe097bf9932e46bef {
   deferred @3;
 }
 
+struct ShipmentListInput @0x8e6abffdc277a31f {
+  uid @0 :Text;
+}
+
+struct ShipmentListOutput @0xa4276e194fa6d88b {
+  items @0 :List(Shipment);
+}
+
+struct ShipmentListOutcome @0xcc2cd056720ea26b {
+  union {
+    value @0 :ShipmentListOutput;
+    callFailure @1 :AcidCatCallFailure;
+  }
+}
+
+interface ShipmentListCall @0x80a00225ae77a100 {
+  wait @0 () -> (outcome :ShipmentListOutcome, negative :Bool);
+  cancel @1 () -> ();
+}
+
 struct ShipmentRouteInput @0xba8ec04fd74f4501 {
   network @0 :Network;
   shipment @1 :Shipment;
@@ -267,4 +287,6 @@ interface ApiService @0xebb711549217f382 {
   shipmentRouteInvoke @3 (input :ShipmentRouteInput) -> (outcome :ShipmentRouteOutcome, negative :Bool);
   sorterStatusGetInvoke @4 (input :SorterStatusGetInput) -> (outcome :SorterStatusGetOutcome, negative :Bool);
   subscribeTrackingUpdatedBatch @5 (input :TrackingUpdatedInput, cursor :Text, hasMaxAgeMs :Bool, maxAgeMs :Int64, sink :TrackingUpdatedSink) -> (result :AcidCatSubscribeResult);
+  shipmentList @6 (input :ShipmentListInput) -> (call :ShipmentListCall);
+  shipmentListInvoke @7 (input :ShipmentListInput) -> (outcome :ShipmentListOutcome, negative :Bool);
 }
