@@ -661,21 +661,21 @@ func (m *boundMethod) writeTypedBatchDirect(s capnp.Struct, codec *recordCodec, 
 	}
 	dataOffset := int(m.data.Offset) * 8
 	for i := range items {
-		occ := &items[i]
-		ptr := elemStart + i*occurrenceBytes + 8
-		if occ.EventID != "" {
-			cur = writeTextInto(buf, ptr, cur, occ.EventID)
-		}
-		if occ.Timestamp != "" {
-			cur = writeTextInto(buf, ptr+16, cur, occ.Timestamp)
-		}
-		if occ.Cursor != "" {
-			cur = writeTextInto(buf, ptr+32, cur, occ.Cursor)
+		if name := items[i].Name; name != "" {
+			cur = writeTextInto(buf, elemStart+i*occurrenceBytes+16, cur, name)
 		}
 	}
 	for i := range items {
-		if name := items[i].Name; name != "" {
-			cur = writeTextInto(buf, elemStart+i*occurrenceBytes+16, cur, name)
+		occ := &items[i]
+		ptr := elemStart + i*occurrenceBytes + 8
+		if occ.Timestamp != "" {
+			cur = writeTextInto(buf, ptr+16, cur, occ.Timestamp)
+		}
+		if occ.EventID != "" {
+			cur = writeTextInto(buf, ptr, cur, occ.EventID)
+		}
+		if occ.Cursor != "" {
+			cur = writeTextInto(buf, ptr+32, cur, occ.Cursor)
 		}
 	}
 	isPtr := reflect.ValueOf(items[0].Data).Kind() == reflect.Pointer
