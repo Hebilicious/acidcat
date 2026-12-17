@@ -631,7 +631,8 @@ func TestCapnpFastPathsEndToEnd(t *testing.T) {
 					{"name": "name", "key": "name", "type": "Text", "offset": 1},
 					{"name": "timestamp", "key": "timestamp", "type": "Text", "offset": 2},
 					{"name": "data", "key": "data", "type": "DeviceEvent", "offset": 3},
-					{"name": "cursor", "key": "cursor", "type": "Text", "offset": 4}
+					{"name": "cursor", "key": "cursor", "type": "Text", "offset": 4},
+					{"name": "truncated", "key": "truncated", "type": "Bool", "offset": 0}
 				]
 			}
 		}

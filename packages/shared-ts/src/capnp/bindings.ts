@@ -8,6 +8,7 @@ import type { JsonObject, Occurrence, Outcome } from "@acid-cat/spec-ts";
 import {
   initChildStruct, initStructAtPtr, readCallFailure, readChildStruct, SIZE, writeCallFailure,
 } from "./acidcat-schema.ts";
+import { timestampMs, timestampText } from "./timestamp.ts";
 
 interface Field {
   readonly name: string;
@@ -269,8 +270,16 @@ function readStruct(bindings: CapnpBindings, source: Struct, layout: Layout): un
   return additional === undefined ? result : { ...additional, ...result };
 }
 
-function wireOccurrence(occurrence: Occurrence) {
-  return { ...occurrence, cursor: occurrence.cursor ?? "", truncated: occurrence.truncated ?? false };
+function wireOccurrence(occurrence: Occurrence, compact: boolean) {
+  const { eventId, data, timestamp, cursor = "", truncated = false } = occurrence;
+  if (!compact) return { ...occurrence, cursor, truncated };
+  const ms = timestampMs(timestamp);
+  const cursorIsEventId = cursor !== "" && cursor === eventId;
+  return {
+    eventId, data, truncated, cursorIsEventId,
+    ...(ms === undefined ? { timestamp } : { timestampMs: ms }),
+    ...(cursor === "" || cursorIsEventId ? {} : { cursor }),
+  };
 }
 
 export class BoundMethod {
@@ -279,11 +288,13 @@ export class BoundMethod {
   readonly result: Layout;
   readonly iface: bigint;
   readonly cursor: number;
+  private readonly compact: boolean;
 
   constructor(bindings: CapnpBindings, method: Method) {
     this.bindings = bindings;
     this.method = method;
     this.result = required(bindings.types[method.result], method.result);
+    this.compact = this.result.fields.some((field) => field.name === "timestampMs");
     this.iface = BigInt(method.iface ?? 0);
     this.cursor = method.input === undefined ? 0 : 1;
   }
@@ -339,11 +350,11 @@ export class BoundMethod {
   }
 
   writeOccurrence(parent: Struct, occurrence: Occurrence): void {
-    writeStruct(this.bindings, initChildStruct(parent, 0, size(this.result)), this.result, wireOccurrence(occurrence));
+    writeStruct(this.bindings, initChildStruct(parent, 0, size(this.result)), this.result, wireOccurrence(occurrence, this.compact));
   }
 
   writeOccurrences(parent: Struct, items: readonly Occurrence[]): void {
-    writeField(this.bindings, parent, 0, `List(${this.method.result})`, items.map(wireOccurrence));
+    writeField(this.bindings, parent, 0, `List(${this.method.result})`, items.map((item) => wireOccurrence(item, this.compact)));
   }
 
   readOccurrences(parent: Struct): Occurrence[] {
@@ -356,12 +367,15 @@ export class BoundMethod {
   }
 
   readOccurrence(source: Struct): Occurrence {
-    const { eventId, name, data, timestamp, cursor, truncated } = object(readStruct(this.bindings, source, this.result));
-    if (typeof eventId !== "string" || typeof name !== "string" || typeof timestamp !== "string") {
+    const wire = object(readStruct(this.bindings, source, this.result));
+    const { eventId, data, truncated } = wire;
+    const timestamp = typeof wire.timestampMs === "number" ? timestampText(wire.timestampMs) : wire.timestamp;
+    const cursor = wire.cursorIsEventId === true ? eventId : wire.cursor;
+    if (typeof eventId !== "string" || (wire.cursorIsEventId === true && !eventId) || typeof timestamp !== "string" || !timestamp) {
       throw new TypeError("Invalid occurrence.");
     }
     return {
-      eventId, name, data, timestamp,
+      eventId, name: this.method.id, data, timestamp,
       ...(typeof cursor === "string" && cursor !== "" ? { cursor } : {}),
       ...(truncated === true ? { truncated } : {}),
     };

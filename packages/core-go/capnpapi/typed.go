@@ -1,7 +1,6 @@
 package capnpapi
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -331,31 +330,23 @@ func (c *Client) invokeTyped(ctx context.Context, m *boundMethod, input, dst any
 
 func (s *clientEventSink) decodeDirectOccurrence(buf []byte, off, dw, pc, depth int, limit *int64, block *listText, slabs *scalarSlabs, elemPtr unsafe.Pointer, elemData any, item *acidcat.Occurrence) (bool, error) {
 	ptrBase := off + dw*8
-	var eventID, name, ts, cursor []byte
-	var fb bool
-	var err error
-	if pc > 0 {
-		eventID, fb, err = rawReadTextBytes(buf, ptrBase, depth, limit)
-		if err != nil || fb {
-			return fb, err
-		}
+	l := &s.typed.occLayout
+	if dw < int(l.words) || pc < int(l.pointers) {
+		return true, nil
 	}
-	if pc > 1 {
-		name, fb, err = rawReadTextBytes(buf, ptrBase+8, depth, limit)
-		if err != nil || fb {
-			return fb, err
-		}
+	bit := func(i int) bool { return i >= 0 && buf[off+i/8]&(1<<(i%8)) != 0 }
+	read := func(i int) ([]byte, bool, error) { return rawReadTextBytes(buf, ptrBase+i*8, depth, limit) }
+	hasMS := bit(l.hasTimestampMsBit)
+	var ms int64
+	if hasMS {
+		ms = int64(binary.LittleEndian.Uint64(buf[off+l.timestampMsOff:]))
 	}
-	if pc > 2 {
-		ts, fb, err = rawReadTextBytes(buf, ptrBase+16, depth, limit)
-		if err != nil || fb {
-			return fb, err
-		}
+	if fb, err := s.typed.readMetadata(item, block, read, hasMS, ms, bit(l.cursorIsEventIDBit)); fb || err != nil {
+		return fb, err
 	}
-	dataIdx := int(s.typed.data.Offset)
-	if dataIdx >= pc {
-		return false, errors.New("missing record")
-	}
+	item.Truncated = bit(l.truncatedBit)
+	item.Data = elemData
+	dataIdx := l.dataPtr
 	dOff, dDW, dPC, fb, err := rawReadStructPtr(buf, ptrBase+dataIdx*8, depth, limit)
 	if err != nil || fb {
 		return fb, err
@@ -363,29 +354,7 @@ func (s *clientEventSink) decodeDirectOccurrence(buf []byte, off, dw, pc, depth 
 	if dOff < 0 {
 		return false, errors.New("missing record")
 	}
-	if fb, err := s.codec.readDirect(buf, dOff, dDW, dPC, depth-1, limit, elemPtr, block, slabs); err != nil || fb {
-		return fb, err
-	}
-	if pc > 4 {
-		cursor, fb, err = rawReadTextBytes(buf, ptrBase+32, depth, limit)
-		if err != nil || fb {
-			return fb, err
-		}
-	}
-	evID := block.copy(eventID)
-	curStr := evID
-	if !bytes.Equal(cursor, eventID) {
-		curStr = block.copy(cursor)
-	}
-	*item = acidcat.Occurrence{
-		EventID:   evID,
-		Name:      block.copy(name),
-		Timestamp: block.copy(ts),
-		Data:      elemData,
-		Cursor:    curStr,
-		Truncated: dw >= 1 && buf[off]&1 != 0,
-	}
-	return false, nil
+	return s.codec.readDirect(buf, dOff, dDW, dPC, depth-1, limit, elemPtr, block, slabs)
 }
 
 type eventReceiver struct {
@@ -565,37 +534,17 @@ func (m *boundMethod) measureTypedBatch(items []acidcat.Occurrence) (*recordCode
 	if codec == nil {
 		return nil, 0, false
 	}
-	const occurrenceBytes = 48
-	total := len(items) * occurrenceBytes
+	total := len(items) * m.occLayout.bytes
 	if len(items) > 1 {
 		total += 8
 	}
 	for i := range items {
 		occ := &items[i]
-		if occ.EventID != "" {
-			if len(occ.EventID) >= (1<<29)-1 {
-				return nil, 0, false
-			}
-			total += alignedTextSize(len(occ.EventID))
+		textSize := m.occLayout.textSize(occ)
+		if textSize < 0 {
+			return nil, 0, false
 		}
-		if occ.Name != "" {
-			if len(occ.Name) >= (1<<29)-1 {
-				return nil, 0, false
-			}
-			total += alignedTextSize(len(occ.Name))
-		}
-		if occ.Timestamp != "" {
-			if len(occ.Timestamp) >= (1<<29)-1 {
-				return nil, 0, false
-			}
-			total += alignedTextSize(len(occ.Timestamp))
-		}
-		if occ.Cursor != "" {
-			if len(occ.Cursor) >= (1<<29)-1 {
-				return nil, 0, false
-			}
-			total += alignedTextSize(len(occ.Cursor))
-		}
+		total += textSize
 		if occ.Data == nil {
 			return nil, 0, false
 		}
@@ -625,18 +574,7 @@ func (m *boundMethod) writeTypedBatchDirect(s capnp.Struct, codec *recordCodec, 
 	seg := s.Segment()
 	arena, ok := seg.Message().Arena.(*capnp.SingleSegmentArena)
 	if !ok {
-		if len(items) == 1 {
-			o, err := proto.EventSink_occurrence_Params(s).NewOccurrence()
-			if err != nil {
-				return err
-			}
-			return writeOccurrence(o, items[0], m, structPointers(capnp.Struct(o)))
-		}
-		list, err := m.occurrenceList(seg, items)
-		if err != nil {
-			return err
-		}
-		return s.SetPtr(0, list.ToPtr())
+		return m.writeTypedBatch(s, items)
 	}
 	ptrOff := structPointers(s)
 	_, addr, err := arena.Allocate(capnp.Size(totalBytes), seg.Message(), seg)
@@ -644,48 +582,41 @@ func (m *boundMethod) writeTypedBatchDirect(s capnp.Struct, codec *recordCodec, 
 		return err
 	}
 	buf := seg.Data()
-	const occurrenceBytes = 48
-	var elemStart, cur int
+	l := &m.occLayout
+	elemStart := int(addr)
 	if len(items) == 1 {
-		elemStart = int(addr)
-		cur = elemStart + occurrenceBytes
-		clear(buf[elemStart:cur])
-		putStructPtr(buf, ptrOff, elemStart, 1, 5)
+		putStructPtr(buf, ptrOff, elemStart, l.words, l.pointers)
 	} else {
-		tagOff := int(addr)
-		elemStart = tagOff + 8
-		cur = elemStart + len(items)*occurrenceBytes
-		putCompositeTag(buf, tagOff, len(items), 1, 5)
-		clear(buf[elemStart:cur])
-		putCompositeListPtr(buf, ptrOff, tagOff, len(items)*6)
+		putCompositeTag(buf, elemStart, len(items), l.words, l.pointers)
+		putCompositeListPtr(buf, ptrOff, elemStart, len(items)*l.bytes/8)
+		elemStart += 8
 	}
-	dataOffset := int(m.data.Offset) * 8
+	cur := elemStart + len(items)*l.bytes
+	clear(buf[elemStart:cur])
+	ptrBase := elemStart + int(l.words)*8
 	for i := range items {
-		if name := items[i].Name; name != "" {
-			cur = writeTextInto(buf, elemStart+i*occurrenceBytes+16, cur, name)
+		off := elemStart + i*l.bytes
+		set := func(bit int) { buf[off+bit/8] |= 1 << (bit % 8) }
+		meta := l.metadata(&items[i])
+		if items[i].Truncated {
+			set(l.truncatedBit)
 		}
-	}
-	for i := range items {
-		occ := &items[i]
-		ptr := elemStart + i*occurrenceBytes + 8
-		if occ.Timestamp != "" {
-			cur = writeTextInto(buf, ptr+16, cur, occ.Timestamp)
+		if meta.hasMS {
+			set(l.hasTimestampMsBit)
+			binary.LittleEndian.PutUint64(buf[off+l.timestampMsOff:], uint64(meta.ms))
 		}
-		if occ.EventID != "" {
-			cur = writeTextInto(buf, ptr, cur, occ.EventID)
+		if meta.cursorIsID {
+			set(l.cursorIsEventIDBit)
 		}
-		if occ.Cursor != "" {
-			cur = writeTextInto(buf, ptr+32, cur, occ.Cursor)
+		for _, f := range meta.text {
+			if f.value != "" {
+				cur = writeTextInto(buf, ptrBase+i*l.bytes+f.index*8, cur, f.value)
+			}
 		}
 	}
 	isPtr := reflect.ValueOf(items[0].Data).Kind() == reflect.Pointer
 	for i := range items {
 		occ := &items[i]
-		occOff := elemStart + i*occurrenceBytes
-		occPtrBase := occOff + 8
-		if occ.Truncated {
-			buf[occOff] |= 1
-		}
 		var base unsafe.Pointer
 		if isPtr {
 			base = (*anyHeader)(unsafe.Pointer(&occ.Data)).data
@@ -699,7 +630,7 @@ func (m *boundMethod) writeTypedBatchDirect(s capnp.Struct, codec *recordCodec, 
 		if err != nil {
 			return err
 		}
-		putStructPtr(buf, occPtrBase+dataOffset, dataOff, codec.dataWords, codec.ptrCount)
+		putStructPtr(buf, ptrBase+i*l.bytes+l.dataPtr*8, dataOff, codec.dataWords, codec.ptrCount)
 	}
 	return nil
 }
@@ -707,41 +638,19 @@ func (m *boundMethod) writeTypedBatchDirect(s capnp.Struct, codec *recordCodec, 
 func (m *boundMethod) sendOccurrences(sink capnp.Client, items []acidcat.Occurrence, limit int) error {
 	method := capnp.Method{InterfaceID: m.ifaceID}
 	codec, totalBytes, direct := m.measureTypedBatch(items)
-	if len(items) == 1 {
-		if direct {
-			return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
-				return m.writeTypedBatchDirect(s, codec, items, totalBytes)
-			}})
-		}
-		return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
-			o, err := proto.EventSink_occurrence_Params(s).NewOccurrence()
-			if err != nil {
-				return err
-			}
-			return writeOccurrence(o, items[0], m, structPointers(capnp.Struct(o)))
-		}})
-	}
-	method.MethodID = 2
 	maxBytes := uint64(min(limit, eventWindow))
-	if direct {
-		if uint64(totalBytes+envelopeBytes) <= maxBytes {
-			return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
-				return m.writeTypedBatchDirect(s, codec, items, totalBytes)
-			}})
-		}
-		mid := len(items) / 2
-		if err := m.sendOccurrences(sink, items[:mid], limit); err != nil {
-			return err
-		}
-		return m.sendOccurrences(sink, items[mid:], limit)
+	if len(items) > 1 {
+		method.MethodID = 2
 	}
-	if m.flatBatchFits(items, maxBytes) {
+	if len(items) == 1 || direct || m.flatBatchFits(items, maxBytes) {
+		if len(items) > 1 && uint64(totalBytes+envelopeBytes) > maxBytes {
+			return m.splitOccurrences(sink, items, limit)
+		}
 		return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
-			list, err := m.occurrenceList(s.Segment(), items)
-			if err != nil {
-				return err
+			if direct {
+				return m.writeTypedBatchDirect(s, codec, items, totalBytes)
 			}
-			return s.SetPtr(0, list.ToPtr())
+			return m.writeTypedBatch(s, items)
 		}})
 	}
 	msg, seg := capnp.NewSingleSegmentMessage(nil)
@@ -755,34 +664,77 @@ func (m *boundMethod) sendOccurrences(sink capnp.Client, items []acidcat.Occurre
 		return err
 	}
 	if n+envelopeBytes > maxBytes {
-		mid := len(items) / 2
-		if err := m.sendOccurrences(sink, items[:mid], limit); err != nil {
-			return err
-		}
-		return m.sendOccurrences(sink, items[mid:], limit)
+		return m.splitOccurrences(sink, items, limit)
 	}
 	return sink.SendStreamCall(context.Background(), capnp.Send{Method: method, ArgsSize: capnp.ObjectSize{PointerCount: 1}, PlaceArgs: func(s capnp.Struct) error {
 		return s.SetPtr(0, list.ToPtr())
 	}})
 }
 
+func (m *boundMethod) splitOccurrences(sink capnp.Client, items []acidcat.Occurrence, limit int) error {
+	mid := len(items) / 2
+	if err := m.sendOccurrences(sink, items[:mid], limit); err != nil {
+		return err
+	}
+	return m.sendOccurrences(sink, items[mid:], limit)
+}
+
 const envelopeBytes = 256
 
-func (m *boundMethod) occurrenceList(seg *capnp.Segment, items []acidcat.Occurrence) (proto.Occurrence_List, error) {
-	list, err := proto.NewOccurrence_List(seg, int32(len(items)))
+func (m *boundMethod) writeTypedBatch(s capnp.Struct, items []acidcat.Occurrence) error {
+	if len(items) == 1 {
+		o, err := capnp.NewStruct(s.Segment(), m.occLayout.size())
+		if err != nil {
+			return err
+		}
+		if err = m.writeOccurrence(o, &items[0], structPointers(o)); err != nil {
+			return err
+		}
+		return s.SetPtr(0, o.ToPtr())
+	}
+	list, err := m.occurrenceList(s.Segment(), items)
+	if err != nil {
+		return err
+	}
+	return s.SetPtr(0, list.ToPtr())
+}
+
+func (m *boundMethod) occurrenceList(seg *capnp.Segment, items []acidcat.Occurrence) (capnp.List, error) {
+	list, err := capnp.NewCompositeList(seg, m.occLayout.size(), int32(len(items)))
 	if err != nil {
 		return list, err
 	}
-	if len(items) == 0 {
-		return list, nil
-	}
-	start, stride := listPointers(capnp.List(list), capnp.Struct(list.At(0)).Size())
-	for i, occ := range items {
-		if err := writeOccurrence(list.At(i), occ, m, start+i*stride); err != nil {
+	start, stride := listPointers(list, m.occLayout.size())
+	for i := range items {
+		if err := m.writeOccurrence(list.Struct(i), &items[i], start+i*stride); err != nil {
 			return list, err
 		}
 	}
 	return list, nil
+}
+
+func (m *boundMethod) writeOccurrence(dst capnp.Struct, occ *acidcat.Occurrence, pointerBase int) error {
+	l := &m.occLayout
+	meta := l.metadata(occ)
+	for _, f := range meta.text {
+		if f.value != "" {
+			if err := writeRecordText(dst, pointerBase, uint16(f.index), f.value); err != nil {
+				return err
+			}
+		}
+	}
+	dst.SetBit(capnp.BitOffset(l.truncatedBit), occ.Truncated)
+	if meta.hasMS {
+		dst.SetBit(capnp.BitOffset(l.hasTimestampMsBit), true)
+		dst.SetUint64(capnp.DataOffset(l.timestampMsOff), uint64(meta.ms))
+	}
+	if meta.cursorIsID {
+		dst.SetBit(capnp.BitOffset(l.cursorIsEventIDBit), true)
+	}
+	if codec, v := m.payloadCodec(occ.Data); codec != nil {
+		return codec.writePointer(dst, uint16(l.dataPtr), v)
+	}
+	return m.writeField(dst, m.data, occ.Data)
 }
 
 func (m *boundMethod) payloadCodec(data any) (*recordCodec, reflect.Value) {
@@ -824,12 +776,15 @@ func (m *boundMethod) flatBatchFits(items []acidcat.Occurrence, limit uint64) bo
 		}
 	}
 	const listHeader = 24
-	const occurrenceBytes = 48
-	size := uint64(envelopeBytes+listHeader) + uint64(len(items))*(occurrenceBytes+8*(uint64(l.Words)+uint64(l.Pointers)))
+	size := uint64(envelopeBytes+listHeader) + uint64(len(items))*(uint64(m.occLayout.bytes)+8*(uint64(l.Words)+uint64(l.Pointers)))
 	textBytes := func(s string) uint64 { return (uint64(len(s)) + 8) &^ 7 }
 	for _, occ := range items {
 		obj, ok := occ.Data.(map[string]any)
-		size += textBytes(occ.EventID) + textBytes(occ.Timestamp) + textBytes(occ.Cursor) + textBytes(occ.Name)
+		n := m.occLayout.textSize(&occ)
+		if n < 0 {
+			return false
+		}
+		size += uint64(n)
 		if ok {
 			for _, f := range l.Fields {
 				if f.Type == "Text" {

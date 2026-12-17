@@ -13,7 +13,7 @@ tasks:
     description: "Test the shared code, and run every case of the command line output that the model generates."
     command: "node"
     args: ["--test", "test/"]
-    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/*.json", "/packages/spec-ts/src/**/*.ts", "/packages/capnp-ts/src/**/*.ts"]
+    inputs: ["src/**/*.ts", "test/**/*.ts", "test/fixtures/*.json", "/test-support/capnp-timestamps.json", "/examples/aircon/catalog/aircon.bindings.json", "/packages/spec-ts/src/**/*.ts", "/packages/capnp-ts/src/**/*.ts"]
 
   typecheck:
     description: "Type-check the sources and tests."

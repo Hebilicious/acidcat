@@ -834,7 +834,7 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 				if err != nil {
 					return err
 				}
-				return writeOccurrence(o, *occ, nil, structPointers(capnp.Struct(o)))
+				return writeOccurrence(o, *occ, structPointers(capnp.Struct(o)))
 			})
 		},
 		func(failure *acidcat.CallFailure) error {
@@ -1636,7 +1636,7 @@ func writeCapabilityInfo(dst proto.CapabilityInfo, item acidcat.CapabilityAvaila
 	}
 }
 
-func writeOccurrence(dst proto.Occurrence, occ acidcat.Occurrence, m *boundMethod, pointerBase int) error {
+func writeOccurrence(dst proto.Occurrence, occ acidcat.Occurrence, pointerBase int) error {
 	for i, text := range [...]string{occ.EventID, occ.Name, occ.Timestamp, "", occ.Cursor} {
 		if text != "" {
 			if err := writeRecordText(capnp.Struct(dst), pointerBase, uint16(i), text); err != nil {
@@ -1645,12 +1645,6 @@ func writeOccurrence(dst proto.Occurrence, occ acidcat.Occurrence, m *boundMetho
 		}
 	}
 	dst.SetTruncated(occ.Truncated)
-	if m != nil {
-		if codec, v := m.payloadCodec(occ.Data); codec != nil {
-			return codec.writePointer(capnp.Struct(dst), uint16(m.data.Offset), v)
-		}
-		return m.writeField(capnp.Struct(dst), m.data, occ.Data)
-	}
 	b, err := json.Marshal(occ.Data)
 	if err != nil {
 		return err

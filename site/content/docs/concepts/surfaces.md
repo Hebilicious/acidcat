@@ -87,6 +87,8 @@ The Cap'n Proto surface serves the catalog of a target over binary Level 1 two-p
 
 Add `--bindings api.bindings.json` to generate the RPC codec bindings that each core uses. Gate sessions and direct connections can use the generated service for typed calls, cancellation, state reads and events. Use the generic protocol for Gate authentication, discovery, watches and attachment transfers. The generated service can return an outcome in one RPC when the caller does not need graceful cancellation. A typed sink can receive up to 32 queued events in order.
 
+A [typed occurrence](/spec/surfaces/capnp/#typed-occurrences) takes its name from the event method. The sender writes a UTC timestamp with exactly three fractional digits as signed milliseconds. It keeps other timestamps as text. A bit marks a cursor equal to `eventId`. The client restores all three fields.
+
 ## WebMCP
 
 The WebMCP surface registers capabilities as WebMCP tools in a web page. Agents in the browser call these tools as the signed-in user. Each tool gives the hints of its capability as `readOnlyHint`, `destructiveHint` and `idempotentHint`. A capability is registered while it is available, and removed when it becomes unavailable. Each tool registers a bundled `inputSchema` and a bundled `outputSchema` for its outcome envelope, and resolves with the JSON form of every outcome: a value, a failure, or a call failure. The surface does not serve events. A page that uses it usually also uses the TypeScript surface. See the [WebMCP surface](/spec/surfaces/webmcp/).

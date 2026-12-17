@@ -712,7 +712,7 @@
       ]
     },
     "TrackingUpdatedOccurrence": {
-      "words": 1,
+      "words": 2,
       "pointers": 5,
       "fields": [
         {
@@ -722,14 +722,9 @@
           "offset": 0
         },
         {
-          "name": "name",
-          "type": "Text",
-          "key": "name",
-          "offset": 1
-        },
-        {
           "name": "timestamp",
           "type": "Text",
+          "optional": true,
           "key": "timestamp",
           "offset": 2
         },
@@ -742,6 +737,7 @@
         {
           "name": "cursor",
           "type": "Text",
+          "optional": true,
           "key": "cursor",
           "offset": 4
         },
@@ -750,6 +746,20 @@
           "type": "Bool",
           "key": "truncated",
           "offset": 0
+        },
+        {
+          "name": "timestampMs",
+          "type": "Int64",
+          "presence": 1,
+          "optional": true,
+          "key": "timestampMs",
+          "offset": 1
+        },
+        {
+          "name": "cursorIsEventId",
+          "type": "Bool",
+          "key": "cursorIsEventId",
+          "offset": 2
         }
       ]
     }

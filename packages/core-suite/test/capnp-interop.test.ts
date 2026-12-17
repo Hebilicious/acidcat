@@ -187,6 +187,8 @@ async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd =
       assert.deepEqual(occ.data, { n: count });
       assert.equal(occ.cursor, String(count));
       assert.equal(occ.eventId, String(count));
+      assert.equal(occ.name, "fixture.ticks");
+      assert.equal(occ.timestamp, new Date(occ.timestamp).toISOString());
       assert.equal(occ.truncated ?? false, count === ticks.gap);
     }
     assert.equal(count, ticks.count);
@@ -211,6 +213,11 @@ async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd =
           AbortSignal.timeout(5000),
         );
         await watching(true);
+        assert.deepEqual(await client.invoke("fixture.signal", { key, value: "ready" }), { ok: true, value: { delivered: 1 } });
+        const next = await watch.stream[Symbol.asyncIterator]().next();
+        assert.ok(!next.done);
+        assert.equal(next.value.name, "fixture.watch");
+        assert.equal(next.value.cursor, undefined);
         await watch.cancel();
         await watching(false);
       }

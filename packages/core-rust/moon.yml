@@ -35,6 +35,7 @@ tasks:
       - "/test-support/verdict.json"
       - "/test-support/input-property-audience.json"
       - "/test-support/output-views.json"
+      - "/test-support/capnp-timestamps.json"
     toolchains: ["system"]
 
   wasm:
