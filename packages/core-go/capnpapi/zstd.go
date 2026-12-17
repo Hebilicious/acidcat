@@ -200,7 +200,8 @@ func singleZstdFrame(data []byte, size uint32, limit int) bool {
 }
 
 func deltaWords(dst, src []byte, decode bool) {
-	var last [1 << facts.CapnpZstdDeltaBits]int
+	var words [1 << facts.CapnpZstdDeltaBits]uint64
+	var positions [1 << facts.CapnpZstdDeltaBits]int
 	stride := 0
 	for i := 0; i < len(src); i += 8 {
 		word := binary.LittleEndian.Uint64(src[i:])
@@ -215,10 +216,10 @@ func deltaWords(dst, src []byte, decode bool) {
 			binary.LittleEndian.PutUint64(dst[i:], word-prediction)
 		}
 		slot := (uint32(word^word>>32) * facts.CapnpZstdDeltaHash) >> (32 - facts.CapnpZstdDeltaBits)
-		j := last[slot] - 1
-		if j >= 0 && word != 0 && binary.LittleEndian.Uint64(src[j:]) == word {
-			stride = i - j
+		if words[slot] == word && word != 0 {
+			stride = i - positions[slot]
 		}
-		last[slot] = i + 1
+		words[slot] = word
+		positions[slot] = i
 	}
 }
