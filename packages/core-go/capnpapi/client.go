@@ -6,6 +6,7 @@ import (
 	"io"
 	"reflect"
 	"sync"
+	"sync/atomic"
 
 	capnp "capnproto.org/go/capnp/v3"
 	"capnproto.org/go/capnp/v3/rpc"
@@ -33,6 +34,8 @@ type Client struct {
 	chunkBytes         int
 
 	closeOnce sync.Once
+	handles   atomic.Bool
+	invoking  atomic.Int64
 }
 
 func NewClient(tr rpc.Transport, opts DialOptions) *Client {
@@ -104,14 +107,16 @@ func NewClient(tr rpc.Transport, opts DialOptions) *Client {
 			if err != nil {
 				return
 			}
-			c.cancellableInvokes = make(map[string]bool)
-			for i := range ids.Len() {
-				id, err := ids.At(i)
-				if err != nil {
-					c.cancellableInvokes = nil
-					return
+			if ids.Len() > 0 {
+				c.cancellableInvokes = make(map[string]bool, ids.Len())
+				for i := range ids.Len() {
+					id, err := ids.At(i)
+					if err != nil {
+						c.cancellableInvokes = nil
+						return
+					}
+					c.cancellableInvokes[id] = true
 				}
-				c.cancellableInvokes[id] = true
 			}
 		}
 	}()
@@ -262,6 +267,7 @@ func (a *ActiveCall) Drop() {
 }
 
 func (c *Client) StartCall(id string, input any) (*ActiveCall, error) {
+	c.handles.Store(true)
 	if c.bindings != nil {
 		return c.startTyped(id, input)
 	}
@@ -349,6 +355,8 @@ type clientEventSink struct {
 	mu           sync.Mutex
 	items        *[facts.CapnpEventBufferLimitDefault]acidcat.Occurrence
 	head, count  int
+	waiters      int
+	spaceWaiters int
 	ready, space chan struct{}
 	closed       bool
 
@@ -361,8 +369,12 @@ func newEventSink(payload reflect.Type) *clientEventSink {
 }
 
 func (s *clientEventSink) Occurrence(_ context.Context, call proto.EventSink_occurrence) error {
+	return s.receiveOccurrence(call.Args())
+}
+
+func (s *clientEventSink) receiveOccurrence(args proto.EventSink_occurrence_Params) error {
 	if s.codec != nil && s.typed != nil {
-		if buf, off, dw, pc, depth, limit, ok := resolveRPCStruct(capnp.Struct(call.Args()), 2); ok && pc >= 1 {
+		if buf, off, dw, pc, depth, limit, ok := resolveRPCStruct(capnp.Struct(args), 2); ok && pc >= 1 {
 			oOff, oDW, oPC, fb, err := rawReadStructPtr(buf, off+dw*8, depth, &limit)
 			if err != nil {
 				s.finish(err)
@@ -383,7 +395,7 @@ func (s *clientEventSink) Occurrence(_ context.Context, call proto.EventSink_occ
 			}
 		}
 	}
-	occ, err := call.Args().Occurrence()
+	occ, err := args.Occurrence()
 	if err != nil {
 		return err
 	}
@@ -469,11 +481,18 @@ func (s *clientEventSink) publish(items []acidcat.Occurrence) {
 			}
 		}
 		if s.count == len(s.items) {
+			s.spaceWaiters++
 			s.mu.Unlock()
 			select {
 			case <-s.space:
+				s.mu.Lock()
+				s.spaceWaiters--
+				s.mu.Unlock()
 				continue
 			case <-s.doneCh:
+				s.mu.Lock()
+				s.spaceWaiters--
+				s.mu.Unlock()
 				return
 			}
 		}
@@ -481,10 +500,10 @@ func (s *clientEventSink) publish(items []acidcat.Occurrence) {
 		tail := (s.head + s.count) % len(s.items)
 		first := copy(s.items[tail:], items[:n])
 		copy(s.items[:], items[first:n])
-		if s.count == 0 {
+		s.count += n
+		if s.waiters > 0 {
 			notifyEvent(s.ready)
 		}
-		s.count += n
 		s.mu.Unlock()
 		items = items[n:]
 	}
@@ -498,7 +517,11 @@ func (s *clientEventSink) releaseEmpty() {
 }
 
 func (s *clientEventSink) End(_ context.Context, call proto.EventSink_end) error {
-	res, err := call.Args().Result()
+	return s.receiveEnd(call.Args())
+}
+
+func (s *clientEventSink) receiveEnd(args proto.EventSink_end_Params) error {
+	res, err := args.Result()
 	if err != nil {
 		return err
 	}
@@ -539,28 +562,42 @@ func (s *Subscription) Next(ctx context.Context) (acidcat.Occurrence, bool) {
 		if q.count > 0 {
 			item := q.items[q.head]
 			q.items[q.head] = acidcat.Occurrence{}
-			q.head = (q.head + 1) % len(q.items)
-			if q.count == len(q.items) {
+			q.head++
+			if q.head == len(q.items) {
+				q.head = 0
+			}
+			if q.spaceWaiters > 0 {
 				notifyEvent(q.space)
 			}
 			q.count--
-			if q.count > 0 {
+			if q.count > 0 && q.waiters > 0 {
 				notifyEvent(q.ready)
-			} else {
+			} else if q.count == 0 && q.closed {
 				q.releaseEmpty()
 			}
 			q.mu.Unlock()
 			return item, true
 		}
 		closed := q.closed
-		q.mu.Unlock()
 		if closed {
+			q.mu.Unlock()
 			return acidcat.Occurrence{}, false
 		}
+		q.waiters++
+		q.mu.Unlock()
 		select {
 		case <-q.ready:
+			q.mu.Lock()
+			q.waiters--
+			q.mu.Unlock()
 		case <-q.doneCh:
+			q.mu.Lock()
+			q.waiters--
+			q.mu.Unlock()
 		case <-ctx.Done():
+			q.mu.Lock()
+			q.waiters--
+			q.mu.Unlock()
 			return acidcat.Occurrence{}, false
 		}
 	}
@@ -607,6 +644,7 @@ func (c *Client) Subscribe(ctx context.Context, id string, input any, opts acidc
 }
 
 func (c *Client) subscribe(ctx context.Context, id string, input any, opts acidcat.SubscribeOptions, payload reflect.Type) (*Subscription, *acidcat.CallFailure) {
+	c.handles.Store(true)
 	sink := newEventSink(payload)
 	if c.bindings != nil {
 		return c.subscribeTyped(ctx, id, input, opts, sink)
@@ -690,6 +728,7 @@ func (c *Client) StateValue(ctx context.Context, id string) (any, *acidcat.CallF
 }
 
 func (c *Client) RegisterAttachment(ctx context.Context, name, mediaType, sha256 string, body io.Reader) (acidcat.AttachmentMeta, *acidcat.CallFailure) {
+	c.handles.Store(true)
 	fut, rel := c.session.RegisterAttachment(ctx, func(p proto.Session_registerAttachment_Params) error {
 		_ = p.SetName(name)
 		_ = p.SetMediaType(mediaType)
@@ -808,6 +847,7 @@ func (r *capnpAttachmentReader) Close() error {
 }
 
 func (c *Client) OpenAttachment(ctx context.Context, handle string) (*acidcat.Attachment, *acidcat.CallFailure) {
+	c.handles.Store(true)
 	fut, rel := c.session.OpenAttachment(ctx, func(p proto.Session_openAttachment_Params) error {
 		return p.SetHandle(handle)
 	})
@@ -863,9 +903,11 @@ func (c *Client) Close(ctx context.Context) error {
 	var err error
 	c.closeOnce.Do(func() {
 		if c.session.IsValid() {
-			fut, rel := c.session.Close(ctx, nil)
-			_, _ = fut.Struct()
-			rel()
+			if c.handles.Load() || c.invoking.Load() != 0 {
+				fut, rel := c.session.Close(ctx, nil)
+				_, _ = fut.Struct()
+				rel()
+			}
 			c.session.Release()
 		}
 		if c.bootstrap.IsValid() {
@@ -883,6 +925,7 @@ func (c *Client) Close(ctx context.Context) error {
 }
 
 func (c *Client) Observe(ctx context.Context) (*acidcat.CapabilityUpdates, *acidcat.CallFailure) {
+	c.handles.Store(true)
 	var cancelHandle func()
 	updates, push, end := acidcat.NewCapabilityUpdates(func() {
 		if cancelHandle != nil {

@@ -96,3 +96,53 @@ func TestDeliveryReturn(t *testing.T) {
 		})
 	}
 }
+
+type deliveryHook struct {
+	capnp.ClientHook
+	calls atomic.Int32
+}
+
+func (h *deliveryHook) TryRecvDelivery(m capnp.Method, args capnp.Struct) (bool, error) {
+	if m.InterfaceID != testcapnp.StreamTest_TypeID || m.MethodID != 0 {
+		return false, nil
+	}
+	switch h.calls.Add(1) {
+	case 1:
+		return true, nil
+	case 2:
+		return false, nil
+	default:
+		return true, errors.New("rejected delivery")
+	}
+}
+
+func TestInlineDelivery(t *testing.T) {
+	a, b := transport.NewPipe(16)
+	fallback := controlledSink{make(chan struct{}, 1), make(chan error, 1)}
+	fallback.end <- nil
+	h := &deliveryHook{ClientHook: testcapnp.StreamTest_NewServer(fallback)}
+	server := rpc.NewConn(optionalTransport{transport.New(b)}, &rpc.Options{BootstrapClient: capnp.NewClient(h)})
+	defer server.Close()
+	conn := rpc.NewConn(transport.New(a), nil)
+	defer conn.Close()
+	ctx := context.Background()
+	client := conn.Bootstrap(ctx)
+	defer client.Release()
+	if err := client.Resolve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lim := new(deliveryLimit)
+	client.SetFlowLimiter(lim)
+	for i := 1; i <= 3; i++ {
+		if err := testcapnp.StreamTest(client).Push(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		err := client.WaitStreaming()
+		if (err != nil) != (i == 3) || h.calls.Load() != int32(i) || lim.outstanding.Load() != 0 {
+			t.Fatalf("call %d, dispatches %d, outstanding %d, error %v", i, h.calls.Load(), lim.outstanding.Load(), err)
+		}
+		if got := len(fallback.entered); got != []int{0, 1, 1}[i-1] {
+			t.Fatalf("call %d, unexpected fallback count %d", i, got)
+		}
+	}
+}

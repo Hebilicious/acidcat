@@ -2,6 +2,7 @@ package capnpapi
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"testing/synctest"
 
@@ -67,6 +68,82 @@ func TestBatchQueue(t *testing.T) {
 		}
 		if _, ok := sub.Next(ctx); ok || sub.Err() != context.Canceled || sink.items != nil {
 			t.Fatal("queue retained storage or lost terminal error")
+		}
+	})
+}
+
+func TestQueuedDeliveryKeepsTerminalOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		type payload struct {
+			Value int64 `json:"value"`
+		}
+		b := &Bindings{types: map[string]layout{"Payload": {Words: 1, Fields: []field{{Key: "value", Type: "Int64"}}}}}
+		m := &boundMethod{Bindings: b, Kind: "batch", ifaceID: 42, data: field{Type: "Payload", Offset: 3}}
+		sink := newEventSink(reflect.TypeFor[payload]())
+		sink.typed, sink.codec = m, m.codec(m.data.Type, sink.payload)
+		h := &eventReceiver{sink: sink}
+		defer h.Shutdown()
+		sub := Subscription{sink: sink}
+		sink.publish(make([]acidcat.Occurrence, facts.CapnpEventBufferLimitDefault))
+		recv := func(id uint16, args capnp.Struct) {
+			t.Helper()
+			ret := new(capnp.StructReturner)
+			method := capnp.Method{InterfaceID: m.ifaceID, MethodID: id}
+			pc := h.Recv(t.Context(), capnp.Recv{Method: method, Args: args, ReleaseArgs: args.Message().Release, Returner: ret})
+			ans, release := ret.Answer(method, pc)
+			t.Cleanup(release)
+			t.Cleanup(func() {
+				if _, err := ans.Struct(); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		_, seg := capnp.NewSingleSegmentMessage(nil)
+		args, err := capnp.NewRootStruct(seg, capnp.ObjectSize{PointerCount: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := []acidcat.Occurrence{{Data: payload{1}}, {Data: payload{2}}}
+		codec, n, ok := m.measureTypedBatch(items)
+		if !ok {
+			t.Fatal("not a typed batch")
+		}
+		if err := m.writeTypedBatchDirect(args, codec, items, n); err != nil {
+			t.Fatal(err)
+		}
+		recv(2, args)
+		_, seg = capnp.NewSingleSegmentMessage(nil)
+		end, err := proto.NewRootEventSink_end_Params(seg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := end.NewResult()
+		if err != nil {
+			t.Fatal(err)
+		}
+		failure, err := result.NewCallFailure()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeCallFailure(failure, acidcat.NewCallFailure(acidcat.KindInternal, "terminal"))
+		recv(1, capnp.Struct(end))
+		synctest.Wait()
+		select {
+		case <-sink.doneCh:
+			t.Fatal("end passed a blocked batch")
+		default:
+		}
+		for range facts.CapnpEventBufferLimitDefault {
+			sub.Next(t.Context())
+		}
+		for _, want := range items {
+			item, ok := sub.Next(t.Context())
+			if !ok || *item.Data.(*payload) != want.Data {
+				t.Fatalf("delivery out of order: %v", item)
+			}
+		}
+		if err, ok := sub.Err().(*acidcat.CallFailure); !ok || err.Message != "terminal" {
+			t.Fatalf("lost terminal failure: %v", err)
 		}
 	})
 }

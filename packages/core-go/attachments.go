@@ -261,23 +261,30 @@ type attachmentRegistry struct {
 }
 
 func newAttachmentRegistry(store AttachmentStore, owner string, releaseOnClose bool) *attachmentRegistry {
-	if store == nil {
-		store = NewMemoryAttachmentStore()
-	}
-	if owner == "" {
-		owner = "session:" + newUUIDv4()
-	}
 	return &attachmentRegistry{
 		store:          store,
 		owner:          owner,
 		releaseOnClose: releaseOnClose,
-		unretained:     map[string]struct{}{},
 	}
 }
 
+func (r *attachmentRegistry) ensure() (AttachmentStore, string) {
+	r.mu.Lock()
+	if r.store == nil {
+		r.store = NewMemoryAttachmentStore()
+	}
+	if r.owner == "" {
+		r.owner = "session:" + newUUIDv4()
+	}
+	store, owner := r.store, r.owner
+	r.mu.Unlock()
+	return store, owner
+}
+
 func (r *attachmentRegistry) putWithRetention(ctx context.Context, input AttachmentPutInput, retained bool) (AttachmentMeta, error) {
-	meta, err := r.store.Put(ctx, StorePutInput{
-		Owner:          r.owner,
+	store, owner := r.ensure()
+	meta, err := store.Put(ctx, StorePutInput{
+		Owner:          owner,
 		Retained:       retained,
 		Name:           SanitizeAttachmentName(input.Name),
 		MediaType:      NormalizeAttachmentMediaType(input.MediaType),
@@ -291,6 +298,9 @@ func (r *attachmentRegistry) putWithRetention(ctx context.Context, input Attachm
 	}
 	if !retained && r.releaseOnClose {
 		r.mu.Lock()
+		if r.unretained == nil {
+			r.unretained = map[string]struct{}{}
+		}
 		r.unretained[meta.Handle] = struct{}{}
 		r.mu.Unlock()
 	}
@@ -301,21 +311,24 @@ func (r *attachmentRegistry) get(ctx context.Context, handle string) (*Attachmen
 	if !IsAttachmentHandle(handle) {
 		return nil, nil
 	}
-	return r.store.Get(ctx, handle, r.owner)
+	store, owner := r.ensure()
+	return store.Get(ctx, handle, owner)
 }
 
 func (r *attachmentRegistry) head(ctx context.Context, handle string) (*AttachmentMeta, error) {
 	if !IsAttachmentHandle(handle) {
 		return nil, nil
 	}
-	return r.store.Head(ctx, handle, r.owner)
+	store, owner := r.ensure()
+	return store.Head(ctx, handle, owner)
 }
 
 func (r *attachmentRegistry) keep(ctx context.Context, handle string) (bool, error) {
 	if !IsAttachmentHandle(handle) {
 		return false, nil
 	}
-	kept, err := r.store.Keep(ctx, handle, r.owner)
+	store, owner := r.ensure()
+	kept, err := store.Keep(ctx, handle, owner)
 	if err != nil {
 		return false, err
 	}
@@ -331,7 +344,8 @@ func (r *attachmentRegistry) release(ctx context.Context, handle string, force b
 	if !IsAttachmentHandle(handle) {
 		return nil
 	}
-	if err := r.store.Delete(ctx, handle, r.owner, force); err != nil {
+	store, owner := r.ensure()
+	if err := store.Delete(ctx, handle, owner, force); err != nil {
 		return err
 	}
 	r.mu.Lock()
@@ -345,15 +359,20 @@ func (r *attachmentRegistry) close() {
 		return
 	}
 	r.mu.Lock()
+	if len(r.unretained) == 0 {
+		r.mu.Unlock()
+		return
+	}
 	handles := make([]string, 0, len(r.unretained))
 	for h := range r.unretained {
 		handles = append(handles, h)
 	}
 	clear(r.unretained)
+	store, owner := r.store, r.owner
 	r.mu.Unlock()
 
 	for _, h := range handles {
-		_ = r.store.Delete(context.Background(), h, r.owner, false)
+		_ = store.Delete(context.Background(), h, owner, false)
 	}
 }
 

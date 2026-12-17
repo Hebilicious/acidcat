@@ -67,24 +67,6 @@ type recordField struct {
 	child      *recordCodec
 }
 
-func validUTF8String(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= utf8.RuneSelf {
-			return utf8.ValidString(s)
-		}
-	}
-	return true
-}
-
-func validUTF8Bytes(b []byte) bool {
-	for i := 0; i < len(b); i++ {
-		if b[i] >= utf8.RuneSelf {
-			return utf8.Valid(b)
-		}
-	}
-	return true
-}
-
 func (b *Bindings) codec(name string, t reflect.Type) *recordCodec {
 	if t == nil || t.Kind() != reflect.Struct {
 		return nil
@@ -410,7 +392,7 @@ func (c *recordCodec) writeInto(buf []byte, structOff, cur int, base unsafe.Poin
 			binary.LittleEndian.PutUint16(buf[structOff+int(f.offset)*2:], uint16(n))
 		case kindString:
 			str := *(*string)(p)
-			if !validUTF8String(str) {
+			if !utf8.ValidString(str) {
 				return 0, errors.New("invalid text")
 			}
 			cur = writeTextInto(buf, ptrBase+int(f.offset)*8, cur, str)
@@ -562,7 +544,7 @@ func (c *recordCodec) write(s capnp.Struct, v reflect.Value, pointerBase int) er
 			}
 		case reflect.String:
 			str := x.String()
-			if !validUTF8String(str) {
+			if !utf8.ValidString(str) {
 				return errors.New("invalid text")
 			}
 			if f.variants != nil {
@@ -726,34 +708,33 @@ func rawReadStructPtr(buf []byte, paddr, depth int, limit *int64) (off, dw, pc i
 	return int(target), dw, pc, false, nil
 }
 
-func rawReadTextBytes(buf []byte, paddr, depth int, limit *int64) (text []byte, present, fallback bool, err error) {
-	if paddr < 0 || paddr+8 > len(buf) {
-		return nil, false, false, errRawBounds
+func rawReadTextBytes(buf []byte, paddr, depth int, limit *int64) (text []byte, fallback bool, err error) {
+	if uint(paddr)+8 > uint(len(buf)) {
+		return nil, false, errRawBounds
 	}
 	val := binary.LittleEndian.Uint64(buf[paddr:])
 	if val == 0 {
-		return nil, false, false, nil
+		return nil, false, nil
 	}
 	if val&3 != 1 || (val>>32)&7 != 2 {
-		return nil, true, true, nil
+		return nil, true, nil
 	}
 	if depth <= 0 {
-		return nil, true, false, errRawDepth
+		return nil, false, errRawDepth
 	}
-	offWords := int64(int32(val) >> 2)
-	target := int64(paddr) + 8 + offWords*8
+	target := int64(paddr) + 8 + int64(int32(val)>>2)*8
 	n := int64(val >> 35)
 	if target < 0 || target+n > int64(len(buf)) {
-		return nil, true, false, errRawBounds
+		return nil, false, errRawBounds
 	}
 	*limit -= n
 	if *limit < 0 {
-		return nil, true, false, errRawReadLimit
+		return nil, false, errRawReadLimit
 	}
 	if n == 0 || buf[target+n-1] != 0 {
-		return nil, true, false, nil
+		return nil, false, nil
 	}
-	return buf[target : target+n-1], true, false, nil
+	return buf[target : target+n-1], false, nil
 }
 
 func rawReadCompositeList(buf []byte, paddr, depth int, limit *int64) (elemAddr, count, elemDW, elemPC int, fallback bool, err error) {
@@ -909,11 +890,11 @@ func (c *recordCodec) readDirect(buf []byte, off, dataWords, ptrCount, depth int
 				}
 				*(**string)(dst) = slabs.allocString(f.variants[n])
 			case kindString:
-				text, _, fb, err := rawReadTextBytes(buf, ptrBase+int(f.offset)*8, depth, limit)
+				text, fb, err := rawReadTextBytes(buf, ptrBase+int(f.offset)*8, depth, limit)
 				if err != nil || fb {
 					return fb, err
 				}
-				if !validUTF8Bytes(text) {
+				if !utf8.Valid(text) {
 					return false, errors.New("invalid text")
 				}
 				*(**string)(dst) = slabs.allocString(block.copy(text))
@@ -958,11 +939,11 @@ func (c *recordCodec) readDirect(buf []byte, off, dataWords, ptrCount, depth int
 				*(*string)(dst) = ""
 				continue
 			}
-			text, _, fb, err := rawReadTextBytes(buf, ptrBase+int(f.offset)*8, depth, limit)
+			text, fb, err := rawReadTextBytes(buf, ptrBase+int(f.offset)*8, depth, limit)
 			if err != nil || fb {
 				return fb, err
 			}
-			if !validUTF8Bytes(text) {
+			if !utf8.Valid(text) {
 				return false, errors.New("invalid text")
 			}
 			*(*string)(dst) = block.copy(text)
@@ -1036,16 +1017,17 @@ type listText struct {
 }
 
 func (b *listText) copy(src []byte) string {
-	if b == nil || len(src) < 2 || len(src) > b.size {
+	n := len(src)
+	if b == nil || n < 2 || n > b.size {
 		return string(src)
 	}
-	slot := (len(src) ^ int(src[0]) ^ int(src[len(src)-1])) & 31
+	slot := (n ^ int(src[0]) ^ int(src[n-1])) & 31
 	if b.recent != nil {
-		if text := b.recent[slot]; text == string(src) {
+		if text := b.recent[slot]; len(text) == n && text[n-2] == src[n-2] && text == string(src) {
 			return text
 		}
 	}
-	if b.buf.Cap()-b.buf.Len() < len(src) {
+	if b.buf.Cap()-b.buf.Len() < n {
 		b.buf.Reset()
 		b.buf.Grow(b.size)
 	}
@@ -1108,7 +1090,7 @@ func (c *recordCodec) read(s capnp.Struct, v reflect.Value, block *listText) err
 			switch x.Kind() {
 			case reflect.String:
 				text := p.TextBytes()
-				if !validUTF8Bytes(text) {
+				if !utf8.Valid(text) {
 					return errors.New("invalid text")
 				}
 				x.SetString(block.copy(text))

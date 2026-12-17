@@ -94,12 +94,15 @@
 +		}
 --- a/packages/core-go/capnpapi/transport.go
 +++ b/packages/core-go/capnpapi/transport.go
-@@ -62,0 +63 @@
+@@ -74,0 +75 @@
 +	group   *frameWriter
-@@ -86 +87 @@
+@@ -89 +90 @@
+-		return singleTransport{transport.New(codec), codec}
++		return groupedZstdTransport{singleTransport{transport.New(codec), codec}, codec}
+@@ -100 +101 @@
 -	return singleTransport{transport.New(c), c}
 +	return groupedTransport{singleTransport{transport.New(c), c}, c}
-@@ -123,0 +125,26 @@
+@@ -137,0 +139,55 @@
 +type groupedTransport struct {
 +	singleTransport
 +	stream *streamCodec
@@ -126,10 +129,39 @@
 +	return err
 +}
 +
-@@ -126,0 +154,3 @@
++type groupedZstdTransport struct {
++	singleTransport
++	zstd *zstdCodec
++}
++
++var zstdGroupWriters = sync.Pool{New: func() any { return bufio.NewWriterSize(nil, 16<<10) }}
++
++func (t groupedZstdTransport) BeginGroup() {
++	c := t.zstd
++	c.writer.Lock()
++	defer c.writer.Unlock()
++	b := zstdGroupWriters.Get().(*bufio.Writer)
++	b.Reset(c.ReadWriteCloser)
++	c.group = b
++}
++func (t groupedZstdTransport) EndGroup() error {
++	c := t.zstd
++	c.writer.Lock()
++	defer c.writer.Unlock()
++	b := c.group
++	c.group = nil
++	err := b.Flush()
++	b.Reset(nil)
++	if err == nil {
++		zstdGroupWriters.Put(b)
++	}
++	return err
++}
++
+@@ -140,0 +197,3 @@
 +	if c.group != nil {
 +		return c.group.encoder.Encode(msg)
 +	}
-@@ -454,0 +485,2 @@
+@@ -480,0 +540,2 @@
 +
 +func (singleTransport) OptionalFinish() {}

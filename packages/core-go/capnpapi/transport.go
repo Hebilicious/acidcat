@@ -58,23 +58,37 @@ func newFrameWriter(packed bool) *frameWriter {
 
 var frames = sync.Pool{New: func() any { return newFrameWriter(false) }}
 var packedFrames = sync.Pool{New: func() any { return newFrameWriter(true) }}
+var bufioReaders = sync.Pool{New: func() any { return bufio.NewReader(nil) }}
+
+func getBufioReader(r io.Reader) *bufio.Reader {
+	br := bufioReaders.Get().(*bufio.Reader)
+	br.Reset(r)
+	return br
+}
+
+func putBufioReader(br *bufio.Reader) {
+	br.Reset(nil)
+	bufioReaders.Put(br)
+}
 
 type streamCodec struct {
 	rwc     io.ReadWriteCloser
+	br      *bufio.Reader
 	writers *sync.Pool
 	dec     *capnp.Decoder
 	limits  Limits
 	wmu     sync.Mutex
+	rmu     sync.Mutex
 }
 
 func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed, zstd bool) rpc.Transport {
 	res := limits.resolved()
-	br := bufio.NewReader(rwc)
+	br := getBufioReader(rwc)
 	if zstd {
 		codec := &zstdCodec{ReadWriteCloser: rwc, limits: res, r: br}
 		return singleTransport{transport.New(codec), codec}
 	}
-	c := &streamCodec{rwc: rwc, limits: res}
+	c := &streamCodec{rwc: rwc, br: br, limits: res}
 	if packed {
 		c.writers = &packedFrames
 		c.dec = capnp.NewPackedDecoder(br)
@@ -136,16 +150,28 @@ func (c *streamCodec) Encode(msg *capnp.Message) error {
 }
 
 func (c *streamCodec) Decode() (*capnp.Message, error) {
+	c.rmu.Lock()
+	defer c.rmu.Unlock()
+	if c.br == nil {
+		return nil, io.ErrClosedPipe
+	}
 	msg, err := c.dec.Decode()
 	if err != nil {
 		return nil, err
 	}
-	msg.ResetReadLimit(uint64(c.limits.TraversalLimitWords) * 8)
+	c.limits.apply(msg)
 	return msg, nil
 }
 
 func (c *streamCodec) Close() error {
-	return c.rwc.Close()
+	err := c.rwc.Close()
+	c.rmu.Lock()
+	if c.br != nil {
+		putBufioReader(c.br)
+		c.br = nil
+	}
+	c.rmu.Unlock()
+	return err
 }
 
 type wsCodec struct {
@@ -211,7 +237,7 @@ func (c *wsCodec) Decode() (*capnp.Message, error) {
 		_ = c.ws.Close(websocket.StatusCode(facts.CapnpWSCloseProtocolError), "malformed Cap'n Proto frame")
 		return nil, err
 	}
-	msg.ResetReadLimit(uint64(c.limits.TraversalLimitWords) * 8)
+	c.limits.apply(msg)
 	return msg, nil
 }
 
@@ -347,9 +373,6 @@ func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
 			if err != nil {
 				return
 			}
-			if tc, ok := conn.(*net.TCPConn); ok {
-				_ = tc.SetNoDelay(true)
-			}
 			go handler.serveTransport(newStreamTransport(conn, handler.options.Limits, opts.Packed, opts.Zstd))
 		}
 	}()
@@ -430,9 +453,6 @@ func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if tc, ok := conn.(*net.TCPConn); ok {
-		_ = tc.SetNoDelay(true)
-	}
 	if opts.TLSConfig != nil {
 		tlsCfg := opts.TLSConfig.Clone()
 		if tlsCfg.MinVersion == 0 {
@@ -451,4 +471,10 @@ func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
 		conn = tlsConn
 	}
 	return NewClient(newStreamTransport(conn, opts.Limits, opts.Packed, opts.Zstd), opts), nil
+}
+
+func (l Limits) apply(msg *capnp.Message) {
+	msg.DepthLimit = uint(l.NestingLimit)
+	msg.TraverseLimit = uint64(l.TraversalLimitWords) * 8
+	msg.ResetReadLimit(msg.TraverseLimit)
 }

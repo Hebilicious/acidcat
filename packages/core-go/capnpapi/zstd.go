@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"sync"
+	"unsafe"
 
 	capnp "capnproto.org/go/capnp/v3"
 	"github.com/klauspost/compress/zstd"
@@ -17,20 +18,44 @@ import (
 
 const zstdHeader = facts.CapnpZstdHeaderBytes
 
-var frameCompressor = newFrameCompressor(false)
-var shortFrameCompressor = newFrameCompressor(true)
+var (
+	zstdEncoderPool = sync.Pool{New: func() any {
+		e, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1), zstd.WithSingleSegment(true), zstd.WithNoEntropyCompression(false))
+		if err != nil {
+			return err
+		}
+		return e
+	}}
+	zstdShortEncoderPool = sync.Pool{New: func() any {
+		e, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1), zstd.WithSingleSegment(true), zstd.WithNoEntropyCompression(true))
+		if err != nil {
+			return err
+		}
+		return e
+	}}
+)
 
-func newFrameCompressor(rawLiterals bool) func() (*zstd.Encoder, error) {
-	return sync.OnceValues(func() (*zstd.Encoder, error) {
-		return zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(4), zstd.WithSingleSegment(true), zstd.WithNoEntropyCompression(rawLiterals))
-	})
+func getZstdEncoder(short bool) (*zstd.Encoder, error) {
+	var v any
+	if short {
+		v = zstdShortEncoderPool.Get()
+	} else {
+		v = zstdEncoderPool.Get()
+	}
+	if err, ok := v.(error); ok {
+		return nil, err
+	}
+	return v.(*zstd.Encoder), nil
 }
 
 type zstdCodec struct {
 	io.ReadWriteCloser
 	limits         Limits
 	r              *bufio.Reader
+	group          *bufio.Writer
 	decoder        *zstd.Decoder
+	enc            *zstd.Encoder
+	shortEnc       *zstd.Encoder
 	input, decoded []byte
 	writer         sync.Mutex
 	reader         sync.Mutex
@@ -43,9 +68,110 @@ type zstdCodec struct {
 	body, deltas   []byte
 }
 
+func (c *zstdCodec) writeWire(wire []byte) error {
+	if c.group != nil {
+		n, err := c.group.Write(wire)
+		if err == nil && n != len(wire) {
+			return io.ErrShortWrite
+		}
+		return err
+	}
+	n, err := c.Write(wire)
+	if err == nil && n != len(wire) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
+func (c *zstdCodec) getEncoder(short bool) (*zstd.Encoder, error) {
+	if short {
+		if c.shortEnc == nil {
+			e, err := getZstdEncoder(true)
+			if err != nil {
+				return nil, err
+			}
+			c.shortEnc = e
+		}
+		return c.shortEnc, nil
+	}
+	if c.enc == nil {
+		e, err := getZstdEncoder(false)
+		if err != nil {
+			return nil, err
+		}
+		c.enc = e
+	}
+	return c.enc, nil
+}
+
 func (c *zstdCodec) Encode(msg *capnp.Message) error {
 	c.writer.Lock()
 	defer c.writer.Unlock()
+	if msg.NumSegments() == 1 {
+		seg, err := msg.Segment(0)
+		if err != nil {
+			return err
+		}
+		segData := seg.Data()
+		if len(segData)%8 == 0 {
+			size := uint64(8 + len(segData))
+			if size > uint64(c.limits.MaxMessageBytes) || size > math.MaxUint32 {
+				return errors.New("Cap'n Proto message exceeds limit")
+			}
+			segHdr := uint64(len(segData)/8) << 32
+			plain := uint32(size)
+			if size < 512 {
+				need := zstdHeader + int(size)
+				if cap(c.body) < need {
+					c.body = make([]byte, need)
+				}
+				wire := c.body[:need]
+				binary.LittleEndian.PutUint32(wire, plain)
+				binary.LittleEndian.PutUint32(wire[4:], plain)
+				binary.LittleEndian.PutUint64(wire[zstdHeader:], segHdr)
+				copy(wire[zstdHeader+8:], segData)
+				return c.writeWire(wire)
+			}
+			if cap(c.deltas) < int(size) {
+				c.deltas = make([]byte, int(size))
+			}
+			src := c.deltas[:int(size)]
+			delta := size >= facts.CapnpZstdDeltaMinBytes
+			if delta {
+				encodeDeltaWordsSeg(src, segHdr, segData)
+			} else {
+				binary.LittleEndian.PutUint64(src, segHdr)
+				copy(src[8:], segData)
+			}
+			enc, err := c.getEncoder(size <= 16<<10)
+			if err != nil {
+				return err
+			}
+			if cap(c.body) < zstdHeader {
+				c.body = make([]byte, zstdHeader)
+			}
+			c.body = enc.EncodeAll(src, c.body[:zstdHeader])
+			if len(c.body)-zstdHeader < int(size) {
+				if delta {
+					plain |= facts.CapnpZstdDeltaFlag
+				}
+				binary.LittleEndian.PutUint32(c.body, uint32(len(c.body)-zstdHeader))
+				binary.LittleEndian.PutUint32(c.body[4:], plain)
+				return c.writeWire(c.body)
+			}
+			need := zstdHeader + int(size)
+			if cap(c.body) < need {
+				c.body = make([]byte, need)
+			}
+			wire := c.body[:need]
+			binary.LittleEndian.PutUint32(wire, plain)
+			binary.LittleEndian.PutUint32(wire[4:], plain)
+			binary.LittleEndian.PutUint64(wire[zstdHeader:], segHdr)
+			copy(wire[zstdHeader+8:], segData)
+			return c.writeWire(wire)
+		}
+	}
+
 	size, err := msg.TotalSize()
 	if err != nil {
 		return err
@@ -55,7 +181,8 @@ func (c *zstdCodec) Encode(msg *capnp.Message) error {
 	}
 	c.plain.Reset()
 	c.plain.Grow(int(size) + zstdHeader)
-	c.plain.Write(make([]byte, zstdHeader))
+	var zeroHdr [zstdHeader]byte
+	c.plain.Write(zeroHdr[:])
 	if c.encoder == nil {
 		c.encoder = capnp.NewEncoder(&c.plain)
 	}
@@ -65,11 +192,7 @@ func (c *zstdCodec) Encode(msg *capnp.Message) error {
 	wire := c.plain.Bytes()
 	plain := uint32(size)
 	if size >= 512 {
-		compressor := frameCompressor
-		if size <= 16<<10 {
-			compressor = shortFrameCompressor
-		}
-		encoder, err := compressor()
+		enc, err := c.getEncoder(size <= 16<<10)
 		if err != nil {
 			return err
 		}
@@ -79,10 +202,13 @@ func (c *zstdCodec) Encode(msg *capnp.Message) error {
 			if cap(c.deltas) < len(src) {
 				c.deltas = make([]byte, len(src))
 			}
-			deltaWords(c.deltas[:len(src)], src, false)
+			encodeDeltaWords(c.deltas[:len(src)], src)
 			src = c.deltas[:len(src)]
 		}
-		c.body = encoder.EncodeAll(src, append(c.body[:0], make([]byte, zstdHeader)...))
+		if cap(c.body) < zstdHeader {
+			c.body = make([]byte, zstdHeader)
+		}
+		c.body = enc.EncodeAll(src, c.body[:zstdHeader])
 		if len(c.body) < len(wire) {
 			wire = c.body
 			if delta {
@@ -92,11 +218,7 @@ func (c *zstdCodec) Encode(msg *capnp.Message) error {
 	}
 	binary.LittleEndian.PutUint32(wire, uint32(len(wire)-zstdHeader))
 	binary.LittleEndian.PutUint32(wire[4:], plain)
-	n, err := c.Write(wire)
-	if err == nil && n != len(wire) {
-		return io.ErrShortWrite
-	}
-	return err
+	return c.writeWire(wire)
 }
 
 func (c *zstdCodec) Decode() (*capnp.Message, error) {
@@ -116,39 +238,88 @@ func (c *zstdCodec) Decode() (*capnp.Message, error) {
 	if delta && n == size || n == 0 || n > size || size < 16 || size%8 != 0 || uint64(size) > uint64(c.limits.MaxMessageBytes) {
 		return nil, errors.New("invalid Zstandard message lengths")
 	}
-	if cap(c.input) < int(n) {
-		c.input = make([]byte, n)
-	}
-	data := c.input[:n]
-	if _, err := io.ReadFull(c.r, data); err != nil {
-		return nil, err
-	}
-	if n < size {
-		if !singleZstdFrame(data, size, c.limits.MaxMessageBytes) {
-			return nil, errors.New("invalid Zstandard frame")
+	if n == size {
+		var capHdr [8]byte
+		if _, err := io.ReadFull(c.r, capHdr[:]); err != nil {
+			return nil, err
 		}
-		if c.decoder == nil {
-			d, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(uint64(max(1024, c.limits.MaxMessageBytes))), zstd.WithDecodeAllCapLimit(true))
-			if err != nil {
+		seg0Words := binary.LittleEndian.Uint32(capHdr[4:8])
+		if binary.LittleEndian.Uint32(capHdr[0:4]) == 0 && seg0Words > 0 && uint64(8)+uint64(seg0Words)*8 == uint64(size) {
+			msg, seg := capnp.NewSingleSegmentMessage(nil)
+			arena := msg.Arena.(*capnp.SingleSegmentArena)
+			if _, _, err := arena.Allocate(capnp.Size(seg0Words)*8, msg, seg); err != nil {
+				msg.Release()
 				return nil, err
 			}
-			c.decoder = d
+			if _, err := io.ReadFull(c.r, seg.Data()); err != nil {
+				msg.Release()
+				return nil, err
+			}
+			c.limits.apply(msg)
+			return msg, nil
 		}
 		if cap(c.decoded) < int(size) {
 			c.decoded = make([]byte, size)
 		}
-		var err error
-		data, err = c.decoder.DecodeAll(data, c.decoded[:0:size])
+		data := c.decoded[:size]
+		copy(data, capHdr[:])
+		if _, err := io.ReadFull(c.r, data[8:]); err != nil {
+			return nil, err
+		}
+		return c.decodeMultiSegment(data, size)
+	}
+	if cap(c.input) < int(n) {
+		c.input = make([]byte, n)
+	}
+	compressed := c.input[:n]
+	if _, err := io.ReadFull(c.r, compressed); err != nil {
+		return nil, err
+	}
+	if !singleZstdFrame(compressed, size, c.limits.MaxMessageBytes) {
+		return nil, errors.New("invalid Zstandard frame")
+	}
+	if c.decoder == nil {
+		d, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(uint64(max(1024, c.limits.MaxMessageBytes))), zstd.WithDecodeAllCapLimit(true))
 		if err != nil {
 			return nil, err
 		}
-		if len(data) != int(size) {
-			return nil, errors.New("wrong decoded Zstandard message length")
+		c.decoder = d
+	}
+	if cap(c.decoded) < int(size) {
+		c.decoded = make([]byte, size)
+	}
+	data, err := c.decoder.DecodeAll(compressed, c.decoded[:0:size])
+	if err != nil {
+		return nil, err
+	}
+	if len(data) != int(size) {
+		return nil, errors.New("wrong decoded Zstandard message length")
+	}
+	if binary.LittleEndian.Uint32(data[0:4]) == 0 {
+		seg0Words := binary.LittleEndian.Uint32(data[4:8])
+		if seg0Words > 0 && uint64(8)+uint64(seg0Words)*8 == uint64(size) {
+			msg, seg := capnp.NewSingleSegmentMessage(nil)
+			arena := msg.Arena.(*capnp.SingleSegmentArena)
+			if _, _, err := arena.Allocate(capnp.Size(seg0Words)*8, msg, seg); err != nil {
+				msg.Release()
+				return nil, err
+			}
+			if delta {
+				decodeDeltaWordsToSeg(seg.Data(), binary.LittleEndian.Uint64(data[0:8]), data[8:])
+			} else {
+				copy(seg.Data(), data[8:])
+			}
+			c.limits.apply(msg)
+			return msg, nil
 		}
 	}
 	if delta {
-		deltaWords(data, data, true)
+		decodeDeltaWords(data)
 	}
+	return c.decodeMultiSegment(data, size)
+}
+
+func (c *zstdCodec) decodeMultiSegment(data []byte, size uint32) (*capnp.Message, error) {
 	c.frame.Reset(data)
 	if c.messages == nil {
 		c.messages = capnp.NewDecoder(&c.frame)
@@ -162,19 +333,33 @@ func (c *zstdCodec) Decode() (*capnp.Message, error) {
 		msg.Release()
 		return nil, errors.New("trailing bytes after Cap'n Proto message")
 	}
-	msg.ResetReadLimit(uint64(c.limits.TraversalLimitWords) * 8)
+	c.limits.apply(msg)
 	return msg, nil
 }
 
 func (c *zstdCodec) Close() error {
 	err := c.ReadWriteCloser.Close()
 	c.reader.Lock()
-	defer c.reader.Unlock()
 	c.closed = true
 	if c.decoder != nil {
 		c.decoder.Close()
 		c.decoder = nil
 	}
+	if c.r != nil {
+		putBufioReader(c.r)
+		c.r = nil
+	}
+	c.reader.Unlock()
+	c.writer.Lock()
+	if c.enc != nil {
+		zstdEncoderPool.Put(c.enc)
+		c.enc = nil
+	}
+	if c.shortEnc != nil {
+		zstdShortEncoderPool.Put(c.shortEnc)
+		c.shortEnc = nil
+	}
+	c.writer.Unlock()
 	return err
 }
 
@@ -208,27 +393,255 @@ func singleZstdFrame(data []byte, size uint32, limit int) bool {
 	return false
 }
 
+var nativeLittleEndian = func() bool {
+	var v uint16 = 1
+	return *(*byte)(unsafe.Pointer(&v)) == 1
+}()
+
+type deltaEntry struct {
+	word uint64
+	pos  uintptr
+}
+
 func deltaWords(dst, src []byte, decode bool) {
-	var words [1 << facts.CapnpZstdDeltaBits]uint64
-	var positions [1 << facts.CapnpZstdDeltaBits]int
-	stride := 0
-	for i := 0; i < len(src); i += 8 {
+	if decode {
+		if len(src) == 0 {
+			return
+		}
+		if &dst[0] != &src[0] {
+			copy(dst, src)
+		}
+		decodeDeltaWords(dst[:len(src)])
+		return
+	}
+	encodeDeltaWords(dst, src)
+}
+
+func encodeDeltaWords(dst, src []byte) {
+	n := len(src)
+	if n == 0 {
+		return
+	}
+	_ = dst[n-1]
+	_ = src[n-1]
+	var table [1 << facts.CapnpZstdDeltaBits]deltaEntry
+	var stride uintptr
+	if nativeLittleEndian {
+		srcBase := unsafe.Pointer(&src[0])
+		dstBase := unsafe.Pointer(&dst[0])
+		end := uintptr(n)
+		var off uintptr
+		for ; off < end; off += 8 {
+			word := *(*uint64)(unsafe.Add(srcBase, off))
+			*(*uint64)(unsafe.Add(dstBase, off)) = word
+			e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+			if e.word == word && word != 0 {
+				stride = off - e.pos
+				e.pos = off
+				off += 8
+				break
+			}
+			e.word = word
+			e.pos = off
+		}
+		for ; off < end; off += 8 {
+			word := *(*uint64)(unsafe.Add(srcBase, off))
+			*(*uint64)(unsafe.Add(dstBase, off)) = word - *(*uint64)(unsafe.Add(srcBase, off-stride))
+			e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+			if e.word == word && word != 0 {
+				stride = off - e.pos
+			} else {
+				e.word = word
+			}
+			e.pos = off
+		}
+		return
+	}
+	for i := 0; i < n; i += 8 {
 		word := binary.LittleEndian.Uint64(src[i:])
 		var prediction uint64
 		if stride != 0 {
-			prediction = binary.LittleEndian.Uint64(src[i-stride:])
+			prediction = binary.LittleEndian.Uint64(src[i-int(stride):])
 		}
-		if decode {
-			word += prediction
-			binary.LittleEndian.PutUint64(dst[i:], word)
-		} else {
-			binary.LittleEndian.PutUint64(dst[i:], word-prediction)
+		binary.LittleEndian.PutUint64(dst[i:], word-prediction)
+		e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+		if e.word == word && word != 0 {
+			stride = uintptr(i) - e.pos
 		}
-		slot := (uint32(word^word>>32) * facts.CapnpZstdDeltaHash) >> (32 - facts.CapnpZstdDeltaBits)
-		if words[slot] == word && word != 0 {
-			stride = i - positions[slot]
+		e.word = word
+		e.pos = uintptr(i)
+	}
+}
+
+func encodeDeltaWordsSeg(dst []byte, segHdr uint64, segData []byte) {
+	n := 8 + len(segData)
+	_ = dst[n-1]
+	var table [1 << facts.CapnpZstdDeltaBits]deltaEntry
+	binary.LittleEndian.PutUint64(dst[0:], segHdr)
+	slot0 := (uint32(segHdr^segHdr>>32) * facts.CapnpZstdDeltaHash) >> (32 - facts.CapnpZstdDeltaBits)
+	table[slot0] = deltaEntry{word: segHdr, pos: 0}
+	if len(segData) == 0 {
+		return
+	}
+	_ = segData[len(segData)-1]
+	var stride uintptr
+	if nativeLittleEndian {
+		srcBase := unsafe.Pointer(&segData[0])
+		dstBase := unsafe.Pointer(&dst[8])
+		end := uintptr(len(segData))
+		var off uintptr
+		for ; off < end; off += 8 {
+			word := *(*uint64)(unsafe.Add(srcBase, off))
+			*(*uint64)(unsafe.Add(dstBase, off)) = word
+			e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+			pos := off + 8
+			if e.word == word && word != 0 {
+				stride = pos - e.pos
+				e.pos = pos
+				off += 8
+				break
+			}
+			e.word = word
+			e.pos = pos
 		}
-		words[slot] = word
-		positions[slot] = i
+		for ; off < end; off += 8 {
+			word := *(*uint64)(unsafe.Add(srcBase, off))
+			*(*uint64)(unsafe.Add(dstBase, off)) = word - *(*uint64)(unsafe.Add(srcBase, off-stride))
+			e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+			pos := off + 8
+			if e.word == word && word != 0 {
+				stride = pos - e.pos
+			} else {
+				e.word = word
+			}
+			e.pos = pos
+		}
+		return
+	}
+	for off := 0; off < len(segData); off += 8 {
+		i := off + 8
+		word := binary.LittleEndian.Uint64(segData[off:])
+		var prediction uint64
+		if stride != 0 {
+			prediction = binary.LittleEndian.Uint64(segData[off-int(stride):])
+		}
+		binary.LittleEndian.PutUint64(dst[i:], word-prediction)
+		e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+		if e.word == word && word != 0 {
+			stride = uintptr(i) - e.pos
+		}
+		e.word = word
+		e.pos = uintptr(i)
+	}
+}
+
+func decodeDeltaWordsToSeg(dst []byte, segHdr uint64, src []byte) {
+	if len(src) == 0 {
+		return
+	}
+	_ = dst[len(src)-1]
+	_ = src[len(src)-1]
+	var table [1 << facts.CapnpZstdDeltaBits]deltaEntry
+	slot0 := (uint32(segHdr^segHdr>>32) * facts.CapnpZstdDeltaHash) >> (32 - facts.CapnpZstdDeltaBits)
+	table[slot0] = deltaEntry{word: segHdr, pos: 0}
+	var stride uintptr
+	if nativeLittleEndian {
+		srcBase := unsafe.Pointer(&src[0])
+		dstBase := unsafe.Pointer(&dst[0])
+		end := uintptr(len(src))
+		var off uintptr
+		for ; off < end; off += 8 {
+			word := *(*uint64)(unsafe.Add(srcBase, off))
+			*(*uint64)(unsafe.Add(dstBase, off)) = word
+			e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+			pos := off + 8
+			if e.word == word && word != 0 {
+				stride = pos - e.pos
+				e.pos = pos
+				off += 8
+				break
+			}
+			e.word = word
+			e.pos = pos
+		}
+		for ; off < end; off += 8 {
+			word := *(*uint64)(unsafe.Add(srcBase, off)) + *(*uint64)(unsafe.Add(dstBase, off-stride))
+			*(*uint64)(unsafe.Add(dstBase, off)) = word
+			e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+			pos := off + 8
+			if e.word == word && word != 0 {
+				stride = pos - e.pos
+			} else {
+				e.word = word
+			}
+			e.pos = pos
+		}
+		return
+	}
+	for off := 0; off < len(src); off += 8 {
+		i := off + 8
+		word := binary.LittleEndian.Uint64(src[off:])
+		if stride != 0 {
+			word += binary.LittleEndian.Uint64(dst[off-int(stride):])
+		}
+		binary.LittleEndian.PutUint64(dst[off:], word)
+		e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+		if e.word == word && word != 0 {
+			stride = uintptr(i) - e.pos
+		}
+		e.word = word
+		e.pos = uintptr(i)
+	}
+}
+
+func decodeDeltaWords(data []byte) {
+	n := len(data)
+	if n == 0 {
+		return
+	}
+	_ = data[n-1]
+	var table [1 << facts.CapnpZstdDeltaBits]deltaEntry
+	var stride uintptr
+	if nativeLittleEndian {
+		base := unsafe.Pointer(&data[0])
+		end := uintptr(n)
+		var off uintptr
+		for ; off < end; off += 8 {
+			word := *(*uint64)(unsafe.Add(base, off))
+			e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+			if e.word == word && word != 0 {
+				stride = off - e.pos
+				e.pos = off
+				off += 8
+				break
+			}
+			e.word = word
+			e.pos = off
+		}
+		for ; off < end; off += 8 {
+			word := *(*uint64)(unsafe.Add(base, off)) + *(*uint64)(unsafe.Add(base, off-stride))
+			*(*uint64)(unsafe.Add(base, off)) = word
+			e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+			if e.word == word && word != 0 {
+				stride = off - e.pos
+			} else {
+				e.word = word
+			}
+			e.pos = off
+		}
+		return
+	}
+	for i := 0; i < n; i += 8 {
+		word := binary.LittleEndian.Uint64(data[i:])
+		if stride != 0 {
+			word += binary.LittleEndian.Uint64(data[i-int(stride):])
+		}
+		binary.LittleEndian.PutUint64(data[i:], word)
+		e := &table[(uint32(word^word>>32)*facts.CapnpZstdDeltaHash)>>(32-facts.CapnpZstdDeltaBits)]
+		if e.word == word && word != 0 {
+			stride = uintptr(i) - e.pos
+		}
+		e.word = word
+		e.pos = uintptr(i)
 	}
 }

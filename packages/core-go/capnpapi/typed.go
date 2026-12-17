@@ -1,12 +1,14 @@
 package capnpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
 	"unsafe"
 
 	capnp "capnproto.org/go/capnp/v3"
@@ -28,7 +30,7 @@ func (h *sessionHandler[C]) service(b *Bindings) proto.Session {
 	if b == nil {
 		return proto.Session_ServerToClient(h)
 	}
-	methods := proto.Session_Methods(nil, h)
+	methods := proto.Session_Methods(make([]server.Method, 0, 10+len(b.methods)), h)
 	for i := range b.methods {
 		m := &b.methods[i]
 		methods = append(methods, server.Method{Method: m.method, Impl: func(ctx context.Context, c *server.Call) error {
@@ -289,11 +291,7 @@ func (c *Client) subscribeTyped(ctx context.Context, id string, input any, opts 
 			s.SetBit(0, true)
 			s.SetUint64(8, uint64(int64(*opts.MaxAgeMs)))
 		}
-		methods := proto.EventSink_Methods(nil, sink)
-		if m.Kind == "batch" {
-			methods = append(methods, server.Method{Method: capnp.Method{MethodID: 2}, Impl: sink.occurrences})
-		}
-		client := rebind(m.ifaceID, methods, sink)
+		client := capnp.NewClient(&eventReceiver{sink: sink})
 		ref := capnp.NewInterface(s.Segment(), s.Message().CapTable().Add(client))
 		return s.SetPtr(m.inputs()+1, ref.ToPtr())
 	})
@@ -314,6 +312,8 @@ func (c *Client) typedState(ctx context.Context, id string) (any, *acidcat.CallF
 }
 
 func (c *Client) invokeTyped(ctx context.Context, m *boundMethod, input, dst any) acidcat.Outcome {
+	c.invoking.Add(1)
+	defer c.invoking.Add(-1)
 	ans, release, err := m.send(ctx, capnp.Client(c.session), input, nil)
 	if err != nil {
 		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error()))
@@ -335,19 +335,19 @@ func (s *clientEventSink) decodeDirectOccurrence(buf []byte, off, dw, pc, depth 
 	var fb bool
 	var err error
 	if pc > 0 {
-		eventID, _, fb, err = rawReadTextBytes(buf, ptrBase, depth, limit)
+		eventID, fb, err = rawReadTextBytes(buf, ptrBase, depth, limit)
 		if err != nil || fb {
 			return fb, err
 		}
 	}
 	if pc > 1 {
-		name, _, fb, err = rawReadTextBytes(buf, ptrBase+8, depth, limit)
+		name, fb, err = rawReadTextBytes(buf, ptrBase+8, depth, limit)
 		if err != nil || fb {
 			return fb, err
 		}
 	}
 	if pc > 2 {
-		ts, _, fb, err = rawReadTextBytes(buf, ptrBase+16, depth, limit)
+		ts, fb, err = rawReadTextBytes(buf, ptrBase+16, depth, limit)
 		if err != nil || fb {
 			return fb, err
 		}
@@ -367,25 +367,108 @@ func (s *clientEventSink) decodeDirectOccurrence(buf []byte, off, dw, pc, depth 
 		return fb, err
 	}
 	if pc > 4 {
-		cursor, _, fb, err = rawReadTextBytes(buf, ptrBase+32, depth, limit)
+		cursor, fb, err = rawReadTextBytes(buf, ptrBase+32, depth, limit)
 		if err != nil || fb {
 			return fb, err
 		}
 	}
+	evID := block.copy(eventID)
+	curStr := evID
+	if !bytes.Equal(cursor, eventID) {
+		curStr = block.copy(cursor)
+	}
 	*item = acidcat.Occurrence{
-		EventID:   block.copy(eventID),
+		EventID:   evID,
 		Name:      block.copy(name),
 		Timestamp: block.copy(ts),
 		Data:      elemData,
-		Cursor:    block.copy(cursor),
+		Cursor:    curStr,
 		Truncated: dw >= 1 && buf[off]&1 != 0,
 	}
 	return false, nil
 }
 
+type eventReceiver struct {
+	sink  *clientEventSink
+	mu    sync.Mutex
+	queue *server.Server
+}
+
+func (h *eventReceiver) queued() *server.Server {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.queue == nil {
+		s := h.sink
+		methods := proto.EventSink_Methods(make([]server.Method, 0, 3), s)
+		if s.typed.Kind == "batch" {
+			methods = append(methods, server.Method{Method: capnp.Method{MethodID: 2}, Impl: s.occurrences})
+		}
+		for i := range methods {
+			methods[i].InterfaceID = s.typed.ifaceID
+		}
+		h.queue = server.New(methods, s, s)
+	}
+	return h.queue
+}
+
+func (h *eventReceiver) Send(ctx context.Context, send capnp.Send) (*capnp.Answer, capnp.ReleaseFunc) {
+	return h.queued().Send(ctx, send)
+}
+
+func (h *eventReceiver) Brand() capnp.Brand { return capnp.Brand{} }
+func (h *eventReceiver) String() string     { return "EventSink" }
+func (h *eventReceiver) Shutdown() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.queue != nil {
+		h.queue.Shutdown()
+	} else {
+		h.sink.Shutdown()
+	}
+}
+
+func (h *eventReceiver) TryRecvDelivery(m capnp.Method, args capnp.Struct) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sink
+	if h.queue != nil || m.InterfaceID != s.typed.ifaceID || s.codec == nil {
+		return false, nil
+	}
+	if m.MethodID == 1 {
+		return true, s.receiveEnd(proto.EventSink_end_Params(args))
+	}
+	s.mu.Lock()
+	room := facts.CapnpEventBufferLimitDefault - s.count
+	s.mu.Unlock()
+	if m.MethodID == 0 && room > 0 {
+		return true, s.receiveOccurrence(proto.EventSink_occurrence_Params(args))
+	}
+	if m.MethodID == 2 && s.typed.Kind == "batch" && room >= facts.CapnpMaxBatchSize {
+		return true, s.receiveBatch(args)
+	}
+	return false, nil
+}
+
+func (h *eventReceiver) Recv(ctx context.Context, r capnp.Recv) capnp.PipelineCaller {
+	if ok, err := h.TryRecvDelivery(r.Method, r.Args); ok {
+		if err != nil {
+			r.Reject(err)
+		} else {
+			r.Return()
+		}
+		r.Returner.ReleaseResults()
+		return nil
+	}
+	return h.queued().Recv(ctx, r)
+}
+
 func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {
+	return s.receiveBatch(c.Args())
+}
+
+func (s *clientEventSink) receiveBatch(args capnp.Struct) error {
 	if s.codec != nil && s.typed != nil {
-		if buf, off, dw, pc, depth, limit, ok := resolveRPCStruct(c.Args(), 2); ok && pc >= 1 {
+		if buf, off, dw, pc, depth, limit, ok := resolveRPCStruct(args, 2); ok && pc >= 1 {
 			elemAddr, count, elemDW, elemPC, fb, err := rawReadCompositeList(buf, off+dw*8, depth, &limit)
 			if err != nil {
 				return err
@@ -428,7 +511,7 @@ func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {
 			}
 		}
 	}
-	ptr, err := c.Args().Ptr(0)
+	ptr, err := args.Ptr(0)
 	if err != nil {
 		return err
 	}
@@ -454,10 +537,16 @@ func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {
 	return nil
 }
 
+type anyHeader struct {
+	typ  unsafe.Pointer
+	data unsafe.Pointer
+}
+
 func (m *boundMethod) measureTypedBatch(items []acidcat.Occurrence) (*recordCodec, int, bool) {
-	if len(items) == 0 {
+	if len(items) == 0 || items[0].Data == nil {
 		return nil, 0, false
 	}
+	firstHdr := *(*anyHeader)(unsafe.Pointer(&items[0].Data))
 	firstV := reflect.ValueOf(items[0].Data)
 	if !firstV.IsValid() {
 		return nil, 0, false
@@ -507,18 +596,21 @@ func (m *boundMethod) measureTypedBatch(items []acidcat.Occurrence) (*recordCode
 			}
 			total += alignedTextSize(len(occ.Cursor))
 		}
-		v := reflect.ValueOf(occ.Data)
-		if !v.IsValid() || v.Type() != firstV.Type() {
+		if occ.Data == nil {
+			return nil, 0, false
+		}
+		hdr := *(*anyHeader)(unsafe.Pointer(&occ.Data))
+		if hdr.typ != firstHdr.typ {
 			return nil, 0, false
 		}
 		var base unsafe.Pointer
 		if isPtr {
-			if v.IsNil() {
+			if hdr.data == nil {
 				return nil, 0, false
 			}
-			base = v.UnsafePointer()
+			base = hdr.data
 		} else {
-			base = valuePtr(v)
+			base = valuePtr(reflect.ValueOf(occ.Data))
 		}
 		n, err := codec.measure(base)
 		if err != nil {
@@ -570,29 +662,35 @@ func (m *boundMethod) writeTypedBatchDirect(s capnp.Struct, codec *recordCodec, 
 	dataOffset := int(m.data.Offset) * 8
 	for i := range items {
 		occ := &items[i]
-		occOff := elemStart + i*occurrenceBytes
-		occPtrBase := occOff + 8
+		ptr := elemStart + i*occurrenceBytes + 8
 		if occ.EventID != "" {
-			cur = writeTextInto(buf, occPtrBase, cur, occ.EventID)
-		}
-		if occ.Name != "" {
-			cur = writeTextInto(buf, occPtrBase+8, cur, occ.Name)
+			cur = writeTextInto(buf, ptr, cur, occ.EventID)
 		}
 		if occ.Timestamp != "" {
-			cur = writeTextInto(buf, occPtrBase+16, cur, occ.Timestamp)
+			cur = writeTextInto(buf, ptr+16, cur, occ.Timestamp)
 		}
 		if occ.Cursor != "" {
-			cur = writeTextInto(buf, occPtrBase+32, cur, occ.Cursor)
+			cur = writeTextInto(buf, ptr+32, cur, occ.Cursor)
 		}
+	}
+	for i := range items {
+		if name := items[i].Name; name != "" {
+			cur = writeTextInto(buf, elemStart+i*occurrenceBytes+16, cur, name)
+		}
+	}
+	isPtr := reflect.ValueOf(items[0].Data).Kind() == reflect.Pointer
+	for i := range items {
+		occ := &items[i]
+		occOff := elemStart + i*occurrenceBytes
+		occPtrBase := occOff + 8
 		if occ.Truncated {
 			buf[occOff] |= 1
 		}
-		v := reflect.ValueOf(occ.Data)
 		var base unsafe.Pointer
-		if v.Kind() == reflect.Pointer {
-			base = v.UnsafePointer()
+		if isPtr {
+			base = (*anyHeader)(unsafe.Pointer(&occ.Data)).data
 		} else {
-			base = valuePtr(v)
+			base = valuePtr(reflect.ValueOf(occ.Data))
 		}
 		dataOff := cur
 		cur += codec.structBytes

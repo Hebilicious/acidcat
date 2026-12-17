@@ -667,8 +667,9 @@ func audienceContains(raw any, target string) bool {
 }
 
 type Validator struct {
-	compiled *jsonschema.Schema
-	accept   resultTest
+	compiled   *jsonschema.Schema
+	accept     resultTest
+	acceptNode *resultNode
 }
 
 func NewValidator(schema map[string]any, types map[string]map[string]any) (*Validator, error) {
@@ -705,7 +706,19 @@ func buildValidator(schema map[string]any, types map[string]map[string]any, resu
 	}
 	root, _ := normalized.(map[string]any)
 	defs, _ := root["$defs"].(map[string]any)
-	return &Validator{compiled: compiled, accept: resultCheck(root, defs, map[string]*resultNode{})}, nil
+	node := buildResultNode(root, defs, map[string]*resultNode{})
+	var accept resultTest
+	if node != nil {
+		accept = node.check
+	}
+	return &Validator{compiled: compiled, accept: accept, acceptNode: node}, nil
+}
+
+func (v *Validator) compilePtrFields(t reflect.Type) ([]ptrField, bool) {
+	if v == nil || v.acceptNode == nil || v.acceptNode.compileFields == nil {
+		return nil, false
+	}
+	return v.acceptNode.compileFields(t, 0, false, true)
 }
 
 type resultTest func(reflect.Value) bool
@@ -748,7 +761,7 @@ func runPtrFields(fields []ptrField, base unsafe.Pointer) bool {
 		switch f.kind {
 		case ptrCheckNotNil:
 		case ptrCheckUTF8:
-			if !validUTF8(*(*string)(p)) {
+			if !utf8.ValidString(*(*string)(p)) {
 				return false
 			}
 		case ptrCheckUTF8Min:
@@ -783,16 +796,10 @@ type resultNode struct {
 	compileFields func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool)
 }
 
-func validUTF8(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= utf8.RuneSelf {
-			return utf8.ValidString(s)
-		}
-	}
-	return true
-}
-
 func validUTF8Min(s string, minLen int) bool {
+	if minLen <= 1 {
+		return len(s) >= minLen && utf8.ValidString(s)
+	}
 	for i := 0; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {
 			return utf8.ValidString(s) && utf8.RuneCountInString(s) >= minLen
@@ -995,7 +1002,7 @@ func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode) *
 			}
 		case "string":
 			return &resultNode{
-				check: func(v reflect.Value) bool { return v.Kind() == reflect.String && validUTF8(v.String()) },
+				check: func(v reflect.Value) bool { return v.Kind() == reflect.String && utf8.ValidString(v.String()) },
 				compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
 					if t.Kind() != reflect.String {
 						return nil, false
