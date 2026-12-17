@@ -1,0 +1,135 @@
+--- a/capnp/rpc/rpc.go
++++ b/capnp/rpc/rpc.go
+@@ -133,0 +134,2 @@
++
++		optionalFinish map[answerID]bool
+@@ -249,0 +252,3 @@
++	if _, ok := c.transport.(interface{ OptionalFinish() }); ok {
++		c.lk.optionalFinish = make(map[answerID]bool)
++	}
+@@ -559 +564,14 @@
+-			async.Send()
++			batch, ok := c.transport.(writeGroup)
++			if !ok {
++				async.Send()
++				continue
++			}
++			next, ready := c.sendRx.TryRecv()
++			if !ready {
++				async.Send()
++				continue
++			}
++			if err := c.sendGroup(batch, async, next); err != nil {
++				return err
++			}
++
+@@ -731,0 +750 @@
++		delete(c.lk.optionalFinish, ans.returner.id)
+@@ -811,0 +831 @@
++		delete(c.lk.optionalFinish, id)
+@@ -1167,0 +1188,6 @@
++			if ret.NoFinishNeeded() && !pr.result.IsValid() && len(q.called) == 0 && ret.Message().CapTable().Len() == 0 {
++				c.lk.questionID.remove(qid)
++				close(q.finishMsgSend)
++				go q.p.Resolve(pr.result, nil)
++				return nil
++			}
+@@ -1353,0 +1380,4 @@
++		if ans == nil && c.lk.optionalFinish[id] {
++			delete(c.lk.optionalFinish, id)
++			return nil
++		}
+@@ -2031 +2061,2 @@
+-	defer as.release()
++	as.complete(as.send())
++}
+@@ -2033 +2064,3 @@
+-	if err := as.send(); as.onSent != nil {
++func (as asyncSend) complete(err error) {
++	defer as.release()
++	if as.onSent != nil {
+@@ -2039,0 +2073,31 @@
++}
++
++type writeGroup interface {
++	BeginGroup()
++	EndGroup() error
++}
++
++func (c *Conn) sendGroup(batch writeGroup, first, second asyncSend) error {
++	items := [32]asyncSend{first, second}
++	n := 2
++	for n < len(items) {
++		next, ok := c.sendRx.TryRecv()
++		if !ok {
++			break
++		}
++		items[n] = next
++		n++
++	}
++	var errs [len(items)]error
++	batch.BeginGroup()
++	for i := 0; i < n; i++ {
++		errs[i] = items[i].send()
++	}
++	flush := batch.EndGroup()
++	for i := 0; i < n; i++ {
++		if errs[i] == nil {
++			errs[i] = flush
++		}
++		items[i].complete(errs[i])
++	}
++	return flush
+--- a/capnp/rpc/answer.go
++++ b/capnp/rpc/answer.go
+@@ -312,0 +313,9 @@
++		c := ans.lockedConn()
++		if !fin && c.lk.optionalFinish != nil && len(c.lk.optionalFinish) < 4096 && !ans.returner.results.IsValid() && ans.returner.ret.Message().CapTable().Len() == 0 {
++			ans.returner.ret.SetNoFinishNeeded(true)
++			c.lk.optionalFinish[ans.returner.id] = true
++			if ans.cancel != nil {
++				ans.cancel()
++			}
++			fin = true
++		}
+--- a/packages/core-go/capnpapi/transport.go
++++ b/packages/core-go/capnpapi/transport.go
+@@ -62,0 +63 @@
++	group   *frameWriter
+@@ -86 +87 @@
+-	return singleTransport{transport.New(c), c}
++	return groupedTransport{singleTransport{transport.New(c), c}, c}
+@@ -123,0 +125,26 @@
++type groupedTransport struct {
++	singleTransport
++	stream *streamCodec
++}
++
++func (t groupedTransport) BeginGroup() {
++	c := t.stream
++	c.wmu.Lock()
++	defer c.wmu.Unlock()
++	c.group = c.writers.Get().(*frameWriter)
++	c.group.buffer.Reset(c.rwc)
++}
++func (t groupedTransport) EndGroup() error {
++	c := t.stream
++	c.wmu.Lock()
++	defer c.wmu.Unlock()
++	w := c.group
++	c.group = nil
++	err := w.buffer.Flush()
++	w.buffer.Reset(nil)
++	if err == nil {
++		c.writers.Put(w)
++	}
++	return err
++}
++
+@@ -126,0 +154,3 @@
++	if c.group != nil {
++		return c.group.encoder.Encode(msg)
++	}
+@@ -454,0 +485,2 @@
++
++func (singleTransport) OptionalFinish() {}
