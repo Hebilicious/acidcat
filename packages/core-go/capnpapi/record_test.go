@@ -10,8 +10,8 @@ import (
 )
 
 func TestListTextOwnsDecodedStrings(t *testing.T) {
-	block := listText{size: 8}
-	want := []string{"hub", "港", "", "12345678", "long shipment name", "x", "last"}
+	block := listText{size: 8, recent: new([32]string)}
+	want := []string{"hub", "港", "", "12345678", "long shipment name", "x", "last", "hub", "hub", "hxb", "hub"}
 	var got []string
 	for _, s := range want {
 		src := []byte(s)

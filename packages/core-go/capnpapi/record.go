@@ -224,13 +224,20 @@ func (c *recordCodec) readPointer(s capnp.Struct, v reflect.Value) error {
 }
 
 type listText struct {
-	buf  strings.Builder
-	size int
+	recent *[32]string
+	buf    strings.Builder
+	size   int
 }
 
 func (b *listText) copy(src []byte) string {
 	if b == nil || len(src) < 2 || len(src) > b.size {
 		return string(src)
+	}
+	slot := (len(src) ^ int(src[0]) ^ int(src[len(src)-1])) & 31
+	if b.recent != nil {
+		if text := b.recent[slot]; text == string(src) {
+			return text
+		}
 	}
 	if b.buf.Cap()-b.buf.Len() < len(src) {
 		b.buf.Reset()
@@ -238,7 +245,11 @@ func (b *listText) copy(src []byte) string {
 	}
 	start := b.buf.Len()
 	b.buf.Write(src)
-	return b.buf.String()[start:]
+	text := b.buf.String()[start:]
+	if b.recent != nil {
+		b.recent[slot] = text
+	}
+	return text
 }
 
 func (c *recordCodec) read(s capnp.Struct, v reflect.Value, block *listText) error {

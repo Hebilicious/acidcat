@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -569,6 +570,7 @@ var occurrencePool ringPool[acidcat.Occurrence]
 var updatePool ringPool[acidcat.CapabilityUpdate]
 
 type ringPump[T any] struct {
+	batch       int
 	pool        *ringPool[T]
 	mu          sync.Mutex
 	cond        *sync.Cond
@@ -587,6 +589,7 @@ func newRingPump[T any](pool *ringPool[T], limit, batch int, sendItem func([]T, 
 		limit = 1
 	}
 	p := &ringPump[T]{
+		batch: batch,
 		pool:  pool,
 		limit: limit,
 		done:  make(chan struct{}),
@@ -618,6 +621,9 @@ func newRingPump[T any](pool *ringPool[T], limit, batch int, sendItem func([]T, 
 					return
 				}
 				clear(items)
+				if len(items) > 1 {
+					runtime.Gosched()
+				}
 				continue
 			}
 			p.releaseItems()
@@ -676,6 +682,11 @@ func (p *ringPump[T]) push(item T) {
 			}
 			p.items[(p.head+p.count)%len(p.items)] = item
 			p.count++
+			if p.batch > 1 && p.count == p.batch {
+				p.mu.Unlock()
+				runtime.Gosched()
+				return
+			}
 		}
 		if p.count == 1 {
 			p.cond.Signal()

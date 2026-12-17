@@ -294,7 +294,7 @@ func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {
 	if items.Len() < 1 || items.Len() > facts.CapnpMaxBatchSize {
 		return errors.New("invalid occurrence batch size")
 	}
-	block := listText{size: items.Len() * 64}
+	block := listText{size: items.Len() * 64, recent: new([32]string)}
 	var batch reflect.Value
 	if s.codec != nil {
 		batch = reflect.MakeSlice(reflect.SliceOf(s.payload), items.Len(), items.Len())

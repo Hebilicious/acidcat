@@ -1,24 +1,24 @@
 --- a/packages/core-go/capnpapi/record.go
 +++ b/packages/core-go/capnpapi/record.go
-@@ -287,4 +286,0 @@
+@@ -298,4 +297,0 @@
 -			p, err := s.Ptr(i)
 -			if err != nil {
 -				return err
 -			}
-@@ -293 +289,4 @@
+@@ -304 +300,4 @@
 -				text := p.TextBytes()
 +				text, err := s.ReadTextBytes(i)
 +				if err != nil {
 +					return err
 +				}
-@@ -299 +298,5 @@
+@@ -310 +309,5 @@
 -				if err = f.child.read(p.Struct(), x, block); err != nil {
 +				child, err := s.ReadStruct(i)
 +				if err != nil {
 +					return err
 +				}
 +				if err = f.child.read(child, x, block); err != nil {
-@@ -302,0 +306,4 @@
+@@ -313,0 +317,4 @@
 +				p, err := s.Ptr(i)
 +				if err != nil {
 +					return err
