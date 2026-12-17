@@ -744,11 +744,9 @@ type numericBounds struct {
 	hasMin  bool
 	minVal  float64
 	minExcl bool
-	minRat  *big.Rat
 	hasMax  bool
 	maxVal  float64
 	maxExcl bool
-	maxRat  *big.Rat
 	minI64  int64
 	maxI64  int64
 }
@@ -758,33 +756,11 @@ func (b *numericBounds) checkInt64(x int64) bool {
 }
 
 func (b *numericBounds) checkFloat64(x float64) bool {
-	if b.hasMin {
-		if b.minRat != nil {
-			xr, ok := new(big.Rat).SetString(fmt.Sprintf("%v", x))
-			if !ok {
-				return false
-			}
-			cmp := xr.Cmp(b.minRat)
-			if cmp < 0 || (b.minExcl && cmp == 0) {
-				return false
-			}
-		} else if x < b.minVal || (b.minExcl && x == b.minVal) {
-			return false
-		}
+	if b.hasMin && (x < b.minVal || (b.minExcl && x == b.minVal)) {
+		return false
 	}
-	if b.hasMax {
-		if b.maxRat != nil {
-			xr, ok := new(big.Rat).SetString(fmt.Sprintf("%v", x))
-			if !ok {
-				return false
-			}
-			cmp := xr.Cmp(b.maxRat)
-			if cmp > 0 || (b.maxExcl && cmp == 0) {
-				return false
-			}
-		} else if x > b.maxVal || (b.maxExcl && x == b.maxVal) {
-			return false
-		}
+	if b.hasMax && (x > b.maxVal || (b.maxExcl && x == b.maxVal)) {
+		return false
 	}
 	return true
 }
@@ -794,26 +770,6 @@ var (
 	bigMinInt64 = big.NewInt(math.MinInt64)
 	bigMaxInt64 = big.NewInt(math.MaxInt64)
 )
-
-func parseSchemaRat(raw any) (*big.Rat, bool) {
-	switch v := raw.(type) {
-	case json.Number:
-		r, ok := new(big.Rat).SetString(string(v))
-		return r, ok
-	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return nil, false
-		}
-		r, ok := new(big.Rat).SetString(fmt.Sprintf("%v", v))
-		return r, ok
-	case int:
-		return new(big.Rat).SetInt64(int64(v)), true
-	case int64:
-		return new(big.Rat).SetInt64(v), true
-	default:
-		return nil, false
-	}
-}
 
 func ratFloor(r *big.Rat) *big.Int {
 	q, rem := new(big.Int).QuoRem(r.Num(), r.Denom(), new(big.Int))
@@ -831,12 +787,29 @@ func ratCeil(r *big.Rat) *big.Int {
 	return q
 }
 
-func ratMatchesFloat64(r *big.Rat, f float64) bool {
-	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return false
+func floatBound(r *big.Rat, upper, excl bool) (has bool, val float64, outExcl bool) {
+	f, _ := r.Float64()
+	if math.IsInf(f, 1) {
+		if upper {
+			return false, 0, false
+		}
+		return true, math.MaxFloat64, true
 	}
-	roundTrip, ok := new(big.Rat).SetString(fmt.Sprintf("%v", f))
-	return ok && roundTrip.Cmp(r) == 0
+	if math.IsInf(f, -1) {
+		if upper {
+			return true, -math.MaxFloat64, true
+		}
+		return false, 0, false
+	}
+	fr, _ := new(big.Rat).SetString(fmt.Sprintf("%v", f))
+	cmp := fr.Cmp(r)
+	if cmp == 0 {
+		return true, f, excl
+	}
+	if upper {
+		return true, f, cmp > 0
+	}
+	return true, f, cmp < 0
 }
 
 func parseNumericBounds(schema map[string]any) (*numericBounds, bool) {
@@ -857,7 +830,11 @@ func parseNumericBounds(schema map[string]any) (*numericBounds, bool) {
 		if !ok {
 			continue
 		}
-		r, ok := parseSchemaRat(raw)
+		num, ok := raw.(json.Number)
+		if !ok {
+			return nil, false
+		}
+		r, ok := new(big.Rat).SetString(string(num))
 		if !ok {
 			return nil, false
 		}
@@ -886,12 +863,7 @@ func parseNumericBounds(schema map[string]any) (*numericBounds, bool) {
 	b := &numericBounds{minI64: math.MinInt64, maxI64: math.MaxInt64}
 	intEmpty := false
 	if minR != nil {
-		b.hasMin = true
-		b.minExcl = minExcl
-		b.minVal, _ = minR.Float64()
-		if !ratMatchesFloat64(minR, b.minVal) {
-			b.minRat = minR
-		}
+		b.hasMin, b.minVal, b.minExcl = floatBound(minR, false, minExcl)
 		var lo *big.Int
 		if minExcl {
 			lo = ratFloor(minR)
@@ -906,12 +878,7 @@ func parseNumericBounds(schema map[string]any) (*numericBounds, bool) {
 		}
 	}
 	if maxR != nil {
-		b.hasMax = true
-		b.maxExcl = maxExcl
-		b.maxVal, _ = maxR.Float64()
-		if !ratMatchesFloat64(maxR, b.maxVal) {
-			b.maxRat = maxR
-		}
+		b.hasMax, b.maxVal, b.maxExcl = floatBound(maxR, true, maxExcl)
 		var hi *big.Int
 		if maxExcl {
 			hi = ratCeil(maxR)
@@ -1091,7 +1058,7 @@ func buildNullableNode(inner *resultNode) *resultNode {
 		compileFields: func(t reflect.Type, baseOffset uintptr, isPtr, required bool) ([]ptrField, bool) {
 			if !isPtr {
 				if elem, valOff, validOff, isNull := record.NullableLayout(t); isNull {
-					if elem.Kind() == reflect.Pointer || elem.Kind() == reflect.Map {
+					if elem.Kind() == reflect.Pointer || elem.Kind() == reflect.Map || elem.Kind() == reflect.Slice {
 						return nil, false
 					}
 					sub, ok := inner.compileFields(elem, 0, false, true)
@@ -1100,20 +1067,6 @@ func buildNullableNode(inner *resultNode) *resultNode {
 					}
 					if len(sub) == 0 {
 						return nil, true
-					}
-					if elem.Kind() == reflect.Slice {
-						return []ptrField{{
-							offset:      baseOffset + valOff,
-							validOffset: baseOffset + validOff,
-							nullable:    true,
-							kind:        ptrCheckCustom,
-							custom: func(p unsafe.Pointer) bool {
-								if reflect.NewAt(elem, p).Elem().IsNil() {
-									return true
-								}
-								return runPtrFields(sub, p)
-							},
-						}}, true
 					}
 					if len(sub) == 1 && !sub[0].nullable {
 						f := sub[0]
@@ -1216,18 +1169,8 @@ func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode, i
 		if hasType && typ != "string" {
 			return nil
 		}
-		if !onlyKeywords(schema, isRoot, "enum", "type", "minLength") {
+		if !onlyKeywords(schema, isRoot, "enum", "type") {
 			return nil
-		}
-		minLen := 0
-		hasMinLen := false
-		if raw, ok := schema["minLength"]; ok {
-			n, err := strconv.Atoi(fmt.Sprint(raw))
-			if err != nil {
-				return nil
-			}
-			minLen = n
-			hasMinLen = true
 		}
 		values := make([]string, 0, len(enum))
 		for _, item := range enum {
@@ -1238,9 +1181,7 @@ func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode, i
 				}
 				continue
 			}
-			if !hasMinLen || validUTF8Min(value, minLen) {
-				values = append(values, value)
-			}
+			values = append(values, value)
 		}
 		return &resultNode{
 			check: func(v reflect.Value) bool {
@@ -1648,6 +1589,9 @@ func buildResultNode(schema, defs map[string]any, refs map[string]*resultNode, i
 				out := make([]ptrField, len(plan.ptrFields))
 				for i, f := range plan.ptrFields {
 					f.offset += baseOffset
+					if f.nullable {
+						f.validOffset += baseOffset
+					}
 					out[i] = f
 				}
 				return out, true

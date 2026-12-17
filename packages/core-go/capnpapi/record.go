@@ -153,9 +153,6 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 				return nil
 			}
 		case reflect.Struct:
-			if x.isNullable && f.Presence != nil {
-				return nil
-			}
 			x.kind = kindStruct
 			x.child = b.compileRecord(f.Type, ft, seen)
 			if x.child == nil {
@@ -168,18 +165,12 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 			c.optStrings += x.child.optStrings
 		case reflect.String:
 			if f.Type == "Text" {
-				if x.isNullable && f.Presence != nil {
-					return nil
-				}
 				x.kind = kindString
 				c.textOffsets = append(c.textOffsets, textFieldOffset{byteOffset: x.byteOffset, validOffset: x.validOffset, isPointer: x.isPointer, isNullable: x.isNullable})
 				if x.isPointer {
 					c.optStrings++
 				}
 			} else if x.variants != nil {
-				if x.isNullable && f.Presence == nil {
-					return nil
-				}
 				x.kind = kindEnum
 				if x.isPointer {
 					c.optStrings++
@@ -188,7 +179,7 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 				return nil
 			}
 		case reflect.Bool:
-			if f.Type != "Bool" || (x.isNullable && f.Presence == nil) {
+			if f.Type != "Bool" {
 				return nil
 			}
 			x.kind = kindBool
@@ -196,7 +187,7 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 				c.optBools++
 			}
 		case reflect.Int:
-			if f.Type != "Int64" || (x.isNullable && f.Presence == nil) {
+			if f.Type != "Int64" {
 				return nil
 			}
 			x.kind = kindInt
@@ -204,7 +195,7 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 				c.optInts++
 			}
 		case reflect.Int64:
-			if f.Type != "Int64" || (x.isNullable && f.Presence == nil) {
+			if f.Type != "Int64" {
 				return nil
 			}
 			x.kind = kindInt64
@@ -212,7 +203,7 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 				c.optInt64s++
 			}
 		case reflect.Float64:
-			if f.Type != "Float64" || (x.isNullable && f.Presence == nil) {
+			if f.Type != "Float64" {
 				return nil
 			}
 			x.kind = kindFloat64
@@ -220,6 +211,9 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 				c.optFloat64s++
 			}
 		default:
+			return nil
+		}
+		if x.isNullable && (f.Presence == nil) != (x.kind == kindString || x.kind == kindStruct) {
 			return nil
 		}
 		c.fields = append(c.fields, x)

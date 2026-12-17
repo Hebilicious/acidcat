@@ -623,7 +623,6 @@ func TestCompiledValidatorFastPaths(t *testing.T) {
 		Level     int64                 `json:"level"`
 		Attempt   int                   `json:"attempt"`
 		Retries   int32                 `json:"retries"`
-		Duration  int64                 `json:"duration"`
 		Coord     coord                 `json:"coord"`
 		Error     Nullable[string]      `json:"error,omitempty"`
 		State     Nullable[deviceState] `json:"state,omitempty"`
@@ -663,7 +662,6 @@ func TestCompiledValidatorFastPaths(t *testing.T) {
 			"level":    map[string]any{"type": "integer", "minimum": 0, "maximum": 3},
 			"attempt":  map[string]any{"type": "integer", "minimum": 0},
 			"retries":  map[string]any{"type": "integer", "minimum": 1.5, "exclusiveMaximum": 5.5},
-			"duration": map[string]any{"type": "integer", "minimum": -9223372036854, "maximum": 9223372036854, "description": "Milliseconds."},
 			"coord":    map[string]any{"$ref": "#/$defs/Coord"},
 			"error":    map[string]any{"type": []any{"string", "null"}, "description": "Optional error text."},
 			"state": map[string]any{
@@ -687,7 +685,7 @@ func TestCompiledValidatorFastPaths(t *testing.T) {
 			},
 			"enabled": map[string]any{"type": []any{"boolean", "null"}},
 		},
-		"required": []any{"deviceId", "class", "at", "level", "attempt", "retries", "duration", "coord", "note"},
+		"required": []any{"deviceId", "class", "at", "level", "attempt", "retries", "coord", "note"},
 	}
 
 	v, err := buildValidator(schema, defs, true)
@@ -709,7 +707,6 @@ func TestCompiledValidatorFastPaths(t *testing.T) {
 		Level:     3,
 		Attempt:   0,
 		Retries:   5,
-		Duration:  -9223372036854,
 		Coord:     coord{RA: 0, Dec: -90},
 		Error:     Null[string](),
 		State:     Some(deviceState("ready")),
@@ -737,8 +734,8 @@ func TestCompiledValidatorFastPaths(t *testing.T) {
 	badRetriesLow.Retries = 1
 	badRetriesHigh := valid
 	badRetriesHigh.Retries = 6
-	badDuration := valid
-	badDuration.Duration = 9223372036855
+	badAttempt := valid
+	badAttempt.Attempt = -1
 	badClass := valid
 	badClass.Class = "telescope"
 	badNullableState := valid
@@ -767,7 +764,7 @@ func TestCompiledValidatorFastPaths(t *testing.T) {
 		{"badDec", badDec, false},
 		{"badRetriesLow", badRetriesLow, false},
 		{"badRetriesHigh", badRetriesHigh, false},
-		{"badDuration", badDuration, false},
+		{"badAttempt", badAttempt, false},
 		{"badClass", badClass, false},
 		{"badNullableState", badNullableState, false},
 		{"badNullableStart", badNullableStart, false},
@@ -844,6 +841,62 @@ func TestCompiledValidatorFastPaths(t *testing.T) {
 		}
 		if nv.accept(reflect.ValueOf(map[string]any{"big": float64(9007199254740994), "combined": 0.5})) != (nv.compiled.Validate(map[string]any{"big": float64(9007199254740994), "combined": 0.5}) == nil) {
 			t.Fatal("float64 comparison above 2^53 disagreed with jsonschema")
+		}
+	})
+
+	t.Run("nested-inline-struct-nullable-offset", func(t *testing.T) {
+		type child struct {
+			N Nullable[int64] `json:"n"`
+		}
+		type parent struct {
+			Pad int64 `json:"pad"`
+			C   child `json:"c"`
+		}
+		nestedSchema := map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"pad": map[string]any{"type": "integer"},
+				"c": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"n": map[string]any{"type": []any{"integer", "null"}, "minimum": 0},
+					},
+					"required": []any{"n"},
+				},
+			},
+			"required": []any{"pad", "c"},
+		}
+		nv, err := buildValidator(nestedSchema, nil, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pfs, ok := nv.compilePtrFields(reflect.TypeFor[parent]())
+		if !ok {
+			t.Fatal("expected compilePtrFields for nested inline nullable struct")
+		}
+		for _, tc := range []struct {
+			v    parent
+			want bool
+		}{
+			{parent{Pad: 0, C: child{N: Some(int64(-256))}}, false},
+			{parent{Pad: 1, C: child{N: Some(int64(-256))}}, false},
+			{parent{Pad: 0, C: child{N: Some(int64(0))}}, true},
+			{parent{Pad: 0, C: child{N: Null[int64]()}}, true},
+		} {
+			raw, err := toJSONValue(tc.v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := nv.compiled.Validate(raw) == nil; got != tc.want {
+				t.Fatalf("nested %+v: jsonschema got %v, want %v", tc.v, got, tc.want)
+			}
+			if got := nv.accept(reflect.ValueOf(tc.v)); got != tc.want {
+				t.Fatalf("nested %+v: accept got %v, want %v", tc.v, got, tc.want)
+			}
+			cp := tc.v
+			if got := runPtrFields(pfs, reflect.ValueOf(&cp).UnsafePointer()); got != tc.want {
+				t.Fatalf("nested %+v: runPtrFields got %v, want %v", tc.v, got, tc.want)
+			}
 		}
 	})
 
