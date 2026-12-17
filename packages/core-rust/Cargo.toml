@@ -1,6 +1,6 @@
 [package]
 name = "acid-cat-core"
-version = "0.31.1"
+version = "0.32.0"
 edition = "2024"
 rust-version = "1.87"
 description = "Serve AcidCat capabilities and events in Rust, through the MCP, HTTP and CLI surfaces."

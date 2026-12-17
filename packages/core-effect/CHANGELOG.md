@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.47.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.46.1...@acid-cat/core-effect@0.47.0) (2026-12-17)
+
+
+### Features
+
+* **capnp:** add bounded Zstandard framing for TCP and Unix sockets ([#496](https://github.com/Hebilicious/acidcat/issues/496)) ([a18646b](https://github.com/Hebilicious/acidcat/commit/a18646b89dc34c922830e2f926d280d6e76c9b67))
+* **capnp:** serve generated calls and events through Gate ([#490](https://github.com/Hebilicious/acidcat/issues/490)) ([76cba71](https://github.com/Hebilicious/acidcat/commit/76cba71831987ad1666fa5e6c99e01afacadf846))
+
+
+### Performance Improvements
+
+* **capnp:** predict repeated words before Zstandard compression ([#497](https://github.com/Hebilicious/acidcat/issues/497)) ([2e958a5](https://github.com/Hebilicious/acidcat/commit/2e958a59d9ff501503eb079eca5bf44f56d84365))
+* **go:** validate and encode nested Cap'n Proto records directly ([#491](https://github.com/Hebilicious/acidcat/issues/491)) ([6b88b77](https://github.com/Hebilicious/acidcat/commit/6b88b77e8915ca53af7e5cd00c35a639b9eef880))
+
 ## [0.46.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/core-effect@0.46.0...@acid-cat/core-effect@0.46.1) (2026-12-12)
 
 
