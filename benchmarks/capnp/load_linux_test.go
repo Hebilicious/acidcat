@@ -128,7 +128,7 @@ func TestShipmentLoad(t *testing.T) {
 	}
 	server, connectCall := shipmentEndpoint(t, pb, session, config.Client, probe)
 	switch config.Client {
-	case "Connect", "ConnectSession", "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd":
+	case "Connect", "ConnectSession", "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd", "ConnectRawLitZstd", "ConnectSessionRawLitZstd":
 		if config.Finish {
 			t.Fatal("Connect has no final response on cancellation")
 		}

@@ -13,6 +13,7 @@ See [Go event queue](queue.md) for isolated delivery costs and stock TLS stream 
 See [Go stream delivery](delivery.md) for a local patch with single-event and batched controls.
 See [Go batch queue](batches.md) for stock and patched clients on both revisions.
 See [Go batch scheduling](scheduling.md) for default and fixed CPU placement.
+See [short Zstandard frames](literals.md) for matching Connect literal settings on lists and batches.
 See [Go RPC with compression](compression.md) for gzip and Zstandard. See [word prediction](prediction.md) for the cost and size of the reversible filter.
 
 ## Reproduce

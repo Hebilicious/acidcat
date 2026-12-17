@@ -225,7 +225,7 @@ func TestTrackingLoad(t *testing.T) {
 	switch cfg.Client {
 	case "Gate", "GateZstd", "GatePacked", "GateTyped", "GateTypedZstd", "GateTypedPacked":
 		run = gateTracking(t, parcelTLS(t, nil, false), updates, cfg.Batch, cfg.Client)
-	case "Connect", "ConnectSession", "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd":
+	case "Connect", "ConnectSession", "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd", "ConnectRawLitZstd", "ConnectSessionRawLitZstd":
 		session := strings.HasPrefix(cfg.Client, "ConnectSession")
 		if cfg.Batch == 1 {
 			run = connectTracking(t, session, cfg.Client, events, 1, func(items []*parcelpb.TrackingOccurrence) *parcelpb.TrackingOccurrence { return items[0] })

@@ -27,7 +27,7 @@ func responseCompression(client string) ([]connect.HandlerOption, []connect.Clie
 		return responseDecoder{d}
 	}
 	encode := func() connect.Compressor {
-		e, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedDefault))
+		e, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithNoEntropyCompression(strings.HasSuffix(client, "RawLitZstd")))
 		if err != nil {
 			panic(err)
 		}
