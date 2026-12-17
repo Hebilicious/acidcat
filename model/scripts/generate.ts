@@ -359,6 +359,10 @@ const capnpAttachmentChunkBytesDefault = integer(field(facts, "capnpAttachmentCh
 const capnpEventBufferLimitDefault = integer(field(facts, "capnpEventBufferLimitDefault"));
 const capnpMaxBatchSize = integer(field(facts, "capnpMaxBatchSize"));
 const capnpZstdHeaderBytes = integer(field(facts, "capnpZstdHeaderBytes"));
+const capnpZstdDeltaFlag = integer(field(facts, "capnpZstdDeltaFlag"));
+const capnpZstdDeltaMinBytes = integer(field(facts, "capnpZstdDeltaMinBytes"));
+const capnpZstdDeltaHash = integer(field(facts, "capnpZstdDeltaHash"));
+const capnpZstdDeltaBits = integer(field(facts, "capnpZstdDeltaBits"));
 const capnpAuthTimeoutMsDefault = integer(field(facts, "capnpAuthTimeoutMsDefault"));
 const capnpWsCloseCodes = numbered(field(facts, "capnpWsCloseCodes"));
 const mcpProtocolVersion = string(field(facts, "mcpProtocolVersion"));
@@ -829,6 +833,10 @@ const specFacts = [
   `export const CAPNP_EVENT_BUFFER_LIMIT_DEFAULT = ${capnpEventBufferLimitDefault};`,
   `export const CAPNP_MAX_BATCH_SIZE = ${capnpMaxBatchSize};`,
   `export const CAPNP_ZSTD_HEADER_BYTES = ${capnpZstdHeaderBytes};`,
+  `export const CAPNP_ZSTD_DELTA_FLAG = ${capnpZstdDeltaFlag};`,
+  `export const CAPNP_ZSTD_DELTA_MIN_BYTES = ${capnpZstdDeltaMinBytes};`,
+  `export const CAPNP_ZSTD_DELTA_HASH = ${capnpZstdDeltaHash};`,
+  `export const CAPNP_ZSTD_DELTA_BITS = ${capnpZstdDeltaBits};`,
   "",
   `export const CAPNP_AUTH_TIMEOUT_MS_DEFAULT = ${capnpAuthTimeoutMsDefault};`,
   "",
@@ -1073,6 +1081,10 @@ const rustFacts = [
   rustConst("EVENT_BUFFER_LIMIT_DEFAULT", "usize", String(capnpEventBufferLimitDefault), "    ", "pub"),
   rustConst("MAX_BATCH_SIZE", "usize", String(capnpMaxBatchSize), "    ", "pub"),
   rustConst("ZSTD_HEADER_BYTES", "usize", String(capnpZstdHeaderBytes), "    ", "pub"),
+  rustConst("ZSTD_DELTA_FLAG", "usize", String(capnpZstdDeltaFlag), "    ", "pub"),
+  rustConst("ZSTD_DELTA_MIN_BYTES", "usize", String(capnpZstdDeltaMinBytes), "    ", "pub"),
+  rustConst("ZSTD_DELTA_HASH", "u32", String(capnpZstdDeltaHash), "    ", "pub"),
+  rustConst("ZSTD_DELTA_BITS", "usize", String(capnpZstdDeltaBits), "    ", "pub"),
   rustConst("AUTH_TIMEOUT_MS_DEFAULT", "u64", String(capnpAuthTimeoutMsDefault), "    ", "pub"),
   "",
   "    pub mod ws_close_codes {",
@@ -1280,6 +1292,10 @@ const goFacts = [
     ["CapnpEventBufferLimitDefault", String(capnpEventBufferLimitDefault)],
     ["CapnpMaxBatchSize", String(capnpMaxBatchSize)],
     ["CapnpZstdHeaderBytes", String(capnpZstdHeaderBytes)],
+    ["CapnpZstdDeltaFlag", String(capnpZstdDeltaFlag)],
+    ["CapnpZstdDeltaMinBytes", String(capnpZstdDeltaMinBytes)],
+    ["CapnpZstdDeltaHash", String(capnpZstdDeltaHash)],
+    ["CapnpZstdDeltaBits", String(capnpZstdDeltaBits)],
     ["CapnpAuthTimeoutMsDefault", String(capnpAuthTimeoutMsDefault)],
   ]),
   "",

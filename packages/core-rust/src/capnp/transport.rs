@@ -596,23 +596,63 @@ impl StreamFraming {
     }
 }
 
+fn word_deltas(source: Option<&[u8]>, output: &mut [u8]) {
+    let word = |bytes: &[u8], at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let mut last = [None; 1 << capnp_facts::ZSTD_DELTA_BITS];
+    let mut stride = 0;
+    for i in (0..output.len()).step_by(8) {
+        let original = source.unwrap_or(output);
+        let prediction = if stride == 0 {
+            0
+        } else {
+            word(original, i - stride)
+        };
+        let (value, result) = if source.is_some() {
+            let value = word(original, i);
+            (value, value.wrapping_sub(prediction))
+        } else {
+            let value = word(output, i).wrapping_add(prediction);
+            (value, value)
+        };
+        let hash = ((value ^ (value >> 32)) as u32).wrapping_mul(capnp_facts::ZSTD_DELTA_HASH)
+            >> (32 - capnp_facts::ZSTD_DELTA_BITS);
+        if let Some(previous) = last[hash as usize].replace(i) {
+            if value != 0 && word(original, previous) == value {
+                stride = i - previous;
+            }
+        }
+        output[i..i + 8].copy_from_slice(&result.to_le_bytes());
+    }
+}
+
 fn encode_zstd_frame(
     encoder: &mut zstd::bulk::Compressor<'_>,
     frame: &[u8],
     wire: &mut Vec<u8>,
+    deltas: &mut Vec<u8>,
 ) -> io::Result<()> {
-    let plain = u32::try_from(frame.len()).map_err(io::Error::other)?;
+    let mut plain = u32::try_from(frame.len()).map_err(io::Error::other)?;
+    let delta = frame.len() >= capnp_facts::ZSTD_DELTA_MIN_BYTES;
     wire.clear();
     let header = capnp_facts::ZSTD_HEADER_BYTES;
     if frame.len() >= 512 {
         wire.reserve(header + zstd::compress_bound(frame.len()));
         let mut body = io::Cursor::new(&mut *wire);
         body.set_position(header as u64);
-        encoder.compress_to_buffer(frame, &mut body)?;
+        let input = if delta {
+            deltas.resize(frame.len(), 0);
+            word_deltas(Some(frame), deltas);
+            deltas.as_slice()
+        } else {
+            frame
+        };
+        encoder.compress_to_buffer(input, &mut body)?;
     }
     if wire.is_empty() || wire.len() >= header + frame.len() {
         wire.resize(header, 0);
         wire.extend_from_slice(frame);
+    } else if delta {
+        plain |= capnp_facts::ZSTD_DELTA_FLAG as u32;
     }
     let stored = (wire.len() - header) as u32;
     wire[..4].copy_from_slice(&stored.to_le_bytes());
@@ -639,13 +679,19 @@ async fn read_zstd_stream<R: tokio::io::AsyncRead + Unpin>(
         }
         reader.read_exact(&mut header[n..]).await?;
         let stored = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
-        let plain = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-        if !(16..=max_bytes).contains(&plain) || plain % 8 != 0 || !(1..=plain).contains(&stored) {
+        let tagged = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+        let delta = tagged & capnp_facts::ZSTD_DELTA_FLAG != 0;
+        let plain = tagged & !capnp_facts::ZSTD_DELTA_FLAG;
+        if !(16..=max_bytes).contains(&plain)
+            || plain % 8 != 0
+            || !(1..=plain).contains(&stored)
+            || (delta && stored == plain)
+        {
             return Err(invalid());
         }
         body.resize(stored, 0);
         reader.read_exact(&mut body).await?;
-        let frame = if stored == plain {
+        let mut frame = if stored == plain {
             std::mem::take(&mut body)
         } else {
             let Ok(FrameHeaderStatus::Complete(h)) = get_frame_header(&body) else {
@@ -659,7 +705,13 @@ async fn read_zstd_stream<R: tokio::io::AsyncRead + Unpin>(
             }
             decoder.decompress(&body, plain)?
         };
-        if frame.len() != plain || complete_capnp_frame_len(&frame) != Some(plain) {
+        if frame.len() != plain {
+            return Err(invalid());
+        }
+        if delta {
+            word_deltas(None, &mut frame);
+        }
+        if complete_capnp_frame_len(&frame) != Some(plain) {
             return Err(invalid());
         }
         if output.send(Ok(frame)).await.is_err() {
@@ -742,9 +794,11 @@ where
             None
         };
         let mut wire = Vec::new();
+        let mut deltas = Vec::new();
         while let Some(frame) = out_rx.recv().await {
             if let Some(encoder) = &mut compressor {
-                if frame.len() > max_bytes || encode_zstd_frame(encoder, &frame, &mut wire).is_err()
+                if frame.len() > max_bytes
+                    || encode_zstd_frame(encoder, &frame, &mut wire, &mut deltas).is_err()
                 {
                     break;
                 }

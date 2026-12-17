@@ -3,7 +3,7 @@
 The [catalog](parcel.acidcat.json) describes a synthetic sorting hub. The sorter status has 17 feature flags, four enums, belt and scale readings, parcel dimensions and a weight range. The routing request includes a shipment and its destination. Each tracking update has a scan number and optional departure, delivery and error fields.
 
 See [RPC under load](load.md) for concurrency, network limits, cancellation and matched streaming. See [unpacked RPC](segments.md) for the single-segment comparison and bandwidth limit. See [typed echo](crosscore/README.md) for the four-core comparison.
-See [Go RPC with compression](compression.md) for the separate gzip and Zstandard comparison.
+See [Go RPC with compression](compression.md) for gzip and Zstandard. See [word prediction](prediction.md) for the cost and size of the reversible filter.
 
 ## Reproduce
 

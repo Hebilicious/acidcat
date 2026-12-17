@@ -1,5 +1,5 @@
 import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
-import { CAPNP_ZSTD_HEADER_BYTES } from "@acid-cat/spec-ts";
+import { CAPNP_ZSTD_DELTA_BITS, CAPNP_ZSTD_DELTA_HASH, CAPNP_ZSTD_DELTA_MIN_BYTES, CAPNP_ZSTD_DELTA_FLAG, CAPNP_ZSTD_HEADER_BYTES } from "@acid-cat/spec-ts";
 
 import { CapnpFramingError, inspectCapnpFrameLength } from "./framing.ts";
 
@@ -7,30 +7,67 @@ function malformed() {
   return new CapnpFramingError("malformed-frame", "Malformed Zstandard Cap'n Proto frame.");
 }
 
-function inspect(bytes: Uint8Array, maxMessageBytes: number): number | undefined {
-  if (bytes.byteLength < CAPNP_ZSTD_HEADER_BYTES) return undefined;
+function readHeader(bytes: Uint8Array, maxMessageBytes: number) {
   const header = new DataView(bytes.buffer, bytes.byteOffset, CAPNP_ZSTD_HEADER_BYTES);
   const body = header.getUint32(0, true);
-  const plain = header.getUint32(4, true);
+  const length = header.getUint32(4, true);
+  const delta = length & CAPNP_ZSTD_DELTA_FLAG;
+  const plain = length - delta;
   if (plain > maxMessageBytes) {
     throw new CapnpFramingError("message-too-big", `Cap'n Proto message exceeds ${maxMessageBytes} bytes.`);
   }
-  if (plain < 16 || plain % 8 !== 0 || body === 0 || body > plain) throw malformed();
+  if (plain < 16 || plain % 8 !== 0 || body === 0 || body > plain || (delta && body === plain)) throw malformed();
+  return { body, plain, delta };
+}
+
+function inspect(bytes: Uint8Array, maxMessageBytes: number): number | undefined {
+  if (bytes.byteLength < CAPNP_ZSTD_HEADER_BYTES) return undefined;
+  const { body } = readHeader(bytes, maxMessageBytes);
   return CAPNP_ZSTD_HEADER_BYTES + body;
+}
+
+function wordDeltas(frame: Uint8Array, inverse: boolean): Uint8Array {
+  const result = inverse ? frame : new Uint8Array(frame.byteLength);
+  const input = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  const output = new DataView(result.buffer, result.byteOffset, result.byteLength);
+  const original = inverse ? output : input;
+  const last = new Uint32Array(1 << CAPNP_ZSTD_DELTA_BITS);
+  let stride = 0;
+  for (let i = 0; i < frame.byteLength; i += 8) {
+    const low = input.getUint32(i, true);
+    const high = input.getUint32(i + 4, true);
+    const prevLow = stride === 0 ? 0 : original.getUint32(i - stride, true);
+    const prevHigh = stride === 0 ? 0 : original.getUint32(i - stride + 4, true);
+    const nextLow = inverse ? low + prevLow : low - prevLow;
+    const carry = Math.floor(nextLow / 0x1_0000_0000);
+    output.setUint32(i, nextLow, true);
+    output.setUint32(i + 4, (inverse ? high + prevHigh : high - prevHigh) + carry, true);
+    const a = original.getUint32(i, true);
+    const b = original.getUint32(i + 4, true);
+    const slot = Math.imul(a ^ b, CAPNP_ZSTD_DELTA_HASH) >>> (32 - CAPNP_ZSTD_DELTA_BITS);
+    const prior = (last[slot] ?? 0) - 1;
+    if (prior >= 0 && (a | b) !== 0 && original.getUint32(prior, true) === a && original.getUint32(prior + 4, true) === b) {
+      stride = i - prior;
+    }
+    last[slot] = i + 1;
+  }
+  return result;
 }
 
 function encode(frame: Uint8Array, maxMessageBytes: number): Uint8Array {
   if (frame.byteLength > maxMessageBytes || frame.byteLength > 0xffff_ffff) {
     throw new CapnpFramingError("message-too-big", "Cap'n Proto message exceeds the Zstandard frame limit.");
   }
-  const compressed = frame.byteLength < 512 ? frame : zstdCompressSync(frame, {
+  const source = frame.byteLength >= CAPNP_ZSTD_DELTA_MIN_BYTES ? wordDeltas(frame, false) : frame;
+  const compressed = frame.byteLength < 512 ? frame : zstdCompressSync(source, {
     params: { [constants.ZSTD_c_compressionLevel]: 1 },
     pledgedSrcSize: frame.byteLength,
   });
   const body = compressed.byteLength < frame.byteLength ? compressed : frame;
   const wire = Buffer.allocUnsafe(CAPNP_ZSTD_HEADER_BYTES + body.byteLength);
   wire.writeUInt32LE(body.byteLength, 0);
-  wire.writeUInt32LE(frame.byteLength, 4);
+  const flag = body !== frame && source !== frame ? CAPNP_ZSTD_DELTA_FLAG : 0;
+  wire.writeUInt32LE(frame.byteLength + flag, 4);
   wire.set(body, CAPNP_ZSTD_HEADER_BYTES);
   return wire;
 }
@@ -79,10 +116,12 @@ function decompress(body: Uint8Array, plain: number, maxMessageBytes: number): U
 }
 
 function decode(wire: Uint8Array, maxMessageBytes: number): Uint8Array {
-  const plain = new DataView(wire.buffer, wire.byteOffset, CAPNP_ZSTD_HEADER_BYTES).getUint32(4, true);
+  const { plain, delta } = readHeader(wire, maxMessageBytes);
   const body = wire.subarray(CAPNP_ZSTD_HEADER_BYTES);
   const frame = body.byteLength === plain ? body : decompress(body, plain, maxMessageBytes);
-  if (frame.byteLength !== plain || inspectCapnpFrameLength(frame, maxMessageBytes) !== plain) throw malformed();
+  if (frame.byteLength !== plain) throw malformed();
+  if (delta) wordDeltas(frame, true);
+  if (inspectCapnpFrameLength(frame, maxMessageBytes) !== plain) throw malformed();
   return frame;
 }
 

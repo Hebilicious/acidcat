@@ -15,7 +15,7 @@ import { parseCapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import type { CapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import { CapnpClient } from "@acid-cat/shared-ts/capnp/client";
 import { connectCapnpTransportNode, streamCapnpTransport } from "@acid-cat/shared-ts/capnp/node-transport";
-import { CAPNP_MAX_MESSAGE_BYTES_DEFAULT, CAPNP_ZSTD_HEADER_BYTES, isCallFailure, isJsonObject } from "@acid-cat/spec-ts";
+import { CAPNP_MAX_MESSAGE_BYTES_DEFAULT, CAPNP_ZSTD_DELTA_FLAG, CAPNP_ZSTD_HEADER_BYTES, isCallFailure, isJsonObject } from "@acid-cat/spec-ts";
 import { Effect, Exit, Layer, Scope } from "effect";
 
 import { EVEN_FILTER, isEven, pageItems, until } from "../../cli/src/conform/check.ts";
@@ -94,7 +94,7 @@ async function probeZstdFrames(target: Target, bindings: CapnpBindings): Promise
   }, { bindings, bearerToken: target.token });
   try {
     assert.deepEqual(await client.authenticate(), { refused: false });
-    const text = "AcidCat ".repeat(1024);
+    const text = Array.from({ length: 512 }, (_, i) => `AcidCat 港 ${i} ${i * i} `).join("");
     const { bytesRead, bytesWritten } = socket;
     assert.deepEqual(await client.invoke("fixture.echo", { text }), { ok: true, value: { text } });
     assert.ok(socket.bytesWritten - bytesWritten < text.length, "Zstandard request must shrink");
@@ -114,7 +114,8 @@ async function probeZstdFrames(target: Target, bindings: CapnpBindings): Promise
     { name: "empty body", body: Buffer.alloc(0), plain: 16 },
     { name: "oversized frame", body: Buffer.alloc(0), length: oversized, plain: oversized },
     { name: "oversized output", body: compressed, plain: oversized },
-    { name: "unaligned output", body: compressed, plain: bootstrap.length + 1 },
+    { name: "unaligned output", body: compressed, plain: bootstrap.length + 2 },
+    { name: "delta flag on raw message", body: bootstrap, plain: bootstrap.length + CAPNP_ZSTD_DELTA_FLAG },
     { name: "body exceeds output", body: bootstrap, plain: bootstrap.length - 8 },
     { name: "wrong output length", body: compressed, plain: bootstrap.length + 8 },
     { name: "truncated compressed body", body: compressed.subarray(0, -1), plain: bootstrap.length },

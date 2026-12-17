@@ -108,6 +108,10 @@ pub(crate) mod capnp_facts {
     pub const EVENT_BUFFER_LIMIT_DEFAULT: usize = 256;
     pub const MAX_BATCH_SIZE: usize = 32;
     pub const ZSTD_HEADER_BYTES: usize = 8;
+    pub const ZSTD_DELTA_FLAG: usize = 1;
+    pub const ZSTD_DELTA_MIN_BYTES: usize = 4096;
+    pub const ZSTD_DELTA_HASH: u32 = 2654435769;
+    pub const ZSTD_DELTA_BITS: usize = 6;
     pub const AUTH_TIMEOUT_MS_DEFAULT: u64 = 5000;
 
     pub mod ws_close_codes {

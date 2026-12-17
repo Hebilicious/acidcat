@@ -73,6 +73,10 @@ const (
 	CapnpEventBufferLimitDefault     = 256
 	CapnpMaxBatchSize                = 32
 	CapnpZstdHeaderBytes             = 8
+	CapnpZstdDeltaFlag               = 1
+	CapnpZstdDeltaMinBytes           = 4096
+	CapnpZstdDeltaHash               = 2654435769
+	CapnpZstdDeltaBits               = 6
 	CapnpAuthTimeoutMsDefault        = 5000
 )
 

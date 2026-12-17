@@ -35,7 +35,7 @@ type zstdCodec struct {
 	messages       *capnp.Decoder
 	header         [zstdHeader]byte
 	plain          bytes.Buffer
-	body           []byte
+	body, deltas   []byte
 }
 
 func (c *zstdCodec) Encode(msg *capnp.Message) error {
@@ -58,18 +58,31 @@ func (c *zstdCodec) Encode(msg *capnp.Message) error {
 		return err
 	}
 	wire := c.plain.Bytes()
+	plain := uint32(size)
 	if size >= 512 {
 		encoder, err := frameCompressor()
 		if err != nil {
 			return err
 		}
-		c.body = encoder.EncodeAll(wire[zstdHeader:], append(c.body[:0], make([]byte, zstdHeader)...))
+		src := wire[zstdHeader:]
+		delta := size >= facts.CapnpZstdDeltaMinBytes
+		if delta {
+			if cap(c.deltas) < len(src) {
+				c.deltas = make([]byte, len(src))
+			}
+			deltaWords(c.deltas[:len(src)], src, false)
+			src = c.deltas[:len(src)]
+		}
+		c.body = encoder.EncodeAll(src, append(c.body[:0], make([]byte, zstdHeader)...))
 		if len(c.body) < len(wire) {
 			wire = c.body
+			if delta {
+				plain |= facts.CapnpZstdDeltaFlag
+			}
 		}
 	}
 	binary.LittleEndian.PutUint32(wire, uint32(len(wire)-zstdHeader))
-	binary.LittleEndian.PutUint32(wire[4:], uint32(size))
+	binary.LittleEndian.PutUint32(wire[4:], plain)
 	n, err := c.Write(wire)
 	if err == nil && n != len(wire) {
 		return io.ErrShortWrite
@@ -89,7 +102,9 @@ func (c *zstdCodec) Decode() (*capnp.Message, error) {
 	}
 	n := binary.LittleEndian.Uint32(header[:])
 	size := binary.LittleEndian.Uint32(header[4:])
-	if n == 0 || n > size || size < 16 || size%8 != 0 || uint64(size) > uint64(c.limits.MaxMessageBytes) {
+	delta := size&facts.CapnpZstdDeltaFlag != 0
+	size &^= facts.CapnpZstdDeltaFlag
+	if delta && n == size || n == 0 || n > size || size < 16 || size%8 != 0 || uint64(size) > uint64(c.limits.MaxMessageBytes) {
 		return nil, errors.New("invalid Zstandard message lengths")
 	}
 	if cap(c.input) < int(n) {
@@ -121,6 +136,9 @@ func (c *zstdCodec) Decode() (*capnp.Message, error) {
 		if len(data) != int(size) {
 			return nil, errors.New("wrong decoded Zstandard message length")
 		}
+	}
+	if delta {
+		deltaWords(data, data, true)
 	}
 	c.frame.Reset(data)
 	if c.messages == nil {
@@ -179,4 +197,28 @@ func singleZstdFrame(data []byte, size uint32, limit int) bool {
 		}
 	}
 	return false
+}
+
+func deltaWords(dst, src []byte, decode bool) {
+	var last [1 << facts.CapnpZstdDeltaBits]int
+	stride := 0
+	for i := 0; i < len(src); i += 8 {
+		word := binary.LittleEndian.Uint64(src[i:])
+		var prediction uint64
+		if stride != 0 {
+			prediction = binary.LittleEndian.Uint64(src[i-stride:])
+		}
+		if decode {
+			word += prediction
+			binary.LittleEndian.PutUint64(dst[i:], word)
+		} else {
+			binary.LittleEndian.PutUint64(dst[i:], word-prediction)
+		}
+		slot := (uint32(word^word>>32) * facts.CapnpZstdDeltaHash) >> (32 - facts.CapnpZstdDeltaBits)
+		j := last[slot] - 1
+		if j >= 0 && word != 0 && binary.LittleEndian.Uint64(src[j:]) == word {
+			stride = i - j
+		}
+		last[slot] = i + 1
+	}
 }
