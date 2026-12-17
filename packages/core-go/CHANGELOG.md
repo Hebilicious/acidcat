@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.15.0...packages/core-go/v0.15.1) (2026-12-17)
+
+
+### Performance Improvements
+
+* **core-go:** support untyped enums, annotations, numeric bounds, and Nullable[T] on fast paths ([#513](https://github.com/Hebilicious/acidcat/issues/513)) ([53dc575](https://github.com/Hebilicious/acidcat/commit/53dc5756d848707fce5ff3378b775617f6571975))
+
 ## [0.15.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.14.1...packages/core-go/v0.15.0) (2026-12-17)
 
 
