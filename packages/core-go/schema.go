@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/record"
@@ -846,31 +847,51 @@ func resultCheck(schema, defs map[string]any, refs map[string]resultTest) result
 		required bool
 		accept   resultTest
 	}
-	var plans sync.Map
+	type structPlan struct {
+		typ    reflect.Type
+		fields []structField
+	}
+	var first atomic.Pointer[structPlan]
+	var others sync.Map
+	planFor := func(t reflect.Type) *structPlan {
+		current := first.Load()
+		if current != nil {
+			if current.typ == t {
+				return current
+			}
+			if plan, ok := others.Load(t); ok {
+				return plan.(*structPlan)
+			}
+		}
+		index := record.Fields(t)
+		if index == nil {
+			return nil
+		}
+		plan := make([]structField, 0, len(fields))
+		for _, f := range fields {
+			if i, present := index[f.name]; present {
+				plan = append(plan, structField{i, f.required, f.accept})
+			} else if f.required {
+				return nil
+			}
+		}
+		if closed && len(plan) != len(index) {
+			return nil
+		}
+
+		compiled := &structPlan{t, plan}
+		if current != nil || !first.CompareAndSwap(nil, compiled) {
+			others.Store(t, compiled)
+		}
+		return compiled
+	}
 	return func(v reflect.Value) bool {
 		if v.Kind() == reflect.Struct {
-			t := v.Type()
-			cached, ok := plans.Load(t)
-			if !ok {
-				index := record.Fields(t)
-				if index == nil {
-					return false
-				}
-				plan := make([]structField, 0, len(fields))
-				for _, f := range fields {
-					if i, present := index[f.name]; present {
-						plan = append(plan, structField{i, f.required, f.accept})
-					} else if f.required {
-						return false
-					}
-				}
-				if closed && len(plan) != len(index) {
-					return false
-				}
-				plans.Store(t, plan)
-				cached = plan
+			plan := planFor(v.Type())
+			if plan == nil {
+				return false
 			}
-			for _, f := range cached.([]structField) {
+			for _, f := range plan.fields {
 				x := v.Field(f.index)
 				if x.Kind() == reflect.Pointer {
 					if x.IsNil() {

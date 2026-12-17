@@ -151,7 +151,8 @@ func (c *recordCodec) writePointer(dst capnp.Struct, i uint16, v reflect.Value) 
 }
 
 func (c *recordCodec) write(s capnp.Struct, v reflect.Value, pointerBase int) error {
-	for _, f := range c.fields {
+	for j := range c.fields {
+		f := &c.fields[j]
 		x := v.Field(f.index)
 		i := f.offset
 		if x.Kind() == reflect.Pointer {
@@ -244,7 +245,8 @@ func (c *recordCodec) read(s capnp.Struct, v reflect.Value, block *listText) err
 	if !s.IsValid() {
 		return errors.New("missing record")
 	}
-	for _, f := range c.fields {
+	for j := range c.fields {
+		f := &c.fields[j]
 		x := v.Field(f.index)
 		i := f.offset
 		if x.Kind() == reflect.Pointer {

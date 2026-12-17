@@ -6,6 +6,7 @@ See [RPC under load](load.md) for concurrency, network limits, cancellation and 
 See [Go event payloads](events.md) for typed and map clients with the same event stream.
 See [Go record text encoding](records.md) for concurrent calls and large responses.
 See [Go RPC and event buffers](buffers.md) for the full matrix with typed stream controls on both revisions.
+See [Go record fields](fields.md) for stock capnproto-go and a separate local reader experiment.
 See [Go RPC with compression](compression.md) for gzip and Zstandard. See [word prediction](prediction.md) for the cost and size of the reversible filter.
 
 ## Reproduce
