@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.46.1...@acid-cat/cli@0.47.0) (2026-12-17)
+
+
+### Features
+
+* **capnp:** serve generated calls and events through Gate ([#490](https://github.com/Hebilicious/acidcat/issues/490)) ([76cba71](https://github.com/Hebilicious/acidcat/commit/76cba71831987ad1666fa5e6c99e01afacadf846))
+
 ## [0.46.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.46.0...@acid-cat/cli@0.46.1) (2026-12-12)
 
 

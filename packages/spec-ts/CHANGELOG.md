@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.47.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.46.1...@acid-cat/spec-ts@0.47.0) (2026-12-17)
+
+
+### Features
+
+* **capnp:** add bounded Zstandard framing for TCP and Unix sockets ([#496](https://github.com/Hebilicious/acidcat/issues/496)) ([a18646b](https://github.com/Hebilicious/acidcat/commit/a18646b89dc34c922830e2f926d280d6e76c9b67))
+
+
+### Performance Improvements
+
+* **capnp:** predict repeated words before Zstandard compression ([#497](https://github.com/Hebilicious/acidcat/issues/497)) ([2e958a5](https://github.com/Hebilicious/acidcat/commit/2e958a59d9ff501503eb079eca5bf44f56d84365))
+
 ## [0.46.1](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.46.0...@acid-cat/spec-ts@0.46.1) (2026-12-12)
 
 

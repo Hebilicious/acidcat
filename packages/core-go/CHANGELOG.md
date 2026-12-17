@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.15.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.14.1...packages/core-go/v0.15.0) (2026-12-17)
+
+
+### Features
+
+* **capnp:** add bounded Zstandard framing for TCP and Unix sockets ([#496](https://github.com/Hebilicious/acidcat/issues/496)) ([a18646b](https://github.com/Hebilicious/acidcat/commit/a18646b89dc34c922830e2f926d280d6e76c9b67))
+* **capnp:** serve generated calls and events through Gate ([#490](https://github.com/Hebilicious/acidcat/issues/490)) ([76cba71](https://github.com/Hebilicious/acidcat/commit/76cba71831987ad1666fa5e6c99e01afacadf846))
+
+
+### Performance Improvements
+
+* **capnp:** predict repeated words before Zstandard compression ([#497](https://github.com/Hebilicious/acidcat/issues/497)) ([2e958a5](https://github.com/Hebilicious/acidcat/commit/2e958a59d9ff501503eb079eca5bf44f56d84365))
+* **core-go:** cache the first record validation plan and measure checked reads ([#501](https://github.com/Hebilicious/acidcat/issues/501)) ([8bea2e2](https://github.com/Hebilicious/acidcat/commit/8bea2e2a64eab681bc9dd77a31632d17e6bbad97))
+* **core-go:** decode event payloads directly into Go records ([#498](https://github.com/Hebilicious/acidcat/issues/498)) ([bda2db5](https://github.com/Hebilicious/acidcat/commit/bda2db5d2e6321c2f259a6e7a51eed293f25a7ff))
+* **core-go:** optimize Go stream pipeline, zstd word deltas, and session setup ([#510](https://github.com/Hebilicious/acidcat/issues/510)) ([d4ad4e0](https://github.com/Hebilicious/acidcat/commit/d4ad4e0d86b4e773c4f9919ecd9f5af1ce5f6fb0))
+* **core-go:** reduce synchronization for ready event queues ([#504](https://github.com/Hebilicious/acidcat/issues/504)) ([ec918e3](https://github.com/Hebilicious/acidcat/commit/ec918e33fcfe57ea9444d710382c996d34a2c7b7))
+* **core-go:** reduce typed RPC allocations and benchmark under load ([#494](https://github.com/Hebilicious/acidcat/issues/494)) ([50fd2c3](https://github.com/Hebilicious/acidcat/commit/50fd2c363fc8cfac8a3f1b3978996e49d307fced))
+* **core-go:** retain words in the Zstandard predictor table ([#502](https://github.com/Hebilicious/acidcat/issues/502)) ([8b550fa](https://github.com/Hebilicious/acidcat/commit/8b550fa92d5dac3130a31a649f02a6ac891b616c))
+* **core-go:** reuse event queues and group decoded record text ([#500](https://github.com/Hebilicious/acidcat/issues/500)) ([40f743a](https://github.com/Hebilicious/acidcat/commit/40f743ad3d1b84482474d5dbb6bbbf846023d1b4))
+* **core-go:** send single-segment RPCs and write event batches directly ([#495](https://github.com/Hebilicious/acidcat/issues/495)) ([1347e0c](https://github.com/Hebilicious/acidcat/commit/1347e0cd2325875b5f09a96e95b60c8af1b6619d))
+* **core-go:** use direct single-segment Cap'n Proto codecs and compiled struct validation ([#509](https://github.com/Hebilicious/acidcat/issues/509)) ([6c9b079](https://github.com/Hebilicious/acidcat/commit/6c9b07919c4d197cce288d918d0515178f4be358))
+* **core-go:** vendor patched capnp runtime and add manual benchmark workflow ([#511](https://github.com/Hebilicious/acidcat/issues/511)) ([f3ae840](https://github.com/Hebilicious/acidcat/commit/f3ae840e1abe8a5b54acbc4ab67122edb6cbdcba))
+* **core-go:** write record text directly in single-segment messages ([#499](https://github.com/Hebilicious/acidcat/issues/499)) ([2762fd7](https://github.com/Hebilicious/acidcat/commit/2762fd77ef80f6378073a176e335a602d7bb42a4))
+* **go:** publish decoded event batches through a bounded ring ([#506](https://github.com/Hebilicious/acidcat/issues/506)) ([16d26f9](https://github.com/Hebilicious/acidcat/commit/16d26f9df16d4a358d83770e510b288baf6636f6))
+* **go:** reduce Zstandard literal encoding cost on short frames ([#508](https://github.com/Hebilicious/acidcat/issues/508)) ([59cf6c8](https://github.com/Hebilicious/acidcat/commit/59cf6c8a844b1eced96fe1bb840652503485253d))
+* **go:** validate and encode nested Cap'n Proto records directly ([#491](https://github.com/Hebilicious/acidcat/issues/491)) ([6b88b77](https://github.com/Hebilicious/acidcat/commit/6b88b77e8915ca53af7e5cd00c35a639b9eef880))
+* **go:** yield at event batch boundaries and reuse identical decoded strings ([#507](https://github.com/Hebilicious/acidcat/issues/507)) ([223a7dd](https://github.com/Hebilicious/acidcat/commit/223a7dd4af2417c01729d09587e63fe9158bcc54))
+
 ## [0.14.1](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.14.0...packages/core-go/v0.14.1) (2026-12-12)
 
 
