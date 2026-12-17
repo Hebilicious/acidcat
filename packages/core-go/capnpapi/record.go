@@ -51,20 +51,24 @@ type recordCodec struct {
 }
 
 type textFieldOffset struct {
-	byteOffset uintptr
-	isPointer  bool
+	byteOffset  uintptr
+	validOffset uintptr
+	isPointer   bool
+	isNullable  bool
 }
 
 type recordField struct {
-	index      int
-	byteOffset uintptr
-	sliceType  reflect.Type
-	offset     uint16
-	kind       fieldKind
-	isPointer  bool
-	variants   []string
-	presence   *capnp.BitOffset
-	child      *recordCodec
+	index       int
+	byteOffset  uintptr
+	validOffset uintptr
+	sliceType   reflect.Type
+	offset      uint16
+	kind        fieldKind
+	isPointer   bool
+	isNullable  bool
+	variants    []string
+	presence    *capnp.BitOffset
+	child       *recordCodec
 }
 
 func (b *Bindings) codec(name string, t reflect.Type) *recordCodec {
@@ -102,7 +106,7 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 	}
 	for _, f := range l.Fields {
 		i, ok := index[f.Key]
-		if !ok || f.Extra || f.Nullable || !f.Optional && f.Presence != nil || f.Offset > math.MaxUint16 {
+		if !ok || f.Extra || !(f.Optional || f.Nullable) && f.Presence != nil || f.Offset > math.MaxUint16 {
 			return nil
 		}
 		sf := t.Field(i)
@@ -114,7 +118,18 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 			variants:   b.enums[f.Type],
 			presence:   f.Presence,
 		}
-		if f.Optional {
+		if elem, valOff, validOff, isNull := record.NullableLayout(ft); isNull {
+			if !f.Nullable {
+				return nil
+			}
+			x.isNullable = true
+			x.byteOffset = sf.Offset + valOff
+			x.validOffset = sf.Offset + validOff
+			ft = elem
+			if ft.Kind() == reflect.Pointer || ft.Kind() == reflect.Slice {
+				return nil
+			}
+		} else if f.Optional {
 			if ft.Kind() != reflect.Pointer || (f.Presence == nil) != (f.Type == "Text") {
 				return nil
 			}
@@ -123,6 +138,8 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 			if ft.Kind() == reflect.Struct || ft.Kind() == reflect.Slice {
 				return nil
 			}
+		} else if f.Nullable {
+			return nil
 		}
 		if ft.Kind() != reflect.Struct && reflect.PointerTo(ft).NumMethod() != 0 {
 			return nil
@@ -149,7 +166,7 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 		case reflect.String:
 			if f.Type == "Text" {
 				x.kind = kindString
-				c.textOffsets = append(c.textOffsets, textFieldOffset{byteOffset: sf.Offset, isPointer: x.isPointer})
+				c.textOffsets = append(c.textOffsets, textFieldOffset{byteOffset: x.byteOffset, validOffset: x.validOffset, isPointer: x.isPointer, isNullable: x.isNullable})
 				if x.isPointer {
 					c.optStrings++
 				}
@@ -196,6 +213,9 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 		default:
 			return nil
 		}
+		if x.isNullable && (f.Presence == nil) != (x.kind == kindString || x.kind == kindStruct) {
+			return nil
+		}
 		c.fields = append(c.fields, x)
 	}
 	c.hasOptPtrs = c.optInt64s > 0 || c.optInts > 0 || c.optFloat64s > 0 || c.optBools > 0 || c.optStrings > 0
@@ -230,56 +250,20 @@ func alignedTextSize(n int) int {
 }
 
 func (c *recordCodec) measure(base unsafe.Pointer) (int, error) {
-	total := c.structBytes
-	for j := range c.fields {
-		f := &c.fields[j]
-		p := unsafe.Add(base, f.byteOffset)
-		if f.isPointer {
-			p = *(*unsafe.Pointer)(p)
-			if p == nil {
-				continue
-			}
-		}
-		switch f.kind {
-		case kindString:
-			s := *(*string)(p)
-			if len(s) >= (1<<29)-1 {
-				return 0, errors.New("text too large")
-			}
-			total += alignedTextSize(len(s))
-		case kindStruct:
-			n, err := f.child.measure(p)
-			if err != nil {
-				return 0, err
-			}
-			total += n
-		case kindSlice:
-			s := reflect.NewAt(f.sliceType, p).Elem()
-			if s.IsNil() || s.Len() > math.MaxInt32 {
-				return 0, errors.New("invalid list")
-			}
-			count := s.Len()
-			total += 8 + count*f.child.structBytes
-			if count > 0 {
-				elemBase := s.UnsafePointer()
-				stride := f.child.goSize
-				for i := range count {
-					n, err := f.child.measureExtra(unsafe.Add(elemBase, uintptr(i)*stride))
-					if err != nil {
-						return 0, err
-					}
-					total += n
-				}
-			}
-		}
+	extra, err := c.measureExtra(base)
+	if err != nil {
+		return 0, err
 	}
-	return total, nil
+	return c.structBytes + extra, nil
 }
 
 func (c *recordCodec) measureExtra(base unsafe.Pointer) (int, error) {
 	total := 0
 	for j := range c.fields {
 		f := &c.fields[j]
+		if f.isNullable && !*(*bool)(unsafe.Add(base, f.validOffset)) {
+			continue
+		}
 		p := unsafe.Add(base, f.byteOffset)
 		if f.isPointer {
 			p = *(*unsafe.Pointer)(p)
@@ -356,6 +340,15 @@ func (c *recordCodec) writeInto(buf []byte, structOff, cur int, base unsafe.Poin
 	ptrBase := structOff + int(c.dataWords)*8
 	for j := range c.fields {
 		f := &c.fields[j]
+		if f.isNullable {
+			if !*(*bool)(unsafe.Add(base, f.validOffset)) {
+				continue
+			}
+			if f.presence != nil {
+				bit := int(*f.presence)
+				buf[structOff+bit/8] |= 1 << (uint(bit) & 7)
+			}
+		}
 		p := unsafe.Add(base, f.byteOffset)
 		if f.isPointer {
 			p = *(*unsafe.Pointer)(p)
@@ -511,7 +504,15 @@ func (c *recordCodec) write(s capnp.Struct, v reflect.Value, pointerBase int) er
 		f := &c.fields[j]
 		x := v.Field(f.index)
 		i := f.offset
-		if x.Kind() == reflect.Pointer {
+		if f.isNullable {
+			if !x.Field(1).Bool() {
+				continue
+			}
+			if f.presence != nil {
+				s.SetBit(*f.presence, true)
+			}
+			x = x.Field(0)
+		} else if x.Kind() == reflect.Pointer {
 			if x.IsNil() {
 				continue
 			}
@@ -901,6 +902,17 @@ func (c *recordCodec) readDirect(buf []byte, off, dataWords, ptrCount, depth int
 			}
 			continue
 		}
+		if f.isNullable {
+			if f.presence != nil {
+				bit := int(*f.presence)
+				if bit/8 >= dataBytes || buf[off+bit/8]&(1<<(uint(bit)&7)) == 0 {
+					continue
+				}
+			} else if int(f.offset) >= ptrCount || binary.LittleEndian.Uint64(buf[ptrBase+int(f.offset)*8:]) == 0 {
+				continue
+			}
+			*(*bool)(unsafe.Add(base, f.validOffset)) = true
+		}
 		switch f.kind {
 		case kindInt64:
 			if int(f.offset)*8+8 <= dataBytes {
@@ -1048,7 +1060,17 @@ func (c *recordCodec) read(s capnp.Struct, v reflect.Value, block *listText) err
 		f := &c.fields[j]
 		x := v.Field(f.index)
 		i := f.offset
-		if x.Kind() == reflect.Pointer {
+		if f.isNullable {
+			if f.presence != nil {
+				if !s.Bit(*f.presence) {
+					continue
+				}
+			} else if !s.HasPtr(i) {
+				continue
+			}
+			x.Field(1).SetBool(true)
+			x = x.Field(0)
+		} else if x.Kind() == reflect.Pointer {
 			if f.presence != nil {
 				if !s.Bit(*f.presence) {
 					continue

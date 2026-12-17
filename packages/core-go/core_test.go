@@ -608,3 +608,314 @@ func BenchmarkNestedResultValidation(b *testing.B) {
 		}
 	}
 }
+
+func TestCompiledValidatorFastPaths(t *testing.T) {
+	type deviceClass string
+	type deviceState string
+	type coord struct {
+		RA  float64 `json:"ra"`
+		Dec float64 `json:"dec"`
+	}
+	type event struct {
+		DeviceID  string                `json:"deviceId"`
+		Class     deviceClass           `json:"class"`
+		At        string                `json:"at"`
+		Level     int64                 `json:"level"`
+		Attempt   int                   `json:"attempt"`
+		Retries   int32                 `json:"retries"`
+		Coord     coord                 `json:"coord"`
+		Error     Nullable[string]      `json:"error,omitempty"`
+		State     Nullable[deviceState] `json:"state,omitempty"`
+		StartedAt Nullable[int64]       `json:"startedAt,omitempty"`
+		Note      Nullable[string]      `json:"note"`
+		Offset    Nullable[coord]       `json:"offset,omitempty"`
+		Enabled   Nullable[bool]        `json:"enabled,omitempty"`
+	}
+
+	defs := map[string]map[string]any{
+		"DeviceClass": {
+			"description": "Hardware device class.",
+			"enum":        []any{"mount", "camera", "dome"},
+		},
+		"DeviceState": {
+			"enum": []any{"unknown", "disconnected", "ready", "faulted"},
+		},
+		"Coord": {
+			"type":                 "object",
+			"additionalProperties": false,
+			"properties": map[string]any{
+				"ra":  map[string]any{"type": "number", "minimum": 0, "exclusiveMaximum": 360},
+				"dec": map[string]any{"type": "number", "minimum": -90, "maximum": 90},
+			},
+			"required": []any{"ra", "dec"},
+		},
+	}
+	schema := map[string]any{
+		"type":                 "object",
+		"title":                "DeviceEvent",
+		"description":          "Hardware event payload.",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"deviceId": map[string]any{"type": "string", "minLength": 1, "x-mcp-header": "Device-Id"},
+			"class":    map[string]any{"$ref": "#/$defs/DeviceClass", "description": "Class of the device."},
+			"at":       map[string]any{"type": "string", "format": "date-time"},
+			"level":    map[string]any{"type": "integer", "minimum": 0, "maximum": 3},
+			"attempt":  map[string]any{"type": "integer", "minimum": 0},
+			"retries":  map[string]any{"type": "integer", "minimum": 1.5, "exclusiveMaximum": 5.5},
+			"coord":    map[string]any{"$ref": "#/$defs/Coord"},
+			"error":    map[string]any{"type": []any{"string", "null"}, "description": "Optional error text."},
+			"state": map[string]any{
+				"anyOf": []any{
+					map[string]any{"$ref": "#/$defs/DeviceState"},
+					map[string]any{"type": "null"},
+				},
+			},
+			"startedAt": map[string]any{"type": []any{"null", "integer"}, "minimum": 0},
+			"note": map[string]any{
+				"oneOf": []any{
+					map[string]any{"type": "string", "minLength": 1},
+					map[string]any{"type": "null"},
+				},
+			},
+			"offset": map[string]any{
+				"anyOf": []any{
+					map[string]any{"$ref": "#/$defs/Coord"},
+					map[string]any{"type": "null"},
+				},
+			},
+			"enabled": map[string]any{"type": []any{"boolean", "null"}},
+		},
+		"required": []any{"deviceId", "class", "at", "level", "attempt", "retries", "coord", "note"},
+	}
+
+	v, err := buildValidator(schema, defs, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.accept == nil {
+		t.Fatal("expected compiled validator accept fast path")
+	}
+	ptrFields, ok := v.compilePtrFields(reflect.TypeFor[event]())
+	if !ok {
+		t.Fatal("expected compilePtrFields fast path to engage")
+	}
+
+	valid := event{
+		DeviceID:  "mount-1",
+		Class:     "mount",
+		At:        "2026-12-17T10:00:00Z",
+		Level:     3,
+		Attempt:   0,
+		Retries:   5,
+		Coord:     coord{RA: 0, Dec: -90},
+		Error:     Null[string](),
+		State:     Some(deviceState("ready")),
+		StartedAt: Some(int64(1700000000)),
+		Note:      Null[string](),
+		Offset:    Some(coord{RA: 359.999, Dec: 90}),
+		Enabled:   Some(false),
+	}
+	withNulls := valid
+	withNulls.State = Null[deviceState]()
+	withNulls.StartedAt = Null[int64]()
+	withNulls.Offset = Null[coord]()
+	withNulls.Enabled = Null[bool]()
+	withNulls.Error = Some("")
+
+	badLevelLow := valid
+	badLevelLow.Level = -1
+	badLevelHigh := valid
+	badLevelHigh.Level = 4
+	badRAExcl := valid
+	badRAExcl.Coord.RA = 360
+	badDec := valid
+	badDec.Coord.Dec = 90.001
+	badRetriesLow := valid
+	badRetriesLow.Retries = 1
+	badRetriesHigh := valid
+	badRetriesHigh.Retries = 6
+	badAttempt := valid
+	badAttempt.Attempt = -1
+	badClass := valid
+	badClass.Class = "telescope"
+	badNullableState := valid
+	badNullableState.State = Some(deviceState("bogus"))
+	badNullableStart := valid
+	badNullableStart.StartedAt = Some(int64(-1))
+	badNullableNote := valid
+	badNullableNote.Note = Some("")
+	badNullableOffset := valid
+	badNullableOffset.Offset = Some(coord{RA: -0.1, Dec: 0})
+	badDeviceID := valid
+	badDeviceID.DeviceID = ""
+	badUTF8Error := valid
+	badUTF8Error.Error = Some(string([]byte{0xff}))
+
+	for _, tc := range []struct {
+		name  string
+		value event
+		want  bool
+	}{
+		{"valid", valid, true},
+		{"withNulls", withNulls, true},
+		{"badLevelLow", badLevelLow, false},
+		{"badLevelHigh", badLevelHigh, false},
+		{"badRAExcl", badRAExcl, false},
+		{"badDec", badDec, false},
+		{"badRetriesLow", badRetriesLow, false},
+		{"badRetriesHigh", badRetriesHigh, false},
+		{"badAttempt", badAttempt, false},
+		{"badClass", badClass, false},
+		{"badNullableState", badNullableState, false},
+		{"badNullableStart", badNullableStart, false},
+		{"badNullableNote", badNullableNote, false},
+		{"badNullableOffset", badNullableOffset, false},
+		{"badDeviceID", badDeviceID, false},
+	} {
+		raw, err := toJSONValue(tc.value)
+		if err != nil {
+			t.Fatalf("%s: toJSONValue: %v", tc.name, err)
+		}
+		if got := v.compiled.Validate(raw) == nil; got != tc.want {
+			t.Fatalf("%s: jsonschema got %v, want %v", tc.name, got, tc.want)
+		}
+		if got := v.accept(reflect.ValueOf(tc.value)); got != tc.want {
+			t.Fatalf("%s: accept(struct) got %v, want %v", tc.name, got, tc.want)
+		}
+		copyVal := tc.value
+		if got := runPtrFields(ptrFields, reflect.ValueOf(&copyVal).UnsafePointer()); got != tc.want {
+			t.Fatalf("%s: runPtrFields got %v, want %v", tc.name, got, tc.want)
+		}
+		if got := v.accept(reflect.ValueOf(raw)); got != tc.want {
+			t.Fatalf("%s: accept(map) got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if v.accept(reflect.ValueOf(badUTF8Error)) {
+		t.Fatal("expected invalid UTF-8 inside Nullable[string] to fail")
+	}
+	if runPtrFields(ptrFields, reflect.ValueOf(&badUTF8Error).UnsafePointer()) {
+		t.Fatal("expected runPtrFields to reject invalid UTF-8 inside Nullable[string]")
+	}
+
+	t.Run("large-int64-and-combined-bounds", func(t *testing.T) {
+		type nums struct {
+			Big      int64   `json:"big"`
+			Combined float64 `json:"combined"`
+		}
+		numSchema := map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"big":      map[string]any{"type": "integer", "maximum": json.Number("9007199254740993")},
+				"combined": map[string]any{"type": "number", "minimum": 0, "exclusiveMinimum": 0, "maximum": 1, "exclusiveMaximum": 1},
+			},
+			"required": []any{"big", "combined"},
+		}
+		nv, err := buildValidator(numSchema, nil, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if nv.accept == nil {
+			t.Fatal("expected compiled validator for numeric bounds")
+		}
+		pfs, ok := nv.compilePtrFields(reflect.TypeFor[nums]())
+		if !ok {
+			t.Fatal("expected compilePtrFields for numeric bounds")
+		}
+		for _, tc := range []struct {
+			v    nums
+			want bool
+		}{
+			{nums{Big: 9007199254740993, Combined: 0.5}, true},
+			{nums{Big: 9007199254740994, Combined: 0.5}, false},
+			{nums{Big: 1, Combined: 0}, false},
+			{nums{Big: 1, Combined: 1}, false},
+			{nums{Big: 1, Combined: math.NaN()}, false},
+		} {
+			if got := nv.accept(reflect.ValueOf(tc.v)); got != tc.want {
+				t.Fatalf("nums %+v: accept got %v, want %v", tc.v, got, tc.want)
+			}
+			cp := tc.v
+			if got := runPtrFields(pfs, reflect.ValueOf(&cp).UnsafePointer()); got != tc.want {
+				t.Fatalf("nums %+v: runPtrFields got %v, want %v", tc.v, got, tc.want)
+			}
+		}
+		if nv.accept(reflect.ValueOf(map[string]any{"big": float64(9007199254740994), "combined": 0.5})) != (nv.compiled.Validate(map[string]any{"big": float64(9007199254740994), "combined": 0.5}) == nil) {
+			t.Fatal("float64 comparison above 2^53 disagreed with jsonschema")
+		}
+	})
+
+	t.Run("nested-inline-struct-nullable-offset", func(t *testing.T) {
+		type child struct {
+			N Nullable[int64] `json:"n"`
+		}
+		type parent struct {
+			Pad int64 `json:"pad"`
+			C   child `json:"c"`
+		}
+		nestedSchema := map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"pad": map[string]any{"type": "integer"},
+				"c": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"n": map[string]any{"type": []any{"integer", "null"}, "minimum": 0},
+					},
+					"required": []any{"n"},
+				},
+			},
+			"required": []any{"pad", "c"},
+		}
+		nv, err := buildValidator(nestedSchema, nil, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pfs, ok := nv.compilePtrFields(reflect.TypeFor[parent]())
+		if !ok {
+			t.Fatal("expected compilePtrFields for nested inline nullable struct")
+		}
+		for _, tc := range []struct {
+			v    parent
+			want bool
+		}{
+			{parent{Pad: 0, C: child{N: Some(int64(-256))}}, false},
+			{parent{Pad: 1, C: child{N: Some(int64(-256))}}, false},
+			{parent{Pad: 0, C: child{N: Some(int64(0))}}, true},
+			{parent{Pad: 0, C: child{N: Null[int64]()}}, true},
+		} {
+			raw, err := toJSONValue(tc.v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := nv.compiled.Validate(raw) == nil; got != tc.want {
+				t.Fatalf("nested %+v: jsonschema got %v, want %v", tc.v, got, tc.want)
+			}
+			if got := nv.accept(reflect.ValueOf(tc.v)); got != tc.want {
+				t.Fatalf("nested %+v: accept got %v, want %v", tc.v, got, tc.want)
+			}
+			cp := tc.v
+			if got := runPtrFields(pfs, reflect.ValueOf(&cp).UnsafePointer()); got != tc.want {
+				t.Fatalf("nested %+v: runPtrFields got %v, want %v", tc.v, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("unsupported-keywords-fall-back", func(t *testing.T) {
+		for _, fallbackSchema := range []map[string]any{
+			{"enum": []any{"a", 1}},
+			{"enum": []any{"a", nil}},
+			{"type": []any{"string", "null"}, "enum": []any{"a", "b"}},
+			{"type": "string", "pattern": "^[a-z]+$"},
+			{"type": "integer", "multipleOf": 2},
+			{"oneOf": []any{map[string]any{"type": []any{"string", "null"}}, map[string]any{"type": "null"}}},
+		} {
+			fv, err := buildValidator(fallbackSchema, nil, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fv.accept != nil {
+				t.Fatalf("expected fallback (accept == nil) for %v", fallbackSchema)
+			}
+		}
+	})
+}
