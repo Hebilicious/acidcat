@@ -1,0 +1,210 @@
+--- a/capnp/rpc/answer.go
++++ b/capnp/rpc/answer.go
+@@ -33,0 +34 @@
++	method  capnp.Method
+@@ -154,2 +154,0 @@
+-//
+-// This also sets ans.promise to a new promise, wrapping pcall.
+@@ -159 +158 @@
+-		ans.promise = capnp.NewPromise(m, pcall, nil)
++		ans.method = m
+--- a/capnp/rpc/question.go
++++ b/capnp/rpc/question.go
+@@ -18,2 +18,3 @@
+-	p       *capnp.Promise
+-	release capnp.ReleaseFunc // written before resolving p
++	delivery func(error)
++	p        *capnp.Promise
++	release  capnp.ReleaseFunc // written before resolving p
+@@ -59,0 +61,5 @@
++	c.track(q)
++	return q
++}
++
++func (c *lockedConn) track(q *question) {
+@@ -65 +70,0 @@
+-	return q
+@@ -273,0 +279,4 @@
++	if q != nil && q.delivery != nil {
++		q.delivery(err)
++		return
++	}
+--- a/capnp/rpc/rpc.go
++++ b/capnp/rpc/rpc.go
+@@ -589,5 +589,11 @@
+-		// We delegate actual IO to a separate goroutine, so that we
+-		// can always respond to context cancellation.
+-		incoming := make(chan incomingMessage)
+-		go c.reader(ctx, incoming)
+-
++		var incoming chan incomingMessage
++		var interrupt func()
++		if t, ok := c.transport.(interface{ InterruptRead() func() }); ok {
++			interrupt = t.InterruptRead()
++		}
++		if interrupt != nil {
++			go func() { <-ctx.Done(); interrupt() }()
++		} else {
++			incoming = make(chan incomingMessage)
++			go c.reader(ctx, incoming)
++		}
+@@ -596,5 +602,21 @@
+-			select {
+-			case inMsg := <-incoming:
+-				// reader error?
+-				if inMsg.err != nil {
+-					return fmt.Errorf("reader: %w", inMsg.err)
++			if incoming == nil {
++				var err error
++				if ctx.Err() != nil {
++					return nil
++				}
++				in, err = c.transport.RecvMessage()
++				if err != nil {
++					if ctx.Err() != nil {
++						return nil
++					}
++					return fmt.Errorf("reader: %w", err)
++				}
++			} else {
++				select {
++				case inMsg := <-incoming:
++					if inMsg.err != nil {
++						return fmt.Errorf("reader: %w", inMsg.err)
++					}
++					in = inMsg.IncomingMessage
++				case <-ctx.Done():
++					return nil
+@@ -602,4 +623,0 @@
+-				in = inMsg.IncomingMessage
+-
+-			case <-ctx.Done():
+-				return nil
+@@ -607 +624,0 @@
+-
+@@ -1183,0 +1201,25 @@
++		if q.delivery != nil {
++			dq.Defer(in.Release)
++			dq.Defer(func() { q.delivery(pr.err) })
++			if ret.NoFinishNeeded() && pr.err == nil && ret.Message().CapTable().Len() == 0 {
++				c.lk.questionID.remove(qid)
++			} else {
++				c.sendMessage(ctx, func(m rpccp.Message) error {
++					f, e := m.NewFinish()
++					if e == nil {
++						f.SetQuestionId(uint32(qid))
++						f.SetReleaseResultCaps(false)
++					}
++					return e
++				}, func(err error) {
++					if err == nil {
++						c.lk.Lock()
++						c.lk.questionID.remove(qid)
++						c.lk.Unlock()
++					} else {
++						c.er.ReportError(err)
++					}
++				})
++			}
++			return nil
++		}
+@@ -1487,2 +1529,4 @@
+-	if ans.promise != nil {
+-		// Still unresolved.
++	if ans.pcall != nil {
++		if ans.promise == nil {
++			ans.promise = capnp.NewPromise(ans.method, ans.pcall, nil)
++		}
+--- a/capnp/answerqueue.go
++++ b/capnp/answerqueue.go
+@@ -86,0 +87,8 @@
++	if len(q) == 0 {
++		aq.bases = []base{{ready: closedSignal, recv: func(ctx context.Context, ops []PipelineOp, r Recv) PipelineCaller {
++			return ImmediateAnswer(aq.method, ptr).PipelineRecv(ctx, ops, r)
++		}}}
++		close(aq.draining)
++		aq.mu.Unlock()
++		return
++	}
+--- a/capnp/capability.go
++++ b/capnp/capability.go
+@@ -434,0 +435,11 @@
++	if ctx.Done() == nil {
++		h, _, _ := c.startCall()
++		if h != nil {
++			defer h.Release()
++			if stream, ok := h.Value().ClientHook.(interface {
++				SendDelivery(Send, flowcontrol.FlowLimiter, func(error)) bool
++			}); ok && stream.SendDelivery(s, c.GetFlowLimiter(), c.completeDelivery) {
++				return nil
++			}
++		}
++	}
+@@ -437,3 +447,0 @@
+-		defer c.state.With(func(c *clientState) {
+-			c.stream.wg.Done()
+-		})
+@@ -442,5 +450 @@
+-		if err != nil {
+-			c.state.With(func(c *clientState) {
+-				c.stream.err = err
+-			})
+-		}
++		c.completeDelivery(err)
+@@ -448,0 +453,9 @@
++}
++
++func (c Client) completeDelivery(err error) {
++	c.state.With(func(st *clientState) {
++		if err != nil {
++			st.stream.err = err
++		}
++		st.stream.wg.Done()
++	})
+--- a/capnp/codec.go
++++ b/capnp/codec.go
+@@ -83,0 +84,6 @@
++	if hdr.maxSegment() == 0 {
++		a := SingleSegment(nil).(*SingleSegmentArena)
++		a.seg.data = buf
++		msg, _, err := NewMessage(a)
++		return msg, err
++	}
+--- a/packages/core-go/capnpapi/client.go
++++ b/packages/core-go/capnpapi/client.go
+@@ -364,3 +364,3 @@
+-	eventID, _ := occ.EventIdBytes()
+-	name, _ := occ.NameBytes()
+-	ts, _ := occ.TimestampBytes()
++	eventID, _ := capnp.Struct(occ).ReadTextBytes(0)
++	name, _ := capnp.Struct(occ).ReadTextBytes(1)
++	ts, _ := capnp.Struct(occ).ReadTextBytes(2)
+@@ -371 +371 @@
+-			p, err := capnp.Struct(occ).Ptr(uint16(m.data.Offset))
++			p, err := capnp.Struct(occ).ReadStruct(uint16(m.data.Offset))
+@@ -377 +377 @@
+-			if err := s.codec.read(p.Struct(), v.Elem(), block); err != nil {
++			if err := s.codec.read(p, v.Elem(), block); err != nil {
+@@ -396 +396 @@
+-	cursor, _ := occ.CursorBytes()
++	cursor, _ := capnp.Struct(occ).ReadTextBytes(4)
+--- a/packages/core-go/capnpapi/server.go
++++ b/packages/core-go/capnpapi/server.go
+@@ -735,0 +736,2 @@
++func (eventLimiter) DeliveryWindow() {}
++
+--- a/packages/core-go/capnpapi/transport.go
++++ b/packages/core-go/capnpapi/transport.go
+@@ -486,0 +487,12 @@
++
++func (t groupedTransport) InterruptRead() func() {
++	conn, ok := t.stream.rwc.(net.Conn)
++	if !ok {
++		return nil
++	}
++	return func() {
++		if err := conn.SetReadDeadline(time.Now()); err != nil {
++			conn.Close()
++		}
++	}
++}
