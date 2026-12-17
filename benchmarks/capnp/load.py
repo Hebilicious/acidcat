@@ -77,7 +77,7 @@ def summarize(path):
               "heap_B", "allocs", "lo_B"]
     print("| Case | Client | Ops/s | p50 | p95 | p99 | p99.9 | CPU µs | Heap B | Allocs | TCP/IP B |")
     print("| --- | --- |" + " ---: |" * len(fields))
-    controls = [name + variant for name in ("Parent", "Reader", "Ack", "Delivery")
+    controls = [name + variant for name in ("Parent", "Reader", "Ack", "Delivery", "BaseDelivery")
                 for variant in ("", "Zstd", "Typed", "TypedZstd")]
     for name in CASES:
         for client in (*controls, *COMPRESSION_CLIENTS, *TYPED_CLIENTS):
@@ -94,6 +94,7 @@ def main():
     parser.add_argument("--compression", action="store_true")
     parser.add_argument("--parent", type=Path)
     parser.add_argument("--delivery", type=Path, help="test binary with the experimental delivery path")
+    parser.add_argument("--base-delivery", type=Path, help="parent binary with the same experimental delivery patch")
     parser.add_argument("--acks", type=Path, help="test binary with experimental stream acknowledgements")
     parser.add_argument("--reader", type=Path, help="test binary with the experimental text reader")
     parser.add_argument("--typed-parent", action="store_true", help="include typed streams from a parent with SubscribeAs")
@@ -132,7 +133,8 @@ def main():
                 clients.extend(TYPED_CLIENTS if args.compression else ["GateTyped"])
                 if args.typed_parent:
                     clients.append("ParentTypedZstd" if args.compression else "ParentTyped")
-            variants = (("Reader", args.reader), ("Ack", args.acks), ("Delivery", args.delivery))
+            variants = (("Reader", args.reader), ("Ack", args.acks), ("Delivery", args.delivery),
+                        ("BaseDelivery", args.base_delivery))
             for prefix, path in variants:
                 if path:
                     mode = "Typed" if "Batch" in CASES[name][4] else ""

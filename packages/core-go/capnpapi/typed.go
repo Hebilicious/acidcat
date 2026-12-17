@@ -295,11 +295,19 @@ func (s *clientEventSink) occurrences(_ context.Context, c *server.Call) error {
 		return errors.New("invalid occurrence batch size")
 	}
 	block := listText{size: items.Len() * 64}
+	var batch reflect.Value
+	if s.codec != nil {
+		batch = reflect.MakeSlice(reflect.SliceOf(s.payload), items.Len(), items.Len())
+	}
+	var decoded [facts.CapnpMaxBatchSize]acidcat.Occurrence
 	for i := range items.Len() {
-		if err := s.deliver(proto.Occurrence(items.Struct(i)), &block); err != nil {
+		if err := s.decode(proto.Occurrence(items.Struct(i)), &block, batch, i, &decoded[i]); err != nil {
+			s.publish(decoded[:i])
+			s.finish(err)
 			return err
 		}
 	}
+	s.publish(decoded[:items.Len()])
 	return nil
 }
 
@@ -366,6 +374,14 @@ func (m *boundMethod) occurrenceList(seg *capnp.Segment, items []acidcat.Occurre
 	return list, nil
 }
 
+func (m *boundMethod) payloadCodec(data any) (*recordCodec, reflect.Value) {
+	v := reflect.Indirect(reflect.ValueOf(data))
+	if !v.IsValid() {
+		return nil, v
+	}
+	return m.codec(m.data.Type, v.Type()), v
+}
+
 func (m *boundMethod) supportsPayload(t reflect.Type) bool {
 	codec := m.codec(m.data.Type, t)
 	if codec == nil {
@@ -411,8 +427,7 @@ func (m *boundMethod) flatBatchFits(items []acidcat.Occurrence, limit uint64) bo
 				}
 			}
 		} else {
-			v := reflect.ValueOf(occ.Data)
-			codec := m.codec(m.data.Type, reflect.TypeOf(occ.Data))
+			codec, v := m.payloadCodec(occ.Data)
 			if codec == nil {
 				return false
 			}

@@ -190,7 +190,7 @@
 +	cursor, _ := capnp.Struct(occ).ReadTextBytes(4)
 --- a/packages/core-go/capnpapi/server.go
 +++ b/packages/core-go/capnpapi/server.go
-@@ -735,0 +736,2 @@
+@@ -734,0 +735,2 @@
 +func (eventLimiter) DeliveryWindow() {}
 +
 --- a/packages/core-go/capnpapi/transport.go

@@ -1187,9 +1187,6 @@ func snapshotPayload[P any]() func(P) (any, error) {
 		}
 	}
 	return func(value P) (any, error) {
-		if len(pointers) == 0 {
-			return value, nil
-		}
 		v := reflect.ValueOf(&value).Elem()
 		for _, i := range pointers {
 			f := v.Field(i)
@@ -1199,6 +1196,6 @@ func snapshotPayload[P any]() func(P) (any, error) {
 				f.Set(ptr)
 			}
 		}
-		return value, nil
+		return &value, nil
 	}
 }

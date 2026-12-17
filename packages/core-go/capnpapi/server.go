@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -1600,8 +1599,8 @@ func writeOccurrence(dst proto.Occurrence, occ acidcat.Occurrence, m *boundMetho
 	}
 	dst.SetTruncated(occ.Truncated)
 	if m != nil {
-		if codec := m.codec(m.data.Type, reflect.TypeOf(occ.Data)); codec != nil {
-			return codec.writePointer(capnp.Struct(dst), uint16(m.data.Offset), reflect.ValueOf(occ.Data))
+		if codec, v := m.payloadCodec(occ.Data); codec != nil {
+			return codec.writePointer(capnp.Struct(dst), uint16(m.data.Offset), v)
 		}
 		return m.writeField(capnp.Struct(dst), m.data, occ.Data)
 	}
