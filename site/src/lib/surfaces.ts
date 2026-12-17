@@ -67,7 +67,7 @@ export const surfaces: readonly Surface[] = [
     output: 'startCall("aircon.power.set", input)',
     name: "Cap'n Proto",
     who: "RPC clients",
-    text: "Gate authenticates generic and typed calls and lists calls that support a deadline in one RPC. Typed events use compact batches. A handle preserves final results after cancellation. TCP and Unix sockets support optional Zstandard with word prediction.",
+    text: "Gate authenticates generic and typed calls and lists calls that support a deadline in one RPC. Typed batches carry up to 128 events. A handle preserves final results after cancellation. TCP and Unix sockets support stateless or streaming Zstandard.",
     language: "typescript",
     code: 'call = session.startCall(\n  "aircon.power.set",\n  { on: true }\n)\noutcome = call.wait()',
     spec: "spec/surfaces/capnp.md",

@@ -85,6 +85,7 @@ pub struct ServeOptions {
     pub allowed_origins: Option<OriginFilter>,
     pub packed: bool,
     pub zstd: bool,
+    pub zstd_stream: bool,
 }
 
 impl Default for ServeOptions {
@@ -98,6 +99,7 @@ impl Default for ServeOptions {
             allowed_origins: None,
             packed: false,
             zstd: false,
+            zstd_stream: false,
         }
     }
 }
@@ -140,6 +142,7 @@ pub struct DialOptions {
     pub chunk_bytes: usize,
     pub packed: bool,
     pub zstd: bool,
+    pub zstd_stream: bool,
 }
 
 impl Default for DialOptions {
@@ -158,6 +161,7 @@ impl Default for DialOptions {
             chunk_bytes: capnp_facts::ATTACHMENT_CHUNK_BYTES_DEFAULT,
             packed: false,
             zstd: false,
+            zstd_stream: false,
         }
     }
 }
@@ -580,18 +584,20 @@ enum StreamFraming {
     Unpacked,
     Packed,
     Zstd,
+    ZstdStream,
 }
 
 impl StreamFraming {
-    fn resolve(packed: bool, zstd: bool, websocket: bool) -> io::Result<Self> {
-        match (packed, zstd, websocket) {
-            (false, true, false) => Ok(Self::Zstd),
-            (_, true, _) => Err(io::Error::new(
+    fn resolve(packed: bool, zstd: bool, streaming: bool, websocket: bool) -> io::Result<Self> {
+        match (packed, zstd, streaming, websocket) {
+            (false, false, true, false) => Ok(Self::ZstdStream),
+            (false, true, false, false) => Ok(Self::Zstd),
+            (_, true, _, _) | (_, _, true, _) => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Zstandard framing cannot be combined with packing or WebSocket.",
+                "Select one Zstandard mode on an unpacked TCP or Unix stream.",
             )),
-            (true, false, _) => Ok(Self::Packed),
-            (false, false, _) => Ok(Self::Unpacked),
+            (true, false, false, _) => Ok(Self::Packed),
+            (false, false, false, _) => Ok(Self::Unpacked),
         }
     }
 }
@@ -720,6 +726,103 @@ async fn read_zstd_stream<R: tokio::io::AsyncRead + Unpin>(
     }
 }
 
+const WINDOW_LOG: u32 = capnp_facts::ZSTD_STREAM_WINDOW_BYTES.ilog2();
+
+async fn decompress_stream<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut R,
+    output: &mpsc::Sender<io::Result<Vec<u8>>>,
+) -> io::Result<()> {
+    use tokio::io::AsyncReadExt;
+    use zstd::stream::raw::{DParameter, Decoder, Operation};
+    use zstd::zstd_safe::{FrameHeaderStatus, get_frame_header};
+
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid Zstandard stream.");
+    let mut input = [0u8; 8192];
+    let mut n = 0;
+    loop {
+        match get_frame_header(&input[..n]).map_err(|_| invalid())? {
+            FrameHeaderStatus::Incomplete { src_size } => {
+                reader.read_exact(&mut input[n..src_size]).await?;
+                n = src_size;
+            }
+            FrameHeaderStatus::Complete(h) => {
+                if input[..4] != [0x28, 0xb5, 0x2f, 0xfd]
+                    || h.dictID != 0
+                    || h.windowSize > capnp_facts::ZSTD_STREAM_WINDOW_BYTES as u64
+                {
+                    return Err(invalid());
+                }
+                break;
+            }
+        }
+    }
+    let mut decoder = Decoder::new()?;
+    decoder.set_parameter(DParameter::WindowLogMax(WINDOW_LOG))?;
+    let mut plain = [0u8; 8192];
+    loop {
+        let mut offset = 0;
+        loop {
+            let status = decoder.run_on_buffers(&input[offset..n], &mut plain)?;
+            offset += status.bytes_read;
+            if status.remaining == 0 && offset != n {
+                return Err(invalid());
+            }
+            if status.bytes_written != 0
+                && output
+                    .send(Ok(plain[..status.bytes_written].to_vec()))
+                    .await
+                    .is_err()
+            {
+                return Ok(());
+            }
+            if status.remaining == 0 {
+                return if reader.read(&mut input).await? == 0 {
+                    Ok(())
+                } else {
+                    Err(invalid())
+                };
+            }
+            if offset == n && status.bytes_written < plain.len() {
+                break;
+            }
+        }
+        n = reader.read(&mut input).await?;
+        if n == 0 {
+            return Ok(());
+        }
+    }
+}
+
+async fn compress_stream<W: tokio::io::AsyncWrite + Unpin>(
+    writer: &mut W,
+    frames: &mut mpsc::Receiver<Vec<u8>>,
+    max_bytes: usize,
+) -> io::Result<()> {
+    use std::io::Write;
+    use tokio::io::AsyncWriteExt;
+    use zstd::stream::raw::{CParameter, Encoder};
+
+    let mut encoder = Encoder::new(1)?;
+    encoder.set_parameter(CParameter::WindowLog(WINDOW_LOG))?;
+    let mut stream = zstd::stream::zio::Writer::new(Vec::new(), encoder);
+    while let Some(frame) = frames.recv().await {
+        if frame.len() > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Cap'n Proto message exceeds limit.",
+            ));
+        }
+        stream.write_all(&frame)?;
+        stream.flush()?;
+        writer.write_all(stream.writer()).await?;
+        writer.flush().await?;
+        stream.writer_mut().clear();
+    }
+    stream.finish()?;
+    writer.write_all(stream.writer()).await?;
+    writer.shutdown().await
+}
+
 fn split_stream_transport<S>(
     stream: S,
     limits: CapnpLimits,
@@ -735,7 +838,8 @@ where
         return (Box::pin(reader), Box::pin(writer));
     }
 
-    let capacity = if matches!(framing, StreamFraming::Zstd) {
+    let streaming = matches!(framing, StreamFraming::ZstdStream);
+    let capacity = if streaming || matches!(framing, StreamFraming::Zstd) {
         1
     } else {
         64
@@ -746,10 +850,16 @@ where
 
     tokio::spawn(async move {
         use tokio::io::AsyncReadExt;
-        if matches!(framing, StreamFraming::Zstd) {
+        if streaming || matches!(framing, StreamFraming::Zstd) {
             tokio::select! {
                 _ = in_tx.closed() => {}
-                result = read_zstd_stream(&mut rh, max_bytes, &in_tx) => {
+                result = async {
+                    if streaming {
+                        decompress_stream(&mut rh, &in_tx).await
+                    } else {
+                        read_zstd_stream(&mut rh, max_bytes, &in_tx).await
+                    }
+                } => {
                     if let Err(err) = result {
                         let _ = in_tx.send(Err(err)).await;
                     }
@@ -785,6 +895,10 @@ where
 
     tokio::spawn(async move {
         use tokio::io::AsyncWriteExt;
+        if streaming {
+            let _ = compress_stream(&mut wh, &mut out_rx, max_bytes).await;
+            return;
+        }
         let mut compressor = if matches!(framing, StreamFraming::Zstd) {
             let Ok(compressor) = zstd::bulk::Compressor::new(1) else {
                 return;
@@ -815,11 +929,17 @@ where
         let _ = wh.shutdown().await;
     });
 
+    let reader = ChannelAsyncRead {
+        rx: in_rx,
+        buf: io::Cursor::default(),
+    };
+    let reader: BoxedRead = if streaming {
+        Box::pin(BoundedCapnpReader::new(reader, max_bytes))
+    } else {
+        Box::pin(reader)
+    };
     (
-        Box::pin(ChannelAsyncRead {
-            rx: in_rx,
-            buf: io::Cursor::default(),
-        }),
+        reader,
         Box::pin(CapnpFrameWsWriter {
             tx: out_tx,
             buf: Vec::new(),
@@ -1147,7 +1267,7 @@ pub async fn serve<C: Send + Sync + 'static>(
     let limits = server.limits();
     let ws_mode = opts.websocket;
     let packed = opts.packed;
-    let framing = StreamFraming::resolve(packed, opts.zstd, ws_mode)?;
+    let framing = StreamFraming::resolve(packed, opts.zstd, opts.zstd_stream, ws_mode)?;
     let ws_path = opts.websocket_path.clone();
     let allowed_origins = opts.allowed_origins.clone();
     let tls_acceptor = opts.tls.clone().map(tokio_rustls::TlsAcceptor::from);
@@ -1269,7 +1389,12 @@ pub async fn serve<C: Send + Sync + 'static>(
 }
 
 pub async fn dial(opts: DialOptions) -> io::Result<Client> {
-    let framing = StreamFraming::resolve(opts.packed, opts.zstd, opts.websocket_url.is_some())?;
+    let framing = StreamFraming::resolve(
+        opts.packed,
+        opts.zstd,
+        opts.zstd_stream,
+        opts.websocket_url.is_some(),
+    )?;
     if let Some(ref ws_url) = opts.websocket_url {
         let parsed = url::Url::parse(ws_url)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;

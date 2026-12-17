@@ -39,6 +39,7 @@ Use `isAccess` to check the shape of an access expression. `accessScopes` visits
 | `ok`, `fail`, `callFailure`, `isCallFailure` | Make and test [outcomes](../../spec/invocation.md#outcomes). `fail` takes the whole failure: `fail({ _tag: "Offline", since })` |
 | `isJsonObject` | Tell whether a value is a JSON object: not `null` and not an array |
 | `CALL_FAILURE_KINDS`, `CallFailureError` | The call failure kinds, and the JavaScript error for one call failure |
+| `CAPNP_MAX_BATCH_SIZE`, `CAPNP_ZSTD_STREAM_WINDOW_BYTES` | Maximum number of typed occurrences per delivery and maximum window in bytes for [streaming Zstandard](../../spec/surfaces/capnp.md#connection-scoped-streaming-zstandard) |
 | `CAPNP_MIN_TIMESTAMP_MS`, `CAPNP_MAX_TIMESTAMP_MS` | The first and last milliseconds that a [typed Cap'n Proto occurrence](../../spec/surfaces/capnp.md#typed-occurrences) can carry in `timestampMs` |
 | `AVAILABLE`, `unavailable` | Make [availability](../../spec/invocation.md#availability) values |
 | `targetCatalog`, `bundle`, `webMcpOutputSchema` | A target's [catalog](../../spec/catalog.md#the-catalog-of-a-target), a schema together with its shared types, and a capability's bundled WebMCP `outputSchema` for its outcome envelope ([Tools](../../spec/surfaces/webmcp.md#tools)) |

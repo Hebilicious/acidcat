@@ -300,21 +300,21 @@ test("aircon serve enforces per-capability auth (401/403) and rate-limit (429) w
   await assertMixedVisibilityAuthAndRateLimit(context, [process.execPath, program]);
 });
 
-for (const [bindings, denied, zstd] of [[undefined, false, false], [airconBindings, false, false], [airconBindings, true, false], [airconBindings, false, true]] as const) {
-  test(`aircon serves the api target over ${bindings ? "typed" : "generic"}${denied ? " denied" : ""}${zstd ? " Zstandard" : ""} Cap'n Proto with state and status.changed events`, async () => {
+for (const [bindings, denied, zstd, zstdStream] of [[undefined, false, false], [airconBindings, false, false], [airconBindings, true, false], [airconBindings, false, true], [airconBindings, false, false, true]] as const) {
+  test(`aircon serves the api target over ${bindings ? "typed" : "generic"}${denied ? " denied" : ""}${zstd ? " Zstandard" : zstdStream ? " streaming Zstandard" : ""} Cap'n Proto with state and status.changed events`, async () => {
     const unit = new Unit();
     unit.adminToken = "admin";
     const probe = probeAccess(resolveScopes.admin);
     const app = { ...aircon, resolveScopes: probe.resolveScopes, guards: { ...aircon.guards, ...probe.guards } };
     const served = await serveCapnp(app, {
       target: "api",
-      bindings, zstd, mode: "gate",
+      bindings, zstd, zstdStream, mode: "gate",
       createContext: (request) => ({ unit, role: bearerToken(request) }),
       hostname: "127.0.0.1",
       port: 0,
     });
     try {
-      const client = await connectCapnp({ host: "127.0.0.1", port: served.port ?? 0, bindings, zstd, mode: "gate", bearerToken: denied ? "" : "admin" });
+      const client = await connectCapnp({ host: "127.0.0.1", port: served.port ?? 0, bindings, zstd, zstdStream, mode: "gate", bearerToken: denied ? "" : "admin" });
       try {
         probe.check(0);
           if (denied) {

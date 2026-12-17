@@ -961,11 +961,12 @@ mod tests {
             "api",
         )
         .expect("generated bindings");
-        for (bindings, denied, zstd) in [
-            (None, false, false),
-            (Some(bindings.clone()), false, false),
-            (Some(bindings.clone()), false, true),
-            (Some(bindings), true, false),
+        for (bindings, denied, zstd, zstd_stream) in [
+            (None, false, false, false),
+            (Some(bindings.clone()), false, false, false),
+            (Some(bindings.clone()), false, true, false),
+            (Some(bindings.clone()), false, false, true),
+            (Some(bindings), true, false, false),
         ] {
             let unit = Unit::default();
             let resolutions = Arc::new(AtomicUsize::new(0));
@@ -1008,6 +1009,7 @@ mod tests {
                 srv,
                 ServeOptions {
                     zstd,
+                    zstd_stream,
                     ..Default::default()
                 },
             )
@@ -1017,6 +1019,7 @@ mod tests {
                 address: Some(served.address.clone()),
                 bindings,
                 zstd,
+                zstd_stream,
                 bearer_token: if denied { "" } else { "admin" }.into(),
                 ..Default::default()
             })

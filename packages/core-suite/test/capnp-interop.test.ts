@@ -9,13 +9,13 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { zstdCompressSync } from "node:zlib";
+import { constants, zstdCompressSync } from "node:zlib";
 
 import { parseCapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import type { CapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import { CapnpClient } from "@acid-cat/shared-ts/capnp/client";
 import { connectCapnpTransportNode, streamCapnpTransport } from "@acid-cat/shared-ts/capnp/node-transport";
-import { CAPNP_MAX_MESSAGE_BYTES_DEFAULT, CAPNP_ZSTD_DELTA_FLAG, CAPNP_ZSTD_HEADER_BYTES, isCallFailure, isJsonObject } from "@acid-cat/spec-ts";
+import { CAPNP_MAX_MESSAGE_BYTES_DEFAULT, CAPNP_ZSTD_DELTA_FLAG, CAPNP_ZSTD_HEADER_BYTES, CAPNP_ZSTD_STREAM_WINDOW_BYTES, isCallFailure, isJsonObject } from "@acid-cat/spec-ts";
 import { Effect, Exit, Layer, Scope } from "effect";
 
 import { EVEN_FILTER, isEven, pageItems, until } from "../../cli/src/conform/check.ts";
@@ -29,6 +29,7 @@ import { options as tsFixtureOptions } from "../../core-ts/test/fixture.ts";
 import { fixture as tsFixture } from "../../core-ts/test/fixture-skills.ts";
 
 const execFileAsync = promisify(execFile);
+const UNIX_BATCH_LIMIT = 17;
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 async function runBinary(bin: string, args: readonly string[], cwd?: string): Promise<string> {
@@ -76,14 +77,45 @@ interface Target {
   readonly token: string;
   readonly packed?: boolean;
   readonly zstd?: boolean;
+  readonly zstdStream?: boolean;
   readonly typed?: boolean;
+  readonly queueBurst?: boolean;
 }
 
 async function probeZstdFrames(target: Target, bindings: CapnpBindings): Promise<void> {
   const url = new URL(target.endpoint);
   const address = { host: url.hostname, port: Number(url.port) };
+  async function rejectWire(name: string, bytes: Buffer) {
+    await new Promise<void>((resolveClose, reject) => {
+      const peer = connect(address);
+      peer.once("error", (err) => {
+        if (!("code" in err && err.code === "ECONNRESET")) reject(err);
+      });
+      peer.once("close", () => resolveClose());
+      peer.setTimeout(2000, () => peer.destroy(new Error(`${target.label} accepted ${name}`)));
+      peer.resume();
+      peer.write(bytes);
+    });
+  }
+  if (target.zstdStream) {
+    const magic = Buffer.of(0x28, 0xb5, 0x2f, 0xfd);
+    const empty = zstdCompressSync(Buffer.alloc(0));
+    const header = Buffer.alloc(8);
+    header.writeUInt32LE(CAPNP_MAX_MESSAGE_BYTES_DEFAULT / 8, 4);
+    const bomb = Buffer.alloc(CAPNP_MAX_MESSAGE_BYTES_DEFAULT + 8);
+    header.copy(bomb);
+    const params = { [constants.ZSTD_c_windowLog]: Math.log2(CAPNP_ZSTD_STREAM_WINDOW_BYTES) };
+    await rejectWire("large window", Buffer.concat([magic, Buffer.of(0, 0x31)]));
+    await rejectWire("large single segment", Buffer.concat([magic, Buffer.of(0xa0, 1, 0, 1, 0)]));
+    await rejectWire("dictionary", Buffer.concat([magic, Buffer.of(1, 0x30, 1)]));
+    await rejectWire("skippable frame", Buffer.of(0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0));
+    await rejectWire("second frame", Buffer.concat([empty, empty]));
+    await rejectWire("trailing bytes", Buffer.concat([empty, Buffer.of(1)]));
+    await rejectWire("oversized segment", zstdCompressSync(header));
+    await rejectWire("compressed oversized message", zstdCompressSync(bomb, { params }));
+  }
   const socket = connect(address);
-  const transport = streamCapnpTransport(socket, undefined, false, true);
+  const transport = streamCapnpTransport(socket, undefined, false, target.zstd, target.zstdStream);
   const setup: Buffer[] = [];
   const client = new CapnpClient({
     ...transport,
@@ -103,6 +135,7 @@ async function probeZstdFrames(target: Target, bindings: CapnpBindings): Promise
     await client.close();
   }
 
+  if (target.zstdStream) return;
   const [bootstrap, auth] = setup;
   assert.ok(bootstrap && auth);
   const compressed = zstdCompressSync(bootstrap);
@@ -127,28 +160,19 @@ async function probeZstdFrames(target: Target, bindings: CapnpBindings): Promise
     const header = Buffer.alloc(CAPNP_ZSTD_HEADER_BYTES);
     header.writeUInt32LE(length);
     header.writeUInt32LE(plain, 4);
-    await new Promise<void>((resolveClose, reject) => {
-      const peer = connect(address);
-      peer.once("error", (err) => {
-        if (!("code" in err && err.code === "ECONNRESET")) reject(err);
-      });
-      peer.once("close", () => resolveClose());
-      peer.setTimeout(2000, () => peer.destroy(new Error(`${target.label} accepted ${name}`)));
-      peer.resume();
-      peer.write(Buffer.concat([header, body]));
-    });
+    await rejectWire(name, Buffer.concat([header, body]));
   }
 }
 
-async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd = false }: Target, bindings?: CapnpBindings): Promise<void> {
+async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd = false, zstdStream = false, queueBurst = false }: Target, bindings?: CapnpBindings): Promise<void> {
   const connectOpts = endpoint.startsWith("ws://") || endpoint.startsWith("wss://")
     ? { websocketUrl: endpoint, packed }
     : endpoint.startsWith("unix://")
-      ? { unixPath: endpoint.slice("unix://".length), packed, zstd }
+      ? { unixPath: endpoint.slice("unix://".length), packed, zstd, zstdStream }
       : (() => {
           const bare = endpoint.replace(/^capnp:\/\//u, "");
           const idx = bare.lastIndexOf(":");
-          return { host: bare.slice(0, idx), port: Number(bare.slice(idx + 1)), packed, zstd };
+          return { host: bare.slice(0, idx), port: Number(bare.slice(idx + 1)), packed, zstd, zstdStream };
         })();
 
   if (bindings && mode === "gate") {
@@ -179,7 +203,10 @@ async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd =
     });
 
     const ticks = bindings ? { count: 100, gap: 33 } : { count: 3 };
-    const sub = await client.subscribe("fixture.ticks", ticks, {});
+    let largest = 0;
+    const sub = await client.subscribe("fixture.ticks", ticks, {}, undefined, {
+      beforeAck: (_, size) => { largest = Math.max(largest, size); },
+    });
     assert.ok(sub.ok, "TS client subscribe failed");
     let count = 0;
     for await (const occ of sub.stream) {
@@ -192,6 +219,7 @@ async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd =
       assert.equal(occ.truncated ?? false, count === ticks.gap);
     }
     assert.equal(count, ticks.count);
+    if (zstdStream && endpoint.startsWith("unix://")) assert.ok(largest > 0 && largest <= UNIX_BATCH_LIMIT, `received ${largest} items with batchLimit ${UNIX_BATCH_LIMIT}`);
     if (bindings !== undefined) {
       assert.partialDeepStrictEqual(await client.invoke("fixture.refuse", {}), { ok: false, error: { _tag: "Refused" } });
       assert.partialDeepStrictEqual(await client.invoke("fixture.pages", { count: 25, limit: 0 }), { kind: "invalid-input" });
@@ -204,7 +232,13 @@ async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd =
       if (mode === "gate") {
         assert.deepEqual(await client.authenticate(), { refused: false });
         assert.partialDeepStrictEqual(await client.invoke("fixture.hold", { key }, AbortSignal.timeout(100)), { kind: "cancelled" });
-        const watch = await client.subscribe("fixture.watch", { key });
+        const release = queueBurst ? Promise.withResolvers<void>() : undefined;
+        const watch = await client.subscribe("fixture.watch", { key }, {}, undefined, {
+          beforeAck: (_, size) => {
+            largest = Math.max(largest, size);
+            return release?.promise;
+          },
+        });
         assert.ok(watch.ok);
         const watching = (present: boolean) => until(
           "typed subscription registration", () => client.invoke("fixture.watching", {}),
@@ -214,10 +248,26 @@ async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd =
         );
         await watching(true);
         assert.deepEqual(await client.invoke("fixture.signal", { key, value: "ready" }), { ok: true, value: { delivered: 1 } });
-        const next = await watch.stream[Symbol.asyncIterator]().next();
+        const iterator = watch.stream[Symbol.asyncIterator]();
+        const next = await iterator.next();
         assert.ok(!next.done);
         assert.equal(next.value.name, "fixture.watch");
         assert.equal(next.value.cursor, undefined);
+        const queued = zstdStream && !endpoint.startsWith("unix://") ? 160 : 0;
+        try {
+          for (let i = 0; i < queued; i++) {
+            assert.deepEqual(await client.invoke("fixture.signal", { key, value: String(i) }), { ok: true, value: { delivered: 1 } });
+          }
+        } finally {
+          release?.resolve();
+        }
+        for (let i = 0; i < queued; i++) {
+          const item = await iterator.next();
+          assert.ok(!item.done);
+          assert.deepEqual(item.value.data, { key, value: String(i) });
+          assert.equal(item.value.truncated ?? false, false);
+        }
+        if (queueBurst) assert.equal(largest, 128);
         await watch.cancel();
         await watching(false);
       }
@@ -255,8 +305,8 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
     const typedOptions = { mode: "direct", target: "api", hostname: "127.0.0.1", port: 0, bindings } as const;
     const tsTyped = await serveCapnp(tsFixture, { ...tsFixtureOptions(), ...typedOptions });
     const tsCtx = tsFixtureOptions();
-    const serveTsGate = (zstd: boolean, unixPath?: string) => serveCapnp(tsFixture, {
-      zstd, unixPath,
+    const serveTsGate = (zstd: boolean, unixPath?: string, zstdStream = false) => serveCapnp(tsFixture, {
+      zstd, unixPath, zstdStream, batchLimit: zstdStream && unixPath ? UNIX_BATCH_LIMIT : undefined,
       toJsonSchema: tsCtx.toJsonSchema,
       target: "api",
       mode: "gate", bindings,
@@ -307,9 +357,9 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
         return sharedEffectLayer;
       }),
     );
-    const serveEffectGate = (zstd: boolean) => Effect.runPromise(
+    const serveEffectGate = (zstd: boolean, unixPath?: string, zstdStream = false) => Effect.runPromise(
       NodeCapnp.serve(effectFixture, gateEffectLayer, {
-        zstd,
+        zstd, unixPath, zstdStream, batchLimit: zstdStream && unixPath ? UNIX_BATCH_LIMIT : undefined,
         target: "api",
         mode: "gate", bindings,
         services: "per-request",
@@ -336,6 +386,22 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
     );
     const typedArgs = ["serve-capnp", "--direct", "--bindings", bindingPath];
     const zstdArgs = ["serve-capnp", "--bindings", bindingPath, "--zstd"];
+    for (const binary of [goBin, rustBin]) {
+      for (const flag of ["--zstd", "--packed", "--ws"]) {
+        await assert.rejects(startFixtureServer(binary, ["serve-capnp", "--zstd-stream", flag]), /Zstandard/u);
+        const endpoint = flag === "--ws" ? "ws://localhost" : "capnp://localhost:0";
+        await assert.rejects(runBinary(binary, ["capnp-probe", endpoint, "gate", "", "--zstd-stream", flag]), /Zstandard/u);
+      }
+    }
+    const streamArgs = ["serve-capnp", "--bindings", bindingPath, "--zstd-stream"];
+    const tsStream = await serveTsGate(false, undefined, true);
+    const tsStreamUnix = await serveTsGate(false, join(workDir, "ts-stream.sock"), true);
+    const effectStream = await serveEffectGate(false, undefined, true);
+    const effectStreamUnix = await serveEffectGate(false, join(workDir, "effect-stream.sock"), true);
+    const goStream = await startFixtureServer(goBin, streamArgs);
+    const rustStream = await startFixtureServer(rustBin, streamArgs);
+    const goStreamUnix = await startFixtureServer(goBin, [...streamArgs, "--batch-limit", String(UNIX_BATCH_LIMIT), "--unix", join(workDir, "go-stream.sock")]);
+    const rustStreamUnix = await startFixtureServer(rustBin, [...streamArgs, "--batch-limit", String(UNIX_BATCH_LIMIT), "--unix", join(workDir, "rust-stream.sock")]);
     const goZstd = await startFixtureServer(goBin, zstdArgs);
     const rustZstd = await startFixtureServer(rustBin, zstdArgs);
     const goTyped = await startFixtureServer(goBin, typedArgs);
@@ -354,7 +420,17 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
 
     try {
       const compressed = { mode: "gate", token: "conform-token", typed: true, zstd: true } as const;
+      const streaming = { mode: "gate", token: "conform-token", typed: true, zstdStream: true } as const;
+      const directStream = { ...streaming, mode: "direct", token: "" } as const;
       const targets: readonly Target[] = [
+        { label: "core-ts TCP+Gate+ZstdStream", endpoint: tsStream.address, queueBurst: true, ...streaming },
+        { label: "core-ts Unix+Gate+ZstdStream", endpoint: tsStreamUnix.address, ...streaming },
+        { label: "core-effect TCP+Gate+ZstdStream", endpoint: effectStream.address, queueBurst: true, ...streaming },
+        { label: "core-effect Unix+Gate+ZstdStream", endpoint: effectStreamUnix.address, ...streaming },
+        { label: "core-go TCP+Gate+ZstdStream", endpoint: goStream.endpoint, ...streaming },
+        { label: "core-go Unix+Direct+ZstdStream", endpoint: goStreamUnix.endpoint, ...directStream },
+        { label: "core-rust TCP+Gate+ZstdStream", endpoint: rustStream.endpoint, ...streaming },
+        { label: "core-rust Unix+Direct+ZstdStream", endpoint: rustStreamUnix.endpoint, ...directStream },
         { label: "core-ts TCP+Gate+Zstd", endpoint: tsZstd.address, ...compressed },
         { label: "core-ts Unix+Gate+Zstd", endpoint: tsUnixZstd.address, ...compressed },
         { label: "core-effect TCP+Gate+Zstd", endpoint: effectZstd.address, ...compressed },
@@ -385,8 +461,8 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
       const gates = targets.filter((target) => target.mode === "gate" && !target.packed && !target.typed);
       for (const target of [...targets, ...gates.map((gate) => ({ ...gate, typed: true }))]) {
         const extra = target.typed ? ["--bindings", bindingPath] : target.packed === true ? ["--packed"] : [];
-        if (target.zstd) {
-          extra.push("--zstd");
+        if (target.zstd || target.zstdStream) {
+          extra.push(target.zstdStream ? "--zstd-stream" : "--zstd");
           if (target.endpoint.startsWith("capnp://")) await probeZstdFrames(target, bindings);
         }
         await probeWithTsClient(target, target.typed ? bindings : undefined);
@@ -397,6 +473,12 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
       }
     } finally {
       await Promise.all([
+        tsStream.close(),
+        tsStreamUnix.close(),
+        goStream.stop(),
+        goStreamUnix.stop(),
+        rustStream.stop(),
+        rustStreamUnix.stop(),
         tsTyped.close(),
         goTyped.stop(),
         rustTyped.stop(),

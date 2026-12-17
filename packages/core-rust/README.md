@@ -580,7 +580,7 @@ The default protocol serves any target through the [fixed schema](../../schemas/
 acid-cat generate aircon.acidcat.json --capnp --out aircon.capnp --bindings aircon.bindings.json
 ```
 
-Pass the generated JSON to each peer. For example, use `include_str!("aircon.bindings.json")` if the file is next to the Rust source. The target selects its service, such as `ApiService` for `api`. For Gate, set `ServerOptions.authenticate` and `DialOptions.bearer_token`. Cancel the token at the deadline and await the outcome. Use direct mode on a trusted connection. The typed service supports calls, cancellation, state reads and events. Use the fixed protocol for gate authentication, discovery, capability watches and attachments. Both protocols preserve a negative verdict in the result of `wait`. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `start_call` to request a handle. A subscription can receive up to 32 queued events per delivery. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
+Pass the generated JSON to each peer. For example, use `include_str!("aircon.bindings.json")` if the file is next to the Rust source. The target selects its service, such as `ApiService` for `api`. For Gate, set `ServerOptions.authenticate` and `DialOptions.bearer_token`. Cancel the token at the deadline and await the outcome. Use direct mode on a trusted connection. The typed service supports calls, cancellation, state reads and events. Use the fixed protocol for gate authentication, discovery, capability watches and attachments. Both protocols preserve a negative verdict in the result of `wait`. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `start_call` to request a handle. Set `batch_limit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
 
 ```rust
 use std::sync::Arc;
@@ -618,7 +618,7 @@ async fn read_status<C: Send + Sync + 'static>(
 
 Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
 
-Set `zstd: true` on both peers to enable Zstandard on TCP, TLS or Unix sockets. Large messages use word prediction before compression. Leave packed framing off. WebSocket does not support this mode. See [framing and limits](../../spec/surfaces/capnp.md#zstandard-framing).
+On TCP, TLS or Unix sockets, set the same Zstandard option on both peers. Use `zstd: true` for stateless compression with word prediction on large messages. Use `zstd_stream: true` for streaming compression with a 64 KiB window in each direction. Select only one mode. Leave packing off. WebSocket supports neither mode. Avoid streaming compression when secrets and untrusted input share a connection. See [framing and limits](../../spec/surfaces/capnp.md#zstandard-framing).
 
 ## Attachments
 

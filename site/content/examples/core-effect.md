@@ -33,7 +33,7 @@ See [Serve with the Effect core](/docs/guides/serve-with-core-effect/).
 
 The Cap'n Proto tests also use the generated `ApiService` through Gate. Import the generated JSON and pass `{ bindings, mode: "gate", target: "api" }` to the server and client.
 
-The TCP tests also exercise Zstandard with `zstd: true` on the listener and client. Large messages use word prediction with Zstandard. The command uses unpacked framing by default.
+The TCP tests select the same mode on the listener and client. They use `zstd: true` for stateless Zstandard and `zstdStream: true` for streaming Zstandard. The command uses unpacked framing by default.
 
 ## HTTP client credential refresh
 

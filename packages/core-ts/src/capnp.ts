@@ -54,6 +54,7 @@ export type CapnpOptions<Context> = ContextOption<Context> & {
   readonly mode?: "gate" | "direct" | undefined;
   readonly limits?: CapnpLimits | undefined;
   readonly bufferLimit?: number | undefined;
+  readonly batchLimit?: number | undefined;
   readonly authTimeoutMs?: number | undefined;
   readonly attachmentChunkBytes?: number | undefined;
   readonly closing?: AbortSignal | undefined;
@@ -174,6 +175,7 @@ export function capnpServerOptions<Context>(
     mode,
     service: bindService(options, app.capabilities),
     limits: options.limits,
+    batchLimit: options.batchLimit,
     bufferLimit: options.bufferLimit,
     authTimeoutMs: options.authTimeoutMs,
     attachmentChunkBytes: options.attachmentChunkBytes,

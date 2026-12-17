@@ -60,6 +60,7 @@ type ServerOptions[C any] struct {
 	ReleaseContext  func(C)
 	Limits          Limits
 	BufferLimit     int
+	BatchLimit      int
 	AuthTimeout     time.Duration
 	DisableAuthTime bool
 	ChunkBytes      int
@@ -85,6 +86,9 @@ func NewServer[C any](app *acidcat.Application[C], options ServerOptions[C]) *Se
 	}
 	if options.Mode == "" {
 		options.Mode = ModeGate
+	}
+	if options.BatchLimit <= 0 || options.BatchLimit > facts.CapnpMaxBatchSize {
+		options.BatchLimit = facts.CapnpMaxBatchSize
 	}
 	if options.BufferLimit <= 0 {
 		options.BufferLimit = facts.CapnpEventBufferLimitDefault
@@ -817,7 +821,7 @@ func (h *sessionHandler[C]) subscribe(call proto.Session_subscribe, id string, i
 	subCtx, subCancel := context.WithCancel(context.Background())
 	batch := 1
 	if m != nil && m.Kind == "batch" {
-		batch = facts.CapnpMaxBatchSize
+		batch = h.server.options.BatchLimit
 	}
 	pump := newRingPump(&occurrencePool,
 		h.server.options.BufferLimit,

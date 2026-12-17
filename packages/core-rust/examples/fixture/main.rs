@@ -298,10 +298,14 @@ async fn main() {
             let mut ws_mode = false;
             let mut packed = false;
             let mut buffer_limit: Option<usize> = None;
+            let mut batch_limit = None;
             let mut idx = 1;
             while idx < args.len() {
                 if args[idx] == "--unix" && idx + 1 < args.len() {
                     unix_path = Some(std::path::PathBuf::from(&args[idx + 1]));
+                    idx += 2;
+                } else if args[idx] == "--batch-limit" && idx + 1 < args.len() {
+                    batch_limit = Some(args[idx + 1].parse().expect("batch-limit"));
                     idx += 2;
                 } else if args[idx] == "--buffer-limit" && idx + 1 < args.len() {
                     buffer_limit = Some(args[idx + 1].parse().expect("buffer-limit"));
@@ -348,6 +352,9 @@ async fn main() {
                 }),
                 ..Default::default()
             };
+            if let Some(limit) = batch_limit {
+                srv_opts.batch_limit = limit;
+            }
             if let Some(limit) = buffer_limit {
                 srv_opts.buffer_limit = limit;
             }
@@ -359,6 +366,7 @@ async fn main() {
                     websocket: ws_mode,
                     packed,
                     zstd: args.iter().any(|arg| arg == "--zstd"),
+                    zstd_stream: args.iter().any(|arg| arg == "--zstd-stream"),
                     ..Default::default()
                 },
             )
@@ -385,6 +393,7 @@ async fn main() {
             };
             let token = args.get(3).cloned().unwrap_or_default();
             let packed = args.iter().any(|arg| arg == "--packed");
+            let zstd_stream = args.iter().any(|arg| arg == "--zstd-stream");
             let zstd = args.iter().any(|arg| arg == "--zstd");
             let bindings = fixture_bindings(&args);
             let typed = bindings.is_some();
@@ -394,6 +403,7 @@ async fn main() {
                 bearer_token: token,
                 packed,
                 zstd,
+                zstd_stream,
                 ..Default::default()
             };
             if endpoint.starts_with("ws://") || endpoint.starts_with("wss://") {
@@ -405,7 +415,7 @@ async fn main() {
             }
             let client = dial(opts).await.expect("dial");
             let cancel = CancellationToken::new();
-            let text = "from-rust".repeat(if zstd { 512 } else { 1 });
+            let text = "from-rust".repeat(if zstd || zstd_stream { 512 } else { 1 });
             let out = client
                 .invoke("fixture.echo", json!({"text": text}), &cancel)
                 .await;
@@ -451,10 +461,11 @@ async fn main() {
                 call.cancel();
                 assert_eq!(call.wait().await, Outcome::Value(input));
             }
+            let ticks = if zstd_stream { 100 } else { 3 };
             let mut sub = client
                 .subscribe(
                     "fixture.ticks",
-                    json!({"count": 3}),
+                    json!({"count": ticks}),
                     SubscribeOptions::default(),
                 )
                 .await
@@ -464,7 +475,7 @@ async fn main() {
                 item.expect("occ");
                 count += 1;
             }
-            assert_eq!(count, 3);
+            assert_eq!(count, ticks);
             if !typed {
                 let payload = b"rust-client-interop-attachment-payload".to_vec();
                 let meta = client

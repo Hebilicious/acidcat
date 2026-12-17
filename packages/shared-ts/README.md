@@ -2,7 +2,7 @@
 
 The run-time code that the TypeScript packages share: `@acid-cat/core-ts`, `@acid-cat/core-effect` and `@acid-cat/mcp-handshake`. It is plain TypeScript. [`yaml`](https://eemeli.org/yaml/) parses the frontmatter of each skill as YAML 1.2 with the core schema, in the module `skills`. Code that needs Effect stays in `@acid-cat/core-effect`.
 
-The [Cap'n Proto modules](src/capnp) adapt both cores to the RPC runtime in [`@acid-cat/capnp-ts`](../capnp-ts). The client and server use the generic protocol by default. In Gate or direct mode, pass the bindings from [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) to use the target's generated service. Both protocols use the same session, cancellation and event delivery code. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `startCall` to request a handle. A subscription can receive up to 32 queued events per delivery. The shared codec restores the event name, timestamp and cursor from each [typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
+The [Cap'n Proto modules](src/capnp) adapt both cores to the RPC runtime in [`@acid-cat/capnp-ts`](../capnp-ts). The client and server use the generic protocol by default. In Gate or direct mode, pass the bindings from [`acid-cat generate --capnp --bindings`](../cli/README.md#generate) to use the target's generated service. Both protocols use the same session, cancellation and event delivery code. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `startCall` to request a handle. A subscription can receive up to 128 queued occurrences per delivery. The shared codec restores the event name, timestamp and cursor from each [typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
 
 The module `skill` makes a skill from its files: `skillOf(files)` reads the YAML frontmatter of the `SKILL.md` with the YAML 1.2 core schema. It is the only module that imports a YAML parser, so only the skill entries and the Node.js entries of the cores bundle it. The module `skills` serves the [skills](../../spec/surfaces/mcp.md#skills) of an MCP server for both cores. `mcpSkills(targetName, target, skills)` checks the skills that the application gives against the target, and gives the error of startup, or the capabilities of `server/discover` and an `answer(method, params)` function for `skills/list`, `skills/get`, `resources/list` and `resources/read`. It computes the digests with Web Crypto, so it has no `node:` import. `mergeMcpCapabilities` merges the `extensions` of the events and of the skills.
 
@@ -30,7 +30,7 @@ When the cores write the catalog, `catalogDocument` checks that each `inputPrope
 
 ## Cap’n Proto
 
-The Node adapters accept `zstd: true` on TCP, TLS and Unix sockets. Large messages use word prediction. Both peers must use the same [framing](../../spec/surfaces/capnp.md#zstandard-framing).
+The Node adapters accept `zstd: true` for stateless compression with word prediction or `zstdStream: true` for a continuous stream with a 64 KiB window. Use TCP, TLS or Unix sockets. Set `batchLimit` on the server to limit typed deliveries to 1 through 128 occurrences. Both peers must use the same [framing](../../spec/surfaces/capnp.md#zstandard-framing).
 
 The client and server preserve a [negative verdict](../../spec/invocation.md#verdicts) in the result of `wait()` for generic and typed calls.
 

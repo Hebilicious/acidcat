@@ -1,5 +1,6 @@
-import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
-import { CAPNP_ZSTD_DELTA_BITS, CAPNP_ZSTD_DELTA_HASH, CAPNP_ZSTD_DELTA_MIN_BYTES, CAPNP_ZSTD_DELTA_FLAG, CAPNP_ZSTD_HEADER_BYTES } from "@acid-cat/spec-ts";
+import { compose, Transform, type Duplex } from "node:stream";
+import { constants, createZstdCompress, createZstdDecompress, zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { CAPNP_ZSTD_DELTA_BITS, CAPNP_ZSTD_DELTA_HASH, CAPNP_ZSTD_DELTA_MIN_BYTES, CAPNP_ZSTD_DELTA_FLAG, CAPNP_ZSTD_HEADER_BYTES, CAPNP_ZSTD_STREAM_WINDOW_BYTES } from "@acid-cat/spec-ts";
 
 import { CapnpFramingError, inspectCapnpFrameLength } from "./framing.ts";
 
@@ -72,17 +73,16 @@ function encode(frame: Uint8Array, maxMessageBytes: number): Uint8Array {
   return wire;
 }
 
-// Node's Zstandard decoder accepts concatenated frames. RFC 8878 §3.1.1 defines the window and block lengths.
-function checkZstdFrame(body: Uint8Array, plain: number, maxMessageBytes: number) {
-  const bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-  if (bytes.length < 9 || bytes.readUInt32LE(0) !== 0xfd2fb528) throw malformed();
+function checkHeader(bytes: Buffer, maxWindow: number, plain?: number) {
+  if (bytes.readUInt32LE(0) !== 0xfd2fb528) throw malformed();
   const descriptor = bytes.readUInt8(4);
+  if (descriptor & 8) throw malformed();
   const single = (descriptor & 32) !== 0;
   let pos = 5;
   if (!single) {
     const window = bytes.readUInt8(pos++);
     const base = 2 ** (10 + (window >>> 3));
-    if (base + (base / 8) * (window & 7) > Math.max(1024, maxMessageBytes)) throw malformed();
+    if (base + (base / 8) * (window & 7) > maxWindow) throw malformed();
   }
   const dictFlag = descriptor & 3;
   if (dictFlag !== 0) {
@@ -94,17 +94,96 @@ function checkZstdFrame(body: Uint8Array, plain: number, maxMessageBytes: number
   if (sizeFlag !== 0 || single) {
     const size = 2 ** sizeFlag;
     const declared = size === 8 ? Number(bytes.readBigUInt64LE(pos)) : bytes.readUIntLE(pos, size);
-    if (declared + (size === 2 ? 256 : 0) !== plain) throw malformed();
+    const length = declared + (size === 2 ? 256 : 0);
+    if ((single && length > maxWindow) || (plain !== undefined && length !== plain)) throw malformed();
     pos += size;
   }
+  return pos;
+}
+
+function blockSize(block: number) {
+  const type = (block >>> 1) & 3;
+  if (type === 3) throw malformed();
+  return type === 1 ? 1 : block >>> 3;
+}
+
+function checkZstdFrame(body: Uint8Array, plain: number, maxMessageBytes: number) {
+  const bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  let pos = checkHeader(bytes, Math.max(1024, maxMessageBytes), plain);
   for (;;) {
     const block = bytes.readUIntLE(pos, 3);
-    const type = (block >>> 1) & 3;
-    if (type === 3) throw malformed();
-    pos += 3 + (type === 1 ? 1 : block >>> 3);
+    pos += 3 + blockSize(block);
     if ((block & 1) !== 0) break;
   }
-  if (pos + (descriptor & 4) !== body.byteLength) throw malformed();
+  if (pos + (bytes.readUInt8(4) & 4) !== body.byteLength) throw malformed();
+}
+
+// Node accepts concatenated frames. Track RFC 8878 block boundaries across socket reads.
+function singleFrame() {
+  const header = Buffer.alloc(18);
+  let needed = 5;
+  let filled = 0;
+  let remaining = 0;
+  let checksum = 0;
+  let last = false;
+  return new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      try {
+        let pos = 0;
+        let start = 0;
+        while (pos < chunk.length) {
+          if (remaining > 0) {
+            const take = Math.min(remaining, chunk.length - pos);
+            remaining -= take;
+            pos += take;
+            continue;
+          }
+          if (last) throw malformed();
+          const take = Math.min(needed - filled, chunk.length - pos);
+          chunk.copy(header, filled, pos, pos + take);
+          pos += take;
+          filled += take;
+          if (filled < needed) break;
+          if (needed === 5) {
+            const descriptor = header.readUInt8(4);
+            const single = (descriptor & 32) !== 0;
+            const dict = descriptor & 3;
+            const size = descriptor >>> 6;
+            needed += (single ? 0 : 1) + (dict === 0 ? 0 : 2 ** (dict - 1)) + (size || single ? 2 ** size : 0);
+            checksum = descriptor & 4;
+            continue;
+          }
+          if (needed === 3) {
+            const block = header.readUIntLE(0, 3);
+            last = (block & 1) !== 0;
+            remaining = blockSize(block) + (last ? checksum : 0);
+          } else {
+            checkHeader(header, CAPNP_ZSTD_STREAM_WINDOW_BYTES);
+            this.push(Buffer.from(header.subarray(0, needed)));
+            start = pos;
+            needed = 3;
+          }
+          filled = 0;
+        }
+        if (needed === 3) done(null, chunk.subarray(start));
+        else done();
+      } catch {
+        done(malformed());
+      }
+    },
+  });
+}
+
+export function zstdDuplex(socket: Duplex): Duplex {
+  const windowLog = Math.log2(CAPNP_ZSTD_STREAM_WINDOW_BYTES);
+  const writable = createZstdCompress({
+    params: { [constants.ZSTD_c_windowLog]: windowLog, [constants.ZSTD_c_compressionLevel]: 1 },
+    flush: constants.ZSTD_e_flush,
+  });
+  const readable = createZstdDecompress({
+    params: { [constants.ZSTD_d_windowLogMax]: windowLog },
+  });
+  return compose(writable, socket, singleFrame(), readable);
 }
 
 function decompress(body: Uint8Array, plain: number, maxMessageBytes: number): Uint8Array {

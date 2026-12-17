@@ -97,7 +97,7 @@ tasks:
 
   capnp-load:
     description: "Run the Linux Go Cap'n Proto vs Connect TLS 1.3 load and streaming benchmark suite (manual trigger only; not run in CI)."
-    script: "mkdir -p ../.tmp && work=$(mktemp -d \"$PWD/../.tmp/capnp-load.XXXXXX\") && trap 'rm -rf \"$work\"' EXIT && go -C capnp test -c -o \"$work/capnp.test\" . && python3 capnp/load.py \"$work/capnp.test\" --rounds 5 --cases small list large cold stream1 stream32 > \"$work/uncomp.jsonl\" && python3 capnp/load.py \"$work/capnp.test\" --compression --rounds 5 --cases list limited large stream32 > \"$work/comp.jsonl\" && python3 capnp/load.py --summary \"$work/uncomp.jsonl\" && python3 capnp/load.py --summary \"$work/comp.jsonl\""
+    script: "mkdir -p ../.tmp && work=$(mktemp -d \"$PWD/../.tmp/capnp-load.XXXXXX\") && trap 'rm -rf \"$work\"' EXIT && go -C capnp test -c -o \"$work/capnp.test\" . && python3 capnp/load.py \"$work/capnp.test\" --rounds 5 --cases small list large cold limited stream1 stream32 stream128 > \"$work/uncomp.jsonl\" && python3 capnp/load.py \"$work/capnp.test\" --compression --rounds 5 --cases small list large cold limited stream1 stream32 stream128 > \"$work/comp.jsonl\" && python3 capnp/load.py --summary \"$work/uncomp.jsonl\" && python3 capnp/load.py --summary \"$work/comp.jsonl\""
     options:
       cache: false
       runInCI: false

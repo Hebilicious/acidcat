@@ -196,7 +196,7 @@ func TestRecordDirectCodecRoundTripAndBounds(t *testing.T) {
 }
 
 func TestStreamReaderLimits(t *testing.T) {
-	for _, mode := range []string{"plain", "packed", "zstd"} {
+	for _, mode := range []string{"plain", "packed", "zstd", "stream"} {
 		t.Run(mode, func(t *testing.T) {
 			var buf bytes.Buffer
 			wire := struct {
@@ -204,7 +204,7 @@ func TestStreamReaderLimits(t *testing.T) {
 				io.Closer
 			}{&buf, io.NopCloser(&buf)}
 			limits := Limits{NestingLimit: 7, TraversalLimitWords: 128}
-			tr := newStreamTransport(wire, limits, mode == "packed", mode == "zstd")
+			tr := newStreamTransport(wire, limits, mode == "packed", mode == "zstd", mode == "stream")
 			defer tr.Close()
 			out, err := tr.NewMessage()
 			if err != nil {

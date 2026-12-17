@@ -138,6 +138,7 @@ export interface CapnpConnectionServerOptions {
   readonly openDirectSession?: (() => Promise<CapnpSessionAdapter> | CapnpSessionAdapter) | undefined;
   readonly limits?: CapnpLimits | undefined;
   readonly bufferLimit?: number | undefined;
+  readonly batchLimit?: number | undefined;
   readonly authTimeoutMs?: number | undefined;
   readonly attachmentChunkBytes?: number | undefined;
   readonly closing?: AbortSignal | undefined;
@@ -270,17 +271,20 @@ class SessionController {
   private readonly activeSubs = new Set<ActiveSubEntry>();
   private readonly activeWriters = new Set<() => void>();
   private readonly bufferLimit: number;
+  private readonly batchLimit: number;
   private readonly attachmentChunkBytes: number;
   private readonly maxMessageBytes: number;
 
   constructor(
     adapter: CapnpSessionAdapter,
     bufferLimit: number,
+    batchLimit: number,
     attachmentChunkBytes: number,
     limits?: CapnpLimits,
   ) {
     this.adapter = adapter;
     this.bufferLimit = bufferLimit;
+    this.batchLimit = batchLimit;
     this.attachmentChunkBytes = attachmentChunkBytes;
     this.maxMessageBytes = Math.min(resolveCapnpLimits(limits).maxMessageBytes, 64 * 1024);
   }
@@ -546,7 +550,7 @@ class SessionController {
         const answer = await q.promise;
         answer.release();
       },
-      bound?.method.kind === "batch" ? CAPNP_MAX_BATCH_SIZE : 1,
+      bound?.method.kind === "batch" ? this.batchLimit : 1,
     );
 
     let stopped = false;
@@ -1004,6 +1008,8 @@ export function serveCapnpConnection(
   transport: CapnpConnectionTransport,
   options: CapnpConnectionServerOptions,
 ): CapnpServedConnection {
+  const requested = options.batchLimit ?? CAPNP_MAX_BATCH_SIZE;
+  const batchLimit = Number.isInteger(requested) && requested > 0 ? Math.min(requested, CAPNP_MAX_BATCH_SIZE) : CAPNP_MAX_BATCH_SIZE;
   const bufferLimit = options.bufferLimit ?? CAPNP_EVENT_BUFFER_LIMIT_DEFAULT;
   const attachmentChunkBytes = options.attachmentChunkBytes ?? CAPNP_ATTACHMENT_CHUNK_BYTES_DEFAULT;
   const authTimeoutMs = options.authTimeoutMs ?? CAPNP_AUTH_TIMEOUT_MS_DEFAULT;
@@ -1022,7 +1028,7 @@ export function serveCapnpConnection(
       .then(() => options.openDirectSession?.())
       .then((adapter) => {
         if (adapter === undefined) throw new RpcExceptionError("Direct session opener returned undefined.");
-        const ctrl = new SessionController(adapter, bufferLimit, attachmentChunkBytes, options.limits);
+        const ctrl = new SessionController(adapter, bufferLimit, batchLimit, attachmentChunkBytes, options.limits);
         sessionController = ctrl;
         return ctrl;
       });
@@ -1072,7 +1078,7 @@ export function serveCapnpConnection(
             },
           };
         }
-        const ctrl = new SessionController(decision.session, bufferLimit, attachmentChunkBytes);
+        const ctrl = new SessionController(decision.session, bufferLimit, batchLimit, attachmentChunkBytes, options.limits);
         sessionController = ctrl;
         const cap = ctrl.createWiredCapability(options.service);
         return {

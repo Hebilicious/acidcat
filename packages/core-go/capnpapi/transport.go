@@ -72,17 +72,18 @@ func putBufioReader(br *bufio.Reader) {
 }
 
 type streamCodec struct {
-	group   *frameWriter
-	rwc     io.ReadWriteCloser
-	br      *bufio.Reader
-	writers *sync.Pool
-	dec     *capnp.Decoder
-	limits  Limits
-	wmu     sync.Mutex
-	rmu     sync.Mutex
+	compressed *zstdStream
+	group      *frameWriter
+	rwc        io.ReadWriteCloser
+	br         *bufio.Reader
+	writers    *sync.Pool
+	dec        *capnp.Decoder
+	limits     Limits
+	wmu        sync.Mutex
+	rmu        sync.Mutex
 }
 
-func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed, zstd bool) rpc.Transport {
+func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed, zstd, streaming bool) rpc.Transport {
 	res := limits.resolved()
 	br := getBufioReader(rwc)
 	if zstd {
@@ -90,7 +91,10 @@ func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed, zstd bool
 		return groupedZstdTransport{singleTransport{transport.New(codec), codec}, codec}
 	}
 	c := &streamCodec{rwc: rwc, br: br, limits: res}
-	if packed {
+	if streaming {
+		c.compressed = newZstdStream(br, rwc)
+		c.dec = capnp.NewDecoder(c.compressed)
+	} else if packed {
 		c.writers = &packedFrames
 		c.dec = capnp.NewPackedDecoder(br)
 	} else {
@@ -125,6 +129,13 @@ func (o *outgoing) Send() error {
 	if !o.root.IsValid() {
 		panic("send after release")
 	}
+	if o.root.Which() == rpccp.Message_Which_abort {
+		if c, ok := o.codec.(*streamCodec); ok && c.compressed != nil {
+			c.wmu.Lock()
+			defer c.wmu.Unlock()
+			return c.compressed.encode(o.root.Message(), c.limits.MaxMessageBytes, true)
+		}
+	}
 	return o.codec.Encode(o.root.Message())
 }
 
@@ -145,6 +156,10 @@ func (t groupedTransport) BeginGroup() {
 	c := t.stream
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if c.compressed != nil {
+		c.compressed.group = true
+		return
+	}
 	c.group = c.writers.Get().(*frameWriter)
 	c.group.buffer.Reset(c.rwc)
 }
@@ -152,6 +167,10 @@ func (t groupedTransport) EndGroup() error {
 	c := t.stream
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if c.compressed != nil {
+		c.compressed.group = false
+		return c.compressed.flush()
+	}
 	w := c.group
 	c.group = nil
 	err := w.buffer.Flush()
@@ -194,6 +213,9 @@ func (t groupedZstdTransport) EndGroup() error {
 func (c *streamCodec) Encode(msg *capnp.Message) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if c.compressed != nil {
+		return c.compressed.encode(msg, c.limits.MaxMessageBytes, false)
+	}
 	if c.group != nil {
 		return c.group.encoder.Encode(msg)
 	}
@@ -226,10 +248,18 @@ func (c *streamCodec) Close() error {
 	err := c.rwc.Close()
 	c.rmu.Lock()
 	if c.br != nil {
+		if c.compressed != nil {
+			c.compressed.closeReader()
+		}
 		putBufioReader(c.br)
 		c.br = nil
 	}
 	c.rmu.Unlock()
+	c.wmu.Lock()
+	if c.compressed != nil {
+		c.compressed.closeWriter()
+	}
+	c.wmu.Unlock()
 	return err
 }
 
@@ -314,6 +344,7 @@ type ServeOptions struct {
 	AllowedOrigins func(origin string, r *http.Request) bool
 	Packed         bool
 	Zstd           bool
+	ZstdStream     bool
 }
 
 type Served struct {
@@ -332,8 +363,8 @@ func (s *Served) Close(ctx context.Context) error {
 }
 
 func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
-	if opts.Zstd && (opts.Packed || opts.WebSocket) {
-		return nil, errors.New("Zstandard requires an unpacked TCP or Unix stream")
+	if invalidFraming(opts.Zstd, opts.ZstdStream, opts.Packed, opts.WebSocket) {
+		return nil, errors.New("select one Zstandard mode on an unpacked TCP or Unix stream")
 	}
 	if b := handler.options.Bindings; b != nil && b.target != handler.options.Target {
 		return nil, errors.New("typed bindings require a matching target")
@@ -432,7 +463,7 @@ func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
 			if err != nil {
 				return
 			}
-			go handler.serveTransport(newStreamTransport(conn, handler.options.Limits, opts.Packed, opts.Zstd))
+			go handler.serveTransport(newStreamTransport(conn, handler.options.Limits, opts.Packed, opts.Zstd, opts.ZstdStream))
 		}
 	}()
 
@@ -478,11 +509,20 @@ type DialOptions struct {
 	ChunkBytes   int
 	Packed       bool
 	Zstd         bool
+	ZstdStream   bool
+}
+
+func invalidFraming(zstd, streaming, packed, websocket bool) bool {
+	return zstd && streaming || (zstd || streaming) && (packed || websocket)
+}
+
+func (opts DialOptions) invalidFraming() bool {
+	return invalidFraming(opts.Zstd, opts.ZstdStream, opts.Packed, opts.WebSocketURL != "")
 }
 
 func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
-	if opts.Zstd && (opts.Packed || opts.WebSocketURL != "") {
-		return nil, errors.New("Zstandard requires an unpacked TCP or Unix stream")
+	if opts.invalidFraming() {
+		return nil, errors.New("select one Zstandard mode on an unpacked TCP or Unix stream")
 	}
 	if opts.WebSocketURL != "" {
 		var httpClient *http.Client

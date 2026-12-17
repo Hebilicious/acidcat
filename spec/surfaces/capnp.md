@@ -20,7 +20,7 @@ Each method identifies one capability, state read or event of the target. A call
 A generated service can add two methods without changing existing ordinals.
 
 - `invoke` takes the same input as the call and returns the same outcome as `wait` in one RPC. Use it when the caller does not need graceful cancellation. A hard drop cancels the operation. A caller that needs the final outcome after cancellation uses the call handle.
-- `batch` takes the same subscription parameters as the event method. It permits the server to send either `occurrence @0` or `occurrences @2 (items :List(…)) -> stream` on the typed sink. The server takes up to 32 queued occurrences without waiting for more. It preserves order, cursors and truncation flags. The ring limit counts occurrences. The server sends `end @1` after the last delivery. The original event method delivers one occurrence at a time.
+- `batch` takes the same subscription parameters as the event method. It permits the server to send either `occurrence @0` or `occurrences @2 (items :List(…)) -> stream` on the typed sink. The server takes up to 128 queued occurrences without waiting for more. A server MAY set a lower limit from 1 to 127. The default is 128. The server MUST also keep each delivery within the message limit. The client MUST accept lists of 1 to 128 occurrences and reject empty lists and lists with more than 128 occurrences. It preserves order, cursors and truncation flags. The ring limit counts occurrences. The server sends `end @1` after the last delivery. The original event method delivers one occurrence at a time.
 
 On successful authentication, Gate MAY return `cancellableInvokes`, a list of capability ids for this session. Each id MUST have a generated `invoke` method in the target. The server MUST omit forwarded capabilities and capabilities with `finishAfterCancel`. The list does not grant access. The server checks access and validates each call as usual.
 
@@ -206,6 +206,10 @@ Deployments MAY enable **packed Cap'n Proto framing** (`packed: true`) on any of
 
 Peers MAY agree before connection setup to use Zstandard on TCP (including TLS) or Unix sockets. Both peers MUST use the same mode. A peer MUST reject a configuration that combines Zstandard with packed framing or WebSocket. The default remains unpacked. There is no negotiation on the connection.
 
+Compression can expose secrets through message lengths, even with TLS. Leave compression off when a message can combine secrets with text that an untrusted caller controls. Streaming compression increases this risk because later messages can refer to secrets in earlier messages on the same connection.
+
+#### Stateless Zstandard
+
 Each message starts with two unsigned 32-bit little-endian integers. The first gives the body length in bytes. Bit zero of the second integer is the word delta flag. Clear the flag to get the length of the complete unpacked Cap'n Proto stream message, including its segment table. Neither includes the eight-byte prefix.
 
 - Before allocating the body, the receiver MUST check that the unpacked length is a multiple of eight, at least 16 and at most the configured message limit. The body length MUST be positive and at most the unpacked length.
@@ -220,7 +224,13 @@ A sender MAY apply word deltas before Zstandard. The cores use this filter for m
 3. Take the exclusive OR of the two 32-bit halves of the original word. Multiply by 2654435769 and keep the low 32 bits. Use the high six bits as the slot index.
 4. If the original word is nonzero and matches the original word at the position in the slot, set the stride to the distance between the positions. Otherwise keep the stride. Store the current position in the slot in both cases.
 
-Compression can expose information through message lengths even with TLS. Leave compression off when a message can combine secrets with text that an untrusted caller controls.
+#### Connection-scoped streaming Zstandard
+
+Peers MAY select streaming Zstandard before they open a TCP connection (with or without TLS) or a Unix socket. The option is `zstdStream`, `zstd_stream` in Rust and `ZstdStream` in Go. Both peers MUST select the same mode. There is no negotiation on the wire. A peer MUST reject a configuration that combines streaming Zstandard with stateless Zstandard, packed framing or WebSocket.
+
+Each direction carries one continuous [RFC 8878 frame](https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1). Its window MUST be at most 65,536 bytes (`windowLog` at most 16). The sender MUST NOT use a dictionary. The uncompressed bytes are consecutive unpacked Cap'n Proto messages, each with its segment table. There is no length prefix outside the messages and no word prediction. The sender MUST flush the compressor after each message or group of queued writes so the receiver can read the complete messages immediately. A flush keeps the history of that direction.
+
+The receiver MUST check the header before it decompresses the frame. It MUST reject a window larger than 65,536 bytes, a nonzero dictionary id, a skippable frame and any bytes after the end of the frame, including another frame. For a single-segment Zstandard frame, the content size gives the window size. The receiver MUST decompress incrementally and check each segment table against the message limit before it allocates the message body. The limit includes the table and applies to each unpacked message. The receiver MUST close the connection on invalid framing.
 
 ### Message limits
 

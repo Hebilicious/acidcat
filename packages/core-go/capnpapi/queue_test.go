@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 
 	capnp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp"
+	rpccp "github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/capnp/std/capnp/rpc"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi/internal/proto"
@@ -84,7 +85,6 @@ func TestQueuedDeliveryKeepsTerminalOrder(t *testing.T) {
 		h := &eventReceiver{sink: sink}
 		defer h.Shutdown()
 		sub := Subscription{sink: sink}
-		sink.publish(make([]acidcat.Occurrence, facts.CapnpEventBufferLimitDefault))
 		recv := func(id uint16, args capnp.Struct) {
 			t.Helper()
 			ret := new(capnp.StructReturner)
@@ -99,8 +99,23 @@ func TestQueuedDeliveryKeepsTerminalOrder(t *testing.T) {
 			})
 		}
 		_, seg := capnp.NewSingleSegmentMessage(nil)
-		args, err := capnp.NewRootStruct(seg, capnp.ObjectSize{PointerCount: 1})
+		root, err := rpccp.NewRootMessage(seg)
 		if err != nil {
+			t.Fatal(err)
+		}
+		call, err := root.NewCall()
+		if err != nil {
+			t.Fatal(err)
+		}
+		params, err := call.NewParams()
+		if err != nil {
+			t.Fatal(err)
+		}
+		args, err := capnp.NewStruct(seg, capnp.ObjectSize{PointerCount: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := params.SetContent(args.ToPtr()); err != nil {
 			t.Fatal(err)
 		}
 		items := []acidcat.Occurrence{{Timestamp: "1970-01-01T00:00:00.000Z", Data: payload{1}}, {Timestamp: "2026-11-10T09:30:00Z", Data: payload{2}}}
@@ -110,6 +125,10 @@ func TestQueuedDeliveryKeepsTerminalOrder(t *testing.T) {
 		}
 		if err := m.writeTypedBatchDirect(args, codec, items, n); err != nil {
 			t.Fatal(err)
+		}
+		sink.publish(make([]acidcat.Occurrence, facts.CapnpEventBufferLimitDefault-len(items)))
+		if handled, err := h.TryRecvDelivery(capnp.Method{InterfaceID: m.ifaceID, MethodID: 2}, args); !handled || err != nil {
+			t.Fatalf("batch with exactly enough room needs a queue: %v", err)
 		}
 		recv(2, args)
 		_, seg = capnp.NewSingleSegmentMessage(nil)
@@ -162,7 +181,7 @@ func TestNewClientReadWriteCloser(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		srv.serveTransport(newStreamTransport(b, srv.options.Limits, false, false))
+		srv.serveTransport(newStreamTransport(b, srv.options.Limits, false, false, false))
 	}()
 	client := NewClient(a, DialOptions{Mode: ModeDirect})
 	out := client.Invoke(t.Context(), "pipe.ping", map[string]any{})

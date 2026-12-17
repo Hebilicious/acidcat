@@ -151,7 +151,7 @@ func TestShipmentLoad(t *testing.T) {
 			}
 			return nil
 		}
-	case "Gate", "GatePacked", "GateZstd":
+	case "Gate", "GatePacked", "GateZstd", "GateZstdStream":
 		dial := shipmentDialer(t, server, list, config.Finish, config.Client, probe)
 		var client *capnpapi.Client
 		if !config.Cold {

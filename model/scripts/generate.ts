@@ -360,6 +360,7 @@ const capnpEventBufferLimitDefault = integer(field(facts, "capnpEventBufferLimit
 const capnpMaxBatchSize = integer(field(facts, "capnpMaxBatchSize"));
 const capnpMinTimestampMs = integer(field(facts, "capnpMinTimestampMs"));
 const capnpMaxTimestampMs = integer(field(facts, "capnpMaxTimestampMs"));
+const capnpZstdStreamWindowBytes = integer(field(facts, "capnpZstdStreamWindowBytes"));
 const capnpZstdHeaderBytes = integer(field(facts, "capnpZstdHeaderBytes"));
 const capnpZstdDeltaFlag = integer(field(facts, "capnpZstdDeltaFlag"));
 const capnpZstdDeltaMinBytes = integer(field(facts, "capnpZstdDeltaMinBytes"));
@@ -836,6 +837,7 @@ const specFacts = [
   `export const CAPNP_MAX_BATCH_SIZE = ${capnpMaxBatchSize};`,
   `export const CAPNP_MIN_TIMESTAMP_MS = ${capnpMinTimestampMs};`,
   `export const CAPNP_MAX_TIMESTAMP_MS = ${capnpMaxTimestampMs};`,
+  `export const CAPNP_ZSTD_STREAM_WINDOW_BYTES = ${capnpZstdStreamWindowBytes};`,
   `export const CAPNP_ZSTD_HEADER_BYTES = ${capnpZstdHeaderBytes};`,
   `export const CAPNP_ZSTD_DELTA_FLAG = ${capnpZstdDeltaFlag};`,
   `export const CAPNP_ZSTD_DELTA_MIN_BYTES = ${capnpZstdDeltaMinBytes};`,
@@ -1086,6 +1088,7 @@ const rustFacts = [
   rustConst("MAX_BATCH_SIZE", "usize", String(capnpMaxBatchSize), "    ", "pub"),
   rustConst("MIN_TIMESTAMP_MS", "i64", String(capnpMinTimestampMs), "    ", "pub"),
   rustConst("MAX_TIMESTAMP_MS", "i64", String(capnpMaxTimestampMs), "    ", "pub"),
+  rustConst("ZSTD_STREAM_WINDOW_BYTES", "usize", String(capnpZstdStreamWindowBytes), "    ", "pub"),
   rustConst("ZSTD_HEADER_BYTES", "usize", String(capnpZstdHeaderBytes), "    ", "pub"),
   rustConst("ZSTD_DELTA_FLAG", "usize", String(capnpZstdDeltaFlag), "    ", "pub"),
   rustConst("ZSTD_DELTA_MIN_BYTES", "usize", String(capnpZstdDeltaMinBytes), "    ", "pub"),
@@ -1299,6 +1302,7 @@ const goFacts = [
     ["CapnpMaxBatchSize", String(capnpMaxBatchSize)],
     ["CapnpMinTimestampMs", String(capnpMinTimestampMs)],
     ["CapnpMaxTimestampMs", String(capnpMaxTimestampMs)],
+    ["CapnpZstdStreamWindowBytes", String(capnpZstdStreamWindowBytes)],
     ["CapnpZstdHeaderBytes", String(capnpZstdHeaderBytes)],
     ["CapnpZstdDeltaFlag", String(capnpZstdDeltaFlag)],
     ["CapnpZstdDeltaMinBytes", String(capnpZstdDeltaMinBytes)],

@@ -100,12 +100,12 @@ fn test_tls_certs() -> (String, String, String) {
 #[tokio::test]
 async fn capnp_tls13_roundtrip_and_rejects_tls12() {
     let (ca_pem, cert_pem, key_pem) = test_tls_certs();
-    for zstd in [false, true] {
-        check_tls(&ca_pem, &cert_pem, &key_pem, zstd).await;
+    for (zstd, zstd_stream) in [(false, false), (true, false), (false, true)] {
+        check_tls(&ca_pem, &cert_pem, &key_pem, zstd, zstd_stream).await;
     }
 }
 
-async fn check_tls(ca_pem: &str, cert_pem: &str, key_pem: &str, zstd: bool) {
+async fn check_tls(ca_pem: &str, cert_pem: &str, key_pem: &str, zstd: bool, zstd_stream: bool) {
     let server_tls = tls_server_config_tls13(cert_pem, key_pem).expect("server tls13");
     let client_tls = tls_client_config_tls13(&[ca_pem.as_bytes()]).expect("client tls13");
 
@@ -139,6 +139,7 @@ async fn check_tls(ca_pem: &str, cert_pem: &str, key_pem: &str, zstd: bool) {
         ServeOptions {
             tls: Some(server_tls),
             zstd,
+            zstd_stream,
             ..Default::default()
         },
     )
@@ -150,6 +151,7 @@ async fn check_tls(ca_pem: &str, cert_pem: &str, key_pem: &str, zstd: bool) {
         tls: Some(client_tls),
         tls_server_name: Some("localhost".to_string()),
         zstd,
+        zstd_stream,
         mode: CapnpMode::Direct,
         ..Default::default()
     })
@@ -178,6 +180,7 @@ async fn check_tls(ca_pem: &str, cert_pem: &str, key_pem: &str, zstd: bool) {
         tls: Some(tls12_cfg),
         tls_server_name: Some("localhost".to_string()),
         zstd,
+        zstd_stream,
         mode: CapnpMode::Direct,
         ..Default::default()
     })
