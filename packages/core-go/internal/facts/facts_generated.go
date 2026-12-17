@@ -72,6 +72,7 @@ const (
 	CapnpAttachmentChunkBytesDefault = 65536
 	CapnpEventBufferLimitDefault     = 256
 	CapnpMaxBatchSize                = 32
+	CapnpZstdHeaderBytes             = 8
 	CapnpAuthTimeoutMsDefault        = 5000
 )
 

@@ -358,6 +358,7 @@ async fn main() {
                     unix_path: unix_path.clone(),
                     websocket: ws_mode,
                     packed,
+                    zstd: args.iter().any(|arg| arg == "--zstd"),
                     ..Default::default()
                 },
             )
@@ -384,6 +385,7 @@ async fn main() {
             };
             let token = args.get(3).cloned().unwrap_or_default();
             let packed = args.iter().any(|arg| arg == "--packed");
+            let zstd = args.iter().any(|arg| arg == "--zstd");
             let bindings = fixture_bindings(&args);
             let typed = bindings.is_some();
             let mut opts = DialOptions {
@@ -391,6 +393,7 @@ async fn main() {
                 mode,
                 bearer_token: token,
                 packed,
+                zstd,
                 ..Default::default()
             };
             if endpoint.starts_with("ws://") || endpoint.starts_with("wss://") {
@@ -402,10 +405,11 @@ async fn main() {
             }
             let client = dial(opts).await.expect("dial");
             let cancel = CancellationToken::new();
+            let text = "from-rust".repeat(if zstd { 512 } else { 1 });
             let out = client
-                .invoke("fixture.echo", json!({"text": "from-rust"}), &cancel)
+                .invoke("fixture.echo", json!({"text": text}), &cancel)
                 .await;
-            assert_eq!(out, Outcome::Value(json!({"text": "from-rust"})));
+            assert_eq!(out, Outcome::Value(json!({"text": text})));
             if mode == CapnpMode::Gate && !packed && endpoint.starts_with("capnp://") {
                 let input = json!({"key":"rust-client-finish"});
                 let wait_held = || async {

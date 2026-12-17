@@ -269,4 +269,6 @@ With `default-features = false`, the crate exposes `App`, `Application`, `Sessio
 
 ## Serve Cap'n Proto
 
+Set `zstd: true` on both peers to enable Zstandard on TCP, TLS or Unix sockets. Leave packed framing off. WebSocket does not support this mode. See [framing and limits](/spec/surfaces/capnp/#zstandard-framing).
+
 Set `bearer_token` on the client for Gate authentication. For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Call `Bindings::parse(text, "api")`. Set `bindings: Some(bindings)` and `mode: CapnpMode::Gate` in the server and dial options. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `start_call` to request a handle. A subscription can receive up to 32 queued events per delivery.

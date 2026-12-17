@@ -67,9 +67,13 @@ type streamCodec struct {
 	wmu     sync.Mutex
 }
 
-func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed bool) rpc.Transport {
+func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed, zstd bool) rpc.Transport {
 	res := limits.resolved()
 	br := bufio.NewReader(rwc)
+	if zstd {
+		codec := &zstdCodec{ReadWriteCloser: rwc, limits: res, r: br}
+		return singleTransport{transport.New(codec), codec}
+	}
 	c := &streamCodec{rwc: rwc, limits: res}
 	if packed {
 		c.writers = &packedFrames
@@ -84,12 +88,12 @@ func newStreamTransport(rwc io.ReadWriteCloser, limits Limits, packed bool) rpc.
 
 type singleTransport struct {
 	transport.Transport
-	codec *streamCodec
+	codec transport.Codec
 }
 
 type outgoing struct {
 	root  rpccp.Message
-	codec *streamCodec
+	codec transport.Codec
 }
 
 func (t singleTransport) NewMessage() (transport.OutgoingMessage, error) {
@@ -224,6 +228,7 @@ type ServeOptions struct {
 	WebSocketPath  string
 	AllowedOrigins func(origin string, r *http.Request) bool
 	Packed         bool
+	Zstd           bool
 }
 
 type Served struct {
@@ -242,6 +247,9 @@ func (s *Served) Close(ctx context.Context) error {
 }
 
 func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
+	if opts.Zstd && (opts.Packed || opts.WebSocket) {
+		return nil, errors.New("Zstandard requires an unpacked TCP or Unix stream")
+	}
 	if b := handler.options.Bindings; b != nil && b.target != handler.options.Target {
 		return nil, errors.New("typed bindings require a matching target")
 	}
@@ -342,7 +350,7 @@ func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
 			if tc, ok := conn.(*net.TCPConn); ok {
 				_ = tc.SetNoDelay(true)
 			}
-			go handler.serveTransport(newStreamTransport(conn, handler.options.Limits, opts.Packed))
+			go handler.serveTransport(newStreamTransport(conn, handler.options.Limits, opts.Packed, opts.Zstd))
 		}
 	}()
 
@@ -387,9 +395,13 @@ type DialOptions struct {
 	Limits       Limits
 	ChunkBytes   int
 	Packed       bool
+	Zstd         bool
 }
 
 func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
+	if opts.Zstd && (opts.Packed || opts.WebSocketURL != "") {
+		return nil, errors.New("Zstandard requires an unpacked TCP or Unix stream")
+	}
 	if opts.WebSocketURL != "" {
 		var httpClient *http.Client
 		if opts.TLSConfig != nil {
@@ -438,5 +450,5 @@ func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
 		}
 		conn = tlsConn
 	}
-	return NewClient(newStreamTransport(conn, opts.Limits, opts.Packed), opts), nil
+	return NewClient(newStreamTransport(conn, opts.Limits, opts.Packed, opts.Zstd), opts), nil
 }

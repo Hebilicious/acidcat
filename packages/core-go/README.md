@@ -166,6 +166,8 @@ The [air conditioner](../../examples/aircon/README.md#serve-the-unit) uses `capn
 
 Use the same framing on both peers. Set `Packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
 
+Set `Zstd: true` on both peers to enable Zstandard on TCP, TLS or Unix sockets. Leave packed framing off. WebSocket does not support this mode. See [framing and limits](../../spec/surfaces/capnp.md#zstandard-framing).
+
 For typed RPC, generate the schema and its bindings at build time.
 
 ```sh

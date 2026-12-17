@@ -119,16 +119,16 @@ func TestShipmentLoad(t *testing.T) {
 	if config.Records < 1 || (config.Cold || config.Cancel) && config.Workers != 1 {
 		t.Fatal("invalid fixture")
 	}
-	session := config.Client == "ConnectSession"
+	session := strings.HasPrefix(config.Client, "ConnectSession")
 
 	var call func(context.Context, bool) error
 	var probe *cancelProbe
 	if config.Cancel {
 		probe = &cancelProbe{make(chan struct{}), make(chan struct{}, 1)}
 	}
-	server, connectCall := shipmentEndpoint(t, pb, session, config.Client == "ConnectGzip", probe)
+	server, connectCall := shipmentEndpoint(t, pb, session, config.Client, probe)
 	switch config.Client {
-	case "Connect", "ConnectSession", "ConnectGzip":
+	case "Connect", "ConnectSession", "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd":
 		if config.Finish {
 			t.Fatal("Connect has no final response on cancellation")
 		}
@@ -151,8 +151,8 @@ func TestShipmentLoad(t *testing.T) {
 			}
 			return nil
 		}
-	case "Gate", "GatePacked":
-		dial := shipmentDialer(t, server, list, config.Finish, config.Client == "GatePacked", probe)
+	case "Gate", "GatePacked", "GateZstd":
+		dial := shipmentDialer(t, server, list, config.Finish, config.Client, probe)
 		var client *capnpapi.Client
 		if !config.Cold {
 			var err error

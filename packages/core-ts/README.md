@@ -738,6 +738,8 @@ Use `startCall` for cancellation, `subscribe` for events and `getState` for stat
 
 Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
 
+Set `zstd: true` on both peers to enable Zstandard on TCP, TLS or Unix sockets. Leave packed framing off. WebSocket does not support this mode. See [framing and limits](../../spec/surfaces/capnp.md#zstandard-framing).
+
 ## Examples and tests
 
 - [`examples/aircon/core-ts`](../../examples/aircon/README.md) is an air conditioner built with this package. [`examples/aircon/apis`](../../examples/aircon/README.md#apis) builds GraphQL, Cap'n Web and Elysia APIs on it.

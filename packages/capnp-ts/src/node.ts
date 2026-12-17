@@ -13,9 +13,18 @@ import {
 } from "./framing.ts";
 import type { CapnpConnectionTransport, CapnpLimits, CapnpWebSocketCloseCodes } from "./framing.ts";
 
-export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits, packed = false): CapnpConnectionTransport {
+interface StreamFraming {
+  readonly inspect: typeof inspectCapnpFrameLength;
+  readonly encode: (frame: Uint8Array, maxMessageBytes: number) => Uint8Array;
+  readonly decode: (wire: Uint8Array, maxMessageBytes: number) => Uint8Array;
+}
+
+export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits, framing: boolean | StreamFraming = false): CapnpConnectionTransport {
   const resolved = resolveCapnpLimits(limits);
-  const decoder = packed ? new PackedStreamFrameDecoder(resolved.maxMessageBytes) : new StreamFrameDecoder(resolved.maxMessageBytes);
+  const codec = typeof framing === "object" ? framing : undefined;
+  const decoder = framing === true
+    ? new PackedStreamFrameDecoder(resolved.maxMessageBytes)
+    : new StreamFrameDecoder(resolved.maxMessageBytes, codec?.inspect);
   let frameHandler: ((frame: Uint8Array) => void) | undefined;
   let closeHandler: ((error?: Error) => void) | undefined;
   const queuedFrames: Uint8Array[] = [];
@@ -27,6 +36,12 @@ export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits, packe
     closeHandler?.(error);
   };
 
+  const rejectFrame = (error: unknown) => {
+    const err = error instanceof Error ? error : new Error(String(error));
+    stream.destroy(err);
+    emitClose(err);
+  };
+
   stream.on("data", (chunk: Buffer | Uint8Array | string) => {
     if (closed) return;
     const bytes = typeof chunk === "string" ? Buffer.from(chunk) : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
@@ -34,13 +49,18 @@ export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits, packe
     try {
       frames = decoder.push(bytes);
     } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      stream.destroy(err);
-      emitClose(err);
-      return;
+      return rejectFrame(error);
     }
-    for (const frame of frames) {
+    for (const wire of frames) {
       if (closed) break;
+      let frame = wire;
+      if (codec !== undefined) {
+        try {
+          frame = codec.decode(wire, resolved.maxMessageBytes);
+        } catch (error) {
+          return rejectFrame(error);
+        }
+      }
       if (frameHandler !== undefined) frameHandler(frame);
       else queuedFrames.push(frame);
     }
@@ -53,7 +73,15 @@ export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits, packe
   return {
     send: (frame) => {
       if (closed || stream.destroyed) return;
-      stream.write(packed ? packCapnpFrame(frame) : frame);
+      if (codec === undefined) {
+        stream.write(framing === true ? packCapnpFrame(frame) : frame);
+        return;
+      }
+      try {
+        stream.write(codec.encode(frame, resolved.maxMessageBytes));
+      } catch (error) {
+        rejectFrame(error);
+      }
     },
     onFrame: (handler) => {
       frameHandler = handler;

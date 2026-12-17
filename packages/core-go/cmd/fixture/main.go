@@ -1407,6 +1407,7 @@ func main() {
 	case "serve-capnp":
 		unixPath := ""
 		wsMode := false
+		compressed := slices.Contains(os.Args, "--zstd")
 		packed := false
 		bufferLimit := 0
 		for i := 2; i < len(os.Args); i++ {
@@ -1451,7 +1452,7 @@ func main() {
 			Address:   "127.0.0.1:0",
 			UnixPath:  unixPath,
 			WebSocket: wsMode,
-			Packed:    packed,
+			Packed:    packed, Zstd: compressed,
 		})
 		if err != nil {
 			panic(err)
@@ -1478,13 +1479,14 @@ func main() {
 		if len(os.Args) >= 5 {
 			token = os.Args[4]
 		}
+		compressed := slices.Contains(os.Args, "--zstd")
 		packed := false
 		for i := 3; i < len(os.Args); i++ {
 			if os.Args[i] == "--packed" {
 				packed = true
 			}
 		}
-		dialOpts := capnpapi.DialOptions{Bindings: capnpBindings(), Mode: mode, BearerToken: token, Packed: packed}
+		dialOpts := capnpapi.DialOptions{Bindings: capnpBindings(), Mode: mode, BearerToken: token, Packed: packed, Zstd: compressed}
 		if strings.HasPrefix(endpoint, "ws://") || strings.HasPrefix(endpoint, "wss://") {
 			dialOpts.WebSocketURL = endpoint
 		} else if strings.HasPrefix(endpoint, "unix://") {
@@ -1497,8 +1499,12 @@ func main() {
 			panic(fmt.Errorf("dial %s: %w", endpoint, err))
 		}
 		defer client.Close(context.Background())
-		out := client.Invoke(context.Background(), "fixture.echo", map[string]any{"text": "from-go"})
-		if out.Kind != acidcat.OutcomeValue || out.Value.(map[string]any)["text"] != "from-go" {
+		text := "from-go"
+		if compressed {
+			text = strings.Repeat(text, 650)
+		}
+		out := client.Invoke(context.Background(), "fixture.echo", map[string]any{"text": text})
+		if out.Kind != acidcat.OutcomeValue || out.Value.(map[string]any)["text"] != text {
 			panic(fmt.Sprintf("echo failed: %+v", out))
 		}
 		if mode == capnpapi.ModeGate && !packed && dialOpts.Address != "" {

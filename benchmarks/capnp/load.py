@@ -10,6 +10,11 @@ import subprocess
 import sys
 from statistics import median
 
+COMPRESSION_CLIENTS = (
+    "Gate", "GatePacked", "GateZstd", "Connect", "ConnectSession",
+    "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd",
+)
+
 CASES = {
     "small": (1, 1, 10000, "", {}),
     "list": (64, 1, 5000, "", {}),
@@ -71,7 +76,7 @@ def summarize(path):
     print("| Case | Client | Ops/s | p50 | p95 | p99 | p99.9 | CPU µs | Heap B | Allocs | TCP/IP B |")
     print("| --- | --- |" + " ---: |" * len(fields))
     for name in CASES:
-        for client in ["Parent", "Gate", "GatePacked", "Connect", "ConnectSession", "ConnectGzip"]:
+        for client in ("Parent", *COMPRESSION_CLIENTS):
             runs = groups.get((name, client))
             if runs:
                 cells = [str(round(median(r[k] for r in runs))) for k in fields]
@@ -82,17 +87,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?", type=Path)
     parser.add_argument("--summary", type=Path)
+    parser.add_argument("--compression", action="store_true")
     parser.add_argument("--parent", type=Path)
     parser.add_argument("--rounds", type=int, default=3)
-    parser.add_argument("--cases", nargs="+", choices=CASES, default=list(CASES))
+    parser.add_argument("--cases", nargs="+", choices=CASES)
     args = parser.parse_args()
     if args.summary:
         return summarize(args.summary)
     if not args.binary or args.rounds < 1:
         parser.error("supply a test binary and a positive number of rounds")
+    if args.compression:
+        if args.parent:
+            parser.error("use --compression without --parent")
+        supported = ["small", "list", "large", "steady", "limited", "stream1", "stream32"]
+        if args.cases is None:
+            args.cases = supported
+        elif not set(args.cases) <= set(supported):
+            parser.error("unsupported compression workload")
     rng = random.Random(221)
     for n in range(args.rounds):
-        for name in args.cases:
+        for name in args.cases or CASES:
             clients = ["Gate"]
             if args.parent:
                 clients.append("Parent")
@@ -102,6 +116,8 @@ def main():
                 clients.append("Connect")
             if name == "limited":
                 clients.extend(["GatePacked", "ConnectGzip"])
+            if args.compression:
+                clients = list(COMPRESSION_CLIENTS)
             rng.shuffle(clients)
             for label in clients:
                 binary = args.parent if label == "Parent" else args.binary
