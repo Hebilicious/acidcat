@@ -213,6 +213,7 @@ type eventSource struct {
 }
 
 type subscriptionParts struct {
+	push     func(Occurrence)
 	name     string
 	source   eventSource
 	check    func(any) string
@@ -233,6 +234,10 @@ func startOccurrences(parts subscriptionParts) *Occurrences {
 }
 
 func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
+	push := parts.push
+	if push == nil {
+		push = func(item Occurrence) { occ.push(item, parts.limit) }
+	}
 	fail := func(defect Defect) {
 		if parts.onDefect != nil {
 			parts.onDefect(defect)
@@ -308,7 +313,7 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 					return
 				}
 			}
-			occ.push(item, parts.limit)
+			push(item)
 		}
 	}
 
@@ -357,14 +362,14 @@ func produceOccurrences(occ *Occurrences, parts subscriptionParts) {
 			if em.cursor != nil {
 				cursor = *em.cursor
 			}
-			occ.push(Occurrence{
+			push(Occurrence{
 				EventID:   eventID,
 				Name:      parts.name,
 				Timestamp: ts,
 				Data:      em.data,
 				Cursor:    cursor,
 				Truncated: em.truncated,
-			}, parts.limit)
+			})
 			return nil
 		})
 	}

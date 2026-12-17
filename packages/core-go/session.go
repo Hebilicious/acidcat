@@ -791,6 +791,10 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 		v := uint64(*options.MaxAgeMs)
 		maxAgeMs = &v
 	}
+	var push func(Occurrence)
+	if stream, ok := input.(record.Stream[Occurrence]); ok {
+		input, push = stream.Input, stream.Push
+	}
 	if ev.input != nil {
 		if issues := ev.input.Issues(input); issues != "" {
 			return eventSource{}, nil, NewCallFailure(KindInvalidInput, issues)
@@ -835,6 +839,7 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 	isForwarded := source.forwarded != nil
 	start := func(src eventSource) *Occurrences {
 		return startOccurrences(subscriptionParts{
+			push:   push,
 			name:   id,
 			source: src,
 			check: func(data any) string {

@@ -6,6 +6,11 @@ import (
 	"sync"
 )
 
+type Stream[T any] struct {
+	Input any
+	Push  func(T)
+}
+
 type Call struct {
 	Typed    bool
 	Input    any
