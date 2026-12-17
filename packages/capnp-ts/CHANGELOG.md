@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.48.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/capnp-ts@0.47.0...@acid-cat/capnp-ts@0.48.0) (2026-12-17)
+
+
+### Features
+
+* **capnp:** add connection-scoped streaming Zstandard and 128-event batch cap ([#517](https://github.com/Hebilicious/acidcat/issues/517)) ([82742de](https://github.com/Hebilicious/acidcat/commit/82742de7c9d51368d28e9784c579f553465347ea))
+
 ## [0.47.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/capnp-ts@0.46.1...@acid-cat/capnp-ts@0.47.0) (2026-12-17)
 
 

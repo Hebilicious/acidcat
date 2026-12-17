@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.33.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.32.0...crates-core/v0.33.0) (2026-12-17)
+
+
+### Features
+
+* **capnp:** add connection-scoped streaming Zstandard and 128-event batch cap ([#517](https://github.com/Hebilicious/acidcat/issues/517)) ([82742de](https://github.com/Hebilicious/acidcat/commit/82742de7c9d51368d28e9784c579f553465347ea))
+* **capnp:** encode compact Layer-2 typed occurrences across all cores ([#516](https://github.com/Hebilicious/acidcat/issues/516)) ([5b14b82](https://github.com/Hebilicious/acidcat/commit/5b14b8271fb97139a623bb008fe97ca73915d43c))
+
 ## [0.32.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.31.1...crates-core/v0.32.0) (2026-12-17)
 
 
