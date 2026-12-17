@@ -15,6 +15,8 @@ COMPRESSION_CLIENTS = (
     "ConnectGzip", "ConnectSessionGzip", "ConnectZstd", "ConnectSessionZstd",
 )
 
+TYPED_CLIENTS = ("GateTyped", "GateTypedPacked", "GateTypedZstd")
+
 CASES = {
     "small": (1, 1, 10000, "", {}),
     "list": (64, 1, 5000, "", {}),
@@ -76,7 +78,7 @@ def summarize(path):
     print("| Case | Client | Ops/s | p50 | p95 | p99 | p99.9 | CPU µs | Heap B | Allocs | TCP/IP B |")
     print("| --- | --- |" + " ---: |" * len(fields))
     for name in CASES:
-        for client in ("Parent", "ParentZstd", *COMPRESSION_CLIENTS):
+        for client in ("Parent", "ParentZstd", *COMPRESSION_CLIENTS, *TYPED_CLIENTS):
             runs = groups.get((name, client))
             if runs:
                 cells = [str(round(median(r[k] for r in runs))) for k in fields]
@@ -118,6 +120,8 @@ def main():
                 clients = list(COMPRESSION_CLIENTS)
                 if args.parent:
                     clients.append("ParentZstd")
+            if "Batch" in CASES[name][4]:
+                clients.extend(TYPED_CLIENTS if args.compression else ["GateTyped"])
             rng.shuffle(clients)
             for label in clients:
                 binary = args.parent if label.startswith("Parent") else args.binary

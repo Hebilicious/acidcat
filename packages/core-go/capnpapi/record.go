@@ -20,12 +20,14 @@ type codecKey struct {
 type recordCodec struct {
 	size   capnp.ObjectSize
 	fields []recordField
+	text   []int
 }
 
 type recordField struct {
 	index    int
 	offset   uint16
 	variants []string
+	presence *capnp.BitOffset
 	child    *recordCodec
 }
 
@@ -56,11 +58,20 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 	c := &recordCodec{size: l.size()}
 	for _, f := range l.Fields {
 		i, ok := index[f.Key]
-		if !ok || f.Extra || f.Optional || f.Nullable || f.Presence != nil || f.Offset > math.MaxUint16 {
+		if !ok || f.Extra || f.Nullable || !f.Optional && f.Presence != nil || f.Offset > math.MaxUint16 {
 			return nil
 		}
 		ft := t.Field(i).Type
-		x := recordField{index: i, offset: uint16(f.Offset), variants: b.enums[f.Type]}
+		x := recordField{index: i, offset: uint16(f.Offset), variants: b.enums[f.Type], presence: f.Presence}
+		if f.Optional {
+			if ft.Kind() != reflect.Pointer || (f.Presence == nil) != (f.Type == "Text") {
+				return nil
+			}
+			ft = ft.Elem()
+			if ft.Kind() == reflect.Struct || ft.Kind() == reflect.Slice {
+				return nil
+			}
+		}
 		if ft.Kind() != reflect.Struct && reflect.PointerTo(ft).NumMethod() != 0 {
 			return nil
 		}
@@ -93,6 +104,9 @@ func (b *Bindings) compileRecord(name string, t reflect.Type, seen map[reflect.T
 			}
 		default:
 			return nil
+		}
+		if f.Type == "Text" {
+			c.text = append(c.text, i)
 		}
 		c.fields = append(c.fields, x)
 	}
@@ -139,6 +153,15 @@ func (c *recordCodec) write(s capnp.Struct, v reflect.Value) error {
 	for _, f := range c.fields {
 		x := v.Field(f.index)
 		i := f.offset
+		if x.Kind() == reflect.Pointer {
+			if x.IsNil() {
+				continue
+			}
+			if f.presence != nil {
+				s.SetBit(*f.presence, true)
+			}
+			x = x.Elem()
+		}
 		switch x.Kind() {
 		case reflect.Struct:
 			if err := f.child.writePointer(s, i, x); err != nil {
@@ -222,6 +245,17 @@ func (c *recordCodec) read(s capnp.Struct, v reflect.Value, block *listText) err
 	for _, f := range c.fields {
 		x := v.Field(f.index)
 		i := f.offset
+		if x.Kind() == reflect.Pointer {
+			if f.presence != nil {
+				if !s.Bit(*f.presence) {
+					continue
+				}
+			} else if !s.HasPtr(i) {
+				continue
+			}
+			x.Set(reflect.New(x.Type().Elem()))
+			x = x.Elem()
+		}
 		switch x.Kind() {
 		case reflect.Int, reflect.Int64:
 			n := int64(s.Uint64(capnp.DataOffset(i) * 8))

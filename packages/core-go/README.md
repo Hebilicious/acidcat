@@ -181,7 +181,27 @@ Use the generic protocol for Gate authentication, listing, watches and attachmen
 
 Use `out := client.InvokeInto(ctx, id, input, &result)` to decode a result into a Go value. On success, `out.Value` points to the result. A failure leaves the destination unchanged. `Invoke` still returns JSON-shaped values.
 
-With generated bindings, the codec reads and writes matching structs and slices of structs directly. Use exported fields with explicit JSON names. The codec supports strings, string enums, booleans, `int`, `int64`, `float64` and nested records. It preserves 64-bit integers. Optional fields, nullable values, custom codecs and other unsupported shapes use the general conversion path. The server checks the catalog schema before it sends the result. `Session.InputType` returns the local input type for a candidate direct decode, or nil when the session needs the general input path.
+With generated bindings, the codec reads and writes matching structs and slices of structs directly. Use exported fields with explicit JSON names. The codec supports strings, string enums, booleans, `int`, `int64`, `float64` and nested records. It preserves 64-bit integers. For optional scalar fields, use a pointer with a JSON name and `omitempty`. Calls use the general conversion path for nullable values, custom codecs and other unsupported shapes. The server checks the catalog schema before it sends the result. `Session.InputType` returns the local input type for a candidate direct decode, or nil when the session needs the general input path.
+
+Use `capnpapi.SubscribeAs[Payload](ctx, client, id, input, options)` with generated bindings to decode each event into a new Go struct. The helper returns `invalid-input` before subscribing if the bindings are missing or the struct does not match. Use `client.Subscribe` for JSON-shaped data. Both paths use the same subscription handle, cursor and cancellation rules.
+
+```go
+sub, failure := capnpapi.SubscribeAs[Payload](ctx, client, id, input, options)
+if failure != nil {
+    return failure
+}
+defer sub.Cancel(context.Background())
+for {
+    occ, ok := sub.Next(ctx)
+    if !ok {
+        if err := ctx.Err(); err != nil {
+            return err
+        }
+        return sub.Err()
+    }
+    consume(occ.Data.(*Payload))
+}
+```
 
 ### MCP (`packages/core-go/mcp`)
 

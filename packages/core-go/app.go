@@ -49,6 +49,7 @@ func (c *Call[C, F]) FailCall(kind Kind, message string) error {
 }
 
 type Subscription[C any] struct {
+	supports    func(reflect.Type) bool
 	context     C
 	target      string
 	application *Application[C]
@@ -517,6 +518,10 @@ func (e *Event[C, I, P]) TrySubscribe(fn func(ctx context.Context, input I, sub 
 				return eventSource{}, NewCallFailure(KindInvalidInput, err.Error())
 			}
 		}
+		encode := encodePayload
+		if sub.supports != nil && sub.supports(reflect.TypeFor[P]()) {
+			encode = snapshotPayload[P]()
+		}
 		runner, err := fn(ctx, typedInput, sub)
 		if err != nil {
 			var cf *CallFailure
@@ -529,7 +534,7 @@ func (e *Event[C, I, P]) TrySubscribe(fn func(ctx context.Context, input I, sub 
 		return eventSource{
 			ready: func(runCtx context.Context, emit func(erasedEmitted) error) error {
 				return runner(runCtx, func(em Emitted[P]) error {
-					raw, mErr := encodePayload(em.Data)
+					raw, mErr := encode(em.Data)
 					if mErr != nil {
 						return mErr
 					}
@@ -1170,5 +1175,30 @@ func shareTypes[C any](caps []*CapabilityDefinition[C], evs []*EventDefinition[C
 				break
 			}
 		}
+	}
+}
+
+func snapshotPayload[P any]() func(P) (any, error) {
+	t := reflect.TypeFor[P]()
+	var pointers []int
+	for i := range t.NumField() {
+		if t.Field(i).Type.Kind() == reflect.Pointer {
+			pointers = append(pointers, i)
+		}
+	}
+	return func(value P) (any, error) {
+		if len(pointers) == 0 {
+			return value, nil
+		}
+		v := reflect.ValueOf(&value).Elem()
+		for _, i := range pointers {
+			f := v.Field(i)
+			if !f.IsNil() {
+				ptr := reflect.New(f.Type().Elem())
+				ptr.Elem().Set(f.Elem())
+				f.Set(ptr)
+			}
+		}
+		return value, nil
 	}
 }

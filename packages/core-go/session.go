@@ -791,9 +791,13 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 		v := uint64(*options.MaxAgeMs)
 		maxAgeMs = &v
 	}
+	var supports func(reflect.Type) bool
 	var push func(Occurrence)
 	if stream, ok := input.(record.Stream[Occurrence]); ok {
 		input, push = stream.Input, stream.Push
+		if ev.payload != nil && ev.payload.accept != nil {
+			supports = stream.Supports
+		}
 	}
 	if ev.input != nil {
 		if issues := ev.input.Issues(input); issues != "" {
@@ -805,6 +809,7 @@ func (s *Session[C]) prepareSubscription(ctx context.Context, id string, input a
 
 	subCtx, subCancel := context.WithCancel(context.Background())
 	sub := &Subscription[C]{
+		supports:    supports,
 		context:     s.context,
 		target:      s.target,
 		application: s.app,
