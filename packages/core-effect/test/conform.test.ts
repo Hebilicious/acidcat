@@ -137,27 +137,53 @@ describe("the Effect core passes acid-cat conform", { concurrency: 3 }, () => {
       }),
     );
     const scope = Effect.runSync(Scope.make());
-    const capnpServer = await Effect.runPromise(
-      NodeCapnp.serve(fixture, gateLayer, {
-        target: "api",
-        mode: "gate",
-        bufferLimit: 4,
-        services: "per-request",
-        attachments: { store: Session.memoryAttachmentStore() },
-        hostname: "127.0.0.1",
-        port: 0,
-      }).pipe(Scope.provide(scope)),
-    );
+    const serveGate = (framing: { readonly zstd?: boolean; readonly zstdStream?: boolean } = {}) =>
+      Effect.runPromise(
+        NodeCapnp.serve(fixture, gateLayer, {
+          target: "api",
+          mode: "gate",
+          bufferLimit: 4,
+          services: "per-request",
+          attachments: { store: Session.memoryAttachmentStore() },
+          hostname: "127.0.0.1",
+          port: 0,
+          ...framing,
+        }).pipe(Scope.provide(scope)),
+      );
+    const plain = await serveGate();
+    const zstd = await serveGate({ zstd: true });
+    const zstdStream = await serveGate({ zstdStream: true });
     try {
+      const plainResults = await conform({
+        signal: t.signal,
+        capnp: plain.address,
+        capnpMode: "gate",
+        capnpToken: "conform-token",
+        capnpBufferLimit: 4,
+      });
+      assertConforms(plainResults, 19);
+      assert.ok(plainResults.some((result) => result.rule === "spec/invocation.md#sessions"), "Cap'n Proto lifecycle traces are checked");
       assertConforms(
         await conform({
           signal: t.signal,
-          capnp: capnpServer.address,
+          capnp: zstd.address,
           capnpMode: "gate",
           capnpToken: "conform-token",
           capnpBufferLimit: 4,
+          capnpZstd: true,
         }),
-        17,
+        21,
+      );
+      assertConforms(
+        await conform({
+          signal: t.signal,
+          capnp: zstdStream.address,
+          capnpMode: "gate",
+          capnpToken: "conform-token",
+          capnpBufferLimit: 4,
+          capnpZstdStream: true,
+        }),
+        21,
       );
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));

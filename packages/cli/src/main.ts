@@ -287,6 +287,15 @@ const conformCommand = Command.make(
       Flag.withDescription("Cap'n Proto server EventSink ring-buffer limit to test slow-client truncation"),
       Flag.optional,
     ),
+    capnpZstd: Flag.Boolean("capnp-zstd").pipe(
+      Flag.withDescription("Use stateless Zstandard framing on --capnp and verify wire compression and frame rejection"),
+      Flag.withDefault(false),
+    ),
+    capnpZstdStream: Flag.Boolean("capnp-zstd-stream").pipe(
+      Flag.withDescription("Use connection-scoped streaming Zstandard framing on --capnp and verify wire compression and frame rejection"),
+      Flag.withDefault(false),
+    ),
+    capnpBindings: url("capnp-bindings", "Path to Cap'n Proto bindings JSON from acid-cat generate --capnp --bindings"),
     cli: url("cli", "The command that starts the command line, for example \"node fixture-cli.ts\""),
     webmcp: url("webmcp", "The URL of a web page that serves the app target. It runs in Chromium, through Playwright"),
     stopServer: url(
@@ -359,6 +368,16 @@ const conformCommand = Command.make(
       yield* Console.error(`Invalid --capnp-mode value "${capnpModeRaw}": expected "direct" or "gate".`);
       return yield* fail;
     }
+    if (options.capnpZstd && options.capnpZstdStream) {
+      yield* Console.error("Select either --capnp-zstd or --capnp-zstd-stream, not both.");
+      return yield* fail;
+    }
+    const capnpAddress = value(options.capnp);
+    if ((options.capnpZstd || options.capnpZstdStream) && capnpAddress !== undefined && (capnpAddress.startsWith("ws://") || capnpAddress.startsWith("wss://"))) {
+      yield* Console.error("Zstandard framing on --capnp requires a TCP or Unix stream, not WebSocket.");
+      return yield* fail;
+    }
+    const capnpBindings = Option.isSome(options.capnpBindings) ? yield* readText(options.capnpBindings.value) : undefined;
     const results = yield* Effect.promise(async () => {
       const { conform } = await import("./conform/index.ts");
       return conform({
@@ -371,10 +390,13 @@ const conformCommand = Command.make(
         mcpStdioTextOnly: words(options.mcpStdioTextOnly),
         mcpHeartbeatMs: optionalInt(options.mcpHeartbeatMs),
         http: value(options.http),
-        capnp: value(options.capnp),
+        capnp: capnpAddress,
         capnpMode: capnpModeRaw,
         capnpToken: value(options.capnpToken),
         capnpBufferLimit: optionalInt(options.capnpBufferLimit),
+        capnpZstd: options.capnpZstd,
+        capnpZstdStream: options.capnpZstdStream,
+        capnpBindings,
         cli: words(options.cli),
         webmcp: value(options.webmcp),
         serverStop: words(options.stopServer),

@@ -258,25 +258,65 @@ func TestConformHTTP(t *testing.T) {
 }
 
 func TestConformCapnp(t *testing.T) {
-	cmd := exec.Command(fixtureBinaryPath, "serve-capnp", "--buffer-limit", "4")
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("stdout pipe: %v", err)
+	cases := []struct {
+		name       string
+		serverArgs []string
+		extraFlags []string
+		minimum    int
+	}{
+		{
+			name:       "plain",
+			serverArgs: []string{"serve-capnp", "--buffer-limit", "4"},
+			minimum:    19,
+		},
+		{
+			name:       "zstd",
+			serverArgs: []string{"serve-capnp", "--buffer-limit", "4", "--zstd"},
+			extraFlags: []string{"--capnp-zstd"},
+			minimum:    21,
+		},
+		{
+			name:       "zstd-stream",
+			serverArgs: []string{"serve-capnp", "--buffer-limit", "4", "--zstd-stream"},
+			extraFlags: []string{"--capnp-zstd-stream"},
+			minimum:    21,
+		},
 	}
-	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start fixture serve-capnp: %v", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(fixtureBinaryPath, tc.serverArgs...)
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatalf("stdout pipe: %v", err)
+			}
+			cmd.Stderr = os.Stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatalf("start fixture serve-capnp: %v", err)
+			}
+			t.Cleanup(func() {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			})
+			line, err := bufio.NewReader(stdout).ReadString('\n')
+			if err != nil {
+				t.Fatalf("read capnp address: %v", err)
+			}
+			addr := strings.TrimSpace(line)
+			args := append([]string{"--capnp", addr, "--capnp-mode", "gate", "--capnp-token", "conform-token", "--capnp-buffer-limit", "4"}, tc.extraFlags...)
+			report := assertConforms(t, args, tc.minimum)
+			checks, _ := report["checks"].([]any)
+			hasLifecycle := false
+			for _, raw := range checks {
+				if c, ok := raw.(map[string]any); ok && c["rule"] == "spec/invocation.md#sessions" {
+					hasLifecycle = true
+					break
+				}
+			}
+			if !hasLifecycle {
+				t.Fatalf("Cap'n Proto lifecycle traces were not checked")
+			}
+		})
 	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	})
-	line, err := bufio.NewReader(stdout).ReadString('\n')
-	if err != nil {
-		t.Fatalf("read capnp address: %v", err)
-	}
-	addr := strings.TrimSpace(line)
-	assertConforms(t, []string{"--capnp", addr, "--capnp-mode", "gate", "--capnp-token", "conform-token", "--capnp-buffer-limit", "4"}, 17)
 }
 
 func TestConformCLI(t *testing.T) {

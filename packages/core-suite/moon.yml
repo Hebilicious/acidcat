@@ -107,7 +107,9 @@ tasks:
       node --test test/capnp-interop.test.ts
     inputs:
       - "test/capnp-interop.test.ts"
+      - "/model/lifecycle/*.tla"
       - "/packages/cli/conformance/fixture.acidcat.json"
+      - "/packages/cli/src/conform/**/*.ts"
       - "/packages/cli/src/generate/**/*.ts"
       - "/schemas/acidcat.capnp"
       - "/packages/spec-ts/src/**/*.ts"

@@ -7,7 +7,7 @@ acid-cat check [--strict] [--output json] <catalog.json ...>  # check catalogs
 acid-cat format [--write] <catalog.json ...>  # write catalogs in canonical form
 acid-cat generate <catalog.json> --core effect|ts|rust|go|capnp --out <file> [--target <name> ...] [--lock <file>] [--acidcat-import <path> | --bindings <file>] [--check]  # write declarations or a typed Cap'n Proto schema
 acid-cat target <catalog.json> <target>       # write the catalog of one target
-acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> [--capnp <address> [--capnp-mode direct|gate] [--capnp-token <token>] [--capnp-buffer-limit <n>]] --cli "<command>" --webmcp <url> [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json]  # test an implementation
+acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> [--capnp <address> [--capnp-mode direct|gate] [--capnp-token <token>] [--capnp-buffer-limit <n>] [--capnp-zstd | --capnp-zstd-stream] [--capnp-bindings <file>]] --cli "<command>" --webmcp <url> [--allowed-origin <origin>] [--deadline <ms>] [--max-bytes <n>] [--output json]  # test an implementation
   [--stop-server "<command>"] [--poll-buffer <n>] [--poll-lease-mcp <url> --poll-lease-ms <ms>] [--webhook-principal <name> --webhook-cert <file> --webhook-key <file>]
   [--webhook-other-principal <name>] [--webhook-min-ttl-ms <ms>] [--webhook-max-ttl-ms <ms>] [--webhook-max-subscriptions <n>]
 ```
@@ -135,6 +135,13 @@ Each flag has an equivalent option for `conform()` in code. Give one or more sur
 | `--mcp-stdio "<command>"` | `mcpStdio` | Test the MCP surface through stdio. Each check starts the server as a process |
 | `--mcp-stdio-text-only "<command>"` | `mcpStdioTextOnly` | Test an MCP stdio server started with `textOnly` enabled |
 | `--http <url>` | `http` | Test the HTTP surface. The URL is the base URL, before `/capabilities` |
+| `--capnp <address>` | `capnp` | Test the Cap'n Proto surface (`capnp://host:port`, `tcp://host:port`, `unix:///path`, `ws://...`, or `wss://...`) |
+| `--capnp-mode <mode>` | `capnpMode` | Bootstrap mode for `--capnp`: `direct` (default) or `gate` |
+| `--capnp-token <token>` | `capnpToken` | Bearer token sent to `Gate.authenticate` when `--capnp-mode gate` |
+| `--capnp-buffer-limit <n>` | `capnpBufferLimit` | Server `EventSink` ring-buffer limit to test slow-client truncation |
+| `--capnp-zstd` | `capnpZstd: true` | Use stateless Zstandard framing on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
+| `--capnp-zstd-stream` | `capnpZstdStream: true` | Use connection-scoped streaming Zstandard framing on `--capnp` (TCP or Unix stream) and check compression and malformed-frame rejection |
+| `--capnp-bindings <file>` | `capnpBindings` | Bindings JSON from `acid-cat generate --capnp --bindings` (JSON text in code) to test Layer 2 typed calls, compact occurrences, and 128-event batching |
 | `--cli "<command>"` | `cli` | Test the CLI surface |
 | `--webmcp <url>` | `webmcp` | Test the WebMCP surface on a page that serves the `app` target. In code, `webmcp` can also be a function that installs the implementation on a host in the same process |
 | `--deadline <ms>` | `deadline` | The deadline of each check. The default is 30 000 |
@@ -170,7 +177,7 @@ Each flag has an equivalent option for `conform()` in code. Give one or more sur
 - Text-only MCP: With `--mcp-text-only` and `--mcp-stdio-text-only`, `tools/list` gives no `outputSchema`, and `tools/call` gives no `structuredContent` and returns the value only as JSON text.
 - [Headers](../../spec/surfaces/mcp.md#headers): Through MCP over HTTP, a missing or wrong `Mcp-Method`, `Mcp-Name` or `Mcp-Param-*` header on `tools/call`, `events/stream`, `events/poll`, `events/subscribe` and `events/unsubscribe` (including integer `Mcp-Param-Count` on `fixture.pages`) gets 400 and `-32020`, and a value in the base64 form is decoded, with a leading U+FEFF kept. Every request of conform mirrors the annotated arguments of the fixture (`fixture.switch.set`, `fixture.pages` and `fixture.ticks`) into their headers, and the `params.uri` of `resources/read` into `Mcp-Name`.
 - Properties: With fast-check, through MCP and HTTP: concurrent calls each get their own outcome, and a cancellation changes only its own call. Each run of a property has the deadline.
-- [Lifecycle traces](../../spec/conformance.md#the-lifecycle-of-sessions): Across every protocol surface (MCP over HTTP and stdio, HTTP SSE and WebSockets, CLI, WebMCP), conform records joint traces and checks them with everystate against `Session.tla`, `FixtureSession.tla`, `PollLease.tla` and `Webhook.tla` (bundled in `dist/lifecycle/`).
+- [Lifecycle traces](../../spec/conformance.md#the-lifecycle-of-sessions): Across every protocol surface (MCP over HTTP and stdio, HTTP SSE and WebSockets, Cap'n Proto, CLI, WebMCP), conform records joint traces and checks them with everystate against `Session.tla`, `FixtureSession.tla`, `PollLease.tla` and `Webhook.tla` (bundled in `dist/lifecycle/`).
 
 Each poll check uses a new key, so leases from an earlier run do not change the result.
 
