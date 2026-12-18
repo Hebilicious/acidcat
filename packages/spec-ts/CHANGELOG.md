@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.49.0...@acid-cat/spec-ts@0.50.0) (2026-12-18)
+
+
+### Features
+
+* **capnp:** support single-port TLS 1.3 ALPN multiplexing across all cores ([#527](https://github.com/Hebilicious/acidcat/issues/527)) ([c2869e9](https://github.com/Hebilicious/acidcat/commit/c2869e9fe9a5e3159b5ff69bb259bbfb440071e1))
+
 ## [0.49.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/spec-ts@0.48.0...@acid-cat/spec-ts@0.49.0) (2026-12-18)
 
 
