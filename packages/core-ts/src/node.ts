@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { skillOf } from "@acid-cat/shared-ts/skill";
 import type { Skill } from "@acid-cat/shared-ts/skills";
-import { nodeServer, outgoingHeaders, portInUse, requestOf, router, servedAddress } from "@acid-cat/shared-ts/node-server";
+import { nodeBodyOf, nodeServer, outgoingHeaders, portInUse, requestOf, router, servedAddress, writeNodeResponseBody } from "@acid-cat/shared-ts/node-server";
 import type { CustomListener, TlsOptions } from "@acid-cat/shared-ts/node-server";
 import { attachNodeWebSockets, unixSocketWebSocket } from "@acid-cat/shared-ts/node-ws";
 import { ok } from "@acid-cat/spec-ts";
@@ -188,7 +188,7 @@ export function unixSocketFetch(path: string): typeof fetch {
         (incoming) => {
           const status = incoming.statusCode ?? 502;
           const empty = request.method === "HEAD" || [101, 204, 205, 304].includes(status);
-          resolve(new Response(empty ? null : bodyOf(incoming, () => incoming.destroy()), { status, statusText: incoming.statusMessage ?? "", headers: headersOf(incoming.rawHeaders) }));
+          resolve(new Response(empty ? null : nodeBodyOf(incoming, () => incoming.destroy()), { status, statusText: incoming.statusMessage ?? "", headers: headersOf(incoming.rawHeaders) }));
         },
       );
       outgoing.on("error", reject);
@@ -210,7 +210,7 @@ async function answer(incoming: IncomingMessage, outgoing: ServerResponse, route
   });
   let request: Request;
   try {
-    request = requestOf(incoming, abort.signal, closing, () => bodyOf(incoming, () => incoming.resume()));
+    request = requestOf(incoming, abort.signal, closing, () => nodeBodyOf(incoming, () => incoming.resume()));
   } catch {
     outgoing.writeHead(400).end();
     return;
@@ -230,69 +230,5 @@ async function answer(incoming: IncomingMessage, outgoing: ServerResponse, route
 
 async function send(response: Response, outgoing: ServerResponse): Promise<void> {
   outgoing.writeHead(response.status, response.statusText, outgoingHeaders(response));
-  if (response.body === null) {
-    outgoing.end();
-    return;
-  }
-  // Send the headers at once, so that the client gets the response before the first chunk, for example a stream of
-  // server-sent events that waits for its first event.
-  outgoing.flushHeaders();
-  const reader = response.body.getReader();
-  const cancel = () => void reader.cancel().catch(() => undefined);
-  outgoing.on("close", cancel);
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      if (outgoing.destroyed) return;
-      if (!outgoing.write(chunk.value)) await drained(outgoing);
-    }
-    outgoing.end();
-  } finally {
-    outgoing.off("close", cancel);
-  }
-}
-
-function drained(outgoing: ServerResponse): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      outgoing.off("drain", done);
-      outgoing.off("close", done);
-      resolve();
-    };
-    outgoing.on("drain", done);
-    outgoing.on("close", done);
-  });
-}
-
-/** Node.js discards an unread request body after its response. */
-function bodyOf(incoming: IncomingMessage, cancel: () => void): ReadableStream<Uint8Array> {
-  let open = true;
-  const close = (end: () => void) => {
-    if (open) end();
-    open = false;
-  };
-  return new ReadableStream<Uint8Array>(
-    {
-      start(controller) {
-        incoming.pause();
-        incoming.on("data", (chunk: unknown) => {
-          if (!open) return;
-          if (!(chunk instanceof Uint8Array)) return close(() => controller.error(new TypeError("a chunk of the body is not bytes")));
-          controller.enqueue(chunk);
-          incoming.pause();
-        });
-        incoming.on("end", () => close(() => controller.close()));
-        incoming.on("error", (error) => close(() => controller.error(error)));
-      },
-      pull() {
-        incoming.resume();
-      },
-      cancel() {
-        open = false;
-        cancel();
-      },
-    },
-    { highWaterMark: 0 },
-  );
+  await writeNodeResponseBody(response, outgoing);
 }

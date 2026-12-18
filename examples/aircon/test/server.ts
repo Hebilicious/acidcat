@@ -5,13 +5,16 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
+import { connect as http2Connect } from "node:http2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import type { TestContext } from "node:test";
+import { TLSSocket } from "node:tls";
 
 import { httpClient } from "@acid-cat/core-ts";
 import { connectCapnp } from "@acid-cat/core-ts/node-capnp";
+import { selfSignedCertificate } from "../../../test-support/tls-server.ts";
 import { withId } from "../../../test-support/with-id.ts";
 import { runCommand } from "./run.ts";
 
@@ -473,4 +476,33 @@ export async function subscriptionProxy(
         check();
       }),
   };
+}
+
+export function testTlsCertificate(): { readonly cert: string; readonly key: string } {
+  return selfSignedCertificate("aircon-tls-");
+}
+
+export async function assertHttp2StatusPower(url: string, cert: string, expectedPower: boolean): Promise<void> {
+  const client = http2Connect(url, { ca: cert, servername: "localhost", minVersion: "TLSv1.3" });
+  try {
+    const res = await new Promise<{ readonly status: number; readonly alpn: string | false | null; readonly body: string }>((resolve, reject) => {
+      client.once("error", reject);
+      const req = client.request({ ":method": "POST", ":path": "/api/capabilities/aircon.status.get", "content-type": "application/json" });
+      let status = 0;
+      const chunks: Buffer[] = [];
+      req.on("response", (headers) => { status = Number(headers[":status"] ?? 0); });
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("error", reject);
+      req.on("end", () => {
+        const alpn = client.socket instanceof TLSSocket ? client.socket.alpnProtocol : null;
+        resolve({ status, alpn, body: Buffer.concat(chunks).toString("utf8") });
+      });
+      req.end("{}");
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.alpn, "h2");
+    assert.partialDeepStrictEqual(JSON.parse(res.body), { value: { power: expectedPower } });
+  } finally {
+    client.close();
+  }
 }

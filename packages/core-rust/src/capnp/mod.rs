@@ -18,9 +18,13 @@ use crate::facts_generated::capnp_facts;
 pub use client::{ActiveCall, Client, Subscription};
 pub use server::Server;
 pub use transport::{
-    DialOptions, ServeOptions, Served, dial, serve, tls_client_config_tls13,
-    tls_server_config_tls13,
+    DialOptions, MuxOptions, ServeOptions, Served, StreamOptions, dial, serve, serve_tcp_listener,
+    serve_tls_alpn, tls_client_config_tls13, tls_server_config_tls13,
 };
+
+pub const TLS_ALPN: &str = capnp_facts::TLS_ALPN;
+pub const DEFAULT_TLS_HANDSHAKE_TIMEOUT: Duration =
+    Duration::from_millis(crate::facts_generated::TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CapnpMode {

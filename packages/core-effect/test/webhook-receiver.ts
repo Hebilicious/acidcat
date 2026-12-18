@@ -1,12 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:https";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import { isJsonObject } from "@acid-cat/spec-ts";
 import type { WebhookSigningJwk } from "@acid-cat/spec-ts";
+
+import { selfSignedCertificate } from "../../../test-support/tls-server.ts";
 
 export interface Received {
   readonly path: string;
@@ -28,19 +26,7 @@ export const agree: Responder = (received) => {
 };
 
 export function testCertificate(): { readonly key: string; readonly cert: string } {
-  const directory = mkdtempSync(join(tmpdir(), "acid-cat-webhook-"));
-  try {
-    const key = join(directory, "key.pem");
-    const cert = join(directory, "cert.pem");
-    execFileSync(
-      "openssl",
-      ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"],
-      { stdio: "ignore" },
-    );
-    return { key: readFileSync(key, "utf-8"), cert: readFileSync(cert, "utf-8") };
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  return selfSignedCertificate("acid-cat-webhook-");
 }
 
 export async function startReceiver() {

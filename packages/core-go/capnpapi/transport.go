@@ -23,6 +23,11 @@ import (
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
 )
 
+const (
+	ALPNProtocol               = facts.CapnpTLSALPN
+	DefaultTLSHandshakeTimeout = time.Duration(facts.TLSHandshakeTimeoutMsDefault) * time.Millisecond
+)
+
 type Limits struct {
 	MaxMessageBytes     int
 	TraversalLimitWords int
@@ -362,12 +367,40 @@ func (s *Served) Close(ctx context.Context) error {
 	return s.closeFn(ctx)
 }
 
-func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
-	if invalidFraming(opts.Zstd, opts.ZstdStream, opts.Packed, opts.WebSocket) {
-		return nil, errors.New("select one Zstandard mode on an unpacked TCP or Unix stream")
+func (s *Server[C]) validateServe(opts ServeOptions, allowWebSocket bool) error {
+	if s == nil {
+		return errors.New("capnpapi: nil server")
 	}
-	if b := handler.options.Bindings; b != nil && b.target != handler.options.Target {
-		return nil, errors.New("typed bindings require a matching target")
+	if !allowWebSocket && opts.WebSocket {
+		return errors.New("capnpapi: WebSocket mode is not supported on a raw connection")
+	}
+	if invalidFraming(opts.Zstd, opts.ZstdStream, opts.Packed, opts.WebSocket) {
+		return errors.New("select one Zstandard mode on an unpacked TCP or Unix stream")
+	}
+	if b := s.options.Bindings; b != nil && b.target != s.options.Target {
+		return errors.New("typed bindings require a matching target")
+	}
+	return nil
+}
+
+func (s *Server[C]) ServeConn(conn io.ReadWriteCloser, opts ...ServeOptions) error {
+	if conn == nil {
+		return errors.New("capnpapi: nil connection")
+	}
+	var opt ServeOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	if err := s.validateServe(opt, false); err != nil {
+		return err
+	}
+	s.serveTransport(newStreamTransport(conn, s.options.Limits, opt.Packed, opt.Zstd, opt.ZstdStream))
+	return nil
+}
+
+func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
+	if err := handler.validateServe(opts, true); err != nil {
+		return nil, err
 	}
 	var ln net.Listener
 	var err error
@@ -384,12 +417,28 @@ func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
 	if err != nil {
 		return nil, err
 	}
+	return serveListener(handler, ln, unixPath, opts)
+}
 
+func ServeListener[C any](handler *Server[C], ln net.Listener, opts ServeOptions) (*Served, error) {
+	if ln == nil {
+		return nil, errors.New("capnpapi: nil listener")
+	}
+	if err := handler.validateServe(opts, true); err != nil {
+		return nil, err
+	}
+	return serveListener(handler, ln, "", opts)
+}
+
+func serveListener[C any](handler *Server[C], ln net.Listener, unixPath string, opts ServeOptions) (*Served, error) {
 	var tlsCfg *tls.Config
 	if opts.TLSConfig != nil {
 		tlsCfg = opts.TLSConfig.Clone()
 		if tlsCfg.MinVersion == 0 {
 			tlsCfg.MinVersion = tls.VersionTLS13
+		}
+		if !opts.WebSocket {
+			tlsCfg.NextProtos = ensureNextProtos(tlsCfg.NextProtos, ALPNProtocol)
 		}
 	}
 
@@ -431,20 +480,24 @@ func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
 			scheme = "wss"
 		}
 		url := ""
-		if unixPath == "" {
+		if unixPath == "" && ln.Addr().Network() != "unix" {
 			url = fmt.Sprintf("%s://%s%s", scheme, ln.Addr().String(), wsPath)
 		}
+		var closeOnce sync.Once
 		return &Served{
 			Address:  ln.Addr().String(),
 			Port:     port,
 			UnixPath: unixPath,
 			URL:      url,
 			closeFn: func(ctx context.Context) error {
-				handler.CloseGracefully(ctx)
-				err := httpSrv.Shutdown(ctx)
-				if unixPath != "" {
-					_ = os.Remove(unixPath)
-				}
+				var err error
+				closeOnce.Do(func() {
+					handler.CloseGracefully(ctx)
+					err = httpSrv.Shutdown(ctx)
+					if unixPath != "" {
+						_ = os.Remove(unixPath)
+					}
+				})
 				return err
 			},
 		}, nil
@@ -471,26 +524,29 @@ func Serve[C any](handler *Server[C], opts ServeOptions) (*Served, error) {
 	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
 		port = tcpAddr.Port
 	}
+	var closeOnce sync.Once
 	return &Served{
 		Address:  ln.Addr().String(),
 		Port:     port,
 		UnixPath: unixPath,
 		closeFn: func(ctx context.Context) error {
-			_ = ln.Close()
-			handler.CloseGracefully(ctx)
-			done := make(chan struct{})
-			go func() {
-				wg.Wait()
-				close(done)
-			}()
-			select {
-			case <-done:
-			case <-ctx.Done():
-			case <-time.After(5 * time.Second):
-			}
-			if unixPath != "" {
-				_ = os.Remove(unixPath)
-			}
+			closeOnce.Do(func() {
+				_ = ln.Close()
+				handler.CloseGracefully(ctx)
+				done := make(chan struct{})
+				go func() {
+					wg.Wait()
+					close(done)
+				}()
+				select {
+				case <-done:
+				case <-ctx.Done():
+				case <-time.After(5 * time.Second):
+				}
+				if unixPath != "" {
+					_ = os.Remove(unixPath)
+				}
+			})
 			return nil
 		},
 	}, nil
@@ -557,6 +613,7 @@ func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
 		if tlsCfg.MinVersion == 0 {
 			tlsCfg.MinVersion = tls.VersionTLS13
 		}
+		tlsCfg.NextProtos = []string{ALPNProtocol}
 		if tlsCfg.ServerName == "" && !tlsCfg.InsecureSkipVerify && opts.Address != "" {
 			if host, _, splitErr := net.SplitHostPort(opts.Address); splitErr == nil {
 				tlsCfg.ServerName = host

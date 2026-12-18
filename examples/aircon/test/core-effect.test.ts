@@ -25,7 +25,7 @@ import { bundledProgram } from "./bundled-program.ts";
 import { assertHelp } from "./help.ts";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { assertDashExport, endsWith, run } from "./run.ts";
-import { probeAccess, assertDeniedTypedSession, assertAttachments, assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { probeAccess, assertDeniedTypedSession, assertAttachments, assertCapabilityStream, assertHttp2StatusPower, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy, testTlsCertificate } from "./server.ts";
 import type { Run } from "./run.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -371,3 +371,31 @@ for (const [bindings, denied, zstd, zstdStream] of [[undefined, false, false], [
     );
   });
 }
+
+test("aircon serves HTTP/2 and typed Cap'n Proto on one TLS 1.3 port with ALPN", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const tls = testTlsCertificate();
+      const unit = yield* Effect.service(Unit).pipe(Effect.provide(makeUnitLayer()));
+      const sharedUnit = Layer.succeed(Unit, unit);
+      const http = Http.toWebHandler(aircon, sharedUnit, { target: "api", allowedOrigins: [], base: "/api" });
+      const served = yield* NodeCapnp.serveTlsAlpn(
+        aircon,
+        sharedUnit,
+        { "/api": http },
+        { target: "api", bindings: airconBindings, mode: "gate", tls: { ...tls, minVersion: "TLSv1.3" } },
+      );
+      const client = yield* NodeCapnp.connect({
+        host: "127.0.0.1",
+        port: served.port,
+        bindings: airconBindings,
+        mode: "gate",
+        tls: { ca: tls.cert, servername: "localhost" },
+      });
+      yield* Effect.promise(async () => {
+        assert.deepEqual(await client.invoke("aircon.power.set", { on: true }), { ok: true, value: null });
+        await assertHttp2StatusPower(served.url, tls.cert, true);
+      });
+    }).pipe(Effect.scoped),
+  );
+});

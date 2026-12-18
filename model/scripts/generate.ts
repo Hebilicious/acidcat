@@ -351,7 +351,9 @@ const httpWsCloseReasonMaxBytes = integer(field(facts, "httpWsCloseReasonMaxByte
 const httpWsCloseCodes = numbered(field(facts, "httpWsCloseCodes"));
 const httpWsProtectedHeaders = list(field(facts, "httpWsProtectedHeaders")).map(string);
 const httpWsProtectedHeaderPrefix = string(field(facts, "httpWsProtectedHeaderPrefix"));
+const capnpTlsAlpn = string(field(facts, "capnpTlsAlpn"));
 const capnpWsSubprotocol = string(field(facts, "capnpWsSubprotocol"));
+const tlsHandshakeTimeoutMsDefault = integer(field(facts, "tlsHandshakeTimeoutMsDefault"));
 const capnpMaxMessageBytesDefault = integer(field(facts, "capnpMaxMessageBytesDefault"));
 const capnpTraversalLimitWordsDefault = integer(field(facts, "capnpTraversalLimitWordsDefault"));
 const capnpNestingLimitDefault = integer(field(facts, "capnpNestingLimitDefault"));
@@ -823,7 +825,11 @@ const specFacts = [
   "",
   `export const HTTP_WS_PROTECTED_HEADER_PREFIX = ${JSON.stringify(httpWsProtectedHeaderPrefix)};`,
   "",
+  `export const CAPNP_TLS_ALPN = ${JSON.stringify(capnpTlsAlpn)};`,
+  "",
   `export const CAPNP_WS_SUBPROTOCOL = ${JSON.stringify(capnpWsSubprotocol)};`,
+  "",
+  `export const TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT = ${tlsHandshakeTimeoutMsDefault};`,
   "",
   `export const CAPNP_MAX_MESSAGE_BYTES_DEFAULT = ${capnpMaxMessageBytesDefault};`,
   "",
@@ -1077,8 +1083,11 @@ const rustFacts = [
   ...httpWsCloseCodes.map(([name, code]) => `    pub const ${screaming(name)}: u16 = ${code};`),
   "}",
   "",
+  rustConst("TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT", "u64", String(tlsHandshakeTimeoutMsDefault)),
+  "",
   "#[allow(dead_code)]",
   "pub(crate) mod capnp_facts {",
+  rustConst("TLS_ALPN", "&str", rustString(capnpTlsAlpn), "    ", "pub"),
   rustConst("WS_SUBPROTOCOL", "&str", rustString(capnpWsSubprotocol), "    ", "pub"),
   rustConst("MAX_MESSAGE_BYTES_DEFAULT", "usize", String(capnpMaxMessageBytesDefault), "    ", "pub"),
   rustConst("TRAVERSAL_LIMIT_WORDS_DEFAULT", "usize", String(capnpTraversalLimitWordsDefault), "    ", "pub"),
@@ -1293,7 +1302,9 @@ const goFacts = [
     ["HTTPWSRefusalCodeOffset", String(httpWsRefusalCodeOffset)],
     ["HTTPWSCloseReasonMaxBytes", String(httpWsCloseReasonMaxBytes)],
     ["HTTPWSProtectedHeaderPrefix", goString(httpWsProtectedHeaderPrefix)],
+    ["CapnpTLSALPN", goString(capnpTlsAlpn)],
     ["CapnpWSSubprotocol", goString(capnpWsSubprotocol)],
+    ["TLSHandshakeTimeoutMsDefault", String(tlsHandshakeTimeoutMsDefault)],
     ["CapnpMaxMessageBytesDefault", String(capnpMaxMessageBytesDefault)],
     ["CapnpTraversalLimitWordsDefault", String(capnpTraversalLimitWordsDefault)],
     ["CapnpNestingLimitDefault", String(capnpNestingLimitDefault)],

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use futures::{AsyncRead, AsyncWrite, SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -47,12 +48,13 @@ pub fn tls_server_config_tls13(
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no PEM private key found"))?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ServerConfig::builder_with_provider(provider)
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+    config.alpn_protocols = vec![capnp_facts::TLS_ALPN.as_bytes().to_vec()];
     Ok(Arc::new(config))
 }
 
@@ -68,12 +70,44 @@ pub fn tls_client_config_tls13(extra_roots_pem: &[&[u8]]) -> io::Result<Arc<rust
         }
     }
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?
         .with_root_certificates(roots)
         .with_no_client_auth();
+    config.alpn_protocols = vec![capnp_facts::TLS_ALPN.as_bytes().to_vec()];
     Ok(Arc::new(config))
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StreamOptions {
+    pub packed: bool,
+    pub zstd: bool,
+    pub zstd_stream: bool,
+}
+
+pub struct MuxOptions {
+    pub address: String,
+    pub listener: Option<TcpListener>,
+    pub tls: Arc<rustls::ServerConfig>,
+    pub handshake_timeout: Duration,
+    pub packed: bool,
+    pub zstd: bool,
+    pub zstd_stream: bool,
+}
+
+impl MuxOptions {
+    pub fn new(address: impl Into<String>, tls: Arc<rustls::ServerConfig>) -> Self {
+        Self {
+            address: address.into(),
+            listener: None,
+            tls,
+            handshake_timeout: super::DEFAULT_TLS_HANDSHAKE_TIMEOUT,
+            packed: false,
+            zstd: false,
+            zstd_stream: false,
+        }
+    }
 }
 
 pub struct ServeOptions {
@@ -1252,81 +1286,88 @@ where
     Ok(ws)
 }
 
-pub async fn serve<C: Send + Sync + 'static>(
+impl<C: Send + Sync + 'static> Server<C> {
+    pub fn serve_stream<S>(&self, stream: S, opts: StreamOptions) -> io::Result<()>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+    {
+        if !self.valid_bindings {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Generated services require a matching target.",
+            ));
+        }
+        let framing = StreamFraming::resolve(opts.packed, opts.zstd, opts.zstd_stream, false)?;
+        let (r, w) = split_stream_transport(stream, self.limits(), framing);
+        self.serve_transport(r, w);
+        Ok(())
+    }
+}
+
+fn ensure_alpn_protocols(
+    config: &Arc<rustls::ServerConfig>,
+    required: &[&[u8]],
+) -> Arc<rustls::ServerConfig> {
+    let mut cloned = (**config).clone();
+    let existing = cloned.alpn_protocols;
+    let mut merged: Vec<Vec<u8>> = Vec::with_capacity(existing.len() + required.len());
+    for proto in required {
+        if !merged.iter().any(|p| p.as_slice() == *proto) {
+            merged.push(proto.to_vec());
+        }
+    }
+    for proto in existing {
+        if !merged.iter().any(|p| p == &proto) {
+            merged.push(proto);
+        }
+    }
+    cloned.alpn_protocols = merged;
+    Arc::new(cloned)
+}
+
+fn ensure_capnp_alpn(config: &Arc<rustls::ServerConfig>) -> Arc<rustls::ServerConfig> {
+    ensure_alpn_protocols(config, &[capnp_facts::TLS_ALPN.as_bytes()])
+}
+
+fn mux_alpn_config(config: &Arc<rustls::ServerConfig>) -> Arc<rustls::ServerConfig> {
+    ensure_alpn_protocols(
+        config,
+        &[
+            capnp_facts::TLS_ALPN.as_bytes(),
+            b"h2".as_slice(),
+            b"http/1.1".as_slice(),
+        ],
+    )
+}
+
+pub fn serve_tcp_listener<C: Send + Sync + 'static>(
     server: Arc<Server<C>>,
+    listener: TcpListener,
     opts: ServeOptions,
 ) -> io::Result<Served> {
-    let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
-    let (done_tx, done_rx) = oneshot::channel::<()>();
     if !server.valid_bindings {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Generated services require a matching target.",
         ));
     }
+    let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+    let (done_tx, done_rx) = oneshot::channel::<()>();
     let limits = server.limits();
     let ws_mode = opts.websocket;
     let packed = opts.packed;
     let framing = StreamFraming::resolve(packed, opts.zstd, opts.zstd_stream, ws_mode)?;
     let ws_path = opts.websocket_path.clone();
     let allowed_origins = opts.allowed_origins.clone();
-    let tls_acceptor = opts.tls.clone().map(tokio_rustls::TlsAcceptor::from);
+    let tls_acceptor = opts.tls.as_ref().map(|cfg| {
+        let resolved = if ws_mode {
+            cfg.clone()
+        } else {
+            ensure_capnp_alpn(cfg)
+        };
+        tokio_rustls::TlsAcceptor::from(resolved)
+    });
 
-    #[cfg(unix)]
-    if let Some(unix_path) = opts.unix_path.clone() {
-        let _ = std::fs::remove_file(&unix_path);
-        let listener = tokio::net::UnixListener::bind(&unix_path)?;
-        let addr_str = unix_path.display().to_string();
-        let server_clone = server.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = &mut shutdown_rx => break,
-                    res = listener.accept() => {
-                        let Ok((stream, _)) = res else { break };
-                        let srv = server_clone.clone();
-                        let tls = tls_acceptor.clone();
-                        let path = ws_path.clone();
-                        let origins = allowed_origins.clone();
-                        tokio::spawn(async move {
-                            if let Some(acceptor) = tls {
-                                let Ok(tls_stream) = acceptor.accept(stream).await else { return };
-                                if ws_mode {
-                                    if let Ok(ws) = accept_ws(tls_stream, path, origins, limits).await {
-                                        let (r, w) = split_ws_transport(ws, limits, packed);
-                                        srv.serve_transport(r, w);
-                                    }
-                                } else {
-                                    let (r, w) = split_stream_transport(tls_stream, limits, framing);
-                                    srv.serve_transport(r, w);
-                                }
-                            } else if ws_mode {
-                                if let Ok(ws) = accept_ws(stream, path, origins, limits).await {
-                                    let (r, w) = split_ws_transport(ws, limits, packed);
-                                    srv.serve_transport(r, w);
-                                }
-                            } else {
-                                let (r, w) = split_stream_transport(stream, limits, framing);
-                                srv.serve_transport(r, w);
-                            }
-                        });
-                    }
-                }
-            }
-            server_clone.close_gracefully().await;
-            let _ = done_tx.send(());
-        });
-        return Ok(Served {
-            address: addr_str,
-            port: 0,
-            unix_path: Some(unix_path),
-            url: None,
-            shutdown_tx: Some(shutdown_tx),
-            done_rx: Some(done_rx),
-        });
-    }
-
-    let listener = TcpListener::bind(&opts.address).await?;
     let local_addr: SocketAddr = listener.local_addr()?;
     let port = local_addr.port();
     let address = local_addr.to_string();
@@ -1386,6 +1427,197 @@ pub async fn serve<C: Send + Sync + 'static>(
         shutdown_tx: Some(shutdown_tx),
         done_rx: Some(done_rx),
     })
+}
+
+pub async fn serve_tls_alpn<C: Send + Sync + 'static>(
+    server: Arc<Server<C>>,
+    mut routes: crate::remote::Routes,
+    opts: MuxOptions,
+) -> io::Result<Served> {
+    if !server.valid_bindings {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Generated services require a matching target.",
+        ));
+    }
+    let framing = StreamFraming::resolve(opts.packed, opts.zstd, opts.zstd_stream, false)?;
+    let limits = server.limits();
+    let listener = match opts.listener {
+        Some(ln) => ln,
+        None => {
+            let addr = if opts.address.is_empty() {
+                "127.0.0.1:0"
+            } else {
+                opts.address.as_str()
+            };
+            TcpListener::bind(addr).await?
+        }
+    };
+    let local_addr: SocketAddr = listener.local_addr()?;
+    let port = local_addr.port();
+    let address = local_addr.to_string();
+    let url = Some(format!("https://{address}"));
+
+    routes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
+    let routes = Arc::new(routes);
+    let acceptor = tokio_rustls::TlsAcceptor::from(mux_alpn_config(&opts.tls));
+    let handshake_timeout = if opts.handshake_timeout.is_zero() {
+        super::DEFAULT_TLS_HANDSHAKE_TIMEOUT
+    } else {
+        opts.handshake_timeout
+    };
+
+    let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+    let (done_tx, done_rx) = oneshot::channel::<()>();
+    let stop = tokio_util::sync::CancellationToken::new();
+    let stopped = stop.clone();
+    let connections = tokio_util::task::TaskTracker::new();
+    let server_clone = server.clone();
+
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = &mut shutdown_rx => break,
+                res = listener.accept() => {
+                    let Ok((stream, _)) = res else { break };
+                    let _ = stream.set_nodelay(true);
+                    let acceptor = acceptor.clone();
+                    let srv = server_clone.clone();
+                    let routes = routes.clone();
+                    let stopped = stopped.clone();
+                    let tasks = connections.clone();
+                    connections.spawn(async move {
+                        let accepted = tokio::select! {
+                            () = stopped.cancelled() => return,
+                            res = tokio::time::timeout(handshake_timeout, acceptor.accept(stream)) => res,
+                        };
+                        let Ok(Ok(tls_stream)) = accepted else { return };
+                        let proto = tls_stream.get_ref().1.alpn_protocol().map(|p| p.to_vec());
+                        match proto.as_deref() {
+                            Some(p) if p == capnp_facts::TLS_ALPN.as_bytes() => {
+                                let (r, w) = split_stream_transport(tls_stream, limits, framing);
+                                srv.serve_transport(r, w);
+                            }
+                            Some(b"h2") | Some(b"http/1.1") | None => {
+                                crate::remote::serve_connection(tls_stream, "https", routes, stopped, tasks).await;
+                            }
+                            Some(_) => {}
+                        }
+                    });
+                }
+            }
+        }
+        drop(listener);
+        stop.cancel();
+        connections.close();
+        tokio::join!(server_clone.close_gracefully(), connections.wait());
+        let _ = done_tx.send(());
+    });
+
+    Ok(Served {
+        address,
+        port,
+        unix_path: None,
+        url,
+        shutdown_tx: Some(shutdown_tx),
+        done_rx: Some(done_rx),
+    })
+}
+
+pub async fn serve<C: Send + Sync + 'static>(
+    server: Arc<Server<C>>,
+    opts: ServeOptions,
+) -> io::Result<Served> {
+    if !server.valid_bindings {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Generated services require a matching target.",
+        ));
+    }
+    let limits = server.limits();
+    let ws_mode = opts.websocket;
+    let packed = opts.packed;
+    let framing = StreamFraming::resolve(packed, opts.zstd, opts.zstd_stream, ws_mode)?;
+    let ws_path = opts.websocket_path.clone();
+    let allowed_origins = opts.allowed_origins.clone();
+    let tls_acceptor = opts.tls.as_ref().map(|cfg| {
+        let resolved = if ws_mode {
+            cfg.clone()
+        } else {
+            ensure_capnp_alpn(cfg)
+        };
+        tokio_rustls::TlsAcceptor::from(resolved)
+    });
+
+    #[cfg(unix)]
+    if let Some(unix_path) = opts.unix_path.clone() {
+        let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+        let (done_tx, done_rx) = oneshot::channel::<()>();
+        let _ = std::fs::remove_file(&unix_path);
+        let listener = tokio::net::UnixListener::bind(&unix_path)?;
+        let addr_str = unix_path.display().to_string();
+        let server_clone = server.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = &mut shutdown_rx => break,
+                    res = listener.accept() => {
+                        let Ok((stream, _)) = res else { break };
+                        let srv = server_clone.clone();
+                        let tls = tls_acceptor.clone();
+                        let path = ws_path.clone();
+                        let origins = allowed_origins.clone();
+                        tokio::spawn(async move {
+                            if let Some(acceptor) = tls {
+                                let Ok(tls_stream) = acceptor.accept(stream).await else { return };
+                                if ws_mode {
+                                    if let Ok(ws) = accept_ws(tls_stream, path, origins, limits).await {
+                                        let (r, w) = split_ws_transport(ws, limits, packed);
+                                        srv.serve_transport(r, w);
+                                    }
+                                } else {
+                                    let (r, w) = split_stream_transport(tls_stream, limits, framing);
+                                    srv.serve_transport(r, w);
+                                }
+                            } else if ws_mode {
+                                if let Ok(ws) = accept_ws(stream, path, origins, limits).await {
+                                    let (r, w) = split_ws_transport(ws, limits, packed);
+                                    srv.serve_transport(r, w);
+                                }
+                            } else {
+                                let (r, w) = split_stream_transport(stream, limits, framing);
+                                srv.serve_transport(r, w);
+                            }
+                        });
+                    }
+                }
+            }
+            server_clone.close_gracefully().await;
+            let _ = done_tx.send(());
+        });
+        return Ok(Served {
+            address: addr_str,
+            port: 0,
+            unix_path: Some(unix_path),
+            url: None,
+            shutdown_tx: Some(shutdown_tx),
+            done_rx: Some(done_rx),
+        });
+    }
+
+    let listener = TcpListener::bind(&opts.address).await?;
+    serve_tcp_listener(server, listener, opts)
+}
+
+impl Client {
+    pub fn from_stream<S>(stream: S, opts: DialOptions) -> io::Result<Self>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+    {
+        let framing = StreamFraming::resolve(opts.packed, opts.zstd, opts.zstd_stream, false)?;
+        let (r, w) = split_stream_transport(stream, opts.limits, framing);
+        Ok(Client::from_transport(r, w, opts))
+    }
 }
 
 pub async fn dial(opts: DialOptions) -> io::Result<Client> {
@@ -1466,13 +1698,16 @@ pub async fn dial(opts: DialOptions) -> io::Result<Client> {
     let _ = tcp.set_nodelay(true);
 
     if let Some(ref tls_cfg) = opts.tls {
+        let mut cloned = (**tls_cfg).clone();
+        cloned.alpn_protocols = vec![capnp_facts::TLS_ALPN.as_bytes().to_vec()];
+        let tls_cfg = Arc::new(cloned);
         let host = opts
             .tls_server_name
             .clone()
             .unwrap_or_else(|| addr.split(':').next().unwrap_or("localhost").to_string());
         let sni = rustls::pki_types::ServerName::try_from(host)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
-        let tls_stream = tokio_rustls::TlsConnector::from(tls_cfg.clone())
+        let tls_stream = tokio_rustls::TlsConnector::from(tls_cfg)
             .connect(sni, tcp)
             .await?;
         let (r, w) = split_stream_transport(tls_stream, opts.limits, framing);

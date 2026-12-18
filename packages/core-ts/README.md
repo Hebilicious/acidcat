@@ -736,6 +736,8 @@ const status = await client.invoke("aircon.status.get", {});
 
 Use `startCall` for cancellation, `subscribe` for events and `getState` for state. For bindings stored as text, use `parseCapnpBindings` from `@acid-cat/core-ts/capnp`. The same session serves discovery and attachments through the generic interface.
 
+Use `serveCapnp` with `listener` for a pre-bound `node:net` server, `serveCapnpConnectionSocket` for an existing `Duplex` stream, or `serveTlsAlpn(app, routes, { tls, ... })` from `@acid-cat/core-ts/node-capnp` to multiplex Cap'n Proto (`CAPNP_TLS_ALPN`, `"acidcat-capnp"`) alongside HTTP/2 (`h2`), HTTP/1.1, SSE, and WebSockets on one TLS 1.3 port with bounded handshakes. `connectCapnp` advertises `CAPNP_TLS_ALPN` automatically on TLS connections.
+
 Use the same framing on both peers. Set `packed: true` on both the listener and the client to enable packed Cap'n Proto messages. The default is unpacked.
 
 On TCP, TLS or Unix sockets, set the same Zstandard option on both peers. Use `zstd: true` for stateless compression with word prediction on large messages. Use `zstdStream: true` for streaming compression with a 64 KiB window in each direction. Select only one mode. Leave packing off. WebSocket supports neither mode. Avoid streaming compression when secrets and untrusted input share a connection. See [framing and limits](../../spec/surfaces/capnp.md#zstandard-framing).

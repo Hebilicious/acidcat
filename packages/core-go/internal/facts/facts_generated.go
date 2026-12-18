@@ -65,7 +65,9 @@ const (
 	HTTPWSRefusalCodeOffset          = 4000
 	HTTPWSCloseReasonMaxBytes        = 123
 	HTTPWSProtectedHeaderPrefix      = "sec-websocket-"
+	CapnpTLSALPN                     = "acidcat-capnp"
 	CapnpWSSubprotocol               = "acidcat.capnp.v1"
+	TLSHandshakeTimeoutMsDefault     = 5000
 	CapnpMaxMessageBytesDefault      = 8388608
 	CapnpTraversalLimitWordsDefault  = 8388608
 	CapnpNestingLimitDefault         = 64

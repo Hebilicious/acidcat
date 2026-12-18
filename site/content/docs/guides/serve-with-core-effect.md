@@ -303,7 +303,7 @@ On TCP, TLS or Unix sockets, set the same Zstandard option on both peers. Use `z
 
 Set `bearerToken` on the client for Gate authentication. For a typed service, run [`acid-cat generate`](/docs/reference/cli/) with `--capnp --bindings api.bindings.json`. Import the generated JSON and pass `{ bindings, mode: "gate", target: "api" }` to the server and client. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Set `batchLimit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. Both peers use the same bindings for [compact typed occurrences](/spec/surfaces/capnp/#typed-occurrences).
 
-`@acid-cat/core-effect/Capnp` provides `serve`, `client`, and `provider`, and `@acid-cat/core-effect/NodeCapnp` provides scoped `serve` and `connect` for the binary [Cap'n Proto surface](/spec/surfaces/capnp/) over TCP, TLS 1.3, Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`). Both subpath entries use `capnp-es` as an optional peer dependency so applications that do not use Cap'n Proto pay zero bundle or install cost.
+`@acid-cat/core-effect/Capnp` provides `serve`, `client`, and `provider`, and `@acid-cat/core-effect/NodeCapnp` provides scoped `serve`, `serveSocket`, `serveTlsAlpn`, and `connect` for the binary [Cap'n Proto surface](/spec/surfaces/capnp/) over TCP, TLS 1.3 (ALPN `acidcat-capnp`, with single-port HTTP/2 + HTTP/1.1 + Cap'n Proto multiplexing), Unix sockets, or WebSocket binary framing (`acidcat.capnp.v1`). Both subpath entries use `capnp-es` as an optional peer dependency so applications that do not use Cap'n Proto pay zero bundle or install cost.
 
 ## Read more
 

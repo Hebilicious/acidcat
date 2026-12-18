@@ -470,15 +470,32 @@ func (s *Server) URL() string {
 }
 
 func (s *Server) Close() {
+	_ = s.CloseContext(context.Background())
+}
+
+func (s *Server) CloseContext(ctx context.Context) error {
+	var err error
 	s.closeOnce.Do(func() {
 		close(s.closing)
-		_ = s.server.Shutdown(context.Background())
+		err = s.server.Shutdown(ctx)
 		<-s.serveDone
-		s.tasks.Wait()
+		done := make(chan struct{})
+		go func() {
+			s.tasks.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			if err == nil {
+				err = ctx.Err()
+			}
+		}
 		if s.UnixPath != "" {
 			_ = os.Remove(s.UnixPath)
 		}
 	})
+	return err
 }
 
 func listenTCP(address string) (net.Listener, error) {

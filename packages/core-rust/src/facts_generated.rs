@@ -98,8 +98,11 @@ pub(crate) mod http_ws_close_codes {
     pub const TOO_MANY_INITS: u16 = 4429;
 }
 
+pub(crate) const TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT: u64 = 5000;
+
 #[allow(dead_code)]
 pub(crate) mod capnp_facts {
+    pub const TLS_ALPN: &str = "acidcat-capnp";
     pub const WS_SUBPROTOCOL: &str = "acidcat.capnp.v1";
     pub const MAX_MESSAGE_BYTES_DEFAULT: usize = 8388608;
     pub const TRAVERSAL_LIMIT_WORDS_DEFAULT: usize = 8388608;

@@ -2,15 +2,16 @@ import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
 import { test } from "node:test";
 
-import { Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect";
+import { Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Stream } from "effect";
 
 import * as App from "../src/App.ts";
 import * as Event from "../src/Event.ts";
-import { Capability, Http, Mcp, Session } from "../src/index.ts";
+import { Capability, Http, Mcp, Remote, Session } from "../src/index.ts";
+import * as NodeCapnp from "../src/NodeCapnp.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
 import { checkSubscriptionsWhenTheServerCloses, providerReaches } from "../../../test-support/server-close.ts";
-import { checkTls13AndCustomListener } from "../../../test-support/tls-server.ts";
+import { checkTls13AndCustomListener, checkTlsAlpnMux } from "../../../test-support/tls-server.ts";
 import { until } from "../../../test-support/until.ts";
 import { testCertificate } from "./webhook-receiver.ts";
 
@@ -257,4 +258,89 @@ test("NodeServer.serve supports TLS 1.3 and a custom pre-bound listener", async 
     (handler, tls) => serve(handler, { port: 0, tls }),
     (handler, listener, tls) => serve(handler, { listener, tls }),
   );
+});
+
+test("NodeCapnp.serveTlsAlpn multiplexes Cap'n Proto and HTTP/2 + SSE on one TLS 1.3 port", async () => {
+  const listeners = new Set<(message: string) => void>();
+  const app = App.make({
+    title: "ALPN Mux",
+    targets: { api: { surfaces: ["http", "capnp"] } },
+    capabilities: [
+      Capability.make({
+        id: "mux.ping",
+        description: "Ping over TLS ALPN.",
+        audience: ["api"],
+        output: Schema.Struct({ ok: Schema.Boolean }),
+        run: () => Effect.succeed({ ok: true }),
+      }),
+    ],
+    events: [
+      Event.make({
+        id: "mux.ticks",
+        description: "Emit ticks.",
+        audience: ["api"],
+        payload: Schema.Struct({ message: Schema.String }),
+        subscribe: () =>
+          Stream.callback<{ readonly data: { readonly message: string } }>((queue) =>
+            Effect.acquireRelease(
+              Effect.sync(() => {
+                const push = (message: string) => {
+                  Queue.offerUnsafe(queue, { data: { message } });
+                };
+                listeners.add(push);
+                return push;
+              }),
+              (push) => Effect.sync(() => { listeners.delete(push); }),
+            ),
+          ),
+      }),
+    ],
+  });
+
+  const authLayer = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const req = yield* Remote.IncomingRequest;
+      if (req.headers.get("authorization") !== "Bearer secret-token") {
+        return yield* Effect.fail(Remote.refuse(401, "Unauthorized."));
+      }
+    }),
+  );
+  const http = Http.toWebHandler(app, Layer.empty, { target: "api", allowedOrigins: [], base: "/acidcat" });
+
+  await checkTlsAlpnMux(testCertificate(), {
+    startMux: async ({ tls, handshakeTimeoutMs }) => {
+      const scope = Effect.runSync(Scope.make());
+      const served = await Effect.runPromise(
+        NodeCapnp.serveTlsAlpn(
+          app,
+          authLayer,
+          { "/acidcat": http },
+          { target: "api", mode: "gate", services: "per-request", tls, handshakeTimeoutMs },
+        ).pipe(Scope.provide(scope)),
+      );
+      return {
+        address: served.address,
+        port: served.port,
+        url: served.url,
+        close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
+      };
+    },
+    startCapnpListener: async (listener, tls) => {
+      const scope = Effect.runSync(Scope.make());
+      const served = await Effect.runPromise(
+        NodeCapnp.serve(app, authLayer, { target: "api", mode: "gate", services: "per-request", listener, tls }).pipe(Scope.provide(scope)),
+      );
+      return {
+        port: served.port,
+        close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
+      };
+    },
+    serveSocket: (socket) =>
+      NodeCapnp.serveSocket(app, authLayer, socket, { target: "api", mode: "gate", services: "per-request" }),
+    emitTick: (message) => {
+      for (const listener of listeners) listener(message);
+    },
+    capabilityId: "mux.ping",
+    eventId: "mux.ticks",
+  });
 });

@@ -1,14 +1,11 @@
-import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:https";
 import type { IncomingHttpHeaders } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import { isJsonObject } from "@acid-cat/spec-ts";
 import type { JsonObject, WebhookSigningJwk } from "@acid-cat/spec-ts";
 
+import { selfSignedCertificate } from "../../../test-support/tls-server.ts";
 import { until } from "../../../test-support/until.ts";
 import type { Waiter } from "../../../test-support/until.ts";
 
@@ -21,18 +18,7 @@ export interface Received {
 export type Answer = { readonly status: number; readonly body?: string };
 
 export function testCertificate(): { readonly cert: string; readonly key: string } {
-  const directory = mkdtempSync(join(tmpdir(), "acid-cat-webhook-"));
-  try {
-    const key = join(directory, "key.pem");
-    const cert = join(directory, "cert.pem");
-    execFileSync("openssl", [
-      "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
-      "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1", "-keyout", key, "-out", cert,
-    ], { stdio: "ignore" });
-    return { cert: readFileSync(cert, "utf8"), key: readFileSync(key, "utf8") };
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  return selfSignedCertificate("acid-cat-webhook-");
 }
 
 export async function startReceiver(certificate: { readonly cert: string; readonly key: string }) {
