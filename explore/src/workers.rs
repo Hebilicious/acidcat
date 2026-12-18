@@ -56,8 +56,10 @@ impl Drop for JsonLineWorker {
 
 pub struct ServerProcess {
     child: Child,
+    capnp_child: Option<Child>,
     pub http_url: String,
     pub mcp_url: String,
+    pub capnp_addr: String,
 }
 
 impl ServerProcess {
@@ -91,10 +93,13 @@ impl ServerProcess {
             .as_str()
             .expect("server ready JSON missing mcp")
             .to_owned();
+        let capnp_addr = info["capnp"].as_str().unwrap_or("").to_owned();
         ServerProcess {
             child,
+            capnp_child: None,
             http_url,
             mcp_url,
+            capnp_addr,
         }
     }
 
@@ -120,10 +125,42 @@ impl ServerProcess {
             }
         });
         let base = line.trim().to_owned();
+
+        let mut capnp_child = Command::new(&bin)
+            .args(["serve-capnp", "--direct"])
+            .current_dir(repo_root())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|err| panic!("failed to spawn core-go capnp fixture server: {err}"));
+        let capnp_stdout = capnp_child.stdout.take().expect("go capnp server stdout");
+        let mut capnp_reader = BufReader::new(capnp_stdout);
+        let mut capnp_line = String::new();
+        let cn = capnp_reader
+            .read_line(&mut capnp_line)
+            .expect("read go capnp address");
+        assert!(
+            cn > 0,
+            "go capnp fixture server exited before printing address"
+        );
+        std::thread::spawn(move || {
+            let mut sink = String::new();
+            while capnp_reader
+                .read_line(&mut sink)
+                .is_ok_and(|bytes| bytes > 0)
+            {
+                sink.clear();
+            }
+        });
+        let capnp_addr = capnp_line.trim().to_owned();
+
         ServerProcess {
             child,
+            capnp_child: Some(capnp_child),
             http_url: format!("{base}/api"),
             mcp_url: format!("{base}/mcp"),
+            capnp_addr,
         }
     }
 }
@@ -132,6 +169,10 @@ impl Drop for ServerProcess {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(mut capnp) = self.capnp_child.take() {
+            let _ = capnp.kill();
+            let _ = capnp.wait();
+        }
     }
 }
 

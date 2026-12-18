@@ -19,6 +19,7 @@ export function viewCommands(catalog: CatalogDocument, aliases: CliAliases): Vie
 }
 
 export function viewArguments(args: readonly string[], commands: ViewCommands, explicitJson: boolean) {
+  if (args[0] !== "call" && (args.includes("--help") || args.includes("-h"))) return { args };
   const rest: string[] = [];
   const items = args.values();
   let name: string | undefined;

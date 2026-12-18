@@ -3,6 +3,12 @@ use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use acid_cat_core::SubscribeOptions;
+use acid_cat_core::capnp::{
+    CapnpMode, Client as CapnpClient, DialOptions, ServeOptions as CapnpServeOptions,
+    Served as CapnpServed, Server as CapnpServer, ServerOptions as CapnpServerOptions,
+    dial as dial_capnp, serve as serve_capnp,
+};
 use acid_cat_core::http::{HttpOptions, HttpSurface};
 use acid_cat_core::mcp::{McpOptions, McpSurface};
 use acid_cat_core::remote::{Handler, Served, serve};
@@ -17,6 +23,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::workers::everystate_check;
@@ -26,6 +33,7 @@ use crate::{fixture::Fixture, fixture_app};
 pub enum Transport {
     Http,
     Mcp,
+    Capnp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +91,12 @@ pub enum ScheduleAction {
     Ticks { count: u8, mode: EventMode },
     Broken { mode: EventMode },
     GuardedSub { kind: GuardKind, mode: EventMode },
+    PollOpen { slot: u8 },
+    PollSignal { slot: u8, value: String },
+    PollRead { slot: u8 },
+    PollTicks { count: u8 },
+    PollBroken,
+    PollFailStart { kind: GuardKind },
     Close,
 }
 
@@ -115,6 +129,13 @@ pub fn action_size(action: &ScheduleAction) -> u64 {
         ScheduleAction::GuardedSub { kind, mode } => {
             7 + kind.rank() + u64::from(*mode == EventMode::WebSocket)
         }
+        ScheduleAction::PollOpen { slot } | ScheduleAction::PollRead { slot } => {
+            6 + u64::from(*slot)
+        }
+        ScheduleAction::PollSignal { slot, value } => 8 + u64::from(*slot) + value.len() as u64,
+        ScheduleAction::PollTicks { count } => 7 + u64::from(*count),
+        ScheduleAction::PollBroken => 5,
+        ScheduleAction::PollFailStart { kind } => 5 + kind.rank(),
     }
 }
 
@@ -127,13 +148,19 @@ pub fn is_valid_schedule(schedule: &Schedule) -> bool {
         && schedule.actions.len() <= 10
         && schedule.actions.iter().all(|action| match action {
             ScheduleAction::Echo { text } => text.len() <= 24,
-            ScheduleAction::Signal { slot, value } => *slot < 4 && value.len() <= 24,
+            ScheduleAction::Signal { slot, value } | ScheduleAction::PollSignal { slot, value } => {
+                *slot < 4 && value.len() <= 24
+            }
             ScheduleAction::Hold { slot }
             | ScheduleAction::Release { slot }
             | ScheduleAction::CancelCall { slot }
             | ScheduleAction::Watch { slot, .. }
-            | ScheduleAction::CancelSub { slot } => *slot < 4,
-            ScheduleAction::Ticks { count, .. } => *count <= 5,
+            | ScheduleAction::CancelSub { slot }
+            | ScheduleAction::PollOpen { slot }
+            | ScheduleAction::PollRead { slot } => *slot < 4,
+            ScheduleAction::Ticks { count, .. } | ScheduleAction::PollTicks { count } => {
+                *count <= 5
+            }
             ScheduleAction::Refuse
             | ScheduleAction::Crash
             | ScheduleAction::Guard { .. }
@@ -141,6 +168,8 @@ pub fn is_valid_schedule(schedule: &Schedule) -> bool {
             | ScheduleAction::InvalidEcho
             | ScheduleAction::Broken { .. }
             | ScheduleAction::GuardedSub { .. }
+            | ScheduleAction::PollBroken
+            | ScheduleAction::PollFailStart { .. }
             | ScheduleAction::Close => true,
         })
 }
@@ -195,15 +224,37 @@ fn gen_action(g: &mut Source) -> ScheduleAction {
         81..=86 => ScheduleAction::CancelSub {
             slot: g.int(0u8..=2),
         },
-        87..=90 => ScheduleAction::Ticks {
+        87..=89 => ScheduleAction::Ticks {
             count: g.int(0u8..=3),
             mode: gen_mode(g),
         },
-        91..=93 => ScheduleAction::Broken { mode: gen_mode(g) },
-        94..=96 => ScheduleAction::GuardedSub {
+        90..=91 => ScheduleAction::Broken { mode: gen_mode(g) },
+        92..=93 => ScheduleAction::GuardedSub {
             kind: gen_guard_kind(g),
             mode: gen_mode(g),
         },
+        94 => ScheduleAction::PollOpen {
+            slot: g.int(0u8..=1),
+        },
+        95 => ScheduleAction::PollSignal {
+            slot: g.int(0u8..=1),
+            value: TEXTS[g.index(TEXTS.len())].to_owned(),
+        },
+        96 => ScheduleAction::PollRead {
+            slot: g.int(0u8..=1),
+        },
+        97 => ScheduleAction::PollTicks {
+            count: g.int(1u8..=3),
+        },
+        98 => {
+            if g.bool() {
+                ScheduleAction::PollBroken
+            } else {
+                ScheduleAction::PollFailStart {
+                    kind: gen_guard_kind(g),
+                }
+            }
+        }
         _ => ScheduleAction::Close,
     }
 }
@@ -300,6 +351,20 @@ fn shrink_schedule(
                     });
                 }
             }
+            ScheduleAction::PollSignal { slot, value } if !value.is_empty() => {
+                simplified.push(ScheduleAction::PollSignal {
+                    slot: *slot,
+                    value: String::new(),
+                });
+            }
+            ScheduleAction::PollTicks { count } if *count > 0 => {
+                simplified.push(ScheduleAction::PollTicks { count: count - 1 });
+            }
+            ScheduleAction::PollFailStart { kind } if *kind != GuardKind::Unauthenticated => {
+                simplified.push(ScheduleAction::PollFailStart {
+                    kind: GuardKind::Unauthenticated,
+                });
+            }
             _ => {}
         }
         for replacement in simplified {
@@ -346,9 +411,11 @@ pub fn schedule_gen() -> BoxGen<Schedule> {
 
 pub struct InProcessRustServer {
     served: Option<Served>,
+    capnp_served: Option<CapnpServed>,
     mcp: McpSurface<Fixture>,
     pub http_url: String,
     pub mcp_url: String,
+    pub capnp_addr: String,
 }
 
 impl InProcessRustServer {
@@ -363,7 +430,11 @@ impl InProcessRustServer {
                 ..HttpOptions::default()
             },
         ));
-        let mcp = McpSurface::new(app, context, McpOptions::new("fixture", "0.0.0"));
+        let mcp = McpSurface::new(
+            app.clone(),
+            context.clone(),
+            McpOptions::new("fixture", "0.0.0"),
+        );
         let mcp_handler: Arc<dyn Handler> = Arc::new(mcp.clone());
         let served = serve(
             "127.0.0.1:0".parse().expect("loopback socket addr"),
@@ -372,15 +443,35 @@ impl InProcessRustServer {
         .await
         .expect("start in-process rust server");
         let base = served.url();
+
+        let capnp_server = CapnpServer::new(
+            app,
+            CapnpServerOptions {
+                target: "api".to_owned(),
+                mode: CapnpMode::Direct,
+                context: Some(context),
+                ..Default::default()
+            },
+        );
+        let capnp_served = serve_capnp(capnp_server, CapnpServeOptions::default())
+            .await
+            .expect("start in-process rust capnp server");
+        let capnp_addr = format!("capnp://{}", capnp_served.address);
+
         InProcessRustServer {
             served: Some(served),
+            capnp_served: Some(capnp_served),
             mcp,
             http_url: format!("{base}/api"),
             mcp_url: format!("{base}/mcp"),
+            capnp_addr,
         }
     }
 
     pub async fn close(mut self) {
+        if let Some(capnp) = self.capnp_served.take() {
+            capnp.close().await;
+        }
         if let Some(served) = self.served.take() {
             served.close().await;
         }
@@ -633,17 +724,142 @@ async fn invoke_mcp(
     Err(format!("unexpected MCP response: {rpc}"))
 }
 
-async fn invoke(
-    client: &HttpClient,
-    transport: Transport,
-    endpoint: &str,
-    id: &str,
-    input: &Value,
-) -> Result<Value, String> {
-    match transport {
-        Transport::Http => invoke_http(client, endpoint, id, input).await,
-        Transport::Mcp => invoke_mcp(client, endpoint, id, input).await,
+fn mcp_poll_post(
+    url: &str,
+    name: &str,
+    arguments: &Value,
+    cursor: Option<&str>,
+    max_events: Option<u64>,
+) -> Result<Request<Full<Bytes>>, String> {
+    let mut params = serde_json::Map::new();
+    params.insert("name".into(), json!(name));
+    params.insert("arguments".into(), arguments.clone());
+    if let Some(cur) = cursor {
+        params.insert("cursor".into(), json!(cur));
     }
+    if let Some(limit) = max_events {
+        params.insert("maxEvents".into(), json!(limit));
+    }
+    params.insert(
+        "_meta".into(),
+        json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {}
+        }),
+    );
+    let payload = json!({
+        "jsonrpc": "2.0",
+        "id": Uuid::new_v4().to_string(),
+        "method": "events/poll",
+        "params": Value::Object(params),
+    });
+    let bytes = serde_json::to_vec(&payload).expect("serialize mcp poll request");
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri(url)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("MCP-Protocol-Version", "2026-07-28")
+        .header("Mcp-Method", "events/poll")
+        .header("Mcp-Name", name);
+    if name == "fixture.ticks"
+        && let Some(key) = arguments.get("key").and_then(Value::as_str)
+    {
+        builder = builder.header("Mcp-Param-Key", key);
+    }
+    builder
+        .body(Full::new(Bytes::from(bytes)))
+        .map_err(|err| format!("build mcp poll request: {err}"))
+}
+
+async fn send_mcp_poll(
+    client: &HttpClient,
+    url: &str,
+    name: &str,
+    arguments: &Value,
+    cursor: Option<&str>,
+    max_events: Option<u64>,
+) -> Result<Value, String> {
+    let resp = client
+        .request(mcp_poll_post(url, name, arguments, cursor, max_events)?)
+        .await
+        .map_err(|err| format!("mcp poll request {name}: {err}"))?;
+    let bytes = resp
+        .into_body()
+        .collect()
+        .await
+        .map_err(|err| format!("read mcp poll body {name}: {err}"))?
+        .to_bytes();
+    serde_json::from_slice(&bytes).map_err(|err| {
+        format!(
+            "parse MCP poll JSON for {name}: {err}: {}",
+            String::from_utf8_lossy(&bytes)
+        )
+    })
+}
+
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    client: &'a HttpClient,
+    capnp: Option<&'a CapnpClient>,
+    transport: Transport,
+    endpoint: &'a str,
+}
+
+async fn invoke(target: Target<'_>, id: &str, input: &Value) -> Result<Value, String> {
+    match target.transport {
+        Transport::Http => invoke_http(target.client, target.endpoint, id, input).await,
+        Transport::Mcp => invoke_mcp(target.client, target.endpoint, id, input).await,
+        Transport::Capnp => {
+            let client = target
+                .capnp
+                .ok_or_else(|| "missing Cap'n Proto client".to_owned())?;
+            let cancel = CancellationToken::new();
+            Ok(client.invoke(id, input.clone(), &cancel).await.to_json())
+        }
+    }
+}
+
+async fn run_capnp_finite(
+    capnp: &CapnpClient,
+    event: &str,
+    input: &Value,
+    sub_id: &str,
+    trace: &Trace,
+) -> Result<Vec<Value>, String> {
+    trace.step("Subscribe", sub_id);
+    let mut sub = match capnp
+        .subscribe(event, input.clone(), SubscribeOptions::default())
+        .await
+    {
+        Ok(sub) => {
+            trace.step("SubscriptionStarts", sub_id);
+            sub
+        }
+        Err(cf) => {
+            trace.step_val("SubscriptionFails", sub_id, cf.kind.as_str());
+            return Err(format!("capnp subscribe {event} failed: {cf}"));
+        }
+    };
+    let mut payloads = Vec::new();
+    let mut ended = false;
+    while let Some(item) = sub.next().await {
+        match item {
+            Ok(occ) => {
+                trace.step("Occurrence", sub_id);
+                payloads.push(occ.data);
+            }
+            Err(cf) => {
+                trace.step_val("SubscriptionEnds", sub_id, cf.kind.as_str());
+                ended = true;
+                break;
+            }
+        }
+    }
+    if !ended {
+        trace.step_val("SubscriptionEnds", sub_id, "complete");
+    }
+    Ok(payloads)
 }
 
 async fn run_http_sse_finite(
@@ -809,16 +1025,19 @@ async fn run_ws_finite(
     Ok(payloads)
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run_guarded_sub(
-    client: &HttpClient,
-    transport: Transport,
+    target: Target<'_>,
     mode: EventMode,
-    endpoint: &str,
     kind: GuardKind,
     sub_id: &str,
     trace: &Trace,
 ) -> Result<(), String> {
+    let Target {
+        client,
+        capnp,
+        transport,
+        endpoint,
+    } = target;
     let input = kind.input();
     let expected = kind.as_str();
     match (transport, mode) {
@@ -941,29 +1160,59 @@ async fn run_guarded_sub(
             }
             Ok(())
         }
+        (Transport::Capnp, _) => {
+            let capnp = capnp.ok_or_else(|| "missing Cap'n Proto client".to_owned())?;
+            trace.step("Subscribe", sub_id);
+            match capnp
+                .subscribe("fixture.guarded", input, SubscribeOptions::default())
+                .await
+            {
+                Ok(_) => Err(format!(
+                    "fixture.guarded({expected}) Cap'n Proto unexpectedly started"
+                )),
+                Err(cf) => {
+                    let got = cf.kind.as_str();
+                    trace.step_val("SubscriptionFails", sub_id, got);
+                    if got != expected {
+                        return Err(format!(
+                            "fixture.guarded({expected}) Cap'n Proto gave kind={got}"
+                        ));
+                    }
+                    if kind == GuardKind::RateLimited && cf.retry_after_seconds != Some(42) {
+                        return Err(format!(
+                            "fixture.guarded(rate-limited) Cap'n Proto missing retryAfterSeconds=42: {cf:?}"
+                        ));
+                    }
+                    Ok(())
+                }
+            }
+        }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run_finite_event(
-    client: &HttpClient,
-    transport: Transport,
+    target: Target<'_>,
     mode: EventMode,
-    endpoint: &str,
     event: &str,
     input: &Value,
     sub_id: &str,
     trace: &Trace,
 ) -> Result<Vec<Value>, String> {
-    match (transport, mode) {
+    match (target.transport, mode) {
         (Transport::Http, EventMode::Sse) => {
-            run_http_sse_finite(client, endpoint, event, input, sub_id, trace).await
+            run_http_sse_finite(target.client, target.endpoint, event, input, sub_id, trace).await
         }
         (Transport::Http, EventMode::WebSocket) => {
-            run_ws_finite(endpoint, event, input, sub_id, trace).await
+            run_ws_finite(target.endpoint, event, input, sub_id, trace).await
         }
         (Transport::Mcp, _) => {
-            run_mcp_sse_finite(client, endpoint, event, input, sub_id, trace).await
+            run_mcp_sse_finite(target.client, target.endpoint, event, input, sub_id, trace).await
+        }
+        (Transport::Capnp, _) => {
+            let capnp = target
+                .capnp
+                .ok_or_else(|| "missing Cap'n Proto client".to_owned())?;
+            run_capnp_finite(capnp, event, input, sub_id, trace).await
         }
     }
 }
@@ -986,21 +1235,26 @@ where
 }
 
 async fn wait_for_key(
-    client: &HttpClient,
-    transport: Transport,
-    endpoint: &str,
+    target: Target<'_>,
     capability: &str,
     key: &str,
     present: bool,
     what: &str,
 ) -> Result<(), String> {
     wait_until(what, || async {
-        let res = invoke(client, transport, endpoint, capability, &json!({})).await?;
+        let res = invoke(target, capability, &json!({})).await?;
         Ok(res["value"]["keys"]
             .as_array()
             .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(key)) == present))
     })
     .await
+}
+
+struct ActivePoll {
+    label: String,
+    key: String,
+    cursor: String,
+    pending: Vec<String>,
 }
 
 struct ActiveHold {
@@ -1018,17 +1272,32 @@ struct ActiveWatch {
     join: tokio::task::JoinHandle<()>,
 }
 
-async fn run_watch_task(
+struct WatchTask {
     transport: Transport,
     use_ws: bool,
+    capnp: Option<CapnpClient>,
     endpoint: String,
     key: String,
     sid: String,
     trace: Trace,
     received: Arc<Mutex<Vec<String>>>,
-    mut started_tx: Option<oneshot::Sender<()>>,
-    mut cancel_rx: oneshot::Receiver<()>,
-) {
+    started_tx: Option<oneshot::Sender<()>>,
+    cancel_rx: oneshot::Receiver<()>,
+}
+
+async fn run_watch_task(task: WatchTask) {
+    let WatchTask {
+        transport,
+        use_ws,
+        capnp,
+        endpoint,
+        key,
+        sid,
+        trace,
+        received,
+        mut started_tx,
+        mut cancel_rx,
+    } = task;
     let mut started = false;
     let mark_started = |started: &mut bool, started_tx: &mut Option<oneshot::Sender<()>>| {
         *started = true;
@@ -1037,6 +1306,50 @@ async fn run_watch_task(
             let _ = tx.send(());
         }
     };
+
+    if transport == Transport::Capnp {
+        let Some(capnp) = capnp else { return };
+        let Ok(mut sub) = capnp
+            .subscribe(
+                "fixture.watch",
+                json!({ "key": key }),
+                SubscribeOptions::default(),
+            )
+            .await
+        else {
+            return;
+        };
+        mark_started(&mut started, &mut started_tx);
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut cancel_rx => {
+                    sub.cancel();
+                    trace.step_val("SubscriptionEnds", &sid, "cancelled");
+                    break;
+                }
+                item = sub.next() => {
+                    match item {
+                        Some(Ok(occ)) => {
+                            trace.step("Occurrence", &sid);
+                            if let Some(val) = occ.data["value"].as_str() {
+                                received.lock().unwrap().push(val.to_owned());
+                            }
+                        }
+                        Some(Err(cf)) => {
+                            trace.step_val("SubscriptionEnds", &sid, cf.kind.as_str());
+                            break;
+                        }
+                        None => {
+                            trace.step_val("SubscriptionEnds", &sid, "complete");
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
 
     if use_ws {
         let Ok(mut ws) = connect_ws(&endpoint).await else {
@@ -1095,6 +1408,7 @@ async fn run_watch_task(
             "fixture.watch",
             &json!({ "key": key }),
         ),
+        Transport::Capnp => unreachable!("Cap'n Proto watch handled above"),
     };
     let Ok(req) = req else { return };
     let Ok(resp) = client.request(req).await else {
@@ -1150,13 +1464,36 @@ pub async fn run_schedule(
     endpoint: &str,
 ) -> Result<(), String> {
     let client = make_client();
+    let capnp_client = if transport == Transport::Capnp {
+        let addr = endpoint.trim_start_matches("capnp://").to_owned();
+        let dialed = dial_capnp(DialOptions {
+            address: Some(addr),
+            mode: CapnpMode::Direct,
+            ..Default::default()
+        })
+        .await
+        .map_err(|err| format!("dial capnp {endpoint}: {err}"))?;
+        Some(dialed)
+    } else {
+        None
+    };
+    let capnp_ref = capnp_client.as_ref();
+    let target = Target {
+        client: &client,
+        capnp: capnp_ref,
+        transport,
+        endpoint,
+    };
     let run_id = Uuid::new_v4().simple().to_string();
     let hold_trace = Trace::new();
     let session_trace = Trace::new();
+    let poll_trace = Trace::new();
     let mut call_seq: u32 = 0;
     let mut sub_seq: u32 = 0;
+    let mut poll_seq: u32 = 0;
     let mut active_holds: HashMap<u8, ActiveHold> = HashMap::new();
     let mut active_watches: HashMap<u8, ActiveWatch> = HashMap::new();
+    let mut active_polls: HashMap<u8, ActivePoll> = HashMap::new();
 
     let execute_result: Result<(), String> = async {
         for action in &schedule.actions {
@@ -1165,7 +1502,7 @@ pub async fn run_schedule(
                     call_seq += 1;
                     let cid = format!("e{call_seq}");
                     session_trace.step("Call", &cid);
-                    let outcome = invoke(&client, transport, endpoint, "fixture.echo", &json!({ "text": text })).await?;
+                    let outcome = invoke(target, "fixture.echo", &json!({ "text": text })).await?;
                     session_trace.step_val("CallEnds", &cid, &outcome_name(&outcome));
                     if outcome != json!({ "ok": true, "value": { "text": text } }) {
                         return Err(format!("fixture.echo({text:?}) returned {outcome}"));
@@ -1175,7 +1512,7 @@ pub async fn run_schedule(
                     call_seq += 1;
                     let cid = format!("r{call_seq}");
                     session_trace.step("Call", &cid);
-                    let outcome = invoke(&client, transport, endpoint, "fixture.refuse", &json!({})).await?;
+                    let outcome = invoke(target, "fixture.refuse", &json!({})).await?;
                     session_trace.step_val("CallEnds", &cid, &outcome_name(&outcome));
                     if outcome.get("ok") != Some(&json!(false))
                         || outcome["error"]["_tag"] != json!("Refused")
@@ -1187,7 +1524,7 @@ pub async fn run_schedule(
                     call_seq += 1;
                     let cid = format!("x{call_seq}");
                     session_trace.step("Call", &cid);
-                    let outcome = invoke(&client, transport, endpoint, "fixture.crash", &json!({})).await?;
+                    let outcome = invoke(target, "fixture.crash", &json!({})).await?;
                     session_trace.step_val("CallEnds", &cid, &outcome_name(&outcome));
                     if outcome["kind"] != json!("internal") {
                         return Err(format!("fixture.crash returned {outcome}"));
@@ -1197,9 +1534,7 @@ pub async fn run_schedule(
                     call_seq += 1;
                     let cid = format!("g{call_seq}");
                     session_trace.step("Call", &cid);
-                    let outcome =
-                        invoke(&client, transport, endpoint, "fixture.guard", &kind.input())
-                            .await?;
+                    let outcome = invoke(target, "fixture.guard", &kind.input()).await?;
                     session_trace.step_val("CallEnds", &cid, &outcome_name(&outcome));
                     if outcome["kind"] != json!(kind.as_str()) {
                         return Err(format!(
@@ -1240,22 +1575,34 @@ pub async fn run_schedule(
                                 "GET /capabilities/fixture.switch.set/state gave status={status} body={body}"
                             ));
                         }
+                    } else if transport == Transport::Capnp {
+                        let capnp =
+                            capnp_ref.ok_or_else(|| "missing Cap'n Proto client".to_owned())?;
+                        let body = capnp
+                            .state_value("fixture.switch.set")
+                            .await
+                            .map_err(|cf| format!("capnp state_value failed: {cf}"))?;
+                        if !body["on"].is_boolean() {
+                            return Err(format!(
+                                "capnp getState(fixture.switch.set) gave unexpected body={body}"
+                            ));
+                        }
                     }
                 }
                 ScheduleAction::InvalidEcho => {
-                    let before = invoke(&client, transport, endpoint, "fixture.starts", &json!({})).await?;
+                    let before = invoke(target, "fixture.starts", &json!({})).await?;
                     let before_echo = before["value"]["echo"]
                         .as_u64()
                         .ok_or_else(|| format!("fixture.starts missing echo count: {before}"))?;
                     call_seq += 1;
                     let cid = format!("i{call_seq}");
                     session_trace.step("Call", &cid);
-                    let outcome = invoke(&client, transport, endpoint, "fixture.echo", &json!({ "text": 0 })).await?;
+                    let outcome = invoke(target, "fixture.echo", &json!({ "text": 0 })).await?;
                     session_trace.step_val("CallEnds", &cid, &outcome_name(&outcome));
                     if outcome["kind"] != json!("invalid-input") {
                         return Err(format!("invalid fixture.echo returned {outcome}"));
                     }
-                    let after = invoke(&client, transport, endpoint, "fixture.starts", &json!({})).await?;
+                    let after = invoke(target, "fixture.starts", &json!({})).await?;
                     let after_echo = after["value"]["echo"]
                         .as_u64()
                         .ok_or_else(|| format!("fixture.starts missing echo count: {after}"))?;
@@ -1274,22 +1621,46 @@ pub async fn run_schedule(
                     let key = format!("hold-{run_id}-{slot}-{call_seq}");
                     hold_trace.step("Call", &cid);
                     let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
-                    let (endpoint_clone, key_clone, cid_clone, trace_clone) = (
+                    let (endpoint_clone, key_clone, cid_clone, trace_clone, capnp_clone) = (
                         endpoint.to_owned(),
                         key.clone(),
                         cid.clone(),
                         hold_trace.clone(),
+                        capnp_client.clone(),
                     );
                     let join = tokio::spawn(async move {
-                        let client_clone = make_client();
                         let hold_input = json!({ "key": key_clone });
+                        if transport == Transport::Capnp {
+                            let capnp = capnp_clone
+                                .ok_or_else(|| "missing Cap'n Proto client".to_owned())?;
+                            let token = CancellationToken::new();
+                            let cancel_tok = token.clone();
+                            tokio::spawn(async move {
+                                if cancel_rx.await.is_ok() {
+                                    cancel_tok.cancel();
+                                }
+                            });
+                            let outcome = capnp
+                                .invoke("fixture.hold", hold_input, &token)
+                                .await
+                                .to_json();
+                            trace_clone.step_val("CallEnds", &cid_clone, &outcome_name(&outcome));
+                            return Ok(Some(outcome));
+                        }
+                        let client_clone = make_client();
+                        let spawned_target = Target {
+                            client: &client_clone,
+                            capnp: None,
+                            transport,
+                            endpoint: &endpoint_clone,
+                        };
                         tokio::select! {
                             biased;
                             _ = cancel_rx => {
                                 trace_clone.step_val("CallEnds", &cid_clone, "cancelled");
                                 Ok(None)
                             }
-                            res = invoke(&client_clone, transport, &endpoint_clone, "fixture.hold", &hold_input) => {
+                            res = invoke(spawned_target, "fixture.hold", &hold_input) => {
                                 res.map(|outcome| {
                                     trace_clone.step_val("CallEnds", &cid_clone, &outcome_name(&outcome));
                                     Some(outcome)
@@ -1298,9 +1669,7 @@ pub async fn run_schedule(
                         }
                     });
                     wait_for_key(
-                        &client,
-                        transport,
-                        endpoint,
+                        target,
                         "fixture.held",
                         &key,
                         true,
@@ -1322,14 +1691,7 @@ pub async fn run_schedule(
                         continue;
                     };
                     hold_trace.step("Release", &hold.call_id);
-                    let _ = invoke(
-                        &client,
-                        transport,
-                        endpoint,
-                        "fixture.release",
-                        &json!({ "key": hold.key }),
-                    )
-                    .await?;
+                    let _ = invoke(target, "fixture.release", &json!({ "key": hold.key })).await?;
                     let res = tokio::time::timeout(Duration::from_secs(5), hold.join)
                         .await
                         .map_err(|_| format!("held call {} did not end after release", hold.key))?
@@ -1350,13 +1712,20 @@ pub async fn run_schedule(
                     if let Some(tx) = hold.cancel_tx.take() {
                         let _ = tx.send(());
                     }
-                    let _ = tokio::time::timeout(Duration::from_secs(5), hold.join)
+                    let outcome = tokio::time::timeout(Duration::from_secs(5), hold.join)
                         .await
-                        .map_err(|_| format!("cancelled hold {} did not stop", hold.key))?;
+                        .map_err(|_| format!("cancelled hold {} did not stop", hold.key))?
+                        .map_err(|err| format!("cancelled hold join error: {err}"))??;
+                    if let Some(out) = outcome
+                        && out["kind"] != json!("cancelled")
+                    {
+                        return Err(format!(
+                            "cancelled fixture.hold({}) returned {out}, expected cancelled",
+                            hold.key
+                        ));
+                    }
                     wait_for_key(
-                        &client,
-                        transport,
-                        endpoint,
+                        target,
                         "fixture.held",
                         &hold.key,
                         false,
@@ -1376,24 +1745,23 @@ pub async fn run_schedule(
                     let received = Arc::new(Mutex::new(Vec::<String>::new()));
                     let use_ws = transport == Transport::Http && *mode == EventMode::WebSocket;
                     session_trace.step("Subscribe", &sid);
-                    let join = tokio::spawn(run_watch_task(
+                    let join = tokio::spawn(run_watch_task(WatchTask {
                         transport,
                         use_ws,
-                        endpoint.to_owned(),
-                        key.clone(),
-                        sid.clone(),
-                        session_trace.clone(),
-                        received.clone(),
-                        Some(started_tx),
+                        capnp: capnp_client.clone(),
+                        endpoint: endpoint.to_owned(),
+                        key: key.clone(),
+                        sid: sid.clone(),
+                        trace: session_trace.clone(),
+                        received: received.clone(),
+                        started_tx: Some(started_tx),
                         cancel_rx,
-                    ));
+                    }));
                     let _ = tokio::time::timeout(Duration::from_secs(5), started_rx)
                         .await
                         .map_err(|_| format!("watch {key} did not start"))?;
                     wait_for_key(
-                        &client,
-                        transport,
-                        endpoint,
+                        target,
                         "fixture.watching",
                         &key,
                         true,
@@ -1417,9 +1785,7 @@ pub async fn run_schedule(
                     };
                     let before_len = watch.received.lock().unwrap().len();
                     let delivered = invoke(
-                        &client,
-                        transport,
-                        endpoint,
+                        target,
                         "fixture.signal",
                         &json!({ "key": watch.key, "value": value }),
                     )
@@ -1448,9 +1814,7 @@ pub async fn run_schedule(
                     }
                     let _ = tokio::time::timeout(Duration::from_secs(5), watch.join).await;
                     wait_for_key(
-                        &client,
-                        transport,
-                        endpoint,
+                        target,
                         "fixture.watching",
                         &watch.key,
                         false,
@@ -1462,10 +1826,8 @@ pub async fn run_schedule(
                     sub_seq += 1;
                     let sid = format!("t{sub_seq}");
                     let payloads = run_finite_event(
-                        &client,
-                        transport,
+                        target,
                         *mode,
-                        endpoint,
                         "fixture.ticks",
                         &json!({ "count": count }),
                         &sid,
@@ -1484,10 +1846,8 @@ pub async fn run_schedule(
                     sub_seq += 1;
                     let sid = format!("b{sub_seq}");
                     let payloads = run_finite_event(
-                        &client,
-                        transport,
+                        target,
                         *mode,
-                        endpoint,
                         "fixture.broken",
                         &json!({}),
                         &sid,
@@ -1503,8 +1863,276 @@ pub async fn run_schedule(
                 ScheduleAction::GuardedSub { kind, mode } => {
                     sub_seq += 1;
                     let sid = format!("u{sub_seq}");
-                    run_guarded_sub(&client, transport, *mode, endpoint, *kind, &sid, &session_trace)
+                    run_guarded_sub(target, *mode, *kind, &sid, &session_trace).await?;
+                }
+                ScheduleAction::PollOpen { slot } => {
+                    if transport != Transport::Mcp || active_polls.contains_key(slot) {
+                        continue;
+                    }
+                    poll_seq += 1;
+                    let key = format!("poll-{run_id}-{slot}-{poll_seq}");
+                    let label = format!("fixture.watch ({key})");
+                    let rpc = send_mcp_poll(
+                        &client,
+                        endpoint,
+                        "fixture.watch",
+                        &json!({ "key": key }),
+                        None,
+                        None,
+                    )
+                    .await?;
+                    let result = rpc
+                        .get("result")
+                        .ok_or_else(|| format!("events/poll open failed: {rpc}"))?;
+                    if result["resultType"] != json!("complete")
+                        || result["events"] != json!([])
+                        || result["truncated"] != json!(false)
+                        || result["hasMore"] != json!(false)
+                    {
+                        return Err(format!("unexpected events/poll open result: {result}"));
+                    }
+                    let cursor = result["cursor"]
+                        .as_str()
+                        .ok_or_else(|| format!("events/poll open missing cursor: {result}"))?
+                        .to_owned();
+                    poll_trace.step("PollOpen", &label);
+                    wait_for_key(
+                        target,
+                        "fixture.watching",
+                        &key,
+                        true,
+                        "poll lease watch key appears in fixture.watching",
+                    )
+                    .await?;
+                    active_polls.insert(
+                        *slot,
+                        ActivePoll {
+                            label,
+                            key,
+                            cursor,
+                            pending: Vec::new(),
+                        },
+                    );
+                }
+                ScheduleAction::PollSignal { slot, value } => {
+                    if transport != Transport::Mcp {
+                        continue;
+                    }
+                    let Some(poll) = active_polls.get_mut(slot) else {
+                        continue;
+                    };
+                    let delivered = invoke(
+                        target,
+                        "fixture.signal",
+                        &json!({ "key": poll.key, "value": value }),
+                    )
+                    .await?;
+                    if delivered["ok"] != json!(true)
+                        || delivered["value"]["delivered"].as_u64().unwrap_or(0) < 1
+                    {
+                        return Err(format!(
+                            "fixture.signal({}) for poll lease gave {delivered}",
+                            poll.key
+                        ));
+                    }
+                    poll.pending.push(value.clone());
+                }
+                ScheduleAction::PollRead { slot } => {
+                    if transport != Transport::Mcp {
+                        continue;
+                    }
+                    let Some(poll) = active_polls.get_mut(slot) else {
+                        continue;
+                    };
+                    let mut collected = Vec::new();
+                    let expected_len = poll.pending.len();
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                    loop {
+                        let rpc = send_mcp_poll(
+                            &client,
+                            endpoint,
+                            "fixture.watch",
+                            &json!({ "key": poll.key }),
+                            Some(&poll.cursor),
+                            None,
+                        )
                         .await?;
+                        let result = rpc
+                            .get("result")
+                            .ok_or_else(|| format!("events/poll read failed: {rpc}"))?;
+                        poll_trace.step("PollRenew", &poll.label);
+                        if let Some(cur) = result["cursor"].as_str() {
+                            poll.cursor = cur.to_owned();
+                        }
+                        if let Some(events) = result["events"].as_array() {
+                            for ev in events {
+                                if let Some(val) = ev["data"]["value"].as_str() {
+                                    collected.push(val.to_owned());
+                                }
+                            }
+                        }
+                        if collected.len() >= expected_len {
+                            break;
+                        }
+                        if tokio::time::Instant::now() >= deadline {
+                            return Err(format!(
+                                "poll lease {} timed out waiting for {:?}, got {:?}",
+                                poll.key, poll.pending, collected
+                            ));
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    if collected != poll.pending {
+                        return Err(format!(
+                            "poll lease {} returned {:?}, expected {:?}",
+                            poll.key, collected, poll.pending
+                        ));
+                    }
+                    poll.pending.clear();
+                }
+                ScheduleAction::PollTicks { count } => {
+                    if transport != Transport::Mcp {
+                        continue;
+                    }
+                    poll_seq += 1;
+                    let key = format!("poll-ticks-{run_id}-{poll_seq}");
+                    let input = json!({ "count": count, "key": key });
+                    let label = format!("fixture.ticks ({key})");
+                    let start = send_mcp_poll(&client, endpoint, "fixture.ticks", &input, None, None)
+                        .await?;
+                    let start_res = start
+                        .get("result")
+                        .ok_or_else(|| format!("events/poll ticks open failed: {start}"))?;
+                    let mut cursor = start_res["cursor"]
+                        .as_str()
+                        .ok_or_else(|| format!("events/poll ticks missing cursor: {start_res}"))?
+                        .to_owned();
+                    poll_trace.step("PollOpen", &label);
+                    let mut got = Vec::new();
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                    while got.len() < usize::from(*count) {
+                        let rpc = send_mcp_poll(
+                            &client,
+                            endpoint,
+                            "fixture.ticks",
+                            &input,
+                            Some(&cursor),
+                            None,
+                        )
+                        .await?;
+                        let res = rpc
+                            .get("result")
+                            .ok_or_else(|| format!("events/poll ticks read failed: {rpc}"))?;
+                        poll_trace.step("PollRenew", &label);
+                        if let Some(cur) = res["cursor"].as_str() {
+                            cursor = cur.to_owned();
+                        }
+                        if let Some(events) = res["events"].as_array() {
+                            for ev in events {
+                                got.push(ev["data"].clone());
+                            }
+                        }
+                        if got.len() >= usize::from(*count) {
+                            break;
+                        }
+                        if tokio::time::Instant::now() >= deadline {
+                            return Err(format!(
+                                "poll ticks({count}) timed out with {:?}",
+                                got
+                            ));
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    poll_trace.step("SubCompletes", &label);
+                    let expected: Vec<Value> =
+                        (1..=i64::from(*count)).map(|n| json!({ "n": n })).collect();
+                    if got != expected {
+                        return Err(format!(
+                            "events/poll fixture.ticks({count}) gave {got:?}, expected {expected:?}"
+                        ));
+                    }
+                }
+                ScheduleAction::PollBroken => {
+                    if transport != Transport::Mcp {
+                        continue;
+                    }
+                    let label = "fixture.broken {}".to_owned();
+                    let first = send_mcp_poll(&client, endpoint, "fixture.broken", &json!({}), None, None).await?;
+                    let open_rpc = if first.get("error").is_some() {
+                        send_mcp_poll(&client, endpoint, "fixture.broken", &json!({}), None, None).await?
+                    } else {
+                        first
+                    };
+                    let open_res = open_rpc
+                        .get("result")
+                        .ok_or_else(|| format!("events/poll broken open failed: {open_rpc}"))?;
+                    let mut cursor = open_res["cursor"]
+                        .as_str()
+                        .ok_or_else(|| format!("events/poll broken missing cursor: {open_res}"))?
+                        .to_owned();
+                    poll_trace.step("PollOpen", &label);
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                    loop {
+                        let rpc = send_mcp_poll(
+                            &client,
+                            endpoint,
+                            "fixture.broken",
+                            &json!({}),
+                            Some(&cursor),
+                            None,
+                        )
+                        .await?;
+                        if let Some(err) = rpc.get("error") {
+                            poll_trace.step("SubFailsInternal", &label);
+                            poll_trace.step("PollReportsInternal", &label);
+                            if err["code"].as_i64() != Some(-32603) {
+                                return Err(format!(
+                                    "events/poll fixture.broken expected -32603, got {err}"
+                                ));
+                            }
+                            break;
+                        }
+                        if let Some(cur) = rpc["result"]["cursor"].as_str() {
+                            cursor = cur.to_owned();
+                        }
+                        poll_trace.step("PollRenew", &label);
+                        if tokio::time::Instant::now() >= deadline {
+                            return Err("events/poll fixture.broken timed out waiting for -32603".to_owned());
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }
+                ScheduleAction::PollFailStart { kind } => {
+                    if transport != Transport::Mcp {
+                        continue;
+                    }
+                    let input = kind.input();
+                    let label = format!("fixture.guarded ({})", kind.as_str());
+                    let rpc = send_mcp_poll(
+                        &client,
+                        endpoint,
+                        "fixture.guarded",
+                        &input,
+                        None,
+                        None,
+                    )
+                    .await?;
+                    let err = rpc
+                        .get("error")
+                        .ok_or_else(|| format!("events/poll fixture.guarded expected error: {rpc}"))?;
+                    poll_trace.step("PollFailStart", &label);
+                    let expected_code = match kind {
+                        GuardKind::Unauthenticated | GuardKind::Forbidden => -32024,
+                        GuardKind::RateLimited => -32025,
+                    };
+                    if err["code"].as_i64() != Some(expected_code)
+                        || err["data"]["kind"].as_str() != Some(kind.as_str())
+                    {
+                        return Err(format!(
+                            "events/poll fixture.guarded({}) gave unexpected error: {err}",
+                            kind.as_str()
+                        ));
+                    }
                 }
                 ScheduleAction::Close => break,
             }
@@ -1515,14 +2143,7 @@ pub async fn run_schedule(
 
     for (_, hold) in active_holds.drain() {
         hold_trace.step("Release", &hold.call_id);
-        let _ = invoke(
-            &client,
-            transport,
-            endpoint,
-            "fixture.release",
-            &json!({ "key": hold.key }),
-        )
-        .await;
+        let _ = invoke(target, "fixture.release", &json!({ "key": hold.key })).await;
         let _ = tokio::time::timeout(Duration::from_secs(3), hold.join).await;
     }
     for (_, mut watch) in active_watches.drain() {
@@ -1532,6 +2153,9 @@ pub async fn run_schedule(
         }
         let _ = tokio::time::timeout(Duration::from_secs(3), watch.join).await;
     }
+    if let Some(capnp) = capnp_client {
+        capnp.close().await;
+    }
 
     let hold_steps = hold_trace.snapshot();
     if !hold_steps.is_empty() {
@@ -1540,6 +2164,10 @@ pub async fn run_schedule(
     let session_steps = session_trace.snapshot();
     if !session_steps.is_empty() {
         everystate_check("session", "schedule session", 0, &session_steps)?;
+    }
+    let poll_steps = poll_trace.snapshot();
+    if !poll_steps.is_empty() {
+        everystate_check("poll", "schedule poll leases", 0, &poll_steps)?;
     }
 
     execute_result

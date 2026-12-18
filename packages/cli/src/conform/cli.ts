@@ -412,6 +412,16 @@ export async function checkCli(command: readonly string[], options: { readonly d
       const line = await call(signal, "check", "bad", "--view", "line");
       expectEqual(line.code, 1, "projected verdict exit code");
       expectEqual(parseJson(line.stdout), negativeReport.line, "projected line");
+      for (const helpArgs of [
+        ["check", "--view", "unknown", "--help"],
+        ["check", "--view", "--help"],
+        ["fixture", "check", "--view", "unknown", "--help"],
+      ]) {
+        const helpResult = await call(signal, ...helpArgs);
+        expectEqual(helpResult.code, 0, `${helpArgs.join(" ")} exit code`);
+        expect(helpResult.stdout.startsWith("Usage: "), `${helpArgs.join(" ")} writes usage`);
+        expectEqual(helpResult.stderr, "", `${helpArgs.join(" ")} stderr`);
+      }
       await expectUsageError(call(signal, "check", "invalid"), 5);
     });
     check("a defect goes to standard error with exit code 5", `${RULE}#outcomes`, async (signal) => {
