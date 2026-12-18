@@ -8,7 +8,8 @@ use acid_cat_explore::cli::{
     is_valid_cli_command,
 };
 use acid_cat_explore::schedules::{
-    Transport, is_valid_schedule, run_schedule, schedule_gen, schedule_size,
+    EventMode, GuardKind, InProcessRustServer, Schedule, ScheduleAction, Transport,
+    is_valid_schedule, run_schedule, schedule_gen, schedule_size,
 };
 use acid_cat_explore::workers::spawn_broken_server;
 use ephyra::report::Status;
@@ -279,4 +280,69 @@ fn gate_catches_mutated_catalog_emitter() {
         "gate_catches_mutated_catalog_emitter caught and shrunk: {}",
         failure.counterexample().debug
     );
+}
+
+#[test]
+fn gate_verifies_capnp_and_mcp_poll_traces() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let server = rt.block_on(InProcessRustServer::start());
+
+    let capnp_schedule = Schedule {
+        actions: vec![
+            ScheduleAction::Echo {
+                text: "capnp".into(),
+            },
+            ScheduleAction::State,
+            ScheduleAction::Hold { slot: 0 },
+            ScheduleAction::Hold { slot: 1 },
+            ScheduleAction::CancelCall { slot: 0 },
+            ScheduleAction::Release { slot: 1 },
+            ScheduleAction::Watch {
+                slot: 0,
+                mode: EventMode::Sse,
+            },
+            ScheduleAction::Signal {
+                slot: 0,
+                value: "ping".into(),
+            },
+            ScheduleAction::CancelSub { slot: 0 },
+            ScheduleAction::Ticks {
+                count: 2,
+                mode: EventMode::Sse,
+            },
+        ],
+    };
+    rt.block_on(run_schedule(
+        &capnp_schedule,
+        Transport::Capnp,
+        &server.capnp_addr,
+    ))
+    .expect("Cap'n Proto schedule conforms to Session.tla and FixtureSession.tla");
+
+    let poll_schedule = Schedule {
+        actions: vec![
+            ScheduleAction::PollOpen { slot: 0 },
+            ScheduleAction::PollSignal {
+                slot: 0,
+                value: "a".into(),
+            },
+            ScheduleAction::PollRead { slot: 0 },
+            ScheduleAction::PollTicks { count: 2 },
+            ScheduleAction::PollBroken,
+            ScheduleAction::PollFailStart {
+                kind: GuardKind::Unauthenticated,
+            },
+        ],
+    };
+    rt.block_on(run_schedule(
+        &poll_schedule,
+        Transport::Mcp,
+        &server.mcp_url,
+    ))
+    .expect("MCP poll schedule conforms to PollLease.tla");
+
+    rt.block_on(server.close());
 }

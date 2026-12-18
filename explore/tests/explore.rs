@@ -51,16 +51,28 @@ fn explore_schedules() {
     let targets: Vec<(&str, Transport, String)> = vec![
         ("core-rust", Transport::Http, rust_server.http_url.clone()),
         ("core-rust", Transport::Mcp, rust_server.mcp_url.clone()),
+        (
+            "core-rust",
+            Transport::Capnp,
+            rust_server.capnp_addr.clone(),
+        ),
         ("core-ts", Transport::Http, ts_server.http_url.clone()),
         ("core-ts", Transport::Mcp, ts_server.mcp_url.clone()),
+        ("core-ts", Transport::Capnp, ts_server.capnp_addr.clone()),
         (
             "core-effect",
             Transport::Http,
             effect_server.http_url.clone(),
         ),
         ("core-effect", Transport::Mcp, effect_server.mcp_url.clone()),
+        (
+            "core-effect",
+            Transport::Capnp,
+            effect_server.capnp_addr.clone(),
+        ),
         ("core-go", Transport::Http, go_server.http_url.clone()),
         ("core-go", Transport::Mcp, go_server.mcp_url.clone()),
+        ("core-go", Transport::Capnp, go_server.capnp_addr.clone()),
     ];
 
     let config = exploration_config("explore_schedules", "acid_cat_core");

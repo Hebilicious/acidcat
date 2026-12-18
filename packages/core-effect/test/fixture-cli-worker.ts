@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Console, Effect, Exit, Layer, Scope, Sink, Stdio, Stream } from "effect";
 
 import { Cli, Http, Mcp } from "../src/index.ts";
+import * as NodeCapnp from "../src/NodeCapnp.ts";
 import * as NodeServer from "../src/NodeServer.ts";
 import { fileMarker } from "./file-marker.ts";
 import { fixture } from "./fixture-skills.ts";
@@ -78,7 +79,10 @@ async function runServe(): Promise<void> {
   const served = await Effect.runPromise(
     NodeServer.serve({ "/mcp": mcp, "/api": http }, { port: 0 }).pipe(Scope.provide(scope)),
   );
-  process.stdout.write(`${JSON.stringify({ http: `${served.url}/api`, mcp: `${served.url}/mcp` })}\n`);
+  const capnp = await Effect.runPromise(
+    NodeCapnp.serve(fixture, shared, { target: "api", mode: "direct", hostname: "127.0.0.1", port: 0 }).pipe(Scope.provide(scope)),
+  );
+  process.stdout.write(`${JSON.stringify({ http: `${served.url}/api`, mcp: `${served.url}/mcp`, capnp: capnp.address })}\n`);
   await new Promise<void>((resolve) => {
     process.stdin.resume();
     process.stdin.once("end", resolve);

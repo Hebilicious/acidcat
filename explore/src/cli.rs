@@ -208,6 +208,17 @@ impl CliCommand {
     pub fn is_help_invocation(&self) -> bool {
         self.to_args().iter().any(|a| a == "--help" || a == "-h")
     }
+
+    pub fn is_check_invocation(&self) -> bool {
+        match self {
+            CliCommand::Capability { path, .. } => {
+                path.len() == 2 && path[0] == "fixture" && path[1] == "check"
+            }
+            CliCommand::Alias { words, .. } => words.len() == 1 && words[0] == "check",
+            CliCommand::GenericCall { id, .. } => id == "fixture.check",
+            _ => false,
+        }
+    }
 }
 
 pub fn cli_size(cmd: &CliCommand) -> u64 {
@@ -446,8 +457,32 @@ fn gen_flags_for_flags_cap(g: &mut Source, include_mode: bool) -> Vec<FlagArg> {
     flags
 }
 
+const CHECK_PATHS: &[&str] = &["good", "bad", "warning", "ordinary", "invalid", ""];
+
+fn gen_check_flags(g: &mut Source, include_path: bool) -> Vec<FlagArg> {
+    let mut flags = Vec::new();
+    if include_path {
+        push_flag(g, &mut flags, 0.9, "--path", CHECK_PATHS, 0.3);
+    }
+    if g.bool_with(0.45) {
+        flags.push(FlagArg::bare("--strict"));
+    }
+    if g.bool_with(0.35) {
+        if g.bool_with(0.5) {
+            flags.push(FlagArg::val(
+                "--view",
+                pick(g, &["line", "missing"]),
+                g.bool_with(0.3),
+            ));
+        } else {
+            flags.push(FlagArg::bare("--json"));
+        }
+    }
+    flags
+}
+
 fn generate_capability_command(g: &mut Source) -> CliCommand {
-    match g.int(0u8..=16) {
+    match g.int(0u8..=17) {
         0 => CliCommand::cap(
             &["fixture", "echo"],
             maybe_single_flag(g, 0.85, "--text", SAMPLE_STRINGS, 0.35),
@@ -562,6 +597,11 @@ fn generate_capability_command(g: &mut Source) -> CliCommand {
             );
             CliCommand::cap(&["fixture", "guard"], flags, g.bool_with(0.1))
         }
+        16 => CliCommand::cap(
+            &["fixture", "check"],
+            gen_check_flags(g, true),
+            g.bool_with(0.1),
+        ),
         _ => CliCommand::Capability {
             path: vec![
                 pick(g, &["fixture", "unknown"]),
@@ -580,7 +620,7 @@ fn generate_capability_command(g: &mut Source) -> CliCommand {
 }
 
 fn generate_alias_command(g: &mut Source) -> CliCommand {
-    match g.int(0u8..=15) {
+    match g.int(0u8..=16) {
         0 => CliCommand::alias(
             &["say"],
             vec![],
@@ -704,6 +744,17 @@ fn generate_alias_command(g: &mut Source) -> CliCommand {
             separator: false,
             help: false,
         },
+        15 => {
+            let path = pick(g, CHECK_PATHS);
+            let sep = path.starts_with('-') || g.bool_with(0.15);
+            CliCommand::alias(
+                &["check"],
+                vec![path],
+                gen_check_flags(g, false),
+                sep,
+                g.bool_with(0.1),
+            )
+        }
         _ => CliCommand::Alias {
             words: vec![pick(g, &["held-keys", "broken-ticks", "pages"])],
             positionals: vec![],
@@ -730,6 +781,7 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
                 g,
                 &[
                     "fixture.echo",
+                    "fixture.check",
                     "fixture.refuse",
                     "fixture.crash",
                     "fixture.guard",
@@ -749,6 +801,11 @@ fn generate_cli_command(g: &mut Source) -> CliCommand {
                         "{}",
                         "{\"text\":\"hi\"}",
                         "{\"text\":123}",
+                        "{\"path\":\"good\"}",
+                        "{\"path\":\"bad\"}",
+                        "{\"path\":\"warning\",\"strict\":true}",
+                        "{\"path\":\"ordinary\"}",
+                        "{\"path\":\"invalid\"}",
                         "{\"mode\":\"fast\"}",
                         "{\"kind\":\"unauthenticated\"}",
                         "{\"kind\":\"forbidden\"}",
@@ -1277,6 +1334,7 @@ pub fn assert_cli_agreement(
     let is_event = cmd.is_event_invocation();
     let is_doc = cmd.is_document_invocation();
     let is_help = cmd.is_help_invocation();
+    let is_check = cmd.is_check_invocation();
 
     assert!(
         matches!(reference.code, 0..=8),
@@ -1285,6 +1343,30 @@ pub fn assert_cli_agreement(
     );
     if matches!(reference.code, 2..=8) {
         assert_error_exit(reference_name, reference, is_event, &args);
+    }
+    if is_check && reference.code == 1 {
+        assert!(
+            reference.stderr.trim().is_empty(),
+            "{reference_name} wrote stderr on negative verdict for args {args:?}: {:?}",
+            reference.stderr
+        );
+        let parsed: Value = serde_json::from_str(&reference.stdout).unwrap_or_else(|err| {
+            panic!(
+                "{reference_name} negative verdict stdout is not JSON for args {args:?}: {err}: {:?}",
+                reference.stdout
+            )
+        });
+        let valid_view = parsed.as_i64().is_some_and(|line| line >= 1);
+        let valid_report = parsed.get("passed") == Some(&Value::Bool(false))
+            && parsed.get("path").is_some_and(Value::is_string)
+            && parsed
+                .get("line")
+                .and_then(Value::as_i64)
+                .is_some_and(|line| line >= 1);
+        assert!(
+            valid_view || valid_report,
+            "{reference_name} negative verdict report had unexpected shape for args {args:?}: {parsed}"
+        );
     }
 
     for (name, res) in others {
@@ -1355,6 +1437,14 @@ pub fn assert_cli_agreement(
                 &args,
             );
             continue;
+        }
+
+        if is_check && res.code == 1 {
+            assert!(
+                res.stderr.trim().is_empty(),
+                "{name} wrote stderr on negative verdict for args {args:?}: {:?}",
+                res.stderr
+            );
         }
 
         if reference.stdout.trim().is_empty() {

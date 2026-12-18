@@ -5,10 +5,11 @@ import { Catalog, canonicalText } from "../../packages/catalog/typescript/src/in
 import type { CapabilityOptions, EventOptions, Schema, TargetOptions } from "../../packages/catalog/typescript/src/index.ts";
 import { check as checkCatalog } from "../../packages/cli/src/catalog.ts";
 import { Checks } from "../../packages/cli/src/conform/check.ts";
-import { Sessions } from "../../packages/cli/src/conform/lifecycle.ts";
+import { PollLeaseTraces, Sessions } from "../../packages/cli/src/conform/lifecycle.ts";
 import { faultOptions, isFault, startBrokenFixture } from "../../packages/core-suite/test/broken-fixture.ts";
 import { httpHandler, mcpHandler, runCli } from "../../packages/core-ts/src/index.ts";
 import { serve } from "../../packages/core-ts/src/node.ts";
+import { serveCapnp } from "../../packages/core-ts/src/node-capnp.ts";
 import { fileMarker } from "../../packages/core-ts/test/file-marker.ts";
 import { fixture } from "../../packages/core-ts/test/fixture-skills.ts";
 import { Holds, options as fixtureOptions, Watchers } from "../../packages/core-ts/test/fixture.ts";
@@ -72,12 +73,14 @@ async function runServeTs(): Promise<void> {
   const mcp = mcpHandler(fixture, { name: "fixture", version: "0.0.0", allowedOrigins: [], ...shared });
   const http = httpHandler(fixture, { allowedOrigins: [], base: "/api", ...shared });
   const served = await serve({ "/mcp": mcp, "/api": http }, { port: 0 });
-  process.stdout.write(`${JSON.stringify({ http: `${served.url}/api`, mcp: `${served.url}/mcp` })}\n`);
+  const capnp = await serveCapnp(fixture, { ...shared, target: "api", mode: "direct", hostname: "127.0.0.1", port: 0 });
+  process.stdout.write(`${JSON.stringify({ http: `${served.url}/api`, mcp: `${served.url}/mcp`, capnp: capnp.address })}\n`);
   await new Promise<void>((resolve) => {
     process.stdin.resume();
     process.stdin.once("end", resolve);
     process.stdin.once("close", resolve);
   });
+  await capnp.close();
   await served.close();
   await mcp.close();
 }
@@ -103,9 +106,48 @@ async function runEverystate(): Promise<void> {
       process.stdout.write(`${JSON.stringify({ ok: false, detail: "invalid trace request" })}\n`);
       continue;
     }
+    const name = stringOf(parsed["name"]) ?? "schedule";
+    if (parsed["mode"] === "poll") {
+      const traces = new PollLeaseTraces();
+      const trace = traces.open(name);
+      for (const rawStep of parsed["steps"]) {
+        if (!isObject(rawStep)) continue;
+        const action = stringOf(rawStep["action"]);
+        const id = stringOf(rawStep["id"]) ?? "";
+        switch (action) {
+          case "PollOpen":
+            trace.open(id);
+            break;
+          case "PollFailStart":
+            trace.failStart(id);
+            break;
+          case "PollRenew":
+            trace.renew(id);
+            break;
+          case "SubCompletes":
+            trace.subCompletes(id);
+            break;
+          case "SubFailsInternal":
+            trace.subFailsInternal(id);
+            break;
+          case "PollReportsInternal":
+            trace.reportsInternal(id);
+            break;
+          case "LeaseExpires":
+            trace.expires(id, booleanOf(rawStep["cancelled"]) === true);
+            break;
+        }
+      }
+      const checks = new Checks("explore", 30_000);
+      await traces.check(checks);
+      const failed = checks.results.find((result) => !result.passed);
+      process.stdout.write(
+        `${JSON.stringify(failed === undefined ? { ok: true } : { ok: false, detail: failed.detail ?? "poll trace mismatch" })}\n`,
+      );
+      continue;
+    }
     const mode = parsed["mode"] === "fixture" ? "fixture" : "session";
     const hidden = typeof parsed["hidden"] === "number" ? parsed["hidden"] : 0;
-    const name = stringOf(parsed["name"]) ?? "schedule";
     const sessions = new Sessions();
     const session = sessions.open(name, { mode, hidden });
     const calls = new Map<string, ReturnType<typeof session.startCall>>();

@@ -502,7 +502,7 @@ func RunCLI[C any](
 		}
 		if aliasMatch != nil {
 			rest := effectiveArgs[aliasWords:]
-			if aliasMatch.kind == aliasCapability {
+			if aliasMatch.kind == aliasCapability && !isHelp(rest) {
 				var cf *acidcat.CallFailure
 				rest, cf = p.viewArgs(capabilityEntry(aliasMatch.id), rest)
 				if cf != nil {
@@ -552,13 +552,14 @@ func RunCLI[C any](
 		if schema == nil {
 			schema = map[string]any{"type": "object"}
 		}
-		flags, cf := p.viewArgs(entry, effectiveArgs[len(matched.path):])
-		if cf != nil {
-			return p.callFailure(ioCfg, cf), nil
-		}
+		flags := effectiveArgs[len(matched.path):]
 		if isHelp(flags) {
 			ioCfg.Stdout(helpText(usageOf(matched.id), descriptionOf(entry), schema))
 			return ExitValue, nil
+		}
+		flags, cf := p.viewArgs(entry, flags)
+		if cf != nil {
+			return p.callFailure(ioCfg, cf), nil
 		}
 		inputObj, uErr := parseFlags(flags, schema, ioCfg, matched.id, uploadAttachment)
 		if uErr != nil {
