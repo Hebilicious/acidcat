@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.33.0...crates-core/v0.34.0) (2026-12-18)
+
+
+### Features
+
+* **cli:** add Cap'n Proto conform parity checks and TLA+ traces ([#523](https://github.com/Hebilicious/acidcat/issues/523)) ([4850323](https://github.com/Hebilicious/acidcat/commit/4850323f8e0c0594db21846340616130cd87fd26))
+
 ## [0.33.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.32.0...crates-core/v0.33.0) (2026-12-17)
 
 

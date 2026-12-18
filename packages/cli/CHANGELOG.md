@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.48.0...@acid-cat/cli@0.49.0) (2026-12-18)
+
+
+### Features
+
+* **cli:** add Cap'n Proto conform parity checks and TLA+ traces ([#523](https://github.com/Hebilicious/acidcat/issues/523)) ([4850323](https://github.com/Hebilicious/acidcat/commit/4850323f8e0c0594db21846340616130cd87fd26))
+
 ## [0.48.0](https://github.com/Hebilicious/acidcat/compare/@acid-cat/cli@0.47.0...@acid-cat/cli@0.48.0) (2026-12-17)
 
 

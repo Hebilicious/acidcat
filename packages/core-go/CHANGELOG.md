@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.16.0...packages/core-go/v0.17.0) (2026-12-18)
+
+
+### Features
+
+* **cli:** add Cap'n Proto conform parity checks and TLA+ traces ([#523](https://github.com/Hebilicious/acidcat/issues/523)) ([4850323](https://github.com/Hebilicious/acidcat/commit/4850323f8e0c0594db21846340616130cd87fd26))
+
 ## [0.16.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.15.1...packages/core-go/v0.16.0) (2026-12-17)
 
 
