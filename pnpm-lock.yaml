@@ -224,9 +224,12 @@ catalogs:
     '@vaporpress/cloudflare':
       specifier: 0.6.2
       version: 0.6.2
+    '@xstate/test':
+      specifier: 2.0.0-beta.8
+      version: 2.0.0-beta.8
     '@xstate/vue':
-      specifier: 6.0.0-alpha.3
-      version: 6.0.0-alpha.3
+      specifier: 6.0.0-beta.2
+      version: 6.0.0-beta.2
     astro:
       specifier: 7.4.10
       version: 7.4.10
@@ -330,8 +333,8 @@ catalogs:
       specifier: 8.22.2
       version: 8.22.2
     xstate:
-      specifier: 6.0.0-alpha.61
-      version: 6.0.0-alpha.61
+      specifier: 6.0.0-beta.13
+      version: 6.0.0-beta.13
     yaml:
       specifier: 2.9.1
       version: 2.9.1
@@ -444,10 +447,10 @@ importers:
     dependencies:
       '@xstate/vue':
         specifier: 'catalog:'
-        version: 6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61)
+        version: 6.0.0-beta.2(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-beta.13)
       joki-ui:
         specifier: 'catalog:'
-        version: 0.3.2(@xstate/vue@6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61))(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61)
+        version: 0.3.2(@xstate/vue@6.0.0-beta.2(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-beta.13))(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-beta.13)
       shiki:
         specifier: 'catalog:'
         version: 4.6.0
@@ -465,7 +468,7 @@ importers:
         version: 5.5.1(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.68.8)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       xstate:
         specifier: 'catalog:'
-        version: 6.0.0-alpha.61
+        version: 6.0.0-beta.13
 
   benchmarks/apps/nuxt:
     dependencies:
@@ -824,12 +827,18 @@ importers:
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.2
+      '@xstate/test':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.8(effect@4.2.1)(fast-check@4.10.2)(xstate@6.0.0-beta.13)(zod@4.6.7)
       capnp-es:
         specifier: 'catalog:'
         version: 0.0.17(typescript@7.0.2)
       esbuild:
         specifier: 'catalog:'
         version: 0.28.2
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.10.2
       graphql:
         specifier: 'catalog:'
         version: 17.1.0
@@ -842,6 +851,9 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+      xstate:
+        specifier: 'catalog:'
+        version: 6.0.0-beta.13
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -889,9 +901,18 @@ importers:
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.2
+      '@xstate/test':
+        specifier: 'catalog:'
+        version: 2.0.0-beta.8(effect@4.2.1)(fast-check@4.10.2)(xstate@6.0.0-beta.13)(zod@4.6.7)
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.10.2
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+      xstate:
+        specifier: 'catalog:'
+        version: 6.0.0-beta.13
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -933,10 +954,10 @@ importers:
         version: 5.3.0
       '@xstate/vue':
         specifier: 'catalog:'
-        version: 6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61)
+        version: 6.0.0-beta.2(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-beta.13)
       joki-ui:
         specifier: 'catalog:'
-        version: 0.3.2(@xstate/vue@6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61))(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61)
+        version: 0.3.2(@xstate/vue@6.0.0-beta.2(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-beta.13))(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-beta.13)
       sharp:
         specifier: 'catalog:'
         version: 0.35.5(@types/node@26.6.6)
@@ -960,7 +981,7 @@ importers:
         version: 5.5.1(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(rolldown@1.3.1)(rollup@4.68.8)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.6.0-rc.17(typescript@7.0.2))
       xstate:
         specifier: 'catalog:'
-        version: 6.0.0-alpha.61
+        version: 6.0.0-beta.13
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -5146,14 +5167,29 @@ packages:
   '@workflow/serde@4.1.0':
     resolution: {integrity: sha512-pav4F2BoirECWR7Nf1TKt+2eETcBj7jj4cBefQ8VXQCA6NPkaKeLfj/zMgi+3zYV5ZIBT4GuUiphsj0/b9hPQQ==}
 
-  '@xstate/vue@6.0.0-alpha.3':
-    resolution: {integrity: sha512-vayzR2P4VmYMDr1lOHK8prVq6pYx/nPs+RSI44/S67eV1lRvOBalq7f01vCZ/Xcygo0S5ldOMJWKASkKaFFBeQ==}
+  '@xstate/test@2.0.0-beta.8':
+    resolution: {integrity: sha512-+bN5WVnxX4R0Eyj3NooMyCZWMD6nR3UuzG0t5qTP1Zbg57rlmG1oSYW+Bj1cyjJtukG3f+zbAVgFdJjCU6msbQ==}
     peerDependencies:
-      vue: ^3.0.0
-      xstate: ^6.0.0-alpha.61
+      effect: ^4.0.0
+      fast-check: ^4.9.0
+      vitest: ^3.0.0 || ^4.0.0
+      xstate: ^6.0.0-beta.13
+      zod: ^3.25.0 || ^4.0.0
     peerDependenciesMeta:
-      xstate:
+      effect:
         optional: true
+      fast-check:
+        optional: true
+      vitest:
+        optional: true
+      zod:
+        optional: true
+
+  '@xstate/vue@6.0.0-beta.2':
+    resolution: {integrity: sha512-W9BTjVV0B35MJrRhcI65ELRFlHJrVOVmu2Du1jFhBuV6xQd2xhpkymA4p8I0TShEqL8O1ESbR79C3w07pvqCOg==}
+    peerDependencies:
+      vue: ^3.2.0
+      xstate: ^6.0.0-beta.8
 
   '@yuku-toolchain/darwin-arm64@0.28.1':
     resolution: {integrity: sha512-xMtZUwiGvJH90ogLjRrnG5+YEhinKti8qMPF18bd5z0ahSoaHWyBoe16evT7cSUxid0JEaZvh6H3daDPwDw4+g==}
@@ -5986,6 +6022,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -9506,8 +9543,8 @@ packages:
     resolution: {integrity: sha512-TEU+nJVUUnA4CYJFLvK5X9AOeH4KvDvhIfm0vV1GaQRtchnG0hgK5p8hw/xjv8cunWYCsiPCSDzObPyhEwq3KQ==}
     engines: {node: '>=0.4.0'}
 
-  xstate@6.0.0-alpha.61:
-    resolution: {integrity: sha512-0Gch618aN2W1IDAuHESH92CuRBiN4K03Tq2WmNz2MhO+QD2si/vrzQ5R8l0+jJdygMWfbRsLE4qfO6lAX8pY5Q==}
+  xstate@6.0.0-beta.13:
+    resolution: {integrity: sha512-RyoiIi6WhouQLkiIR4tyxaZwJAXFE7gayDE4j3q/cv1H3vXCPrivtLu35h7hivJ2lccsM+RfEuhnOqXStDQjMw==}
     hasBin: true
 
   xxhash-wasm@1.1.0:
@@ -14053,11 +14090,18 @@ snapshots:
 
   '@workflow/serde@4.1.0': {}
 
-  '@xstate/vue@6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61)':
+  '@xstate/test@2.0.0-beta.8(effect@4.2.1)(fast-check@4.10.2)(xstate@6.0.0-beta.13)(zod@4.6.7)':
+    dependencies:
+      xstate: 6.0.0-beta.13
+    optionalDependencies:
+      effect: 4.2.1
+      fast-check: 4.10.2
+      zod: 4.6.7
+
+  '@xstate/vue@6.0.0-beta.2(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-beta.13)':
     dependencies:
       vue: 3.6.0-rc.17(typescript@7.0.2)
-    optionalDependencies:
-      xstate: 6.0.0-alpha.61
+      xstate: 6.0.0-beta.13
 
   '@yuku-toolchain/darwin-arm64@0.28.1':
     optional: true
@@ -16096,11 +16140,11 @@ snapshots:
 
   jiti@2.7.0: {}
 
-  joki-ui@0.3.2(@xstate/vue@6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61))(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61):
+  joki-ui@0.3.2(@xstate/vue@6.0.0-beta.2(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-beta.13))(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-beta.13):
     dependencies:
-      '@xstate/vue': 6.0.0-alpha.3(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-alpha.61)
+      '@xstate/vue': 6.0.0-beta.2(vue@3.6.0-rc.17(typescript@7.0.2))(xstate@6.0.0-beta.13)
       vue: 3.6.0-rc.17(typescript@7.0.2)
-      xstate: 6.0.0-alpha.61
+      xstate: 6.0.0-beta.13
 
   jose@6.2.12: {}
 
@@ -19902,7 +19946,7 @@ snapshots:
 
   xmlhttprequest-ssl@2.1.2: {}
 
-  xstate@6.0.0-alpha.61: {}
+  xstate@6.0.0-beta.13: {}
 
   xxhash-wasm@1.1.0: {}
 
