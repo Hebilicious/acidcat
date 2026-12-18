@@ -77,12 +77,15 @@
     "@acid-cat/shared-ts": "workspace:*",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
+    "@xstate/test": "catalog:",
     "capnp-es": "catalog:",
     "esbuild": "catalog:",
+    "fast-check": "catalog:",
     "graphql": "catalog:",
     "playwright": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
+    "xstate": "catalog:",
     "zod": "catalog:"
   }
 }

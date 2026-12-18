@@ -20,7 +20,10 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
+    "@xstate/test": "catalog:",
+    "fast-check": "catalog:",
     "typescript": "catalog:",
+    "xstate": "catalog:",
     "zod": "catalog:"
   }
 }

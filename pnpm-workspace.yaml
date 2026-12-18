@@ -84,8 +84,9 @@ catalog:
   "@vaporpress/cloudflare": 0.6.2
   vue-router: 5.5.1
   joki-ui: 0.3.2
-  xstate: 6.0.0-alpha.61
-  "@xstate/vue": 6.0.0-alpha.3
+  xstate: 6.0.0-beta.13
+  "@xstate/test": 2.0.0-beta.8
+  "@xstate/vue": 6.0.0-beta.2
 
 catalogs:
   # The Nuxt app of the benchmark uses the stable Vue and the rolldown that Nuxt asks for, as a new Nuxt site does.
