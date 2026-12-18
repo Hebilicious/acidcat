@@ -61,6 +61,12 @@ export interface ConformOptions {
   readonly capnpToken?: string | undefined;
   /** Optional server ring-buffer limit to test slow-client `truncated: true` behavior on Cap'n Proto. */
   readonly capnpBufferLimit?: number | undefined;
+  /** Enable stateless Zstandard framing checks on `--capnp` (TCP or Unix socket only). */
+  readonly capnpZstd?: boolean | undefined;
+  /** Enable connection-scoped streaming Zstandard framing checks on `--capnp` (TCP or Unix socket only). */
+  readonly capnpZstdStream?: boolean | undefined;
+  /** JSON text of Cap'n Proto bindings from `acid-cat generate --capnp --bindings` to test Layer 2 typed calls and occurrences. */
+  readonly capnpBindings?: string | undefined;
   /** The command that starts the command line, for example `["node", "fixture-cli.ts"]`. */
   readonly cli?: readonly string[] | undefined;
   /**
@@ -173,6 +179,9 @@ export async function conform(options: ConformOptions): Promise<readonly Check[]
         mode: options.capnpMode,
         bearerToken: options.capnpToken,
         bufferLimit: options.capnpBufferLimit,
+        zstd: options.capnpZstd,
+        zstdStream: options.capnpZstdStream,
+        bindings: options.capnpBindings,
         deadline,
         signal,
       })).results,

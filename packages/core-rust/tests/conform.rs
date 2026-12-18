@@ -264,21 +264,34 @@ fn through_http() {
 #[cfg(feature = "capnp")]
 #[test]
 fn through_capnp() {
-    let mut child = Command::new(fixture())
-        .args(["serve-capnp", "--buffer-limit", "4"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("start fixture serve-capnp");
-    let stdout = child.stdout.take().expect("capnp stdout");
-    let mut line = String::new();
-    BufReader::new(stdout)
-        .read_line(&mut line)
-        .expect("read capnp address");
-    let addr = line.trim().to_string();
-    let result = std::panic::catch_unwind(|| {
-        assert_conforms(
-            &[
+    let cases: &[(&[&str], &[&str], usize)] = &[
+        (&["serve-capnp", "--buffer-limit", "4"], &[], 19),
+        (
+            &["serve-capnp", "--buffer-limit", "4", "--zstd"],
+            &["--capnp-zstd"],
+            21,
+        ),
+        (
+            &["serve-capnp", "--buffer-limit", "4", "--zstd-stream"],
+            &["--capnp-zstd-stream"],
+            21,
+        ),
+    ];
+    for (server_args, extra_flags, minimum) in cases {
+        let mut child = Command::new(fixture())
+            .args(*server_args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("start fixture serve-capnp");
+        let stdout = child.stdout.take().expect("capnp stdout");
+        let mut line = String::new();
+        BufReader::new(stdout)
+            .read_line(&mut line)
+            .expect("read capnp address");
+        let addr = line.trim().to_string();
+        let result = std::panic::catch_unwind(|| {
+            let mut args = vec![
                 "--capnp",
                 &addr,
                 "--capnp-mode",
@@ -287,14 +300,22 @@ fn through_capnp() {
                 "conform-token",
                 "--capnp-buffer-limit",
                 "4",
-            ],
-            17,
-        );
-    });
-    let _ = child.kill();
-    let _ = child.wait();
-    if let Err(payload) = result {
-        std::panic::resume_unwind(payload);
+            ];
+            args.extend_from_slice(extra_flags);
+            let report = assert_conforms(&args, *minimum);
+            let checks = report["checks"].as_array().expect("the report has checks");
+            assert!(
+                checks
+                    .iter()
+                    .any(|check| check["rule"] == "spec/invocation.md#sessions"),
+                "Cap'n Proto lifecycle traces are checked"
+            );
+        });
+        let _ = child.kill();
+        let _ = child.wait();
+        if let Err(payload) = result {
+            std::panic::resume_unwind(payload);
+        }
     }
 }
 

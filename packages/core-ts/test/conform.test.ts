@@ -116,32 +116,58 @@ describe("the TypeScript core passes acid-cat conform", { concurrency: 3 }, () =
 
   test("through Cap'n Proto", { timeout }, async (t) => {
     const capnpCtx = options();
-    const capnpServer = await serveCapnp(fixture, {
-      toJsonSchema: capnpCtx.toJsonSchema,
-      target: "api",
-      mode: "gate",
-      bufferLimit: 4,
-      createContext: (request) =>
-        request.headers.get("authorization") === "Bearer conform-token"
-          ? capnpCtx.context
-          : refuse(401, "Invalid token."),
-      attachments: { store: memoryAttachmentStore() },
-      hostname: "127.0.0.1",
-      port: 0,
-    });
+    const serveGate = (framing: { readonly zstd?: boolean; readonly zstdStream?: boolean } = {}) =>
+      serveCapnp(fixture, {
+        toJsonSchema: capnpCtx.toJsonSchema,
+        target: "api",
+        mode: "gate",
+        bufferLimit: 4,
+        createContext: (request) =>
+          request.headers.get("authorization") === "Bearer conform-token"
+            ? capnpCtx.context
+            : refuse(401, "Invalid token."),
+        attachments: { store: memoryAttachmentStore() },
+        hostname: "127.0.0.1",
+        port: 0,
+        ...framing,
+      });
+    const plain = await serveGate();
+    const zstd = await serveGate({ zstd: true });
+    const zstdStream = await serveGate({ zstdStream: true });
     try {
+      const plainResults = await conform({
+        signal: t.signal,
+        capnp: plain.address,
+        capnpMode: "gate",
+        capnpToken: "conform-token",
+        capnpBufferLimit: 4,
+      });
+      assertConforms(plainResults, 19);
+      assert.ok(plainResults.some((result) => result.rule === "spec/invocation.md#sessions"), "Cap'n Proto lifecycle traces are checked");
       assertConforms(
         await conform({
           signal: t.signal,
-          capnp: capnpServer.address,
+          capnp: zstd.address,
           capnpMode: "gate",
           capnpToken: "conform-token",
           capnpBufferLimit: 4,
+          capnpZstd: true,
         }),
-        17,
+        21,
+      );
+      assertConforms(
+        await conform({
+          signal: t.signal,
+          capnp: zstdStream.address,
+          capnpMode: "gate",
+          capnpToken: "conform-token",
+          capnpBufferLimit: 4,
+          capnpZstdStream: true,
+        }),
+        21,
       );
     } finally {
-      await capnpServer.close();
+      await Promise.all([plain.close(), zstd.close(), zstdStream.close()]);
     }
   });
 

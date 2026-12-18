@@ -2,20 +2,19 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { constants, zstdCompressSync } from "node:zlib";
 
+import { conform } from "@acid-cat/cli";
 import { parseCapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import type { CapnpBindings } from "@acid-cat/shared-ts/capnp/bindings";
 import { CapnpClient } from "@acid-cat/shared-ts/capnp/client";
-import { connectCapnpTransportNode, streamCapnpTransport } from "@acid-cat/shared-ts/capnp/node-transport";
-import { CAPNP_MAX_MESSAGE_BYTES_DEFAULT, CAPNP_ZSTD_DELTA_FLAG, CAPNP_ZSTD_HEADER_BYTES, CAPNP_ZSTD_STREAM_WINDOW_BYTES, isCallFailure, isJsonObject } from "@acid-cat/spec-ts";
+import { connectCapnpTransportNode } from "@acid-cat/shared-ts/capnp/node-transport";
+import { isCallFailure, isJsonObject } from "@acid-cat/spec-ts";
 import { Effect, Exit, Layer, Scope } from "effect";
 
 import { EVEN_FILTER, isEven, pageItems, until } from "../../cli/src/conform/check.ts";
@@ -79,92 +78,10 @@ interface Target {
   readonly zstd?: boolean;
   readonly zstdStream?: boolean;
   readonly typed?: boolean;
-  readonly queueBurst?: boolean;
+  readonly conformOwned?: boolean;
 }
 
-async function probeZstdFrames(target: Target, bindings: CapnpBindings): Promise<void> {
-  const url = new URL(target.endpoint);
-  const address = { host: url.hostname, port: Number(url.port) };
-  async function rejectWire(name: string, bytes: Buffer) {
-    await new Promise<void>((resolveClose, reject) => {
-      const peer = connect(address);
-      peer.once("error", (err) => {
-        if (!("code" in err && err.code === "ECONNRESET")) reject(err);
-      });
-      peer.once("close", () => resolveClose());
-      peer.setTimeout(2000, () => peer.destroy(new Error(`${target.label} accepted ${name}`)));
-      peer.resume();
-      peer.write(bytes);
-    });
-  }
-  if (target.zstdStream) {
-    const magic = Buffer.of(0x28, 0xb5, 0x2f, 0xfd);
-    const empty = zstdCompressSync(Buffer.alloc(0));
-    const header = Buffer.alloc(8);
-    header.writeUInt32LE(CAPNP_MAX_MESSAGE_BYTES_DEFAULT / 8, 4);
-    const bomb = Buffer.alloc(CAPNP_MAX_MESSAGE_BYTES_DEFAULT + 8);
-    header.copy(bomb);
-    const params = { [constants.ZSTD_c_windowLog]: Math.log2(CAPNP_ZSTD_STREAM_WINDOW_BYTES) };
-    await rejectWire("large window", Buffer.concat([magic, Buffer.of(0, 0x31)]));
-    await rejectWire("large single segment", Buffer.concat([magic, Buffer.of(0xa0, 1, 0, 1, 0)]));
-    await rejectWire("dictionary", Buffer.concat([magic, Buffer.of(1, 0x30, 1)]));
-    await rejectWire("skippable frame", Buffer.of(0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0));
-    await rejectWire("second frame", Buffer.concat([empty, empty]));
-    await rejectWire("trailing bytes", Buffer.concat([empty, Buffer.of(1)]));
-    await rejectWire("oversized segment", zstdCompressSync(header));
-    await rejectWire("compressed oversized message", zstdCompressSync(bomb, { params }));
-  }
-  const socket = connect(address);
-  const transport = streamCapnpTransport(socket, undefined, false, target.zstd, target.zstdStream);
-  const setup: Buffer[] = [];
-  const client = new CapnpClient({
-    ...transport,
-    send(frame) {
-      if (setup.length < 2) setup.push(Buffer.from(frame));
-      transport.send(frame);
-    },
-  }, { bindings, bearerToken: target.token });
-  try {
-    assert.deepEqual(await client.authenticate(), { refused: false });
-    const text = Array.from({ length: 512 }, (_, i) => `AcidCat 港 ${i} ${i * i} `).join("");
-    const { bytesRead, bytesWritten } = socket;
-    assert.deepEqual(await client.invoke("fixture.echo", { text }), { ok: true, value: { text } });
-    assert.ok(socket.bytesWritten - bytesWritten < text.length, "Zstandard request must shrink");
-    assert.ok(socket.bytesRead - bytesRead < text.length, `${target.label} response must shrink`);
-  } finally {
-    await client.close();
-  }
-
-  if (target.zstdStream) return;
-  const [bootstrap, auth] = setup;
-  assert.ok(bootstrap && auth);
-  const compressed = zstdCompressSync(bootstrap);
-  const concatenated = Buffer.concat([compressed, zstdCompressSync(Buffer.alloc(0))]);
-  assert.ok(concatenated.length < bootstrap.length);
-  const pair = Buffer.concat([bootstrap, auth]);
-  const oversized = CAPNP_MAX_MESSAGE_BYTES_DEFAULT + 8;
-  const malformed = [
-    { name: "empty body", body: Buffer.alloc(0), plain: 16 },
-    { name: "oversized frame", body: Buffer.alloc(0), length: oversized, plain: oversized },
-    { name: "oversized output", body: compressed, plain: oversized },
-    { name: "unaligned output", body: compressed, plain: bootstrap.length + 2 },
-    { name: "delta flag on raw message", body: bootstrap, plain: bootstrap.length + CAPNP_ZSTD_DELTA_FLAG },
-    { name: "body exceeds output", body: bootstrap, plain: bootstrap.length - 8 },
-    { name: "wrong output length", body: compressed, plain: bootstrap.length + 8 },
-    { name: "truncated compressed body", body: compressed.subarray(0, -1), plain: bootstrap.length },
-    { name: "trailing bytes", body: Buffer.concat([compressed, Buffer.of(1)]), plain: bootstrap.length },
-    { name: "two Zstandard frames", body: concatenated, plain: bootstrap.length },
-    { name: "two messages", body: pair, plain: pair.length },
-  ];
-  for (const { name, body, plain, length = body.length } of malformed) {
-    const header = Buffer.alloc(CAPNP_ZSTD_HEADER_BYTES);
-    header.writeUInt32LE(length);
-    header.writeUInt32LE(plain, 4);
-    await rejectWire(name, Buffer.concat([header, body]));
-  }
-}
-
-async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd = false, zstdStream = false, queueBurst = false }: Target, bindings?: CapnpBindings): Promise<void> {
+async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd = false, zstdStream = false }: Target, bindings?: CapnpBindings): Promise<void> {
   const connectOpts = endpoint.startsWith("ws://") || endpoint.startsWith("wss://")
     ? { websocketUrl: endpoint, packed }
     : endpoint.startsWith("unix://")
@@ -232,13 +149,7 @@ async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd =
       if (mode === "gate") {
         assert.deepEqual(await client.authenticate(), { refused: false });
         assert.partialDeepStrictEqual(await client.invoke("fixture.hold", { key }, AbortSignal.timeout(100)), { kind: "cancelled" });
-        const release = queueBurst ? Promise.withResolvers<void>() : undefined;
-        const watch = await client.subscribe("fixture.watch", { key }, {}, undefined, {
-          beforeAck: (_, size) => {
-            largest = Math.max(largest, size);
-            return release?.promise;
-          },
-        });
+        const watch = await client.subscribe("fixture.watch", { key }, {});
         assert.ok(watch.ok);
         const watching = (present: boolean) => until(
           "typed subscription registration", () => client.invoke("fixture.watching", {}),
@@ -253,21 +164,6 @@ async function probeWithTsClient({ endpoint, mode, token, packed = false, zstd =
         assert.ok(!next.done);
         assert.equal(next.value.name, "fixture.watch");
         assert.equal(next.value.cursor, undefined);
-        const queued = zstdStream && !endpoint.startsWith("unix://") ? 160 : 0;
-        try {
-          for (let i = 0; i < queued; i++) {
-            assert.deepEqual(await client.invoke("fixture.signal", { key, value: String(i) }), { ok: true, value: { delivered: 1 } });
-          }
-        } finally {
-          release?.resolve();
-        }
-        for (let i = 0; i < queued; i++) {
-          const item = await iterator.next();
-          assert.ok(!item.done);
-          assert.deepEqual(item.value.data, { key, value: String(i) });
-          assert.equal(item.value.truncated ?? false, false);
-        }
-        if (queueBurst) assert.equal(largest, 128);
         await watch.cancel();
         await watching(false);
       }
@@ -301,7 +197,8 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
     const rustBin = join(ROOT, "packages/core-rust/target/debug/examples/fixture");
 
     const bindingPath = join(ROOT, "packages/core-suite/.out/fixture.bindings.json");
-    const bindings = parseCapnpBindings(readFileSync(bindingPath, "utf8"));
+    const bindingText = readFileSync(bindingPath, "utf8");
+    const bindings = parseCapnpBindings(bindingText);
     const typedOptions = { mode: "direct", target: "api", hostname: "127.0.0.1", port: 0, bindings } as const;
     const tsTyped = await serveCapnp(tsFixture, { ...tsFixtureOptions(), ...typedOptions });
     const tsCtx = tsFixtureOptions();
@@ -423,19 +320,19 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
       const streaming = { mode: "gate", token: "conform-token", typed: true, zstdStream: true } as const;
       const directStream = { ...streaming, mode: "direct", token: "" } as const;
       const targets: readonly Target[] = [
-        { label: "core-ts TCP+Gate+ZstdStream", endpoint: tsStream.address, queueBurst: true, ...streaming },
+        { label: "core-ts TCP+Gate+ZstdStream", endpoint: tsStream.address, conformOwned: true, ...streaming },
         { label: "core-ts Unix+Gate+ZstdStream", endpoint: tsStreamUnix.address, ...streaming },
-        { label: "core-effect TCP+Gate+ZstdStream", endpoint: effectStream.address, queueBurst: true, ...streaming },
+        { label: "core-effect TCP+Gate+ZstdStream", endpoint: effectStream.address, conformOwned: true, ...streaming },
         { label: "core-effect Unix+Gate+ZstdStream", endpoint: effectStreamUnix.address, ...streaming },
-        { label: "core-go TCP+Gate+ZstdStream", endpoint: goStream.endpoint, ...streaming },
+        { label: "core-go TCP+Gate+ZstdStream", endpoint: goStream.endpoint, conformOwned: true, ...streaming },
         { label: "core-go Unix+Direct+ZstdStream", endpoint: goStreamUnix.endpoint, ...directStream },
-        { label: "core-rust TCP+Gate+ZstdStream", endpoint: rustStream.endpoint, ...streaming },
+        { label: "core-rust TCP+Gate+ZstdStream", endpoint: rustStream.endpoint, conformOwned: true, ...streaming },
         { label: "core-rust Unix+Direct+ZstdStream", endpoint: rustStreamUnix.endpoint, ...directStream },
-        { label: "core-ts TCP+Gate+Zstd", endpoint: tsZstd.address, ...compressed },
+        { label: "core-ts TCP+Gate+Zstd", endpoint: tsZstd.address, conformOwned: true, ...compressed },
         { label: "core-ts Unix+Gate+Zstd", endpoint: tsUnixZstd.address, ...compressed },
-        { label: "core-effect TCP+Gate+Zstd", endpoint: effectZstd.address, ...compressed },
-        { label: "core-go TCP+Gate+Zstd", endpoint: goZstd.endpoint, ...compressed },
-        { label: "core-rust TCP+Gate+Zstd", endpoint: rustZstd.endpoint, ...compressed },
+        { label: "core-effect TCP+Gate+Zstd", endpoint: effectZstd.address, conformOwned: true, ...compressed },
+        { label: "core-go TCP+Gate+Zstd", endpoint: goZstd.endpoint, conformOwned: true, ...compressed },
+        { label: "core-rust TCP+Gate+Zstd", endpoint: rustZstd.endpoint, conformOwned: true, ...compressed },
         { label: "core-ts typed", endpoint: tsTyped.address, mode: "direct", token: "", typed: true },
         { label: "core-effect typed", endpoint: effectTyped.address, mode: "direct", token: "", typed: true },
         { label: "core-go typed", endpoint: goTyped.endpoint, mode: "direct", token: "", typed: true },
@@ -458,14 +355,33 @@ test("cross-language Cap'n Proto interop matrix: TS, Go, and Rust clients agains
         { label: "core-rust Unix+Direct", endpoint: rustUnix.endpoint, mode: "direct", token: "" },
       ];
 
+      for (const target of targets.filter((entry) => entry.conformOwned === true)) {
+        const results = await conform({
+          capnp: target.endpoint,
+          capnpMode: target.mode,
+          capnpToken: target.token,
+          capnpZstd: target.zstd,
+          capnpZstdStream: target.zstdStream,
+          capnpBindings: bindingText,
+        });
+        const failed = results.filter((check) => !check.passed);
+        assert.deepEqual(
+          failed,
+          [],
+          `${target.label} conform failed:\n${failed.map((c) => `${c.name}: ${c.detail}`).join("\n")}`,
+        );
+        assert.ok(results.length >= 24, `${target.label}: expected at least 24 checks, got ${results.length}`);
+      }
+
       const gates = targets.filter((target) => target.mode === "gate" && !target.packed && !target.typed);
       for (const target of [...targets, ...gates.map((gate) => ({ ...gate, typed: true }))]) {
         const extra = target.typed ? ["--bindings", bindingPath] : target.packed === true ? ["--packed"] : [];
         if (target.zstd || target.zstdStream) {
           extra.push(target.zstdStream ? "--zstd-stream" : "--zstd");
-          if (target.endpoint.startsWith("capnp://")) await probeZstdFrames(target, bindings);
         }
-        await probeWithTsClient(target, target.typed ? bindings : undefined);
+        if (target.conformOwned !== true) {
+          await probeWithTsClient(target, target.typed ? bindings : undefined);
+        }
         const goOut = await runBinary(goBin, ["capnp-probe", target.endpoint, target.mode, target.token, ...extra]);
         assert.equal(goOut, "OK", `Go client failed against ${target.label}`);
         const rustOut = await runBinary(rustBin, ["capnp-probe", target.endpoint, target.mode, target.token, ...extra]);
