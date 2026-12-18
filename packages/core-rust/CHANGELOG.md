@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.34.0...crates-core/v0.35.0) (2026-12-18)
+
+
+### Features
+
+* **capnp:** support single-port TLS 1.3 ALPN multiplexing across all cores ([#527](https://github.com/Hebilicious/acidcat/issues/527)) ([c2869e9](https://github.com/Hebilicious/acidcat/commit/c2869e9fe9a5e3159b5ff69bb259bbfb440071e1))
+
 ## [0.34.0](https://github.com/Hebilicious/acidcat/compare/crates-core/v0.33.0...crates-core/v0.34.0) (2026-12-18)
 
 

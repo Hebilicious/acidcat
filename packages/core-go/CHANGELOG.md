@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.17.0...packages/core-go/v0.18.0) (2026-12-18)
+
+
+### Features
+
+* **capnp:** support single-port TLS 1.3 ALPN multiplexing across all cores ([#527](https://github.com/Hebilicious/acidcat/issues/527)) ([c2869e9](https://github.com/Hebilicious/acidcat/commit/c2869e9fe9a5e3159b5ff69bb259bbfb440071e1))
+
 ## [0.17.0](https://github.com/Hebilicious/acidcat/compare/packages/core-go/v0.16.0...packages/core-go/v0.17.0) (2026-12-18)
 
 
