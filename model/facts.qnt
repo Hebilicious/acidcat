@@ -129,7 +129,11 @@ module facts {
 
   pure val HTTP_WS_PROTECTED_HEADER_PREFIX: str = "sec-websocket-"
 
+  pure val CAPNP_TLS_ALPN: str = "acidcat-capnp"
+
   pure val CAPNP_WS_SUBPROTOCOL: str = "acidcat.capnp.v1"
+
+  pure val TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT: int = 5000
 
   pure val CAPNP_MAX_MESSAGE_BYTES_DEFAULT: int = 8388608
 
@@ -364,7 +368,9 @@ module factsData {
     httpWsCloseCodes: List[(str, int)],
     httpWsProtectedHeaders: List[str],
     httpWsProtectedHeaderPrefix: str,
+    capnpTlsAlpn: str,
     capnpWsSubprotocol: str,
+    tlsHandshakeTimeoutMsDefault: int,
     capnpMaxMessageBytesDefault: int,
     capnpTraversalLimitWordsDefault: int,
     capnpNestingLimitDefault: int,
@@ -468,7 +474,9 @@ module factsData {
     httpWsCloseCodes: HTTP_WS_CLOSE_CODES,
     httpWsProtectedHeaders: HTTP_WS_PROTECTED_HEADERS,
     httpWsProtectedHeaderPrefix: HTTP_WS_PROTECTED_HEADER_PREFIX,
+    capnpTlsAlpn: CAPNP_TLS_ALPN,
     capnpWsSubprotocol: CAPNP_WS_SUBPROTOCOL,
+    tlsHandshakeTimeoutMsDefault: TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT,
     capnpMaxMessageBytesDefault: CAPNP_MAX_MESSAGE_BYTES_DEFAULT,
     capnpTraversalLimitWordsDefault: CAPNP_TRAVERSAL_LIMIT_WORDS_DEFAULT,
     capnpNestingLimitDefault: CAPNP_NESTING_LIMIT_DEFAULT,

@@ -67,7 +67,7 @@ pnpm exec acid-cat generate catalog/aircon.acidcat.json --capnp --out catalog/ai
 
 Install the Cap'n Proto compiler for the last command. The four programs use the same [bindings](catalog/aircon.bindings.json) in their tests. The [TypeScript test](test/core-ts.test.ts) passes the bearer to Gate. Calls and events on `ApiService` share the resulting session. The [Go test](core-go/main_test.go) reads the full status into `catalog.Status` with `InvokeInto`. It reads status events with `capnpapi.SubscribeAs[catalog.Status]`. On a trusted connection, both peers can also use direct mode. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. A typed sink can receive up to 128 queued occurrences in order. The [typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences) gets its name from the subscription to `aircon.status.changed`.
 
-The four cores test both [Zstandard modes](../../spec/surfaces/capnp.md#zstandard-framing) on TCP. Stateless compression uses word prediction for large messages. Streaming compression keeps a 64 KiB window in each direction. The example command uses unpacked framing by default.
+The four cores test both [Zstandard modes](../../spec/surfaces/capnp.md#zstandard-framing) on TCP and single-port TLS 1.3 ALPN multiplexing (`acidcat-capnp` alongside HTTP/2 and HTTP/1.1). Stateless compression uses word prediction for large messages. Streaming compression keeps a 64 KiB window in each direction. The example command uses unpacked framing by default.
 
 ```ts
 import bindings from "./catalog/aircon.bindings.json" with { type: "json" };

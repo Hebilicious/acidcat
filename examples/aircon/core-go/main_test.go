@@ -2,7 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,6 +26,7 @@ import (
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
 	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/cli"
+	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
 	"github.com/Hebilicious/acidcat/packages/core-go/remote"
 )
@@ -382,5 +392,104 @@ func testAirconCapnp(t *testing.T, bindings *capnpapi.Bindings, denied, compress
 	st, cf := client.StateValue(context.Background(), "aircon.status.get")
 	if cf != nil || st.(map[string]any)["power"] != true {
 		t.Fatalf("expected state power=true, got %+v (%v)", st, cf)
+	}
+}
+
+func TestAirconSinglePortTLSALPN(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(airconDir(t), "catalog", "aircon.bindings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := capnpapi.ParseBindings(data, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, _ := buildAircon()
+	unit := newUnit(false)
+
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "localhost"},
+		DNSNames:     []string{"localhost"},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	parsed, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(parsed)
+
+	httpOpts := httpapi.DefaultOptions()
+	httpOpts.Target = "api"
+	httpOpts.Base = "/api"
+	httpSurf := httpapi.NewSurface(app, unit, httpOpts)
+
+	capnpSrv := capnpapi.NewServer(app, capnpapi.ServerOptions[*Unit]{
+		Bindings: bindings,
+		Target:   "api",
+		Context:  unit,
+	})
+	served, err := capnpapi.ServeTLSALPN(capnpSrv, []remote.Route{{Prefix: "/api", Handler: httpSurf}}, capnpapi.MuxOptions{
+		Address: "127.0.0.1:0",
+		TLSConfig: &tls.Config{
+			MinVersion:   tls.VersionTLS13,
+			Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ServeTLSALPN: %v", err)
+	}
+	defer served.Close(context.Background())
+
+	client, err := capnpapi.Dial(context.Background(), capnpapi.DialOptions{
+		Address:   served.Address,
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool},
+		Bindings:  bindings,
+	})
+	if err != nil {
+		t.Fatalf("capnpapi.Dial: %v", err)
+	}
+	defer client.Close(context.Background())
+	if out := client.Invoke(context.Background(), "aircon.power.set", map[string]any{"on": true}); out.Kind != acidcat.OutcomeValue {
+		t.Fatalf("power.set over ALPN Cap'n Proto: %+v", out)
+	}
+
+	h2 := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig:   remote.TLSConfig([]string{certPEM}),
+			ForceAttemptHTTP2: true,
+		},
+	}
+	defer h2.CloseIdleConnections()
+	resp, err := h2.Post(served.URL+"/api/capabilities/aircon.status.get", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("HTTP/2 status.get: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 2 {
+		t.Fatalf("expected HTTP/2 200, got %d %s", resp.StatusCode, resp.Proto)
+	}
+	var body struct {
+		Value catalog.Status `json:"value"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode HTTP/2 body: %v", err)
+	}
+	if !body.Value.Power {
+		t.Fatalf("expected power=true over shared TLS ALPN port, got %+v", body.Value)
 	}
 }

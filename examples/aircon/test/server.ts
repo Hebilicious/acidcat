@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
+import { connect as http2Connect } from "node:http2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import type { TestContext } from "node:test";
+import { TLSSocket } from "node:tls";
 
 import { httpClient } from "@acid-cat/core-ts";
 import { connectCapnp } from "@acid-cat/core-ts/node-capnp";
@@ -473,4 +476,50 @@ export async function subscriptionProxy(
         check();
       }),
   };
+}
+
+export function testTlsCertificate(): { readonly cert: string; readonly key: string } {
+  const dir = mkdtempSync(join(tmpdir(), "aircon-tls-"));
+  try {
+    const keyPath = join(dir, "key.pem");
+    const certPath = join(dir, "cert.pem");
+    execFileSync(
+      "openssl",
+      [
+        "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+        "-nodes", "-days", "1", "-subj", "/CN=localhost",
+        "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+        "-keyout", keyPath, "-out", certPath,
+      ],
+      { stdio: "ignore" },
+    );
+    return { cert: readFileSync(certPath, "utf8"), key: readFileSync(keyPath, "utf8") };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export async function assertHttp2StatusPower(url: string, cert: string, expectedPower: boolean): Promise<void> {
+  const client = http2Connect(url, { ca: cert, servername: "localhost", minVersion: "TLSv1.3" });
+  try {
+    const res = await new Promise<{ readonly status: number; readonly alpn: string | false | null; readonly body: string }>((resolve, reject) => {
+      client.once("error", reject);
+      const req = client.request({ ":method": "POST", ":path": "/api/capabilities/aircon.status.get", "content-type": "application/json" });
+      let status = 0;
+      const chunks: Buffer[] = [];
+      req.on("response", (headers) => { status = Number(headers[":status"] ?? 0); });
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("error", reject);
+      req.on("end", () => {
+        const alpn = client.socket instanceof TLSSocket ? client.socket.alpnProtocol : null;
+        resolve({ status, alpn, body: Buffer.concat(chunks).toString("utf8") });
+      });
+      req.end("{}");
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.alpn, "h2");
+    assert.partialDeepStrictEqual(JSON.parse(res.body), { value: { power: expectedPower } });
+  } finally {
+    client.close();
+  }
 }

@@ -191,6 +191,9 @@ When attachments are disabled, `registerAttachment` and `openAttachment` return 
 The Cap'n Proto surface runs standard Cap'n Proto stream framing (unpacked segment framing by default) over three transports:
 
 1. **TCP with TLS 1.3.** Primary network transport. Deployments SHOULD require TLS 1.3 in production; plaintext TCP MAY be used on loopback for local development and tests.
+   - The TLS ALPN protocol identifier is `acidcat-capnp`. TLS clients SHOULD offer `acidcat-capnp` in ALPN.
+   - A deployment MAY share one TLS 1.3 port between the Cap'n Proto surface and HTTP surfaces (HTTP, SSE, WebSocket, and MCP over HTTP) by negotiating ALPN. The server MUST route `acidcat-capnp` to the Cap'n Proto surface and MUST route `h2`, `http/1.1`, and empty ALPN (`""`) to the HTTP server. Cap'n Proto clients that omit ALPN negotiate an empty protocol and therefore require a dedicated Cap'n Proto port.
+   - A shared TLS 1.3 listener MUST run TLS handshakes concurrently with a bounded timeout (5000 ms by default) so a slow or stalled peer does not block other connections.
 2. **Unix domain sockets.** Primary local IPC transport with optional peer-credential authentication.
 3. **WebSocket binary framing (optional).** For browser and edge runtimes that cannot open raw TCP sockets.
    - The HTTP upgrade follows the HTTP screening and `Origin` rules of [Remote surfaces](README.md#remote-surfaces).

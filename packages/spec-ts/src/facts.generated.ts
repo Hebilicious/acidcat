@@ -78,7 +78,11 @@ export const HTTP_WS_PROTECTED_HEADERS = ["host", "origin", "cookie", "upgrade",
 
 export const HTTP_WS_PROTECTED_HEADER_PREFIX = "sec-websocket-";
 
+export const CAPNP_TLS_ALPN = "acidcat-capnp";
+
 export const CAPNP_WS_SUBPROTOCOL = "acidcat.capnp.v1";
+
+export const TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT = 5000;
 
 export const CAPNP_MAX_MESSAGE_BYTES_DEFAULT = 8388608;
 

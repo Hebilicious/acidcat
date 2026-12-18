@@ -13,6 +13,7 @@ import {
   streamCapnpTransport as createRawStreamTransport,
 } from "@acid-cat/capnp-ts/node";
 import {
+  CAPNP_TLS_ALPN,
   CAPNP_WS_CLOSE_CODES,
   CAPNP_WS_SUBPROTOCOL,
   isAllowedOrigin,
@@ -23,18 +24,29 @@ import { resolveCapnpLimits } from "./framing.ts";
 import type { CapnpConnectionTransport, CapnpLimits } from "./framing.ts";
 import { serveCapnpConnection } from "./server.ts";
 import type { CapnpConnectionServerOptions, CapnpServedConnection } from "./server.ts";
-import type { TlsOptions } from "../node-server.ts";
+import type { CustomListener, TlsOptions } from "../node-server.ts";
 import { zstdDuplex, zstdFraming } from "./zstd.ts";
 
-function checkFraming(packed: boolean, zstd: boolean, streaming: boolean, websocket: boolean) {
+export function checkCapnpFraming(packed: boolean, zstd: boolean, streaming: boolean, websocket: boolean): void {
   if ((zstd && streaming) || ((zstd || streaming) && (packed || websocket))) {
     throw new Error("Select one Zstandard mode on an unpacked TCP or Unix stream.");
   }
 }
 
 export function streamCapnpTransport(stream: Duplex, limits?: CapnpLimits, packed = false, zstd = false, zstdStream = false): CapnpConnectionTransport {
-  checkFraming(packed, zstd, zstdStream, false);
+  checkCapnpFraming(packed, zstd, zstdStream, false);
   return createRawStreamTransport(zstdStream ? zstdDuplex(stream) : stream, resolveCapnpLimits(limits), zstd ? zstdFraming : packed);
+}
+
+export function serveCapnpSocket(
+  socket: Duplex,
+  connectionOptions: CapnpConnectionServerOptions,
+  framing: { readonly packed?: boolean | undefined; readonly zstd?: boolean | undefined; readonly zstdStream?: boolean | undefined } = {},
+): CapnpServedConnection {
+  return serveCapnpConnection(
+    streamCapnpTransport(socket, connectionOptions.limits, framing.packed, framing.zstd, framing.zstdStream),
+    connectionOptions,
+  );
 }
 
 export function nodeWebSocketCapnpTransport(ws: WebSocket, limits?: CapnpLimits, packed = false): CapnpConnectionTransport {
@@ -45,6 +57,7 @@ export interface NodeCapnpServeOptions {
   readonly port?: number | undefined;
   readonly hostname?: string | undefined;
   readonly unixPath?: string | undefined;
+  readonly listener?: CustomListener | undefined;
   readonly tls?: TlsOptions | undefined;
   readonly websocket?: boolean | undefined;
   readonly websocketPath?: string | undefined;
@@ -70,7 +83,7 @@ export async function serveCapnpNode(
   connectionOptions: CapnpConnectionServerOptions,
   serveOptions: NodeCapnpServeOptions = {},
 ): Promise<NodeCapnpServed> {
-  checkFraming(serveOptions.packed === true, serveOptions.zstd === true, serveOptions.zstdStream === true, serveOptions.websocket === true);
+  checkCapnpFraming(serveOptions.packed === true, serveOptions.zstd === true, serveOptions.zstdStream === true, serveOptions.websocket === true);
   const closing = new AbortController();
   const active = new Set<CapnpServedConnection>();
 
@@ -147,7 +160,12 @@ export async function serveCapnpNode(
 
     await new Promise<void>((resolve, reject) => {
       httpServer.once("error", reject);
-      if (serveOptions.unixPath !== undefined) {
+      if (serveOptions.listener !== undefined) {
+        httpServer.listen(serveOptions.listener, () => {
+          httpServer.off("error", reject);
+          resolve();
+        });
+      } else if (serveOptions.unixPath !== undefined) {
         httpServer.listen(serveOptions.unixPath, () => {
           httpServer.off("error", reject);
           resolve();
@@ -199,6 +217,7 @@ export async function serveCapnpNode(
           maxVersion: serveOptions.tls.maxVersion,
           requestCert: serveOptions.tls.requestCert,
           rejectUnauthorized: serveOptions.tls.rejectUnauthorized,
+          ALPNProtocols: serveOptions.tls.ALPNProtocols ?? [CAPNP_TLS_ALPN],
         },
         (socket) => {
           if (closing.signal.aborted) {
@@ -219,7 +238,12 @@ export async function serveCapnpNode(
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    if (serveOptions.unixPath !== undefined) {
+    if (serveOptions.listener !== undefined) {
+      server.listen(serveOptions.listener, () => {
+        server.off("error", reject);
+        resolve();
+      });
+    } else if (serveOptions.unixPath !== undefined) {
       server.listen(serveOptions.unixPath, () => {
         server.off("error", reject);
         resolve();
@@ -274,7 +298,7 @@ export interface NodeCapnpConnectOptions {
 
 export async function connectCapnpTransportNode(options: NodeCapnpConnectOptions): Promise<CapnpConnectionTransport> {
   const packed = options.packed === true;
-  checkFraming(packed, options.zstd === true, options.zstdStream === true, options.websocketUrl !== undefined);
+  checkCapnpFraming(packed, options.zstd === true, options.zstdStream === true, options.websocketUrl !== undefined);
   if (options.websocketUrl !== undefined) {
     const ws = new WebSocket(options.websocketUrl, [CAPNP_WS_SUBPROTOCOL], {
       headers: options.websocketHeaders,
@@ -297,6 +321,7 @@ export async function connectCapnpTransportNode(options: NodeCapnpConnectOptions
     const socket = await new Promise<Duplex>((resolve, reject) => {
       const tlsOpts: TlsConnectOptions = {
         minVersion: "TLSv1.3",
+        ALPNProtocols: [CAPNP_TLS_ALPN],
         ...options.tls,
         ...(options.unixPath !== undefined ? { path: options.unixPath } : { host: options.host ?? "127.0.0.1", port: options.port }),
       };

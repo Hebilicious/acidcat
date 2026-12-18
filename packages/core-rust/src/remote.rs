@@ -963,7 +963,7 @@ mod server {
         Running { stop, task }
     }
 
-    async fn serve_connection(
+    pub(crate) async fn serve_connection(
         stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
         scheme: &'static str,
         routes: Arc<Routes>,
@@ -1034,7 +1034,9 @@ pub use server::{
     serve_tcp_listener, serve_tls, serve_unix, serve_until_cancelled,
 };
 #[cfg(feature = "native")]
-pub(crate) use server::{close_with_server, request_scheme, server_closing, server_tasks};
+pub(crate) use server::{
+    close_with_server, request_scheme, serve_connection, server_closing, server_tasks,
+};
 
 #[cfg(all(test, feature = "native"))]
 mod tests {

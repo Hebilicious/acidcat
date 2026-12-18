@@ -582,6 +582,8 @@ acid-cat generate aircon.acidcat.json --capnp --out aircon.capnp --bindings airc
 
 Pass the generated JSON to each peer. For example, use `include_str!("aircon.bindings.json")` if the file is next to the Rust source. The target selects its service, such as `ApiService` for `api`. For Gate, set `ServerOptions.authenticate` and `DialOptions.bearer_token`. Cancel the token at the deadline and await the outcome. Use direct mode on a trusted connection. The typed service supports calls, cancellation, state reads and events. Use the fixed protocol for gate authentication, discovery, capability watches and attachments. Both protocols preserve a negative verdict in the result of `wait`. Gate lists the typed calls that can use one RPC with a deadline. Other cancellable calls keep a handle so the client can receive the final outcome. Use `start_call` to request a handle. Set `batch_limit` on the server to limit each typed delivery to between 1 and 128 queued occurrences. An invalid value uses the default of 128. The client restores the event name, timestamp and cursor from each [compact typed occurrence](../../spec/surfaces/capnp.md#typed-occurrences).
 
+Use `capnp::serve_tcp_listener` for a pre-bound `TcpListener`, `Server::serve_stream` (and `Client::from_stream`) for an already-accepted stream, or `capnp::serve_tls_alpn(server, routes, MuxOptions::new(address, tls))` to multiplex Cap'n Proto (`capnp::TLS_ALPN`, `"acidcat-capnp"`) alongside HTTP/2 (`h2`), HTTP/1.1, SSE, and WebSockets on one TLS 1.3 port with bounded concurrent handshakes. `capnp::dial` advertises `capnp::TLS_ALPN` automatically on TLS connections when `alpn_protocols` is empty.
+
 ```rust
 use std::sync::Arc;
 use acid_cat_core::Application;

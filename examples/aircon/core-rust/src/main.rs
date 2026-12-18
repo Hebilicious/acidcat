@@ -1090,4 +1090,157 @@ mod tests {
             served.close().await;
         }
     }
+
+    #[tokio::test]
+    async fn aircon_single_port_tls_alpn_serves_http2_and_capnp() {
+        use acid_cat_core::capnp::{
+            Bindings, DialOptions, MuxOptions, Server, ServerOptions, dial, serve_tls_alpn,
+            tls_client_config_tls13, tls_server_config_tls13,
+        };
+        use acid_cat_core::http::{HttpClient, HttpOptions, HttpSurface};
+
+        let dir = std::env::temp_dir().join(format!(
+            "aircon-rust-alpn-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let ca_key = dir.join("ca.key");
+        let ca_cert = dir.join("ca.pem");
+        let key_path = dir.join("key.pem");
+        let csr_path = dir.join("leaf.csr");
+        let cert_path = dir.join("cert.pem");
+        let ext_path = dir.join("ext.cnf");
+        std::fs::write(
+            &ext_path,
+            "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n",
+        )
+        .expect("ext");
+        let run = |args: &[&str]| {
+            let status = std::process::Command::new("openssl")
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .expect("openssl");
+            assert!(status.success(), "openssl failed: {args:?}");
+        };
+        run(&[
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=Aircon Test CA",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
+            "-keyout",
+            ca_key.to_str().unwrap(),
+            "-out",
+            ca_cert.to_str().unwrap(),
+        ]);
+        run(&[
+            "req",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+            "-subj",
+            "/CN=localhost",
+            "-keyout",
+            key_path.to_str().unwrap(),
+            "-out",
+            csr_path.to_str().unwrap(),
+        ]);
+        run(&[
+            "x509",
+            "-req",
+            "-in",
+            csr_path.to_str().unwrap(),
+            "-CA",
+            ca_cert.to_str().unwrap(),
+            "-CAkey",
+            ca_key.to_str().unwrap(),
+            "-CAcreateserial",
+            "-days",
+            "1",
+            "-extfile",
+            ext_path.to_str().unwrap(),
+            "-out",
+            cert_path.to_str().unwrap(),
+        ]);
+        let ca_pem = std::fs::read_to_string(&ca_cert).expect("ca");
+        let cert_pem = std::fs::read_to_string(&cert_path).expect("cert");
+        let key_pem = std::fs::read_to_string(&key_path).expect("key");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (app, _) = aircon();
+        let unit = Arc::new(Unit::default());
+        let bindings = Bindings::parse(include_str!("../../catalog/aircon.bindings.json"), "api")
+            .expect("bindings");
+        let http_surface = Arc::new(HttpSurface::new(
+            app.clone(),
+            unit.clone(),
+            HttpOptions {
+                target: "api".into(),
+                base: "/api".into(),
+                ..Default::default()
+            },
+        ));
+        let capnp_srv = Server::new(
+            app,
+            ServerOptions {
+                target: "api".into(),
+                bindings: Some(bindings.clone()),
+                context: Some(unit),
+                ..Default::default()
+            },
+        );
+        let server_tls = tls_server_config_tls13(&cert_pem, &key_pem).expect("server tls");
+        let client_tls = tls_client_config_tls13(&[ca_pem.as_bytes()]).expect("client tls");
+        let served = serve_tls_alpn(
+            capnp_srv,
+            vec![("/api".into(), http_surface)],
+            MuxOptions::new("127.0.0.1:0", server_tls),
+        )
+        .await
+        .expect("serve_tls_alpn");
+        let url = served.url.clone().expect("https url");
+
+        let client = dial(DialOptions {
+            address: Some(served.address.clone()),
+            tls: Some(client_tls),
+            tls_server_name: Some("localhost".into()),
+            bindings: Some(bindings),
+            ..Default::default()
+        })
+        .await
+        .expect("dial");
+        let cancel = CancellationToken::new();
+        assert_eq!(
+            client
+                .invoke("aircon.power.set", json!({ "on": true }), &cancel)
+                .await,
+            Outcome::Value(serde_json::Value::Null)
+        );
+
+        let http_client = HttpClient::new(&format!("{url}/api"))
+            .expect("http client")
+            .trust_certificate(&ca_pem);
+        let status_out = http_client.invoke("aircon.status.get", &json!({})).await;
+        assert!(matches!(status_out, Outcome::Value(ref v) if v["power"] == true));
+
+        client.close().await;
+        served.close().await;
+    }
 }

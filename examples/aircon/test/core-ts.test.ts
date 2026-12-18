@@ -19,11 +19,11 @@ import type { Status } from "../core-ts/catalog.generated.ts";
 import { CallFailureError, createSession, httpClient, httpHandler, mcpHandler, renderCatalog, runCli } from "@acid-cat/core-ts";
 import type { HandleOf, Result } from "@acid-cat/core-ts";
 import { serve } from "@acid-cat/core-ts/node";
-import { connectCapnp, serveCapnp } from "@acid-cat/core-ts/node-capnp";
+import { connectCapnp, serveCapnp, serveTlsAlpn } from "@acid-cat/core-ts/node-capnp";
 import { OFFLINE, REPORT_ON, SCHEDULE_LAYOUT, STATUS_OFF, STATUS_ON } from "./human.ts";
 import { bundledProgram } from "./bundled-program.ts";
 import { assertDashExport, endsWith, run } from "./run.ts";
-import { probeAccess, assertDeniedTypedSession, assertAttachments, assertCapabilityStream, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy } from "./server.ts";
+import { probeAccess, assertDeniedTypedSession, assertAttachments, assertCapabilityStream, assertHttp2StatusPower, assertMixedVisibilityAuthAndRateLimit, assertReadingsFilters, assertReadingsPages, assertServeAndMcpAreCapabilitiesThatRunInTheProgram, assertTheFirstForwardedCallChecksTheServer, assertStatusRestoredFromStandardInput, assertUnixSocketCli, assertWebSocketEvents, firstLine, startServer, subscriptionProxy, testTlsCertificate } from "./server.ts";
 import { assertHelp } from "./help.ts";
 import { writtenText } from "./catalog-file.ts";
 
@@ -345,3 +345,23 @@ for (const [bindings, denied, zstd, zstdStream] of [[undefined, false, false], [
     }
   });
 }
+
+test("aircon serves HTTP/2 and typed Cap'n Proto on one TLS 1.3 port with ALPN", async () => {
+  const unit = new Unit();
+  const tls = testTlsCertificate();
+  const http = httpHandler(aircon, { target: "api", context: { unit }, allowedOrigins: [], base: "/api" });
+  await using served = await serveTlsAlpn(
+    aircon,
+    { "/api": http },
+    { target: "api", bindings: airconBindings, mode: "gate", context: { unit }, tls: { ...tls, minVersion: "TLSv1.3" } },
+  );
+  await using client = await connectCapnp({
+    host: "127.0.0.1",
+    port: served.port,
+    bindings: airconBindings,
+    mode: "gate",
+    tls: { ca: tls.cert, servername: "localhost" },
+  });
+  assert.deepEqual(await client.invoke("aircon.power.set", { on: true }), { ok: true, value: null });
+  await assertHttp2StatusPower(served.url, tls.cert, true);
+});

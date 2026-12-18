@@ -6,12 +6,14 @@ import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { z } from "zod";
 
-import { defineApp, eventsFor, httpClient, httpHandler, mcpHandler } from "../src/index.ts";
+import { defineApp, capabilitiesFor, eventsFor, httpClient, httpHandler, mcpHandler, ok, refuse } from "../src/index.ts";
 import { serve, serveUntilCancelled, unixSocketFetch } from "../src/node.ts";
+import { serveCapnp, serveCapnpConnectionSocket, serveTlsAlpn } from "../src/node-capnp.ts";
 import { checkClose, idleConnection } from "../../../test-support/idle-connection.ts";
 import { checkSubscriptionsWhenTheServerCloses, providerReaches } from "../../../test-support/server-close.ts";
-import { checkTls13AndCustomListener } from "../../../test-support/tls-server.ts";
+import { checkTls13AndCustomListener, checkTlsAlpnMux } from "../../../test-support/tls-server.ts";
 import { until } from "../../../test-support/until.ts";
 import { queueOf, sensorOptions, Sensors, sensorsApp } from "./sensors.ts";
 import { testCertificate } from "./webhook-receiver.ts";
@@ -303,4 +305,72 @@ test("serve supports TLS 1.3 and a custom pre-bound listener", async () => {
     (handler, tls) => serve(handler, { port: 0, tls }),
     (handler, listener, tls) => serve(handler, { listener, tls }),
   );
+});
+
+test("serveTlsAlpn multiplexes Cap'n Proto and HTTP/2 + SSE on one TLS 1.3 port", async () => {
+  const listeners = new Set<(message: string) => void>();
+  const capability = capabilitiesFor<Record<string, never>>();
+  const event = eventsFor<Record<string, never>>();
+  const app = defineApp({
+    title: "ALPN Mux",
+    targets: { api: { surfaces: ["http", "capnp"] } },
+    capabilities: [
+      capability({
+        id: "mux.ping",
+        description: "Ping over TLS ALPN.",
+        audience: ["api"],
+        output: z.object({ ok: z.boolean() }),
+        run: () => ok({ ok: true }),
+      }),
+    ],
+    events: [
+      event({
+        id: "mux.ticks",
+        description: "Emit ticks.",
+        audience: ["api"],
+        payload: z.object({ message: z.string() }),
+        subscribe: async function* () {
+          const queue: string[] = [];
+          let wake: (() => void) | undefined;
+          const push = (message: string) => {
+            queue.push(message);
+            wake?.();
+            wake = undefined;
+          };
+          listeners.add(push);
+          try {
+            for (;;) {
+              while (queue.length > 0) {
+                const message = queue.shift();
+                if (message !== undefined) yield { data: { message } };
+              }
+              await new Promise<void>((resolve) => {
+                wake = resolve;
+              });
+            }
+          } finally {
+            listeners.delete(push);
+          }
+        },
+      }),
+    ],
+  });
+
+  const auth = ({ bearerToken }: { readonly bearerToken: string }) =>
+    bearerToken === "secret-token" ? {} : refuse(401, "Unauthorized.");
+  const http = httpHandler(app, { target: "api", context: {}, allowedOrigins: [], base: "/acidcat" });
+
+  await checkTlsAlpnMux(testCertificate(), {
+    startMux: ({ tls, handshakeTimeoutMs }) =>
+      serveTlsAlpn(app, { "/acidcat": http }, { target: "api", mode: "gate", authenticate: auth, tls, handshakeTimeoutMs }),
+    startCapnpListener: (listener, tls) =>
+      serveCapnp(app, { target: "api", mode: "gate", authenticate: auth, listener, tls }),
+    serveSocket: (socket) =>
+      serveCapnpConnectionSocket(app, socket, { target: "api", mode: "gate", authenticate: auth }),
+    emitTick: (message) => {
+      for (const listener of listeners) listener(message);
+    },
+    capabilityId: "mux.ping",
+    eventId: "mux.ticks",
+  });
 });
