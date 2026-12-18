@@ -81,9 +81,24 @@ function isAddressInfo(address: string | AddressInfo | null): address is Address
 
 export function ensureAlpnProtocols(existing: TlsOptions["ALPNProtocols"], required: readonly string[]): readonly string[] {
   const existingStrings: string[] = [];
+  const decoder = new TextDecoder();
   if (Array.isArray(existing)) {
     for (const item of existing) {
-      if (typeof item === "string") existingStrings.push(item);
+      if (typeof item === "string") {
+        existingStrings.push(item);
+      } else if (ArrayBuffer.isView(item)) {
+        existingStrings.push(decoder.decode(new Uint8Array(item.buffer, item.byteOffset, item.byteLength)));
+      }
+    }
+  } else if (ArrayBuffer.isView(existing)) {
+    const bytes = new Uint8Array(existing.buffer, existing.byteOffset, existing.byteLength);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const length = bytes[offset] ?? 0;
+      offset += 1;
+      if (length === 0 || offset + length > bytes.length) break;
+      existingStrings.push(decoder.decode(bytes.subarray(offset, offset + length)));
+      offset += length;
     }
   }
   const result: string[] = [];
