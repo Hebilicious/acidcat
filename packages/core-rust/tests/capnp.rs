@@ -291,9 +291,13 @@ async fn serve_tls_alpn_multiplexes_capnp_and_http2_and_closes_cleanly() {
         .await
         .expect("stalled tcp");
 
+    let mut caller_h2_tls = (*client_tls).clone();
+    caller_h2_tls.alpn_protocols = vec![b"h2".to_vec()];
+    let caller_h2_tls = Arc::new(caller_h2_tls);
+
     let capnp_client = dial(DialOptions {
         address: Some(served.address.clone()),
-        tls: Some(client_tls.clone()),
+        tls: Some(caller_h2_tls.clone()),
         tls_server_name: Some("localhost".to_string()),
         mode: CapnpMode::Gate,
         bearer_token: "secret-token".to_string(),
@@ -301,6 +305,7 @@ async fn serve_tls_alpn_multiplexes_capnp_and_http2_and_closes_cleanly() {
     })
     .await
     .expect("dial capnp over ALPN mux");
+    assert_eq!(caller_h2_tls.alpn_protocols, vec![b"h2".to_vec()]);
 
     let cancel = tokio_util::sync::CancellationToken::new();
     let capnp_outcome = capnp_client.invoke("tls.ping", json!({}), &cancel).await;

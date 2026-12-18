@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { connect as http2Connect } from "node:http2";
@@ -15,6 +14,7 @@ import { TLSSocket } from "node:tls";
 
 import { httpClient } from "@acid-cat/core-ts";
 import { connectCapnp } from "@acid-cat/core-ts/node-capnp";
+import { selfSignedCertificate } from "../../../test-support/tls-server.ts";
 import { withId } from "../../../test-support/with-id.ts";
 import { runCommand } from "./run.ts";
 
@@ -479,24 +479,7 @@ export async function subscriptionProxy(
 }
 
 export function testTlsCertificate(): { readonly cert: string; readonly key: string } {
-  const dir = mkdtempSync(join(tmpdir(), "aircon-tls-"));
-  try {
-    const keyPath = join(dir, "key.pem");
-    const certPath = join(dir, "cert.pem");
-    execFileSync(
-      "openssl",
-      [
-        "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-        "-nodes", "-days", "1", "-subj", "/CN=localhost",
-        "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
-        "-keyout", keyPath, "-out", certPath,
-      ],
-      { stdio: "ignore" },
-    );
-    return { cert: readFileSync(certPath, "utf8"), key: readFileSync(keyPath, "utf8") };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  return selfSignedCertificate("aircon-tls-");
 }
 
 export async function assertHttp2StatusPower(url: string, cert: string, expectedPower: boolean): Promise<void> {

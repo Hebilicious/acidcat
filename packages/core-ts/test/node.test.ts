@@ -356,17 +356,17 @@ test("serveTlsAlpn multiplexes Cap'n Proto and HTTP/2 + SSE on one TLS 1.3 port"
     ],
   });
 
-  const auth = ({ bearerToken }: { readonly bearerToken: string }) =>
-    bearerToken === "secret-token" ? {} : refuse(401, "Unauthorized.");
+  const authContext = (request: Request) =>
+    request.headers.get("authorization") === "Bearer secret-token" ? {} : refuse(401, "Unauthorized.");
   const http = httpHandler(app, { target: "api", context: {}, allowedOrigins: [], base: "/acidcat" });
 
   await checkTlsAlpnMux(testCertificate(), {
     startMux: ({ tls, handshakeTimeoutMs }) =>
-      serveTlsAlpn(app, { "/acidcat": http }, { target: "api", mode: "gate", authenticate: auth, tls, handshakeTimeoutMs }),
+      serveTlsAlpn(app, { "/acidcat": http }, { target: "api", mode: "gate", createContext: authContext, tls, handshakeTimeoutMs }),
     startCapnpListener: (listener, tls) =>
-      serveCapnp(app, { target: "api", mode: "gate", authenticate: auth, listener, tls }),
+      serveCapnp(app, { target: "api", mode: "gate", createContext: authContext, listener, tls }),
     serveSocket: (socket) =>
-      serveCapnpConnectionSocket(app, socket, { target: "api", mode: "gate", authenticate: auth }),
+      serveCapnpConnectionSocket(app, socket, { target: "api", mode: "gate", createContext: authContext }),
     emitTick: (message) => {
       for (const listener of listeners) listener(message);
     },

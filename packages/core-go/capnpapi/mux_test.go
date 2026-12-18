@@ -237,6 +237,7 @@ func TestServeTLSALPNConcurrentCapnpAndHTTPS(t *testing.T) {
 
 	callerTLS := clientTLS.Clone()
 	callerTLS.ServerName = "localhost"
+	callerTLS.NextProtos = []string{"h2", "http/1.1"}
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 8)
@@ -333,7 +334,7 @@ func TestServeTLSALPNConcurrentCapnpAndHTTPS(t *testing.T) {
 		t.Fatalf("concurrent request failed: %v", err)
 	}
 
-	if len(callerTLS.NextProtos) != 0 {
+	if len(callerTLS.NextProtos) != 2 || callerTLS.NextProtos[0] != "h2" || callerTLS.NextProtos[1] != "http/1.1" {
 		t.Fatalf("capnpapi.Dial mutated caller TLSConfig.NextProtos: %v", callerTLS.NextProtos)
 	}
 

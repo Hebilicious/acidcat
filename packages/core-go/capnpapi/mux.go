@@ -39,7 +39,7 @@ func ServeTLSALPN[C any](handler *Server[C], routes []remote.Route, opts MuxOpti
 	if tlsCfg.MinVersion == 0 {
 		tlsCfg.MinVersion = tls.VersionTLS13
 	}
-	tlsCfg.NextProtos = muxNextProtos(tlsCfg.NextProtos)
+	tlsCfg.NextProtos = ensureNextProtos(tlsCfg.NextProtos, ALPNProtocol, "h2", "http/1.1")
 
 	handshakeTimeout := opts.HandshakeTimeout
 	if handshakeTimeout <= 0 {
@@ -160,10 +160,10 @@ func ServeTLSALPN[C any](handler *Server[C], routes []remote.Route, opts MuxOpti
 	}, nil
 }
 
-func muxNextProtos(existing []string) []string {
-	out := make([]string, 0, len(existing)+3)
-	for _, proto := range []string{ALPNProtocol, "h2", "http/1.1"} {
-		if !slices.Contains(existing, proto) {
+func ensureNextProtos(existing []string, required ...string) []string {
+	out := make([]string, 0, len(existing)+len(required))
+	for _, proto := range required {
+		if !slices.Contains(out, proto) {
 			out = append(out, proto)
 		}
 	}

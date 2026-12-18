@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect as http2Connect } from "node:http2";
 import { request as httpsRequest } from "node:https";
 import { connect as netConnect, createServer as createNetServer } from "node:net";
 import type { Server as NetServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { duplexPair } from "node:stream";
 import type { Duplex } from "node:stream";
 import { connect as tlsConnect, TLSSocket } from "node:tls";
@@ -15,6 +19,27 @@ import { CAPNP_TLS_ALPN, isCallFailure } from "../packages/spec-ts/src/index.ts"
 export interface TlsTestCert {
   readonly cert: string;
   readonly key: string;
+}
+
+export function selfSignedCertificate(prefix = "acid-cat-tls-"): TlsTestCert {
+  const directory = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    const key = join(directory, "key.pem");
+    const cert = join(directory, "cert.pem");
+    execFileSync(
+      "openssl",
+      [
+        "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+        "-nodes", "-days", "1", "-subj", "/CN=localhost",
+        "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+        "-keyout", key, "-out", cert,
+      ],
+      { stdio: "ignore" },
+    );
+    return { cert: readFileSync(cert, "utf8"), key: readFileSync(key, "utf8") };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 export interface ServedHandle {
@@ -133,13 +158,13 @@ export async function checkTlsAlpnMux(
       stalled.once("close", () => resolve());
     });
 
-    const clientTlsOpts = { ca: certificate.cert, servername: "localhost" };
+    const clientTlsOpts = { ca: certificate.cert, servername: "localhost", ALPNProtocols: ["h2"] };
     const capnpTransport = await connectCapnpTransportNode({
       host: "127.0.0.1",
       port: served.port,
       tls: clientTlsOpts,
     });
-    assert.equal("ALPNProtocols" in clientTlsOpts, false);
+    assert.deepEqual(clientTlsOpts.ALPNProtocols, ["h2"]);
     capnpClient = new CapnpClient(capnpTransport, { mode: "gate", bearerToken: "secret-token" });
 
     h2Client = http2Connect(served.url, { ca: certificate.cert, servername: "localhost", minVersion: "TLSv1.3" });
@@ -168,13 +193,14 @@ export async function checkTlsAlpnMux(
     assert.equal(h2Response.status, 200);
     assert.equal(h2Response.alpn, "h2");
 
-    const emptyAlpnRes = await new Promise<{ readonly status: number; readonly httpVersion: string }>((resolve, reject) => {
+    const emptyAlpnRes = await new Promise<{ readonly status: number; readonly httpVersion: string; readonly alpn: string | false | null }>((resolve, reject) => {
       const req = httpsRequest(
         `${served.url}/acidcat/capabilities`,
-        { ca: certificate.cert, servername: "localhost", ALPNProtocols: [], agent: false },
+        { ca: certificate.cert, servername: "localhost", agent: false },
         (res) => {
+          const alpn = res.socket instanceof TLSSocket ? res.socket.alpnProtocol : null;
           res.resume();
-          res.on("end", () => resolve({ status: res.statusCode ?? 0, httpVersion: res.httpVersion }));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, httpVersion: res.httpVersion, alpn }));
         },
       );
       req.on("error", reject);
@@ -182,6 +208,7 @@ export async function checkTlsAlpnMux(
     });
     assert.equal(emptyAlpnRes.status, 200);
     assert.equal(emptyAlpnRes.httpVersion, "1.1");
+    assert.equal(emptyAlpnRes.alpn, false);
 
     const capnpOut = await capnpClient.invoke(hooks.capabilityId, {});
     assert.ok(!isCallFailure(capnpOut) && capnpOut.ok, `expected Cap'n Proto value, got ${JSON.stringify(capnpOut)}`);
@@ -253,7 +280,7 @@ export async function checkTlsAlpnMux(
   await new Promise<void>((resolve) => netServer.listen(0, "127.0.0.1", resolve));
   const capnpLn = await hooks.startCapnpListener(netServer, tls);
   try {
-    const alpn = await new Promise<string | false>((resolve, reject) => {
+    const alpn = await new Promise<string | false | null>((resolve, reject) => {
       const sock = tlsConnect({
         host: "127.0.0.1",
         port: capnpLn.port,

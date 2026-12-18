@@ -1304,25 +1304,15 @@ impl<C: Send + Sync + 'static> Server<C> {
     }
 }
 
-fn ensure_capnp_alpn(config: &Arc<rustls::ServerConfig>) -> Arc<rustls::ServerConfig> {
-    if !config.alpn_protocols.is_empty() {
-        return config.clone();
-    }
-    let mut cloned = (**config).clone();
-    cloned.alpn_protocols = vec![capnp_facts::TLS_ALPN.as_bytes().to_vec()];
-    Arc::new(cloned)
-}
-
-fn mux_alpn_config(config: &Arc<rustls::ServerConfig>) -> Arc<rustls::ServerConfig> {
+fn ensure_alpn_protocols(
+    config: &Arc<rustls::ServerConfig>,
+    required: &[&[u8]],
+) -> Arc<rustls::ServerConfig> {
     let mut cloned = (**config).clone();
     let existing = cloned.alpn_protocols;
-    let mut merged: Vec<Vec<u8>> = Vec::with_capacity(existing.len() + 3);
-    for proto in [
-        capnp_facts::TLS_ALPN.as_bytes(),
-        b"h2".as_slice(),
-        b"http/1.1".as_slice(),
-    ] {
-        if !existing.iter().any(|p| p.as_slice() == proto) {
+    let mut merged: Vec<Vec<u8>> = Vec::with_capacity(existing.len() + required.len());
+    for proto in required {
+        if !merged.iter().any(|p| p.as_slice() == *proto) {
             merged.push(proto.to_vec());
         }
     }
@@ -1333,6 +1323,21 @@ fn mux_alpn_config(config: &Arc<rustls::ServerConfig>) -> Arc<rustls::ServerConf
     }
     cloned.alpn_protocols = merged;
     Arc::new(cloned)
+}
+
+fn ensure_capnp_alpn(config: &Arc<rustls::ServerConfig>) -> Arc<rustls::ServerConfig> {
+    ensure_alpn_protocols(config, &[capnp_facts::TLS_ALPN.as_bytes()])
+}
+
+fn mux_alpn_config(config: &Arc<rustls::ServerConfig>) -> Arc<rustls::ServerConfig> {
+    ensure_alpn_protocols(
+        config,
+        &[
+            capnp_facts::TLS_ALPN.as_bytes(),
+            b"h2".as_slice(),
+            b"http/1.1".as_slice(),
+        ],
+    )
 }
 
 pub fn serve_tcp_listener<C: Send + Sync + 'static>(
@@ -1693,13 +1698,9 @@ pub async fn dial(opts: DialOptions) -> io::Result<Client> {
     let _ = tcp.set_nodelay(true);
 
     if let Some(ref tls_cfg) = opts.tls {
-        let tls_cfg = if tls_cfg.alpn_protocols.is_empty() {
-            let mut cloned = (**tls_cfg).clone();
-            cloned.alpn_protocols = vec![capnp_facts::TLS_ALPN.as_bytes().to_vec()];
-            Arc::new(cloned)
-        } else {
-            tls_cfg.clone()
-        };
+        let mut cloned = (**tls_cfg).clone();
+        cloned.alpn_protocols = vec![capnp_facts::TLS_ALPN.as_bytes().to_vec()];
+        let tls_cfg = Arc::new(cloned);
         let host = opts
             .tls_server_name
             .clone()

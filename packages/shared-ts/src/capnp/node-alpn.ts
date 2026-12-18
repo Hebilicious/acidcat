@@ -8,14 +8,17 @@ import type { TLSSocket } from "node:tls";
 
 import { CAPNP_TLS_ALPN, TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT } from "@acid-cat/spec-ts";
 
-import { baseUrl, outgoingHeaders, requestOf, router } from "../node-server.ts";
+import { baseUrl, nodeBodyOf, outgoingHeaders, requestOf, router, writeNodeResponseBody } from "../node-server.ts";
 import type { CustomListener, TlsOptions } from "../node-server.ts";
 import { attachNodeWebSockets } from "../node-ws.ts";
 import { servedUntil } from "../server-closing.ts";
-import type { CapnpConnectionTransport } from "./framing.ts";
-import { checkCapnpFraming, streamCapnpTransport } from "./node-transport.ts";
-import { serveCapnpConnection } from "./server.ts";
-import type { CapnpConnectionServerOptions, CapnpServedConnection } from "./server.ts";
+import {
+  checkCapnpFraming,
+  createCapnpConnectionTracker,
+  ensureAlpnProtocols,
+  streamCapnpTransport,
+} from "./node-transport.ts";
+import type { CapnpConnectionServerOptions } from "./server.ts";
 
 export type NodeAlpnWebHandler = (request: Request) => Promise<Response> | Response;
 
@@ -53,23 +56,6 @@ function isAddressInfo(address: string | AddressInfo | null): address is Address
   return typeof address === "object" && address !== null;
 }
 
-function mergeAlpnProtocols(existing: TlsOptions["ALPNProtocols"]): readonly string[] {
-  const result: string[] = [];
-  const existingStrings: string[] = [];
-  if (Array.isArray(existing)) {
-    for (const item of existing) {
-      if (typeof item === "string") existingStrings.push(item);
-    }
-  }
-  for (const proto of [CAPNP_TLS_ALPN, "h2", "http/1.1"]) {
-    if (!existingStrings.includes(proto)) result.push(proto);
-  }
-  for (const proto of existingStrings) {
-    if (!result.includes(proto)) result.push(proto);
-  }
-  return result;
-}
-
 export async function serveTlsAlpnNode(
   connectionOptions: CapnpConnectionServerOptions,
   handler: NodeAlpnWebHandler | NodeAlpnRoutes,
@@ -83,30 +69,11 @@ export async function serveTlsAlpnNode(
   );
   const route = router(handler);
   const closing = new AbortController();
-  const activeCapnp = new Set<CapnpServedConnection>();
+  const capnpTracker = createCapnpConnectionTracker(connectionOptions, closing.signal);
   const activeH1 = new Set<Promise<void>>();
   const activeH2 = new Set<Promise<void>>();
   const h2Sessions = new Set<ServerHttp2Session>();
   const openSockets = new Set<Socket>();
-
-  const attachCapnp = (transport: CapnpConnectionTransport) => {
-    const listeners: ((error?: Error) => void)[] = [];
-    const served = serveCapnpConnection(
-      {
-        ...transport,
-        onClose: (onClose) => listeners.push(onClose),
-      },
-      {
-        ...connectionOptions,
-        closing: closing.signal,
-      },
-    );
-    activeCapnp.add(served);
-    transport.onClose((error) => {
-      activeCapnp.delete(served);
-      for (const notify of listeners) notify(error);
-    });
-  };
 
   const h1Server = createHttpServer({ keepAliveTimeout: 0 }, (incoming, outgoing) => {
     const done = answerHttp1(incoming, outgoing, route, closing.signal).finally(() => {
@@ -134,7 +101,7 @@ export async function serveTlsAlpnNode(
     {
       ...serveOptions.tls,
       minVersion: serveOptions.tls.minVersion ?? "TLSv1.3",
-      ALPNProtocols: mergeAlpnProtocols(serveOptions.tls.ALPNProtocols),
+      ALPNProtocols: ensureAlpnProtocols(serveOptions.tls.ALPNProtocols, [CAPNP_TLS_ALPN, "h2", "http/1.1"]),
       handshakeTimeout: serveOptions.handshakeTimeoutMs ?? TLS_HANDSHAKE_TIMEOUT_MS_DEFAULT,
     },
     (socket: TLSSocket) => {
@@ -144,7 +111,7 @@ export async function serveTlsAlpnNode(
       }
       const proto = socket.alpnProtocol;
       if (proto === CAPNP_TLS_ALPN) {
-        attachCapnp(
+        capnpTracker.attach(
           streamCapnpTransport(
             socket,
             connectionOptions.limits,
@@ -204,7 +171,7 @@ export async function serveTlsAlpnNode(
       const tlsClosed = new Promise<void>((resolve) => tlsServer.close(() => resolve()));
       h1Server.closeIdleConnections();
       await Promise.allSettled([
-        ...Array.from(activeCapnp, (conn) => conn.closeGracefully()),
+        capnpTracker.closeAll(),
         ...activeH1,
         ...activeH2,
         ws.waitForClose(),
@@ -251,7 +218,7 @@ async function answerHttp1(
   });
   let request: Request;
   try {
-    request = requestOf(incoming, abort.signal, closing, () => bodyOf(incoming, () => incoming.resume()));
+    request = requestOf(incoming, abort.signal, closing, () => nodeBodyOf(incoming, () => incoming.resume()));
   } catch {
     outgoing.writeHead(400).end();
     return;
@@ -264,7 +231,7 @@ async function answerHttp1(
   try {
     const response = await handler(request);
     outgoing.writeHead(response.status, response.statusText, outgoingHeaders(response));
-    await writeResponseBody(response, outgoing);
+    await writeNodeResponseBody(response, outgoing);
   } catch {
     if (outgoing.headersSent) outgoing.destroy();
     else outgoing.writeHead(500).end();
@@ -300,7 +267,7 @@ async function answerHttp2(
       if (!HTTP2_FORBIDDEN_HEADERS.has(name.toLowerCase())) headers[name] = value;
     }
     outgoing.writeHead(response.status, headers);
-    await writeResponseBody(response, outgoing);
+    await writeNodeResponseBody(response, outgoing);
   } catch {
     if (outgoing.headersSent) outgoing.destroy();
     else outgoing.writeHead(500).end();
@@ -321,90 +288,8 @@ function h2RequestOf(incoming: Http2ServerRequest, signal: AbortSignal, closing:
   if (method === "GET" || method === "HEAD") return servedUntil(new Request(url, init), closing);
   const withBody: RequestInit & { readonly duplex: "half" } = {
     ...init,
-    body: bodyOf(incoming, () => incoming.resume()),
+    body: nodeBodyOf(incoming, () => incoming.resume()),
     duplex: "half",
   };
   return servedUntil(new Request(url, withBody), closing);
-}
-
-interface WritableResponse {
-  readonly destroyed: boolean;
-  flushHeaders(): void;
-  write(chunk: Uint8Array): boolean;
-  end(): unknown;
-  on(event: "close" | "drain", listener: () => void): unknown;
-  off(event: "close" | "drain", listener: () => void): unknown;
-}
-
-async function writeResponseBody(response: Response, outgoing: WritableResponse): Promise<void> {
-  if (response.body === null) {
-    outgoing.end();
-    return;
-  }
-  outgoing.flushHeaders();
-  const reader = response.body.getReader();
-  const cancel = () => void reader.cancel().catch(() => undefined);
-  outgoing.on("close", cancel);
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      if (outgoing.destroyed) return;
-      if (!outgoing.write(chunk.value)) await drained(outgoing);
-    }
-    outgoing.end();
-  } finally {
-    outgoing.off("close", cancel);
-  }
-}
-
-function drained(outgoing: WritableResponse): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      outgoing.off("drain", done);
-      outgoing.off("close", done);
-      resolve();
-    };
-    outgoing.on("drain", done);
-    outgoing.on("close", done);
-  });
-}
-
-interface ReadableRequest {
-  pause(): unknown;
-  resume(): unknown;
-  on(event: "data", listener: (chunk: unknown) => void): unknown;
-  on(event: "end", listener: () => void): unknown;
-  on(event: "error", listener: (error: Error) => void): unknown;
-}
-
-function bodyOf(incoming: ReadableRequest, cancel: () => void): ReadableStream<Uint8Array> {
-  let open = true;
-  const close = (end: () => void) => {
-    if (open) end();
-    open = false;
-  };
-  return new ReadableStream<Uint8Array>(
-    {
-      start(controller) {
-        incoming.pause();
-        incoming.on("data", (chunk: unknown) => {
-          if (!open) return;
-          if (!(chunk instanceof Uint8Array)) return close(() => controller.error(new TypeError("a chunk of the body is not bytes")));
-          controller.enqueue(chunk);
-          incoming.pause();
-        });
-        incoming.on("end", () => close(() => controller.close()));
-        incoming.on("error", (error) => close(() => controller.error(error)));
-      },
-      pull() {
-        incoming.resume();
-      },
-      cancel() {
-        open = false;
-        cancel();
-      },
-    },
-    { highWaterMark: 0 },
-  );
 }

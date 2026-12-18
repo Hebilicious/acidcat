@@ -87,3 +87,88 @@ export function requestOf(incoming: IncomingMessage, signal: AbortSignal, closin
   const withBody: RequestInit & { readonly duplex: "half" } = { ...init, body: bodyOf(), duplex: "half" };
   return servedUntil(new Request(url, withBody), closing);
 }
+
+export interface WritableNodeResponse {
+  readonly destroyed: boolean;
+  flushHeaders?(): void;
+  write(chunk: Uint8Array): boolean;
+  end(): unknown;
+  on(event: "close" | "drain", listener: () => void): unknown;
+  off(event: "close" | "drain", listener: () => void): unknown;
+}
+
+export async function writeNodeResponseBody(response: Response, outgoing: WritableNodeResponse): Promise<void> {
+  if (response.body === null) {
+    outgoing.end();
+    return;
+  }
+  // Send the headers at once, so that the client gets the response before the first chunk, for example a stream of
+  // server-sent events that waits for its first event.
+  outgoing.flushHeaders?.();
+  const reader = response.body.getReader();
+  const cancel = () => void reader.cancel().catch(() => undefined);
+  outgoing.on("close", cancel);
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (outgoing.destroyed) return;
+      if (!outgoing.write(chunk.value)) await drained(outgoing);
+    }
+    outgoing.end();
+  } finally {
+    outgoing.off("close", cancel);
+  }
+}
+
+function drained(outgoing: WritableNodeResponse): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      outgoing.off("drain", done);
+      outgoing.off("close", done);
+      resolve();
+    };
+    outgoing.on("drain", done);
+    outgoing.on("close", done);
+  });
+}
+
+export interface ReadableNodeStream {
+  pause(): unknown;
+  resume(): unknown;
+  on(event: "data", listener: (chunk: unknown) => void): unknown;
+  on(event: "end", listener: () => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+}
+
+/** Node.js discards an unread request body after its response. */
+export function nodeBodyOf(incoming: ReadableNodeStream, cancel: () => void): ReadableStream<Uint8Array> {
+  let open = true;
+  const close = (end: () => void) => {
+    if (open) end();
+    open = false;
+  };
+  return new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        incoming.pause();
+        incoming.on("data", (chunk: unknown) => {
+          if (!open) return;
+          if (!(chunk instanceof Uint8Array)) return close(() => controller.error(new TypeError("a chunk of the body is not bytes")));
+          controller.enqueue(chunk);
+          incoming.pause();
+        });
+        incoming.on("end", () => close(() => controller.close()));
+        incoming.on("error", (error) => close(() => controller.error(error)));
+      },
+      pull() {
+        incoming.resume();
+      },
+      cancel() {
+        open = false;
+        cancel();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}

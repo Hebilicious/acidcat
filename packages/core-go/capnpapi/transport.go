@@ -437,8 +437,8 @@ func serveListener[C any](handler *Server[C], ln net.Listener, unixPath string, 
 		if tlsCfg.MinVersion == 0 {
 			tlsCfg.MinVersion = tls.VersionTLS13
 		}
-		if !opts.WebSocket && len(tlsCfg.NextProtos) == 0 {
-			tlsCfg.NextProtos = []string{ALPNProtocol}
+		if !opts.WebSocket {
+			tlsCfg.NextProtos = ensureNextProtos(tlsCfg.NextProtos, ALPNProtocol)
 		}
 	}
 
@@ -613,9 +613,7 @@ func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
 		if tlsCfg.MinVersion == 0 {
 			tlsCfg.MinVersion = tls.VersionTLS13
 		}
-		if len(tlsCfg.NextProtos) == 0 {
-			tlsCfg.NextProtos = []string{ALPNProtocol}
-		}
+		tlsCfg.NextProtos = []string{ALPNProtocol}
 		if tlsCfg.ServerName == "" && !tlsCfg.InsecureSkipVerify && opts.Address != "" {
 			if host, _, splitErr := net.SplitHostPort(opts.Address); splitErr == nil {
 				tlsCfg.ServerName = host

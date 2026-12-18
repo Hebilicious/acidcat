@@ -32,6 +32,8 @@ When the cores write the catalog, `catalogDocument` checks that each `inputPrope
 
 The Node adapters accept `zstd: true` for stateless compression with word prediction or `zstdStream: true` for a continuous stream with a 64 KiB window. Use TCP, TLS or Unix sockets. Set `batchLimit` on the server to limit typed deliveries to 1 through 128 occurrences. Both peers must use the same [framing](../../spec/surfaces/capnp.md#zstandard-framing).
 
+The module `capnp/node-transport` advertises `CAPNP_TLS_ALPN` (`acidcat-capnp`) on raw TLS dials and accepts pre-bound listeners or sockets (`serveCapnpSocket`). The module `capnp/node-alpn` provides `serveTlsAlpnNode`, which multiplexes Cap'n Proto (`acidcat-capnp`), HTTP/2 (`h2`), and HTTP/1.1 (`http/1.1` or empty ALPN) on one TLS 1.3 port with bounded handshakes and shared response streaming (`node-server`).
+
 The client and server preserve a [negative verdict](../../spec/invocation.md#verdicts) in the result of `wait()` for generic and typed calls.
 
 ## Output views
