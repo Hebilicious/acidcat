@@ -27,6 +27,7 @@ import (
 	"github.com/Hebilicious/acidcat/packages/core-go/cli"
 	"github.com/Hebilicious/acidcat/packages/core-go/cmd/fixture/formatter"
 	"github.com/Hebilicious/acidcat/packages/core-go/httpapi"
+	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
 	"github.com/Hebilicious/acidcat/packages/core-go/mcp"
 	"github.com/Hebilicious/acidcat/packages/core-go/remote"
 	"github.com/Hebilicious/acidcat/packages/core-go/verdict"
@@ -174,7 +175,7 @@ func newWatchers() *watchers {
 
 func (w *watchers) add(key string) (uint64, chan string) {
 	id := w.next.Add(1)
-	ch := make(chan string, 64)
+	ch := make(chan string, facts.CapnpEventBufferLimitDefault)
 	w.mu.Lock()
 	w.items[id] = &watcherEntry{id: id, key: key, ch: ch}
 	w.mu.Unlock()
