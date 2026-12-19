@@ -12,8 +12,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
 	"github.com/Hebilicious/acidcat/packages/core-go/remote"
 )
@@ -59,6 +61,8 @@ type Options struct {
 	DisableInitTimeout    bool
 	BufferLimit           int
 	Attachments           *AttachmentsOptions
+	CapnpBindings         *capnpapi.Bindings
+	CapnpLimits           capnpapi.Limits
 }
 
 func DefaultOptions() Options {
@@ -100,23 +104,37 @@ type Surface[C any] struct {
 	app             *acidcat.Application[C]
 	context         remote.Contexts[C]
 	options         Options
+	targetCaps      map[string]struct{}
 	attachmentOwner func(C) string
 	onResponse      remote.ResponseHook[C]
 }
 
+func targetCapSet[C any](app *acidcat.Application[C], target string) map[string]struct{} {
+	ids := app.TargetCapabilityIDs(target)
+	set := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		set[id] = struct{}{}
+	}
+	return set
+}
+
 func NewSurface[C any](app *acidcat.Application[C], appCtx C, options Options) *Surface[C] {
+	opts := normalizeOptions(options)
 	return &Surface[C]{
-		app:     app,
-		context: remote.SharedContext(appCtx),
-		options: normalizeOptions(options),
+		app:        app,
+		context:    remote.SharedContext(appCtx),
+		options:    opts,
+		targetCaps: targetCapSet(app, opts.Target),
 	}
 }
 
 func WithRequestContext[C any](app *acidcat.Application[C], makeCtx remote.RequestContextFunc[C], options Options) *Surface[C] {
+	opts := normalizeOptions(options)
 	return &Surface[C]{
-		app:     app,
-		context: remote.PerRequestContext(makeCtx),
-		options: normalizeOptions(options),
+		app:        app,
+		context:    remote.PerRequestContext(makeCtx),
+		options:    opts,
+		targetCaps: targetCapSet(app, opts.Target),
 	}
 }
 
@@ -172,10 +190,63 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	text, rej := remote.ReadRequest(r, rules)
+	isCapPost := r.Method == http.MethodPost && strings.HasPrefix(path, "/capabilities/")
+	hasCapnp := false
+	if isCapPost && s.options.CapnpBindings != nil {
+		if encoded, ok := strings.CutPrefix(path, "/capabilities/"); ok && !strings.Contains(encoded, "/") {
+			if capID, ok := percentDecode(encoded); ok {
+				_, inTarget := s.targetCaps[capID]
+				hasCapnp = !inTarget || s.options.CapnpBindings.HasCapability(capID)
+			}
+		}
+	}
+	allowedMedia := []string{"application/json"}
+	if isCapPost && hasCapnp {
+		allowedMedia = append(allowedMedia, facts.HTTPCapnpMediaType)
+	}
+	isCapnpReq := isCapPost && hasCapnp && remote.ParseMediaType(r.Header.Get("Content-Type")) == facts.HTTPCapnpMediaType
+	effectiveMaxBytes := s.options.MaximumBytes
+	if isCapnpReq {
+		if capnpMax := s.options.CapnpLimits.EffectiveMaxMessageBytes(); capnpMax < effectiveMaxBytes {
+			effectiveMaxBytes = capnpMax
+		}
+	}
+	screenRules := rules
+	screenRules.MaximumBytes = 0
+	if rej := remote.ScreenMediaTypes(r, screenRules, allowedMedia...); rej != remote.RejectionNone {
+		writeRejected(w, rej)
+		return
+	}
+	responseFormat := "json"
+	if isCapPost {
+		negotiated, ok := remote.NegotiateHTTPCapabilityAccept(r.Header.Get("Accept"), hasCapnp)
+		if !ok {
+			w.Header().Set("Cache-Control", "no-store")
+			remote.WriteEmpty(w, http.StatusNotAcceptable)
+			return
+		}
+		responseFormat = negotiated
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if cl := r.Header.Get("Content-Length"); cl != "" {
+			if n, err := strconv.ParseInt(strings.TrimSpace(cl), 10, 64); err == nil && n > int64(effectiveMaxBytes) {
+				writeRejected(w, remote.RejectionTooLarge)
+				return
+			}
+		}
+	}
+	rawBytes, rej := remote.ReadBoundedBytes(r, effectiveMaxBytes)
 	if rej != remote.RejectionNone {
 		writeRejected(w, rej)
 		return
+	}
+	var text string
+	if !isCapnpReq {
+		if !utf8.Valid(rawBytes) {
+			writeRejected(w, remote.RejectionNotUTF8)
+			return
+		}
+		text = string(rawBytes)
 	}
 
 	appCtx, release, refusal := s.context.Open(r)
@@ -271,23 +342,60 @@ func (s *Surface[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var input any
-	if text == "" {
-		input = map[string]any{}
-	} else {
-		if err := json.Unmarshal([]byte(text), &input); err != nil {
-			writeFailure(w, notJSONFailure(session, kind == routeEvent, id))
+	if kind == routeCapability {
+		writeCapFailure := func(cf *acidcat.CallFailure, format string) {
+			if format == "capnp" && s.options.CapnpBindings != nil {
+				writeCapnpFailure(w, cf)
+				return
+			}
+			writeFailure(w, cf)
+		}
+		var input any
+		if isCapnpReq {
+			if cf := beforeBodyDecode(session, false, id); cf != nil {
+				writeCapFailure(cf, responseFormat)
+				return
+			}
+			decoded, err := s.options.CapnpBindings.DecodeHTTPInput(id, rawBytes, s.options.CapnpLimits)
+			if err != nil {
+				writeCapFailure(acidcat.NewCallFailure(acidcat.KindInvalidInput, "The request body is not valid Cap'n Proto."), responseFormat)
+				return
+			}
+			input = decoded
+		} else if text == "" {
+			input = map[string]any{}
+		} else if err := json.Unmarshal([]byte(text), &input); err != nil {
+			writeCapFailure(notJSONFailure(session, false, id), responseFormat)
 			return
 		}
-	}
-
-	if kind == routeCapability {
 		outcome := session.Invoke(r.Context(), id, input)
 		if outcome.Kind == acidcat.OutcomeCallFailure {
-			writeFailure(w, outcome.CallFailure)
+			writeCapFailure(outcome.CallFailure, responseFormat)
+			return
+		}
+		if responseFormat == "capnp" && s.options.CapnpBindings != nil {
+			encoded, negative, err := s.options.CapnpBindings.EncodeHTTPOutcome(id, outcome)
+			if err != nil {
+				writeCapnpFailure(w, acidcat.NewCallFailure(acidcat.KindInternal, "Failed to encode Cap'n Proto outcome."))
+				return
+			}
+			w.Header().Set("Content-Type", facts.HTTPCapnpMediaType)
+			if negative {
+				w.Header().Set(facts.HTTPVerdictHeader, "negative")
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(encoded)
 			return
 		}
 		remote.WriteJSON(w, http.StatusOK, outcome.ToJSON())
+		return
+	}
+
+	var input any
+	if text == "" {
+		input = map[string]any{}
+	} else if err := json.Unmarshal([]byte(text), &input); err != nil {
+		writeFailure(w, notJSONFailure(session, true, id))
 		return
 	}
 
@@ -648,12 +756,12 @@ func stripBase(path, base string) string {
 	return rest
 }
 
-func notJSONFailure[C any](session *acidcat.Session[C], isEvent bool, id string) *acidcat.CallFailure {
+func beforeBodyDecode[C any](session *acidcat.Session[C], isEvent bool, id string) *acidcat.CallFailure {
 	if isEvent {
 		if !session.HasEvent(id) {
 			return acidcat.NewCallFailure(acidcat.KindUnknownCapability, fmt.Sprintf("There is no event %s.", id))
 		}
-		return acidcat.NewCallFailure(acidcat.KindInvalidInput, "The request body is not JSON.")
+		return nil
 	}
 	avail, ok := session.Availability(id)
 	if !ok {
@@ -662,7 +770,28 @@ func notJSONFailure[C any](session *acidcat.Session[C], isEvent bool, id string)
 	if !avail.Available {
 		return acidcat.NewCallFailure(acidcat.KindUnavailable, avail.Reason)
 	}
+	return nil
+}
+
+func notJSONFailure[C any](session *acidcat.Session[C], isEvent bool, id string) *acidcat.CallFailure {
+	if cf := beforeBodyDecode(session, isEvent, id); cf != nil {
+		return cf
+	}
 	return acidcat.NewCallFailure(acidcat.KindInvalidInput, "The request body is not JSON.")
+}
+
+func writeCapnpFailure(w http.ResponseWriter, failure *acidcat.CallFailure) {
+	if seconds, ok := failure.EffectiveRetryAfterSeconds(); ok {
+		w.Header().Set("Retry-After", strconv.FormatUint(seconds, 10))
+	}
+	encoded, err := capnpapi.EncodeHTTPCallFailure(failure)
+	if err != nil {
+		remote.WriteEmpty(w, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", facts.HTTPCapnpMediaType)
+	w.WriteHeader(failure.Kind.HTTPStatus())
+	_, _ = w.Write(encoded)
 }
 
 func writeFailure(w http.ResponseWriter, failure *acidcat.CallFailure) {

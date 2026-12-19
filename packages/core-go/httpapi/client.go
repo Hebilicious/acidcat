@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 
 	acidcat "github.com/Hebilicious/acidcat/packages/core-go"
+	"github.com/Hebilicious/acidcat/packages/core-go/capnpapi"
 	"github.com/Hebilicious/acidcat/packages/core-go/internal/facts"
 	"github.com/Hebilicious/acidcat/packages/core-go/remote"
 )
@@ -42,6 +43,8 @@ type Client struct {
 	unixSocket          string
 	events              EventTransport
 	wsPool              *wsPool
+	capnpBindings       *capnpapi.Bindings
+	capnpLimits         capnpapi.Limits
 	httpClient          func() *http.Client
 }
 
@@ -133,6 +136,18 @@ func (c *Client) UnixSocket(path string) *Client {
 	copied := c.cloneConfig()
 	copied.unixSocket = path
 	return copied.withTransport()
+}
+
+func (c *Client) CapnpBindings(bindings *capnpapi.Bindings) *Client {
+	copied := c.cloneConfig()
+	copied.capnpBindings = bindings
+	return copied
+}
+
+func (c *Client) CapnpLimits(limits capnpapi.Limits) *Client {
+	copied := c.cloneConfig()
+	copied.capnpLimits = limits
+	return copied
 }
 
 func (c *Client) Base() string {
@@ -324,7 +339,7 @@ func (c *Client) resolveHeaders(ctx context.Context) ([]remote.Header, *acidcat.
 	return resolved, nil
 }
 
-func (c *Client) send(ctx context.Context, method, path string, body []byte, lastEventID string) (*http.Response, *acidcat.CallFailure) {
+func (c *Client) sendWithMedia(ctx context.Context, method, path string, body []byte, contentType, accept, lastEventID string) (*http.Response, *acidcat.CallFailure) {
 	if lastEventID != "" && !isValidHeaderValue(lastEventID) {
 		return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, "The cursor must contain only visible ASCII characters, spaces and tabs.")
 	}
@@ -344,9 +359,15 @@ func (c *Client) send(ctx context.Context, method, path string, body []byte, las
 	if err != nil {
 		return nil, acidcat.NewCallFailure(acidcat.KindInvalidInput, fmt.Sprintf("%s is not a path.", path))
 	}
-	req.Header.Set("Accept", "application/json, "+facts.SSEMediaType)
+	if accept == "" {
+		accept = "application/json, " + facts.SSEMediaType
+	}
+	req.Header.Set("Accept", accept)
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		if contentType == "" {
+			contentType = "application/json"
+		}
+		req.Header.Set("Content-Type", contentType)
 	}
 	if lastEventID != "" {
 		req.Header.Set("Last-Event-ID", lastEventID)
@@ -365,6 +386,10 @@ func (c *Client) send(ctx context.Context, method, path string, body []byte, las
 		c.onResponse(ctx, resp.StatusCode, resp.Header.Clone())
 	}
 	return resp, nil
+}
+
+func (c *Client) send(ctx context.Context, method, path string, body []byte, lastEventID string) (*http.Response, *acidcat.CallFailure) {
+	return c.sendWithMedia(ctx, method, path, body, "application/json", "", lastEventID)
 }
 
 func parseCapabilityList(body any) ([]acidcat.CapabilityAvailability, *acidcat.CallFailure) {
@@ -519,23 +544,62 @@ func (c *Client) Invoke(ctx context.Context, id string, input any) acidcat.Outco
 	if ctx.Err() != nil {
 		return acidcat.CallFailureOutcome(acidcat.CancelledCallFailure())
 	}
-	rawBody, err := json.Marshal(input)
-	if err != nil {
-		return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error()))
+	useCapnp := c.capnpBindings != nil && c.capnpBindings.HasCapability(id)
+	var rawBody []byte
+	contentType := "application/json"
+	accept := ""
+	if useCapnp {
+		accept = facts.HTTPCapnpMediaType + ", application/json;q=0.5"
+		normalized := input
+		if normalized == nil {
+			normalized = map[string]any{}
+		}
+		if encoded, err := c.capnpBindings.EncodeHTTPInput(id, normalized); err == nil {
+			rawBody = encoded
+			contentType = facts.HTTPCapnpMediaType
+		}
+	}
+	if rawBody == nil {
+		var err error
+		rawBody, err = json.Marshal(input)
+		if err != nil {
+			return acidcat.CallFailureOutcome(acidcat.NewCallFailure(acidcat.KindInvalidInput, err.Error()))
+		}
 	}
 	path := "/capabilities/" + pathSegment(id)
-	resp, cf := c.send(ctx, http.MethodPost, path, rawBody, "")
+	resp, cf := c.sendWithMedia(ctx, http.MethodPost, path, rawBody, contentType, accept, "")
 	if cf == nil && resp.StatusCode == http.StatusUnauthorized && c.onUnauthorized != nil && ctx.Err() == nil && c.onUnauthorized(ctx, id) {
 		resp.Body.Close()
 		if ctx.Err() != nil {
 			return acidcat.CallFailureOutcome(acidcat.CancelledCallFailure())
 		}
-		resp, cf = c.send(ctx, http.MethodPost, path, rawBody, "")
+		resp, cf = c.sendWithMedia(ctx, http.MethodPost, path, rawBody, contentType, accept, "")
 	}
 	if cf != nil {
 		return acidcat.CallFailureOutcome(cf)
 	}
 	defer resp.Body.Close()
+
+	if useCapnp && remote.ParseMediaType(resp.Header.Get("Content-Type")) == facts.HTTPCapnpMediaType {
+		data, cf := readBoundedResponse(ctx, resp, min(maximumAnswerBytes, c.capnpLimits.EffectiveMaxMessageBytes()))
+		if cf != nil {
+			return acidcat.CallFailureOutcome(cf)
+		}
+		if resp.StatusCode != http.StatusOK {
+			decoded, err := capnpapi.DecodeHTTPCallFailure(data, c.capnpLimits)
+			if err != nil {
+				return acidcat.CallFailureOutcome(notAnAnswer())
+			}
+			if decoded.RetryAfterSeconds == nil {
+				if parsed, ok := parseRetryAfterHeader(resp.Header.Get("Retry-After")); ok && decoded.Kind.SupportsRetryAfter() {
+					decoded = decoded.WithRetryAfterSeconds(parsed)
+				}
+			}
+			return acidcat.CallFailureOutcome(decoded)
+		}
+		negative := strings.EqualFold(strings.TrimSpace(resp.Header.Get(facts.HTTPVerdictHeader)), "negative")
+		return c.capnpBindings.DecodeHTTPOutcome(id, data, negative, c.capnpLimits)
+	}
 
 	status, body, cf := readJSONResponse(ctx, resp)
 	if cf != nil {
@@ -1189,16 +1253,24 @@ func pathSegment(id string) string {
 	return b.String()
 }
 
-func readJSONResponse(ctx context.Context, resp *http.Response) (int, any, *acidcat.CallFailure) {
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maximumAnswerBytes+1))
+func readBoundedResponse(ctx context.Context, resp *http.Response, limit int) ([]byte, *acidcat.CallFailure) {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		if ctx.Err() != nil {
-			return 0, nil, acidcat.CancelledCallFailure()
+			return nil, acidcat.CancelledCallFailure()
 		}
-		return 0, nil, brokenConnection()
+		return nil, brokenConnection()
 	}
-	if len(data) > maximumAnswerBytes {
-		return 0, nil, notAnAnswer()
+	if len(data) > limit {
+		return nil, notAnAnswer()
+	}
+	return data, nil
+}
+
+func readJSONResponse(ctx context.Context, resp *http.Response) (int, any, *acidcat.CallFailure) {
+	data, cf := readBoundedResponse(ctx, resp, maximumAnswerBytes)
+	if cf != nil {
+		return 0, nil, cf
 	}
 	var out any
 	if err := json.Unmarshal(data, &out); err != nil {
