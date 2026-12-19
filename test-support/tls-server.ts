@@ -128,7 +128,7 @@ export async function checkTlsAlpnMux(
   hooks: {
     readonly startMux: (options: {
       readonly tls: { readonly cert: string; readonly key: string; readonly minVersion: "TLSv1.3" };
-      readonly handshakeTimeoutMs: number;
+      readonly handshakeTimeoutMs?: number | undefined;
     }) => Promise<AlpnMuxHandle>;
     readonly startCapnpListener: (
       listener: NetServer,
@@ -141,7 +141,7 @@ export async function checkTlsAlpnMux(
   },
 ): Promise<void> {
   const tls = { cert: certificate.cert, key: certificate.key, minVersion: "TLSv1.3" } as const;
-  const served = await hooks.startMux({ tls, handshakeTimeoutMs: 150 });
+  const served = await hooks.startMux({ tls });
   assert.match(served.url, /^https:\/\/127\.0\.0\.1:\d+$/);
 
   const stalled = netConnect({ host: "127.0.0.1", port: served.port });
@@ -153,9 +153,6 @@ export async function checkTlsAlpnMux(
     await new Promise<void>((resolve, reject) => {
       stalled.once("connect", () => resolve());
       stalled.once("error", reject);
-    });
-    const stalledClosed = new Promise<void>((resolve) => {
-      stalled.once("close", () => resolve());
     });
 
     const clientTlsOpts = { ca: certificate.cert, servername: "localhost", ALPNProtocols: ["h2"] };
@@ -212,11 +209,7 @@ export async function checkTlsAlpnMux(
 
     const capnpOut = await capnpClient.invoke(hooks.capabilityId, {});
     assert.ok(!isCallFailure(capnpOut) && capnpOut.ok, `expected Cap'n Proto value, got ${JSON.stringify(capnpOut)}`);
-
-    await Promise.race([
-      stalledClosed,
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("stalled TCP connection did not time out")), 2000)),
-    ]);
+    stalled.destroy();
 
     const sseReq = activeH2.request({
       ":method": "POST",
@@ -274,6 +267,26 @@ export async function checkTlsAlpnMux(
     h2Client?.destroy();
     await capnpClient?.close();
     await served.close();
+  }
+
+  const timeoutServed = await hooks.startMux({ tls, handshakeTimeoutMs: 150 });
+  const stalledTimeout = netConnect({ host: "127.0.0.1", port: timeoutServed.port });
+  stalledTimeout.resume();
+  const stalledTimeoutClosed = new Promise<void>((resolve) => {
+    stalledTimeout.once("close", () => resolve());
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      stalledTimeout.once("connect", () => resolve());
+      stalledTimeout.once("error", reject);
+    });
+    await Promise.race([
+      stalledTimeoutClosed,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("stalled TCP connection did not time out")), 2000)),
+    ]);
+  } finally {
+    stalledTimeout.destroy();
+    await timeoutServed.close();
   }
 
   const netServer = createNetServer();

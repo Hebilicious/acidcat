@@ -279,15 +279,18 @@ async fn serve_tls_alpn_multiplexes_capnp_and_http2_and_closes_cleanly() {
         },
     );
 
-    let mut opts = MuxOptions::new("127.0.0.1:0", server_tls);
-    opts.handshake_timeout = Duration::from_millis(150);
-    let served = serve_tls_alpn(capnp_srv, vec![("/acidcat".into(), http_surface)], opts)
-        .await
-        .expect("serve_tls_alpn");
+    let opts = MuxOptions::new("127.0.0.1:0", server_tls.clone());
+    let served = serve_tls_alpn(
+        capnp_srv,
+        vec![("/acidcat".into(), http_surface.clone())],
+        opts,
+    )
+    .await
+    .expect("serve_tls_alpn");
     let url = served.url.clone().expect("https url");
     assert!(url.starts_with("https://"), "expected https url: {url}");
 
-    let mut stalled = tokio::net::TcpStream::connect(&served.address)
+    let stalled = tokio::net::TcpStream::connect(&served.address)
         .await
         .expect("stalled tcp");
 
@@ -384,14 +387,38 @@ async fn serve_tls_alpn_multiplexes_capnp_and_http2_and_closes_cleanly() {
     let h1_resp = h1_sender.send_request(h1_req).await.expect("h1 response");
     assert_eq!(h1_resp.status(), http::StatusCode::OK);
 
+    drop(stalled);
+
+    let timeout_capnp_srv = Server::new(
+        app.clone(),
+        ServerOptions {
+            target: "api".to_string(),
+            mode: CapnpMode::Direct,
+            context: Some(Arc::new(tx.clone())),
+            ..Default::default()
+        },
+    );
+    let mut timeout_opts = MuxOptions::new("127.0.0.1:0", server_tls);
+    timeout_opts.handshake_timeout = Duration::from_millis(150);
+    let timeout_served = serve_tls_alpn(
+        timeout_capnp_srv,
+        vec![("/acidcat".into(), http_surface)],
+        timeout_opts,
+    )
+    .await
+    .expect("serve_tls_alpn timeout");
+    let mut stalled_timeout = tokio::net::TcpStream::connect(&timeout_served.address)
+        .await
+        .expect("stalled timeout tcp");
     let mut byte = [0u8; 1];
-    let read_res = tokio::time::timeout(Duration::from_secs(2), stalled.read(&mut byte))
+    let read_res = tokio::time::timeout(Duration::from_secs(2), stalled_timeout.read(&mut byte))
         .await
         .expect("stalled timeout");
     assert!(
         matches!(read_res, Ok(0) | Err(_)),
         "expected stalled peer closed, got {read_res:?}"
     );
+    timeout_served.close().await;
 
     let http_client = acidcat_http::HttpClient::new(&format!("{url}/acidcat"))
         .expect("http client")
