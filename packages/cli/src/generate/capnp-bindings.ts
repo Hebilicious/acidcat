@@ -8,12 +8,13 @@ import { jsonTypes } from "./capnp.ts";
 import type { GenerateCapnpResult } from "./capnp.ts";
 import { GenerateError } from "./model.ts";
 
-export function codecBindings(file: string, { declarations, lockfile }: GenerateCapnpResult): string {
+export function codecBindings(
+  file: string,
+  { declarations, capabilities, targets, messagesOnly, lockfile }: GenerateCapnpResult,
+): string {
   const compiled = execFileSync("capnp", ["compile", "-o-", resolve(file)], { maxBuffer: 64 * 1024 * 1024 });
   const request = new Message(compiled, false).getRoot(CodeGeneratorRequest);
   const nodes = new Map(Array.from(request.nodes, (node) => [node.displayName.slice(node.displayNamePrefixLength), node]));
-  const handle = nodes.get("AcidCatSubscriptionHandle");
-  if (!handle) throw new GenerateError("Bindings require the embedded protocol types.");
   const services = new Map<string, unknown>();
   const types = new Map<string, unknown>();
   const enums = new Map<string, string[]>();
@@ -52,6 +53,23 @@ export function codecBindings(file: string, { declarations, lockfile }: Generate
       });
     }
   }
+  if (messagesOnly) {
+    const byTarget = Object.fromEntries(
+      targets.map((targetName) => [
+        targetName,
+        capabilities
+          .filter((cap) => cap.audience.includes(targetName))
+          .map(({ id, input, result }) => ({ id, ...(input === undefined ? {} : { input }), result })),
+      ]),
+    );
+    return JSON.stringify({
+      capabilities: byTarget,
+      types: Object.fromEntries(types),
+      enums: Object.fromEntries(enums),
+    }, null, 2) + "\n";
+  }
+  const handle = nodes.get("AcidCatSubscriptionHandle");
+  if (!handle) throw new GenerateError("Bindings require the embedded protocol types.");
   return JSON.stringify({
     services: Object.fromEntries(services), handle: `0x${handle.id.toString(16)}`,
     types: Object.fromEntries(types), enums: Object.fromEntries(enums),

@@ -340,3 +340,93 @@ test("maps recursive JSONValue, NonFiniteNumber, additionalProperties maps, null
   writeFileSync(schemaPath, result.schema);
   assertCapnpCompiles(schemaPath);
 });
+
+test("acid-cat generate --capnp --messages-only emits structs and enums without RPC interfaces, scopes with --target, and shares lockfiles cleanly", (t) => {
+  const folder = folderOf(t);
+  const fullOut = join(folder, "aircon-full.capnp");
+  const sharedLock = join(folder, "aircon.capnp.lock.json");
+  const messagesOut = join(folder, "aircon-messages.capnp");
+
+  const fullRun = runCli("generate", "--capnp", AIRCON_CATALOG, "--out", fullOut, "--lock", sharedLock);
+  assert.equal(fullRun.status, 0, fullRun.stderr);
+  const fullLockBefore = readFileSync(sharedLock, "utf-8");
+
+  const msgRun = runCli("generate", "--capnp", "--messages-only", AIRCON_CATALOG, "--out", messagesOut, "--lock", sharedLock);
+  assert.equal(msgRun.status, 0, msgRun.stderr);
+  const msgSchema = readFileSync(messagesOut, "utf-8");
+  assert.doesNotMatch(msgSchema, /^\s*interface\s+/mu);
+  assert.doesNotMatch(msgSchema, /AcidCatSubscriptionHandle|AcidCatSubscribeResult/u);
+  assert.match(msgSchema, /struct AcidCatCallFailure\b/u);
+  assert.match(msgSchema, /struct AcidCatJsonValue\b/u);
+  assert.match(msgSchema, /struct Status @0x/u);
+  assert.match(msgSchema, /struct AirconPowerSetInput @0x/u);
+  assert.match(msgSchema, /struct AirconPowerSetOutcome @0x/u);
+  assert.match(msgSchema, /struct AirconStatusChangedOccurrence @0x/u);
+  assertCapnpCompiles(messagesOut);
+
+  assert.equal(readFileSync(sharedLock, "utf-8"), fullLockBefore, "shared lockfile must remain byte-for-byte identical");
+  const checkMsg = runCli("generate", "--capnp", "--messages-only", AIRCON_CATALOG, "--out", messagesOut, "--lock", sharedLock, "--check");
+  assert.equal(checkMsg.status, 0, checkMsg.stderr);
+  const checkFull = runCli("generate", "--capnp", AIRCON_CATALOG, "--out", fullOut, "--lock", sharedLock, "--check");
+  assert.equal(checkFull.status, 0, checkFull.stderr);
+
+  const scopedOut = join(folder, "taskbar-messages.capnp");
+  const scopedRun = runCli("generate", "--capnp", "--messages-only", "--target", "taskbar", AIRCON_CATALOG, "--out", scopedOut, "--lock", sharedLock);
+  assert.equal(scopedRun.status, 0, scopedRun.stderr);
+  const scopedSchema = readFileSync(scopedOut, "utf-8");
+  assert.doesNotMatch(scopedSchema, /^\s*interface\s+/mu);
+  assert.match(scopedSchema, /struct AirconPowerSetInput @0x/u);
+  assert.match(scopedSchema, /struct Status @0x/u);
+  assert.doesNotMatch(scopedSchema, /struct AirconFirmwareUpdateOutcome\b/u);
+  assert.doesNotMatch(scopedSchema, /struct Schedule\b/u);
+  assertCapnpCompiles(scopedOut);
+
+  const fullLockParsed = parseCapnpLockfile(fullLockBefore, sharedLock);
+  const statusId = fullLockParsed.types.Status?.id;
+  const powerInputId = fullLockParsed.types.AirconPowerSetInput?.id;
+  assert.ok(statusId && scopedSchema.includes(`struct Status @${statusId}`));
+  assert.ok(powerInputId && scopedSchema.includes(`struct AirconPowerSetInput @${powerInputId}`));
+});
+
+test("acid-cat generate --capnp --messages-only supports --bindings and rejects invalid flag combinations", (t) => {
+  const folder = folderOf(t);
+
+  const wrongCore = runCli("generate", AIRCON_CATALOG, "--core", "ts", "--messages-only", "--out", join(folder, "out.ts"));
+  assert.equal(wrongCore.status, 1);
+  assert.match(wrongCore.stderr, /--messages-only requires --capnp/u);
+
+  const withImport = runCli("generate", AIRCON_CATALOG, "--capnp", "--messages-only", "--acidcat-import", "/acidcat.capnp", "--out", join(folder, "bad.capnp"));
+  assert.equal(withImport.status, 1);
+  assert.match(withImport.stderr, /--acidcat-import/u);
+
+  if (!hasCapnpCompiler()) return;
+  const out = join(folder, "api-messages.capnp");
+  const bindings = join(folder, "api-messages.bindings.json");
+  const args = ["generate", AIRCON_CATALOG, "--capnp", "--messages-only", "--target", "api", "--out", out, "--bindings", bindings];
+  const res = runCli(...args);
+  assert.equal(res.status, 0, res.stderr);
+  const parsed: unknown = JSON.parse(readFileSync(bindings, "utf-8"));
+  assert.partialDeepStrictEqual(parsed, {
+    capabilities: {
+      api: [
+        { id: "aircon.diagnostics.attach", input: "AirconDiagnosticsAttachInput", result: "AirconDiagnosticsAttachOutcome" },
+        { id: "aircon.diagnostics.capture", result: "AirconDiagnosticsCaptureOutcome" },
+        { id: "aircon.fan.set", input: "AirconFanSetInput", result: "AirconFanSetOutcome" },
+        { id: "aircon.mode.set", input: "AirconModeSetInput", result: "AirconModeSetOutcome" },
+        { id: "aircon.power.set", input: "AirconPowerSetInput", result: "AirconPowerSetOutcome" },
+        { id: "aircon.readings.list", input: "AirconReadingsListInput", result: "AirconReadingsListOutcome" },
+        { id: "aircon.schedule.set", input: "AirconScheduleSetInput", result: "AirconScheduleSetOutcome" },
+        { id: "aircon.status.get", result: "AirconStatusGetOutcome" },
+        { id: "aircon.status.report", result: "AirconStatusReportOutcome" },
+        { id: "aircon.status.restore", input: "AirconStatusRestoreInput", result: "AirconStatusRestoreOutcome" },
+        { id: "aircon.temperature.check", input: "AirconTemperatureCheckInput", result: "AirconTemperatureCheckOutcome" },
+        { id: "aircon.temperature.set", input: "AirconTemperatureSetInput", result: "AirconTemperatureSetOutcome" },
+      ],
+    },
+    types: {
+      AirconPowerSetInput: { fields: [{ name: "onValue", key: "on", type: "Bool", offset: 0 }] },
+    },
+  });
+  assert.ok(typeof parsed === "object" && parsed !== null && !("services" in parsed) && !("handle" in parsed));
+  assert.equal(runCli(...args, "--check").status, 0);
+});
