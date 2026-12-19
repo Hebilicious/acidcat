@@ -11,7 +11,7 @@ The `acid-cat` command comes from the npm package `@acid-cat/cli`. It checks cat
 ```sh
 acid-cat check [--strict] [--output json] <catalog.json ...>
 acid-cat format [--write] <catalog.json ...>
-acid-cat generate <catalog.json> (--core effect|ts|rust|go|capnp | --capnp) --out <file> [--lock <file>] [--bindings <file>] [--target <name> ...] [--check]
+acid-cat generate <catalog.json> (--core effect|ts|rust|go|capnp | --capnp) --out <file> [--lock <file>] [--messages-only] [--bindings <file>] [--target <name> ...] [--check]
 acid-cat target <catalog.json> <target>
 acid-cat conform --mcp <url> [--mcp-handshake] [--mcp-text-only <url>] [--mcp-heartbeat-ms <ms>] \
   --mcp-stdio "<command>" [--mcp-stdio-text-only "<command>"] --http <url> \
@@ -85,7 +85,8 @@ acid-cat generate aircon.acidcat.json --core ts --out catalog.generated.ts
 | `--core rust` | Write the module for `acid-cat-core`. Each schema is a Rust type with `serde`, or `serde_json::Value` when it has no Rust form. The core checks each value against the JSON Schema |
 | `--core go` | Write the package `catalog` for `core-go`. Each schema is a Go type with `encoding/json` tags, or `any` when it has no Go form. The core checks each value against the JSON Schema |
 | `--core capnp` / `--capnp` | Write a typed Layer 2 schema for single calls, call handles and batches of [compact occurrences](/spec/surfaces/capnp/#typed-occurrences). Generate a Cap'n Proto schema (`.capnp`) and deterministic ordinal/ID lockfile (`*.capnp.lock.json`) for the catalog |
-| `--bindings <file>` | Run `capnp compile` to write the RPC codec bindings. Use with `--capnp` and embedded protocol types. Use `--check` to check the bindings too. |
+| `--messages-only` | Emit only pure data structs, unions and enums with no RPC `interface` blocks. Use with `--capnp` (and optional `--target`, `--lock` and `--bindings`, without `--acidcat-import`) for `#![no_std]` or non-RPC consumers |
+| `--bindings <file>` | Run `capnp compile` to write the codec bindings. Use with `--capnp` and embedded protocol types (including `--messages-only` for capability message bindings). Use `--check` to check the bindings too. |
 | `--lock <file>` | Override the lockfile path for `--capnp` (defaults to `<out>.lock.json`) |
 | `--out <file>` | The file to write |
 | `--target <name>` | Keep only the capabilities, events, targets and transitively referenced `$defs` of these targets. Repeat the flag to include more than one target |

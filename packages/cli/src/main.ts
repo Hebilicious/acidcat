@@ -119,6 +119,10 @@ const generateCommand = Command.make(
       Flag.withDescription("Generate a Cap'n Proto schema (.capnp) and deterministic ordinal lockfile (.capnp.lock.json)"),
       Flag.withDefault(false),
     ),
+    messagesOnly: Flag.Boolean("messages-only").pipe(
+      Flag.withDescription("Emit only Cap'n Proto structs and enums with no RPC interface blocks (requires --capnp)"),
+      Flag.withDefault(false),
+    ),
     out: Flag.String("out").pipe(Flag.optional),
     bindings: Flag.String("bindings").pipe(Flag.withDescription("Write typed Cap’n Proto RPC codec bindings for all cores"), Flag.optional),
     lock: Flag.String("lock").pipe(
@@ -135,10 +139,18 @@ const generateCommand = Command.make(
     ),
     checkOnly: Flag.Boolean("check").pipe(Flag.withDescription("Check the generated file without writing it"), Flag.withDefault(false)),
   },
-  Effect.fn(function* ({ file, core, capnp, out, bindings, lock, acidcatImport, target, checkOnly }) {
+  Effect.fn(function* ({ file, core, capnp, messagesOnly, out, bindings, lock, acidcatImport, target, checkOnly }) {
     const selectedCore = Option.isSome(core) ? core.value : capnp ? "capnp" : undefined;
     if (selectedCore === undefined) {
       yield* Console.error("Give --core <effect|ts|rust|go|capnp> or --capnp.");
+      return yield* fail;
+    }
+    if (messagesOnly && selectedCore !== "capnp") {
+      yield* Console.error("--messages-only requires --capnp.");
+      return yield* fail;
+    }
+    if (messagesOnly && Option.isSome(acidcatImport)) {
+      yield* Console.error("--messages-only cannot be combined with --acidcat-import.");
       return yield* fail;
     }
     if (Option.isSome(bindings) && (selectedCore !== "capnp" || Option.isSome(acidcatImport))) {
@@ -181,6 +193,7 @@ const generateCommand = Command.make(
           ...(target.length === 0 ? {} : { targets: target }),
           lockfile: existingLock,
           acidcatImport: Option.isSome(acidcatImport) ? acidcatImport.value : undefined,
+          messagesOnly,
         });
       } catch (error) {
         if (!(error instanceof GenerateError)) throw error;
