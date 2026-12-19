@@ -6,10 +6,12 @@ import { generateEffect } from "./effect.ts";
 import { generateGo } from "./go.ts";
 import { GenerateError } from "./model.ts";
 import type { GenerateOptions } from "./model.ts";
+import { generateProto, parseProtoLockfile } from "./proto.ts";
+import type { GenerateProtoOptions, GenerateProtoResult, ProtoLockedEnum, ProtoLockedEnumValue, ProtoLockedField, ProtoLockedMessage, ProtoLockedType, ProtoLockfile } from "./proto.ts";
 import { generateRust } from "./rust.ts";
 import { generateTs } from "./ts.ts";
 
-export { generateCapnp, generateEffect, generateGo, generateRust, generateTs, GenerateError, parseCapnpLockfile };
+export { generateCapnp, generateEffect, generateGo, generateProto, generateRust, generateTs, GenerateError, parseCapnpLockfile, parseProtoLockfile };
 export type {
   CapnpCapabilityBinding,
   CapnpLockedEnum,
@@ -23,6 +25,14 @@ export type {
   GenerateCapnpOptions,
   GenerateCapnpResult,
   GenerateOptions,
+  GenerateProtoOptions,
+  GenerateProtoResult,
+  ProtoLockedEnum,
+  ProtoLockedEnumValue,
+  ProtoLockedField,
+  ProtoLockedMessage,
+  ProtoLockedType,
+  ProtoLockfile,
 };
 
 const generators = {
@@ -31,6 +41,7 @@ const generators = {
   rust: generateRust,
   go: generateGo,
   capnp: (catalog: CatalogDocument, options?: GenerateOptions) => generateCapnp(catalog, options).schema,
+  proto: (catalog: CatalogDocument, options?: GenerateOptions) => generateProto(catalog, options).schema,
 };
 
 export type GenerateCore = keyof typeof generators;

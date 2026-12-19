@@ -2,7 +2,7 @@ export { bundle, check, isCatalog, targetCatalog } from "./catalog.ts";
 export type { Catalog, Report } from "./catalog.ts";
 export { checkMcpSkills, conform, createNativeWebMcpClient, createTestHost, fixture, serve } from "./conform/index.ts";
 export type { Check, ConformOptions, McpSkillsOptions, PollSettings, Routes, Served, ServerStop, StoppableServer, TestHost, WebHandler, WebhookSettings } from "./conform/index.ts";
-export { generate, generateCapnp, generateEffect, generateGo, generateRust, generateTs, GenerateError, parseCapnpLockfile } from "./generate/index.ts";
+export { generate, generateCapnp, generateEffect, generateGo, generateProto, generateRust, generateTs, GenerateError, parseCapnpLockfile, parseProtoLockfile } from "./generate/index.ts";
 export type {
   CapnpLockedEnum,
   CapnpLockedEnumerant,
@@ -16,4 +16,12 @@ export type {
   GenerateCapnpResult,
   GenerateCore,
   GenerateOptions,
+  GenerateProtoOptions,
+  GenerateProtoResult,
+  ProtoLockedEnum,
+  ProtoLockedEnumValue,
+  ProtoLockedField,
+  ProtoLockedMessage,
+  ProtoLockedType,
+  ProtoLockfile,
 } from "./generate/index.ts";
