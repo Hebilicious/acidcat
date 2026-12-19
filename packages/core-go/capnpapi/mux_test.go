@@ -12,9 +12,11 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -407,9 +409,8 @@ func TestServeTLSALPNSlowHandshakeDoesNotBlock(t *testing.T) {
 	served, err := capnpapi.ServeTLSALPN(capnpSrv, []remote.Route{
 		{Prefix: "/acidcat", Handler: httpSurf},
 	}, capnpapi.MuxOptions{
-		Address:          "127.0.0.1:0",
-		TLSConfig:        serverTLS,
-		HandshakeTimeout: 150 * time.Millisecond,
+		Address:   "127.0.0.1:0",
+		TLSConfig: serverTLS,
 	})
 	if err != nil {
 		t.Fatalf("ServeTLSALPN: %v", err)
@@ -452,10 +453,33 @@ func TestServeTLSALPNSlowHandshakeDoesNotBlock(t *testing.T) {
 		t.Fatalf("unexpected HTTPS response: status=%d proto=%s", resp.StatusCode, resp.Proto)
 	}
 
-	_ = stalled.SetReadDeadline(time.Now().Add(2 * time.Second))
+	timeoutCapnpSrv := capnpapi.NewServer(app, capnpapi.ServerOptions[*muxAppState]{
+		Target:  "api",
+		Mode:    capnpapi.ModeDirect,
+		Context: state,
+	})
+	timeoutServed, err := capnpapi.ServeTLSALPN(timeoutCapnpSrv, []remote.Route{
+		{Prefix: "/acidcat", Handler: httpSurf},
+	}, capnpapi.MuxOptions{
+		Address:          "127.0.0.1:0",
+		TLSConfig:        serverTLS,
+		HandshakeTimeout: 150 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("ServeTLSALPN (short handshake timeout): %v", err)
+	}
+	defer timeoutServed.Close(context.Background())
+
+	stalledTimeout, err := net.DialTimeout("tcp", timeoutServed.Address, time.Second)
+	if err != nil {
+		t.Fatalf("raw tcp dial (timeout check): %v", err)
+	}
+	defer stalledTimeout.Close()
+
+	_ = stalledTimeout.SetReadDeadline(time.Now().Add(2 * time.Second))
 	buf := make([]byte, 1)
-	if _, readErr := stalled.Read(buf); readErr == nil {
-		t.Fatal("expected stalled TCP connection to be closed after handshake timeout")
+	if _, readErr := stalledTimeout.Read(buf); readErr == nil || errors.Is(readErr, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected stalled TCP connection to be closed after handshake timeout, got err=%v", readErr)
 	}
 }
 
